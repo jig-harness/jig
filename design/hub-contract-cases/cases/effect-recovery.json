@@ -1,0 +1,250 @@
+{
+  "given": {
+    "hosts": {
+      "11111111111111111111111111111111": {
+        "grantRevision": 11,
+        "grantExpiresAtMs": 1765901400000,
+        "repos": ["sandbox/app"],
+        "incarnation": "boot-2"
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "effect-status-hides-peer-reservation",
+      "title": "A host cannot inspect a peer reservation even if it knows its ID.",
+      "operation": {
+        "opId": "OP-EFF-03",
+        "kind": "effect.status",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:do-item", "skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-effects-and-extensions.md#op-eff-03--effectstatus-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "reservations": {
+          "33333333333333333333333333333333": {
+            "reservationId": "33333333333333333333333333333333",
+            "hostId": "22222222222222222222222222222222",
+            "invocationId": "44444444444444444444444444444444",
+            "state": "possibly-sent",
+            "workId": "w7",
+            "attempt": 1,
+            "effectKind": "git.push",
+            "exclusivityHeld": true
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "effect.status",
+          "v": 1,
+          "id": "effect-status-hides-peer-reservation",
+          "payload": {
+            "reservationId": "33333333333333333333333333333333"
+          }
+        }
+      },
+      "expect": {
+        "status": 404,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "effect-status-hides-peer-reservation",
+          "payload": {
+            "code": "not-found",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["effect.admit", "launch", "send"]
+      }
+    },
+    {
+      "id": "effect-abandon-cannot-clear-consumed",
+      "title": "Abandoning after consumption leaves the invocation and exclusivity intact.",
+      "operation": {
+        "opId": "OP-EFF-08",
+        "kind": "effect.abandon",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:do-item", "skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-effects-and-extensions.md#op-eff-08--effectabandon-v-1",
+      "catches": ["transaction"],
+      "clockMs": 1765900500000,
+      "given": {
+        "reservations": {
+          "33333333333333333333333333333333": {
+            "reservationId": "33333333333333333333333333333333",
+            "hostId": "11111111111111111111111111111111",
+            "invocationId": "44444444444444444444444444444444",
+            "state": "possibly-sent",
+            "workId": "w7",
+            "attempt": 1,
+            "effectKind": "git.push",
+            "exclusivityHeld": true
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "effect.abandon",
+          "v": 1,
+          "id": "effect-abandon-cannot-clear-consumed",
+          "payload": {
+            "idempotencyKey": "abandon-w7",
+            "reservationId": "33333333333333333333333333333333",
+            "workId": "w7",
+            "attempt": 1,
+            "reason": "host-shutdown"
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "effect-abandon-cannot-clear-consumed",
+          "payload": {
+            "code": "already-consumed",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "exclusivity.release"]
+      }
+    },
+    {
+      "id": "effect-escalate-keeps-uncertain-lock",
+      "title": "Escalation after lease expiry keeps exclusivity and creates a decision for a person.",
+      "operation": {
+        "opId": "OP-EFF-09",
+        "kind": "effect.escalate",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:do-item", "skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-effects-and-extensions.md#op-eff-09--effectescalate-v-1",
+      "catches": ["exclusivity"],
+      "clockMs": 1765900500000,
+      "given": {
+        "reservations": {
+          "33333333333333333333333333333333": {
+            "reservationId": "33333333333333333333333333333333",
+            "hostId": "11111111111111111111111111111111",
+            "invocationId": "44444444444444444444444444444444",
+            "state": "possibly-sent",
+            "workId": "w7",
+            "attempt": 1,
+            "effectKind": "git.push",
+            "exclusivityHeld": true
+          }
+        },
+        "leases": {
+          "w7": {
+            "workId": "w7",
+            "expiresAtMs": 1765900440000
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "effect.escalate",
+          "v": 1,
+          "id": "effect-escalate-keeps-uncertain-lock",
+          "payload": {
+            "idempotencyKey": "escalate-w7",
+            "reservationId": "33333333333333333333333333333333",
+            "invocationId": "44444444444444444444444444444444",
+            "reason": "ambiguous-network-timeout",
+            "observedStateSummary": "The call ended without an answer",
+            "escalatedAtMs": 1765900500000
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "effect.escalated",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "effect-escalate-keeps-uncertain-lock",
+          "payload": {
+            "reservationId": "33333333333333333333333333333333",
+            "invocationId": "44444444444444444444444444444444",
+            "inboxItemId": {
+              "$type": "string",
+              "$as": "inbox"
+            },
+            "exclusivityHeld": true,
+            "recordedAtMs": 1765900500000
+          }
+        },
+        "state": {
+          "reservations/33333333333333333333333333333333": {
+            "reservationId": "33333333333333333333333333333333",
+            "hostId": "11111111111111111111111111111111",
+            "invocationId": "44444444444444444444444444444444",
+            "state": "escalated",
+            "workId": "w7",
+            "attempt": 1,
+            "effectKind": "git.push",
+            "exclusivityHeld": true
+          },
+          "inbox/33333333333333333333333333333333": {
+            "inboxItemId": {
+              "$type": "string",
+              "$as": "inbox"
+            },
+            "reservationId": "33333333333333333333333333333333",
+            "category": "escalated-effect"
+          }
+        },
+        "effects": [
+          {
+            "kind": "recovery-log.append",
+            "entry": "effect-escalated",
+            "workId": "w7"
+          }
+        ],
+        "forbidden": ["exclusivity.release", "launch", "send"]
+      }
+    }
+  ]
+}

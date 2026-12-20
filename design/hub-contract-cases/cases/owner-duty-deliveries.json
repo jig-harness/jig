@@ -1,0 +1,902 @@
+{
+  "given": {
+    "hosts": {
+      "11111111111111111111111111111111": {
+        "grantRevision": 11,
+        "grantExpiresAtMs": 1765901400000,
+        "repos": ["sandbox/app"],
+        "incarnation": "boot-2",
+        "ownerEligible": true
+      }
+    },
+    "ownerLeases": {
+      "sandbox/app": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "ownerGeneration": 3,
+        "leaseExpiresAtMs": 1765901400000
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "notice-duty-excludes-stale-owner-generation",
+      "title": "The host feed delivers the current notice offer and filters out the offer for the superseded owner generation.",
+      "operation": {
+        "opId": "OP-HOST-10",
+        "kind": "duty.notice",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["dispatcher:owner-notices-and-duties"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-10--dutynotice-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "feed": {
+          "20": {
+            "kind": "duty.offered",
+            "v": 1,
+            "id": "event-20",
+            "payload": {
+              "streamSeq": 20,
+              "offerId": "88888888888888888888888888888888",
+              "workId": "duty-w7",
+              "repo": "sandbox/app",
+              "dutyKind": "notice",
+              "target": {
+                "dutyKind": "notice",
+                "noticeKey": "linger",
+                "occurrenceId": "notice-7"
+              },
+              "ownerGeneration": 2,
+              "evidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 11,
+              "offerExpiresAtMs": 1765901400000
+            }
+          },
+          "21": {
+            "kind": "duty.offered",
+            "v": 1,
+            "id": "event-21",
+            "payload": {
+              "streamSeq": 21,
+              "offerId": "77777777777777777777777777777777",
+              "workId": "duty-w7",
+              "repo": "sandbox/app",
+              "dutyKind": "notice",
+              "target": {
+                "dutyKind": "notice",
+                "noticeKey": "linger",
+                "occurrenceId": "notice-7"
+              },
+              "ownerGeneration": 3,
+              "evidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 11,
+              "offerExpiresAtMs": 1765901400000
+            }
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "host.feed",
+          "v": 1,
+          "id": "notice-duty-excludes-stale-owner-generation",
+          "payload": {
+            "cursor": null,
+            "waitMs": 0
+          }
+        },
+        "route": "POST /v1/feed"
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "host.batch",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "notice-duty-excludes-stale-owner-generation",
+          "payload": {
+            "cursor": {
+              "$type": "string"
+            },
+            "grantRevision": 11,
+            "grantExpiresAtMs": 1765901400000,
+            "serverTimeMs": 1765900500000,
+            "events": [
+              {
+                "kind": "duty.offered",
+                "v": 1,
+                "id": "event-21",
+                "payload": {
+                  "streamSeq": 21,
+                  "offerId": "77777777777777777777777777777777",
+                  "workId": "duty-w7",
+                  "repo": "sandbox/app",
+                  "dutyKind": "notice",
+                  "target": {
+                    "dutyKind": "notice",
+                    "noticeKey": "linger",
+                    "occurrenceId": "notice-7"
+                  },
+                  "ownerGeneration": 3,
+                  "evidenceRevision": 81,
+                  "evaluationGeneration": 12,
+                  "grantRevision": 11,
+                  "offerExpiresAtMs": 1765901400000
+                }
+              }
+            ]
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["launch", "send"]
+      }
+    },
+    {
+      "id": "labels-duty-excludes-stale-owner-generation",
+      "title": "The host feed delivers the current labels offer and filters out the offer for the superseded owner generation.",
+      "operation": {
+        "opId": "OP-HOST-11",
+        "kind": "duty.labels",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["cli:dispatch labels"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-11--dutylabels-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "feed": {
+          "20": {
+            "kind": "duty.offered",
+            "v": 1,
+            "id": "event-20",
+            "payload": {
+              "streamSeq": 20,
+              "offerId": "88888888888888888888888888888888",
+              "workId": "duty-w7",
+              "repo": "sandbox/app",
+              "dutyKind": "labels",
+              "target": {
+                "dutyKind": "labels",
+                "prNumber": 7,
+                "labelDelta": {
+                  "add": ["jig:ready"],
+                  "remove": ["jig:driving"]
+                }
+              },
+              "ownerGeneration": 2,
+              "evidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 11,
+              "offerExpiresAtMs": 1765901400000
+            }
+          },
+          "21": {
+            "kind": "duty.offered",
+            "v": 1,
+            "id": "event-21",
+            "payload": {
+              "streamSeq": 21,
+              "offerId": "77777777777777777777777777777777",
+              "workId": "duty-w7",
+              "repo": "sandbox/app",
+              "dutyKind": "labels",
+              "target": {
+                "dutyKind": "labels",
+                "prNumber": 7,
+                "labelDelta": {
+                  "add": ["jig:ready"],
+                  "remove": ["jig:driving"]
+                }
+              },
+              "ownerGeneration": 3,
+              "evidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 11,
+              "offerExpiresAtMs": 1765901400000
+            }
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "host.feed",
+          "v": 1,
+          "id": "labels-duty-excludes-stale-owner-generation",
+          "payload": {
+            "cursor": null,
+            "waitMs": 0
+          }
+        },
+        "route": "POST /v1/feed"
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "host.batch",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "labels-duty-excludes-stale-owner-generation",
+          "payload": {
+            "cursor": {
+              "$type": "string"
+            },
+            "grantRevision": 11,
+            "grantExpiresAtMs": 1765901400000,
+            "serverTimeMs": 1765900500000,
+            "events": [
+              {
+                "kind": "duty.offered",
+                "v": 1,
+                "id": "event-21",
+                "payload": {
+                  "streamSeq": 21,
+                  "offerId": "77777777777777777777777777777777",
+                  "workId": "duty-w7",
+                  "repo": "sandbox/app",
+                  "dutyKind": "labels",
+                  "target": {
+                    "dutyKind": "labels",
+                    "prNumber": 7,
+                    "labelDelta": {
+                      "add": ["jig:ready"],
+                      "remove": ["jig:driving"]
+                    }
+                  },
+                  "ownerGeneration": 3,
+                  "evidenceRevision": 81,
+                  "evaluationGeneration": 12,
+                  "grantRevision": 11,
+                  "offerExpiresAtMs": 1765901400000
+                }
+              }
+            ]
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["launch", "send"]
+      }
+    },
+    {
+      "id": "board-duty-excludes-stale-owner-generation",
+      "title": "The host feed delivers the current board offer and filters out the offer for the superseded owner generation.",
+      "operation": {
+        "opId": "OP-HOST-12",
+        "kind": "duty.board",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["dispatcher:draft-and-ready"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-12--dutyboard-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "feed": {
+          "20": {
+            "kind": "duty.offered",
+            "v": 1,
+            "id": "event-20",
+            "payload": {
+              "streamSeq": 20,
+              "offerId": "88888888888888888888888888888888",
+              "workId": "duty-w7",
+              "repo": "sandbox/app",
+              "dutyKind": "board",
+              "target": {
+                "dutyKind": "board",
+                "itemId": "issue-7",
+                "boardState": "pr_open"
+              },
+              "ownerGeneration": 2,
+              "evidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 11,
+              "offerExpiresAtMs": 1765901400000
+            }
+          },
+          "21": {
+            "kind": "duty.offered",
+            "v": 1,
+            "id": "event-21",
+            "payload": {
+              "streamSeq": 21,
+              "offerId": "77777777777777777777777777777777",
+              "workId": "duty-w7",
+              "repo": "sandbox/app",
+              "dutyKind": "board",
+              "target": {
+                "dutyKind": "board",
+                "itemId": "issue-7",
+                "boardState": "pr_open"
+              },
+              "ownerGeneration": 3,
+              "evidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 11,
+              "offerExpiresAtMs": 1765901400000
+            }
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "host.feed",
+          "v": 1,
+          "id": "board-duty-excludes-stale-owner-generation",
+          "payload": {
+            "cursor": null,
+            "waitMs": 0
+          }
+        },
+        "route": "POST /v1/feed"
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "host.batch",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "board-duty-excludes-stale-owner-generation",
+          "payload": {
+            "cursor": {
+              "$type": "string"
+            },
+            "grantRevision": 11,
+            "grantExpiresAtMs": 1765901400000,
+            "serverTimeMs": 1765900500000,
+            "events": [
+              {
+                "kind": "duty.offered",
+                "v": 1,
+                "id": "event-21",
+                "payload": {
+                  "streamSeq": 21,
+                  "offerId": "77777777777777777777777777777777",
+                  "workId": "duty-w7",
+                  "repo": "sandbox/app",
+                  "dutyKind": "board",
+                  "target": {
+                    "dutyKind": "board",
+                    "itemId": "issue-7",
+                    "boardState": "pr_open"
+                  },
+                  "ownerGeneration": 3,
+                  "evidenceRevision": 81,
+                  "evaluationGeneration": 12,
+                  "grantRevision": 11,
+                  "offerExpiresAtMs": 1765901400000
+                }
+              }
+            ]
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["launch", "send"]
+      }
+    },
+    {
+      "id": "steward-duty-excludes-stale-owner-generation",
+      "title": "The host feed delivers the current steward offer and filters out the offer for the superseded owner generation.",
+      "operation": {
+        "opId": "OP-HOST-13",
+        "kind": "duty.steward",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:steward"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-13--dutysteward-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "feed": {
+          "20": {
+            "kind": "duty.offered",
+            "v": 1,
+            "id": "event-20",
+            "payload": {
+              "streamSeq": 20,
+              "offerId": "88888888888888888888888888888888",
+              "workId": "duty-w7",
+              "repo": "sandbox/app",
+              "dutyKind": "steward",
+              "target": {
+                "dutyKind": "steward",
+                "prNumber": 7
+              },
+              "ownerGeneration": 2,
+              "evidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 11,
+              "offerExpiresAtMs": 1765901400000
+            }
+          },
+          "21": {
+            "kind": "duty.offered",
+            "v": 1,
+            "id": "event-21",
+            "payload": {
+              "streamSeq": 21,
+              "offerId": "77777777777777777777777777777777",
+              "workId": "duty-w7",
+              "repo": "sandbox/app",
+              "dutyKind": "steward",
+              "target": {
+                "dutyKind": "steward",
+                "prNumber": 7
+              },
+              "ownerGeneration": 3,
+              "evidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 11,
+              "offerExpiresAtMs": 1765901400000
+            }
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "host.feed",
+          "v": 1,
+          "id": "steward-duty-excludes-stale-owner-generation",
+          "payload": {
+            "cursor": null,
+            "waitMs": 0
+          }
+        },
+        "route": "POST /v1/feed"
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "host.batch",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "steward-duty-excludes-stale-owner-generation",
+          "payload": {
+            "cursor": {
+              "$type": "string"
+            },
+            "grantRevision": 11,
+            "grantExpiresAtMs": 1765901400000,
+            "serverTimeMs": 1765900500000,
+            "events": [
+              {
+                "kind": "duty.offered",
+                "v": 1,
+                "id": "event-21",
+                "payload": {
+                  "streamSeq": 21,
+                  "offerId": "77777777777777777777777777777777",
+                  "workId": "duty-w7",
+                  "repo": "sandbox/app",
+                  "dutyKind": "steward",
+                  "target": {
+                    "dutyKind": "steward",
+                    "prNumber": 7
+                  },
+                  "ownerGeneration": 3,
+                  "evidenceRevision": 81,
+                  "evaluationGeneration": 12,
+                  "grantRevision": 11,
+                  "offerExpiresAtMs": 1765901400000
+                }
+              }
+            ]
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["launch", "send"]
+      }
+    },
+    {
+      "id": "reflection-duty-excludes-stale-owner-generation",
+      "title": "The host feed delivers the current reflection offer and filters out the offer for the superseded owner generation.",
+      "operation": {
+        "opId": "OP-HOST-14",
+        "kind": "duty.reflection",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:reflect"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-14--dutyreflection-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "feed": {
+          "20": {
+            "kind": "duty.offered",
+            "v": 1,
+            "id": "event-20",
+            "payload": {
+              "streamSeq": 20,
+              "offerId": "88888888888888888888888888888888",
+              "workId": "duty-w7",
+              "repo": "sandbox/app",
+              "dutyKind": "reflection",
+              "target": {
+                "dutyKind": "reflection",
+                "prNumber": 7
+              },
+              "ownerGeneration": 2,
+              "evidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 11,
+              "offerExpiresAtMs": 1765901400000
+            }
+          },
+          "21": {
+            "kind": "duty.offered",
+            "v": 1,
+            "id": "event-21",
+            "payload": {
+              "streamSeq": 21,
+              "offerId": "77777777777777777777777777777777",
+              "workId": "duty-w7",
+              "repo": "sandbox/app",
+              "dutyKind": "reflection",
+              "target": {
+                "dutyKind": "reflection",
+                "prNumber": 7
+              },
+              "ownerGeneration": 3,
+              "evidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 11,
+              "offerExpiresAtMs": 1765901400000
+            }
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "host.feed",
+          "v": 1,
+          "id": "reflection-duty-excludes-stale-owner-generation",
+          "payload": {
+            "cursor": null,
+            "waitMs": 0
+          }
+        },
+        "route": "POST /v1/feed"
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "host.batch",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "reflection-duty-excludes-stale-owner-generation",
+          "payload": {
+            "cursor": {
+              "$type": "string"
+            },
+            "grantRevision": 11,
+            "grantExpiresAtMs": 1765901400000,
+            "serverTimeMs": 1765900500000,
+            "events": [
+              {
+                "kind": "duty.offered",
+                "v": 1,
+                "id": "event-21",
+                "payload": {
+                  "streamSeq": 21,
+                  "offerId": "77777777777777777777777777777777",
+                  "workId": "duty-w7",
+                  "repo": "sandbox/app",
+                  "dutyKind": "reflection",
+                  "target": {
+                    "dutyKind": "reflection",
+                    "prNumber": 7
+                  },
+                  "ownerGeneration": 3,
+                  "evidenceRevision": 81,
+                  "evaluationGeneration": 12,
+                  "grantRevision": 11,
+                  "offerExpiresAtMs": 1765901400000
+                }
+              }
+            ]
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["launch", "send"]
+      }
+    },
+    {
+      "id": "epic-accept-duty-excludes-stale-owner-generation",
+      "title": "The host feed delivers the current epic-accept offer and filters out the offer for the superseded owner generation.",
+      "operation": {
+        "opId": "OP-HOST-15",
+        "kind": "duty.epic-accept",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:accept-epic"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-15--dutyepic-accept-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "feed": {
+          "20": {
+            "kind": "duty.offered",
+            "v": 1,
+            "id": "event-20",
+            "payload": {
+              "streamSeq": 20,
+              "offerId": "88888888888888888888888888888888",
+              "workId": "duty-w7",
+              "repo": "sandbox/app",
+              "dutyKind": "epic-accept",
+              "target": {
+                "dutyKind": "epic-accept",
+                "epicId": "epic-7"
+              },
+              "ownerGeneration": 2,
+              "evidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 11,
+              "offerExpiresAtMs": 1765901400000
+            }
+          },
+          "21": {
+            "kind": "duty.offered",
+            "v": 1,
+            "id": "event-21",
+            "payload": {
+              "streamSeq": 21,
+              "offerId": "77777777777777777777777777777777",
+              "workId": "duty-w7",
+              "repo": "sandbox/app",
+              "dutyKind": "epic-accept",
+              "target": {
+                "dutyKind": "epic-accept",
+                "epicId": "epic-7"
+              },
+              "ownerGeneration": 3,
+              "evidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 11,
+              "offerExpiresAtMs": 1765901400000
+            }
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "host.feed",
+          "v": 1,
+          "id": "epic-accept-duty-excludes-stale-owner-generation",
+          "payload": {
+            "cursor": null,
+            "waitMs": 0
+          }
+        },
+        "route": "POST /v1/feed"
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "host.batch",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "epic-accept-duty-excludes-stale-owner-generation",
+          "payload": {
+            "cursor": {
+              "$type": "string"
+            },
+            "grantRevision": 11,
+            "grantExpiresAtMs": 1765901400000,
+            "serverTimeMs": 1765900500000,
+            "events": [
+              {
+                "kind": "duty.offered",
+                "v": 1,
+                "id": "event-21",
+                "payload": {
+                  "streamSeq": 21,
+                  "offerId": "77777777777777777777777777777777",
+                  "workId": "duty-w7",
+                  "repo": "sandbox/app",
+                  "dutyKind": "epic-accept",
+                  "target": {
+                    "dutyKind": "epic-accept",
+                    "epicId": "epic-7"
+                  },
+                  "ownerGeneration": 3,
+                  "evidenceRevision": 81,
+                  "evaluationGeneration": 12,
+                  "grantRevision": 11,
+                  "offerExpiresAtMs": 1765901400000
+                }
+              }
+            ]
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["launch", "send"]
+      }
+    },
+    {
+      "id": "red-base-check-duty-excludes-stale-owner-generation",
+      "title": "The host feed delivers the current red-base-check offer and filters out the offer for the superseded owner generation.",
+      "operation": {
+        "opId": "OP-HOST-16",
+        "kind": "duty.maintenance",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["dispatcher:red-base"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-16--dutymaintenance-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "feed": {
+          "20": {
+            "kind": "duty.offered",
+            "v": 1,
+            "id": "event-20",
+            "payload": {
+              "streamSeq": 20,
+              "offerId": "88888888888888888888888888888888",
+              "workId": "duty-w7",
+              "repo": "sandbox/app",
+              "dutyKind": "red-base-check",
+              "target": {
+                "dutyKind": "red-base-check",
+                "defaultBranchSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              },
+              "ownerGeneration": 2,
+              "evidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 11,
+              "offerExpiresAtMs": 1765901400000
+            }
+          },
+          "21": {
+            "kind": "duty.offered",
+            "v": 1,
+            "id": "event-21",
+            "payload": {
+              "streamSeq": 21,
+              "offerId": "77777777777777777777777777777777",
+              "workId": "duty-w7",
+              "repo": "sandbox/app",
+              "dutyKind": "red-base-check",
+              "target": {
+                "dutyKind": "red-base-check",
+                "defaultBranchSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              },
+              "ownerGeneration": 3,
+              "evidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 11,
+              "offerExpiresAtMs": 1765901400000
+            }
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "host.feed",
+          "v": 1,
+          "id": "red-base-check-duty-excludes-stale-owner-generation",
+          "payload": {
+            "cursor": null,
+            "waitMs": 0
+          }
+        },
+        "route": "POST /v1/feed"
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "host.batch",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "red-base-check-duty-excludes-stale-owner-generation",
+          "payload": {
+            "cursor": {
+              "$type": "string"
+            },
+            "grantRevision": 11,
+            "grantExpiresAtMs": 1765901400000,
+            "serverTimeMs": 1765900500000,
+            "events": [
+              {
+                "kind": "duty.offered",
+                "v": 1,
+                "id": "event-21",
+                "payload": {
+                  "streamSeq": 21,
+                  "offerId": "77777777777777777777777777777777",
+                  "workId": "duty-w7",
+                  "repo": "sandbox/app",
+                  "dutyKind": "red-base-check",
+                  "target": {
+                    "dutyKind": "red-base-check",
+                    "defaultBranchSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                  },
+                  "ownerGeneration": 3,
+                  "evidenceRevision": 81,
+                  "evaluationGeneration": 12,
+                  "grantRevision": 11,
+                  "offerExpiresAtMs": 1765901400000
+                }
+              }
+            ]
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["launch", "send"]
+      }
+    }
+  ]
+}

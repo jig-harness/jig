@@ -1,5 +1,9 @@
 /** Narrow, deterministic decisions for the cutover contract cases. */
 import { isRecord } from "../../../lib/record.ts";
+import { hostRoutes } from "./cutover-host.ts";
+import { intakeRoutes } from "./cutover-intake.ts";
+import { recoveryRoutes } from "./cutover-recovery.ts";
+import { streamRoutes } from "./cutover-stream.ts";
 import { identityRoutes } from "./cutover-identity.ts";
 import type { Fault } from "./cases.ts";
 import type { Effect, Observation } from "./judge.ts";
@@ -110,14 +114,29 @@ function log(entry: string, workId: unknown): Effect {
 }
 
 function feed(ctx: Context): Observation {
-  const events = ctx
-    .rows("feed")
-    .filter((event) => ctx.scoped(ctx.host.repos, record(event.payload).repo));
-  return ctx.reply("host.batch", {
-    cursor: null,
-    ...ctx.grant(ctx.host),
-    events,
+  const events = ctx.rows("feed").filter((event) => {
+    const payload = record(event.payload);
+    return (
+      ctx.scoped(ctx.host.repos, payload.repo) &&
+      (event.kind !== "duty.offered" || servesDuty(ctx, payload))
+    );
   });
+  const cursor = events.length
+    ? `feed-${String(record(events.at(-1)?.payload).streamSeq)}`
+    : null;
+  return ctx.reply("host.batch", { cursor, ...ctx.grant(ctx.host), events });
+}
+
+function servesDuty(ctx: Context, payload: Row): boolean {
+  const owner = ctx.row("ownerLeases", payload.repo);
+  return (
+    ctx.scoped([true], ctx.host.ownerEligible) &&
+    ctx.scoped([owner.hostId], ctx.caller.hostId) &&
+    ctx.scoped([owner.incarnation], ctx.caller.incarnation) &&
+    ctx.scoped([owner.ownerGeneration], payload.ownerGeneration) &&
+    Number(owner.leaseExpiresAtMs) > ctx.now &&
+    Number(payload.offerExpiresAtMs) > ctx.now
+  );
 }
 
 function renew(ctx: Context): Observation {
@@ -409,6 +428,10 @@ function webhook(ctx: Context, source: "github" | "linear"): Observation {
 
 const routes: Record<string, Decision> = {
   ...identityRoutes,
+  ...hostRoutes,
+  ...intakeRoutes,
+  ...recoveryRoutes,
+  ...streamRoutes,
   "POST /webhooks/github": (ctx) => webhook(ctx, "github"),
   "POST /webhooks/linear": (ctx) => webhook(ctx, "linear"),
   "POST /feed/requests/retry": retry,

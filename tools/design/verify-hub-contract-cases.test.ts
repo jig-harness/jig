@@ -94,6 +94,18 @@ describe("the independent contract cases", () => {
     ],
     refusal: ["consume-replayed", /status: expected 409, got 200/u],
     transaction: ["claim-stale-revision", /forbidden recovery-log\.append/u],
+    protocol: [
+      "viewer-hello-requires-shared-version",
+      /status: expected 426, got 200/u,
+    ],
+    cursor: [
+      "viewer-intermediate-part-has-no-cursor",
+      /payload\.cursor: expected null/u,
+    ],
+    exclusivity: [
+      "effect-escalate-keeps-uncertain-lock",
+      /exclusivityHeld: expected true, got false/u,
+    ],
   };
   for (const fault of FAULTS) {
     test(`a changed ${fault} fails its matching case`, () => {
@@ -234,6 +246,16 @@ describe("the independent contract cases", () => {
     ).toEqual([]);
   });
 
+  test("a duty case must expect a delivery of its own kind", () => {
+    const notice = caseNamed("notice-duty-excludes-stale-owner-generation");
+    const labels = caseNamed("labels-duty-excludes-stale-owner-generation");
+    expect(
+      mappingIssues({ ...notice, expect: labels.expect }, protocol, ROOT),
+    ).toEqual([
+      "notice-duty-excludes-stale-owner-generation: expected a delivery for duty.notice",
+    ]);
+  });
+
   test("an explicit route must name a signature of the operation", () => {
     const c = caseNamed("claim-granted");
     expect(
@@ -279,7 +301,7 @@ describe("the independent contract cases", () => {
       "x: unknown field extra",
     ]);
     expect(parseCase({ ...c, catches: ["timing"] }, "x")).toEqual([
-      "x: catches must list faults from grant, field-type, refusal, transaction",
+      `x: catches must list faults from ${FAULTS.join(", ")}`,
     ]);
   });
 });

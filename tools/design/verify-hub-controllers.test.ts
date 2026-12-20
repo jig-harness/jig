@@ -677,6 +677,10 @@ describe("the check", () => {
     expect([...report.exercised].sort()).toEqual(expected);
     expect(new Set(report.exercised).size).toBe(report.exercised.length);
     expect(report.counts.requests).toBeGreaterThan(0);
+    expect(report.owedCases).toEqual([]);
+    expect(report.caseExceptions).toEqual([
+      "OP-VIEW-06 feed.watch: CLI JSON Lines output; snapshot and changes carry the Hub traffic",
+    ]);
   });
 
   test("a merged batch cannot owe a cutover Hub case", async () => {
@@ -685,7 +689,7 @@ describe("the check", () => {
         lines.map((line) =>
           line.startsWith("| M5 |")
             ? line.replace(/ open \|$/u, " merged |")
-            : line,
+            : line.replace("`owner-lease-rejects-contributor`", "owed"),
         ),
       ),
     });

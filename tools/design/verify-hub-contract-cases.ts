@@ -28,6 +28,7 @@ import {
   mappingIssues,
   registryEntry,
   type Protocol,
+  wireEntry,
 } from "./hub-contract/cases.ts";
 import { judge, type Observation } from "./hub-contract/judge.ts";
 import type { ContractSubject } from "./hub-contract/stand-in.ts";
@@ -56,7 +57,7 @@ function replySchema(
 ): string | undefined {
   if (kind === "error") return ERROR_SCHEMA;
   if (kind === "effect.refused") return REFUSED_SCHEMA;
-  const entry = registryEntry(c, protocol);
+  const entry = wireEntry(c, protocol);
   return entry?.replyKind === kind ? entry?.replySchemaRef : undefined;
 }
 

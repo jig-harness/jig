@@ -27,6 +27,9 @@ export const FAULTS = [
   "field-type",
   "refusal",
   "transaction",
+  "protocol",
+  "cursor",
+  "exclusivity",
 ] as const;
 export type Fault = (typeof FAULTS)[number];
 
@@ -478,6 +481,79 @@ export function registryEntry(
   return { ...signature, kind, route, audience };
 }
 
+/** The registered request carrying a Hub-to-host delivery, or the case itself. */
+export function wireEntry(
+  c: ContractCase,
+  protocol: Protocol,
+): RegistryEntry | undefined {
+  const entry = registryEntry(c, protocol);
+  const event = protocol.signatures.find(
+    (s) =>
+      s.opId === c.operation.opId &&
+      s.endpoints.some(
+        (e) =>
+          e.route === entry?.route &&
+          e.listener === c.operation.audience &&
+          e.direction === "hub-to-client",
+      ),
+  );
+  if (!event?.requestKind) return entry;
+  const carrier = protocol.signatures.find(
+    (s) =>
+      s.endpoints.some(
+        (e) =>
+          e.route === entry?.route &&
+          e.listener === c.operation.audience &&
+          e.direction === "client-to-hub",
+      ) &&
+      s.events.some(
+        (message) =>
+          message.kind === event.requestKind &&
+          message.schemaRef === event.requestSchemaRef,
+      ),
+  );
+  return carrier && entry
+    ? {
+        ...carrier,
+        route: entry.route,
+        kind: carrier.name,
+        audience: entry.audience,
+      }
+    : entry;
+}
+
+const MAINTENANCE_DUTIES = [
+  "followup-settle",
+  "progress-review",
+  "conflict-rate-refresh",
+  "red-base-check",
+  "release-tag",
+];
+
+function deliveryIssues(c: ContractCase): string[] {
+  if (!c.operation.kind.startsWith("duty.")) return [];
+  const kind = c.operation.kind.slice("duty.".length);
+  const reply = isRecord(c.expect.reply) ? c.expect.reply.payload : undefined;
+  const events = isRecord(reply) ? reply.events : undefined;
+  const kinds = kind === "maintenance" ? MAINTENANCE_DUTIES : [kind];
+  const matches =
+    Array.isArray(events) &&
+    events.some((event) => {
+      const payload =
+        isRecord(event) && event.kind === "duty.offered"
+          ? event.payload
+          : undefined;
+      return (
+        isRecord(payload) &&
+        typeof payload.dutyKind === "string" &&
+        kinds.includes(payload.dutyKind)
+      );
+    });
+  return matches
+    ? []
+    : [`${c.id}: expected a delivery for ${c.operation.kind}`];
+}
+
 /** How a case's mapping to the protocol and workflows fails, if it does. */
 export function mappingIssues(
   c: ContractCase,
@@ -497,7 +573,8 @@ export function mappingIssues(
     ...identityIssues(c, entry),
     ...workflowIssues(c, protocol),
     ...sourceIssues(c, root),
-    ...requestIssues(c, protocol, entry),
+    ...requestIssues(c, protocol, wireEntry(c, protocol) ?? entry),
+    ...deliveryIssues(c),
   ];
 }
 
