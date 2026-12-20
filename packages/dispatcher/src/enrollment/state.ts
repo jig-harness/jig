@@ -31,7 +31,6 @@ export interface Enrollment extends HubPin {
   readonly recoveryEpoch: number;
   readonly hostId: string;
   readonly role: "dispatcher" | "integration";
-  readonly ownerEligible: boolean;
   readonly credentialId: string;
   readonly credentialSecret: string;
   readonly privateKey: string;

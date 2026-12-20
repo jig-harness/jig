@@ -247,6 +247,17 @@ export function keyIsEnrolled(
   );
 }
 
+/** A dispatcher runs work and an integration reports sources. Neither may hold
+ * the other's access. */
+export function scopeFits(
+  role: StoredEnrollment["role"],
+  scope: HostScope,
+): boolean {
+  return role === "integration"
+    ? scope.queues.length === 0
+    : !scope.integrationNamespaces?.length && !scope.sourceBindings?.length;
+}
+
 const namespaced = (kind: string, values: readonly string[] = []) =>
   values.map((value) => `${kind}:${value}`);
 

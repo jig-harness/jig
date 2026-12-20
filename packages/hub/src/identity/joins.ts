@@ -1,7 +1,6 @@
 // Scope: the three requests of a host that has no credential yet (OP-ID-02,
 // OP-ID-04 and OP-ID-05). An administrator's approval stands between them.
 import {
-  type HostScope,
   isJoinRedeemRequest,
   isJoinStartRequest,
   isJoinStatusRequest,
@@ -14,6 +13,7 @@ import {
 } from "@jig/protocol/host-proof";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler } from "../server/types.ts";
+import { scopeFits } from "../storage/enrollment-records.ts";
 import { hostPartition } from "../storage/records.ts";
 import { approvedJoin } from "./authentication.ts";
 import { type IdentityContext, joinGrantToken, secretHash } from "./context.ts";
@@ -54,14 +54,6 @@ export function checkKey(
   if (!key || keyFingerprint(wire) !== fingerprint)
     throw new RequestRefusal("invalid-request");
   return key;
-}
-
-/** A dispatcher runs work and an integration reports sources. Neither may ask
- * for the other's access. */
-function scopeFits(role: "dispatcher" | "integration", scope: HostScope) {
-  return role === "integration"
-    ? scope.queues.length === 0
-    : !scope.integrationNamespaces?.length && !scope.sourceBindings?.length;
 }
 
 function checkJoin({ payload }: JoinStartRequest) {

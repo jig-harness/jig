@@ -56,7 +56,8 @@ export function hostLifecycle(
           packageDigest: `sha256:${packageDigest}`,
           protocolVersions: [1],
           capabilities: [],
-          ownerEligible: enrollment.ownerEligible,
+          // The approval decides. These commands take no ownership.
+          ownerEligible: false,
           ...(nextIncarnation
             ? { previousIncarnation: enrollment.incarnation }
             : {}),

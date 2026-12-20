@@ -113,7 +113,7 @@ fingerprint its startup printed, which you bring over another channel:
 
 ```sh
 bun --no-env-file --no-install main.js join --hub https://hub.example \
-  --instance hub --fingerprint sha256:<hub key fingerprint> \
+  --instance hub --fingerprint "sha256:<hub key fingerprint>" \
   --scope scope.json --label builder --slots 4
 ```
 
@@ -123,9 +123,9 @@ fingerprints with the host's screen and approve:
 
 ```sh
 bun --no-env-file --no-install main.js joins hub.json
-bun --no-env-file --no-install main.js approve hub.json <code> \
-  --key-fingerprint sha256:<signing key> \
-  --encryption-key-fingerprint sha256:<encryption key> --owner-eligible
+bun --no-env-file --no-install main.js approve hub.json "<code>" \
+  --key-fingerprint "sha256:<signing key>" \
+  --encryption-key-fingerprint "sha256:<encryption key>" --owner-eligible
 ```
 
 A code lives ten minutes, and five mismatched fingerprints end it. The host

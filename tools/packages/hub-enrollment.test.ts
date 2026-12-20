@@ -105,7 +105,10 @@ test("an approval needs both fingerprints and grants at most what was asked", as
   const narrow = { repositories: ["sample/widgets"], queues: [] };
   expect(
     await host.join(request, { scope: narrow, ownerEligible: false }),
-  ).toMatchObject({ scope: narrow, ownerEligible: false });
+  ).toMatchObject({ scope: narrow });
+  expect(hub.admin.hosts()).toMatchObject([
+    { scope: narrow, ownerEligible: false },
+  ]);
 });
 
 test("a join that nobody approves runs out", async () => {
@@ -194,6 +197,22 @@ test("a new incarnation fences the old one, which can still leave after revocati
       alreadyRevoked: true,
       revokedAtMs: revoked.revokedAtMs,
     });
+});
+
+test("a host that lost its owner eligibility still learns its grant", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  const host = openHost(scratch, hub);
+  const { hostId } = await host.join();
+  expect(hub.admin.hosts()).toMatchObject([{ ownerEligible: true }]);
+  await hub.admin.changeGrant({
+    hostId,
+    scope,
+    ownerEligible: false,
+    actor: "operator",
+  });
+  expect(await host.status()).toMatchObject({ grantRevision: 2 });
+  expect(await host.restart()).toMatchObject({ grantRevision: 3 });
 });
 
 test("a late leave cannot end the enrollment that followed", async () => {
@@ -527,6 +546,17 @@ test("a changed or revoked grant reaches every partition it touches", async () =
       ]),
     );
   expect(access()).toEqual(all(1, 1));
+  // Nor may a later grant give it a queue to take work from.
+  await expect(
+    hub.admin.changeGrant({
+      hostId,
+      scope: { ...poller, queues: ["default"] },
+      ownerEligible: false,
+      actor: "operator",
+    }),
+  ).rejects.toEqual(
+    expect.objectContaining({ failure: refused("outside-scope") }),
+  );
   const narrowed = { ...poller, sourceBindings: [binding("tracker")] };
   expect(
     await hub.admin.changeGrant({

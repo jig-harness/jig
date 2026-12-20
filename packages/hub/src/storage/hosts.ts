@@ -25,6 +25,7 @@ import {
   readEnrollments,
   readRevocation,
   type RevocationReason,
+  scopeFits,
   type StoredCredential,
   type StoredEnrollment,
   writeEnrollment,
@@ -352,7 +353,10 @@ function grantOperations(mutate: RecoveryMutation, clock: () => number) {
       return mutate("directory", [], (tx) => {
         const enrollment = readEnrollment(tx, hostId);
         if (enrollment?.status !== "active") return refuse("not-found");
-        if (enrollment.role === "integration" && ownerEligible)
+        if (
+          !scopeFits(enrollment.role, scope) ||
+          (enrollment.role === "integration" && ownerEligible)
+        )
           return refuse("outside-scope");
         return {
           ...changed,

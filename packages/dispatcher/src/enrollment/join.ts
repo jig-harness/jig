@@ -286,7 +286,6 @@ export async function joinHub(
     recoveryEpoch,
     hostId: enrolled.hostId,
     role,
-    ownerEligible: grant.ownerEligible,
     credentialId: enrolled.credentialId,
     credentialSecret,
     privateKey: exportKey(keys.signing),
