@@ -34,21 +34,23 @@ test.skipIf(!postgres)(
         const start = { ...apis.start, overrides: { sources } };
 
         /** What the enrolled host's feed holds after a cursor. */
-        async function poll(cursor: string | null, waitMs = 0) {
+        async function ask(path: string, message: object) {
           const enrolled = openEnrollmentState(
             join(cwd, "state"),
             config.instanceId,
           ).read();
           if (!enrolled) throw new Error("the host is not enrolled");
-          const message = {
+          const wall = { now: clock.now, sleep: () => Promise.resolve() };
+          return signedBy(enrolled, enrolled, wall, path, message)();
+        }
+
+        async function poll(cursor: string | null, waitMs = 0) {
+          const { status: _status, ...reply } = await ask("/v1/feed", {
             kind: "host.feed",
             v: 1,
             id: "poll",
             payload: { cursor, waitMs },
-          };
-          const wall = { now: clock.now, sleep: () => Promise.resolve() };
-          const send = signedBy(enrolled, enrolled, wall, "/v1/feed", message);
-          const { status: _status, ...reply } = await send();
+          });
           if (!isHostBatchReply(reply))
             throw new Error(`no batch: ${JSON.stringify(reply)}`);
           return reply.payload;
@@ -102,6 +104,47 @@ test.skipIf(!postgres)(
         await serve(async () => {
           expect((await poll(null)).events).toEqual(served?.events ?? []);
           expect((await poll(served?.cursor ?? null)).events).toEqual([]);
+          const event = served?.events[0];
+          if (event?.kind !== "work.offered")
+            throw new Error("nothing was offered");
+          const {
+            offerId,
+            workId,
+            evidenceRevision,
+            evaluationGeneration,
+            grantRevision,
+            target,
+          } = event.payload;
+          const claim = (id: string) =>
+            ask("/v1/work/claim", {
+              kind: "work.claim",
+              v: 1,
+              id,
+              payload: {
+                offerId,
+                workId,
+                expectedEvidenceRevision: evidenceRevision,
+                evaluationGeneration,
+                grantRevision,
+                idempotencyKey: id,
+              },
+            });
+          const granted = await claim("claim");
+          expect(granted).toMatchObject({
+            status: 200,
+            kind: "work.granted",
+            payload: { attempt: 1, target },
+          });
+          const replay = await claim("claim");
+          expect(replay).toMatchObject({
+            status: 200,
+            payload: { attempt: 1, target, replayed: true },
+          });
+          expect(await claim("another-claim")).toMatchObject({
+            status: 409,
+            payload: { code: "offer-expired" },
+          });
+          expect((await poll(null)).events).toEqual([]);
         }, start);
         expect(apis.registry.fake.defects).toEqual([]);
       },

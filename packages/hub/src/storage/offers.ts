@@ -30,6 +30,7 @@ import {
   insertOffer,
   nextAttempt,
   offerBody,
+  offeredEventRow,
   targetKey,
   type WorkOffer,
 } from "./work.ts";
@@ -247,6 +248,14 @@ export function offerOperations(
       return mutate("work", ["directory", ...sources], (tx) =>
         decide(tx, terms, safeInteger(now(), "Hub clock")),
       );
+    },
+
+    /** A claim may need the target again after the offer left the feed. */
+    offeredTarget(offerId: string): OfferedWork["target"] | undefined {
+      return readQuery(() => {
+        const event = offeredEventRow(read, offerId);
+        return event && decodeEvent(event.delta, event.stream_seq).target;
+      });
     },
 
     /** The offers of one host after a position, oldest first. One that was

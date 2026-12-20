@@ -387,11 +387,12 @@ function recordClaim(
   return attemptNo;
 }
 
-function announcedOffer(tx: Queries, offerId: string): boolean {
-  return !!first(
+/** The feed records the target for both the first claim and claim replays. */
+export function offeredEventRow(tx: Queries, offerId: string) {
+  return first<{ delta: string; stream_seq: bigint }>(
     tx,
-    sql`SELECT 1 FROM stream_delta
-    WHERE p='work' AND audience='dispatcher' AND json_extract(delta,'$.offerId')=${offerId}`,
+    sql`SELECT delta,stream_seq FROM stream_delta
+    WHERE p='work' AND audience='dispatcher' AND json_extract(delta,'$.offerId')=${identifier(offerId)}`,
   );
 }
 
@@ -407,7 +408,7 @@ function claim(
   if (!offer) return refuse("work-unavailable");
   if (quarantined(tx, input.nowMs) || !hostGrantMatches(tx, "work", input))
     return refuse("grant-unavailable");
-  const feedOffer = announcedOffer(tx, input.offerId);
+  const feedOffer = offeredEventRow(tx, input.offerId) !== undefined;
   if (
     !body.inputs.every((position) =>
       offerEvidenceMatches(tx, position, feedOffer),
