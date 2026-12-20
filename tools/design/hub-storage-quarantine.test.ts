@@ -446,6 +446,30 @@ test("a restored reservation expires before admissions reopen, also under a fast
   expect(await storageRefusal(restored)).toBe("reservation-expired");
 });
 
+test("a restart after the deadline keeps holding an effect nobody examined", async () => {
+  using f = recoveryFixture();
+  const restored = await restore(f);
+  const { recovered, clock, databasePath } = restored;
+  clock.nowMs = 200 + SIX_MINUTES;
+  const restarted = await storage.recoverHubStorage(
+    { ...f.config, databasePath },
+    {
+      log: f.anchor,
+      coordinator: f.anchor,
+      expectedFence: recovered.fence,
+      reason: "reconcile",
+      now: clock.now,
+    },
+  );
+  if (!restarted.ok) throw new Error(restarted.code);
+  using next = restarted.value;
+  const reopened = { ...restored, recovered: next };
+  expect(next.quarantine()).toEqual({ active: true, endsAtMs: null });
+  expect(await storageRefusal(reopened)).toBe(CODE);
+  expect(await settle(reopened, "escalate")).toMatchObject({ ok: true });
+  expect(next.quarantine()).toEqual({ active: false, endsAtMs: null });
+});
+
 test("a lease renewal during quarantine is answered for each lease and extends nothing", async () => {
   using f = recoveryFixture();
   const restored = await restore(f, { effect: false, ownerLease: true });
