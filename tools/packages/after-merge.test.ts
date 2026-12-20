@@ -407,6 +407,17 @@ test.skipIf(isSkipped)(
           "jig/issue-12-1",
           "jig/issue-12-2",
         ]);
+
+        // That one is merged, and says that it is only a part.
+        tracker.pullText = "Part of #12.";
+        planFollowup(tracker.merge(42, "squash"), 12, { files: [] });
+        await world.told(42, "was merged as");
+        await world.approveFollowup(42);
+        await world.event("released", pullId(42));
+        expect(tracker.issue(12)).toEqual({
+          state: "open",
+          comments: ["Merged for #12."],
+        });
       });
     });
   },

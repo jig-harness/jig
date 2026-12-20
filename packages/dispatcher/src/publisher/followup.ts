@@ -29,6 +29,7 @@ interface Places {
     "prepare" | "isReverted"
   >;
   readonly tracker: Tracker;
+  readonly defaultBranch: string;
   /** The publisher's own. */
   readonly directory: string;
 }
@@ -105,14 +106,33 @@ async function filingsOf(
   return { writes, leftOut };
 }
 
+/** Why this merge does not finish its issue, whatever the agent found. */
+function unfinished(
+  { issue, baseBranch, text }: Awaited<ReturnType<Tracker["merge"]>>,
+  defaultBranch: string,
+): string | undefined {
+  if (baseBranch !== defaultBranch)
+    return `The merge went into ${baseBranch} and not into ${defaultBranch}, so the issue is not closed`;
+  const says = (words: string) =>
+    new RegExp(`\\b(?:${words}):?\\s+\\[?(?:\\S*[/#])?${issue}\\b`, "i").test(
+      text,
+    );
+  return says("part of") && !says("close[sd]?|fix(?:e[sd])?|resolve[sd]?")
+    ? `The pull request is only part of #${issue}, so the issue is not closed`
+    : undefined;
+}
+
 /** Whether the issue may be closed, and why not. */
 function closing(
   asked: readonly Update[],
   arms: ReturnType<typeof readFollowup>["arms"],
   isClosed: boolean,
   isReverted: boolean,
+  partial: string | undefined,
 ) {
+  const isAsked = asked.some(({ action }) => action === "state-transition");
   const leftOut = [
+    ...(partial && isAsked && !isClosed ? [partial] : []),
     ...arms
       .filter(({ status }) => status !== "settled")
       .map(
@@ -128,10 +148,11 @@ function closing(
   const mayClose =
     !isClosed &&
     !isReverted &&
+    !partial &&
     arms.some(
       ({ armId, status }) => armId === "tracker" && status === "settled",
     ) &&
-    asked.some(({ action }) => action === "state-transition");
+    isAsked;
   const writes: TrackerWrite[] = mayClose
     ? [{ action: "state-transition", state: "closed" }]
     : [];
@@ -168,7 +189,7 @@ export async function prepareFollowup(
   prNumber: number,
   proposal: Proposal,
   files: string,
-  { git, tracker, directory }: Places,
+  { git, tracker, defaultBranch, directory }: Places,
 ): Promise<
   Pick<Prepared, "title" | "body" | "baseBranch" | "branch"> & {
     followup: PreparedFollowup;
@@ -176,10 +197,8 @@ export async function prepareFollowup(
 > {
   const { repo, baseSha: mergeSha } = claim;
   const found = readFollowup(claim, proposal, files);
-  const { issue, baseBranch, mergedAtMs } = await tracker.merge(
-    prNumber,
-    mergeSha,
-  );
+  const shown = await tracker.merge(prNumber, mergeSha);
+  const { issue, baseBranch, mergedAtMs } = shown;
   await git.prepare(baseBranch, mergeSha);
   const isReverted = await git.isReverted(mergeSha, prNumber);
   const { isClosed } = await tracker.issue(issue);
@@ -192,7 +211,13 @@ export async function prepareFollowup(
   const filings = await filingsOf(asked, merge, tracker);
   const comment = commentOf(asked, found.summary, isReverted, marks.comment);
   const isSaid = await tracker.commented(issue, marks.comment, mergedAtMs);
-  const close = closing(asked, found.arms, isClosed, isReverted);
+  const close = closing(
+    asked,
+    found.arms,
+    isClosed,
+    isReverted,
+    unfinished(shown, defaultBranch),
+  );
   return {
     title: `Follow up on the merge of #${prNumber}`,
     body: comment.text,

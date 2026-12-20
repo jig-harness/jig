@@ -36,6 +36,8 @@ async function prepare(
     isReverted = false,
     isClosed = false,
     marks = [] as readonly string[],
+    text = "Closes #12.",
+    defaultBranch = "stable",
   } = {},
 ) {
   const artifact = (
@@ -71,7 +73,12 @@ async function prepare(
   const seen = async (...asked: (string | number)[]) =>
     marks.some((mark) => asked.includes(mark)) ? 1 : undefined;
   const shown = {
-    merge: async () => ({ issue: "12", baseBranch: "stable", mergedAtMs: 1 }),
+    merge: async () => ({
+      issue: "12",
+      baseBranch: "stable",
+      text,
+      mergedAtMs: 1,
+    }),
     issue: async () => ({ isClosed, revision: 1 }),
     filed: seen,
     commented: seen,
@@ -82,6 +89,7 @@ async function prepare(
       isReverted: async () => isReverted,
     },
     tracker: shown,
+    defaultBranch,
     directory: scratch,
   });
   const { writes, leftOut } = prepared.followup;
@@ -117,6 +125,28 @@ test("an issue the agent did not settle, or whose merge was reverted, stays open
   expect(reverted.actions).toEqual(["comment"]);
   expect(reverted.body).toContain("reverted");
   expect(reverted.leftOut).toHaveLength(2);
+});
+
+test("an issue that the merge does not finish stays open", async () => {
+  for (const text of [
+    "Part of #12.",
+    "part of: [#12](https://example.test/12)",
+    "Part of https://example.test/example-owner/sample/issues/12",
+    "Closes #123. Part of example-owner/sample#12",
+  ]) {
+    const { actions, leftOut } = await prepare([CLOSE], { text });
+    expect(actions).toEqual(["comment"]);
+    expect(leftOut).toEqual([expect.stringContaining("only part of #12")]);
+  }
+  for (const text of ["", "Part of #123.", "Part of #12. Fixes #12."])
+    expect((await prepare([CLOSE], { text })).actions).toContain(
+      "state-transition",
+    );
+  const elsewhere = await prepare([CLOSE], { defaultBranch: "main" });
+  expect(elsewhere.actions).toEqual(["comment"]);
+  expect(elsewhere.leftOut).toEqual([
+    "The merge went into stable and not into main, so the issue is not closed",
+  ]);
 });
 
 test("whatever is not written is named", async () => {

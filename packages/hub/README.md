@@ -635,7 +635,8 @@ publisher then makes these writes, in this order:
 1. It files one issue for everything that the change left for later.
 2. It comments on the issue.
 3. It closes the issue, when the agent found its criteria met and nothing about
-   the issue blocked.
+   the issue blocked. It leaves the issue open when the pull request says only
+   `Part of` it, or was merged into another branch than the default one.
 
 For this the token also needs write access to the issues of the repositories.
 

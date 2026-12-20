@@ -53,6 +53,8 @@ export function openTracker(forge: Forge, repo: string) {
     afterComment: (() => undefined) as () => Promise<void> | void,
     /** How many requests wrote something. */
     writes: 0,
+    /** What the description of every pull request says. */
+    pullText: "Why.",
   };
 
   function shownPull(number: number) {
@@ -63,7 +65,7 @@ export function openTracker(forge: Forge, repo: string) {
     return Response.json({
       number,
       title: pull.title,
-      body: "Why.",
+      body: state.pullText,
       merged: isMerged,
       merge_commit_sha: isMerged ? end.sha : null,
       merged_at: isMerged ? end.at : null,

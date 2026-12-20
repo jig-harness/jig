@@ -90,6 +90,7 @@ export function githubTracker(api: string, repo: string, token: () => string) {
       return {
         issue: number,
         baseBranch,
+        text: typeof pull.body === "string" ? pull.body : "",
         mergedAtMs: momentOf(pull.merged_at),
       };
     },

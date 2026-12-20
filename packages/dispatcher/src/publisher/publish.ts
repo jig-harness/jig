@@ -282,7 +282,7 @@ export function createPublisher(options: PublisherOptions) {
     const { workId, attempt, followup } = claim;
     const common = { workId, attempt, repo, forge: settings.forge, baseBranch };
     if (followup) {
-      const place = { git, tracker, directory };
+      const place = { git, tracker, directory, defaultBranch: baseBranch };
       const { prNumber } = followup;
       return publication.prepare({
         ...common,
