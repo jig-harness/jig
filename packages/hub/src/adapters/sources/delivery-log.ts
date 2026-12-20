@@ -26,6 +26,8 @@ const DELIVERIES_URL = `${ORIGIN}${DELIVERIES_PATH}`;
 /** The longest one delivery-log request may take. */
 const REQUEST_MS = 10_000;
 const PER_PAGE = 100;
+/** First page URL of GitHub's App webhook delivery log. */
+export const INITIAL_DELIVERIES_URL = `${DELIVERIES_URL}?per_page=${PER_PAGE}`;
 
 export interface GithubDeliveryLogEntry {
   readonly id: number;

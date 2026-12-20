@@ -5,7 +5,7 @@
 // itself, and a stop ends them all between two steps.
 import type { HubClock } from "../core/clock.ts";
 import type { ConfiguredSource, ScanTarget } from "./bound-scope.ts";
-import { faultKind, type OnDefect } from "./defect.ts";
+import { faultKind, type IntakeDefect, type OnDefect } from "./defect.ts";
 import type { DeliveryRepair } from "./delivery-repair.ts";
 import { notifyWork, type WorkNotice } from "./drain.ts";
 import type { ScanRequest, ScanResult } from "./inventory-scan.ts";
@@ -48,6 +48,8 @@ const CHECKS = 4;
 const REPAIR_IDLE_MS = 600_000;
 /** Short settle delay after a transient refusal wake before scanning the log. */
 const REPAIR_SETTLE_MS = 2_000;
+/** Minimum interval between consecutive refusal-woken repair passes. */
+const REPAIR_WAKE_COOLDOWN_MS = 15_000;
 /** Continuation delay when a bounded repair pass left more failed deliveries. */
 const REPAIR_CONTINUE_MS = 10_000;
 /** Fallback retry delay when a delivery-log call failed without a named wait. */
@@ -80,6 +82,8 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   const { signal } = stopping;
   const repairAlarm = wakeable(clock);
   let repairWoken = false;
+  let repairHeldUntilMs = 0;
+  let lastRepairAtMs = Number.NEGATIVE_INFINITY;
   const alarms = new Map(
     sources.flatMap(({ scans }) =>
       scans.map(({ partition }) => [partition, wakeable(clock)]),
@@ -95,11 +99,15 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   );
 
   /** Run one step. A fault in it is reported and ends nothing else. */
-  async function step(partition: string, run: () => Promise<unknown>) {
+  async function step(
+    partition: string,
+    run: () => Promise<unknown>,
+    stage: IntakeDefect["stage"] = "refresh",
+  ) {
     try {
       await run();
     } catch (error) {
-      onDefect({ stage: "refresh", partition, cause: faultKind(error) });
+      onDefect({ stage, partition, cause: faultKind(error) });
     }
   }
 
@@ -225,23 +233,35 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     while (!signal.aborted) {
       if (repairWoken) {
         repairWoken = false;
-        await clock.sleep(REPAIR_SETTLE_MS, signal);
+        const sinceLast = clock.monotonicMs() - lastRepairAtMs;
+        const delayMs = Math.max(
+          REPAIR_SETTLE_MS,
+          REPAIR_WAKE_COOLDOWN_MS - sinceLast,
+        );
+        await clock.sleep(delayMs, signal);
         if (signal.aborted) break;
       }
       let waitMs = REPAIR_IDLE_MS;
-      await step("work", async () => {
-        const outcome = await repair.repairOnce(signal);
-        if (outcome.kind === "partial") waitMs = REPAIR_CONTINUE_MS;
-        else if (outcome.kind === "held") {
-          waitMs =
-            outcome.waitMs === null
-              ? REPAIR_RETRY_MS
-              : Math.min(
-                  REPAIR_IDLE_MS,
-                  Math.max(REPAIR_CONTINUE_MS, outcome.waitMs),
-                );
-        }
-      });
+      repairHeldUntilMs = 0;
+      lastRepairAtMs = clock.monotonicMs();
+      await step(
+        "work",
+        async () => {
+          const outcome = await repair.repairOnce(signal);
+          if (outcome.kind === "partial") waitMs = REPAIR_CONTINUE_MS;
+          else if (outcome.kind === "held") {
+            waitMs =
+              outcome.waitMs === null
+                ? REPAIR_RETRY_MS
+                : Math.min(
+                    REPAIR_IDLE_MS,
+                    Math.max(REPAIR_CONTINUE_MS, outcome.waitMs),
+                  );
+            repairHeldUntilMs = clock.monotonicMs() + waitMs;
+          }
+        },
+        "repair",
+      );
       if (signal.aborted) break;
       await repairAlarm.wait(waitMs, signal);
     }
@@ -262,6 +282,8 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
       for (const alarm of alarms.values()) alarm.wake();
     },
     wakeRepair() {
+      // Never preempt an active held backoff (budget, breaker, or quota wait).
+      if (clock.monotonicMs() < repairHeldUntilMs) return;
       repairWoken = true;
       repairAlarm.wake();
     },

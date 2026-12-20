@@ -484,8 +484,10 @@ it has several rulesets. So the Hub reuses a verified **served** answer for
 16 seconds per configured source, and for at least a minute (up to 26 minutes
 40 seconds at the 100-source limit). A source that moves to another Hub can be
 served that much longer. A verified **unbound** (`outside`) answer is reused
-for at most five seconds, so a newly bound source is accepted on a delivery
-within five seconds and the five-minute background recheck always asks the
+for five seconds on the first check and backs off exponentially up to five
+minutes while the source stays unbound, so a newly bound source is accepted on
+a delivery within five seconds, a permanently unbound source cannot spend the
+registry budget, and the five-minute background recheck always asks the
 registry again regardless of how many sources are configured. An outage is
 never kept as an answer.
 
@@ -582,17 +584,22 @@ and every scan has its own turn, so a busy source holds up no other.
   one small query, and never repeats it. Reads start again only when that
   query is answered.
 - **Delivery repair.** Linear retries refused deliveries itself; GitHub does
-  not. `createDeliveryRepair` runs at startup, within two seconds after a
-  transient GitHub webhook refusal, and every ten minutes in steady state. It
-  lists GitHub's App delivery log (`GET /app/hook/deliveries`) newest-first
-  back to its durable last-good position (`delivery-repair` in the work
-  partition, defaulting to a one-hour lookback on first start), asks GitHub to
-  redeliver only transient failures (`5xx`, `408`, `429`, or `0`/unreachable)
-  for configured repositories whose delivery has not already succeeded, and
-  advances the stored position monotonically across restarts and multi-hour
-  stops. Each pass reads at most 20 list pages and requests at most 50
-  redeliveries, continuing after ten seconds when more remain, all governed
-  under the `github-deliveries` breaker and 600-call hourly budget.
+  not. `createDeliveryRepair` runs at startup, after a transient GitHub
+  webhook refusal (with a two-second settle delay, a 15-second minimum
+  cooldown between refusal-woken passes, and never preempting a held backoff),
+  and every ten minutes in steady state. It skips work while the Hub is
+  fenced, paused or in recovery quarantine. It lists GitHub's App delivery log
+  (`GET /app/hook/deliveries`) newest-first back to its durable last-good
+  position (`delivery-repair` in the work partition, defaulting to a one-hour
+  lookback on first start), asks GitHub to redeliver only transient failures
+  (`5xx`, `408`, `429`, or `0`/unreachable) for configured repositories whose
+  delivery has not already succeeded (capped at three redelivery attempts per
+  delivery identifier), and advances the stored position monotonically across
+  restarts and multi-hour stops. Each pass reads at most 20 list pages (carrying
+  a bounded backfill cursor up to 100 pages across passes when a gap spans more
+  than 20 pages) and requests at most 50 redeliveries, continuing after ten
+  seconds when more remain, all governed under the `github-deliveries` breaker
+  and 600-call hourly budget.
 - **Scans.** It starts a scan of each repository and team every hour. One that
   did not finish starts again after five minutes, or when the hold that stopped
   it ends.

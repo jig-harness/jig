@@ -202,12 +202,18 @@ test("a scan that stopped waits for the hold its source named", async () => {
   await stopped;
 });
 
-test("delivery repair runs on startup, continues after a partial pass, wakes after a refusal, and runs every ten minutes", async () => {
+test("delivery repair runs on startup, continues after a partial pass, respects wake cooldown and held backoffs, and runs every ten minutes", async () => {
   const outcomes: DeliveryRepairOutcome[] = [
     { kind: "partial", scanned: 60, redelivered: 50, remaining: true },
     { kind: "complete", scanned: 10, redelivered: 10, remaining: false },
+    {
+      kind: "held",
+      code: "budget-exhausted",
+      waitMs: 120_000,
+      scanned: 1,
+      redelivered: 0,
+    },
     { kind: "complete", scanned: 1, redelivered: 1, remaining: false },
-    { kind: "complete", scanned: 0, redelivered: 0, remaining: false },
   ];
   const { clock, schedule, times } = await open({
     repair: async () =>
@@ -221,14 +227,29 @@ test("delivery repair runs on startup, continues after a partial pass, wakes aft
   // Startup pass (partial) at t=0 -> continues after 10s -> complete at t=10s.
   await clock.advance(10_000);
   expect(times("repair")).toEqual([0, 10_000]);
-  // Wake from a transient GitHub refusal at t=15s -> settles 2s -> runs at t=17s.
+  // Wake at t=15s -> 15s cooldown from t=10s -> runs at t=25s (and returns held 120s).
   await clock.advance(5_000);
   schedule.wakeRepair();
   await clock.advance(0);
-  await clock.advance(2_000);
-  expect(times("repair")).toEqual([0, 10_000, 17_000]);
-  // Steady-state periodic pass 10 minutes later (t=617s).
+  await clock.advance(9_999);
+  expect(times("repair")).toEqual([0, 10_000]);
+  await clock.advance(1);
+  expect(times("repair")).toEqual([0, 10_000, 25_000]);
+  // Wake during held 120s backoff does NOT preempt the hold.
+  await clock.advance(5_000);
+  schedule.wakeRepair();
+  await clock.advance(114_999);
+  expect(times("repair")).toEqual([0, 10_000, 25_000]);
+  await clock.advance(1);
+  expect(times("repair")).toEqual([0, 10_000, 25_000, 145_000]);
+  // Steady-state periodic pass 10 minutes later.
   await clock.advance(10 * MINUTE_MS);
-  expect(times("repair")).toEqual([0, 10_000, 17_000, 17_000 + 10 * MINUTE_MS]);
+  expect(times("repair")).toEqual([
+    0,
+    10_000,
+    25_000,
+    145_000,
+    145_000 + 10 * MINUTE_MS,
+  ]);
   await schedule[Symbol.asyncDispose]();
 });

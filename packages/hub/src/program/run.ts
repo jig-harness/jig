@@ -87,14 +87,8 @@ function handleWebhookRefusal(
   logger: BoundedLogger,
   intake: SourceIntake | undefined,
 ) {
-  return ({
-    source,
-    code,
-    status,
-    count,
-    codeCount,
-    traceId,
-  }: WebhookRefusal) => {
+  return (refusal: WebhookRefusal) => {
+    const { source, code, status, count, codeCount, traceId } = refusal;
     logger.log({
       level: status >= 500 ? "error" : "warn",
       event: "hub.webhook.refused",
@@ -107,7 +101,11 @@ function handleWebhookRefusal(
         codeCount,
       },
     });
-    if (source === "github" && (status >= 500 || code === "rate-limited")) {
+    if (
+      source === "github" &&
+      code !== "quarantine-active" &&
+      (status >= 500 || code === "rate-limited")
+    ) {
       intake?.notifyGithubRefusal();
     }
   };

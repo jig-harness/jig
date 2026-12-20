@@ -224,6 +224,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       reuse: {
         forMs: reuseFor(sources.length),
         outsideForMs: UNBOUND_REUSE_MS,
+        outsideMaxForMs: 300_000,
         nowMs,
       },
     }),
@@ -295,6 +296,8 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
             forgeId: GITHUB_FORGE,
             log: deliveryLog,
             storage,
+            canAccept: () =>
+              storage.serving() && !(storage.quarantine?.().active ?? false),
             repositoryIds: new Set(
               github.repositories.map(({ repositoryId }) => repositoryId),
             ),

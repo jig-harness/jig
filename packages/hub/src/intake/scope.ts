@@ -30,11 +30,15 @@ export interface BindingScopeOptions {
   readonly instanceId: string;
   /** Keep a verified answer for `forMs` instead of asking the registry at every
    * check. A source that moved away can be served that much longer. When
-   * `outsideForMs` is set, an unbound answer expires sooner so a newly bound
-   * source is accepted promptly. */
+   * `outsideForMs` is set, the first unbound answer expires after
+   * `outsideForMs` and consecutive unbound checks back off exponentially up to
+   * `outsideMaxForMs` (default 5 minutes), so newly bound sources are accepted
+   * within seconds while permanently unbound sources cannot spend the registry
+   * budget. */
   readonly reuse?: {
     readonly forMs: number;
     readonly outsideForMs?: number;
+    readonly outsideMaxForMs?: number;
     readonly nowMs: () => number;
   };
 }
@@ -65,11 +69,18 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
   if (!reuse) return { check: (subject) => verify(options, subject) };
   const { forMs, nowMs } = reuse;
   const outsideForMs = Math.min(forMs, reuse.outsideForMs ?? forMs);
-  const ttlOf = (answer: ScopeAnswer) =>
-    answer.kind === "outside" ? outsideForMs : forMs;
+  const outsideMaxForMs = Math.min(
+    forMs,
+    Math.max(outsideForMs, reuse.outsideMaxForMs ?? 300_000),
+  );
   const kept = new Map<
     string,
-    { readonly answer: ScopeAnswer; readonly askedAtMs: number }
+    {
+      readonly answer: ScopeAnswer;
+      readonly askedAtMs: number;
+      readonly ttlMs: number;
+      readonly outsideStreak: number;
+    }
   >();
   const asking = new Map<string, Promise<ScopeAnswer>>();
 
@@ -88,15 +99,26 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
       const askedAtMs = nowMs();
       const last = kept.get(key);
       const age = last ? askedAtMs - last.askedAtMs : -1;
-      if (last && age >= 0 && age < ttlOf(last.answer)) return last.answer;
+      if (last && age >= 0 && age < last.ttlMs) return last.answer;
       const answer = await ask(key, subject);
       // Webhooks can name any number of sources, so answers past their time go.
       for (const [old, entry] of kept)
-        if (askedAtMs - entry.askedAtMs >= ttlOf(entry.answer))
+        if (old !== key && askedAtMs - entry.askedAtMs >= entry.ttlMs)
           kept.delete(old);
       // An outage proves nothing, so the next check asks again.
-      if (answer.kind === "unavailable") kept.delete(key);
-      else kept.set(key, { answer, askedAtMs });
+      if (answer.kind === "unavailable") {
+        kept.delete(key);
+      } else if (answer.kind === "outside") {
+        const streak =
+          (last?.answer.kind === "outside" ? last.outsideStreak : 0) + 1;
+        const ttlMs = Math.min(
+          outsideMaxForMs,
+          outsideForMs * 2 ** Math.min(streak - 1, 10),
+        );
+        kept.set(key, { answer, askedAtMs, ttlMs, outsideStreak: streak });
+      } else {
+        kept.set(key, { answer, askedAtMs, ttlMs: forMs, outsideStreak: 0 });
+      }
       return answer;
     },
   };

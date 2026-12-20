@@ -349,22 +349,30 @@ describe("newly bound source acceptance and reuse intervals (AC 4)", () => {
 
     expect(await scope.check(subject)).toEqual({ kind: "outside" });
     expect(checks).toBe(1);
-    mode = "served";
+    // Consecutive outside checks back off exponentially (5s -> 10s -> ... -> 5m).
     nowMs += 4_999;
     expect(await scope.check(subject)).toEqual({ kind: "outside" });
     expect(checks).toBe(1);
+    nowMs += 1;
+    expect(await scope.check(subject)).toEqual({ kind: "outside" });
+    expect(checks).toBe(2);
+    // Second outside answer is cached for 10s (not 5s).
+    mode = "served";
+    nowMs += 9_999;
+    expect(await scope.check(subject)).toEqual({ kind: "outside" });
+    expect(checks).toBe(2);
     nowMs += 1;
     expect(await scope.check(subject)).toEqual({
       kind: "served",
       authorityGeneration: 1,
     });
-    expect(checks).toBe(2);
+    expect(checks).toBe(3);
     nowMs += 300_000;
     expect(await scope.check(subject)).toEqual({
       kind: "served",
       authorityGeneration: 1,
     });
-    expect(checks).toBe(2);
+    expect(checks).toBe(3);
   });
 });
 

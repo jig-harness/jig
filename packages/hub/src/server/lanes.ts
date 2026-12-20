@@ -51,12 +51,12 @@ function lanePool(capacity: Record<Lane, number>, retryMs: number) {
   };
 }
 
-function uploadPool() {
+function uploadPool(capacity: Record<Lane, number>) {
   const active = new Map<Lane, Set<() => void>>();
   return function enter(lane: Lane, expire: () => void): () => void {
     const uploads = active.get(lane) ?? new Set<() => void>();
     active.set(lane, uploads);
-    if (uploads.size >= DEFAULT_CAPACITY[lane]) {
+    if (uploads.size >= capacity[lane]) {
       const oldest = uploads.values().next().value;
       if (oldest) {
         uploads.delete(oldest);
@@ -79,9 +79,13 @@ export function createLanes(config: HubLanes = {}) {
       );
     }
   }
+  const ingressCapacity: Record<Lane, number> = {
+    ...DEFAULT_CAPACITY,
+    webhooks: Math.min(DEFAULT_CAPACITY.webhooks, capacity.webhooks),
+  };
   return {
-    upload: uploadPool(),
-    authentication: lanePool(DEFAULT_CAPACITY, retryMs),
+    upload: uploadPool(ingressCapacity),
+    authentication: lanePool(ingressCapacity, retryMs),
     execution: lanePool(capacity, retryMs),
   };
 }

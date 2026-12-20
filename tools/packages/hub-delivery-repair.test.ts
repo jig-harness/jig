@@ -609,4 +609,96 @@ describe("GitHub delivery-log repair (AC 2)", () => {
     });
     expect(fake.listCalls()).toBe(0);
   });
+
+  test("carries a backfill cursor across passes when a gap spans more than maxListPages and caps attempts per GUID", async () => {
+    using opened = openIntakeStorage();
+    const t0 = parseIso("2026-12-20T09:00:00Z");
+    const fake = createFakeGithubLog({ pageSize: 2, nowMs: () => t0 + 30_000 });
+    // 10 entries across 5 pages, with only the oldest (#1) failing and #2..#10 succeeding.
+    fake.append({
+      guid: "deep-fail",
+      delivered_at: isoAt(t0 + 1_000),
+      redelivery: false,
+      status: "connection refused",
+      status_code: 0,
+      repository_id: REPO_ID,
+    });
+    for (let i = 2; i <= 10; i += 1) {
+      fake.append({
+        guid: `ok-${i}`,
+        delivered_at: isoAt(t0 + i * 1_000),
+        redelivery: false,
+        status: "OK",
+        status_code: 202,
+        repository_id: REPO_ID,
+      });
+    }
+
+    const { log } = buildDeliveryLogClient(fake.fetch);
+    const repair = createDeliveryRepair({
+      forgeId: "github.com",
+      log,
+      storage: opened.storage,
+      repositoryIds: new Set([String(REPO_ID)]),
+      nowMs: () => t0 + 20_000,
+      maxListPages: 2,
+      maxAttemptsPerGuid: 2,
+    });
+
+    // Pass 1 reads pages 1..2 (4 entries), carries cursor forward without livelock.
+    expect(await repair.repairOnce()).toEqual({
+      kind: "partial",
+      scanned: 4,
+      redelivered: 0,
+      remaining: true,
+    });
+    // Pass 2 reads pages 3..4 (8 entries total).
+    expect(await repair.repairOnce()).toEqual({
+      kind: "partial",
+      scanned: 8,
+      redelivered: 0,
+      remaining: true,
+    });
+    // Pass 3 reaches page 5 (#1), redelivers #1, and advances watermark to #10!
+    expect(await repair.repairOnce()).toEqual({
+      kind: "complete",
+      scanned: 10,
+      redelivered: 1,
+      remaining: false,
+    });
+    expect(fake.requestedRedeliveries).toEqual([1]);
+    expect(
+      opened.storage.deliveryRepairPosition("github.com")?.lastGoodId,
+    ).toBe(10);
+
+    // If the same GUID keeps failing on subsequent redeliveries, cap attempts at 2.
+    fake.append({
+      guid: "deep-fail",
+      delivered_at: isoAt(t0 + 31_000),
+      redelivery: true,
+      status: "hub-busy",
+      status_code: 503,
+      repository_id: REPO_ID,
+    });
+    expect(await repair.repairOnce()).toEqual({
+      kind: "complete",
+      scanned: 1,
+      redelivered: 1,
+      remaining: false,
+    });
+    fake.append({
+      guid: "deep-fail",
+      delivered_at: isoAt(t0 + 32_000),
+      redelivery: true,
+      status: "hub-busy",
+      status_code: 503,
+      repository_id: REPO_ID,
+    });
+    expect(await repair.repairOnce()).toEqual({
+      kind: "complete",
+      scanned: 1,
+      redelivered: 0,
+      remaining: false,
+    });
+  });
 });
