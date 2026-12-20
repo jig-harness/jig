@@ -133,6 +133,48 @@ describe("Slack Socket Mode connection resilience", () => {
     }
   });
 
+  test("an endpoint that opens and closes at once is retried with a bound", async () => {
+    let opens = 0;
+    const events: string[] = [];
+    const server: ReturnType<typeof Bun.serve<undefined>> =
+      Bun.serve<undefined>({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(request, srv) {
+          if (new URL(request.url).pathname !== "/api/apps.connections.open")
+            return srv.upgrade(request) ? undefined : new Response("no");
+          opens += 1;
+          return Response.json({
+            ok: true,
+            url: `ws://127.0.0.1:${server.port}/socket`,
+          });
+        },
+        websocket: {
+          open: (ws) => ws.close(),
+          message() {
+            // Frames from the client are not needed here.
+          },
+        },
+      });
+    const handle = await startSlackSocketModeClient({
+      appToken: TOKEN,
+      bridge,
+      apiBaseUrl: `http://127.0.0.1:${server.port}/api`,
+      allowLoopbackHttp: true,
+      reconnectDelayMs: 1,
+      maxReconnectAttempts: 3,
+      onDiagnostic: (event) => events.push(`${event.phase}:${event.code}`),
+    });
+    try {
+      await waitUntil(() => events.includes("connect:reconnect-exhausted"));
+      await Bun.sleep(50);
+      expect(opens).toBe(4);
+    } finally {
+      if (handle.ok) await handle.value.stop();
+      server.stop(true);
+    }
+  });
+
   test("a start that fails leaves no reconnect running behind it", async () => {
     let opens = 0;
     const server: ReturnType<typeof Bun.serve> = Bun.serve({

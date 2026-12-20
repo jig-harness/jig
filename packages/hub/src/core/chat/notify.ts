@@ -41,6 +41,11 @@ export interface SlackNotifierOptions {
   }) => void;
 }
 
+interface AcceptedDelivery {
+  readonly status: number;
+  readonly host: string;
+}
+
 function reportDiagnostic(
   report: SlackNotifierOptions["onDiagnostic"],
   phase: "store" | "budget" | "call",
@@ -70,18 +75,6 @@ function mapCallFailure(code: string): NotifyFailureCode {
   return "dependency-unavailable";
 }
 
-function isPostSendBudgetFailure(
-  code: string,
-  requests: 0 | 1,
-  reconciliation: UnsettledBudget | undefined,
-): boolean {
-  return (
-    requests === 1 &&
-    reconciliation?.sent === true &&
-    (code === "budget-unavailable" || code === "reservation-unknown")
-  );
-}
-
 function canonicalArguments(notice: ReadOnlyNotice, text: string): string {
   return JSON.stringify({
     cause: notice.cause,
@@ -102,7 +95,7 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
   async function recordPostSendBudgetFailure(
     deliveryId: string,
     notice: ReadOnlyNotice,
-    accepted: { readonly status: number; readonly host: string },
+    accepted: AcceptedDelivery,
     code: string,
     reconciliation: UnsettledBudget,
   ): Promise<NotifyOutcome> {
@@ -251,10 +244,7 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
 
       let transportRetryAfterMs: number | null = null;
       let transportResult: SlackWebhookSendResult | null = null;
-      let acceptedDelivery: {
-        readonly status: number;
-        readonly host: string;
-      } | null = null;
+      let acceptedDelivery: AcceptedDelivery | null = null;
       const outcome = await governedCall(options.governed, {
         key: notice.destination,
         cost: 1,
@@ -278,38 +268,39 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
         },
       });
 
-      if (!outcome.ok) {
-        const reconciliation = outcome.failure.reconciliation;
-        if (
-          acceptedDelivery !== null &&
-          reconciliation !== undefined &&
-          isPostSendBudgetFailure(
-            outcome.failure.code,
-            outcome.failure.requests,
-            reconciliation,
-          )
-        ) {
+      let accepted: AcceptedDelivery;
+      if (outcome.ok) {
+        accepted = outcome.value;
+      } else {
+        const { failure } = outcome;
+        const sent = acceptedDelivery as AcceptedDelivery | null;
+        if (sent === null) {
+          const last = transportResult as SlackWebhookSendResult | null;
+          const uncertain =
+            failure.requests === 1 &&
+            (last === null ||
+              (last.kind === "remote-failure" && last.cause === "unreachable"));
+          return recordFailure(
+            deliveryId,
+            failure.code,
+            failure.requests,
+            failure.waitMs ?? transportRetryAfterMs,
+            failure.reconciliation,
+            uncertain,
+          );
+        }
+        if (failure.reconciliation !== undefined) {
           return recordPostSendBudgetFailure(
             deliveryId,
             notice,
-            acceptedDelivery,
-            outcome.failure.code,
-            reconciliation,
+            sent,
+            failure.code,
+            failure.reconciliation,
           );
         }
-        const last = transportResult as SlackWebhookSendResult | null;
-        const uncertain =
-          outcome.failure.requests === 1 &&
-          (last === null ||
-            (last.kind === "remote-failure" && last.cause === "unreachable"));
-        return recordFailure(
-          deliveryId,
-          outcome.failure.code,
-          outcome.failure.requests,
-          outcome.failure.waitMs ?? transportRetryAfterMs,
-          reconciliation,
-          uncertain,
-        );
+        // Slack accepted the post before the call ran out of time, so the
+        // notice is delivered and must not become due again.
+        accepted = sent;
       }
 
       const receipt: NotificationReceipt = {
@@ -317,8 +308,8 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
         occurrence: notice.occurrence,
         destination: notice.destination,
         deliveredAtMs: options.governed.clock.wallMs(),
-        status: outcome.value.status,
-        host: outcome.value.host,
+        status: accepted.status,
+        host: accepted.host,
       };
       const saved = await options.store.recordReceipt({ deliveryId, receipt });
       if (!saved.ok) {

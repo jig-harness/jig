@@ -10,7 +10,7 @@ import { createRegistry } from "../../breaker-registry.ts";
 import { createTimeTrust } from "../../clock.ts";
 import type { GovernedDependencies } from "../../governed-call.ts";
 import { createScriptedClock } from "../../__tests__/scripted-clock.ts";
-import { createSlackNotifier } from "../notify.ts";
+import { createSlackNotifier, DEFAULT_NOTIFY_DEADLINE_MS } from "../notify.ts";
 import {
   assertReadOnlyPayload,
   renderReadOnlySlackNotice,
@@ -598,6 +598,34 @@ describe("OP-EXT-01 read-only Slack notifier", () => {
       .join("\n");
     expect(stored).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz");
     expect(stored).not.toContain("secret-value");
+  });
+
+  test("stores the receipt of a post Slack accepted as the call ran out of time", async () => {
+    const { clock, governed } = setupGoverned();
+    let late = 0;
+    let posts = 0;
+    const notifier = createSlackNotifier({
+      governed: {
+        ...governed,
+        clock: { ...clock, monotonicMs: () => clock.monotonicMs() + late },
+      },
+      store: createMemoryDeliveryStore(),
+      transport: {
+        async send() {
+          posts += 1;
+          late += DEFAULT_NOTIFY_DEADLINE_MS;
+          return {
+            kind: "success",
+            value: { status: 200, host: "hooks.slack.example" },
+          };
+        },
+      },
+    });
+    await notifier.notify(sampleNotice());
+    await clock.advance(3_600_000);
+    const replay = await notifier.notify(sampleNotice());
+    expect(replay.ok && replay.value.status).toBe("already-delivered");
+    expect(posts).toBe(1);
   });
 
   test("never re-sends a post whose outcome is unknown, and paces a zero retry delay", async () => {

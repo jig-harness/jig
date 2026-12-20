@@ -33,7 +33,7 @@ export interface SlackSocketModeOptions {
   readonly allowLoopbackHttp?: boolean;
   /** First pause before a reconnect attempt; doubles per attempt up to 30s (default 1s). */
   readonly reconnectDelayMs?: number;
-  /** Attempts per disconnect before the client reports `reconnect-exhausted` (default 6). */
+  /** Attempts without a lasting connection before the client reports `reconnect-exhausted` (default 6). */
   readonly maxReconnectAttempts?: number;
   /** Time allowed for the WebSocket handshake (default 10s). */
   readonly handshakeTimeoutMs?: number;
@@ -447,6 +447,8 @@ export async function startSlackSocketModeClient(
   let reconnecting = false;
   /** The caller holds a handle only after the first open, so only then may a loss reconnect. */
   let opened = false;
+  let openedAt = 0;
+  let attempts = 0;
   let socket: WebSocket | null = null;
   const inFlight = new Set<Promise<unknown>>();
 
@@ -498,25 +500,21 @@ export async function startSlackSocketModeClient(
     if (stopped || reconnecting || !opened) return;
     reconnecting = true;
     report("disconnect", reason);
-    trackTask(
-      reconnectLoop().finally(() => {
-        reconnecting = false;
-      }),
-    );
+    trackTask(reconnectLoop());
   }
 
-  /** One reconnect attempt; true once connected or when retrying cannot help. */
-  async function attemptReconnect(): Promise<boolean> {
+  /** One reconnect attempt: connected, failed, or refused where retrying cannot help. */
+  async function attemptReconnect(): Promise<"open" | "failed" | "refused"> {
     try {
       const res = await connect();
-      if (res.ok) return true;
+      if (res.ok) return "open";
       if (!stopped) report("connect", res.failure.code);
-      return res.failure.code === "unauthorized";
+      return res.failure.code === "unauthorized" ? "refused" : "failed";
     } catch (error) {
       if (!stopped) {
         report("connect", `reconnect-error:${safeErrorCode(error)}`);
       }
-      return false;
+      return "failed";
     }
   }
 
@@ -534,15 +532,33 @@ export async function startSlackSocketModeClient(
     });
   }
 
+  /**
+   * Attempts count across disconnects until a connection has lasted, so an
+   * endpoint that opens and closes at once is paced and bounded too.
+   */
   async function reconnectLoop(): Promise<void> {
-    for (let attempt = 1; attempt <= maxReconnectAttempts; attempt += 1) {
-      if (stopped) return;
-      if (await attemptReconnect()) return;
-      await pauseBeforeRetry(
-        Math.min(MAX_RECONNECT_DELAY_MS, reconnectDelayMs * 2 ** (attempt - 1)),
-      );
+    if (performance.now() - openedAt >= MAX_RECONNECT_DELAY_MS) attempts = 0;
+    try {
+      while (attempts < maxReconnectAttempts) {
+        if (attempts > 0) {
+          await pauseBeforeRetry(
+            Math.min(
+              MAX_RECONNECT_DELAY_MS,
+              reconnectDelayMs * 2 ** (attempts - 1),
+            ),
+          );
+        }
+        if (stopped) return;
+        attempts += 1;
+        const end = await attemptReconnect();
+        // A socket that closed while this loop still ran scheduled nothing.
+        if (end === "open" && socket?.readyState === WebSocket.OPEN) return;
+        if (end === "refused") return;
+      }
+      if (!stopped) report("connect", "reconnect-exhausted");
+    } finally {
+      reconnecting = false;
     }
-    if (!stopped) report("connect", "reconnect-exhausted");
   }
 
   function sendFrameAck(ws: WebSocket, envelopeId: string): boolean {
@@ -640,6 +656,7 @@ export async function startSlackSocketModeClient(
     ws.addEventListener("open", () => {
       clearTimeout(handshakeTimer);
       opened = true;
+      openedAt = performance.now();
       handshake.resolve(ok(undefined));
     });
     ws.addEventListener("error", () => {
