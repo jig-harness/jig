@@ -135,7 +135,10 @@ async function ownersOnly(
 /** The one row of a property list that declares the registry, nothing when none does, or what is wrong with the list. */
 function declarationIn(rows: readonly unknown[]): Fields | undefined | string {
   const read = rows.map((row) => fields(row, "property"));
-  if (read.some((row) => !row.ok)) return "are not in a form that can be read";
+  if (
+    read.some((row) => !row.ok || typeof row.value.property_name !== "string")
+  )
+    return "are not in a form that can be read";
   const declared = read.flatMap((row) =>
     row.ok && isName(row.value.property_name, PROPERTY) ? [row.value] : [],
   );

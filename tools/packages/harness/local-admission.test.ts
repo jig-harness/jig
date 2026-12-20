@@ -216,6 +216,8 @@ describe("a registry kept elsewhere is found", () => {
     estate.registry(await records(UNMANAGED));
     estate.properties = [7, ...property(REGISTRY)];
     expect(await problem()).toContain("not in a form that can be read");
+    estate.properties = [{ property_name: 7, value: "hub-records" }];
+    expect(await problem()).toContain("not in a form that can be read");
     estate.properties = [...property(REGISTRY), ...property("hub-records")];
     expect(await problem()).toContain("more than once");
   });

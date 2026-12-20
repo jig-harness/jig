@@ -218,11 +218,19 @@ async function targetsProblem(
   // Immediately before the tool starts, everything is proven again on fresh reads; what GitHub says now must be what it said.
   const again = await provenTargets(after.value, admit);
   if (!again.ok) return again;
-  return Bun.deepEquals(again.value, proof.value)
+  if (!Bun.deepEquals(again.value, proof.value))
+    return refuse(
+      "authority-unverified",
+      "what GitHub shows of the repositories this run writes to changed while it was being proven (an ID, an owner or a fork's parent); start it again",
+    );
+  // The second proof took its time as well.
+  const last = seen();
+  if (!last.ok) return last;
+  return Bun.deepEquals(last.value, after.value)
     ? undefined
     : refuse(
         "authority-unverified",
-        "what GitHub shows of the repositories this run writes to changed while it was being proven (an ID, an owner or a fork's parent); start it again",
+        "what this run writes to changed while it was being proven again; start it again",
       );
 }
 

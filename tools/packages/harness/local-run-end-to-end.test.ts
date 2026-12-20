@@ -472,6 +472,23 @@ describe.skipIf(
       );
     });
 
+    test("a checkout that changed while it was being proven again", async () => {
+      estate.registry(await records(UNMANAGED));
+      const moving = clone("moving-late");
+      let proofs = 0;
+      estate.answers.set(`repos/${SLUG}/properties/values`, () => {
+        proofs += 1;
+        if (proofs === 2)
+          git(moving, ["remote", "set-url", "origin", `${ORIGIN}-managed`]);
+        return Response.json([]);
+      });
+      expectRefused(
+        await jig(["run", "do-item", "12"], { cwd: moving }),
+        1,
+        "changed while it was being proven again",
+      );
+    });
+
     test("a run that is asked to stop while its work is being proven", async () => {
       estate.registry(await records(UNMANAGED));
       const { promise: reading, resolve: isReading } =
