@@ -9,11 +9,15 @@ import recovery from "./migrations/0003_recovery.sql" with { type: "text" };
 
 import origin from "./migrations/0004_origin.sql" with { type: "text" };
 
+import measurement from "./migrations/0005_measurement.sql" with {
+  type: "text",
+};
+
 import { HUB_APPLICATION_ID, HUB_SCHEMA_VERSION } from "./version.ts";
 
 // Preserved versioned steps: an upgrade adds a new file and never edits an
 // earlier one, so each predecessor keeps the baseline it was released with.
-const migrations = [authority, inventory, recovery, origin];
+const migrations = [authority, inventory, recovery, origin, measurement];
 
 function schema(db: Database) {
   return JSON.stringify(

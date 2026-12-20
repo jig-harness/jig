@@ -11,7 +11,7 @@ const record = {
   at: "2026-11-14T17:30:00.000Z",
   source: "pickup" as const,
   base: "abcdef0123456789",
-  paths: ["plugin/shared/", "plugin/jig.ts"],
+  paths: ["plugin/shared/", "plugin/gc/bunfig.toml"],
   areas: ["shared"],
   pickup: "session-42",
   writer: { host: "digest", login: "writer" },

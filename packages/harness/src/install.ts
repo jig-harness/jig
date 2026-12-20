@@ -7,20 +7,21 @@
 import {
   chmodSync,
   closeSync,
-  copyFileSync,
   fsyncSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
   readdirSync,
-  readFileSync,
+  readSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { openRegularFile, readRegularSync } from "./bounded.ts";
 import { digestOf, digestOfOpen, hexOf } from "./digest.ts";
 import type { InstallRequest } from "./install-args.ts";
 import {
@@ -79,21 +80,29 @@ interface Verified {
   readonly key: TrustedKey;
 }
 
+/** How large a release's manifest or key file may be. */
+const RELEASE_FILE_MAX = 4 * 1024 * 1024;
+const RELEASE_PROGRAM_MAX = 512 * 1024 * 1024;
+
 function releaseFile(path: string, what: string): Outcome<Buffer> {
-  try {
-    return ok(readFileSync(path));
-  } catch (error) {
-    return incompatible(`${what} cannot be read (${errorName(error)})`);
-  }
+  const read = readRegularSync(path, what, RELEASE_FILE_MAX, true);
+  return read.ok ? ok(read.bytes) : incompatible(read.problem);
 }
 
 function verifiedRelease(
   request: InstallRequest,
   running: Running,
 ): Outcome<Verified> {
-  const written = releaseFile(resolve(request.trustKey), "the trusted key");
+  const written =
+    "text" in request.key
+      ? ok(request.key.text)
+      : releaseFile(resolve(request.key.file), "the trusted key");
   if (!written.ok) return written;
-  const key = trustedKey(written.value.toString("utf8"));
+  const key = trustedKey(
+    typeof written.value === "string"
+      ? written.value
+      : written.value.toString("utf8"),
+  );
   if (!key.ok) return key;
   const bytes = releaseFile(
     join(resolve(request.release), "manifest.json"),
@@ -171,25 +180,61 @@ function stage(
   release: Verified,
   platform: string,
 ): Outcome<string> {
-  const staged = mkdtempSync(join(dir, STAGING));
-  const program = join(staged, "jig");
-  copyFileSync(join(resolve(request.release), `jig-${platform}`), program);
-  chmodSync(program, 0o555);
-  writeFileSync(join(staged, "manifest.json"), release.bytes);
-  chmodSync(join(staged, "manifest.json"), 0o444);
-  const fd = openSync(program, "r");
-  const digest = digestOfOpen(fd);
-  fsyncSync(fd);
-  closeSync(fd);
-  syncFile(join(staged, "manifest.json"));
-  if (digest === release.build) {
-    syncFile(staged);
-    return ok(staged);
-  }
-  rmSync(staged, { recursive: true, force: true });
-  return incompatible(
-    `the release's jig-${platform} is not the build it signs`,
+  const source = join(resolve(request.release), `jig-${platform}`);
+  const opened = openRegularFile(
+    source,
+    `the release's jig-${platform}`,
+    RELEASE_PROGRAM_MAX,
+    true,
   );
+  if (!opened.ok)
+    return incompatible(
+      `${opened.problem}; the set installed before is still in force`,
+    );
+  try {
+    const staged = mkdtempSync(join(dir, STAGING));
+    const program = join(staged, "jig");
+    const out = openSync(program, "wx", 0o755);
+    try {
+      const buffer = Buffer.allocUnsafe(1 << 20);
+      let total = 0;
+      for (;;) {
+        const size = readSync(opened.fd, buffer, 0, buffer.length, null);
+        if (size === 0) break;
+        total += size;
+        if (total > opened.stat.size) break;
+        let written = 0;
+        while (written < size) {
+          written += writeSync(out, buffer, written, size - written);
+        }
+      }
+      if (total !== opened.stat.size) {
+        rmSync(staged, { recursive: true, force: true });
+        return incompatible(`the release's jig-${platform} changed while read`);
+      }
+      fsyncSync(out);
+    } finally {
+      closeSync(out);
+    }
+    chmodSync(program, 0o555);
+    writeFileSync(join(staged, "manifest.json"), release.bytes);
+    chmodSync(join(staged, "manifest.json"), 0o444);
+    const fd = openSync(program, "r");
+    const digest = digestOfOpen(fd);
+    fsyncSync(fd);
+    closeSync(fd);
+    syncFile(join(staged, "manifest.json"));
+    if (digest === release.build) {
+      syncFile(staged);
+      return ok(staged);
+    }
+    rmSync(staged, { recursive: true, force: true });
+    return incompatible(
+      `the release's jig-${platform} is not the build it signs`,
+    );
+  } finally {
+    closeSync(opened.fd);
+  }
 }
 
 /** Whether `target` already holds this release, unchanged. */
@@ -263,6 +308,15 @@ function replaceInstalled(
   const path = recordPath(at.home);
   const before = recordBefore(path, at.caller);
   if (!before.ok) return before;
+  if (
+    request.expectedRecord !== undefined &&
+    (before.value === undefined ||
+      recordText(before.value) !== recordText(request.expectedRecord))
+  )
+    return refuse(
+      "stale-revision",
+      "the installation record changed while the upgrade ran; run the upgrade again",
+    );
   const problem =
     before.value === undefined
       ? undefined
@@ -355,7 +409,17 @@ function cleanedAfter<T>(dir: string, change: () => Outcome<T>): Outcome<T> {
     }
     throw error;
   }
-  clean();
+  if (outcome.ok) {
+    clean();
+  } else {
+    try {
+      clean();
+    } catch (error) {
+      process.stderr.write(
+        `jig: unfinished files stay in ${dir} (${errorName(error)})\n`,
+      );
+    }
+  }
   return outcome;
 }
 
@@ -365,6 +429,12 @@ function closeToOthers(dir: string, caller: Caller): void {
   if (uid === caller.uid && (mode & 0o077) !== 0) chmodSync(dir, 0o700);
 }
 
+/**
+ * Installs the release `request` names, or replaces the installed set with
+ * it: the same verified, atomic path for the first install and for an
+ * upgrade. A first install takes its key from a file; an upgrade passes the
+ * key the record trusts, so no other key is ever read.
+ */
 export function install(
   request: InstallRequest,
   at: InstallPlace,

@@ -134,13 +134,10 @@ write to refuses the start until the person closes it.
 [Where the plugin keeps its records](../plugin/RECORDS.md#the-standalone-harness-installation)
 gives the form of the record and the manifest.
 
+An upgrade installs only the signed successor of the installed set.
+
 Still owed:
 
-- **The commands.** The [older launcher](../plugin/runtime/launcher.ts)
-  resolves back into the plugin. It still runs the `jig` command,
-  `jig doctor` and `jig upgrade`. Delete it once they have moved into the
-  harness, with the startup file `plugin/gc/bunfig.toml` that the launcher
-  copies on machines name.
 - **A release.** No `harness-v` release is published.
 - **The dispatcher's check.** Before claiming work, check the same
   selected harness against the dispatcher's work order and result
@@ -623,7 +620,7 @@ excluding earlier writers, even when no historical data is needed.
 For installations switching from earlier automation, announce one outage
 with the operator and participating hosts.
 Before publication stop automatic updates, including agent marketplace
-updates, channel promotion and [scheduled upgrades](../plugin/README.md#automatic-updates).
+updates, channel promotion and [plugin updates](../plugin/README.md#automatic-updates).
 Retain a verified, pinned offline copy of the full release for revocation,
 draining and recovery. Keep the candidate isolated.
 

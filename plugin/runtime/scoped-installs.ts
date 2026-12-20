@@ -274,7 +274,7 @@ function recordedInstalls(record: string): Map<string, RecordedInstall> {
  * folder or commit. Such a target changed between the two reads, so it is
  * not the install the upgrade began with and is left for the next upgrade.
  */
-export function agreeingWithListing(
+function agreeingWithListing(
   recorded: ReadonlyMap<string, RecordedInstall>,
   listed: readonly ScopedInstall[],
 ): Map<string, RecordedInstall> {

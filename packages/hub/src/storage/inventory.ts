@@ -17,6 +17,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { keepRepository } from "./measurement/boundary.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import {
   appendEvent,
@@ -355,6 +356,7 @@ function removeItem(tx: Queries, row: ItemRow, input: InventoryDeletion) {
     sourceRevision,
     observedAtMs: verifiedAtMs,
   });
+  keepRepository(tx, partition, item);
   tx.run(sql`DELETE FROM item_facet WHERE p=${partition} AND item=${item}`);
   tx.run(sql`DELETE FROM source_item WHERE p=${partition} AND item=${item}`);
   appendEvent(tx, {

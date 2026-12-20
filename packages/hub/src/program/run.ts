@@ -19,6 +19,7 @@ import { createDispatch } from "./dispatch.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
 import { takeTurns } from "./issue-offers.ts";
+import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
 import { startPickups } from "./pickups.ts";
 import { reserveListeners } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
@@ -74,18 +75,26 @@ const FAMILY: Readonly<Record<string, string>> = {
   tracker: "tracker",
 };
 
-/** What the log may keep of an intake fault: its step, the kind of partition
- * and the leading codes of its cause, never the prose behind them. */
-function sourceDefect({ stage, partition, cause }: IntakeDefect): LogInput {
+/** The leading codes of a cause, never the prose behind them. */
+function faultFields(cause: string) {
   const [fault = "", detail = ""] = cause.split(/[\s:]+/);
+  return { fault, ...(detail === "" ? {} : { detail }) };
+}
+
+/** The kind of a partition, which says nothing about the repository itself. */
+const familyOf = (partition: string) =>
+  FAMILY[partition.split(":")[0] ?? ""] ?? "work";
+
+/** What the log may keep of an intake fault: its step, the kind of partition
+ * and the leading codes of its cause. */
+function sourceDefect({ stage, partition, cause }: IntakeDefect): LogInput {
   return {
     level: "error",
     event: "hub.source",
     fields: {
       stage,
-      family: FAMILY[partition.split(":")[0] ?? ""] ?? "work",
-      fault,
-      ...(detail === "" ? {} : { detail }),
+      family: familyOf(partition),
+      ...faultFields(cause),
     },
   };
 }
@@ -255,6 +264,19 @@ async function serve(
         fields: { phase: "pickups" },
       }),
   });
+  await using _upkeep = startMeasurementUpkeep({
+    clock,
+    storage: authority,
+    onDefect: ({ partition, cause }) =>
+      logger.log({
+        level: "error",
+        event: "hub.measurement",
+        fields: {
+          ...(partition === undefined ? {} : { family: familyOf(partition) }),
+          ...faultFields(cause),
+        },
+      }),
+  });
   for (const [listener, url] of Object.entries(hub.listeners)) {
     logger.log({
       level: "info",
@@ -307,6 +329,11 @@ export async function run(command: "start" | "provision", args: string[]) {
         },
         "hub.source": {
           stage: { codes: ["delivery", "drain", "read", "refresh", "scope"] },
+          family: { labels: ["repository", "tracker", "work"] },
+          fault: "identifier",
+          detail: "identifier",
+        },
+        "hub.measurement": {
           family: { labels: ["repository", "tracker", "work"] },
           fault: "identifier",
           detail: "identifier",

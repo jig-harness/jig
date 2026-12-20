@@ -15,7 +15,8 @@ import {
 } from "./connection.ts";
 import { type AppliedProof, provesWrite } from "./effect-outcomes.ts";
 import { storedEffect } from "./effects.ts";
-import { evidenceObject, purgedThrough } from "./evidence.ts";
+import { evidenceObject } from "./evidence.ts";
+import { purgedThrough } from "./purged.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { parseStoredJson } from "./records.ts";
 import { conflict } from "./replay.ts";

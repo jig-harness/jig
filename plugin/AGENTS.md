@@ -50,20 +50,13 @@ here reaches every repository at once.
   ([modules/AGENTS.md](../modules/AGENTS.md#the-module-contract)).
   List skill templates (MIT-0) in root `NOTICE` and copy to [NOTICE](NOTICE)
   (`cp NOTICE plugin/`).
-- **The `jig` command** has the verbs `install`, `uninstall`, `upgrade` and
-  `doctor` (`runtime/verbs.ts`); `jig gc` and `jig budget` belong to the
-  standalone harness, not to `jig.ts`. Installed `jig` commands run copies of
-  `runtime/launcher.ts` and `runtime/released-copy.ts` (`LAUNCHER_FILES`) from
-  earlier releases, so cross-release CLI flags and env vars
-  (`JIG_LAUNCHER_ROLE`, `JIG_UPGRADE_SCHEDULED`) must keep their meaning—read
-  [CONTRIBUTING.md § Plugin runtime and launcher contract](../CONTRIBUTING.md#plugin-runtime-and-launcher-contract)
-  before changing `runtime/` or `jig.ts`.
-- **The standalone harness**, a separately installed `jig`, starts only through
-  `runtime/standalone-harness.ts`, which refuses (exit 4) what it cannot
-  verify. It imports only `node:` and small `shared/` modules and never
-  searches `PATH`, uses a shell or downloads
-  ([formats](RECORDS.md#the-standalone-harness-installation)). `launcher.ts` is
-  the other launcher.
+- **The plugin has no `jig` command.** `jig install`, `uninstall`, `upgrade`,
+  `doctor`, `gc`, `budget` and the rest belong to the
+  [standalone harness](../GLOSSARY.md#standalone-harness).
+- **The standalone harness**, a separately installed `jig`, starts through
+  `runtime/standalone-harness.ts`. It imports only `node:` and small
+  `shared/` modules and refuses an unverifiable installation with exit 4.
+  See [the launcher contract](../CONTRIBUTING.md#plugin-runtime-and-launcher-contract).
 - **Failures are values; a throw is a defect**
   ([ADR-0012](../docs/adr/ADR-0012-failures-as-values.md)). Domain code
   returns an `Outcome` (`shared/outcome.ts`) with a stable `code` and a
@@ -102,7 +95,8 @@ here reaches every repository at once.
   ([CONTRIBUTING.md § Paths and runtime-specific fallbacks](../CONTRIBUTING.md#adding-or-changing-a-plugin-skill)).
 - **A hook** lives in `hooks/<name>.ts`, registers in `hooks/hooks.json` via
   `${CLAUDE_PLUGIN_ROOT}` (Codex ships an empty `hooks/codex-hooks.json`;
-  `jig upgrade` registers Codex hooks via `runtime/codex-hook.ts`), follows
+  the standalone harness's `jig install` and `jig upgrade` register Codex
+  hooks), follows
   [M1 core piece 8](../modules/M1-gates-enforcement-ladder/README.md#core-pieces),
   has tests in `hooks/__tests__/`, and runs from a copy in
   `tools/plugin/plugin.test.ts`.
