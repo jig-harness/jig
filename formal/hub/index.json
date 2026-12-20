@@ -1607,9 +1607,15 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "9f63480b7461088204b1a84448a55c926e6d59a2a829aabce9a5fdf0d3165272",
+      "specSha256": "4c97ad1852ebc73211400cc8375be1cd677dd81912d6af06d615d0a0f1cb5d01",
       "disposition": "modeled",
-      "rules": ["instance-boundary", "scheduling", "decisions", "source-intake"]
+      "rules": [
+        "instance-boundary",
+        "scheduling",
+        "decisions",
+        "source-intake"
+      ],
+      "unchangedReason": "The approval event uses an independent cursor and leaves offer ordering and grant fencing unchanged."
     },
     {
       "id": "OP-HOST-02",
@@ -1670,10 +1676,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "483692b6fa59288a3c8d79b45a9ffc0c612d42dbd8422047f391c5b4a2822749",
+      "specSha256": "454b90365a116583c0072c28c49c0c61bd9ce658210537db5de7bbb4e4efeebb",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "The optional approvalId only tells viewers which approval a proposal waits for. No precondition, transition or effect reads it"
+      "unchangedReason": "The preview is kept with the proposal. Dashboard approval adds a guard before the existing publication effect without changing the report and recovery transitions."
     },
     {
       "id": "OP-HOST-08",
@@ -2252,6 +2258,32 @@
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
       "unchangedReason": "Nothing serves these operations yet; the build that adds them decides whether a model covers withdrawal against sending."
+    },
+    {
+      "id": "OP-VIEW-19",
+      "kind": "work.publication.decide",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "221fd98d837a6ee8972523a9d87cb32a5f5a31b1cde66274f0a2feb86d2fc79c",
+      "disposition": "deferred",
+      "rules": [],
+      "reason": "The publisher model covers push effects. The new proposal decision and withdrawal guard are exercised at the actual coordinator and still owe a formal transition.",
+      "issue": "#4017",
+      "unchangedReason": "The new decision transition is recorded as a deferred formal obligation in this issue."
+    },
+    {
+      "id": "OP-VIEW-20",
+      "kind": "work.publication.show",
+      "version": 1,
+      "risk": "B",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "919e8d3344e177782c29af13e72a375ff02c6a4ef8ba41833fd528e767b811d4",
+      "disposition": "deferred",
+      "rules": [],
+      "reason": "The scoped preview is exercised through the real viewer route and still owes formal scope coverage.",
+      "issue": "#4017",
+      "unchangedReason": "The new scoped read is recorded as a deferred formal obligation in this issue."
     },
     {
       "id": "OP-WORK-01",

@@ -125,6 +125,20 @@ class Stopped extends Error {
   override name = "Stopped";
 }
 
+class ApprovalEnded extends Error {
+  override name = "ApprovalEnded";
+}
+
+function approvalEnded(effect: PublishEffect, outcome: EffectOutcome): boolean {
+  return (
+    effect.effectKind === "git.push" &&
+    !!effect.target.publicationDecisionId &&
+    outcome.state === "not-started" &&
+    outcome.reported &&
+    outcome.code === "proposal-mismatch"
+  );
+}
+
 const codeOf = (error: unknown) =>
   error instanceof Error && "code" in error ? String(error.code) : "";
 
@@ -386,6 +400,7 @@ export function createPublisher(options: PublisherOptions) {
         pause.goOn();
         return outcome.proof;
       }
+      if (approvalEnded(effect, outcome)) throw new ApprovalEnded();
       const cause = waitsOn(outcome, what);
       const isMoved = cause.for === "evidence";
       if (isMoved) {
@@ -530,7 +545,11 @@ export function createPublisher(options: PublisherOptions) {
     await pause.answered(() => options.report(result));
   }
 
-  async function approved({ publication, pause }: Work, prepared: Prepared) {
+  async function approved(
+    { publication, pause }: Work,
+    prepared: Prepared,
+    previousDecision?: string,
+  ) {
     const { id, preview } = prepared;
     const cause = { for: "approval", reason: `approve ${id}` } as const;
     while (settings.approval && !publication.approved(id)) {
@@ -540,6 +559,7 @@ export function createPublisher(options: PublisherOptions) {
         options.dashboardDecision?.(prepared);
       if (
         decision &&
+        decision.id !== previousDecision &&
         decision.payload.approvalId === id &&
         decision.payload.digest === preview.digest
       ) {
@@ -550,6 +570,20 @@ export function createPublisher(options: PublisherOptions) {
     }
     pause.goOn();
     return undefined;
+  }
+
+  async function pushApproved(work: Work, prepared: Prepared) {
+    let endedDecision: string | undefined;
+    for (;;) {
+      const decision = await approved(work, prepared, endedDecision);
+      try {
+        await push(work, prepared, decision);
+        return;
+      } catch (error) {
+        if (!(error instanceof ApprovalEnded)) throw error;
+        endedDecision = decision;
+      }
+    }
   }
 
   async function carry(work: Work): Promise<Ended> {
@@ -563,8 +597,7 @@ export function createPublisher(options: PublisherOptions) {
       if (prepared.patchDigest !== request.proposal.patchDigest)
         throw person("The attempt already proposed another patch");
       await propose(work, prepared);
-      const decision = await approved(work, prepared);
-      await push(work, prepared, decision);
+      await pushApproved(work, prepared);
       const pullRequest = await openPull(work, prepared);
       return { state: "published", pullRequest };
     } catch (error) {

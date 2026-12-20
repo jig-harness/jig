@@ -51,12 +51,11 @@ const PASSED = [
   "content-length",
   "content-type",
   "origin",
-  "sec-ch-ua-mobile",
-  "user-agent",
   "traceparent",
   "x-jig-csrf",
   "x-jig-instance-id",
 ];
+const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];
 const PAGE = new Set([
   "/",
   "/favicon.svg",
@@ -119,6 +118,9 @@ function passOn(
   headers: Headers,
   person: string,
 ): void {
+  const passed = path.startsWith("/feed/work/publication/")
+    ? [...PASSED, ...DEVICE_HEADERS]
+    : PASSED;
   const outgoing = request(
     options.hubUrl,
     {
@@ -126,7 +128,7 @@ function passOn(
       method: incoming.method ?? "GET",
       headers: {
         ...Object.fromEntries(
-          PASSED.flatMap((name) =>
+          passed.flatMap((name) =>
             headers[name] === undefined ? [] : [[name, headers[name]]],
           ),
         ),
@@ -172,7 +174,7 @@ export function serveThrough(
   way: WayIn,
 ): (incoming: IncomingMessage, reply: ServerResponse) => Promise<void> {
   const { host } = new URL(options.dashboardOrigin);
-  const single = new Set([...PASSED, ...way.trusted]);
+  const single = new Set([...PASSED, ...DEVICE_HEADERS, ...way.trusted]);
   return async (incoming, reply) => {
     const headers = readOnce(incoming.rawHeaders, single);
     if (!headers) return answer(reply, 400, "A header came twice.");

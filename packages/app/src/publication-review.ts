@@ -296,7 +296,7 @@ export class PublicationReview {
       review.addEventListener("click", () => {
         this.#confirming = true;
         this.#render(workId, signal);
-        this.root.querySelector("summary, button")?.focus();
+        this.root.querySelector<HTMLElement>("summary, button")?.focus();
       });
       review.disabled = this.#sending;
       group.append(review);

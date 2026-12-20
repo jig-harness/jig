@@ -2,7 +2,12 @@
 // read from what its host reported and from the effects the Hub admitted.
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
-import { publicationStarted, proposalRecord } from "./publication-record.ts";
+import {
+  approvalGrantCurrent,
+  liveDecision,
+  publicationStarted,
+  proposalRecord,
+} from "./publication-record.ts";
 import { parseStoredJson } from "./records.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
@@ -57,7 +62,8 @@ export function publicationOf(
   const decision = proposalRecord(proposal)?.decision;
   const approvedBy =
     decision?.state === "approved" &&
-    ((decision.generation === generation && decision.expiresAtMs > nowMs) ||
+    ((liveDecision(decision, nowMs, generation) &&
+      approvalGrantCurrent(db, decision, nowMs)) ||
       publicationStarted(db, workId, attempt))
       ? { approvedBy: { actor: decision.actor, atMs: decision.recordedAtMs } }
       : {};

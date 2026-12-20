@@ -13,6 +13,7 @@ import { digestOf } from "../../packages/dispatcher/src/publisher/proposal.ts";
 import { hubResults } from "../../packages/dispatcher/src/publisher/results.ts";
 import {
   isHostBatchReply,
+  isLeaseRenewReply,
   type PublicationDecideRequest,
   type WorkPublicationApprovedEvent,
 } from "../../packages/protocol/src/contract/entry.ts";
@@ -141,14 +142,43 @@ test("Work accepts a desktop decision and the signed host feed leads to one exac
       hostId: enrollment.hostId,
     },
   );
+  let event: WorkPublicationApprovedEvent | undefined;
+  let racing: PublicationDecideRequest["payload"] | undefined;
+  const api = hubEffects(host.client, host.signer);
   const effects = effectLedger({
     journal,
-    hub: hubEffects(host.client, host.signer),
+    hub: {
+      ...api,
+      async consume(request) {
+        const approval = racing;
+        racing = undefined;
+        if (!approval) return api.consume(request);
+        await world.decide({
+          ...approval,
+          action: "withdraw",
+          idempotencyKey: "withdraw-in-flight",
+        });
+        try {
+          return await api.consume(request);
+        } finally {
+          expect(scratch.remote.branches()).toEqual(["main"]);
+          const fresh = await world.decide({
+            ...approval,
+            idempotencyKey: "fresh-decision",
+          });
+          const [next] = (await world.approvals(null)).events;
+          assert(
+            next?.kind === "work.publication.approved" &&
+              next.id === fresh.requestId,
+          );
+          event = next;
+        }
+      },
+    },
     identity: host.signer,
     now: world.scratch.clock.now,
     observe: async () => undefined,
   });
-  let event: WorkPublicationApprovedEvent | undefined;
   const report = hubResults(host.client, host.signer);
   const publisher = createPublisher({
     instanceId: "hub",
@@ -207,6 +237,8 @@ test("Work accepts a desktop decision and the signed host feed leads to one exac
       world.decide({ ...approval, digest: digestOf("old result") }),
     ).rejects.toMatchObject({ code: "stale-revision" });
 
+    // A disconnected publisher can renew a proposal after the lease's old deadline.
+    world.scratch.advance(300_001);
     const [first, repeated] = await Promise.all([
       world.decide(approval),
       world.decide(approval),
@@ -225,6 +257,20 @@ test("Work accepts a desktop decision and the signed host feed leads to one exac
     const [received] = batch.events;
     assert(received?.kind === "work.publication.approved");
     event = received;
+    const renew = {
+      kind: "lease.renew",
+      v: 1,
+      id: crypto.randomUUID(),
+      payload: { leases: [{ leaseId: LEASE, workId: WORK, attempt: 1 }] },
+    };
+    const renewed = await host.client.signed(
+      "/v1/lease/renew",
+      renew,
+      host.signer(),
+      isLeaseRenewReply,
+    );
+    expect(renewed.payload.results).toMatchObject([{ status: "renewed" }]);
+    racing = approval;
     wake.resolve();
     expect(await publish).toEqual({ state: "published", pullRequest: 41 });
     expect(scratch.remote.show("rev-parse", BRANCH)).toBe(preview.commit);
@@ -371,4 +417,15 @@ test("withdrawal, expiry, an unverified host and replacement leave no usable app
     canApprove: true,
     decision: { state: "expired" },
   });
+  await world.decide({ ...current, idempotencyKey: "before-revoke" });
+  expect(
+    world.hub.hub.workItem(WORK, ["12345"])?.attempt?.publication,
+  ).toHaveProperty("approvedBy");
+  await world.hub.admin.revokeViewer({
+    viewer: terms.viewer,
+    actor: terms.actor,
+  });
+  expect(
+    world.hub.hub.workItem(WORK, ["12345"])?.attempt?.publication,
+  ).not.toHaveProperty("approvedBy");
 });
