@@ -45,14 +45,14 @@ import {
   regenerateFor,
   migrationClass,
   migrationGroups,
-} from "../../../../../plugin/shared/conflicts/classify.ts";
+} from "../../shared/conflicts/classify.ts";
 import { indexAttributesGit } from "./lib/attributes.ts";
 import {
   git,
   isBinaryBlob,
   splitNul,
   topLevel,
-} from "../../../../../plugin/shared/conflicts/git.ts";
+} from "../../shared/conflicts/git.ts";
 import {
   attributionOf,
   concludedCommit,
@@ -62,13 +62,13 @@ import {
 import {
   parseHunks,
   writtenMarkerSize,
-} from "../../../../../plugin/shared/conflicts/markers.ts";
+} from "../../shared/conflicts/markers.ts";
 import {
   detectOperation,
   NoOperation,
   type Operation,
   type SideName,
-} from "../../../../../plugin/shared/conflicts/operation.ts";
+} from "../../shared/conflicts/operation.ts";
 import {
   describeOperation,
   emptyResolution,
@@ -83,7 +83,7 @@ import {
   type Stage,
   sameOperation,
   saveSnapshot,
-} from "../../../../../plugin/shared/conflicts/snapshot.ts";
+} from "../../shared/conflicts/snapshot.ts";
 import { currentIso } from "../../../../../plugin/shared/time.ts";
 
 /** At most this many commits per side and path; the rest is `truncated`. */

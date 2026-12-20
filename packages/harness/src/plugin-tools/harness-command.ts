@@ -5,7 +5,7 @@
  * something, and failing as a `HarnessError` that names the command.
  */
 import { spawnSync } from "node:child_process";
-import { JigError } from "../shared/errors.ts";
+import { JigError } from "../../../../plugin/shared/errors.ts";
 
 export const PLUGIN = "jig";
 export const MARKETPLACE = "jig";

@@ -34,20 +34,24 @@
  * inside a git work tree. `--json` prints the report on stdout; the prose
  * goes to stderr either way.
  */
-import { formatJson } from "../json-out.ts";
+import { formatJson } from "../../../../../plugin/shared/json-out.ts";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { fail } from "../cli.ts";
-import { readRemoteName } from "../consumer.ts";
-import { PASS_GUARD_ENV } from "../drive-pass-guard.ts";
+import { fail } from "../../../../../plugin/shared/cli.ts";
+import { readRemoteName } from "../../../../../plugin/shared/consumer.ts";
+import { PASS_GUARD_ENV } from "../../../../../plugin/shared/drive-pass-guard.ts";
 import {
   PASS_GUARD_SHIM_DIR_ENV,
   readPassGuardShimConfig,
   realBinaryForAuthorizedCall,
-} from "../drive-pass-shim.ts";
-import { isRecord, isString, valueAt } from "../guards.ts";
-import { resolvePr } from "../drive/proc.ts";
+} from "../../../../../plugin/shared/drive-pass-shim.ts";
+import {
+  isRecord,
+  isString,
+  valueAt,
+} from "../../../../../plugin/shared/guards.ts";
+import { resolvePr } from "../../../../../plugin/shared/drive/proc.ts";
 import {
   askForge,
   type AskForge,
