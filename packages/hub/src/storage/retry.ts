@@ -1,0 +1,105 @@
+// A viewer may restore one spent claim slot after an attempt ends. The slot
+// and its request are recorded by the same recovered writer.
+import { sql } from "drizzle-orm/sql";
+import { first, type Queries, refuse, storedInteger } from "./connection.ts";
+import { madeEffect } from "./effects.ts";
+import { canonicalJson, repoPartition } from "./records.ts";
+import { readUpToDate } from "./source-reads.ts";
+import { sourceItemOf } from "./work-id.ts";
+
+export const HOLD_LABEL = "jig:hold";
+
+function sourceIssue(tx: Queries, workId: string) {
+  const ref = sourceItemOf(workId);
+  if (!ref) return undefined;
+  const row = first<{ repo: string | null; closed: bigint; held: bigint }>(
+    tx,
+    sql`SELECT i.repo,
+      (i.source_state IS NOT 'open' OR i.closed_ms IS NOT NULL OR
+        i.workflow IN ('done','cancelled')) IS TRUE AS closed,
+      EXISTS (SELECT 1 FROM item_facet f WHERE f.p=i.p AND f.item=i.item
+        AND f.facet='issue-label' AND f.value_text=${HOLD_LABEL}) AS held
+      FROM source_item i WHERE i.p=${ref.partition} AND i.item=${ref.item}
+      AND i.source_kind='issue'`,
+  );
+  return row && { ...ref, ...row };
+}
+
+/** A past publication is safe to retry only when its PR is known to be
+ * closed without a merge. Missing or overtaken evidence leaves it blocked. */
+export function retryPublicationObstacle(tx: Queries, workId: string) {
+  if (
+    first(
+      tx,
+      sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
+      AND status IN ('reserved','possibly-started','running','possibly-sent','escalated') LIMIT 1`,
+    )
+  )
+    return "publication-unsettled";
+  const publications = tx.all<{ number: string | null }>(
+    sql`SELECT coalesce(json_extract(evidence,'$.appliedProof.forgeRecordId'),
+          json_extract(evidence,'$.operatorDecision.appliedEvidence.targetRef')) AS number
+      FROM effect WHERE p='work' AND work_id=${workId} AND effect_kind='forge.write'
+      AND json_extract(target_body,'$.action')='pr-open' AND ${madeEffect}`,
+  );
+  if (!publications.length) return undefined;
+  const issue = sourceIssue(tx, workId);
+  const partition =
+    issue?.repo &&
+    repoPartition(issue.partition.slice("tracker:".length), issue.repo);
+  for (const { number } of publications) {
+    if (!partition || !number || !/^[1-9]\d{0,7}$/.test(number))
+      return "already-published";
+    const target = canonicalJson(["pull", Number(number)]);
+    const closed = first(
+      tx,
+      sql`SELECT 1 FROM source_item WHERE p=${partition} AND item=${target}
+      AND source_kind='pull' AND source_state='closed'`,
+    );
+    if (!closed || !readUpToDate(tx, { partition, target }))
+      return "already-published";
+  }
+  return undefined;
+}
+
+/** An available slot granted by a viewer after this work's latest attempt. */
+export function hasRetrySlot(tx: Queries, workId: string): boolean {
+  return (
+    first(
+      tx,
+      sql`SELECT 1 FROM work_order w JOIN control_request r
+    ON r.p=w.p AND r.target=w.work_id
+    WHERE w.p='work' AND w.work_id=${workId} AND w.remaining=1 AND r.action='retry'
+    AND json_extract(r.arguments,'$.attempt')=(SELECT max(attempt_no) FROM attempt
+      WHERE p=w.p AND work_id=w.work_id)`,
+    ) !== undefined
+  );
+}
+
+export function grantRetrySlot(tx: Queries, workId: string) {
+  const attempt = first<{
+    attempt_no: bigint;
+    terminal: string | null;
+    remaining: bigint;
+  }>(
+    tx,
+    sql`SELECT a.attempt_no,a.terminal,w.remaining FROM work_order w JOIN attempt a
+      ON a.p=w.p AND a.work_id=w.work_id WHERE w.p='work' AND w.work_id=${workId}
+      ORDER BY a.attempt_no DESC LIMIT 1`,
+  );
+  if (!attempt) return refuse("retry-no-attempt");
+  if (attempt.terminal === null) return refuse("already-claimed");
+  const source = sourceIssue(tx, workId);
+  if (source?.closed) return refuse("retry-issue-closed");
+  if (source?.held) return refuse("work-held");
+  const publication = retryPublicationObstacle(tx, workId);
+  if (publication) return refuse(publication);
+  if (attempt.remaining !== 0n) return refuse("retry-slot-available");
+  tx.run(
+    sql`UPDATE work_order SET remaining=1 WHERE p='work' AND work_id=${workId}`,
+  );
+  return {
+    ok: true,
+    attempt: storedInteger(attempt.attempt_no, "attempt number", 1),
+  } as const;
+}

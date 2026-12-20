@@ -25,6 +25,7 @@ import {
   quarantined,
 } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
+import { hasRetrySlot, retryPublicationObstacle } from "./retry.ts";
 import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
 import {
   blockingControls,
@@ -135,23 +136,28 @@ function obstacle(
       ),
     );
   if (open || held) return refuse("already-claimed");
-  if (
-    first(
-      tx,
-      sql`SELECT 1 FROM attempt
-    WHERE p='work' AND work_id=${workId} AND terminal='completed'`,
+  if (hasRetrySlot(tx, workId)) {
+    const publication = retryPublicationObstacle(tx, workId);
+    if (publication) return refuse(publication);
+  } else {
+    if (
+      first(
+        tx,
+        sql`SELECT 1 FROM attempt
+      WHERE p='work' AND work_id=${workId} AND terminal='completed'`,
+      )
     )
-  )
-    return refuse("work-completed");
-  if (
-    first(
-      tx,
-      sql`SELECT 1 FROM effect
-    WHERE p='work' AND work_id=${workId} AND effect_kind='forge.write'
-      AND ${madeEffect} AND json_extract(target_body,'$.action')='pr-open'`,
+      return refuse("work-completed");
+    if (
+      first(
+        tx,
+        sql`SELECT 1 FROM effect
+      WHERE p='work' AND work_id=${workId} AND effect_kind='forge.write'
+        AND ${madeEffect} AND json_extract(target_body,'$.action')='pr-open'`,
+      )
     )
-  )
-    return refuse("already-published");
+      return refuse("already-published");
+  }
   if (
     first(
       tx,

@@ -1,0 +1,497 @@
+import { expect, test } from "bun:test";
+import { strict as assert } from "node:assert";
+import { isWorkGrantedReply } from "../../packages/protocol/src/contract/entry.ts";
+import { canonicalDigest } from "../../packages/protocol/src/effect-journal.ts";
+import { signedBy } from "./hub-enrollment-fixture.ts";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import {
+  opened,
+  openLedger,
+  PATCH,
+  pullRequest,
+  push,
+  pushed,
+} from "./hub-effects-fixture.ts";
+import { FORGE } from "./hub-intake-fixture.ts";
+import { INSTANCE_ID } from "./hub-server-data.ts";
+import { repoPartition } from "../../packages/hub/src/storage/index.ts";
+import { createPickups } from "../../packages/hub/src/program/pickups.ts";
+import {
+  claim,
+  deliver,
+  LEASE,
+  type Offers,
+  openOffers,
+  PARTITION,
+  REPO,
+  type Served,
+  stop,
+  TARGET,
+  WORK_ID,
+} from "./hub-offers-fixture.ts";
+import { REPO_ID } from "./hub-intake-fixture.ts";
+import { issueAnswer, list } from "./hub-read-fixture.ts";
+import {
+  asAlice,
+  ask,
+  browser,
+  frame,
+  refused,
+  signIn,
+  terms,
+} from "./hub-viewer-requests.ts";
+import { postgresAddress } from "./recovery-log/postgres-fixture.ts";
+
+const postgres = test.skipIf(!postgresAddress);
+const label = "pickup";
+
+async function openAttempt(
+  offers: Offers,
+  capabilities: readonly ("work.read" | "work.operate")[] = terms.capabilities,
+) {
+  await offers.join();
+  await offers.hub.admin.allowViewer({
+    ...terms,
+    repositories: [REPO],
+    capabilities,
+  });
+  await offers.dispatch();
+  const served = await offers.feed.poll(null);
+  expect(await claim(offers, served, LEASE)).toMatchObject({
+    ok: true,
+    value: { attempt: 1 },
+  });
+  return served;
+}
+
+async function claimFromListener(
+  { hub, host, scratch }: Offers,
+  served: Served,
+) {
+  const event = served.events[0];
+  assert(event?.kind === "work.offered");
+  const {
+    offerId,
+    workId,
+    evidenceRevision,
+    evaluationGeneration,
+    grantRevision,
+  } = event.payload;
+  const enrollment = host.state.current();
+  const id = `claim-${offerId}`;
+  const { status, ...answer } = await signedBy(
+    enrollment,
+    hub.pin,
+    scratch.clock,
+    "/v1/work/claim",
+    {
+      kind: "work.claim",
+      v: 1,
+      id,
+      payload: {
+        offerId,
+        workId,
+        expectedEvidenceRevision: evidenceRevision,
+        evaluationGeneration,
+        grantRevision,
+        idempotencyKey: id,
+      },
+    },
+    { "x-jig-recovery-epoch": String(enrollment.recoveryEpoch) },
+  )();
+  expect(status).toBe(200);
+  assert(isWorkGrantedReply(answer));
+  return answer.payload;
+}
+
+async function checkBranch(
+  { hub, host, scratch }: Offers,
+  claim: Awaited<ReturnType<typeof claimFromListener>>,
+) {
+  const {
+    workId,
+    attempt,
+    leaseId,
+    evidenceRevision,
+    grantRevision,
+    authorityGeneration,
+  } = claim;
+  const { hostId, incarnation: boot } = host.state.current();
+  const nowMs = scratch.clock.now();
+  const effect = {
+    workId,
+    attempt,
+    effectKind: push.effectKind,
+    target: { ...push.target, repo: REPO, branch: "jig/issue-12-2" },
+  };
+  expect(
+    await hub.hub.reserveEffect({
+      ...effect,
+      id: "reserve-retry-branch",
+      hostId,
+      boot,
+      grantRevision,
+      authorityGeneration,
+      leaseId,
+      expectedEvidenceRevision: evidenceRevision,
+      reservationId: "3".repeat(32),
+      evidenceDeadlineAtMs: nowMs + 50_000,
+      nowMs,
+      effectDigest: canonicalDigest(effect),
+    }),
+  ).toMatchObject({ ok: true });
+}
+
+function end(
+  offers: Offers,
+  served: Served,
+  outcome: "failed" | "refused" | "aborted" | "completed",
+  attempt = 1,
+  leaseId = LEASE,
+) {
+  const { hub, host, scratch } = offers;
+  const event = served.events[0];
+  if (event?.kind !== "work.offered") throw new Error("nothing was offered");
+  const nowMs = scratch.clock.now();
+  return hub.hub.recordWorkResult({
+    hostId: host.state.current().hostId,
+    id: `result-${attempt}`,
+    authorityGeneration: 1,
+    nowMs,
+    result: {
+      workId: WORK_ID,
+      attempt,
+      leaseId,
+      idempotencyKey: `result-${attempt}`,
+      resultKind: "terminal",
+      outcome,
+      evidenceRevision: event.payload.evidenceRevision,
+      completedAtMs: nowMs,
+    },
+  });
+}
+
+function retry(
+  offers: Offers,
+  headers: Record<string, string>,
+  key = "retry",
+  listener: "feed" | "auth" = "feed",
+  revision?: number,
+) {
+  const { hub } = offers;
+  const work = hub.hub.workItem(WORK_ID, [String(REPO_ID)]);
+  return ask(
+    hub,
+    listener,
+    "/feed/requests/retry",
+    headers,
+    frame("work.retry", {
+      workId: WORK_ID,
+      expectedEvidenceRevision: revision ?? work?.order?.evidenceRevision,
+      idempotencyKey: key,
+    }),
+  );
+}
+
+async function changeIssue(offers: Offers, fields: Record<string, unknown>) {
+  await deliver(offers);
+  const { reads } = offers;
+  reads.answer("JigIssue", () =>
+    issueAnswer({
+      updatedAt: "2026-12-16T13:00:00Z",
+      ...fields,
+    }),
+  );
+  expect(
+    await reads.refresher.refresh({ partition: PARTITION, target: TARGET }),
+  ).toMatchObject({ kind: "refreshed" });
+}
+
+for (const outcome of ["failed", "refused", "aborted"] as const) {
+  postgres(
+    `retry after ${outcome} survives Hub restart and grants just attempt two`,
+    async () => {
+      await using offers = await openOffers();
+      const first = await openAttempt(offers);
+      expect(await end(offers, first, outcome)).toMatchObject({ ok: true });
+      const { hub, feed } = offers;
+      const { write } = await signIn(hub);
+      if (outcome === "refused") {
+        const current = hub.hub.workItem(WORK_ID, [String(REPO_ID)]);
+        const release = await ask(
+          hub,
+          "auth",
+          "/feed/requests/release",
+          write,
+          frame("work.release", {
+            workId: WORK_ID,
+            idempotencyKey: "release-refusal",
+            expectedEvidenceRevision: current?.order?.evidenceRevision,
+          }),
+        );
+        expect(release.status).toBe(200);
+      }
+      await expect(offers.dispatch()).rejects.toMatchObject({
+        code: "attempts-exhausted",
+      });
+      const keys = ["retry", "second-press"];
+      const results = await Promise.all(
+        keys.map((key) => retry(offers, write, key, "auth")),
+      );
+      const accepted = results.find(({ status }) => status === 200);
+      const duplicate = results.find(({ status }) => status !== 200);
+      expect(accepted).toMatchObject({
+        status: 200,
+        payload: { state: "recorded", requestRevision: 1 },
+      });
+      assert(accepted);
+      const key = keys[results.indexOf(accepted)];
+      const replayed = await retry(offers, write, key, "auth");
+      expect(replayed).toEqual(accepted);
+      expect(duplicate).toEqual(refused(409, "budget-exhausted"));
+
+      await offers.dispatch();
+      await hub.restart(Number(new URL(hub.pin.hubUrl).port));
+      const second = await feed.poll(null);
+      const next = await claimFromListener(offers, second);
+      expect(next.attempt).toBe(2);
+      await checkBranch(offers, next);
+      expect(
+        await end(offers, second, "failed", next.attempt, next.leaseId),
+      ).toMatchObject({ ok: true });
+      expect(
+        hub.hub.workItem(WORK_ID, [String(REPO_ID)])?.order?.remaining,
+      ).toBe(0);
+      expect((await feed.poll(null)).events).toEqual([]);
+    },
+  );
+}
+
+postgres(
+  "a retry and a label delivery share the automatic offer and claim",
+  async () => {
+    await using offers = await openOffers();
+    const first = await openAttempt(offers);
+    expect(await end(offers, first, "failed")).toMatchObject({ ok: true });
+    const headers = await browser(offers.hub);
+    const pickups = createPickups({
+      storage: offers.hub.hub,
+      clock: { wallMs: offers.scratch.clock.now, sleep: async () => "elapsed" },
+      source: offers.source,
+      inTurn: offers.inTurn,
+      label,
+      random: randomBytes,
+    });
+    const [accepted] = await Promise.all([
+      retry(offers, headers),
+      changeIssue(offers, { labels: list([{ name: label }]) }),
+      pickups.evaluate(AbortSignal.timeout(5_000)),
+    ]);
+    expect(accepted.status).toBe(200);
+    await pickups.evaluate(AbortSignal.timeout(5_000));
+    const second = await offers.feed.poll(null);
+    expect(second.events).toHaveLength(1);
+    expect(await claim(offers, second, "2".repeat(32))).toMatchObject({
+      ok: true,
+      value: { attempt: 2 },
+    });
+    await pickups.evaluate(AbortSignal.timeout(5_000));
+    expect((await offers.feed.poll(null)).events).toEqual([]);
+  },
+);
+
+for (const obstacle of ["running", "closed", "hold", "stop"] as const) {
+  postgres(`retry refuses ${obstacle} work with a reason`, async () => {
+    await using offers = await openOffers();
+    const first = await openAttempt(offers);
+    if (obstacle !== "running")
+      expect(await end(offers, first, "failed")).toMatchObject({ ok: true });
+    if (obstacle === "closed") await changeIssue(offers, { state: "CLOSED" });
+    if (obstacle === "hold" || obstacle === "stop")
+      expect(await stop(offers, WORK_ID, obstacle)).toMatchObject({ ok: true });
+    const answer = await retry(offers, await browser(offers.hub));
+    expect(answer).toMatchObject({
+      status: 409,
+      payload: {
+        reason: expect.stringMatching(
+          new RegExp(obstacle === "hold" ? "held" : obstacle, "i"),
+        ),
+      },
+    });
+  });
+}
+
+postgres(
+  "retry checks authentication, browser proof, grant and evidence",
+  async () => {
+    await using offers = await openOffers();
+    const first = await openAttempt(offers, ["work.read"]);
+    expect(await end(offers, first, "failed")).toMatchObject({ ok: true });
+    expect(await retry(offers, {})).toEqual(refused(401, "unauthorized"));
+    expect(await retry(offers, asAlice)).toEqual(refused(403, "csrf-failed"));
+    expect(await retry(offers, await browser(offers.hub))).toEqual(
+      refused(403, "outside-scope"),
+    );
+    await offers.hub.admin.allowViewer({ ...terms, repositories: [REPO] });
+    const headers = await browser(offers.hub);
+    expect(await retry(offers, headers, "retry", "feed", 999)).toEqual(
+      refused(409, "stale-revision"),
+    );
+    expect((await retry(offers, headers)).status).toBe(200);
+    expect(await retry(offers, headers, "retry", "feed", 999)).toEqual(
+      refused(409, "key-reused"),
+    );
+  },
+);
+
+async function publish(offers: Offers, served: Served, uncertain: boolean) {
+  const { hub, scratch, host } = offers;
+  const event = served.events[0];
+  if (event?.kind !== "work.offered") throw new Error("nothing was offered");
+  const { evidenceRevision, grantRevision } = event.payload;
+  const nowMs = scratch.clock.now();
+  expect(
+    await hub.hub.recordWorkResult({
+      hostId: host.state.current().hostId,
+      id: "proposal",
+      authorityGeneration: 1,
+      nowMs,
+      result: {
+        workId: WORK_ID,
+        attempt: 1,
+        leaseId: LEASE,
+        resultKind: "proposal",
+        outcome: "proposed",
+        patchDigest: PATCH,
+        idempotencyKey: "proposal",
+        evidenceRevision,
+        completedAtMs: nowMs,
+      },
+    }),
+  ).toMatchObject({ ok: true });
+  const lease = {
+    workId: WORK_ID,
+    attempt: 1,
+    leaseId: LEASE,
+    evidenceRevision,
+    grantRevision,
+  };
+  using ledger = openLedger(
+    join(scratch.directory, "host"),
+    INSTANCE_ID,
+    scratch.clock.now,
+  );
+  const branch = "jig/issue-12-1";
+  expect(
+    await ledger.perform(
+      lease,
+      { ...push, target: { ...push.target, repo: REPO, branch } },
+      async () => ({ applied: pushed }),
+    ),
+  ).toMatchObject({ state: "applied", reported: true });
+  const outcome = await ledger.perform(
+    lease,
+    {
+      ...pullRequest,
+      target: { ...pullRequest.target, repo: REPO, headBranch: branch },
+    },
+    async () => {
+      if (uncertain) throw new Error("lost forge reply");
+      return {
+        applied: {
+          ...opened,
+          pullRequest: {
+            ...opened.pullRequest,
+            repo: REPO,
+            headBranch: branch,
+          },
+        },
+      };
+    },
+  );
+  expect(outcome).toMatchObject({ state: uncertain ? "uncertain" : "applied" });
+}
+
+async function observePull(
+  offers: Offers,
+  state: "open" | "closed" | "merged",
+) {
+  const { hub, scratch } = offers;
+  const partition = repoPartition(FORGE, String(REPO_ID));
+  expect((await hub.hub.addPartition(partition)).ok).toBe(true);
+  const now = scratch.clock.now();
+  expect(
+    await hub.hub.recordTrustedRead({
+      captured: hub.hub.captureSourceTarget({
+        partition,
+        target: '["pull",7]',
+      }),
+      sourceUpdatedAtMs: now,
+      coverage: "complete",
+      reads: [
+        {
+          kind: "forge",
+          repositoryId: String(REPO_ID),
+          observation: {
+            sourceInstanceId: FORGE,
+            repo: REPO,
+            prNumber: 7,
+            state,
+            observedAtMs: now,
+            headSha: "a".repeat(40),
+            baseSha: "b".repeat(40),
+            mergeableState: "clean",
+            unresolvedThreadCount: 0,
+          },
+        },
+      ],
+    }),
+  ).toMatchObject({ ok: true });
+  const input = hub.hub.nextSourceInvalidation(partition);
+  if (!input) throw new Error("missing pull evidence");
+  expect((await hub.hub.applySourceInvalidation(input)).ok).toBe(true);
+  expect((await hub.hub.confirmSourceInvalidation(input, now)).ok).toBe(true);
+}
+
+for (const state of ["uncertain", "open", "merged", "closed"] as const) {
+  postgres(
+    `retry checks ${state} publication before restoring the attempt budget`,
+    async () => {
+      await using offers = await openOffers();
+      const first = await openAttempt(offers);
+      await publish(offers, first, state === "uncertain");
+      expect(
+        await end(
+          offers,
+          first,
+          state === "uncertain" ? "failed" : "completed",
+        ),
+      ).toMatchObject({ ok: true });
+      if (state !== "uncertain") await observePull(offers, state);
+      const answer = await retry(offers, await browser(offers.hub));
+      if (state !== "closed") {
+        expect(answer).toMatchObject({
+          status: 409,
+          payload: {
+            reason: expect.stringMatching(
+              state === "uncertain" ? /unsettled/ : /pull request/,
+            ),
+          },
+        });
+        expect(
+          offers.hub.hub.workItem(WORK_ID, [String(REPO_ID)])?.order?.remaining,
+        ).toBe(0);
+        return;
+      }
+      expect(answer.status).toBe(200);
+      await offers.dispatch();
+      expect(
+        await claim(offers, await offers.feed.poll(null), "2".repeat(32)),
+      ).toMatchObject({
+        ok: true,
+        value: { attempt: 2 },
+      });
+    },
+  );
+}

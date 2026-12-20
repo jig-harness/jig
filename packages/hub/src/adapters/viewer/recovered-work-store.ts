@@ -42,6 +42,29 @@ const verbs = {
 
 function failure(code: StorageRefusal): ViewerFailure {
   switch (code) {
+    case "already-claimed":
+      return refuse("budget-exhausted", "An attempt is still running.");
+    case "publication-unsettled":
+      return refuse("budget-exhausted", "An effect is still unsettled.");
+    case "already-published":
+      return refuse(
+        "budget-exhausted",
+        "A prior attempt's pull request is open, merged, or its state is unknown.",
+      );
+    case "retry-issue-closed":
+      return refuse("budget-exhausted", "The issue is closed.");
+    case "retry-no-attempt":
+      return refuse(
+        "budget-exhausted",
+        "There is no previous attempt to retry.",
+      );
+    case "retry-slot-available":
+      return refuse(
+        "budget-exhausted",
+        "The issue already has an attempt available.",
+      );
+    case "work-held":
+      return refuse("work-stopped", "The work is held or stopped.");
     case "busy":
       return refuse("hub-busy", "The Hub work database is locked.");
     case "recovery-paused":
@@ -137,7 +160,6 @@ export function createRecoveredViewerWorkStore(
                   activeAttempt: state.activeAttempt,
                   held: state.held,
                   humanStopped: state.stopped,
-                  remainingRetries: state.remaining,
                 });
           },
           replay(key: RequestKey) {

@@ -99,7 +99,10 @@ export async function openOffers({ partition = true } = {}) {
       openPostgresRecoveryCoordinator(database.login("operator")),
     ),
   };
-  const hub = await openHub(scratch, INSTANCE_ID, recovery ? { recovery } : {});
+  const hub = await openHub(scratch, INSTANCE_ID, {
+    ...(recovery ? { recovery } : {}),
+    repositories: [{ repositoryId: String(REPO_ID), repoId: REPO }],
+  });
   if (partition) expect((await hub.hub.addPartition(PARTITION)).ok).toBe(true);
   const host = openHost(scratch, hub);
   const asked = { ...request, scope: SCOPE };
