@@ -370,7 +370,12 @@ test("a delivery finds the partitions of its source, or is sent again", async ()
   await expect((async () => await paused.deliver())()).rejects.toThrow(
     "The Hub cannot verify its recovery state",
   );
-  expect(paused.db.query("SELECT 1 FROM event_record").all()).toEqual([]);
+  // Verifying the binding took requests from the hour. The delivery left nothing.
+  expect(
+    paused.db
+      .query("SELECT 1 FROM event_record WHERE family<>'outbound-budget'")
+      .all(),
+  ).toEqual([]);
 });
 
 test("deliveries and a connector's reports at one time become one read", async () => {
@@ -447,4 +452,9 @@ test("a stop does not wait for a registry that never answers", async () => {
   // Far less than the time one request may take.
   await hub.pass(() => stopped, 3_000);
   await stop;
+  // The requests that the stop ended say nothing about the source, and a hold
+  // would still be there at the next start.
+  expect(
+    hub.db.query("SELECT 1 FROM event_record WHERE family='breaker'").all(),
+  ).toEqual([]);
 });

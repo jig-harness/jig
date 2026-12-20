@@ -19,6 +19,7 @@ interface StoredProposal {
   readonly approvalId?: string;
   readonly publicationPreview?: PublicationPreview;
   readonly decision?: PublicationDecision;
+  readonly roundComparisonMoved?: true;
 }
 
 export const proposalRecord = (value: string | null) =>
@@ -40,16 +41,18 @@ export function isolationVerified(
   );
 }
 
-/** A reservation can still be stopped. Consumption puts the push beyond recall. */
+/** A reservation can still be stopped. The first consumed write starts publication. */
 export function publicationStarted(
   tx: Queries,
   workId: string,
   attempt: number,
+  decisionId?: string,
 ) {
   return !!first(
     tx,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
-    AND attempt_no=${attempt} AND effect_kind='git.push' AND consumed_ms IS NOT NULL LIMIT 1`,
+    AND attempt_no=${attempt} AND effect_kind<>'launch' AND consumed_ms IS NOT NULL
+    AND (${decisionId ?? null} IS NULL OR json_extract(target_body,'$.publicationDecisionId')=${decisionId ?? null}) LIMIT 1`,
   );
 }
 
@@ -77,32 +80,39 @@ export function approvalGrantCurrent(
   );
 }
 
-/** Grant revocation and approval withdrawal serialize with push consumption. */
-export function publicationAllowsPush(
+/** Grant revocation and withdrawal serialize with publication consumption. */
+export function approvedPublication(
   tx: Queries,
   proposal: string | null,
-  target: {
-    readonly publicationDecisionId?: string;
-    readonly expectedNewHeadSha: string;
-  },
+  decisionId: string,
   input: {
     readonly hostId: string;
+    readonly workId: string;
+    readonly attempt: number;
     readonly nowMs: number;
     readonly authorityGeneration: number;
   },
   verifiedHosts: readonly string[],
-): boolean {
-  if (!target.publicationDecisionId) return true; // Local approval or approval disabled.
+): PublicationPreview | undefined {
   const stored = proposalRecord(proposal);
   const decision = stored?.decision;
   if (
-    !liveDecision(decision, input.nowMs, input.authorityGeneration) ||
-    decision.id !== target.publicationDecisionId ||
-    stored?.publicationPreview?.commit !== target.expectedNewHeadSha
+    decision?.id !== decisionId ||
+    decision.state !== "approved" ||
+    decision.generation !== input.authorityGeneration
   )
-    return false;
-  return (
-    isolationVerified(tx, input.hostId, verifiedHosts) &&
+    return undefined;
+  const preview = stored?.publicationPreview;
+  if (
+    decision.expiresAtMs <= input.nowMs &&
+    !(
+      preview?.round &&
+      publicationStarted(tx, input.workId, input.attempt, decisionId)
+    )
+  )
+    return undefined;
+  return isolationVerified(tx, input.hostId, verifiedHosts) &&
     approvalGrantCurrent(tx, decision, input.nowMs)
-  );
+    ? preview
+    : undefined;
 }

@@ -209,7 +209,8 @@ reads the `process` global; `EXTRA_MODULES` names the exceptions with their
 reasons: `@jig/harness` may import `node:child_process`, because it starts the
 agent tools, `node:async_hooks` and `bun:sqlite`, because its governed GitHub
 transport records each call's caller, budget and cost, and `node:net`, because
-it passes an isolated agent's connections on to its model; `@jig/dispatcher`
+it passes an isolated agent's connections on to its model, with `node:http` and
+`node:https`, because it adds Codex's sign-in to them; `@jig/dispatcher`
 may import `node:child_process`, because it starts the harness, git, gh and the
 package manager of an attempt's repository, `bun:sqlite`, because a locked
 database file keeps a second dispatcher out, and `node:net`, because it passes
@@ -277,6 +278,8 @@ still denies and records calls to bind a socket.
 | `hub-enrollment-fixture.ts`, `hub-enrollment-programs.ts` | Test support: whole Hubs with the real host client, and the installed programs that enroll a host. |
 | `hub-source-intake-fixture.ts`, `hub-connector-fixture.ts` | Test support: a Hub with signed source intake and a scripted grant; a connector enrolled on a whole Hub. |
 | `integration-restart-fixture.ts`, `integration-hub-fixture.ts` | Test support: a poller process to interrupt and restart, against a simulated and a running Hub. |
+| `hub-merge-fixture.ts` | Test support: a kept pull, the viewer's merge controls, and a publisher enrolled for dashboard merges. |
+| `hub-recovery-gate.ts`, `hub-recovery-gate/` | The [recovery gate](#recovery-gate) of the hosted Hub, and its suites and fixtures. |
 
 The tests that build copy the workspace to a temporary directory and never
 write to the checkout.
@@ -369,6 +372,81 @@ docker network rm jig-hub-postgres
 (host port, default 57432), `HUB_POSTGRES_VERSION` (image tag) and
 `HUB_POSTGRES_DEADLINE_SECONDS` change the defaults. The cluster owner is
 `hub_owner`.
+
+## Recovery gate
+
+A Hub that lost its database must come back without repeating work it already
+gave out and without losing a decision it already made. Suites elsewhere check
+each rule of that promise alone. The recovery gate checks that the rules hold
+together: one command runs every recovery scenario and keeps the evidence.
+
+```sh
+bun tools/packages/hub-recovery-gate.ts [--archive <dir>] [--within <seconds>] [--json]
+```
+
+Each scenario runs in processes of its own, and all of them run even after one
+failed. The command exits 0 when all passed, 1 when one failed, is missing, ran
+no test or skipped a case it needed, and 2 when it could not run. The whole run
+ends within `--within` seconds, 1800 unless given. What still runs then is
+stopped and fails, and the evidence is written all the same.
+
+| Scenario | What it proves | What it does not prove |
+| --- | --- | --- |
+| `bootstrap` | A new, empty installed Hub admits nothing before its first quarantine (the wait before a new or restored Hub admits work) ends, then enrolls a host and grants its first work once. | Anything about a restore. |
+| `restore` (`drill.test.ts`) | A killed Hub that lost its database comes back from an older backup and the recovery log. A retry, a stop, an uncertain push and a narrowed viewer grant, all missing from the backup, each take effect once. The old coordinator can no longer append, commit or sign. Requests and cursors from before the restore are refused or start over. The Hub admits work again only after the deadline and once the uncertain push is settled. | A restore on another machine, a lost recovery log, or a real source: GitHub and Linear are stand-ins. |
+| `restore` (`log-damage.test.ts`) | With an entry missing, a payload missing or changed, or the log unreachable, a start and a restore open no listener, and a Hub that already serves answers `503 recovery-paused` to a claim. | Damage by someone who also rewrites the log's digests. While the Hub serves, only damage to the newest decision about work is tried. |
+| `probe-owner` | Which process may send the one request that tests a failing dependency, and what a replaced owner may still settle. | The limits of a real provider. |
+| `fresh-clone` | What a new clone of a repository that a Hub manages may still do without that Hub. | That a person's `registries.json` is true. When it says there is no registry although one is kept under another name than the conventional one, or on another branch, the harness believes it and the work goes ahead. Four cases marked as failing show that. |
+| `model-replay` | The storage code follows the formal models' recovery traces, and each seeded fault is caught. | States outside the recorded traces, and the rest of a case that stops at a step another issue still owes. The check's report names each. |
+
+The `bootstrap` and `restore` suites run the installed Hub on both of its logs,
+the one in a file and the one in PostgreSQL. Without a PostgreSQL server they
+leave out its cases, and the report names them. With `JIG_HUB_POSTGRES_TEST_URL`
+set, a skipped case fails the gate. The log in a file is damaged as a disk does
+that returns wrong bytes, and made unreachable by a process that keeps its
+write lock. Start the server as for the
+[walkthrough](#installed-hub-walkthrough-on-postgresql); each case creates and
+removes a database of its own.
+
+The evidence goes to `.context/hub-recovery-gate/<time>/`, which git ignores, or
+to the empty directory that `--archive` names:
+
+- `report.json` has the result and wall time of each scenario, the total, the
+  time to the first failure and the slowest chain (the longest scenario, its
+  longest run and that run's longest case).
+- `<scenario>/evidence.json` has the source commit and whether the tree had
+  other changes, the tool versions, the digests of the inputs, and each run's
+  results, durations and facts, such as the recovery epoch and the length of
+  the quarantine.
+- `<scenario>/output-<n>.log` has what each run printed.
+
+On every push to `main` or `hub-1.0`, CI's `recovery gate (linux)` job runs the
+command with a PostgreSQL server and keeps the evidence for 30 days as the
+artifact `hub-recovery-gate`. A pull request runs the same suites with the log
+in a file, among its other tests.
+
+The command replaces the checkout, home and temporary directories, database
+addresses, private keys and bearer tokens with placeholders before it writes.
+
+### Wave 3 baseline
+
+Measured on 2026-12-20 on a 32-thread Linux machine that also ran other work,
+with the PostgreSQL log included. Cold is the first run of the tree as
+it stands here, warm the run right after it.
+
+| Scenario | Cold | Warm |
+| --- | --- | --- |
+| `bootstrap` | 10.4 s | 8.6 s |
+| `restore` | 82.6 s | 80.3 s |
+| `probe-owner` | 0.7 s | 0.7 s |
+| `fresh-clone` | 49.7 s | 46.4 s |
+| `model-replay` | 13.7 s | 9.3 s |
+| Total | 157.0 s | 145.3 s |
+
+In this baseline, the slowest chain was `restore`, where the log damage suite took most of the
+time. Its slowest case took 5.2 s. A run on a log that accepted a decision over
+a lost entry named its first failure after 87.8 s, because a suite is reported
+when it ends. Run one suite with `bun test` to see a failure sooner.
 
 ## Source bindings on GitHub
 

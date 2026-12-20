@@ -1,6 +1,7 @@
 // Scope: source items as work: each with its order, newest attempt, live offer
 // and the holds and stops in force. A read names the repositories it may see
 // first; an item outside them is found no more than one that does not exist.
+import { publicationRefusals } from "@jig/protocol/publication-preview";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { roundState, type RoundView } from "./drive-rounds.ts";
@@ -30,6 +31,7 @@ export interface WorkAttempt {
   readonly leaseExpiresAtMs: number;
   /** How it ended, or null while it is open. */
   readonly terminal: string | null;
+  readonly refusal?: string;
   /** Absent until it has a result. */
   readonly publication?: PublicationWithApproval;
 }
@@ -121,11 +123,16 @@ export function workItemOperations(db: Queries, now: () => number) {
       terminal: string | null;
       proposal: string | null;
       generation: bigint;
+      refusal: string | null;
     }>(
       db,
       sql`SELECT attempt_no,host_id,expires_ms,granted_ms,terminal,proposal,
-        (SELECT generation FROM instance_root WHERE singleton=1) AS generation FROM attempt
-        WHERE p='work' AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
+        (SELECT generation FROM instance_root WHERE singleton=1) AS generation,
+        (SELECT json_extract(c.arguments,'$.refusal') FROM control_request AS c
+          WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
+          AND c.request_id LIKE 'refused:%' AND json_extract(c.arguments,'$.attempt')=a.attempt_no
+          LIMIT 1) AS refusal
+        FROM attempt AS a WHERE p='work' AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
     );
     if (!row) return undefined;
     const number = storedInteger(row.attempt_no, "attempt.attempt_no", 1);
@@ -137,6 +144,9 @@ export function workItemOperations(db: Queries, now: () => number) {
       now(),
       storedInteger(row.generation, "authority generation", 1),
     );
+    const refusal = Object.entries(publicationRefusals).find(
+      ([code]) => code === row.refusal,
+    )?.[1];
     return {
       grantedAtMs: storedInteger(row.granted_ms, "attempt.granted_ms"),
       attempt: {
@@ -144,6 +154,7 @@ export function workItemOperations(db: Queries, now: () => number) {
         hostId: row.host_id,
         leaseExpiresAtMs: storedInteger(row.expires_ms, "attempt.expires_ms"),
         terminal: row.terminal,
+        ...(refusal ? { refusal } : {}),
         ...(publication ? { publication } : {}),
       },
     };
@@ -229,7 +240,13 @@ export function workItemOperations(db: Queries, now: () => number) {
       ...(baseChanged ? { baseChanged: true as const } : {}),
       ...(settled ? { settled } : {}),
       ...(repair
-        ? { repair: { rounds: repair.rounds, decision: repair.decision } }
+        ? {
+            repair: {
+              rounds: repair.rounds,
+              decision: repair.decision,
+              ...(repair.newest ? { newest: repair.newest } : {}),
+            },
+          }
         : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),

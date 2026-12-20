@@ -3523,6 +3523,17 @@
             "canWithdraw": {
               "type": "boolean"
             },
+            "roundInputs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "maxItems": 114
+            },
+            "roundMoved": {
+              "type": "boolean"
+            },
             "decision": {
               "type": "object",
               "required": ["actor", "recordedAtMs", "expiresAtMs", "state"],

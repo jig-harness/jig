@@ -522,6 +522,11 @@ checks it finds there, so give `minutes` room for your quick checks as well as
 for the change. `claude-opus-5-5` at `medium` effort with 45 minutes is a good
 start; work that only takes a few lines also goes well at `low`.
 
+A model name that begins with `gpt-` runs on Codex: start with `gpt-6.2-sol` at
+`low` effort and 45 minutes. The harness then uses
+[a Codex sign-in of the hub's own](../README.md#the-agents-isolation), whose
+directory the dispatcher's environment names as `CODEX_HOME`.
+
 The program path and the two digests are in the harness's installation record,
 `~/.jig/harness/installation.json`. Each repository
 names a clone that nobody else works in, whose `origin` is the repository on
@@ -704,8 +709,11 @@ acknowledgment and never authorizes another send for that wish.
 A host that stops after the Hub admitted a send, and before GitHub took it,
 leaves a wish in Verifying that GitHub never confirms. It holds the repository's
 other merges. The dispatcher's log names its request ID as `merge-unconfirmed`.
-When GitHub still shows the pull request open after ten minutes, the same command
-ends the wish, and the person can press again.
+A dispatcher never writes later than 25 seconds after the Hub admitted the
+send; it checks the wall clock as well, so a host that slept does not send when
+it wakes. When GitHub still shows the pull request open after ten minutes, and
+the dispatcher that held the send has stopped or restarted since, the same
+command ends the wish, and the person can press again.
 
 Unless the settings say `"approval": false`, the publisher waits for the
 owner of the host before each push. A push can start the repository's CI with
@@ -717,6 +725,13 @@ the new code, so look at the changed files first:
 | `approve <id>` | Approves exactly that commit and text. |
 
 Both commands take the dispatcher's directory as `--state` when it is not the default.
+
+After a restart, the dispatcher checks the remote branch for the exact
+approved commit and finishes the original attempt's draft while its lease is
+valid. It finds an accepted draft by a hidden mark from `publisher/mark-secret`.
+Keep that file with the dispatcher's state. Work shows why recovery stops if
+the branch is missing or points to another commit. A hold pauses publication
+until release, and a stop or a lost lease ends it.
 
 From Work, **Review result** shows the proposed title, body, commit, changed
 files and the diff when it fits. **Approve result** asks the host to publish
@@ -767,8 +782,9 @@ does.
 ## Repair the pull request
 
 Review comments and failed checks on a pull request that an attempt opened get
-a repair round: one more attempt, on the pull request itself. The Hub offers it
-to the host as soon as both are true:
+a repair round: one more attempt, on the pull request itself. So does
+[a conflict with the base branch](#resolve-a-conflict-with-the-base-branch). The
+Hub offers a round for comments and checks as soon as both are true:
 
 - An unresolved review thread, a change request or a required check that failed
   asks for it at the current head.
@@ -806,10 +822,10 @@ replies wait for `approve <id>` together.
   stops at any point. It carries a hidden mark by which the publisher finds it
   again.
 
-After five rounds, or after two in a row that left the head as it was, the Hub
-offers no more and [Work](#follow-the-work) says that a person takes over. A
-round counts once it was claimed, also when its host stopped. A commit that
-someone else pushes lifts the second limit.
+After five rounds for comments and checks, or after two in a row that left the
+head as it was, the Hub offers no more and [Work](#follow-the-work) says that a
+person takes over. A round counts once it was claimed, also when its host
+stopped. A commit that someone else pushes lifts the second limit.
 
 A round replies and leaves the threads open. It also resolves the threads it
 fixed in each repository that `resolveThreads` in `publisher.json` names:
@@ -827,8 +843,51 @@ A thread that somebody wrote to meanwhile stays open. When a reply is refused,
 the attempt ends as `failed` and keeps what the agent proposed, as above.
 
 The host carries out rounds only for a branch that the publisher named, and the
-Hub offers them only while exactly one host is enrolled. It does not repair a
-conflict with the base branch.
+Hub offers them only while exactly one host is enrolled.
+
+### Resolve a conflict with the base branch
+
+Once GitHub says that the pull request conflicts with its base branch, the next
+round resolves that conflict and nothing else. It comes before review comments
+and waits for no check, because GitHub runs no `pull_request` workflow on a pull
+request it cannot merge. While GitHub is still working out whether there is a conflict, the Hub
+offers no such round. It belongs to exactly the two commits that conflict.
+
+The harness starts the merge inside the agent's isolation and leaves the
+conflicts to the agent. The agent keeps what both sides intended, regenerates
+generated files with the repository's own command, and runs the checks that can
+run there. It reports what it is unsure of, and proposes nothing when a conflict
+needs a person's decision.
+
+The publisher makes the commit itself, as one merge of the base commit into the
+head of the pull request. It merges the same two commits again and compares. It
+publishes nothing when:
+
+- a conflict marker is left that neither side had;
+- a file without a conflict is back to what the pull request had, which would
+  undo work that is already on the base branch;
+- the branch or the base branch moved before the push, or the pull request goes
+  to another branch now. The Hub then reads the pull request again. If the new
+  base conflicts too, that is a new round, and if it does not, none is needed.
+
+A push never overwrites a commit on the branch. The base branch is read just
+before the Hub admits the push, so one that moves in that moment leaves a merge
+of the commit before. That merge is valid, and the next read shows whether the
+newer base conflicts.
+
+`proposals` shows what differs from Git's own merge. `merge` is `conflict` for a
+file that Git left in conflict, `outside` for any other file that the agent
+changed, and the change `=` means that Git's version was kept. `side` says that a
+file in conflict is exactly the version of the `branch` or of the `base`, so
+what the other one changed in it is gone. `body` is what the agent says of its
+work. With approval off, nobody is shown this before the push. The message of
+the merge commit gives the number of files `outside` and of files with a `side`.
+
+Conflict rounds have a limit of five of their own. A busy base branch cannot
+start agents without end, and leaves the rounds for comments and checks alone. A
+round that a newer base overtook does not count toward the two in a row that
+left the head as it was.
+
 ## After the merge
 
 Jig never merges. The Hub reads each pull request that one of its attempts
@@ -976,7 +1035,7 @@ more than 2,000 open items, the Hub answers a filter or an order with
 | `state` | The work |
 | --- | --- |
 | `queued` | Has a pending offer that has not expired. The Hub still checks the host and the evidence when the offer is claimed. |
-| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`; on a pull request it is the number of the [repair round](#repair-the-pull-request), and `reason` says "Repairing". With `stopped` or `hold` in `blockerKinds`, the attempt was asked to end and its host has not confirmed it. |
+| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`; on a pull request it is the number of the [repair round](#repair-the-pull-request), and `reason` says "Repairing" or "Resolving a conflict". With `stopped` or `hold` in `blockerKinds`, the attempt was asked to end and its host has not confirmed it. |
 | `checking` | Has an attempt without a result whose lease has ended. |
 | `waiting` | Is on hold, has no open offer, or waits after its last attempt. With `human-decision` in `blockerKinds`, the result of a live attempt waits for the approval of the host's owner. |
 | `blocked` | Has no attempts left. |
@@ -1198,8 +1257,15 @@ the Hub reads only the other.
   read access to its metadata and contents, given an attestation.
 - **`callsPerHour`** is the most requests the Hub sends to that source in an
   hour of its clock. Verifying the bindings has its own budget of 4,500. A
-  restart starts the hour again. After a jump of the clock the next hour starts
-  only when its time can be trusted.
+  restart or a restore does not start the hour again. After a jump of the clock
+  the next hour starts only when its time can be trusted. Allow for the hourly
+  scan, which reads each open pull request of a GitHub repository.
+- **`app`** enables GitHub delivery repair for one configured repository.
+  Set `sources.github.app.id` to the App ID as a string and
+  `sources.github.app.privateKeyFile` to the absolute path of the private
+  key file downloaded from GitHub. The Hub loads the key at startup and mints short-lived App tokens.
+  Keep the repository read credential in `tokenFile`. Without `app` the Hub
+  runs with delivery repair off.
 - **`baseBranch`** is optional on each entry in `github.repositories`. It
   selects the branch for managed issues and their draft pull requests. The Hub
   uses the repository's default branch when the field is omitted. Restart the
@@ -1221,9 +1287,38 @@ every five minutes.
 
 `createBindingScope` tells the parts which repositories and teams this Hub
 serves. One verification sends 14 requests to a binding registry, and more when
-it has several rulesets. So the Hub reuses a verified answer for 16 seconds per
+it has several rulesets. So the Hub reuses a served answer for 16 seconds per
 configured source, and for at least a minute. A source that moves to another Hub
-can be served that much longer. An outage is never kept as an answer.
+can be served that much longer. A verification that found a source outside
+this Hub is reused for five seconds. An outage is never kept as an answer.
+
+### Recovering GitHub deliveries
+
+With `sources.github.app` set, the Hub checks the App delivery log at startup
+and at least 30 seconds apart while the repository is bound and storage is
+serving outside recovery quarantine. It starts with one hour of history.
+It pads the cutoff by 30 seconds for new log entries to settle and records
+the reconciled position in recovered storage. Each pass reads up to ten
+pages of 100 entries and asks for up to 50 retries, with 600 requests per
+hour across listing, retries and breaker probes. It retries only transient
+failures from the configured repository. The Hub records each attempt before making the request. It gives GitHub a
+minute to show its outcome before trying again, up to three attempts.
+A successful response to a retry request still needs a successful delivery
+in the log. A repeated webhook
+body shares its durable identity with the original. Delivery payloads
+request a fresh read of their target.
+
+Without `sources.github.app` nothing asks GitHub to send a delivery again. The
+Hub says which applies when it starts: `hub.delivery-repair` has the `state`
+`on` or `off`. Either way it lists the open issues every five minutes and reads
+the open pull requests every hour, so a lost delivery is made up for by then.
+
+Three days is the GitHub retention limit. If the checkpoint is older, the
+page limit or an unreadable entry leaves a gap, or log access or redelivery is
+unavailable, the Hub logs the gap and reads the open issues and pulls using the
+inventory scanner, at most once an hour.
+It advances the checkpoint after both scans finish and the visible retries are accounted for. This restores current
+facts after expiry. Only deliveries GitHub still keeps can be replayed.
 
 ### Receiving webhooks
 
@@ -1312,7 +1407,11 @@ and every scan has its own turn, so a busy source holds up no other.
   back on the next pass.
 - **Recovery checks.** When the hold of an open circuit breaker ends, it sends
   one small query, and never repeats it. Reads start again only when that
-  query is answered.
+  query is answered. The hold is stored, so it and its end survive a restart
+  and a restore. A Hub that died during the check waits until its time is over.
+  When the query cannot even be made, for example because the token's file is
+  missing, the Hub stops asking. Correct the cause and restart the Hub: it asks
+  again within 30 seconds.
 - **Scans.** It starts a scan of each repository and team every hour. One that
   did not finish starts again after five minutes, or when the hold that stopped
   it ends.
@@ -1334,15 +1433,28 @@ service as an error in an HTTP success. The transports report those as failures
 too, so that the budget and the breaker learn of them. An answer larger than
 16 MiB is refused.
 
-The log's `hub.source` event says which step failed: a delivery, a binding
-check, a read, a refresh or a drain. An error message could quote a credential,
-so the event holds only the kind of the error and the leading codes of a
-refusal.
+The log's `hub.source` event names the step that failed. The fault
+`outbound-record-damaged` names a source whose stored hold or budget cannot be
+read, and `outbound-storage-failed` one the database failed for, such as on a
+full disk. The Hub sends that source nothing. Each is logged once for each
+source. The `hub.webhook.refused` event records the status, closed refusal code
+and process-wide refusal count without request content. An error message could
+quote a credential, so the event holds only the kind of the error and the
+leading codes of a refusal.
 
 ### Limits
 
-- The breaker and the budget live in memory, so a restart forgets an open hold
-  and the requests of the hour.
+- A restart costs a source at most one block of its hour: a twentieth of
+  `callsPerHour`, and what was about to be sent. A Hub that restarts again and
+  again can so spend the hour without a request.
+- A Hub whose clock went back sends nothing to a source until the hour it
+  recorded comes, when that is the next one. From two hours ahead on, it takes
+  the recorded time for wrong. The budget then starts this hour again as soon
+  as the time can be trusted, and a restart checks a held source again within 30
+  seconds. Each such step of the clock can let one more `callsPerHour`
+  through.
+- The check of the bindings before a restore has no storage yet. It counts its
+  requests by itself and does not see an open hold.
 - Nothing lists the open pull requests of a repository or the issues of a
   Linear team for a read, so one the Hub has never read waits for its next
   delivery. So does a pull request whose approval has expired.
@@ -1523,10 +1635,12 @@ for the operator, each with its own connection credentials.
   payload. It then locks the coordinator and partition head, verifies the
   expected fence, epoch, sequence and digest, and commits the decision, its
   sensitive evidence and the new head together. A refused append keeps none of
-  them, so no evidence stays that no decision names. It refuses when the newest
-  entry of that partition, or its payload, is missing or changed, so a Hub that
-  is already serving pauses at its next decision there. Damage further back is
-  found at the next start, backup or restore.
+  them, so no evidence stays that no decision names. A damaged log also
+  refuses it, so a Hub that is already serving pauses at its next decision. In
+  PostgreSQL that is when the newest entry of that partition, or its payload, is
+  missing or changed. A file refuses when another program wrote to it. Damage
+  further back, or by the disk itself, is found at the next start, backup or
+  restore.
 - `advanceFence` compares the current coordinator state and advances its fence.
   A restore also increments the [recovery epoch](../../GLOSSARY.md#recovery-epoch)
   and, in the same commit, records the Hub's new authority generation in

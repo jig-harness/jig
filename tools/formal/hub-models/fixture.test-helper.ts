@@ -32,6 +32,10 @@ export function scratchRoot(): string {
     "design/hub-verification.md",
   ])
     copy(path);
+  // The checks look for the adapter and the tests a ready replay names.
+  for (const { replay } of readIndex(root).rules)
+    for (const path of [replay.adapter, ...(replay.tests ?? [])])
+      if (path) copy(path);
   return root;
 }
 

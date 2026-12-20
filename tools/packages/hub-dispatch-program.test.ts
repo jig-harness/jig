@@ -19,6 +19,22 @@ import {
 
 const REPO = "example-owner/sample";
 const HOLD_MS = 360_000;
+const READ_MS = 25_000;
+
+/** The answer once the Hub has read its sources again, as it does after each
+ * start. Until then its feed leaves out an offer that rests on one of them, and
+ * a claim of it is refused as `stale-revision`. */
+async function onceRead<Answer>(
+  ask: () => Promise<Answer>,
+  isWithheld: (answer: Answer) => boolean,
+): Promise<Answer> {
+  const end = performance.now() + READ_MS;
+  for (;;) {
+    const answer = await ask();
+    if (!isWithheld(answer) || performance.now() > end) return answer;
+    await Bun.sleep(50);
+  }
+}
 
 const postgres = process.env.JIG_HUB_POSTGRES_TEST_URL;
 test.skipIf(!postgres)(
@@ -57,6 +73,12 @@ test.skipIf(!postgres)(
           return reply.payload;
         }
 
+        const pollOnceRead = () =>
+          onceRead(
+            () => poll(null),
+            ({ events }) => events.length === 0,
+          );
+
         async function claimOnce(batch: Awaited<ReturnType<typeof poll>>) {
           const event = batch.events[0];
           if (event?.kind !== "work.offered")
@@ -83,7 +105,10 @@ test.skipIf(!postgres)(
                 idempotencyKey: id,
               },
             });
-          const granted = await claim(`claim-${offerId}`);
+          const granted = await onceRead(
+            () => claim(`claim-${offerId}`),
+            ({ payload }) => payload.code === "stale-revision",
+          );
           expect(granted).toMatchObject({
             status: 200,
             kind: "work.granted",
@@ -147,7 +172,7 @@ test.skipIf(!postgres)(
           );
         }, start);
         await serve(async () => {
-          expect((await poll(null)).events).toEqual(served?.events ?? []);
+          expect((await pollOnceRead()).events).toEqual(served?.events ?? []);
           expect((await poll(served?.cursor ?? null)).events).toEqual([]);
           if (!served) throw new Error("nothing was offered");
           await claimOnce(served);
@@ -175,7 +200,7 @@ test.skipIf(!postgres)(
           ]);
         }, automatic);
         await serve(async () => {
-          const recovered = await poll(null);
+          const recovered = await pollOnceRead();
           expect(recovered.events).toEqual(labelled?.events ?? []);
           await claimOnce(recovered);
         }, automatic);

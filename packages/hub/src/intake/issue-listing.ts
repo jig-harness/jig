@@ -44,7 +44,7 @@ const MAX_PAGES = 10;
 const MAX_READS = 100;
 
 /** After one of these, a read of any other issue would send nothing. */
-const ENDS_PASS: readonly CoverageGapReason[] = [
+export const ENDS_PASS: readonly CoverageGapReason[] = [
   "quota-wait",
   "budget-exhausted",
   "breaker-open",

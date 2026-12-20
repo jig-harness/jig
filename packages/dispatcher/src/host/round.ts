@@ -22,6 +22,7 @@ type PullTarget = Extract<Offer["target"], { targetKind: "pr-branch" }>;
 
 /** The skill a worker follows for each kind of round. */
 export const PROCEDURES = {
+  "conflict.resolve": "resolve-conflicts",
   "review.respond": "resolve-review-comments",
   "ci.repair": "fix-ci",
 } as const;

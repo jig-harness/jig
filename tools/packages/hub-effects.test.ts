@@ -436,3 +436,30 @@ test("stale evidence at reserve or consume leaves all tries available", async ()
     ).toEqual(applied(pushed));
   }
 });
+
+test("a draft checked after admission can yield without leaving an uncertain write", async () => {
+  await using on = await attemptOnHub();
+  const { lease, destination } = on;
+  using ledger = on.open();
+  await ledger.perform(lease, push, async () => ({ applied: pushed }));
+  const send = async () => {
+    destination.send("open");
+    return { applied: opened };
+  };
+  await expect(
+    ledger.perform(lease, pullRequest, send, async () => {
+      throw new Error("The work is held");
+    }),
+  ).rejects.toThrow("The work is held");
+  expect(destination.sent()).toEqual([]);
+  const last = ledger.history(lease.workId, lease.attempt).at(-1);
+  assert(last?.reservationId);
+  expect(on.hub.hub.effectStatus(last.reservationId)).toMatchObject({
+    state: "confirmed-absent",
+    exclusivityHeld: false,
+  });
+  expect(await ledger.perform(lease, pullRequest, send)).toEqual(
+    applied(opened),
+  );
+  expect(destination.sent()).toEqual(["open"]);
+});

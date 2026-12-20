@@ -8,7 +8,8 @@ import {
   type ReviewPoint,
 } from "../core/pull-readiness.ts";
 
-/** After this many rounds a person takes over. */
+/** After this many rounds that resolve a conflict, or this many that answer a
+ * review or checks, a person takes over. */
 export const MAX_ROUNDS = 5;
 /** So do this many rounds in a row that left the head where it was. */
 const MAX_IDLE_ROUNDS = 2;
@@ -19,7 +20,7 @@ const MAX_CHECKS = 64;
 /** What one round is bound to and answers. An offer keeps it, so it never
  * changes while the round runs. */
 export interface DriveRound {
-  readonly task: "review.respond" | "ci.repair";
+  readonly task: "conflict.resolve" | "review.respond" | "ci.repair";
   readonly repo: string;
   readonly prNumber: number;
   readonly branch: string;
@@ -47,8 +48,8 @@ export interface RoundFacts {
   readonly readiness?: PullReadinessFacts;
   /** The highest revision of each point that a reply of Jig's answers. */
   readonly answered: ReadonlyMap<string, number>;
-  /** The head that each earlier round was bound to, oldest first. */
-  readonly rounds: readonly string[];
+  /** What each earlier round was bound to, oldest first. */
+  readonly rounds: readonly Pick<DriveRound, "task" | "headSha" | "baseSha">[];
 }
 
 export type RoundWait =
@@ -93,11 +94,29 @@ const failedChecks = ({
     (check) => check.status === "failed" && !reviewers.includes(check),
   );
 
-function limitOf({ rounds, pull }: RoundFacts) {
-  if (rounds.length >= MAX_ROUNDS) return "round-limit" as const;
+/** How many of these rounds do the same kind of work as `task`. A busy base
+ * then cannot use up the rounds that a review still needs. */
+export const roundsLike = (
+  task: DriveRound["task"],
+  rounds: RoundFacts["rounds"],
+) =>
+  rounds.filter(
+    (round) =>
+      (round.task === "conflict.resolve") === (task === "conflict.resolve"),
+  ).length;
+
+/** Every round counts toward a first limit, so a busy base cannot start them
+ * without end. A conflict round that a newer base overtook left the head as it
+ * was through no fault of its own, so it does not count as idle. */
+function limitOf({ rounds, pull }: RoundFacts, task: DriveRound["task"]) {
+  if (roundsLike(task, rounds) >= MAX_ROUNDS) return "round-limit" as const;
   const last = rounds.slice(-MAX_IDLE_ROUNDS);
   return last.length === MAX_IDLE_ROUNDS &&
-    last.every((headSha) => headSha === pull.headSha)
+    last.every(
+      ({ task, headSha, baseSha }) =>
+        headSha === pull.headSha &&
+        (task !== "conflict.resolve" || baseSha === pull.baseSha),
+    )
     ? ("no-progress" as const)
     : undefined;
 }
@@ -107,8 +126,26 @@ export function nextRound(facts: RoundFacts): RoundDecision {
   if (!isOpen || held) return NONE;
   if (working) return { kind: "wait", reason: "working" };
   if (unsettled) return { kind: "wait", reason: "unsettled" };
-  const head = readiness && headChecks(readiness);
-  if (!readiness?.points || !head) return { kind: "wait", reason: "evidence" };
+  // The policy names the labels that hold a pull request.
+  if (!readiness?.policy) return { kind: "wait", reason: "evidence" };
+  // The forge runs no checks for a pull request that it cannot merge, so this
+  // comes first and waits for none.
+  if (readiness.mergeable === "CONFLICTING") {
+    const limit = limitOf(facts, "conflict.resolve");
+    return limit
+      ? { kind: "person", reason: limit }
+      : {
+          kind: "round",
+          round: {
+            task: "conflict.resolve",
+            ...facts.pull,
+            points: [],
+            checks: [],
+          },
+        };
+  }
+  const head = headChecks(readiness);
+  if (!readiness.points || !head) return { kind: "wait", reason: "evidence" };
   const points = readiness.points
     .filter(({ id, revision }) => revision > (answered.get(id) ?? 0))
     .slice(0, MAX_POINTS);
@@ -118,18 +155,19 @@ export function nextRound(facts: RoundFacts): RoundDecision {
   if (!points.length && !checks.length) return NONE;
   const reason = unfinished(head, facts.isDraft);
   if (reason) return { kind: "wait", reason };
-  const limit = limitOf(facts);
-  if (limit) return { kind: "person", reason: limit };
   const task = points.length ? "review.respond" : "ci.repair";
+  const limit = limitOf(facts, task);
+  if (limit) return { kind: "person", reason: limit };
   return { kind: "round", round: { task, ...facts.pull, points, checks } };
 }
 
-/** Whether a round that only repairs checks has nothing left to repair,
- * because each of them passed at the same head without it. */
+/** Whether a round has nothing left to repair: the forge can merge the same two
+ * commits after all, or each of the checks it only repairs passed without it. */
 export function repairedItself(
   { task, checks }: DriveRound,
   readiness: PullReadinessFacts,
 ): boolean {
+  if (task === "conflict.resolve") return readiness.mergeable === "MERGEABLE";
   if (task !== "ci.repair") return false;
   const required = headChecks(readiness)?.required ?? [];
   return checks.every(({ name, app }) => {

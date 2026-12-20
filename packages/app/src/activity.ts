@@ -1,0 +1,481 @@
+// Scope: what stands above Work's list: how busy each host was for a day, and
+// how far each epic is. A part that nothing was reported for is left out.
+import type {
+  HostCapacityEntry,
+  PageInfo,
+  ViewerRowUpdate,
+} from "@jig/protocol/contract";
+import { button, choice, h, link, paint, words } from "./dom.ts";
+import type { EpicIssue } from "./epic-graph.ts";
+import { busiest, type Epic, epicsOf, type Step } from "./epic-progress.ts";
+import { age, duration, loadKnown, reported } from "./health-model.ts";
+import { icon } from "./icons.ts";
+import type { LiveState, LiveViewer } from "./live-viewer.ts";
+import { ViewerError } from "./protocol.ts";
+import { recentDays, visibleHosts } from "./query.ts";
+import { relayHref } from "./routes.ts";
+
+/** Pages of recently closed work one read may take before it counts as partial. */
+const CLOSED_PAGES_MAX = 5;
+const RETRY_MS = 30_000;
+/** Rows that moved on during a read are read again soon, but not for ever. */
+const MOVED_MS = 500;
+const MOVED_MAX = 3;
+/** What closed lately is counted from the time of the read. */
+const AGAIN_MS = 3_600_000;
+/** More children than this get one bar for each state instead of a mark each. */
+const MARKS_MAX = 60;
+
+const outcomes = ["Completed", "Failed", "Aborted"] as const;
+const steps = [
+  "done",
+  "in-progress",
+  "queued",
+  "open",
+  "blocked",
+  "backlogged",
+  "unknown",
+  "cancelled",
+] as const satisfies readonly Step[];
+
+function mark(kind: string): HTMLElement {
+  const node = h("i");
+  node.dataset.kind = kind.toLowerCase();
+  return node;
+}
+
+const keyItem = (label: string, value?: number) =>
+  h(
+    "span",
+    "",
+    mark(label.replaceAll(" ", "-")),
+    `${label} `,
+    value !== undefined && h("b", "", reported(value)),
+  );
+
+type Metrics = NonNullable<HostCapacityEntry["metrics24h"]>;
+
+const attemptsOf = (metrics: Metrics) => [
+  metrics.completedAttempts,
+  metrics.failedAttempts,
+  metrics.abortedAttempts,
+];
+const sum = (values: readonly number[]) =>
+  values.reduce((total, value) => total + value, 0);
+
+/** What a host says of its last day, unless it no longer answers. */
+const metricsOf = (host: HostCapacityEntry) =>
+  loadKnown(host) ? (host.metrics24h ?? undefined) : undefined;
+
+function bar(values: readonly number[], peak: number, label: string) {
+  const track = h("div", "act-track");
+  track.setAttribute("role", "img");
+  track.setAttribute("aria-label", label);
+  for (const [index, value] of values.entries()) {
+    const part = mark(
+      values.length > 1 ? (outcomes[index] ?? "") : "utilization",
+    );
+    part.style.width = `${(value * 100) / peak}%`;
+    track.append(part);
+  }
+  return track;
+}
+
+function hostRow(
+  host: HostCapacityEntry,
+  attempts: boolean,
+  peak: number,
+  now: number,
+): HTMLElement {
+  const metrics = metricsOf(host);
+  const name = h("b", "", host.displayName);
+  const seen = `${age(host.lastSeenAtMs, now)} ago`;
+  if (!metrics)
+    return h(
+      "div",
+      "act-row",
+      name,
+      h("span", "act-stale", `Unavailable · last report ${seen}`),
+    );
+  const ended = attemptsOf(metrics);
+  const used = Math.round(metrics.slotUtilizationPct);
+  return h(
+    "div",
+    "act-row",
+    name,
+    attempts
+      ? bar(
+          ended,
+          peak,
+          outcomes
+            .map((outcome, index) => `${outcome} ${ended[index]}`)
+            .join(", "),
+        )
+      : bar([metrics.slotUtilizationPct], 100, `Slot utilization ${used}%`),
+    h("strong", "", attempts ? reported(sum(ended)) : `${used}%`),
+    h("span", "", attempts ? ended.map(reported).join(" / ") : seen),
+  );
+}
+
+function hostDetail(host: HostCapacityEntry, now: number): HTMLElement {
+  const metrics = metricsOf(host);
+  const median =
+    metrics && sum(attemptsOf(metrics))
+      ? `${duration(metrics.medianAttemptDurationMs)} median attempt`
+      : "Duration unavailable";
+  return h(
+    "li",
+    "",
+    `${host.displayName} · ${median} · reported ${age(host.lastSeenAtMs, now)} ago`,
+  );
+}
+
+type StepCount = readonly [step: Step, count: number];
+
+/** Only the steps some child is at. A tracker that names no steps would
+ * otherwise read as one with nothing in them. */
+const stepCounts = ({ children }: Epic): StepCount[] =>
+  steps
+    .map(
+      (step): StepCount => [
+        step,
+        children.filter((child) => child.step === step).length,
+      ],
+    )
+    .filter(([, count]) => count > 0);
+
+function marks(counts: readonly StepCount[]): HTMLElement[] {
+  const many = sum(counts.map(([, count]) => count)) > MARKS_MAX;
+  return counts.flatMap(([step, count]) => {
+    if (!many) return Array.from({ length: count }, () => mark(step));
+    const part = mark(step);
+    part.style.flexGrow = String(count);
+    return [part];
+  });
+}
+
+const issueName = ({ issueKey, title }: EpicIssue) =>
+  [issueKey.replace(/^(?=\d+$)/, "#"), title].filter(Boolean).join(" ");
+
+function issueLink(issue: EpicIssue): HTMLAnchorElement {
+  const anchor = link(issueName(issue), relayHref("work", issue.workId));
+  anchor.dataset.focus = `wait-${issue.id}`;
+  return anchor;
+}
+
+function waitItems({ waits, partialWaits }: Epic): HTMLElement[] {
+  const items = waits.map(({ from, to }) =>
+    h("li", "", issueLink(from), " must finish before ", issueLink(to), "."),
+  );
+  if (partialWaits)
+    items.push(
+      h(
+        "li",
+        "",
+        items.length
+          ? "Other dependencies are unknown."
+          : "Dependencies are unknown for some of these issues.",
+      ),
+    );
+  else if (!items.length)
+    items.push(h("li", "", "None of these issues waits for another."));
+  return items;
+}
+
+function picker(label: string): HTMLSelectElement {
+  const node = h("select");
+  node.setAttribute("aria-label", label);
+  return node;
+}
+
+/** Sets the choices of a menu that a person may have open. */
+function offer(menu: HTMLSelectElement, epics: readonly Epic[], chosen = "") {
+  const key = JSON.stringify(epics.map(({ id, name }) => [id, name]));
+  if (menu.dataset.key !== key) {
+    menu.dataset.key = key;
+    menu.replaceChildren(...epics.map(({ id, name }) => choice(id, name)));
+  }
+  if (menu.value !== chosen) menu.value = chosen;
+}
+
+/** Whether an issue left the feed, which is how the feed tells that it closed. */
+function issueLeft(prior: LiveState, next: LiveState): boolean {
+  const rows = next.view?.rows;
+  if (!rows || prior.view?.rows === rows) return false;
+  for (const { workId, issueKey } of prior.view?.rows.values() ?? [])
+    if (issueKey && !rows.has(workId)) return true;
+  return false;
+}
+
+export class Activity {
+  readonly root: HTMLElement;
+  readonly #viewer: LiveViewer;
+  readonly #toggle = button("", "act-toggle");
+  readonly #toggleText = h("span");
+  readonly #panels = h("div", "act-panels");
+  readonly #hosts = h("section");
+  readonly #metric = picker("Host metric");
+  readonly #chart = h("div", "act-chart");
+  readonly #chartKey = h("div", "act-key");
+  readonly #reports = h("ul");
+  readonly #epics = h("section");
+  readonly #epic = picker("Select epic");
+  readonly #note = h("div", "act-note");
+  readonly #marks = h("div", "act-blocks");
+  readonly #steps = h("div", "act-key");
+  readonly #waitsTitle = h("summary");
+  readonly #waits = h("ul");
+  #state: LiveState;
+  #epicId: string | undefined;
+  #closed: readonly ViewerRowUpdate[] = [];
+  /** Whether `#closed` is all that closed lately, as of its last read. */
+  #whole = false;
+  #read = false;
+  #due = true;
+  #readAtMs = 0;
+  #moved = 0;
+  /** Set while a failed read waits for its next try. */
+  #pausing = false;
+  #known: readonly Epic[] = [];
+  #epicsFrom: readonly unknown[] = [];
+  #signal: AbortController | undefined;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(viewer: LiveViewer) {
+    this.#viewer = viewer;
+    this.#state = viewer.state;
+    this.#metric.append(
+      choice("attempts", "Attempts"),
+      choice("slots", "Slot use"),
+    );
+    this.#marks.setAttribute("aria-hidden", "true");
+    this.#toggle.prepend(icon("chart", 18), this.#toggleText, icon("down", 16));
+    this.#hosts.append(
+      h("div", "act-top", h("h2", "", "Last 24 hours"), this.#metric),
+      this.#chart,
+      this.#chartKey,
+      h(
+        "details",
+        "",
+        h("summary", "", "Duration and reporting age"),
+        this.#reports,
+      ),
+    );
+    this.#epics.append(
+      h("div", "act-top", h("h2", "", "Epic progress"), this.#epic),
+      this.#note,
+      this.#marks,
+      this.#steps,
+      h("details", "", this.#waitsTitle, this.#waits),
+    );
+    this.#panels.append(this.#hosts, this.#epics);
+    this.root = h("section", "act", this.#toggle, this.#panels);
+    this.root.setAttribute("aria-label", "Activity and epic progress");
+    this.#open(false);
+    this.#toggle.addEventListener("click", () =>
+      this.#open(this.#panels.dataset.open !== "true"),
+    );
+    this.#metric.addEventListener("change", () => this.#render());
+    this.#epic.addEventListener("change", () => {
+      this.#epicId = this.#epic.value;
+      this.#render();
+    });
+    this.update(viewer.state);
+  }
+
+  /** A narrow page folds the panels away. A wide one always shows them. */
+  #open(open: boolean): void {
+    this.#panels.dataset.open = String(open);
+    this.#toggle.setAttribute("aria-expanded", String(open));
+  }
+
+  update(state: LiveState): void {
+    this.#due ||=
+      issueLeft(this.#state, state) || state.now - this.#readAtMs >= AGAIN_MS;
+    this.#state = state;
+    // What closes while the connection is away leaves no trace in the feed.
+    if (state.phase !== "live") this.#stop();
+    this.#refresh();
+    this.#render();
+  }
+
+  /** The browser may wake the same page later, and then it reads again. */
+  dispose(): void {
+    this.#stop();
+  }
+
+  #stop(): void {
+    this.#signal?.abort();
+    this.#signal = undefined;
+    clearTimeout(this.#timer);
+    this.#pausing = false;
+    this.#due = true;
+  }
+
+  /** A Hub without feeds has no epics to count: it lists only open work. */
+  #serves(): boolean {
+    const { view } = this.#state;
+    return view !== undefined && view.listed === undefined;
+  }
+
+  #refresh(): void {
+    if (!this.#due || this.#signal || this.#pausing || !this.#serves()) return;
+    if (this.#state.phase !== "live") return;
+    this.#due = false;
+    this.#readAtMs = this.#state.now;
+    clearTimeout(this.#timer);
+    const controller = new AbortController();
+    this.#signal = controller;
+    this.#readClosed(controller.signal)
+      .then(({ rows, whole }) => {
+        if (controller.signal.aborted) return;
+        this.#signal = undefined;
+        this.#closed = rows;
+        this.#whole = whole;
+        this.#read = true;
+        this.#moved = 0;
+        this.#refresh();
+        this.#render();
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        this.#signal = undefined;
+        const moved =
+          error instanceof ViewerError &&
+          error.code === "superseded" &&
+          this.#moved < MOVED_MAX;
+        this.#moved = moved ? this.#moved + 1 : 0;
+        if (!moved) {
+          this.#read = true;
+          this.#whole = false;
+        }
+        this.#pausing = true;
+        this.#timer = setTimeout(
+          () => {
+            this.#pausing = false;
+            this.#due = true;
+            this.#refresh();
+          },
+          moved ? MOVED_MS : RETRY_MS,
+        );
+        this.#render();
+      });
+  }
+
+  async #readClosed(signal: AbortSignal) {
+    const rows: ViewerRowUpdate[] = [];
+    let page: PageInfo | undefined;
+    for (let read = 0; read < CLOSED_PAGES_MAX; read += 1) {
+      const answer = await this.#viewer.list(
+        {
+          filter: {
+            workflowStates: ["done", "cancelled"],
+            includeRecentlyDone: true,
+          },
+          limit: 200,
+          ...(page?.nextCursor ? { pageCursor: page.nextCursor } : {}),
+        },
+        signal,
+      );
+      signal.throwIfAborted();
+      rows.push(...answer.items);
+      page = answer.page;
+      if (page.nextCursor === null) return { rows, whole: true };
+    }
+    return { rows, whole: false };
+  }
+
+  #render(): void {
+    const hosts = this.#renderHosts();
+    const epics = this.#renderEpics();
+    this.#hosts.hidden = !hosts;
+    this.#epics.hidden = !epics;
+    this.root.hidden = !hosts && !epics;
+    const title = !hosts
+      ? "Epic progress"
+      : epics
+        ? "Activity & epic progress"
+        : "Activity";
+    if (this.#toggleText.textContent !== title)
+      this.#toggleText.textContent = title;
+  }
+
+  #renderHosts(): boolean {
+    const hosts = this.#serves() ? visibleHosts(this.#state) : [];
+    if (!hosts.some(metricsOf)) return false;
+    const { now } = this.#state;
+    const attempts = this.#metric.value !== "slots";
+    const peak = Math.max(
+      1,
+      ...hosts.map((host) => {
+        const metrics = metricsOf(host);
+        return metrics ? sum(attemptsOf(metrics)) : 0;
+      }),
+    );
+    paint(
+      this.#chart,
+      hosts.map((host) => hostRow(host, attempts, peak, now)),
+    );
+    paint(
+      this.#chartKey,
+      attempts
+        ? outcomes.map((outcome) => keyItem(outcome))
+        : [h("span", "", "Average slot utilization · last report")],
+    );
+    paint(
+      this.#reports,
+      hosts.map((host) => hostDetail(host, now)),
+    );
+    return true;
+  }
+
+  /** The epics of the open work and of what closed lately. */
+  #counted(): readonly Epic[] {
+    const rows = this.#serves() ? this.#state.view?.rows : undefined;
+    const from = [rows, this.#closed] as const;
+    if (from.some((part, index) => part !== this.#epicsFrom[index])) {
+      this.#epicsFrom = from;
+      const known = new Map(this.#closed.map((row) => [row.workId, row]));
+      // The feed knows better than a list read before it.
+      for (const row of rows?.values() ?? []) known.set(row.workId, row);
+      this.#known = rows ? epicsOf(known.values()) : [];
+    }
+    return this.#known;
+  }
+
+  /** How much of what closed lately the count holds. */
+  #coverage(): string {
+    if (!this.#read) return "Loading recently closed work…";
+    return this.#whole
+      ? `Closed in last ${recentDays} days included`
+      : "Some recently closed work is missing";
+  }
+
+  #renderEpics(): boolean {
+    const epics = this.#counted();
+    const epic = epics.find(({ id }) => id === this.#epicId) ?? busiest(epics);
+    if (!epic) return false;
+    this.#epicId = epic.id;
+    offer(this.#epic, epics, epic.id);
+    const total = epic.children.length;
+    const noun = total === 1 ? "child" : "children";
+    paint(this.#note, [
+      h("strong", "", reported(total)),
+      this.#read && !this.#whole
+        ? h("b", "", `${noun} loaded · partial`)
+        : h("span", "", `visible ${noun}`),
+      h("span", "act-coverage", this.#coverage()),
+    ]);
+    const counts = stepCounts(epic);
+    paint(this.#marks, marks(counts));
+    paint(
+      this.#steps,
+      counts.map(([step, count]) => keyItem(words(step), count)),
+    );
+    const title = `Dependencies${epic.partialWaits ? " · partial" : ""}`;
+    if (this.#waitsTitle.textContent !== title)
+      this.#waitsTitle.textContent = title;
+    paint(this.#waits, waitItems(epic));
+    return true;
+  }
+}
