@@ -62,6 +62,20 @@ export function validText(value: string): boolean {
   );
 }
 
+const addedKinds = ["host", "repo", "tracker"] as const;
+
+/** The kind of a partition that a running Hub may add. `directory` and `work`
+ * exist from provisioning, and any other key is not a partition. */
+export function addedPartitionKind(
+  partition: string,
+): (typeof addedKinds)[number] | undefined {
+  if (!validText(partition)) return undefined;
+  return addedKinds.find(
+    (kind) =>
+      partition.startsWith(`${kind}:`) && partition.length > kind.length + 1,
+  );
+}
+
 function validCounter(value: number, minimum = 0): boolean {
   return Number.isSafeInteger(value) && value >= minimum;
 }

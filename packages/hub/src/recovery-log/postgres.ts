@@ -1,5 +1,6 @@
 import type { SQL } from "bun";
 import {
+  addedPartitionKind,
   type CoordinatorRow,
   decodeFence,
   decodeHead,
@@ -501,6 +502,23 @@ export function openPostgresRecoveryLog(
         return rows.every(({ p }) => validText(p))
           ? success(rows.map(({ p }) => p))
           : failure("invalid-anchor-evidence");
+      });
+    },
+    async addPartition(input, partition) {
+      const expected = { ...input };
+      if (!validFence(expected) || !addedPartitionKind(partition))
+        return failure("invalid-input");
+      return bounded(async (deadline, db) => {
+        const result = await write(db, deadline, async (query) => {
+          const [row] = await query<{ result: string }[]>`
+            SELECT public.recovery_add_partition(
+              ${expected.instanceId}, ${expected.coordinatorFenceToken}::bigint, ${expected.recoveryEpoch}::bigint,
+              ${partition}
+            ) AS result
+          `;
+          return row?.result;
+        });
+        return result === "ok" ? success(undefined) : refusal(result);
       });
     },
     async withCurrentFence(input, emit) {
