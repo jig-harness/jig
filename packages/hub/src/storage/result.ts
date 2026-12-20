@@ -1,4 +1,5 @@
 import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
+import { matchesRoundPreview } from "./publication-round.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import { sql } from "drizzle-orm/sql";
 import {
@@ -86,6 +87,7 @@ function recordProposal(
     "publicationPreview" in result ? result.publicationPreview : undefined;
   const validPreview =
     preview &&
+    matchesRoundPreview(tx, result, preview) &&
     preview.digest === digestBytes(publicationPreviewBytes(preview)) &&
     preview.protectedFiles.every((path) => preview.files.includes(path));
   const previous = proposalRecord(prior);
@@ -115,10 +117,19 @@ function recordProposal(
 function closeAttempt(
   tx: Queries,
   opId: string,
-  result: WorkResult,
+  result: Extract<WorkResult, { resultKind: "terminal" }>,
   nowMs: number,
+  previous: string | null,
 ) {
   const { workId, attempt, outcome } = result;
+  const proposal = proposalRecord(previous);
+  if (
+    outcome === "failed" &&
+    result.roundComparisonMoved &&
+    workId.startsWith("pull:")
+  )
+    tx.run(sql`UPDATE attempt SET proposal=${canonicalJson({ ...proposal, roundComparisonMoved: true })}
+      WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`);
   tx.run(sql`UPDATE attempt SET terminal=${outcome}
     WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`);
   tx.run(sql`UPDATE effect SET status='abandoned'
@@ -219,7 +230,7 @@ export function resultOperations(mutate: RecoveryMutation, now: () => number) {
           )
             recordProposal(tx, result, nowMs, stored.proposal);
           if (open && resultKind === "terminal")
-            closeAttempt(tx, opId, result, nowMs);
+            closeAttempt(tx, opId, result, nowMs, stored.proposal);
           const value: WorkResultReceipt = {
             workId,
             attempt,

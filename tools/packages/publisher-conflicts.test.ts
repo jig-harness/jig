@@ -52,6 +52,52 @@ test("a conflict round pushes one merge of both commits, and shows what it chang
   expect(host.effects.handOvers).toEqual(["git.push"]);
 });
 
+test("a dashboard conflict preview identifies edits outside the conflict", async () => {
+  await using host = publisherScratch();
+  const { head, base, resolved, claim } = host.conflict();
+  const proposal = host.propose(
+    resolved({ "README.md": "three\n", "NOTES.md": "newer\n" }),
+  );
+  const request = host.request(proposal, {
+    ...claim,
+    round: { ...claim.round, comparisonBaseSha: base },
+  });
+  host.onWait(() => host.stop.abort());
+  const result = await host
+    .start({
+      settings: { dashboardApproval: true },
+      dashboardDecision(prepared) {
+        const { preview } = prepared;
+        assert(preview);
+        expectSpawnExit(host.cli("proposals"), 0);
+        expect(preview.round?.conflict).toEqual({
+          outside: ["NOTES.md"],
+          files: [{ path: "README.md", side: "base" }],
+        });
+        expect(preview.round).toMatchObject({ headSha: head, baseSha: base });
+        expect(preview.diff).toContain("+newer");
+        return {
+          kind: "work.publication.approved",
+          v: 1,
+          id: "approved",
+          payload: {
+            workId: prepared.workId,
+            attempt: prepared.attempt,
+            approvalId: prepared.id,
+            digest: preview.digest,
+            expiresAtMs: Number.MAX_SAFE_INTEGER,
+          },
+        };
+      },
+    })
+    .publish(request);
+  expect(result).toEqual(published);
+  expect(host.remote.show("show", "-s", "--format=%P", BRANCH)).toBe(
+    `${head} ${base}`,
+  );
+  expect(host.effects.handOvers).toEqual(["git.push"]);
+});
+
 test.each([
   ["changes beside it", { ...BOTH, "NOTES.md": "newer\n" }, 1, 0, undefined],
   ["keeps of one side", { ...BOTH, "README.md": "three\n" }, 0, 1, "base"],

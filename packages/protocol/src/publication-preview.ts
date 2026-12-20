@@ -8,8 +8,40 @@ export function publicationPreviewBytes({
   files,
   protectedFiles,
   diff,
+  round,
 }: Omit<PublicationPreview, "digest">): Uint8Array<ArrayBuffer> {
-  return new TextEncoder().encode(
-    JSON.stringify([commit, title, body, files, protectedFiles, diff ?? null]),
-  );
+  const review: unknown[] = [
+    commit,
+    title,
+    body,
+    files,
+    protectedFiles,
+    diff ?? null,
+  ];
+  if (round)
+    review.push([
+      round.prNumber,
+      round.headSha,
+      round.baseSha,
+      round.baseBranch,
+      round.patchDigest ?? null,
+      round.replies.map(({ threadId, threadRevision, body, resolve }) => [
+        threadId,
+        threadRevision,
+        body,
+        resolve,
+      ]),
+      ...(round.conflict
+        ? [
+            [
+              round.conflict.outside,
+              round.conflict.files.map(({ path, side }) => [
+                path,
+                side ?? null,
+              ]),
+            ],
+          ]
+        : []),
+    ]);
+  return new TextEncoder().encode(JSON.stringify(review));
 }

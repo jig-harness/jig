@@ -2,12 +2,12 @@
 // push, the pull request, the replies and what a follow-up writes to the tracker
 // go through ONE ledger with one journal, so each is made at most once whatever
 // ends this process.
+import type { WorkPublicationApprovedEvent } from "@jig/protocol/contract";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { hubEffects } from "../effects/hub.ts";
 import { openEffectJournal } from "../effects/journal.ts";
 import { effectLedger } from "../effects/ledger.ts";
-import { workDecisions } from "../publisher/decisions.ts";
 import { createPublisher } from "../publisher/publish.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import { hubResults } from "../publisher/results.ts";
@@ -51,6 +51,7 @@ function claimOf({ offer, grant }: Finished) {
       round: {
         prNumber: pull.prNumber,
         branch: pull.branch,
+        comparisonBaseSha: pull.baseSha,
         ...(kind === "conflict.resolve" ? { merges: pull.baseSha } : {}),
       },
     }
@@ -78,7 +79,9 @@ export function hostEffects(
   const settings = readSettings(config.publisherFile);
   readToken(settings.tokenFile);
   if (settings.dashboardApproval) hub.enablePublicationEvents();
-  const decisions = workDecisions();
+  const decisions = new Map<string, WorkPublicationApprovedEvent>();
+  const keyOf = ({ workId, attempt }: { workId: string; attempt: number }) =>
+    JSON.stringify([workId, attempt]);
   const ledger = effectLedger({
     journal: openEffectJournal(
       join(state, `${instanceId}.effects.sqlite`),
@@ -127,7 +130,7 @@ export function hostEffects(
       },
     },
     report: hubResults(hub.client, hub.self),
-    dashboardDecision: decisions.of,
+    dashboardDecision: (prepared) => decisions.get(keyOf(prepared)),
     now,
     sleep: (ms, signal = new AbortController().signal) => pause(ms, signal),
     waits: ({ workId, attempt }, cause) =>
@@ -140,9 +143,11 @@ export function hostEffects(
       settings.repositories.includes(repo)
         ? undefined
         : "The publisher's settings do not name the repository",
-    publicationApproved: decisions.approved,
+    publicationApproved: (event) => {
+      decisions.set(keyOf(event.payload), event);
+    },
     over: ({ workId, attempt }) => {
-      decisions.over({ workId, attempt });
+      decisions.delete(keyOf({ workId, attempt }));
       publisher.over({ workId, attempt });
     },
     async finish(finished) {

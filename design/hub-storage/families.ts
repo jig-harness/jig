@@ -33,6 +33,35 @@ export const EVENT_FAMILIES = {
     writers: ["OP-SRC-03", "OP-SRC-04", "OP-EXT-01", "OP-EXT-03"],
     readers: ["OP-ID-12"],
   },
+  "outbound-budget": {
+    name: "outbound-budget",
+    entity: "Registered outbound key, in the work partition",
+    binding: "Immutable registration",
+    body: "The start of the hour and the requests granted from its allowance so far",
+    bodyFields: ["windowStartAtMs", "grantedUnits"],
+    writers: ["OP-SRC-03", "OP-SRC-04", "OP-EXT-01", "OP-EXT-03"],
+    readers: ["OP-SRC-03", "OP-SRC-04", "OP-EXT-01", "OP-EXT-03"],
+  },
+  "delivery-attempt": {
+    name: "delivery-attempt",
+    entity:
+      "GitHub App, repository and delivery identifier, in the work partition, with the attempt count as the revision",
+    binding: "The work partition",
+    body: "Empty",
+    bodyFields: [],
+    writers: ["OP-SRC-01"],
+    readers: ["OP-SRC-01"],
+  },
+  "delivery-repair": {
+    name: "delivery-repair",
+    entity:
+      "GitHub App and repository, in the work partition, with the reconciled delivery time as the revision",
+    binding: "The work partition",
+    body: "Empty",
+    bodyFields: [],
+    writers: ["OP-SRC-01"],
+    readers: ["OP-SRC-01"],
+  },
   delivery: {
     name: "delivery",
     entity: "Authenticated payload identity, in the source's partition",

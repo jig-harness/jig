@@ -4,8 +4,11 @@
 // person must go on. Whatever happens meanwhile, nobody's commit is
 // overwritten and no thread gets the same reply twice.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { copyFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { chromium } from "playwright-core";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { readHub } from "./hub-sources-fixture.ts";
 import { isRecord } from "../../plugin/shared/guards.ts";
 import { eventually, hasUserManager } from "./dispatcher-host-fixture.ts";
 import { type FirstRun, openFirstRun, REPO } from "./first-run-fixture.ts";
@@ -143,6 +146,7 @@ interface Rounds extends FirstRun {
   /** What Work says of the pull request once it says `text`. */
   says(text: string): Promise<Json>;
   approveRound(): Promise<void>;
+  readonly program: Program;
 }
 
 /** Everything set up, with one open pull request that Jig made. */
@@ -150,11 +154,15 @@ async function withPull(
   run: (
     world: Rounds,
     serve: (
-      walk: () => Promise<void>,
-      options?: { crash: boolean },
+      walk: (listeners: { auth: string; feed: string }) => Promise<void>,
+      options?: { crash?: boolean; overrides?: object },
     ) => Promise<unknown>,
   ) => Promise<void>,
-  publisher: { approval?: boolean; resolveThreads?: string[] } = {},
+  publisher: {
+    approval?: boolean;
+    resolveThreads?: string[];
+    dashboardApproval?: boolean;
+  } = {},
   baseBranch = "main",
 ) {
   await withProgram(async (program: Program) => {
@@ -192,6 +200,7 @@ async function withPull(
     };
     const rounds: Rounds = Object.assign(world, {
       review,
+      program,
       async tell(log = "##[error]It is red.") {
         review.publish(world.cwd, log);
         await world.tellOfPull(41);
@@ -235,9 +244,13 @@ async function withPull(
             apis.showPull(review.read);
             isOpen = true;
           }
-          await walk();
+          await walk(listeners);
         },
-        { ...world.apis.start, overrides: { sources }, ...options },
+        {
+          ...world.apis.start,
+          ...options,
+          overrides: { sources, ...options?.overrides },
+        },
       ),
     );
   });
@@ -248,6 +261,257 @@ const replyOf = (threadId: string, ...replies: string[]) => ({
   isResolved: false,
   replies,
 });
+
+const chromiumPath =
+  Bun.which("chromium") ??
+  Bun.which("google-chrome") ??
+  chromium.executablePath();
+test.skipIf(isSkipped || !existsSync(chromiumPath))(
+  "Chromium approves installed repair rounds and refuses a moved head",
+  async () => {
+    await withPull(
+      async (world, serve) => {
+        await serve(async () => {
+          expect(world.forge.pulls).toHaveLength(1);
+        });
+        const { program, forge, review } = world;
+        const hosts = readHub(program.config.databasePath, (db) =>
+          db
+            .query(
+              "SELECT DISTINCT entity FROM event_record WHERE family='enrollment'",
+            )
+            .values()
+            .flat(),
+        );
+        const key = join(program.cwd, "browser.key");
+        const cert = join(program.cwd, "browser.crt");
+        expectSpawnExit(
+          Bun.spawnSync([
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=127.0.0.1",
+            "-keyout",
+            key,
+            "-out",
+            cert,
+          ]),
+          0,
+          "generate test certificate",
+        );
+        let hub = { auth: "", feed: "" };
+        const frontSecret = "installed-round-fixture-front-secret";
+        const frontSecretFile = join(program.cwd, "front-secret");
+        writeFileSync(frontSecretFile, frontSecret, { mode: 0o600 });
+        using front = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          tls: { key: Bun.file(key), cert: Bun.file(cert) },
+          fetch: (request) => {
+            const url = new URL(request.url);
+            const headers = new Headers(request.headers);
+            headers.set("host", url.host);
+            headers.set("x-jig-front-secret", frontSecret);
+            headers.set("x-jig-viewer", "owner@example.com");
+            const upstream = url.pathname.startsWith("/feed/")
+              ? hub.feed
+              : hub.auth;
+            return fetch(new URL(url.pathname + url.search, upstream), {
+              method: request.method,
+              headers,
+              body: request.body,
+              signal: request.signal,
+            });
+          },
+        });
+        const origin = front.url.origin;
+        const browser = await chromium.launch({ executablePath: chromiumPath });
+        try {
+          await serve(
+            async (listeners) => {
+              hub = listeners;
+              const context = await browser.newContext({
+                ignoreHTTPSErrors: true,
+              });
+              try {
+                const page = await context.newPage();
+                const button = (name: string) =>
+                  page.getByRole("button", { name, exact: true });
+                const detail = page.locator(".publication-review");
+                const work = `${origin}/#work/${encodeURIComponent(PULL)}`;
+                const openReview = async () => {
+                  const loaded =
+                    page.url() === work
+                      ? await page.reload()
+                      : await page.goto(work);
+                  expect(loaded?.status()).toBe(200);
+                  await button("Review result").click({ timeout: 20_000 });
+                };
+                review.open("PRRT_browser", "Please clarify the sample.");
+                review.check("FAILURE");
+                planAnswer(world, "PRRT_browser", "Clarified it.", {
+                  text: "The sample, clarified.\n",
+                });
+                await world.tell();
+                await world.waiting(PULL, "approval");
+                await openReview();
+                expect(await detail.textContent()).toContain("Clarified it.");
+                expect(await detail.textContent()).toContain("Check gates");
+                expect(await detail.textContent()).toContain(
+                  "Base integration",
+                );
+                expect(await detail.textContent()).toContain(
+                  "Review item PRRT_browser",
+                );
+                expect(await detail.textContent()).toContain(
+                  forge.head(BRANCH),
+                );
+                await detail.getByText("Change", { exact: true }).click();
+                expect(await detail.locator("pre").textContent()).toContain(
+                  "+The sample, clarified.",
+                );
+                await page.route(
+                  "**/feed/work/publication/decide",
+                  async (route) => {
+                    const first = await route.fetch();
+                    const duplicate = await route.fetch();
+                    expect(first.ok()).toBe(true);
+                    expect(duplicate.ok()).toBe(true);
+                    expect((await duplicate.json()).payload.requestId).toBe(
+                      (await first.json()).payload.requestId,
+                    );
+                    await route.fulfill({ response: first });
+                  },
+                  { times: 1 },
+                );
+                await detail.getByRole("checkbox").check();
+                await button("Approve result").click();
+                await world.event("released", PULL);
+                expect(forge.pushes).toBe(2);
+                expect(review.replies()).toEqual([
+                  replyOf("PRRT_browser", "Clarified it."),
+                ]);
+
+                review.open("PRRT_reply", "What about the example?");
+                review.check("SUCCESS");
+                planAnswer(world, "PRRT_reply", "It still applies.");
+                await world.tell();
+                await world.waiting(PULL, "approval");
+                await openReview();
+                expect(await detail.textContent()).toContain(
+                  "This round only replies",
+                );
+                await button("Approve result").click();
+                await world.event("released", PULL, 2);
+                expect(forge.pushes).toBe(2);
+                expect(review.replies().at(-1)).toEqual(
+                  replyOf("PRRT_reply", "It still applies."),
+                );
+
+                review.check("FAILURE");
+                planRepair(world, "The checks pass now.\n");
+                await world.tell();
+                await world.waiting(PULL, "approval");
+                await openReview();
+                expect(await detail.textContent()).toContain(
+                  "Repair the failed checks",
+                );
+                await detail.getByRole("checkbox").check();
+                await button("Approve result").click();
+                await world.event("released", PULL, 3);
+                expect(forge.pushes).toBe(3);
+                expect(forge.show(`${BRANCH}:README.md`)).toBe(
+                  "The checks pass now.",
+                );
+
+                review.check("FAILURE");
+                planRepair(world, "This repair became stale.\n");
+                await world.tell();
+                await world.waiting(PULL, "approval");
+                await openReview();
+                const moved = forge.commit(BRANCH, "A different head.");
+                await detail.getByRole("checkbox").check();
+                await button("Approve result").click();
+                const finished = await world.event("finished", PULL, 4);
+                expect(finished?.reason).toContain("branch moved");
+                await page.reload({ waitUntil: "domcontentloaded" });
+                await detail
+                  .getByText(
+                    "The pull request’s head or base moved. This round can no longer publish.",
+                  )
+                  .waitFor({ timeout: 10_000 });
+                expect(forge.head(BRANCH)).toBe(moved);
+                expect(forge.pushes).toBe(3);
+
+                const conflictHead = forge.commit(
+                  BRANCH,
+                  "From the pull request.\n",
+                  "SIDE.md",
+                );
+                forge.commit("integration", "From the base.\n", "SIDE.md");
+                forge.commit("integration", "From the base.\n", "BASE-NOTE.md");
+                const conflictBase = forge.commit(
+                  "integration",
+                  "The base changed the sample.\n",
+                  "README.md",
+                );
+                planResolution("The sample, with the conflict resolved.", {
+                  first:
+                    "git checkout --theirs -- SIDE.md; printf '%s\n' 'An extra change.' > EXTRA.md; git add EXTRA.md SIDE.md",
+                });
+                await world.tell();
+                await world.waiting(PULL, "approval");
+                await openReview();
+                expect(await detail.textContent()).toContain(
+                  "Merge integration into #41",
+                );
+                expect(await detail.textContent()).toContain(
+                  "EXTRA.md · Protected · Edited outside the conflict",
+                );
+                expect(await detail.textContent()).toContain(
+                  "SIDE.md · Protected · Conflict · Kept the base’s version",
+                );
+                expect(await detail.textContent()).toContain("BASE-NOTE.md");
+                await detail.getByText("Change", { exact: true }).click();
+                expect(await detail.locator("pre").textContent()).toContain(
+                  "+The sample, with the conflict resolved.",
+                );
+                await detail.getByRole("checkbox").check();
+                await button("Approve result").click();
+                await world.event("released", PULL, 5);
+                expect(parents(world)).toEqual([conflictHead, conflictBase]);
+                expect(forge.pushes).toBe(4);
+              } finally {
+                await context.close();
+              }
+            },
+            {
+              overrides: {
+                dashboardOrigin: origin,
+                dashboardApprovalHosts: hosts,
+                authMode: "both",
+                frontSecretFile,
+              },
+            },
+          );
+        } finally {
+          await browser.close();
+        }
+      },
+      { dashboardApproval: true },
+      "integration",
+    );
+  },
+  SLOW,
+);
 
 test.skipIf(isSkipped)(
   "answer a review and repair the checks, one bounded round after the other",
