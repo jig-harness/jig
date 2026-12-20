@@ -6,12 +6,35 @@ export interface Workflow {
   readonly skill: string;
   /** The fewest arguments it makes sense with. */
   readonly least: number;
+  /** What the arguments name: one existing pull request, or an item with free text beside it. */
+  readonly target: "pull" | "item";
+  /** The options it takes, which hold no value. */
+  readonly flags: readonly string[];
 }
 
 export const WORKFLOWS = {
-  "do-item": { skill: "jig:do-item", least: 1 },
-  "drive-pr": { skill: "jig:drive-pr", least: 0 },
-  followup: { skill: "jig:followup", least: 0 },
+  "do-item": {
+    skill: "jig:do-item",
+    least: 1,
+    target: "item",
+    flags: [] as readonly string[],
+  },
+  "drive-pr": {
+    skill: "jig:drive-pr",
+    least: 1,
+    target: "pull",
+    flags: [
+      "--bots-only",
+      "--keep-draft",
+      "--targeted-checks",
+    ] as readonly string[],
+  },
+  followup: {
+    skill: "jig:followup",
+    least: 1,
+    target: "pull",
+    flags: [] as readonly string[],
+  },
 } satisfies Readonly<Record<string, Workflow>>;
 
 export type WorkflowName = keyof typeof WORKFLOWS;

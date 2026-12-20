@@ -19,18 +19,9 @@ const WITHOUT_SCHEME =
   /(?<![^\s<>"'`(=])[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?\/[^\s/]+\/[^\s<>"'`]+/giu;
 /** `owner/repo#12`, not as the end of a longer path. */
 const NUMBERED = new RegExp(
-  String.raw`(?<![\w./-])(${SEGMENT})/(${SEGMENT})#(\d{1,9})(?!\w)`,
+  String.raw`(?<![\w./-])(${SEGMENT})/(${SEGMENT})#\d+`,
   "gu",
 );
-/** `owner/repo/pull/12`, `owner/repo/pulls/12` or `owner/repo/issues/12`, not as the end of a longer path. */
-const PAGED = new RegExp(
-  String.raw`(?<![\w./-])(${SEGMENT})/(${SEGMENT})/(pull|pulls|issues)/(\d{1,9})(?!\w)`,
-  "gu",
-);
-/** A number on its own, written `12`, `#12` or after a word such as `PR`; not part of a date, a version or a name. */
-const BARE_NUMBER = /(?<![\w./:@#-])#?(\d{1,9})(?![\w@/-]|\.\w)/gu;
-/** The most numbers one run's arguments may name; each is a read. */
-const MOST_NUMBERS = 10;
 /** `owner/repo` as a whole argument or an option's value, with `@`, `#` or one of its pages and more behind it. */
 const ALONE = new RegExp(
   String.raw`^(?:--?[\w-]+=)?(${SEGMENT})/(${SEGMENT})(?:/|[#@].*|/(?:pulls?|issues|tree|blob|commits?|compare|actions|releases|discussions|wiki)(?:[/#?].*)?)?$`,
@@ -42,16 +33,6 @@ const isName = (segment: string): boolean =>
 
 const bare = (name: string): string => name.replace(/\.git$/i, "");
 
-/** The number of the pull request a path's page and number name, or 0. */
-const pullOf = (page: string | undefined, number: string): number =>
-  page === "pull" && /^\d{1,9}$/.test(number) ? Number(number) : 0;
-
-/** The number an issue or pulls page names: it may be a pull request, which GitHub shows at either address. */
-const maybeOf = (page: string | undefined, number: string): number =>
-  (page === "pulls" || page === "issues") && /^\d{1,9}$/.test(number)
-    ? Number(number)
-    : 0;
-
 /** The repository at the start of an address's path; what follows it may be any page of the repository. */
 function repositoryIn(address: string): Remote | undefined {
   // Punctuation after an address in a sentence is the sentence's.
@@ -62,17 +43,13 @@ function repositoryIn(address: string): Remote | undefined {
   const url = new URL(written);
   if (!["https:", "http:", "ssh:", "git:"].includes(url.protocol))
     return undefined;
-  const [, owner = "", name = "", page, number = ""] = url.pathname.split("/");
+  const [, owner = "", name = ""] = url.pathname.split("/");
   if (!isName(owner) || !isName(bare(name))) return undefined;
   const host = url.protocol === "ssh:" ? url.hostname : url.host;
-  const pull = pullOf(page, number);
-  const maybePull = maybeOf(page, number);
   return {
     host: host.toLowerCase(),
     owner,
     name: bare(name),
-    ...(pull > 0 ? { pull } : {}),
-    ...(maybePull > 0 ? { maybePull } : {}),
   };
 }
 
@@ -104,64 +81,19 @@ function addressesIn(text: string): { found: string[]; rest: string } {
   return { rest: withoutScheme(scpHost(scpLike(withScheme(text)))), found };
 }
 
-/** A repository in what is left of an argument once its addresses are out, with the number it was named with. */
-interface Short {
-  readonly owner: string;
-  readonly name: string;
-  readonly pull?: number;
-  readonly maybePull?: number;
-}
-
 /** `owner/repo` in what is left of an argument once its addresses are out. */
-function shortNames(text: string): Short[] {
+function shortNames(text: string): { owner: string; name: string }[] {
   const alone = ALONE.exec(text.trim());
-  const found: Short[] = [
-    ...(alone === null
-      ? []
-      : [{ owner: alone[1] ?? "", name: alone[2] ?? "" }]),
-    ...[...text.matchAll(NUMBERED)].map(
-      ([, owner = "", name = "", n = ""]) => ({
-        owner,
-        name,
-        maybePull: Number(n),
-      }),
-    ),
-    ...[...text.matchAll(PAGED)].map(
-      ([, owner = "", name = "", page = "", n = ""]) => ({
-        owner,
-        name,
-        ...(page === "pull" ? { pull: Number(n) } : { maybePull: Number(n) }),
-      }),
-    ),
-  ]
-    .map((one) => ({ ...one, name: bare(one.name) }))
+  const found = [...(alone === null ? [] : [alone]), ...text.matchAll(NUMBERED)]
+    .map(([, owner = "", name = ""]) => ({ owner, name: bare(name) }))
     .filter(({ owner, name }) => isName(owner) && isName(name));
   const seen = new Set<string>();
-  return found.filter((one) => {
-    const key =
-      `${one.owner}/${one.name}#${one.pull ?? ""}/${one.maybePull ?? ""}`.toLowerCase();
+  return found.filter(({ owner, name }) => {
+    const key = `${owner}/${name}`.toLowerCase();
     const fresh = !seen.has(key);
     seen.add(key);
     return fresh;
   });
-}
-
-/** The numbers the arguments name on their own (`3`, `#3`, `PR 3`), each of which may be a pull request of the checkout's repository. */
-export function bareNumbers(
-  args: readonly string[],
-): Outcome<readonly number[]> {
-  const numbers = new Set<number>();
-  for (const argument of args) {
-    const { rest } = addressesIn(argument);
-    const left = rest.replace(NUMBERED, " ").replace(PAGED, " ");
-    for (const [, n = ""] of left.matchAll(BARE_NUMBER)) numbers.add(Number(n));
-  }
-  return numbers.size > MOST_NUMBERS
-    ? refuse(
-        "authority-unverified",
-        `the arguments name more than ${MOST_NUMBERS} numbers, any of which may be a pull request whose head must be proven; name fewer`,
-      )
-    : ok([...numbers]);
 }
 
 /** The repositories `args` name; a short name is one on each of the checkout's forge hosts. */

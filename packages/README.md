@@ -292,13 +292,22 @@ beforehand is proven not to be managed by a hub:
   read, for the checkout and for the root `JIG_CONSUMER_ROOT` names. A project
   board refuses the run, because one board spans repositories whose bindings
   differ;
-- every repository the arguments name: an address with any page behind it
-  (`https://github.com/acme/app/pull/3`), `acme/app#3` anywhere, and
-  `acme/app` or `acme/app/pull/3` as an argument of its own. A pull request
-  named by address also has its head repository proven; one whose head cannot
-  be established, a deleted fork for one, refuses the run. An address that
-  names no repository on public GitHub refuses the run. Text in which `and/or` should stay a word
-  goes in one argument with the rest of the sentence;
+- the pull request `drive-pr` or `followup` acts on. These take exactly one
+  target, in one of these forms only: `N`, `#N` (the checkout's one
+  repository), `owner/repo#N` or `https://github.com/owner/repo/pull/N`, and
+  their own options (`drive-pr`: `--bots-only`, `--keep-draft`,
+  `--targeted-checks`). Anything else refuses before the start and lists the
+  forms. The target is parsed once, its base and head are read and proven, and
+  the tool is given the canonical address, not the person's text. A pull
+  request GitHub does not show refuses, because GitHub answers 404 for what a
+  token cannot read;
+- for `do-item`, which writes to the checkout and takes free text: every
+  address in it, `owner/repo#N` anywhere, and `acme/app` as an argument of its
+  own. An address that names no repository on public GitHub refuses the run.
+  Numbers in the text are no targets, except a number on its own (`12`, `#12`),
+  which is the item and must answer when read as an issue of the checkout's one
+  repository. Text in which `and/or` should stay a word goes in one argument
+  with the rest of the sentence;
 - for a named repository that the person's
   [`clones`](../plugin/CONFIGURATION.md#clones-user-file-only) setting maps to
   a clone, that clone's remotes and configuration;

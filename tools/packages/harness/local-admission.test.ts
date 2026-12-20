@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   type Admission,
+  provenTargets,
   unmanagedProblem,
 } from "../../../packages/harness/src/local/admission.ts";
 import { serializeOrgDefault } from "../../../packages/hub/src/core/source-bindings/mode-record.ts";
@@ -293,6 +294,30 @@ describe("no registry is a proof only to one who sees everything", () => {
   });
 });
 
+describe("the proof names the registry that made it", () => {
+  test("so a run can see that a second proof found another one", async () => {
+    estate = new Estate({ ownerType: "User" });
+    estate.registry(await records(UNMANAGED));
+    estate.registry(await records(UNMANAGED), {
+      name: "hub-records",
+      id: 5005,
+    });
+    const prove = (registries: readonly ConfiguredRegistry[]) =>
+      provenTargets([TARGET], () => ({
+        ok: true,
+        value: { github: estate.github(), registries },
+      }));
+    const first = await prove([]);
+    estate.hide(`acme/${REGISTRY}`);
+    const second = await prove(configured("hub-records", 5005));
+    expect(first.ok && second.ok).toBe(true);
+    if (first.ok && second.ok) {
+      expect(first.value[0]?.registry).not.toBe(second.value[0]?.registry);
+      expect(second.value[0]?.registry).toContain("5005@");
+    }
+  });
+});
+
 describe("a pull request named by its address", () => {
   const PULL = { ...TARGET, pull: 3 };
   const prove = () =>
@@ -325,6 +350,7 @@ describe("a pull request named by its address", () => {
 
   test("that GitHub does not show refuses", async () => {
     estate.registry(await records(UNMANAGED));
+    estate.absent.add(3);
     expect((await prove())?.reason).toContain("cannot be established");
   });
 });

@@ -11,10 +11,10 @@ export interface Remote {
   readonly host: string;
   readonly owner: string;
   readonly name: string;
-  /** The pull request an address names, whose head may be in another repository. */
+  /** The pull request the run is about, whose base and head are both proven. */
   readonly pull?: number;
-  /** A number the arguments may name a pull request by, or an issue: asked for, and a head proven when it is one. */
-  readonly maybePull?: number;
+  /** The issue the run is about: it must answer, so the number is no guess. */
+  readonly item?: number;
 }
 
 const GIT_MS = 5_000;
@@ -211,7 +211,7 @@ export const hostsOf = (remotes: readonly Remote[]): string[] => [
 export const distinct = (remotes: readonly Remote[]): Remote[] => [
   ...new Map(
     remotes.map((remote) => [
-      `${remote.host}/${remote.owner}/${remote.name}#${remote.pull ?? ""}/${remote.maybePull ?? ""}`.toLowerCase(),
+      `${remote.host}/${remote.owner}/${remote.name}#${remote.pull ?? ""}/${remote.item ?? ""}`.toLowerCase(),
       remote,
     ]),
   ).values(),

@@ -190,7 +190,7 @@ async function targetsProblem(
   installed: Installed,
   place: Place,
   signal: AbortSignal,
-): Promise<Refusal | undefined> {
+): Promise<Outcome<readonly string[]>> {
   const redirecting = redirectingName(process.env);
   if (redirecting !== undefined)
     return refuse(
@@ -202,6 +202,7 @@ async function targetsProblem(
     runTargets({
       git: installed.record.programs.git,
       settings: TOOLS[tool].settings,
+      workflow: run.workflow,
       args: run.args,
       cwd: place.caller.cwd,
       env,
@@ -211,7 +212,7 @@ async function targetsProblem(
   const memory: VerifierMemory = new Map();
   const before = seen();
   if (!before.ok) return before;
-  const proof = await provenTargets(before.value, admit, memory);
+  const proof = await provenTargets(before.value.targets, admit, memory);
   if (!proof.ok) return proof;
   // The proof took its time; what it was made for must still be what is there.
   const after = seen();
@@ -222,7 +223,7 @@ async function targetsProblem(
       "what this run writes to changed while it was being proven; start it again",
     );
   // Immediately before the tool starts, everything is proven again on fresh reads; what GitHub says now must be what it said.
-  const again = await provenTargets(after.value, admit, memory);
+  const again = await provenTargets(after.value.targets, admit, memory);
   if (!again.ok) return again;
   if (!Bun.deepEquals(again.value, proof.value))
     return refuse(
@@ -233,11 +234,17 @@ async function targetsProblem(
   const last = seen();
   if (!last.ok) return last;
   return Bun.deepEquals(last.value, after.value)
-    ? undefined
+    ? ok(last.value.args)
     : refuse(
         "authority-unverified",
         "what this run writes to changed while it was being proven again; start it again",
       );
+}
+
+/** The tool to start and the arguments to give it, once nothing stands against the run. */
+interface Admitted {
+  readonly tool: InstalledTool;
+  readonly args: readonly string[];
 }
 
 /** The tool to start, once nothing stands against the run. */
@@ -246,7 +253,7 @@ async function admitted(
   place: Place,
   say: (line: string) => void,
   signal: AbortSignal,
-): Promise<Outcome<InstalledTool>> {
+): Promise<Outcome<Admitted>> {
   if (process.env[MANAGED_MARK] !== undefined)
     return refuse(
       "effect-forbidden",
@@ -267,7 +274,9 @@ async function admitted(
     place,
     signal,
   );
-  return unproven ?? tool;
+  return unproven.ok
+    ? ok({ tool: tool.value, args: unproven.value })
+    : unproven;
 }
 
 /** The harness's own end; this function is the one place that acts on it, as the agent launcher is for managed work. */
@@ -452,12 +461,18 @@ async function outcomeOf(
   place: Place,
   isRequest: boolean,
 ): Promise<Outcome<Ended>> {
-  const tool = await untilStopped((signal) =>
+  const start = await untilStopped((signal) =>
     admitted(run, place, toStderr, signal),
   );
-  if (!tool.ok) return tool;
-  const ended = await runTool(run, tool.value, place.caller.cwd, isRequest);
-  return ended.ok ? ok({ tool: tool.value.id, exitCode: ended.value }) : ended;
+  if (!start.ok) return start;
+  const { tool, args } = start.value;
+  const ended = await runTool(
+    { ...run, args },
+    tool,
+    place.caller.cwd,
+    isRequest,
+  );
+  return ended.ok ? ok({ tool: tool.id, exitCode: ended.value }) : ended;
 }
 
 /** The exit code of a run the tool finished: the tool's own code is on standard error, where it cannot be taken for the harness's. */

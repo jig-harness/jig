@@ -7,13 +7,7 @@ const HOST = "forge.example";
 const named = (...args: string[]): string | string[] => {
   const targets = argumentTargets(args, [HOST], [HOST, "github.com"]);
   return targets.ok
-    ? [
-        ...new Set(
-          targets.value.map(
-            ({ host, owner, name }) => `${host}/${owner}/${name}`,
-          ),
-        ),
-      ]
+    ? targets.value.map(({ host, owner, name }) => `${host}/${owner}/${name}`)
     : targets.code;
 };
 
@@ -81,16 +75,4 @@ test("a whole-argument name and a numbered reference later in it are both named"
     `${HOST}/acme/app`,
     `${HOST}/other/managed`,
   ]);
-});
-
-test("a pull request's number is kept, so its head can be asked for", () => {
-  const targets = argumentTargets(
-    ["https://github.com/other/managed/pull/3"],
-    [HOST],
-    ["github.com"],
-  );
-  expect(targets).toMatchObject({
-    ok: true,
-    value: [{ owner: "other", name: "managed", pull: 3 }],
-  });
 });

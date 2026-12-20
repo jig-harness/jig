@@ -6,12 +6,13 @@
 import { consumerRoot } from "../../../../plugin/shared/consumer.ts";
 import { ok, type Outcome } from "../refusal.ts";
 import type { TOOLS } from "../tools.ts";
+import type { WorkflowName } from "./workflows.ts";
 import {
   configuredTargets,
   mappedClone,
   readConfiguration,
 } from "./configured.ts";
-import { GITHUB } from "./github.ts";
+import { namedBy } from "./arguments.ts";
 import {
   distinct,
   forgeRemotes,
@@ -19,7 +20,6 @@ import {
   type Remote,
   workingTrees,
 } from "./remotes.ts";
-import { argumentTargets, bareNumbers } from "./targets.ts";
 import { settingsProblem } from "./tool-settings.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -27,6 +27,7 @@ type Env = Readonly<Record<string, string | undefined>>;
 interface Asked {
   readonly git: string;
   readonly settings: (typeof TOOLS)[keyof typeof TOOLS]["settings"];
+  readonly workflow: WorkflowName;
   readonly args: readonly string[];
   readonly cwd: string;
   readonly env: Env;
@@ -65,23 +66,28 @@ function clonesOf(
   return ok(clones);
 }
 
+/** What a run writes to, and the arguments the tool is given. */
+export interface RunTargets {
+  readonly targets: readonly Remote[];
+  readonly args: readonly string[];
+}
+
 /** Every target of the run, each once, or the refusal for one nothing can prove. */
 export function runTargets({
   git,
   settings,
+  workflow,
   args,
   cwd,
   env,
-}: Asked): Outcome<readonly Remote[]> {
+}: Asked): Outcome<RunTargets> {
   const own = forgeRemotes(git, cwd);
   if (!own.ok) return own;
   // The skills work on the repository this names, which a variable can move.
   const root = consumerRoot(cwd, env);
-  const named = argumentTargets(args, hostsOf(own.value), [GITHUB]);
+  const named = namedBy(workflow, args, own.value, hostsOf(own.value));
   if (!named.ok) return named;
-  const numbers = bareNumbers(args);
-  if (!numbers.ok) return numbers;
-  const clones = clonesOf(named.value, root, env);
+  const clones = clonesOf(named.value.targets, root, env);
   if (!clones.ok) return clones;
   const trees: string[] = [];
   for (const at of [cwd, root, ...clones.value]) {
@@ -91,14 +97,7 @@ export function runTargets({
   }
   const problem = settingsProblem(settings?.([...new Set(trees)], env) ?? []);
   if (problem !== undefined) return problem;
-  // A number on its own may be a pull request of the checkout's repository, whose head may be elsewhere.
-  const targets = [
-    ...own.value,
-    ...named.value,
-    ...own.value.flatMap((remote) =>
-      numbers.value.map((maybePull) => ({ ...remote, maybePull })),
-    ),
-  ];
+  const targets = [...own.value, ...named.value.targets];
   // What names a place for the checkout does not follow the work into a clone.
   const { JIG_CONSUMER_ROOT: _, JIG_OVERLAY: __, ...elsewhere } = env;
   // The skills read the configuration of the checkout itself as well as of the root a variable names.
@@ -111,5 +110,5 @@ export function runTargets({
     if (!found.ok) return found;
     targets.push(...found.value);
   }
-  return ok(distinct(targets));
+  return ok({ targets: distinct(targets), args: named.value.args });
 }

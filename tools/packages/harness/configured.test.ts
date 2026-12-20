@@ -192,14 +192,17 @@ describe("a whole run", () => {
     cwd: string,
     args: string[] = [],
     env: Record<string, string> = {},
-  ) =>
-    runTargets({
+  ) => {
+    const run = runTargets({
       git: GIT,
       settings: TOOLS["claude-code"].settings,
+      workflow: "do-item",
       args,
       cwd,
       env: { HOME: join(cwd, "home"), JIG_HOME: join(cwd, "person"), ...env },
     });
+    return run.ok ? { ok: true as const, value: run.value.targets } : run;
+  };
   const write = (dir: string, path: string, text: string): void => {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);
@@ -229,12 +232,7 @@ describe("a whole run", () => {
     write(dir, "person/jig.yaml", `clones:\n  acme/other: ${clone}\n`);
     expect(asked(dir, ["acme/other#5"])).toEqual({
       ok: true,
-      value: [
-        APP,
-        on("other"),
-        { ...on("other"), maybePull: 5 },
-        on("other", "me"),
-      ],
+      value: [APP, on("other"), on("other", "me")],
     });
     expect(asked(dir)).toEqual({ ok: true, value: [APP] });
   });

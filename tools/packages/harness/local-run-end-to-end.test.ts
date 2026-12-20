@@ -316,7 +316,9 @@ describe.skipIf(
         `${JSON.stringify({ schema: "jig-local-result/v1", id: "r1", ok: true, tool: "claude-code", exitCode: 3 })}\n`,
       );
       expect(ran.stderr).toContain("words for a person");
-      expect(agentLog(suite)[0]?.args).toContain("/jig:followup 7");
+      expect(agentLog(suite)[0]?.args).toContain(
+        "/jig:followup https://github.com/acme/app/pull/7",
+      );
     });
 
     test("answers a request that is not one with why", async () => {
@@ -612,15 +614,25 @@ describe.skipIf(
         "--repo=acme/hidden",
       ])
         expectRefused(
-          await jig(["run", "drive-pr", argument]),
+          await jig(["run", "do-item", argument]),
           1,
           "jig: authority-unverified: github.com/acme/hidden: ",
         );
       expectRefused(
-        await jig(["run", "drive-pr", "https://tracker.example/7"]),
+        await jig(["run", "do-item", "https://tracker.example/7"]),
         1,
         "names no repository on a forge",
       );
+    });
+
+    test("a pull request named in a form that is not one of the few refuses before the start", async () => {
+      estate.registry(await records(UNMANAGED));
+      for (const target of ["PR#3", "pr:3", "//pull/3", "3 4", "fix it"])
+        expectRefused(
+          await jig(["run", "drive-pr", ...target.split(" ")]),
+          2,
+          "owner/repo#N",
+        );
     });
 
     test("a tracker or a repository the configuration names", async () => {

@@ -93,13 +93,16 @@ async function recordProblem(
     : undefined;
 }
 
+/** A repository proven unmanaged, with the registry that proved it: a second proof must find the same one. */
+export type Proof = Repository & { readonly registry: string };
+
 /** One repository proven unmanaged, with what it was forked from; or the refusal. */
 async function proven(
   { owner, name }: Remote,
   where: string,
   { github, registries, nowMs = now }: Admission,
   verifiers: Verifiers,
-): Promise<Outcome<Repository>> {
+): Promise<Outcome<Proof>> {
   const deadlineAt = nowMs() + DISCOVERY_MS;
   const { answer, found } = await readRepository(
     github,
@@ -123,23 +126,29 @@ async function proven(
     registry.value === undefined
       ? undefined
       : await recordProblem(verifiers.of(registry.value), found, where);
-  return problem ?? ok(found);
+  const at = registry.value;
+  return (
+    problem ??
+    ok({
+      ...found,
+      registry:
+        at === undefined
+          ? "none"
+          : `${at.repositoryId}@${at.location.ownerId}/${at.location.branch}`,
+    })
+  );
 }
 
-/** The repository a pull request's head is in, or the refusal when it cannot be established, a deleted fork for one. */
+/** The repository a pull request's head is in, or the refusal when it cannot be established: GitHub answers 404 for what a token cannot read, a deleted fork's head included. */
 async function headOf(
-  { owner, name, pull, maybePull }: Remote,
+  { owner, name, pull }: Remote,
   where: string,
   { github, nowMs = now }: Admission,
-): Promise<Outcome<Remote | undefined>> {
-  const number = pull ?? maybePull;
+): Promise<Outcome<Remote>> {
   const answer = await github.get(
-    `repos/${owner}/${name}/pulls/${number}`,
+    `repos/${owner}/${name}/pulls/${pull}`,
     nowMs() + DISCOVERY_MS,
   );
-  // A number that is no pull request of a repository that was shown is an issue's.
-  if (maybePull !== undefined && !answer.ok && answer.isMissing)
-    return ok(undefined);
   const at = (...keys: string[]): unknown =>
     keys.reduce<unknown>(
       (value, key) => {
@@ -154,8 +163,23 @@ async function headOf(
     ? ok({ host: GITHUB, owner: login, name: headName })
     : unverified(
         where,
-        `the head repository of pull request ${number} cannot be established${answer.ok ? " (its fork may be deleted)" : ` (${answer.reason})`}, so what it publishes to is unproven`,
+        `the head repository of pull request ${pull} cannot be established${answer.ok ? " (its fork may be deleted)" : ` (${answer.reason})`}, so what it publishes to is unproven`,
       );
+}
+
+/** Why the issue a run is about cannot be read, or nothing when it can. */
+async function itemProblem(
+  { owner, name, item }: Remote,
+  where: string,
+  { github, nowMs = now }: Admission,
+): Promise<Refusal | undefined> {
+  const answer = await github.get(
+    `repos/${owner}/${name}/issues/${item}`,
+    nowMs() + DISCOVERY_MS,
+  );
+  return answer.ok
+    ? undefined
+    : unverified(where, `issue ${item} cannot be read (${answer.reason})`);
 }
 
 /** The repositories a proven one leads to: where its pull request's head is, and what a fork was made from. */
@@ -166,11 +190,18 @@ async function alsoReached(
 ): Promise<Outcome<readonly Remote[]>> {
   const parent =
     found.parent === undefined ? [] : [{ host: GITHUB, ...found.parent }];
-  const number = target.pull ?? target.maybePull;
-  if (number === undefined) return ok(parent);
-  const head = await headOf(target, `${nameOf(target)}#${number}`, admission);
-  if (!head.ok) return head;
-  return ok(head.value === undefined ? parent : [head.value, ...parent]);
+  const where = nameOf(target);
+  if (target.item !== undefined) {
+    const problem = await itemProblem(
+      target,
+      `${where}#${target.item}`,
+      admission,
+    );
+    if (problem !== undefined) return problem;
+  }
+  if (target.pull === undefined) return ok(parent);
+  const head = await headOf(target, `${where}#${target.pull}`, admission);
+  return head.ok ? ok([head.value, ...parent]) : head;
 }
 
 const nameOf = ({ host, owner, name }: Remote): string =>
@@ -185,7 +216,7 @@ export async function provenTargets(
   targets: readonly Remote[],
   admit: () => Outcome<Admission>,
   memory: VerifierMemory = new Map(),
-): Promise<Outcome<readonly Repository[]>> {
+): Promise<Outcome<readonly Proof[]>> {
   const foreign = targets.find(({ host }) => host !== GITHUB);
   if (foreign !== undefined)
     return unverified(
@@ -197,11 +228,11 @@ export async function provenTargets(
   const verifiers = new Verifiers(admission.value, memory);
   const left = new Map(
     targets.map((target) => [
-      `${nameOf(target)}#${target.pull ?? ""}/${target.maybePull ?? ""}`.toLowerCase(),
+      `${nameOf(target)}#${target.pull ?? ""}/${target.item ?? ""}`.toLowerCase(),
       target,
     ]),
   );
-  const evidence = new Map<string, Repository>();
+  const evidence = new Map<string, Proof>();
   // A map is walked in the order it was filled, entries added on the way included.
   for (const target of left.values()) {
     const where = nameOf(target);

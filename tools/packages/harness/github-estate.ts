@@ -49,7 +49,9 @@ export class Estate {
   scopes = "gist, read:org, repo";
   /** Whom the token of a person belongs to. */
   account: Record<string, unknown> = { ...OWNER };
-  /** The head repository of each pull request of `APP`: its slug, or null for a deleted fork. */
+  /** The numbers that GitHub answers 404 for. */
+  readonly absent = new Set<number>();
+  /** The head repository of each pull request of `APP`, `APP` itself unless set: its slug, or null for a deleted fork. */
   readonly heads = new Map<number, string | null>();
   /** What a repository was forked from, by its name. */
   readonly parents = new Map<string, string>();
@@ -110,10 +112,12 @@ export class Estate {
         value_type: "string",
         values_editable_by: this.editableBy,
       });
-    const pull = /^repos\/acme\/app\/pulls\/(\d+)$/.exec(route);
-    if (pull !== null) {
-      const head = this.heads.get(Number(pull[1]));
-      if (head === undefined) return json(404, NOT_FOUND);
+    const numbered = /^repos\/acme\/app\/(pulls|issues)\/(\d+)$/.exec(route);
+    if (numbered !== null) {
+      const number = Number(numbered[2]);
+      if (this.absent.has(number)) return json(404, NOT_FOUND);
+      if (numbered[1] === "issues") return json(200, { number });
+      const head = this.heads.has(number) ? this.heads.get(number) : "acme/app";
       const [login = "", name = ""] = (head ?? "").split("/");
       return json(200, {
         head: { repo: head === null ? null : { name, owner: { login } } },
