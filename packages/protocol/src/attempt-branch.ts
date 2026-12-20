@@ -2,8 +2,8 @@
 // offer and the host pushes to it, so both take the name from here.
 import { createHash } from "node:crypto";
 
-/** The branch of an attempt. An agent cannot choose where its work goes, and
- * no two attempts of one issue share a branch. */
+/** The branch of an attempt. The host names it, so an agent cannot choose
+ * where its work goes, and no two attempts share one. */
 export function attemptBranch(workId: string, attempt: number): string {
   const item =
     /:([A-Za-z0-9-]{1,64})$/.exec(workId)?.[1] ??

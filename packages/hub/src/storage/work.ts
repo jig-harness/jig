@@ -26,7 +26,12 @@ import {
   isSourcePartition,
   quarantined,
 } from "./records.ts";
-import { type SourcePosition, sourceEvidenceMatches } from "./source.ts";
+import { offerEvidenceMatches } from "./source-reads.ts";
+import {
+  type SourcePosition,
+  sourceEvidenceMatches,
+  startedEvidenceMatches,
+} from "./source.ts";
 
 export type ExclusiveTarget =
   | {
@@ -394,7 +399,7 @@ function claim(
   if (!offer) return refuse("work-unavailable");
   if (quarantined(tx, input.nowMs) || !hostGrantMatches(tx, "work", input))
     return refuse("grant-unavailable");
-  if (!body.inputs.every((position) => sourceEvidenceMatches(tx, position)))
+  if (!body.inputs.every((position) => offerEvidenceMatches(tx, position)))
     return refuse("stale-evidence");
   if (!eligibleWork(tx, offer, clock)) return refuse("work-unavailable");
   if (
@@ -462,7 +467,7 @@ export function currentAttemptEvidence(
     decodeOffer(record.payload).inputs.every(
       (position) =>
         readHead(tx, position.partition) !== undefined &&
-        sourceEvidenceMatches(tx, position),
+        startedEvidenceMatches(tx, position),
     )
   );
 }

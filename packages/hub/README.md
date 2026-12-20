@@ -289,11 +289,12 @@ feed. A refusal stores no offer and names the reason:
 oldest first, and waits up to 30 seconds for one. An offer keeps its position
 when the Hub restarts. It leaves the feed once it is claimed, held or stopped,
 after ten minutes, when a delivery or another read of the issue replaces its
-evidence, and when the host starts a new process or gets another grant. Run
-`dispatch` again then: each offer allows one attempt.
+evidence, when a read of the issue fails, and when the host starts a new process
+or gets another grant. Run `dispatch` again then: each offer allows one attempt.
 
 The claim of an offer holds the issue and one new branch in its repository,
-`jig/issue-<number>-<attempt>`, to which the attempt publishes.
+`jig/issue-<number>-<attempt>`. The Hub reserves a push or a pull request of the
+attempt only for that branch and that repository.
 
 A cursor belongs to one host of one Hub. After a changed grant or a restored
 Hub, the reply sets `reset` and the feed starts again from the first open
@@ -340,6 +341,58 @@ yet.
 Not yet there: a choice between several hosts, fair turns between repositories,
 overlap with open pull requests, batches of small issues, red-base holds,
 feed events other than `work.offered`, and `host.ack` and `host.resync`.
+
+## Publish what an attempt made
+
+An agent must not be able to push, or to choose where its work goes. So an
+attempt ends with two files, a patch and the text of a pull request, and a
+separate part of the dispatcher, the publisher, does the rest with a credential
+the agent never sees. It checks both files against what the harness measured,
+makes the patch one commit on the commit the attempt started from, pushes it as
+the new branch `jig/issue-<number>-<attempt>` and opens one draft pull request
+to the default branch. The host names the branch; the name the agent proposes
+is not used.
+
+The publisher never pushes to another repository, to the default branch or to
+a branch that exists, and it never forces a push. Each of its two steps is
+recorded before it starts. After a crash it looks for a step that may have
+happened, and does not repeat one. If it cannot find it, a person decides.
+
+The dispatcher does not start attempts yet, so nothing calls the publisher
+on an installed host yet. Its settings are one private file (`chmod 600`),
+`publisher.json` in the dispatcher's directory:
+
+```json
+{
+  "repositories": ["acme/app"],
+  "tokenFile": "/home/builder/.jig/forge-token",
+  "committer": { "name": "Builder", "email": "builder@example.com" }
+}
+```
+
+`tokenFile` is a private file that holds one GitHub token. Give the token write
+access to the contents and pull requests of these repositories and nothing
+else. `server`, such as `https://github.example.com`, names a GitHub Enterprise
+server.
+
+Unless the settings say `"approval": false`, the publisher waits for the
+owner of the host before each push. A push can start the repository's CI with
+the new code, so look at the changed files first:
+
+| On the host | What it does |
+| --- | --- |
+| `proposals` | Lists what waits: repository, branches, title, text, changed files, and a command that shows the commit. |
+| `approve <id>` | Approves exactly that commit and text. |
+
+The host reports the proposal, the tokens used and the end of the attempt to
+the Hub with `work.result`. The Hub gives a repeated report the answer it gave
+first. It keeps the report of an attempt that is already over, but that report
+changes nothing about the work. An attempt that a person must look at ends as
+`refused` and holds its work until someone releases it.
+
+A comment on the issue while the attempt runs does not stop it. A change to the
+facts the Hub keeps about the issue, such as its state, labels or assignee,
+does.
 
 ## Let a viewer in
 

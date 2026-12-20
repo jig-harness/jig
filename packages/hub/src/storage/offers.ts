@@ -24,7 +24,7 @@ import {
   quarantined,
 } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import { sourceEvidenceMatches } from "./source.ts";
+import { offerEvidenceMatches } from "./source-reads.ts";
 import {
   blockingControls,
   decodeOffer,
@@ -103,7 +103,7 @@ export function claimable(
   return (
     hostGrantMatches(tx, "work", host) &&
     decodeOffer(offer.payload).inputs.every((input) =>
-      sourceEvidenceMatches(tx, input),
+      offerEvidenceMatches(tx, input),
     )
   );
 }
@@ -207,7 +207,7 @@ function decide(tx: Queries, terms: OfferTerms, nowMs: number): Decision {
   const targets = heldTargets(tx, terms);
   const free = obstacle(tx, { ...terms, targets }, nowMs);
   if (!free.ok) return free;
-  if (!terms.inputs.every((input) => sourceEvidenceMatches(tx, input)))
+  if (!terms.inputs.every((input) => offerEvidenceMatches(tx, input)))
     return refuse("stale-evidence");
   const evaluation = nextEvaluation(tx, terms);
   // A dependency can open again after the evaluator looked. A person's command

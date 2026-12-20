@@ -371,6 +371,23 @@ function withinClaim(
   return branch === undefined || refs.includes(`refs/heads/${branch}`);
 }
 
+/** An attempt writes only to the repository it was offered, whatever else its
+ * host may reach. An offer that no feed announced names no repository. */
+function withinOffer(
+  tx: Queries,
+  { workId, attempt, target }: EffectReservation,
+): boolean {
+  if (!("repo" in target)) return true;
+  const offered = first<{ repo: string }>(
+    tx,
+    sql`SELECT json_extract(s.delta,'$.repo') AS repo FROM attempt_recovery AS r
+      JOIN stream_delta AS s ON s.p=r.p AND s.audience='dispatcher'
+        AND json_extract(s.delta,'$.offerId')=r.offer_id
+      WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt}`,
+  );
+  return !offered || offered.repo === target.repo.toLowerCase();
+}
+
 const opensPullRequest = (target: EffectTarget) =>
   "action" in target && target.action === "pr-open";
 
@@ -482,7 +499,7 @@ export function effectOperations(
           );
           if (expiresAtMs <= nowMs) return conflict("lease-lost");
           const claimed = claimedTargets(tx, workId, attempt, nowMs);
-          if (!withinClaim(claimed, target))
+          if (!withinClaim(claimed, target) || !withinOffer(tx, request))
             return conflict("effect-forbidden");
           const targets = asked ?? claimed;
           if (

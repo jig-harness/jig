@@ -23,6 +23,7 @@ import {
   type JoinRequest,
 } from "../../packages/dispatcher/src/enrollment/join.ts";
 import { hostLifecycle } from "../../packages/dispatcher/src/enrollment/lifecycle.ts";
+import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
 import {
   type Enrollment,
   openEnrollmentState,
@@ -138,6 +139,12 @@ export async function openHub(
     assert(recovered.ok);
     const hub = recovered.value;
     assert((await hub.resumeGrants()).ok);
+    const repositories = options.repositories ?? [];
+    const { repositoryOf } = createRecoveredWorkProjection({
+      storage: hub,
+      repositories,
+      now: scratch.clock.now,
+    });
     const identityOptions = {
       hub,
       instance: config.instance,
@@ -146,13 +153,14 @@ export async function openHub(
       now: scratch.clock.now,
       frontSecret: FRONT_SECRET,
       random,
+      ...(options.repositories ? { repositoryOf } : {}),
     };
     const identity = await createHubIdentity(identityOptions);
     const hostOffers = hostFeed(identityOptions);
     const views = {
       hub,
       viewers: identity.viewers,
-      repositories: options.repositories ?? [],
+      repositories,
       now: scratch.clock.now,
     };
     const feed = feedReads(views);
