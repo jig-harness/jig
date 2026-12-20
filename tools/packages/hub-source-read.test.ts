@@ -247,6 +247,23 @@ describe("a read that gives no facts", () => {
     ).toMatchObject([{ result: REFRESHED }]);
   });
 
+  test("leaves no gap of a moving source on a delivery that came after it", async () => {
+    const { reads } = await stalePull();
+    using _ = reads;
+    reads.answer("JigPull", ({ variables }) =>
+      variables.threads === null
+        ? pullAnswer({ reviewThreads: list([{ isResolved: false }], "page-2") })
+        : pullAnswer({ headRefOid: NEW_HEAD }),
+    );
+    deliverBeforeGap(reads);
+    expect(await reads.refresher.refresh(PULL)).toEqual({
+      kind: "unread",
+      reason: "stale-evidence",
+      holdUntilAtMs: null,
+    });
+    expect(gaps(reads)).toEqual([]);
+  });
+
   test("ends at its deadline when the binding check never answers", async () => {
     const governed = createHarness();
     const read = startRead(
@@ -295,6 +312,17 @@ describe("pages of one pull request", () => {
     expect(await reads.refresher.refresh(PULL)).toEqual(REFRESHED);
     expect(reads.requests).toHaveLength(2);
     expect(pullRow(reads)?.unresolvedThreadCount).toBe(2);
+  });
+
+  test("that lead back to an earlier one are no whole read", async () => {
+    using reads = await openReads();
+    twoPages(reads, firstPage);
+    expect(await reads.refresher.refresh(PULL)).toMatchObject({
+      kind: "unread",
+      reason: "incomplete-read",
+    });
+    expect(reads.requests).toHaveLength(2);
+    expect(pullRow(reads)).toBe(undefined);
   });
 
   test("are a partial read when the source hid something on any of them", async () => {

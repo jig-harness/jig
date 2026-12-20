@@ -200,8 +200,9 @@ const ANSWERS: Readonly<Record<string, () => object>> = {
 async function bind(
   registry: ReturnType<typeof githubRegistry>,
   instanceId: string,
+  readme = "Source bindings.\n",
 ) {
-  seed(registry.repository, [{ "README.md": "Source bindings.\n" }]);
+  seed(registry.repository, [{ "README.md": readme }]);
   const bindings = createSourceBindings({
     store: registry.store({ as: "admin" }),
     location: LOCATION,
@@ -264,6 +265,8 @@ export async function openSources(instanceId: string) {
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: answer });
   return {
     registry,
+    /** Replace the registry's branch by another history that binds the same. */
+    rewrite: () => bind(registry, instanceId, "Another history.\n"),
     /** The source queries so far, by operation name. */
     asked,
     state,

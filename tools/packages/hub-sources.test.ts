@@ -1,13 +1,15 @@
 // Scope: the intake as the Hub program composes it, over a provisioned SQLite
 // storage, a scripted clock and a fake GitHub: which registry binds a source,
 // when its partitions appear, and how a held source comes back.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createScriptedClock } from "../../packages/hub/src/core/__tests__/scripted-clock.ts";
 import type { IntakeDefect } from "../../packages/hub/src/intake/index.ts";
+import { createSourceBindings } from "../../packages/hub/src/core/source-bindings/service.ts";
+import { generateCheckpointKeyPair } from "../../packages/hub/src/core/source-bindings/signing.ts";
 import { connectSources } from "../../packages/hub/src/program/sources.ts";
 import { readSources } from "../../packages/hub/src/program/sources-config.ts";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
@@ -20,6 +22,7 @@ import {
   SECRETS,
   sourcesConfig,
 } from "./hub-sources-fixture.ts";
+import { LOCATION } from "./source-bindings/github-registry.ts";
 
 const INSTANCE = "test-hub";
 const PULL = '["pull",7]';
@@ -128,6 +131,8 @@ async function open(
   };
 }
 
+type OpenHub = Awaited<ReturnType<typeof open>>;
+
 const gap = (db: Database) =>
   (db
     .query(
@@ -180,6 +185,96 @@ test("the conventional registry is looked for again after a while", async () => 
     await hub.deliver();
     expect(discoveries()).toBe(expected);
   }
+});
+
+/** Past the reuse of a verified answer and of a discovered registry. */
+const REDISCOVERY_MS = 361_000;
+
+test.each([
+  ["that was rewritten", "history-rewritten", (hub: OpenHub) => hub.rewrite()],
+  [
+    "whose default branch moved",
+    "registry-moved",
+    async ({ registry: { repository } }: OpenHub) => {
+      const head = repository.refs.get("refs/heads/main") ?? "";
+      repository.refs.set("refs/heads/trunk", head);
+      repository.defaultBranch = "trunk";
+    },
+  ],
+])(
+  "a conventional registry %s binds nothing more",
+  async (_, cause, change) => {
+    await using hub = await open(
+      (sources) => ({ ...sources, registries: [], linear: undefined }),
+      OWNER_TOKEN,
+    );
+    expect(await hub.deliver()).toMatchObject({ status: 202 });
+    await change(hub);
+    // Looking for it again makes nothing of the change acceptable.
+    for (let look = 0; look < 2; look += 1) {
+      await hub.clock.advance(REDISCOVERY_MS);
+      await expect(
+        (async () => await hub.deliver({ action: `look-${look}` }))(),
+      ).rejects.toThrow();
+      expect(hub.defects.at(-1)?.cause).toContain(cause);
+    }
+  },
+);
+
+describe("a registry with a signed checkpoint", () => {
+  /** Deliver once the registry holds a checkpoint. */
+  async function withCheckpoint(
+    named: boolean,
+    ownerOf: (owner: string) => string | undefined,
+  ) {
+    const { signer, publicKey } = await generateCheckpointKeyPair("owner-k1");
+    const hub = await open((sources) => {
+      const ownerId = ownerOf(LOCATION.ownerId);
+      const [repository] = sources.github.repositories;
+      return {
+        ...sources,
+        ...(named ? {} : { registries: [], linear: undefined }),
+        github: {
+          ...sources.github,
+          repositories: [
+            repository,
+            { ...repository, ownerId: "9999", repositoryId: "1003" },
+          ],
+        },
+        ...(ownerId === undefined
+          ? {}
+          : { checkpointKeys: [{ ownerId, ...publicKey }] }),
+      };
+    }, OWNER_TOKEN);
+    const made = await createSourceBindings({
+      store: hub.registry.store({ as: "admin" }),
+      location: LOCATION,
+      nowMs: hub.registry.clock.nowMs,
+      checkpointKeys: [publicKey],
+    }).checkpoint({ signer });
+    expect(made).toMatchObject({ commitOid: expect.any(String) });
+    return hub;
+  }
+
+  test.each([
+    ["named", true],
+    ["conventional", false],
+  ])(
+    "binds through a %s entry when its key is configured",
+    async (_, named) => {
+      await using hub = await withCheckpoint(named, (owner) => owner);
+      expect(await hub.deliver()).toMatchObject({ status: 202 });
+    },
+  );
+
+  test.each([
+    ["no key", () => undefined],
+    ["only another owner's key", () => "9999"],
+  ])("binds nothing with %s", async (_, ownerOf) => {
+    await using hub = await withCheckpoint(true, ownerOf);
+    await expect((async () => await hub.deliver())()).rejects.toThrow();
+    expect(hub.defects.at(-1)?.cause).toContain("checkpoint-untrusted");
+  });
 });
 
 test("deliveries at one time share one verification of their source", async () => {

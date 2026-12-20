@@ -16,6 +16,7 @@ import {
   createSourceBindings,
   type SourceBindings,
 } from "../../core/source-bindings/service.ts";
+import type { CheckpointPublicKey } from "../../core/source-bindings/signing.ts";
 import { fieldsOf } from "./answer-fields.ts";
 import type { GitHubApi } from "./github-calls.ts";
 import { GitHubRefStore } from "./github-ref-store.ts";
@@ -31,14 +32,18 @@ export interface ConventionalRegistryOptions {
   readonly owner: string;
   readonly ownerId: string;
   readonly nowMs: () => number;
+  /** The keys that may sign this owner's registry checkpoints. */
+  readonly checkpointKeys: readonly CheckpointPublicKey[];
 }
+
+type Registry = ConstructorParameters<typeof GitHubRefStore>[0]["registry"];
 
 async function discover({
   api,
   owner,
   ownerId,
   nowMs,
-}: ConventionalRegistryOptions): Promise<SourceBindings | Refusal> {
+}: ConventionalRegistryOptions): Promise<Registry | Refusal> {
   const answer = await api.rest({
     path: `repos/${encodeURIComponent(owner)}/${CONVENTION_REPOSITORY}`,
     signal: new AbortController().signal,
@@ -73,27 +78,44 @@ async function discover({
     ],
   });
   if (isRefusal(location)) return location;
-  const registry = {
-    location,
-    repositoryId: String(found.id),
-    rulesetAttestations: [],
-  };
-  return createSourceBindings({
-    store: new GitHubRefStore({ api, registry, nowMs }),
-    location,
-    nowMs,
-  });
+  return { location, repositoryId: String(found.id), rulesetAttestations: [] };
 }
+
+const sameRegistry = (one: Registry, other: Registry) =>
+  one.repositoryId === other.repositoryId &&
+  one.location.branch === other.location.branch;
 
 /** The bindings of the owner's conventional registry. It is looked for at the
  * first verification, and again after one that did not find it or once the
- * answer is old. */
+ * answer is old. The service over the first one found is kept, because it
+ * remembers the history it verified. A registry that has since moved shows
+ * none of that history, so it is refused until the Hub starts again. */
 export function conventionalBindings(
   options: ConventionalRegistryOptions,
 ): Pick<SourceBindings, "covers" | "verify"> {
-  const { nowMs } = options;
-  let registry: Promise<SourceBindings | Refusal> | undefined;
+  const { api, nowMs, checkpointKeys } = options;
+  let known: { registry: Registry; service: SourceBindings } | undefined;
+  let discovery: Promise<SourceBindings | Refusal> | undefined;
   let foundAtMs = 0;
+  async function find(): Promise<SourceBindings | Refusal> {
+    const registry = await discover(options);
+    if (isRefusal(registry)) return registry;
+    known ??= {
+      registry,
+      service: createSourceBindings({
+        store: new GitHubRefStore({ api, registry, nowMs }),
+        location: registry.location,
+        nowMs,
+        checkpointKeys,
+      }),
+    };
+    return sameRegistry(known.registry, registry)
+      ? known.service
+      : authorityUnverified(
+          "registry-moved: the conventional repository or its default branch is another one than this Hub verified",
+        );
+  }
+
   return {
     covers: (subject) =>
       subject.kind === "repository" &&
@@ -101,13 +123,13 @@ export function conventionalBindings(
       subject.ownerId === options.ownerId,
     async verify(subject) {
       const age = nowMs() - foundAtMs;
-      if (registry === undefined || age < 0 || age >= DISCOVERED_FOR_MS) {
+      if (discovery === undefined || age < 0 || age >= DISCOVERED_FOR_MS) {
         foundAtMs = nowMs();
-        registry = discover(options);
+        discovery = find();
       }
-      const found = await registry;
+      const found = await discovery;
       if (!isRefusal(found)) return await found.verify(subject);
-      registry = undefined;
+      discovery = undefined;
       return found;
     },
   };

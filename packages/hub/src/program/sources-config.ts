@@ -5,6 +5,10 @@ import {
   type ConfiguredRegistry,
   parseRegistryConfiguration,
 } from "../adapters/source-bindings/registry-configuration.ts";
+import {
+  type CheckpointPublicKey,
+  checkpointKeysProblem,
+} from "../core/source-bindings/signing.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import type { GithubRepository } from "../intake/github-reader.ts";
 import { ConfigurationError, exact, path } from "./fields.ts";
@@ -18,6 +22,7 @@ const CONTRACT_ID = /^[A-Za-z0-9._-]{1,128}$/;
 const FORGE_NAME = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
 /** Every source adds to the time a verified binding is reused. */
 const MAX_SUBJECTS = 50;
+const MAX_CHECKPOINT_KEYS = 50;
 const MAX_CALLS_PER_HOUR = 100_000;
 /** The old and the new one, while a source changes over. */
 const MAX_WEBHOOK_SECRETS = 2;
@@ -30,8 +35,14 @@ interface SourceAccess {
   readonly callsPerHour: number;
 }
 
+/** A key that may sign the checkpoints of one owner's registry. */
+export interface OwnerCheckpointKey extends Readonly<CheckpointPublicKey> {
+  readonly ownerId: string;
+}
+
 export interface SourcesConfig {
   readonly registries: readonly ConfiguredRegistry[];
+  readonly checkpointKeys: readonly OwnerCheckpointKey[];
   readonly registryTokenFile: string;
   readonly github?: SourceAccess & {
     readonly repositories: readonly GithubRepository[];
@@ -144,17 +155,58 @@ function registries(value: unknown): readonly ConfiguredRegistry[] {
     : fail("Invalid registry forgeId");
 }
 
+function checkpointKey(value: unknown): OwnerCheckpointKey {
+  exact(value, ["ownerId", "keyId", "publicKey"]);
+  const key = {
+    ownerId: contractId(value.ownerId, "checkpoint key ownerId"),
+    keyId: value.keyId as string,
+    publicKey: value.publicKey as string,
+  };
+  return checkpointKeysProblem([key]) === null
+    ? key
+    : fail("Invalid checkpoint key");
+}
+
+/** The keys, each of an owner whose registry this configuration reads. */
+function checkpointKeys(
+  value: unknown,
+  ownerIds: readonly string[],
+): readonly OwnerCheckpointKey[] {
+  if (value === undefined) return [];
+  const keys = list(
+    value,
+    "checkpointKeys",
+    MAX_CHECKPOINT_KEYS,
+    checkpointKey,
+    ({ ownerId, keyId }) => JSON.stringify([ownerId, keyId]),
+  );
+  return keys.every(({ ownerId }) => ownerIds.includes(ownerId))
+    ? keys
+    : fail("A checkpoint key names an owner without a registry");
+}
+
 export function readSources(value: unknown): SourcesConfig {
   if (!value || typeof value !== "object" || Array.isArray(value))
     return fail("Invalid sources");
-  const { github, linear, ...shared } = value as Record<string, unknown>;
+  const {
+    github,
+    linear,
+    checkpointKeys: keys,
+    ...shared
+  } = value as Record<string, unknown>;
   exact(shared, ["registries", "registryTokenFile"]);
   if (github === undefined && linear === undefined)
     return fail("The sources name neither github nor linear");
+  const named = registries(shared.registries);
+  const forge = github === undefined ? undefined : githubSource(github);
   const config: SourcesConfig = {
-    registries: registries(shared.registries),
+    registries: named,
+    checkpointKeys: checkpointKeys(keys, [
+      ...named.map(({ location }) => location.ownerId),
+      ...(forge?.repositories ?? []).map(({ ownerId }) => ownerId),
+    ]),
     registryTokenFile: path(shared.registryTokenFile),
-    ...(github === undefined ? {} : { github: githubSource(github) }),
+    ...(forge === undefined ? {} : { github: forge }),
     ...(linear === undefined ? {} : { linear: linearSource(linear) }),
   };
   const organization = config.linear?.organizationId;

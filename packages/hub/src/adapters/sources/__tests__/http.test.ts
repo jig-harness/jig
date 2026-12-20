@@ -46,7 +46,11 @@ function open(answer: () => Response | Promise<Response>, capacity = 100) {
     key: TRACKER,
     token: () => "example-token",
   });
-  return { sent, ask, api, clock };
+  const probe = () =>
+    transport("github").probe({
+      deadline: startDeadline(clock, { allowancesMs: [10_000] }),
+    });
+  return { sent, ask, api, clock, probe };
 }
 
 const json = (body: unknown, status = 200, headers = {}) =>
@@ -136,6 +140,44 @@ describe("what an answer means to the governed call", () => {
     expect(sent).toHaveLength(2);
   });
 });
+
+test("a recovery check is one request, whatever it meets", async () => {
+  const { probe, sent } = open(() => json({}, 503));
+  expect(await probe()).toEqual({
+    kind: "remote-failure",
+    cause: "server-fault",
+  });
+  expect(sent).toHaveLength(1);
+});
+
+/** A body that goes on for ever, and how many bytes of it were taken. */
+function endless() {
+  const taken = { bytes: 0, cancelled: false };
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      taken.bytes += 1024 * 1024;
+      controller.enqueue(new Uint8Array(1024 * 1024).fill(32));
+    },
+    cancel() {
+      taken.cancelled = true;
+    },
+  });
+  return { taken, body };
+}
+
+test.each([
+  ["a success", 200, 20, invalid],
+  ["a refusal, which its status decides", 401, 2, noAccess],
+])(
+  "the endless body of %s is not read to its end",
+  async (_, status, mebibytes, expected) => {
+    const { taken, body } = endless();
+    const { ask } = open(() => new Response(body, { status }));
+    expect(await ask("github")).toEqual(expected as never);
+    expect(taken.cancelled).toBe(true);
+    expect(taken.bytes).toBeLessThanOrEqual(mebibytes * 1024 * 1024);
+  },
+);
 
 test("an outage is repeated once, and only while the budget allows it", async () => {
   let failures = 1;

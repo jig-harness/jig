@@ -140,15 +140,20 @@ function governance({
 /** The registries that can bind a configured source: those the operator named,
  * and the conventional one of every other repository owner. */
 function bindings(
-  { registries, github }: SourcesConfig,
+  { registries, github, checkpointKeys }: SourcesConfig,
   api: ConstructorParameters<typeof GitHubRefStore>[0]["api"],
   nowMs: () => number,
 ) {
+  const keysOf = (owner: string) =>
+    checkpointKeys
+      .filter(({ ownerId }) => ownerId === owner)
+      .map(({ keyId, publicKey }) => ({ keyId, publicKey }));
   const named = registries.map((registry) =>
     createSourceBindings({
       store: new GitHubRefStore({ api, registry, nowMs }),
       location: registry.location,
       nowMs,
+      checkpointKeys: keysOf(registry.location.ownerId),
     }),
   );
   const covered = new Set(registries.map(({ location }) => location.ownerId));
@@ -160,7 +165,13 @@ function bindings(
   return [
     ...named,
     ...[...owners].map(([ownerId, owner]) =>
-      conventionalBindings({ api, owner, ownerId, nowMs }),
+      conventionalBindings({
+        api,
+        owner,
+        ownerId,
+        nowMs,
+        checkpointKeys: keysOf(ownerId),
+      }),
     ),
   ];
 }

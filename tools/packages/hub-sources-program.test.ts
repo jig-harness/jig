@@ -22,6 +22,7 @@ import {
   teamDelivery,
   until,
 } from "./hub-sources-fixture.ts";
+import { LOCATION } from "./source-bindings/github-registry.ts";
 
 interface Fence {
   readonly p: string;
@@ -50,8 +51,22 @@ test("the installed Hub refuses an unsafe source configuration without quoting i
         repositories: [{ ...github.repositories[0], ...change }],
       },
     });
+    const key = {
+      ownerId: LOCATION.ownerId,
+      keyId: "owner-k1",
+      publicKey: "A".repeat(43),
+    };
+    const keys = (...checkpointKeys: object[]) => ({
+      ...sources,
+      checkpointKeys,
+    });
     for (const refused of [
       { ...sources, unexpected: true },
+      keys(),
+      keys(key, key),
+      keys({ ...key, publicKey: "short" }),
+      keys({ ...key, ownerId: "9999" }),
+      keys({ ...key, unexpected: true }),
       { ...sources, github: undefined, linear: undefined },
       { ...sources, registries: [] },
       { ...sources, registryTokenFile: "relative" },
@@ -78,7 +93,11 @@ test("the installed Hub refuses an unsafe source configuration without quoting i
     // the files the sources name.
     const longest = repositories({ repositoryId: "r".repeat(128) });
     run("provision", {
-      sources: { ...longest, registryTokenFile: `${cwd}/absent` },
+      sources: {
+        ...longest,
+        checkpointKeys: [key],
+        registryTokenFile: `${cwd}/absent`,
+      },
     });
     run("start", { sources: longest }, "recovery-unavailable");
   });

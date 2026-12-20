@@ -4,8 +4,14 @@
 import type { Deadline } from "../../core/clock.ts";
 import type { ProbeSend, SendResult } from "../../core/governed-call.ts";
 import type { SourceAnswer, SourceTransport } from "../../intake/index.ts";
-import { fieldsOf } from "../source-bindings/answer-fields.ts";
-import { type HttpOptions, sendRead } from "./http.ts";
+import { type Fields, fieldsOf } from "../source-bindings/answer-fields.ts";
+import {
+  type HttpAnswer,
+  type HttpOptions,
+  type HttpRequest,
+  sendOnce,
+  sendRead,
+} from "./http.ts";
 
 export type SourceName = "github" | "linear";
 
@@ -38,14 +44,23 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
 } {
   const { source, key, token } = options;
 
+  const request = (
+    query: string,
+    variables: Fields,
+    deadline: Deadline,
+  ): HttpRequest => ({
+    key,
+    url: GRAPHQL_URL[source],
+    headers: { Authorization: authorization(source, token()) },
+    graphql: { query, variables },
+    deadline,
+  });
+
   const send: SourceTransport = async ({ query, variables, deadline }) => {
-    const answer = await sendRead(options, {
-      key,
-      url: GRAPHQL_URL[source],
-      headers: { Authorization: authorization(source, token()) },
-      graphql: { query, variables },
-      deadline,
-    });
+    const answer: SendResult<HttpAnswer> = await sendRead(
+      options,
+      request(query, variables, deadline),
+    );
     if (answer.kind !== "success") return answer;
     const body = fieldsOf(answer.value.body);
     return body === null
@@ -56,14 +71,10 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
   return {
     send,
     async probe({ deadline }) {
-      const answer = await send({
-        destination: GRAPHQL_URL[source],
-        operation: "JigProbe",
-        query: PROBE_QUERY[source],
-        variables: {},
-        deadline,
-      });
-      return probeResult(answer);
+      // A recovery check is one request, and is never repeated.
+      return probeResult(
+        await sendOnce(options, request(PROBE_QUERY[source], {}, deadline)),
+      );
     },
   };
 }

@@ -138,9 +138,18 @@ type DeliveryMapper = (payload: Json, bodyDigest: string) => DeliveryMapping;
 const digestOf = (body: string | Uint8Array) =>
   `sha256:${createHash("sha256").update(body).digest("hex")}`;
 
+/** An object with its keys in one order, for `JSON.stringify`. A tracker's
+ * numbers have fractions, which the storage's own encoder refuses. */
+const inKeyOrder = (_key: string, value: unknown) =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? Object.fromEntries(
+        Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)),
+      )
+    : value;
+
 /** A tracker signs the send time with the event, so sending the event again
- * changes the bytes. The digest leaves that one field out, and a redelivery
- * stays the same event. Every other field still tells two events apart. */
+ * changes the bytes. The digest leaves that one field out and takes the others
+ * in one order, and a redelivery stays the same event. Every other field still tells two events apart. */
 function eventDigest(
   source: WebhookSource,
   payload: Json,
@@ -148,7 +157,7 @@ function eventDigest(
 ): string {
   if (source !== "linear") return digestOf(rawBody);
   const { webhookTimestamp: _sentAtMs, ...event } = payload;
-  return digestOf(JSON.stringify(event));
+  return digestOf(JSON.stringify(event, inKeyOrder));
 }
 
 /** What a recorded delivery is answered with. GitHub takes any 2xx. Linear

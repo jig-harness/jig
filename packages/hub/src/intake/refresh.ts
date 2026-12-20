@@ -101,6 +101,13 @@ const unlessOvertaken = (result: RefreshResult) =>
     ? undefined
     : result;
 
+/** A newer delivery left the target due, so no gap may speak for it. */
+const OVERTAKEN: RefreshResult = {
+  kind: "unread",
+  reason: "stale-evidence",
+  holdUntilAtMs: null,
+};
+
 /** One more read of any target would only meet the same spent quota. */
 const isSpent = (result: RefreshResult) =>
   result.kind === "unread" &&
@@ -191,6 +198,7 @@ export function createSourceRefresher(
     );
     if (!reader) return await leaveGap(target, "outside-scope", null);
     let moved: CoverageGapReason = "stale-evidence";
+    let readAt: SourceTarget | CapturedTarget = target;
     for (let reads = 0; reads < maxReads; reads += 1) {
       const { partition } = target;
       const captured = await storage.captureSourceTarget({
@@ -201,13 +209,15 @@ export function createSourceRefresher(
       const answer = await reader.read(target, signal);
       if (!answer.ok && answer.failure.code === "source-moved") {
         moved = "source-moved";
+        readAt = captured;
         continue;
       }
       const result = await settle(captured, answer);
       if (result) return result;
       moved = "stale-evidence";
+      readAt = target;
     }
-    return await leaveGap(target, moved, null);
+    return unlessOvertaken(await leaveGap(readAt, moved, null)) ?? OVERTAKEN;
   }
 
   async function attempt(
@@ -227,11 +237,7 @@ export function createSourceRefresher(
       const cause = faultKind(error);
       options.onDefect?.({ stage: "refresh", partition, cause });
       return (
-        unlessOvertaken(await leaveGap(failing, "defect", null)) ?? {
-          kind: "unread",
-          reason: "stale-evidence",
-          holdUntilAtMs: null,
-        }
+        unlessOvertaken(await leaveGap(failing, "defect", null)) ?? OVERTAKEN
       );
     }
   }

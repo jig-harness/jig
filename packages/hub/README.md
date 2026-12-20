@@ -300,6 +300,15 @@ the Hub reads only the other.
   one the token must be able to edit the ruleset, which a running Hub should
   not hold. The convention also says nothing about a tracker, so a Linear
   organization has to be in an entry's `trackerInstanceIds`.
+  The Hub looks for a conventional registry again every five minutes. If the
+  repository or its default branch is another one than before, the Hub refuses
+  it until a restart, because it cannot compare the two histories.
+- **`checkpointKeys`** is optional. A registry that holds a signed
+  [checkpoint](src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof)
+  binds nothing until the Hub knows the key that signed it. Each entry has the
+  `ownerId` of the registry's owner, the `keyId` and the `publicKey`, and counts
+  for that owner's registry only. These are public keys, so they stand in
+  `hub.json` itself. List the new key beside the old one to rotate.
 - **Secret files** follow the rules of the Hub's other secret files. Each one
   holds one value, and a message names the file at most. `webhookSecretFiles`
   takes one or two files, each with at least 16 characters. To rotate, list the
@@ -413,17 +422,22 @@ and every scan has its own turn, so a busy source holds up no other.
   own, such as an unreachable service or a comparison that kept moving, comes
   back on the next pass.
 - **Recovery checks.** When the hold of an open circuit breaker ends, it sends
-  one small query. Reads start again only when that query is answered.
+  one small query, and never repeats it. Reads start again only when that
+  query is answered.
 - **Scans.** It starts a scan of each repository and team every hour. One that
   did not finish starts again after five minutes, or when the hold that stopped
   it ends.
+
+A source is first read once its registry has been asked about it, and a slow
+registry holds up no source that was asked about before.
 
 A reader never repeats a failed request. The
 [transports](src/adapters/sources/) repeat one that met an outage once, charge
 the repeat to the budget and report a failure that remains as exhausted, which
 opens the breaker. A source may send a spent rate limit or an unavailable
 service as an error in an HTTP success. The transports report those as failures
-too, so that the budget and the breaker learn of them.
+too, so that the budget and the breaker learn of them. An answer larger than
+16 MiB is refused.
 
 The log's `hub.source` event says which step failed: a delivery, a binding
 check, a read, a refresh or a drain. An error message could quote a credential,

@@ -17,6 +17,8 @@ import {
   errorsOf,
   type HttpAnswer,
   type HttpOptions,
+  type HttpRequest,
+  sendOnce,
   sendRead,
 } from "./http.ts";
 
@@ -67,18 +69,21 @@ export function createRegistryApi(options: RegistryApiOptions): {
 } {
   const { governed, key, token, requestId } = options;
 
-  const send = (url: string, deadline: Deadline, graphql?: Fields) =>
-    sendRead(options, {
-      key,
-      url,
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${token()}`,
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-      ...(graphql === undefined ? {} : { graphql }),
-      deadline,
-    });
+  const request = (
+    url: string,
+    deadline: Deadline,
+    graphql?: Fields,
+  ): HttpRequest => ({
+    key,
+    url,
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: `Bearer ${token()}`,
+      "X-GitHub-Api-Version": "2022-11-28",
+    },
+    ...(graphql === undefined ? {} : { graphql }),
+    deadline,
+  });
 
   async function call(
     url: string,
@@ -94,7 +99,8 @@ export function createRegistryApi(options: RegistryApiOptions): {
         signal,
       }),
       requestId: requestId(),
-      send: ({ deadline }) => send(url, deadline, graphql),
+      send: ({ deadline }) =>
+        sendRead(options, request(url, deadline, graphql)),
     });
     if (outcome.ok) return outcome;
     const { code } = outcome.failure;
@@ -150,6 +156,8 @@ export function createRegistryApi(options: RegistryApiOptions): {
   return {
     api,
     probe: async ({ deadline }) =>
-      probeResult(await send(`${ORIGIN}/rate_limit`, deadline)),
+      probeResult(
+        await sendOnce(options, request(`${ORIGIN}/rate_limit`, deadline)),
+      ),
   };
 }

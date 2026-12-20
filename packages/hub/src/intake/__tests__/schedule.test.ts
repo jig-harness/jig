@@ -31,6 +31,7 @@ async function open(
   parts: {
     read?: (partition: string) => Promise<void>;
     scan?: (partition: string, clock: ScriptedClock) => Promise<ScanResult>;
+    check?: (repoId: string) => Promise<void>;
   } = {},
 ) {
   const clock = createScriptedClock();
@@ -43,7 +44,10 @@ async function open(
     nowMs: clock.wallMs,
     sources: [BUSY, QUIET],
     scope: {
-      check: () => Promise.resolve({ kind: "served", authorityGeneration: 1 }),
+      async check({ repoId }: { repoId: string }) {
+        await parts.check?.(repoId);
+        return { kind: "served", authorityGeneration: 1 };
+      },
     },
     storage: { nextSourceInvalidation: () => undefined },
     refresher: {
@@ -54,13 +58,13 @@ async function open(
       },
     },
     scanner: {
-      async scan({ partition }) {
+      async scan({ partition }: { partition: string }) {
         note(`scan ${partition}`);
         return (await parts.scan?.(partition, clock)) ?? COMPLETED;
       },
     },
     recover: () => Promise.resolve(),
-    onDefect: ({ cause }) => note(`defect ${cause}`),
+    onDefect: ({ cause }: { cause: string }) => note(`defect ${cause}`),
   } as unknown as ScheduleOptions);
   // Let it bind the sources and begin every loop.
   await clock.advance(0);
@@ -83,6 +87,22 @@ test("a partition whose reads take long holds up no other", async () => {
   expect(times(`read ${partitionOf(BUSY)}`)).toEqual([0]);
   expect(times(`read ${partitionOf(QUIET)}`)).toEqual([0, 15_000]);
   held.resolve();
+  await schedule[Symbol.asyncDispose]();
+});
+
+test("a source whose registry is slow holds up none checked before it", async () => {
+  const held = Promise.withResolvers<void>();
+  const { clock, schedule, times } = await open({
+    check: (repoId) => (repoId === "quiet" ? held.promise : Promise.resolve()),
+  });
+  expect(times(`read ${partitionOf(BUSY)}`)).toEqual([0]);
+  expect(times(`scan ${partitionOf(BUSY)}`)).toEqual([0]);
+  await clock.advance(5_000);
+  expect(times(`read ${partitionOf(QUIET)}`)).toEqual([]);
+  held.resolve();
+  await clock.advance(0);
+  expect(times(`read ${partitionOf(QUIET)}`)).toEqual([5_000]);
+  expect(times(`scan ${partitionOf(QUIET)}`)).toEqual([5_000]);
   await schedule[Symbol.asyncDispose]();
 });
 

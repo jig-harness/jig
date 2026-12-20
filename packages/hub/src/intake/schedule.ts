@@ -68,6 +68,12 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   );
   /** The sources no check has found served yet, with their next check. */
   const unbound = new Map(sources.map((source) => [source, 0]));
+  /** The partitions that have their refresh loop. */
+  const read = new Set<string>();
+  /** Settled for a source once it has been checked for the first time. */
+  const checked = new Map(
+    sources.map((source) => [source, Promise.withResolvers<void>()]),
+  );
 
   /** Run one step. A fault in it is reported and ends nothing else. */
   async function step(partition: string, run: () => Promise<unknown>) {
@@ -95,14 +101,23 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
             cause: answer.kind === "outside" ? "not-bound" : answer.cause,
           });
       });
+      checked.get(source)?.resolve();
     }
   }
 
-  async function upkeepLoop(): Promise<void> {
+  async function bindLoop(): Promise<void> {
+    while (!signal.aborted) {
+      await bind();
+      await clock.sleep(IDLE_MS, signal);
+    }
+    // A stop can come before the first check of a source.
+    for (const { resolve } of checked.values()) resolve();
+  }
+
+  async function recoverLoop(): Promise<void> {
     while (!signal.aborted) {
       await step("work", () => options.recover(signal));
       await clock.sleep(IDLE_MS, signal);
-      await bind();
     }
   }
 
@@ -157,16 +172,25 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     }
   }
 
-  /** Every loop needs the partitions, so the sources are bound first. */
+  /** The loops of one source need its partitions, so its check comes first. */
+  async function sourceLoops(source: ConfiguredSource): Promise<void> {
+    await checked.get(source)?.promise;
+    await Promise.all(
+      source.scans.flatMap((target) => {
+        const { partition } = target;
+        // Sources on one tracker share a partition, which one loop serves.
+        const alarm = read.has(partition) ? undefined : alarms.get(partition);
+        read.add(partition);
+        return [
+          scanLoop(source, target),
+          ...(alarm === undefined ? [] : [refreshLoop(partition, alarm)]),
+        ];
+      }),
+    );
+  }
+
   async function run(): Promise<void> {
-    await bind();
-    await Promise.all([
-      upkeepLoop(),
-      ...[...alarms].map(([partition, alarm]) => refreshLoop(partition, alarm)),
-      ...sources.flatMap((source) =>
-        source.scans.map((target) => scanLoop(source, target)),
-      ),
-    ]);
+    await Promise.all([bindLoop(), recoverLoop(), ...sources.map(sourceLoops)]);
   }
 
   const running = run();

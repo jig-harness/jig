@@ -34,6 +34,9 @@ export interface HttpAnswer {
 
 /** The pause before the one repeat of a request that met an outage. */
 const RETRY_MS = 250;
+/** The most an answer may hold. A full page of the largest query is far
+ * smaller. */
+const MAX_ANSWER_BYTES = 16 * 1024 * 1024;
 
 const refused = (
   code: "access-missing" | "cancelled" | "invalid-reply",
@@ -99,15 +102,32 @@ function statusFailure(
     : undefined;
 }
 
-async function attempt(
-  { fetch, clock }: HttpOptions,
+/** The text of an answer, or undefined when it is larger than any the Hub
+ * asks for. The rest of such an answer is not read. */
+async function textOf({ body }: Response): Promise<string | undefined> {
+  if (body === null) return "";
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let text = "";
+  // Leaving the loop cancels what is left of the body.
+  for await (const chunk of body) {
+    bytes += chunk.byteLength;
+    if (bytes > MAX_ANSWER_BYTES) return undefined;
+    text += decoder.decode(chunk, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
+/** Send a request one time. */
+export async function sendOnce(
+  { fetch, clock }: Pick<HttpOptions, "fetch" | "clock">,
   { url, headers, graphql, deadline }: HttpRequest,
 ): Promise<SendResult<HttpAnswer>> {
   const timeout = AbortSignal.timeout(
     Math.max(1, Math.ceil(deadline.remainingMs())),
   );
   let response: Response;
-  let text: string;
+  let text: string | undefined;
   try {
     response = await fetch(url, {
       method: graphql === undefined ? "GET" : "POST",
@@ -126,14 +146,18 @@ async function attempt(
           ? timeout
           : AbortSignal.any([deadline.signal, timeout]),
     } as RequestInit);
-    text = await response.text();
+    const failure = statusFailure(response, clock.wallMs());
+    if (failure !== undefined) {
+      await response.body?.cancel();
+      return failure;
+    }
+    text = await textOf(response);
   } catch {
     // The request got no answer. Its own error can name an address, and the
     // class is all a caller may learn.
     return deadline.expired() ? refused("cancelled") : outage("unreachable");
   }
-  const failure = statusFailure(response, clock.wallMs());
-  if (failure !== undefined) return failure;
+  if (text === undefined) return refused("invalid-reply");
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -166,7 +190,7 @@ async function repeat(
     deadline.signal,
   );
   if (!reserved.ok) return undefined;
-  const answer = await attempt(options, request);
+  const answer = await sendOnce(options, request);
   await budget.settle(reserved.value.id, { sent: true }, deadline.signal);
   return answer;
 }
@@ -177,7 +201,7 @@ export async function sendRead(
   options: HttpOptions,
   request: HttpRequest,
 ): Promise<SendResult<HttpAnswer>> {
-  const first = await attempt(options, request);
+  const first = await sendOnce(options, request);
   if (first.kind !== "remote-failure") return first;
   const last = (await repeat(options, request)) ?? first;
   return last.kind === "remote-failure" ? { ...last, exhausted: true } : last;
