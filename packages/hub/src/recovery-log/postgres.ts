@@ -20,6 +20,7 @@ import {
   validText,
   tailVerifier,
 } from "./integrity.ts";
+import { verifyRetainedChain } from "./postgres-chain.ts";
 import type {
   HostedRecoveryLog,
   RecoveryCoordinatorPort,
@@ -177,19 +178,31 @@ function open(url: string | URL, options: PostgresOptions) {
   }
 
   async function bounded<T>(
-    work: (signal: AbortSignal, connection: SQL) => Promise<RecoveryResult<T>>,
+    work: (
+      signal: AbortSignal,
+      connection: SQL,
+      /** Starts the limit again: a long read is bounded page by page. */
+      nextPage: () => void,
+    ) => Promise<RecoveryResult<T>>,
   ): Promise<RecoveryResult<T>> {
     if (closed) return failure("unavailable");
     const deadline = new AbortController();
     const limit = Promise.withResolvers<RecoveryResult<T>>();
     let connection: Bun.ReservedSQL | undefined;
     let backend: { pid: number; started: string } | undefined;
-    const timer = setTimeout(() => {
-      deadline.abort();
-      limit.resolve(failure("unavailable"));
-      diagnose("deadline");
-      if (connection) void disconnect(connection, backend);
-    }, timeoutMs);
+    const arm = () =>
+      setTimeout(() => {
+        deadline.abort();
+        limit.resolve(failure("unavailable"));
+        diagnose("deadline");
+        if (connection) void disconnect(connection, backend);
+      }, timeoutMs);
+    let timer = arm();
+    const nextPage = () => {
+      if (deadline.signal.aborted) return;
+      clearTimeout(timer);
+      timer = arm();
+    };
     const operation = async () => {
       try {
         connection = await db.reserve({ signal: deadline.signal });
@@ -202,7 +215,7 @@ function open(url: string | URL, options: PostgresOptions) {
           WHERE pid = pg_backend_pid()
         `;
         if (!backend || deadline.signal.aborted) return failure("unavailable");
-        return await work(deadline.signal, connection);
+        return await work(deadline.signal, connection, nextPage);
       } catch (error) {
         diagnose("database-error", error);
         return failure("unavailable");
@@ -337,9 +350,13 @@ async function* tailRows(
   deadline: AbortSignal,
   request: ReadRecoveryTail,
   maxTailBytes: number,
+  nextPage: () => void,
 ) {
-  let cursor: number | null = null;
+  // Start at the checkpoint's own entry, which the verifier checks.
+  let cursor: number | null =
+    request.localHead.seq > 0 ? request.localHead.seq - 1 : null;
   while (!deadline.aborted) {
+    nextPage();
     const rows = await fetchTailPage(query, request, cursor, maxTailBytes);
     if (rows.length === 0) return;
     for (const row of rows) {
@@ -355,16 +372,34 @@ async function readVerifiedTail(
   request: ReadRecoveryTail,
   head: RecoveryCheckpoint,
   maxTailBytes: number,
+  nextPage: () => void,
 ) {
-  const verifier = tailVerifier(request, head);
+  // The entries up to the checkpoint are verified inside PostgreSQL, and those
+  // from the checkpoint on, which replay needs, as they arrive.
+  const retained = await verifyRetainedChain(
+    query,
+    deadline,
+    request,
+    nextPage,
+  );
+  if (!retained.ok) return retained;
+  const verifier = tailVerifier(request, head, true);
   let tailBytes = 0;
-  for await (const row of tailRows(query, deadline, request, maxTailBytes)) {
+  for await (const row of tailRows(
+    query,
+    deadline,
+    request,
+    maxTailBytes,
+    nextPage,
+  )) {
     const size = Number(row.size);
-    if (size > maxTailBytes) return failure("tail-limit-exceeded");
+    if (size > maxTailBytes)
+      return failure("tail-limit-exceeded", Number(row.seq));
     const checked = verifier.add(row);
     if (!checked.ok) return checked;
     if (checked.value.seq > request.localHead.seq) tailBytes += size;
-    if (tailBytes > maxTailBytes) return failure("tail-limit-exceeded");
+    if (tailBytes > maxTailBytes)
+      return failure("tail-limit-exceeded", checked.value.seq);
   }
   return deadline.aborted ? failure("unavailable") : verifier.finish();
 }
@@ -464,7 +499,7 @@ export function openPostgresRecoveryLog(
     async readTail(input) {
       const request = { ...input, localHead: { ...input.localHead } };
       if (!validTail(request)) return failure("invalid-input");
-      return bounded((deadline, db) => {
+      return bounded((deadline, db, nextPage) => {
         return db.begin(
           "isolation level repeatable read read only",
           async (query) => {
@@ -481,13 +516,15 @@ export function openPostgresRecoveryLog(
             const head = decodeHead(row);
             if (!row) return failure("unknown-head");
             if (!head) return failure("invalid-anchor-evidence");
-            if (request.localHead.seq > head.seq) return failure("local-ahead");
+            if (request.localHead.seq > head.seq)
+              return failure("local-ahead", request.localHead.seq);
             return readVerifiedTail(
               query,
               deadline,
               request,
               head,
               maxTailBytes,
+              nextPage,
             );
           },
         );

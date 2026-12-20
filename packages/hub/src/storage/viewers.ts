@@ -339,18 +339,23 @@ function tokenDecisions(mutate: RecoveryMutation, clock: () => number) {
       });
     },
 
-    revokeTokens(
+    /** End a token, and those it replaced that still have their grace. */
+    revokeToken(
       principalId: string,
-      tokenIds: readonly string[],
+      tokenId: string,
       revokedAtMs: number,
       proof?: ViewerProof,
     ) {
       return mutate("directory", [], (tx) => {
         const ended = endedProof(tx, principalId, proof, clock());
         if (ended) return ended;
-        for (const tokenId of tokenIds)
-          tx.run(sql`UPDATE credential SET revoked_ms=${revokedAtMs} WHERE p='directory' AND credential_id=${tokenId}
-            AND subject=${principalId} AND kind='viewer-token' AND revoked_ms IS NULL`);
+        tx.run(sql`WITH RECURSIVE ended(id) AS (
+            VALUES(${tokenId})
+            UNION SELECT predecessor FROM credential JOIN ended ON credential_id=id
+              WHERE p='directory' AND predecessor IS NOT NULL)
+          UPDATE credential SET revoked_ms=${revokedAtMs} WHERE p='directory' AND credential_id IN (SELECT id FROM ended)
+            AND subject=${principalId} AND kind='viewer-token' AND revoked_ms IS NULL
+            AND (credential_id=${tokenId} OR ${isLive(clock())})`);
         return changed;
       });
     },
@@ -363,6 +368,7 @@ function sessionDecisions(mutate: RecoveryMutation, clock: () => number) {
     admitSession(session: StoredSession, sessionId: string) {
       return mutate("directory", [], (tx) => {
         const nowMs = clock();
+        if (quarantined(tx, nowMs)) return refuse("quarantine-active");
         const { principalId } = session;
         const viewer = readViewer(tx, principalId);
         if (

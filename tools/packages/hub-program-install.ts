@@ -13,6 +13,7 @@ import {
 import { installEnv } from "./artifact-check.ts";
 import { buildPackage } from "./build-package.ts";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
+import { signInInside } from "./hub-program-sign-in.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 import { within } from "./hub-server-inbox.ts";
@@ -66,6 +67,16 @@ export async function fenceAnchor(ownerUrl: string) {
   const owner = new SQL(ownerUrl, { max: 1 });
   try {
     await owner`UPDATE public.coordinator SET coordinator_fence_token = coordinator_fence_token + 1`;
+  } finally {
+    await owner.close();
+  }
+}
+
+/** Takes the writer's routines away, so the running Hub's next append fails. */
+export async function refuseAppends(ownerUrl: string) {
+  const owner = new SQL(ownerUrl, { max: 1 });
+  try {
+    await owner`REVOKE EXECUTE ON FUNCTION public.recovery_append FROM hub_writer`;
   } finally {
     await owner.close();
   }
@@ -144,6 +155,7 @@ async function install(cwd: string) {
     });
   const env = installEnv(cwd, join(cwd, "denied.log"));
   const clock = controlledClock(cwd);
+  const signIn = signInInside(cwd);
   function command(action: string, overrides: object = {}) {
     writeFileSync(
       join(cwd, "config.json"),
@@ -154,6 +166,7 @@ async function install(cwd: string) {
       "--no-install",
       "--no-env-file",
       ...clock.preload,
+      ...signIn.preload,
       "hub/main.js",
       action,
       "config.json",
@@ -179,6 +192,7 @@ async function install(cwd: string) {
     ) => Promise<void>,
   ) {
     const before = clock.now();
+    let stopped: Record<string, unknown>[] = [];
     const child = Bun.spawn(command("start"), {
       cwd,
       env,
@@ -222,6 +236,7 @@ async function install(cwd: string) {
         .split("\n")
         .map((line) => JSON.parse(line));
       expect(logs.at(-1)?.event).toBe("hub.stopped");
+      stopped = logs;
       for (const [listener, address] of Object.entries<string>(listeners)) {
         const log = logs.find(
           (row) =>
@@ -236,6 +251,7 @@ async function install(cwd: string) {
       await child.exited;
       await errors;
     }
+    return stopped;
   }
   /** The installed programs of one host that trusts this Hub's key. */
   const enrollment = (hubUrl: string) =>
@@ -244,7 +260,7 @@ async function install(cwd: string) {
       hubUrl: new URL(hubUrl).origin,
       hubKeyFingerprint,
     });
-  return { config, run, serve, enrollment, clock };
+  return { config, run, serve, enrollment, clock, signIn };
 }
 
 /** The wall clock of the installed programs, set from outside them: a preload

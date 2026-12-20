@@ -240,27 +240,35 @@ test("serializes competing appends and refuses stale fences and wrong prior chec
 });
 
 test.each([
-  ["missing payload", "DELETE FROM recovery_payload", "payload-missing"],
+  ["missing payload", "DELETE FROM recovery_payload", "payload-missing", 1],
   [
     "corrupt payload",
     "UPDATE recovery_payload SET bytes=X'00'",
     "payload-digest-mismatch",
+    1,
   ],
-  ["sequence gap", "DELETE FROM recovery_entry WHERE seq=1", "history-gap"],
+  ["sequence gap", "DELETE FROM recovery_entry WHERE seq=1", "history-gap", 1],
   [
     "unsupported version",
     "UPDATE recovery_entry SET version=2 WHERE seq=2",
     "unsupported-version",
+    2,
   ],
   [
     "altered decision",
     "UPDATE recovery_entry SET decided_transition='other' WHERE seq=2",
     "entry-digest-mismatch",
+    2,
   ],
-  ["unknown latest sequence", "DELETE FROM anchor_head", "unknown-head"],
+  [
+    "unknown latest sequence",
+    "DELETE FROM anchor_head",
+    "unknown-head",
+    undefined,
+  ],
 ] as const)(
   "pauses recovery on %s despite a higher authority generation",
-  async (_scenario, sql, code) => {
+  async (_scenario, sql, code, seq) => {
     const f = fixture();
     try {
       const { value: url } = await f.anchor();
@@ -269,7 +277,7 @@ test.each([
       f.damage(sql);
       expect(
         await tail(url, EMPTY_RECOVERY_CHECKPOINT, initialFence, 2),
-      ).toEqual({ ok: false, code });
+      ).toEqual({ ok: false, code, ...(seq ? { seq } : {}) });
     } finally {
       await f.close();
     }
@@ -284,12 +292,14 @@ test("persists a newer recovery epoch independently and fences old writers and r
     expect(await tail(url, { ...head, seq: 2 })).toEqual({
       ok: false,
       code: "local-ahead",
+      seq: 2,
     });
     expect(
       await tail(url, { ...head, digest: decision("wrong").payloadDigest }),
     ).toEqual({
       ok: false,
       code: "checkpoint-mismatch",
+      seq: 1,
     });
     const next = accepted<RecoveryFence>(
       await anchorRequest(url, "fence", {

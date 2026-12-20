@@ -195,6 +195,10 @@ export function enrollmentPrograms(
     });
     expect(await administer(token, 1)).toStartWith("outside-scope:");
   }
+  const allowViewer = () => {
+    writeViewer();
+    return administer(["allow", VIEWER, "--scope", "viewer.json"]);
+  };
   /** The first line a host's join prints when the Hub refuses it. */
   const refusedJoin = () => {
     writeScope();
@@ -238,6 +242,7 @@ export function enrollmentPrograms(
     join: join_,
     refusedJoin,
     refusedGrants,
+    allowViewer,
     walk,
     walkViewer,
   };
