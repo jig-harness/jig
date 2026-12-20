@@ -82,8 +82,10 @@ function onlyHost(
   repo: string,
   nowMs: number,
 ): StoredEnrollment {
-  const [host, ...others] = grantedHosts(enrollments, nowMs);
-  if (!host || others.length > 0 || !host.scope.repositories.includes(repo))
+  const [host, ...others] = grantedHosts(enrollments, nowMs).filter((item) =>
+    item.scope.repositories.includes(repo),
+  );
+  if (!host || others.length > 0)
     throw new RequestRefusal("dependency-unavailable");
   return host;
 }

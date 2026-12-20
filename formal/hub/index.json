@@ -2305,6 +2305,19 @@
       "unchangedReason": "The new scoped read is recorded as a deferred formal obligation in this issue."
     },
     {
+      "id": "OP-VIEW-21",
+      "kind": "work.dispatch",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "182d694cff2d6708d4ae826826a6ff395a11c64522ad7cc0d70c57b88d2e32ab",
+      "disposition": "deferred",
+      "rules": [],
+      "reason": "The scheduling model covers offer admission and replay. Direct dashboard dispatch is exercised through the real viewer route and contract cases and still owes a dedicated formal transition.",
+      "issue": "#4117",
+      "unchangedReason": "The new direct dashboard dispatch transition is recorded as a deferred formal obligation in #4117."
+    },
+    {
       "id": "OP-WORK-01",
       "kind": "harness.handshake",
       "version": 1,

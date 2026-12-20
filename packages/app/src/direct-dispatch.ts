@@ -271,8 +271,93 @@ type LabelStep =
     };
 
 /** Step 2 of ADR-0023 v1.2: add the visible pickup label on GitHub after Hub
- * acceptance, reusing the person's existing browser token. */
-export async function runPickupLabel(
+ * acceptance, persisting recovery before sending the write. */
+export async function executeHostedLabel<
+  T extends {
+    readonly subject: string;
+    readonly sender: Sender;
+    readonly target: string;
+    readonly place: Place;
+    readonly row: Pick<ViewerRowUpdate, "workId" | "evidenceRevision">;
+    readonly idempotencyKey?: string;
+    readonly recovery?: HostedDispatchRecovery;
+  },
+>(
+  prepared: T,
+  hooks: {
+    readonly accountFor: (repo: string) => Account | undefined;
+    readonly verifyActor: (account: Account) => Promise<void>;
+    readonly verifyTarget: (account: Account) => Promise<GitHubTarget>;
+    readonly saveWriting: (attempt: T) => boolean;
+    readonly finish: (
+      result:
+        | {
+            readonly state: "sent";
+            readonly attempt: T;
+            readonly requests: number;
+          }
+        | {
+            readonly state: "unlabelled";
+            readonly attempt: T;
+            readonly reason: string;
+            readonly labelUncertain?: boolean;
+          },
+    ) => void;
+  },
+): Promise<void> {
+  const { place } = prepared;
+  const { pickup } = place;
+  if (!pickup)
+    return hooks.finish({ state: "sent", attempt: prepared, requests: 0 });
+  const account = hooks.accountFor(place.repo);
+  if (!account)
+    return hooks.finish({
+      state: "unlabelled",
+      attempt: prepared,
+      reason: `No unlocked token answers for ${place.repo.split("/")[0]}.`,
+    });
+  const sender: Sender = {
+    login: account.login,
+    dispatchTo: account.dispatchTo,
+    revision: account.revision,
+  };
+  const labelled: T = {
+    ...prepared,
+    sender,
+    recovery: hostedDispatchRecovery(
+      { ...prepared, sender },
+      "labelling",
+      prepared.idempotencyKey ?? "",
+    ),
+  };
+  if (!hooks.saveWriting(labelled))
+    return hooks.finish({
+      state: "unlabelled",
+      attempt: labelled,
+      reason:
+        "This browser refused to keep the recovery record, so the label was not added.",
+    });
+  const step = await runPickupLabel(
+    account,
+    { repo: place.repo, number: place.number, pickup },
+    hooks.verifyActor,
+    hooks.verifyTarget,
+    (error) => writeReason(error, "The label was not added."),
+  );
+  hooks.finish(
+    step.ok
+      ? { state: "sent", attempt: labelled, requests: step.requests }
+      : {
+          state: "unlabelled",
+          attempt: labelled,
+          reason: step.reason,
+          labelUncertain: step.uncertain,
+        },
+  );
+}
+
+/** Step 2 helper: perform actor/target checks and mark the issue on GitHub. */
+async function runPickupLabel(
   account: Account,
   place: {
     readonly repo: string;
@@ -322,6 +407,234 @@ export function writeReason(
     return `Cancelled. ${meaning}`;
   reportError(error);
   return "Could not be completed.";
+}
+
+type HostedRecoveryPhase = "pending" | "unlabelled" | "labelling";
+
+interface HostedRecovery {
+  readonly phase: HostedRecoveryPhase;
+  readonly workId: string;
+  readonly evidenceRevision: number;
+  readonly idempotencyKey: string;
+  readonly reason?: string;
+}
+
+const HOSTED_REASON_MAX = 512;
+
+function bounded(value: unknown, max: number): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= max;
+}
+
+function readHostedRecovery(value: unknown): HostedRecovery | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { phase, workId, evidenceRevision, idempotencyKey, reason } =
+    value as Record<string, unknown>;
+  const validPhase =
+    phase === "pending" || phase === "unlabelled" || phase === "labelling";
+  const validRev =
+    typeof evidenceRevision === "number" &&
+    Number.isSafeInteger(evidenceRevision) &&
+    evidenceRevision >= 1;
+  const validReason =
+    reason === undefined ||
+    (typeof reason === "string" && reason.length <= HOSTED_REASON_MAX);
+  if (
+    !validPhase ||
+    !validRev ||
+    !validReason ||
+    !bounded(workId, 256) ||
+    !bounded(idempotencyKey, 128)
+  )
+    return undefined;
+  return {
+    phase,
+    workId,
+    evidenceRevision,
+    idempotencyKey,
+    ...(reason === undefined ? {} : { reason }),
+  };
+}
+
+function hostedRecoveryFor(
+  row: Pick<ViewerRowUpdate, "workId" | "evidenceRevision">,
+  phase: HostedRecoveryPhase,
+  idempotencyKey: string,
+  reason?: string,
+): HostedRecovery {
+  return {
+    phase,
+    workId: row.workId,
+    evidenceRevision: row.evidenceRevision,
+    idempotencyKey,
+    ...(reason === undefined
+      ? {}
+      : {
+          reason:
+            reason.length <= HOSTED_REASON_MAX
+              ? reason
+              : reason.slice(0, HOSTED_REASON_MAX),
+        }),
+  };
+}
+
+export function hostedConfirmationChanged(
+  confirmed: {
+    readonly target: string;
+    readonly write: string;
+    readonly warning: string | undefined;
+    readonly sender: { readonly login: string; readonly revision: string };
+  },
+  again: {
+    readonly target: string;
+    readonly write: string;
+    readonly warning: string | undefined;
+    readonly sender: { readonly login: string; readonly revision: string };
+  },
+): boolean {
+  return (
+    again.target !== confirmed.target ||
+    again.write !== confirmed.write ||
+    again.warning !== confirmed.warning ||
+    again.sender.login !== confirmed.sender.login ||
+    again.sender.revision !== confirmed.sender.revision
+  );
+}
+
+export interface Sender {
+  readonly login: string;
+  readonly dispatchTo: string;
+  readonly revision: string;
+}
+
+export interface HostedDispatchRecovery {
+  readonly kind: "dispatch";
+  readonly subject: string;
+  readonly sender: Sender;
+  readonly target: string;
+  readonly place: Place;
+  readonly hosted?: HostedRecovery;
+}
+
+export function isSender(value: unknown): value is Sender {
+  if (typeof value !== "object" || value === null) return false;
+  const who = value as Record<string, unknown>;
+  return (
+    typeof who.login === "string" &&
+    typeof who.dispatchTo === "string" &&
+    typeof who.revision === "string"
+  );
+}
+
+export function readDispatchRecovery(
+  read: Record<string, unknown>,
+): HostedDispatchRecovery | undefined {
+  const hosted =
+    read.hosted === undefined ? undefined : readHostedRecovery(read.hosted);
+  if (read.hosted !== undefined && !hosted) return undefined;
+  return {
+    kind: "dispatch",
+    subject: read.subject as string,
+    sender: read.sender as Sender,
+    target: read.target as string,
+    place: read.place as Place,
+    ...(hosted ? { hosted } : {}),
+  };
+}
+
+export function hostedDispatchRecovery(
+  attempt: {
+    readonly subject: string;
+    readonly sender: Sender;
+    readonly target: string;
+    readonly place: Place;
+    readonly row: Pick<ViewerRowUpdate, "workId" | "evidenceRevision">;
+  },
+  phase: HostedRecoveryPhase,
+  idempotencyKey: string,
+  reason?: string,
+): HostedDispatchRecovery {
+  return {
+    kind: "dispatch",
+    subject: attempt.subject,
+    sender: attempt.sender,
+    target: attempt.target,
+    place: attempt.place,
+    hosted: hostedRecoveryFor(attempt.row, phase, idempotencyKey, reason),
+  };
+}
+
+export function savedHostedDispatchRecovery(
+  state: "unknown" | "writing" | "hub-unknown" | "unlabelled",
+  attempt: {
+    readonly subject: string;
+    readonly sender: Sender;
+    readonly target: string;
+    readonly place: Place;
+    readonly row: Pick<ViewerRowUpdate, "workId" | "evidenceRevision">;
+    readonly idempotencyKey?: string;
+    readonly recovery?: HostedDispatchRecovery;
+  },
+  extra: {
+    readonly idempotencyKey?: string;
+    readonly reason?: string;
+    readonly labelUncertain?: boolean;
+  },
+): HostedDispatchRecovery | undefined {
+  const key =
+    state === "hub-unknown" ? extra.idempotencyKey : attempt.idempotencyKey;
+  if (!key) return attempt.recovery;
+  if (state === "hub-unknown")
+    return hostedDispatchRecovery(attempt, "pending", key, extra.reason);
+  if (state === "unlabelled")
+    return hostedDispatchRecovery(
+      attempt,
+      extra.labelUncertain ? "labelling" : "unlabelled",
+      key,
+      extra.reason,
+    );
+  return attempt.recovery ?? hostedDispatchRecovery(attempt, "pending", key);
+}
+
+export function restoredDispatchFields(recovery: HostedDispatchRecovery) {
+  const { hosted } = recovery;
+  return {
+    kind: "dispatch" as const,
+    place: recovery.place,
+    ...(hosted
+      ? {
+          hosted: true as const,
+          idempotencyKey: hosted.idempotencyKey,
+          row: {
+            workId: hosted.workId,
+            evidenceRevision: hosted.evidenceRevision,
+          } as unknown as ViewerRowUpdate,
+        }
+      : { row: {} as unknown as ViewerRowUpdate }),
+  };
+}
+
+export function restoredHostedFields(hosted: HostedRecovery) {
+  if (hosted.phase === "pending")
+    return {
+      state: "hub-unknown" as const,
+      idempotencyKey: hosted.idempotencyKey,
+      reason:
+        hosted.reason ??
+        "The Hub did not confirm dispatch before this page closed.",
+    };
+  if (hosted.phase === "labelling")
+    return {
+      state: "unlabelled" as const,
+      reason:
+        hosted.reason ??
+        "GitHub's answer did not arrive before this page closed.",
+      labelUncertain: true as const,
+    };
+  return {
+    state: "unlabelled" as const,
+    reason: hosted.reason ?? "The pickup label was not added on GitHub.",
+    labelUncertain: false as const,
+  };
 }
 
 export function buildHostedPrepared(

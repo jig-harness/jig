@@ -550,3 +550,22 @@ test("a pickup label added by another actor is still offered by the Hub's own re
   ]);
   expect(ISSUE.repo).toBe(REPO);
 });
+
+test("direct dispatch selects the single host scoped to the issue's repository when other hosts serve other repos", async () => {
+  await using env = await openDirectDispatch();
+  const otherHost = openHost(env.scratch, env.hub, "other-host");
+  await otherHost.join({
+    ...request,
+    scope: { ...SCOPE, repositories: ["acme/other"] },
+  });
+  const rev = await env.seedIssue(12);
+
+  const ok = await env.dispatchRequest({ expectedEvidenceRevision: rev });
+  expect(ok.status).toBe(200);
+  expect(await ok.json()).toMatchObject({
+    kind: "request.recorded",
+    payload: { state: "applied" },
+  });
+  const served = await env.feed.poll(null);
+  expect(served.events).toHaveLength(1);
+});

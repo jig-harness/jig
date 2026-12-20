@@ -20,13 +20,22 @@ import {
   buildHostedPrepared,
   dispatchFault,
   dispatchPlace,
+  executeHostedLabel,
+  hostedConfirmationChanged,
+  type HostedDispatchRecovery,
+  hostedDispatchRecovery,
   hostedIssue,
   isPlace,
+  isSender,
   issuePlace,
   type Place,
+  readDispatchRecovery,
+  restoredDispatchFields,
+  restoredHostedFields,
   runHubDispatch,
-  runPickupLabel,
   sameIssue,
+  savedHostedDispatchRecovery,
+  type Sender,
   writeReason,
 } from "./direct-dispatch.ts";
 import {
@@ -65,13 +74,6 @@ const OUTCOMES_KEY = "jig-relay-outcomes";
 
 export class WriteRefusal extends Error {}
 
-/** Who sends. An outcome outlives the unlock, so it never holds the credential. */
-interface Sender {
-  readonly login: string;
-  readonly dispatchTo: string;
-  readonly revision: string;
-}
-
 interface RecoveryBase {
   readonly subject: string;
   readonly sender: Sender;
@@ -85,9 +87,7 @@ interface AnswerRecovery extends RecoveryBase {
   /** The hidden record up to the choice: its key, writer and time find it again. */
   readonly record: string;
 }
-interface DispatchRecovery extends RecoveryBase {
-  readonly kind: "dispatch";
-}
+type DispatchRecovery = HostedDispatchRecovery;
 type Recovery = AnswerRecovery | DispatchRecovery;
 
 interface Prepared {
@@ -120,16 +120,6 @@ const RECORD_OPEN = "<!-- jig-send-answer\n";
 const RECORD_CHOICE = ',"choice":';
 const RECORD_MAX = 8_192;
 const STORE: ScopeStore<Recovery> = { version: 2, readItem: readRecovery };
-
-function isSender(value: unknown): value is Sender {
-  if (typeof value !== "object" || value === null) return false;
-  const who = value as Record<string, unknown>;
-  return (
-    typeof who.login === "string" &&
-    typeof who.dispatchTo === "string" &&
-    typeof who.revision === "string"
-  );
-}
 
 function isRecoveryBase(read: Record<string, unknown>): boolean {
   return (
@@ -168,15 +158,7 @@ function readRecovery(value: unknown): Recovery | undefined {
           record: read.record as string,
         }
       : undefined;
-  return read.kind === "dispatch"
-    ? {
-        kind: "dispatch",
-        subject: read.subject as string,
-        sender: read.sender as Sender,
-        target: read.target as string,
-        place: read.place as Place,
-      }
-    : undefined;
+  return read.kind === "dispatch" ? readDispatchRecovery(read) : undefined;
 }
 
 function identityParts(identity: string): [string, string] | undefined {
@@ -245,18 +227,38 @@ function restoredAttempt(recovery: Recovery): PreparedWrite {
         item: { inboxId: recovery.inboxId } as unknown as ViewerInboxItem,
         pick: { optionId: "", note: "" },
       }
-    : {
-        ...base,
-        kind: "dispatch",
-        place: recovery.place,
-        row: {} as unknown as ViewerRowUpdate,
-      };
+    : { ...base, ...restoredDispatchFields(recovery) };
 }
 
 function savedRecovery(outcome: Outcome | undefined): Recovery | undefined {
-  if (!outcome || (outcome.state !== "unknown" && outcome.state !== "writing"))
+  if (!outcome) return undefined;
+  const { state, attempt } = outcome;
+  if (
+    state !== "unknown" &&
+    state !== "writing" &&
+    state !== "hub-unknown" &&
+    state !== "unlabelled"
+  )
     return undefined;
-  return outcome.attempt.recovery ?? recoveryOf(outcome.attempt);
+  if (attempt.kind === "dispatch" && attempt.hosted) {
+    const recovery =
+      attempt.recovery?.kind === "dispatch" ? attempt.recovery : undefined;
+    return savedHostedDispatchRecovery(
+      state,
+      { ...attempt, recovery },
+      {
+        idempotencyKey:
+          state === "hub-unknown" ? outcome.idempotencyKey : undefined,
+        reason:
+          state === "hub-unknown" || state === "unlabelled"
+            ? outcome.reason
+            : undefined,
+        labelUncertain:
+          state === "unlabelled" ? outcome.labelUncertain : undefined,
+      },
+    );
+  }
+  return attempt.recovery ?? recoveryOf(attempt);
 }
 
 function mergeSaved(
@@ -459,10 +461,13 @@ export class PersonalWrites {
       if (subject !== undefined && recovery.subject !== subject) continue;
       const state = this.#outcomes.get(recovery.subject)?.state;
       if (state !== undefined && state !== "refused") continue;
-      this.#outcomes.set(recovery.subject, {
-        state: "unknown",
-        attempt: restoredAttempt(recovery),
-      });
+      const attempt = restoredAttempt(recovery);
+      this.#outcomes.set(
+        recovery.subject,
+        recovery.kind === "dispatch" && recovery.hosted
+          ? { attempt, ...restoredHostedFields(recovery.hosted) }
+          : { state: "unknown", attempt },
+      );
     }
   }
 
@@ -536,7 +541,7 @@ export class PersonalWrites {
       const row = rows?.get(attempt.row.workId);
       if (!row) continue;
       if (row.assignee || activeWork(row)) this.#taken.add(subject);
-      else if (this.#taken.delete(subject)) this.#outcomes.delete(subject);
+      else if (this.#taken.delete(subject)) this.#record(subject, undefined);
     }
   }
 
@@ -845,6 +850,7 @@ export class PersonalWrites {
 
   /** Repeat an inconclusive Hub dispatch using the exact same idempotency key. */
   async retryHubDispatch(subject: string, signal: AbortSignal): Promise<void> {
+    this.#restore(subject);
     const outcome = this.#outcomes.get(subject);
     if (outcome?.state !== "hub-unknown" || outcome.attempt.kind !== "dispatch")
       return;
@@ -854,7 +860,6 @@ export class PersonalWrites {
     };
     await this.#guard(() =>
       this.#alone(subject, async () => {
-        this.#record(subject, { state: "sending", attempt: prepared });
         await this.#dispatchOnHub(prepared, outcome.idempotencyKey, signal);
       }),
     );
@@ -862,13 +867,17 @@ export class PersonalWrites {
 
   /** Add the GitHub pickup label after a Hub dispatch that left it off. */
   async addPickupLabel(subject: string): Promise<void> {
+    this.#restore(subject);
     const outcome = this.#outcomes.get(subject);
-    if (outcome?.state !== "unlabelled" || outcome.attempt.kind !== "dispatch")
+    if (
+      outcome?.state !== "unlabelled" ||
+      outcome.labelUncertain ||
+      outcome.attempt.kind !== "dispatch"
+    )
       return;
     const { attempt } = outcome;
     await this.#guard(() =>
       this.#alone(subject, async () => {
-        this.#record(subject, { state: "writing", attempt });
         await this.#labelAfterHubDispatch(attempt);
       }),
     );
@@ -885,7 +894,7 @@ export class PersonalWrites {
       idempotencyKey,
     );
     signal.throwIfAborted();
-    if (again.target !== prepared.target)
+    if (hostedConfirmationChanged(prepared, again))
       refuse("What you confirmed has changed. Review it again.");
     await this.#dispatchOnHub(again, idempotencyKey, signal);
   }
@@ -896,6 +905,18 @@ export class PersonalWrites {
     signal: AbortSignal,
   ): Promise<void> {
     const { subject, row } = prepared;
+    const prior = this.#outcomes.get(subject);
+    const pending: PreparedDispatch = {
+      ...prepared,
+      idempotencyKey,
+      recovery: hostedDispatchRecovery(prepared, "pending", idempotencyKey),
+    };
+    if (!this.#put(subject, { state: "writing", attempt: pending })) {
+      this.#put(subject, prior?.state === "hub-unknown" ? prior : undefined);
+      refuse(
+        "This browser refused to keep the recovery record, so nothing was sent.",
+      );
+    }
     const step = await runHubDispatch(
       this.#viewer,
       row,
@@ -909,59 +930,34 @@ export class PersonalWrites {
           ? { state: "refused", attempt: prepared, reason: step.reason }
           : {
               state: "hub-unknown",
-              attempt: prepared,
+              attempt: pending,
               idempotencyKey,
               reason: step.reason,
             },
       );
       refuse(step.reason);
     }
-    await this.#labelAfterHubDispatch(prepared);
+    await this.#labelAfterHubDispatch(pending);
   }
 
   async #labelAfterHubDispatch(prepared: PreparedDispatch): Promise<void> {
     const { subject, place } = prepared;
-    const { pickup } = place;
-    if (!pickup)
-      return this.#record(subject, {
-        state: "sent",
-        attempt: prepared,
-        url: undefined,
-        requests: 0,
-      });
-    const account = this.vault.accountFor(place.repo);
-    if (!account)
-      return this.#record(subject, {
-        state: "unlabelled",
-        attempt: prepared,
-        reason: `No unlocked token answers for ${place.repo.split("/")[0]}.`,
-      });
-    const labelled: PreparedDispatch = {
-      ...prepared,
-      sender: senderOf(account),
-    };
-    const step = await runPickupLabel(
-      account,
-      { repo: place.repo, number: place.number, pickup },
-      (who) => this.#actor(who, true),
-      (who) => this.#target(place, who),
-      (error) => writeReason(error, "The label was not added."),
-    );
-    this.#record(
-      subject,
-      step.ok
-        ? {
-            state: "sent",
-            attempt: labelled,
-            url: undefined,
-            requests: step.requests,
-          }
-        : {
-            state: "unlabelled",
-            attempt: labelled,
-            reason: step.reason,
-            labelUncertain: step.uncertain,
-          },
+    const recovery =
+      prepared.recovery?.kind === "dispatch" ? prepared.recovery : undefined;
+    await executeHostedLabel(
+      { ...prepared, recovery },
+      {
+        accountFor: (repo) => this.vault.accountFor(repo),
+        verifyActor: (who) => this.#actor(who, true),
+        verifyTarget: (who) => this.#target(place, who),
+        saveWriting: (attempt) =>
+          this.#put(subject, { state: "writing", attempt }),
+        finish: (result) =>
+          this.#record(
+            subject,
+            result.state === "sent" ? { ...result, url: undefined } : result,
+          ),
+      },
     );
   }
 
@@ -1117,6 +1113,12 @@ export class PersonalWrites {
     if (state === "sent") refuse("Already sent from this page.");
     if (state === "unknown")
       refuse("Check whether the earlier attempt was received first.");
+    if (state === "hub-unknown")
+      refuse("Repeat or check the earlier Hub dispatch first.");
+    if (state === "unlabelled")
+      refuse(
+        "Already dispatched by the Hub. Finish the GitHub label step instead.",
+      );
     if (state === "sending" || state === "writing") refuse("Already sending.");
     if (state === "refused") this.#record(subject, undefined);
   }

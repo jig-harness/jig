@@ -120,7 +120,7 @@ export class SendPanel {
       attempt.kind === "dispatch" ? attempt.place.pickup?.label : undefined;
     const access = offer.repo ? this.#access(offer.repo) : undefined;
     const add =
-      !access && label
+      !access && label && !labelUncertain
         ? [
             this.#action(`Add label ${label}`, () =>
               this.#task.run(() => this.#writes.addPickupLabel(offer.subject)),
