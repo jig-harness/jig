@@ -463,6 +463,20 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
       ),
     ).toBe(1);
   }
+  // The recovery gate leaves databases out of the walkthrough's way and checks
+  // for skipped cases by itself.
+  const recovery = steps.findIndex((step) =>
+    String(step.run ?? "").includes("bun tools/packages/hub-recovery-gate.ts"),
+  );
+  expect(recovery).toBeGreaterThan(checkpoint);
+  expect(steps[recovery]?.["continue-on-error"]).toBeUndefined();
+  expect(steps[recovery]?.if).toBe(steps[walkthrough]?.if);
+  expect(steps[recovery]?.env).toMatchObject({
+    JIG_HUB_POSTGRES_TEST_URL: "$" + "{{ steps.hub-postgres.outputs.url }}",
+  });
+  expect(String(steps[recovery]?.run)).toContain(
+    '"${JIG_HUB_POSTGRES_TEST_URL:?',
+  );
   expect(String(steps[walkthrough]?.run)).not.toContain(
     "postgres-checkpoint.test.ts",
   );

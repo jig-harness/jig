@@ -239,6 +239,12 @@ class StandIn implements ContractSubject {
           "a later incarnation is active",
         ),
         refuseIf(
+          row(state, "instance", "hub")?.quarantineActive === true,
+          503,
+          "quarantine-active",
+          "a restore still holds new admissions",
+        ),
+        refuseIf(
           !row(state, "work", p.workId),
           404,
           "unknown-target",

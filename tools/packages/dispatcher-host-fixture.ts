@@ -345,9 +345,13 @@ export async function openExecutionHost(
         (each) => each === "worktrees",
       ),
     ],
-    /** Offer the work in storage and on the feed. */
-    async offer(edit: { offerId?: string; evaluation?: number } = {}) {
-      await offerWork(host, edit);
+    /** Offer the work in storage and on the feed. An `evidence` other than 1
+     * reaches the feed alone, so the Hub refuses a claim that names it. */
+    async offer(
+      edit: { offerId?: string; evaluation?: number; evidence?: number } = {},
+    ) {
+      const { evidence = 1, ...stored } = edit;
+      await offerWork(host, stored);
       const { offerId = OFFER, evaluation = 1 } = edit;
       const offer: Omit<Offer, "streamSeq"> = {
         offerId,
@@ -355,7 +359,7 @@ export async function openExecutionHost(
         repo: REPO,
         actionKind: "pickup",
         target,
-        evidenceRevision: 1,
+        evidenceRevision: evidence,
         evaluationGeneration: evaluation,
         grantRevision: host.state.current().grantRevision,
         offerExpiresAtMs: scratch.clock.now() + 60_000,

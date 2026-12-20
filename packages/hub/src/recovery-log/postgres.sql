@@ -48,6 +48,7 @@ DECLARE
   active public.coordinator%ROWTYPE;
   head public.anchor_head%ROWTYPE;
   stored bytea;
+  prior_payload text;
   next_seq bigint;
   next_digest text;
 BEGIN
@@ -67,6 +68,18 @@ BEGIN
   IF NOT FOUND THEN RETURN 'unknown-head'; END IF;
   IF head.seq IS DISTINCT FROM prior_seq OR head.digest IS DISTINCT FROM prior_digest THEN
     RETURN 'checkpoint-mismatch';
+  END IF;
+  -- Nothing is appended over a lost or changed entry, so a Hub that serves
+  -- pauses at its next decision.
+  IF prior_seq > 0 THEN
+    SELECT payload_digest INTO prior_payload FROM public.recovery_entry
+      WHERE instance_id = for_instance AND p = partition_key AND seq = prior_seq AND entry_digest = prior_digest;
+    IF NOT FOUND THEN RETURN 'history-gap'; END IF;
+    SELECT bytes INTO stored FROM public.recovery_payload WHERE instance_id = for_instance AND digest = prior_payload;
+    IF NOT FOUND THEN RETURN 'payload-missing'; END IF;
+    IF prior_payload IS DISTINCT FROM 'sha256:' || encode(sha256(stored), 'hex') THEN
+      RETURN 'payload-digest-mismatch';
+    END IF;
   END IF;
 
   SELECT bytes INTO stored FROM public.recovery_payload WHERE instance_id = for_instance AND digest = body_digest;

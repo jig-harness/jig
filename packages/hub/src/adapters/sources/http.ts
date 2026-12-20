@@ -15,6 +15,9 @@ export interface HttpOptions {
   /** The budget a repeated request is charged to, like the first one. */
   readonly budget: OutboundBudget;
   readonly requestId: () => string;
+  /** Ends every request when the Hub stops. A request that it ended says
+   * nothing about the source, so it opens no hold. */
+  readonly stopping?: AbortSignal;
 }
 
 export interface HttpRequest {
@@ -120,7 +123,7 @@ async function textOf({ body }: Response): Promise<string | undefined> {
 
 /** Send a request one time. */
 export async function sendOnce(
-  { fetch, clock }: Pick<HttpOptions, "fetch" | "clock">,
+  { fetch, clock, stopping }: Pick<HttpOptions, "fetch" | "clock" | "stopping">,
   { url, headers, graphql, deadline }: HttpRequest,
 ): Promise<SendResult<HttpAnswer>> {
   const timeout = AbortSignal.timeout(
@@ -141,10 +144,11 @@ export async function sendOnce(
       ...(graphql === undefined ? {} : { body: JSON.stringify(graphql) }),
       redirect: "manual",
       tls: { rejectUnauthorized: true },
-      signal:
-        deadline.signal === undefined
-          ? timeout
-          : AbortSignal.any([deadline.signal, timeout]),
+      signal: AbortSignal.any(
+        [timeout, deadline.signal, stopping].filter(
+          (signal) => signal !== undefined,
+        ),
+      ),
     } as RequestInit);
     const failure = statusFailure(response, clock.wallMs());
     if (failure !== undefined) {
@@ -155,7 +159,9 @@ export async function sendOnce(
   } catch {
     // The request got no answer. Its own error can name an address, and the
     // class is all a caller may learn.
-    return deadline.expired() ? refused("cancelled") : outage("unreachable");
+    return deadline.expired() || stopping?.aborted
+      ? refused("cancelled")
+      : outage("unreachable");
   }
   if (text === undefined) return refused("invalid-reply");
   let parsed: unknown;

@@ -33,6 +33,15 @@ export const EVENT_FAMILIES = {
     writers: ["OP-SRC-03", "OP-SRC-04", "OP-EXT-01", "OP-EXT-03"],
     readers: ["OP-ID-12"],
   },
+  "outbound-budget": {
+    name: "outbound-budget",
+    entity: "Registered outbound key, in the work partition",
+    binding: "Immutable registration",
+    body: "The start of the hour and the requests granted from its allowance so far",
+    bodyFields: ["windowStartAtMs", "grantedUnits"],
+    writers: ["OP-SRC-03", "OP-SRC-04", "OP-EXT-01", "OP-EXT-03"],
+    readers: ["OP-SRC-03", "OP-SRC-04", "OP-EXT-01", "OP-EXT-03"],
+  },
   delivery: {
     name: "delivery",
     entity: "Authenticated payload identity, in the source's partition",

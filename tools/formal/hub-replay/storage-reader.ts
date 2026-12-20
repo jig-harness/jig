@@ -5,6 +5,7 @@
 import { Database } from "bun:sqlite";
 import { targetKey } from "../../../packages/hub/src/storage/work.ts";
 import { branch } from "../../design/hub-storage-fixture.ts";
+import { ReplayCaseError } from "./cases.ts";
 import type { DurableFacet, Revision, StateFacet } from "./compare.ts";
 import { attemptOf, hex, hostIdOf, hostOf, unhex } from "./identifiers.ts";
 
@@ -174,6 +175,32 @@ export class StorageReader {
     return this.liveLease(this.db)?.expires;
   }
 
+  /** When the first reservation nobody consumed lapses. */
+  reservationExpiry(): number | undefined {
+    const row = this.db
+      .query<{ ends: number | null }, []>(
+        "SELECT min(expires_ms) AS ends FROM effect WHERE p='work' AND status='reserved'",
+      )
+      .get();
+    return row?.ends === null || row === null ? undefined : Number(row.ends);
+  }
+
+  /** Where the stored Hub stands: the fence it recorded, its recovery epoch
+      and authority generation, and when its quarantine ends. */
+  standing() {
+    const row = this.db
+      .query<
+        { fence: number; epoch: number; generation: number; until: number },
+        []
+      >(
+        `SELECT p.fence,p.epoch,r.generation,r.quarantine_until AS until
+         FROM recovery_position p JOIN instance_root r ON r.singleton=p.singleton`,
+      )
+      .get();
+    if (!row) throw new ReplayCaseError("The stored Hub has no position");
+    return row;
+  }
+
   private effectRows(db: Database) {
     return db
       .query<EffectRow, []>(
@@ -186,7 +213,7 @@ export class StorageReader {
       .all();
   }
 
-  readState(hosts: readonly number[]): StateFacet {
+  readState(hosts: readonly number[]): Omit<StateFacet, "quarantine"> {
     const db = this.db;
     const lease = this.liveLease(db);
     return {

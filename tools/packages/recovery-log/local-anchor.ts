@@ -27,6 +27,7 @@ import {
   type FenceAdvance,
   type HostedRecoveryLog,
   type ReadRecoveryTail,
+  type RecoveryCheckpoint,
   type RecoveryCoordinatorPort,
   type RecoveryEvidence,
   type RecordedRun,
@@ -71,7 +72,7 @@ export function openLocalRecoveryAnchor(
   closeSync(openSync(path, "a", 0o600));
   const db = new Database(path);
   db.exec(
-    "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON",
+    "PRAGMA busy_timeout=2000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON",
   );
   if (
     !db.query("SELECT name FROM sqlite_master WHERE name='coordinator'").get()
@@ -163,6 +164,26 @@ export function openLocalRecoveryAnchor(
       : failure("payload-digest-mismatch");
   });
 
+  /** What is wrong with the entry the next one would follow, or its payload. */
+  const priorDamage = (
+    instanceId: string,
+    partition: string,
+    { seq, digest }: RecoveryCheckpoint,
+  ) => {
+    if (seq === 0) return undefined;
+    const prior = db
+      .query<{ payload_digest: string }, [string, string, number, string]>(
+        "SELECT payload_digest FROM recovery_entry WHERE instance_id = ? AND p = ? AND seq = ? AND entry_digest = ?",
+      )
+      .get(instanceId, partition, seq, digest);
+    if (!prior) return "history-gap";
+    const bytes = payload(instanceId, prior.payload_digest);
+    if (!bytes) return "payload-missing";
+    return digestBytes(bytes) === prior.payload_digest
+      ? undefined
+      : "payload-digest-mismatch";
+  };
+
   const append = db.transaction((request: AppendRecoveryEntry) => {
     const active = checkFence(request);
     if (!active.ok) return active;
@@ -176,6 +197,8 @@ export function openLocalRecoveryAnchor(
     ) {
       return failure("checkpoint-mismatch");
     }
+    const damaged = priorDamage(instanceId, partition, latest);
+    if (damaged) return failure(damaged);
     const stored = payload(instanceId, request.payloadDigest);
     if (!stored) return failure("payload-missing");
     if (digestBytes(stored) !== request.payloadDigest)

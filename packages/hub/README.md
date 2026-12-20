@@ -931,8 +931,8 @@ the Hub reads only the other.
   read access to its metadata and contents, given an attestation.
 - **`callsPerHour`** is the most requests the Hub sends to that source in an
   hour of its clock. Verifying the bindings has its own budget of 4,500. A
-  restart starts the hour again. After a jump of the clock the next hour starts
-  only when its time can be trusted.
+  restart or a restore does not start the hour again. After a jump of the clock
+  the next hour starts only when its time can be trusted.
 - **`pickupLabel`** is optional and stands in `github`. An open issue with this
   label is [offered without a command](#offers-without-the-command). It is
   compared exactly, has at most 64 characters, and cannot be `jig:hold`.
@@ -1038,7 +1038,8 @@ and every scan has its own turn, so a busy source holds up no other.
   back on the next pass.
 - **Recovery checks.** When the hold of an open circuit breaker ends, it sends
   one small query, and never repeats it. Reads start again only when that
-  query is answered.
+  query is answered. The hold is stored, so it and its end survive a restart
+  and a restore. A Hub that died during the check waits until its time is over.
 - **Scans.** It starts a scan of each repository and team every hour. One that
   did not finish starts again after five minutes, or when the hold that stopped
   it ends.
@@ -1061,14 +1062,23 @@ too, so that the budget and the breaker learn of them. An answer larger than
 16 MiB is refused.
 
 The log's `hub.source` event says which step failed: a delivery, a binding
-check, a read, a refresh or a drain. An error message could quote a credential,
-so the event holds only the kind of the error and the leading codes of a
-refusal.
+check, a read, a refresh or a drain. The fault `outbound-record-damaged` names
+a source whose stored hold or budget cannot be read, and
+`outbound-storage-failed` one the database failed for, such as on a full disk.
+The Hub sends that source nothing. Each is logged once for each source.
+An error message could quote a credential, so the event holds only the kind of
+the error and the leading codes of a refusal.
 
 ### Limits
 
-- The breaker and the budget live in memory, so a restart forgets an open hold
-  and the requests of the hour.
+- A restart costs a source at most one block of its hour: a twentieth of
+  `callsPerHour`, and what was about to be sent. A Hub that restarts again and
+  again can so spend the hour without a request.
+- A Hub that ran with its clock far ahead has recorded a later hour and later
+  due times. Once the clock is right again, it sends nothing to that source
+  until the recorded time comes.
+- The check of the bindings before a restore has no storage yet. It counts its
+  requests by itself and does not see an open hold.
 - Nothing lists the open pull requests of a repository or the issues of a
   Linear team for a read, so one the Hub has never read waits for its next
   delivery. So does a pull request whose approval has expired.
@@ -1246,7 +1256,10 @@ for the operator, each with its own connection credentials.
   payload. It then locks the coordinator and partition head, verifies the
   expected fence, epoch, sequence and digest, and commits the decision, its
   sensitive evidence and the new head together. A refused append keeps none of
-  them, so no evidence stays that no decision names.
+  them, so no evidence stays that no decision names. It refuses when the newest
+  entry of that partition, or its payload, is missing or changed, so a Hub that
+  is already serving pauses at its next decision there. Damage further back is
+  found at the next start, backup or restore.
 - `advanceFence` compares the current coordinator state and advances its fence.
   A restore also increments the [recovery epoch](../../GLOSSARY.md#recovery-epoch)
   and, in the same commit, records the Hub's new authority generation in
@@ -1668,6 +1681,11 @@ search path with `SET search_path TO public;` and apply these files in order.
 1. [Anchor schema](../../design/hub-storage/anchor.sql)
 2. [Immutable payload schema](src/recovery-log/payload.sql)
 3. [PostgreSQL write routines](src/recovery-log/postgres.sql)
+
+A log that is already set up does not get a changed routine by itself. As the
+owner, run the changed statement of the third file as
+`CREATE OR REPLACE FUNCTION`, which keeps its owner and grants. Dropping it first
+would lose the grants and leave the new one open to every role.
 
 The files assume the `public` schema. Restrict its creation privilege to
 trusted administrators. Provision fresh login roles for the Hub writer and

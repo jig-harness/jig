@@ -62,6 +62,7 @@ const refusals = [
   "stale-fence",
   "checkpoint-mismatch",
   "unknown-head",
+  "history-gap",
   "payload-missing",
   "payload-digest-mismatch",
   "evidence-purged",

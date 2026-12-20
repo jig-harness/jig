@@ -540,7 +540,7 @@ jobs:
     needs: areas
     if: ${{ contains(needs.areas.outputs.areas, '"packages"') && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -709,6 +709,27 @@ jobs:
           a start verifies a log of 400,000 entries over a 10 ms round trip
           a hole below the checkpoint stops the start before a restore would need it
           CASES
+      # Last, because each case creates a database and the walkthrough needs a
+      # server without others. With an address set, the command itself fails
+      # when a case is skipped or a suite is missing.
+      - name: Run the Hub's recovery gate on PostgreSQL
+        if: ${{ !cancelled() && steps.hub-postgres.outcome == 'success' }}
+        # A hung suite ends this step, not the job, so its evidence is kept.
+        timeout-minutes: 8
+        env:
+          JIG_REQUIRE_CONFINEMENT: "1"
+          JIG_HUB_POSTGRES_TEST_URL: ${{ steps.hub-postgres.outputs.url }}
+        run: |
+          : "${JIG_HUB_POSTGRES_TEST_URL:?the PostgreSQL setup step gave no URL}"
+          bun tools/packages/hub-recovery-gate.ts --archive "$RUNNER_TEMP/hub-recovery-gate"
+      - name: Upload the recovery gate's evidence
+        if: ${{ !cancelled() && steps.hub-postgres.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hub-recovery-gate
+          path: ${{ runner.temp }}/hub-recovery-gate
+          if-no-files-found: warn
+          retention-days: 30
       - name: Upload selection-audit failure records
         if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

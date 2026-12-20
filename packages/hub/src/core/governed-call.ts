@@ -890,9 +890,14 @@ export async function runProbe(
   return ok(withReconciliation(report.value, reconciliation));
 }
 
-async function settleOnBreaker(
+/**
+ * Settle a probe's result on the breaker under the permit it was sent with. A
+ * claim that is no longer the current one, in this coordinator's fence, changes
+ * nothing.
+ */
+export async function settleOnBreaker(
   deps: GovernedDependencies,
-  request: ProbeRequest,
+  request: Pick<ProbeRequest, "key" | "currentFence">,
   claim: ProbeClaim,
   result: ProbeResult,
   sent: boolean,
@@ -955,8 +960,14 @@ type SchedulerFailureCode =
   | "deadline-passed"
   | "store-unavailable";
 
+/** What a decision on one key needs. It sends nothing. */
+type KeyDependencies = Pick<
+  GovernedDependencies,
+  "clock" | "registry" | "store"
+>;
+
 async function transactKey<Answer>(
-  deps: GovernedDependencies,
+  deps: KeyDependencies,
   key: string,
   deadline: Deadline | undefined,
   decide: (
@@ -993,7 +1004,7 @@ async function transactKey<Answer>(
 
 /** Reopen a key whose probe permit ran out (the scheduler's check on a timed wake). */
 export async function expireProbeLease(
-  deps: GovernedDependencies,
+  deps: KeyDependencies,
   key: string,
   deadline?: Deadline,
 ): Promise<Outcome<{ reopened: boolean }, SchedulerFailureCode>> {
@@ -1005,7 +1016,7 @@ export async function expireProbeLease(
 
 /** Move a key to a new recovery epoch after a restart or restore. */
 export async function recoverKey(
-  deps: GovernedDependencies,
+  deps: KeyDependencies,
   key: string,
   recoveryEpoch: number,
   deadline?: Deadline,

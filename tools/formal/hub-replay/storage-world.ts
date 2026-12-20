@@ -5,6 +5,8 @@
 // takes for granted are set up before the step is measured, and a refused
 // setup call stops the replay.
 
+import { Database } from "bun:sqlite";
+import { join } from "node:path";
 import type {
   AdmissionReceipt,
   KeyedWorkClaim,
@@ -33,6 +35,7 @@ import { GrantLedger } from "./grant-ledger.ts";
 import {
   type Claim,
   HostPeer,
+  type Link,
   type PeerCounts,
   type Reserved,
 } from "./host-peer.ts";
@@ -50,7 +53,12 @@ export interface StorageModule {
 const CLOCK_START = 200;
 const LEASE_MS = 700;
 const OFFER_MS = 500;
-const EVIDENCE_DEADLINE_MS = 890;
+const EVIDENCE_MS = 690;
+/** Grants outlive every quarantine a case waits for. */
+const GRANT_ENDS_MS = 10_000_000;
+/** The shortest quarantine after a restore, from the protocol
+    (design/hub-protocol/ordering-and-recovery.md). */
+const QUARANTINE_MS = 360_000;
 
 export type Result =
   | { ok: true; value?: unknown }
@@ -75,7 +83,7 @@ export class StorageWorld {
   hub!: RecoveredHubStorage;
   readonly claims = new Map<number, Claim>();
   readonly peer: HostPeer;
-  readonly reader: StorageReader;
+  reader: StorageReader;
   readonly module: StorageModule;
   readonly fixture: Fixture;
   readonly grants = new GrantLedger();
@@ -83,19 +91,39 @@ export class StorageWorld {
   private readonly log: RecoveryLogCount;
   private position!: SourcePosition;
   private readonly offered = new Set<string>();
+  /** Every granted claim, at the number the model gives its lease. */
+  private readonly granted: Claim[] = [];
+  /** How often the model has used an attempt number. */
+  private readonly uses = new Map<number, number>();
+  /** The newest entry of each host's journal that the Hub has accepted. */
+  private readonly tips = new Map<number, Link>();
+  /** The stored Hub now in use: the original file, or the restored copy. */
+  private config: Fixture["config"];
+  private restoredDb: Database | undefined;
+  private readonly backupPath: string;
+  private authorityGeneration = 1;
+  private restoredAtMs: number | undefined;
+  private crashed = false;
+  private opened = 0;
 
   constructor(module: StorageModule, fixture: Fixture) {
     this.module = module;
     this.fixture = fixture;
     this.burns = new BurnEvidence(module.burnAttestationBytes);
-    this.reader = new StorageReader(
-      fixture.db,
-      fixture.config.databasePath,
+    this.config = fixture.config;
+    this.backupPath = join(fixture.dir, "backup.sqlite");
+    this.reader = this.readerOf(fixture.db, fixture.config.databasePath);
+    this.peer = new HostPeer((id) => this.reader.statusOf(id));
+    this.log = new RecoveryLogCount(fixture);
+  }
+
+  private readerOf(db: Database, databasePath: string) {
+    return new StorageReader(
+      db,
+      databasePath,
       () => this.nowMs,
       (host, stored) => this.grants.toModel(host, stored),
     );
-    this.peer = new HostPeer((id) => this.reader.statusOf(id));
-    this.log = new RecoveryLogCount(fixture);
   }
 
   /** Stop on an error inside storage: the refusal code it answers with would
@@ -111,16 +139,22 @@ export class StorageWorld {
 
   // -- opening and crashing -------------------------------------------------
 
-  async open(expectedFence: typeof initial) {
-    const { anchor, config } = this.fixture;
-    const result = await this.module.recoverHubStorage(config, {
+  async open(
+    expectedFence: typeof initial,
+    reason: "reconcile" | "restore" = "reconcile",
+  ) {
+    const { anchor } = this.fixture;
+    this.opened += 1;
+    const opening = this.opened;
+    const result = await this.module.recoverHubStorage(this.config, {
       log: anchor,
       coordinator: anchor,
       expectedFence,
-      reason: "reconcile",
+      reason,
       now: () => this.nowMs,
       onFailure: (error) => {
-        this.failure ??= error;
+        // A Hub that a restore has replaced reports that it lost its fence.
+        if (opening === this.opened) this.failure ??= error;
       },
     });
     if (!result.ok)
@@ -128,6 +162,7 @@ export class StorageWorld {
         cause: this.failure,
       });
     this.hub = result.value;
+    this.crashed = false;
   }
 
   async start(state: StateSummary) {
@@ -158,8 +193,64 @@ export class StorageWorld {
     }
   }
 
+  /** Copy the database as it stands before the first step of a case. */
+  backup() {
+    this.fixture.db.query("VACUUM INTO ?").run(this.backupPath);
+  }
+
+  /** Restore the copy made before the case, over the log the case has filled,
+      while the original Hub still runs. Returns what the restore left as it
+      was, or nothing when it moved all a restore must. */
+  async restore(): Promise<string | undefined> {
+    const replaced = this.hub;
+    const before = this.reader.standing();
+    this.config = { ...this.config, databasePath: this.backupPath };
+    try {
+      await this.open(replaced.fence, "restore");
+      this.restoredDb = new Database(this.backupPath);
+      this.reader = this.readerOf(this.restoredDb, this.backupPath);
+      this.authorityGeneration += 1;
+      this.restoredAtMs = this.nowMs;
+      const after = this.reader.standing();
+      if (after.fence !== before.fence + 1) return "the coordinator fence";
+      if (after.epoch !== before.epoch + 1) return "the recovery epoch";
+      if (after.generation !== this.authorityGeneration)
+        return "the authority generation";
+      return (await replaced.ready()) ? "the replaced coordinator" : undefined;
+    } finally {
+      replaced[Symbol.dispose]();
+    }
+  }
+
+  /** Whether storage holds admissions now. A crashed Hub answers nothing, so
+      only its stored deadline is read. */
+  quarantined(): boolean {
+    return this.crashed
+      ? this.reader.standing().until > this.nowMs
+      : this.hub.quarantine().active;
+  }
+
+  /** Ask storage whether admissions are open again: while a reservation can
+      still be consumed, or else when the six minutes have passed. */
+  reopened(unconsumed: boolean): "open" | "held" | "open too early" {
+    const ends = (this.restoredAtMs ?? this.nowMs) + QUARANTINE_MS;
+    const lapses = unconsumed ? this.reader.reservationExpiry() : undefined;
+    if (lapses !== undefined) this.waitUntil(lapses - 1);
+    else {
+      this.waitUntil(ends - 1);
+      if (this.nowMs < ends && !this.quarantined()) return "open too early";
+      this.waitUntil(ends);
+    }
+    return this.quarantined() ? "held" : "open";
+  }
+
+  private waitUntil(ms: number) {
+    this.nowMs = Math.max(this.nowMs, ms);
+  }
+
   crash() {
     this.hub[Symbol.dispose]();
+    this.crashed = true;
   }
 
   async recover() {
@@ -168,6 +259,7 @@ export class StorageWorld {
 
   close() {
     this.log.close();
+    this.restoredDb?.close();
     this.hub?.[Symbol.dispose]();
   }
 
@@ -201,7 +293,7 @@ export class StorageWorld {
       that is not enabled, so a claim that presents one is sent without an
       offer: the claim is refused on its grant before its offer is read. */
   private async offer(host: number, attempt: number, grantRevision: number) {
-    const workId = workIdOf(attempt);
+    const workId = this.workIdFor(attempt);
     if (this.offered.has(workId)) return;
     if (this.grants.enabled(host) !== grantRevision) return;
     setUp(
@@ -224,6 +316,11 @@ export class StorageWorld {
     this.offered.add(workId);
   }
 
+  /** The work order that stands for the model's current use of a number. */
+  private workIdFor(attempt: number) {
+    return workIdOf(attempt, this.uses.get(attempt));
+  }
+
   beginStep(): StepStart {
     return {
       counts: { ...this.peer.counts },
@@ -244,6 +341,7 @@ export class StorageWorld {
       subject,
       revision,
       enabled,
+      expiresAtMs: GRANT_ENDS_MS,
     });
     if (!recorded.ok) return recorded;
     return this.hub.applyDirectoryGrant({
@@ -275,7 +373,7 @@ export class StorageWorld {
     attempt: number,
     modelRevision: number,
   ) {
-    const workId = workIdOf(attempt);
+    const workId = this.workIdFor(attempt);
     const revision = this.grants.toStorage(host, modelRevision);
     const hostId = hostIdOf(host);
     const leaseId = `lease-${workId}`;
@@ -286,7 +384,7 @@ export class StorageWorld {
       grantRevision: revision,
       workId,
       offerId: workId,
-      authorityGeneration: 1,
+      authorityGeneration: this.authorityGeneration,
       expectedEvidenceRevision: 1,
       evaluationGeneration: 1,
       id: `claim-${index}`,
@@ -294,14 +392,11 @@ export class StorageWorld {
       expiresAtMs: this.nowMs + LEASE_MS,
     };
     const result = await this.hub.claimWork(request);
-    if (result.ok)
-      this.claims.set(attempt, {
-        host,
-        attempt,
-        workId,
-        leaseId,
-        grantRevision: revision,
-      });
+    if (result.ok) {
+      const claim = { host, attempt, workId, leaseId, grantRevision: revision };
+      this.claims.set(attempt, claim);
+      this.granted.push(claim);
+    }
     return result;
   }
 
@@ -327,7 +422,7 @@ export class StorageWorld {
         ...known,
         grantRevision: this.grants.toStorage(host, modelRevision),
       };
-    const workId = workIdOf(attempt);
+    const workId = this.workIdFor(attempt);
     return {
       host,
       attempt,
@@ -346,7 +441,7 @@ export class StorageWorld {
       workId: claim.workId,
       attempt: ATTEMPT_NO,
       leaseId: claim.leaseId,
-      authorityGeneration: 1,
+      authorityGeneration: this.authorityGeneration,
       expectedEvidenceRevision: 1,
     };
   }
@@ -363,7 +458,13 @@ export class StorageWorld {
     const reservationId = hex(next);
     const shape =
       effectKind === "launch"
-        ? { effectKind: "launch" as const, target }
+        ? {
+            effectKind: "launch" as const,
+            target: {
+              ...target,
+              bindingAuthorityGeneration: this.authorityGeneration,
+            },
+          }
         : {
             effectKind: "tracker.write" as const,
             target: {
@@ -371,7 +472,7 @@ export class StorageWorld {
               itemId: observation.itemId,
               action: "comment" as const,
               bodyDigest: `sha256:${"0".repeat(64)}`,
-              bindingAuthorityGeneration: 1,
+              bindingAuthorityGeneration: this.authorityGeneration,
             },
           };
     const spec = {
@@ -387,7 +488,7 @@ export class StorageWorld {
       idempotencyKey: `reserve-${index}`,
       effectDigest: canonicalDigest(spec),
       exclusiveTargets: [branch],
-      evidenceDeadlineAtMs: EVIDENCE_DEADLINE_MS,
+      evidenceDeadlineAtMs: this.nowMs + EVIDENCE_MS,
     });
     if (result.ok)
       this.peer.reservations.set(next, {
@@ -399,6 +500,25 @@ export class StorageWorld {
         ready: false,
         dead: false,
       });
+    return result;
+  }
+
+  /** Give back the lease the model names by its number. */
+  async release(index: number, lease: number, host: number) {
+    const claim = this.granted[lease] ?? this.claimFor(host, 0, 1);
+    const { workId, leaseId } = claim;
+    const result = await this.hub.releaseLease({
+      hostId: hostIdOf(host),
+      authorityGeneration: this.authorityGeneration,
+      nowMs: this.nowMs,
+      id: `release-${index}`,
+      workId,
+      leaseId,
+      attempt: ATTEMPT_NO,
+      reason: "released",
+    });
+    if (result.ok)
+      this.uses.set(claim.attempt, (this.uses.get(claim.attempt) ?? 1) + 1);
     return result;
   }
 
@@ -426,7 +546,12 @@ export class StorageWorld {
 
   async consume(index: number, id: number, invocation: number) {
     const res = this.reservationOf(id);
-    const link = consumePending(res.host, id, invocation);
+    const link = consumePending(
+      res.host,
+      id,
+      invocation,
+      this.tips.get(res.host),
+    );
     const result = await this.hub.consumeEffect({
       ...this.base(res),
       id: `consume-${index}`,
@@ -439,6 +564,7 @@ export class StorageWorld {
     if (result.ok) {
       res.receipt = result.value as AdmissionReceipt;
       res.pending = link;
+      this.tips.set(res.host, link);
       res.invocation = invocation;
     }
     return result;
@@ -485,11 +611,24 @@ export class StorageWorld {
     evidence: string,
   ) {
     const res = this.reservationOf(id);
-    return this.hub.reconcileLocalBurn({
+    const result = await this.hub.reconcileLocalBurn({
       ...this.settlement(index, res, invocation, attempt),
       proof: this.burns.proofFor(res, invocation, evidence),
       publicKey: this.burns.publicKey,
     });
+    if (result.ok && res.burned) this.tips.set(res.host, res.burned);
+    return result;
+  }
+
+  async abandon(index: number, id: number) {
+    const res = this.reservationOf(id);
+    const { invocationId: _none, ...abandoned } = this.settlement(
+      index,
+      res,
+      0,
+      res.attempt,
+    );
+    return this.hub.abandonEffect(abandoned);
   }
 
   async escalate(index: number, id: number, invocation: number) {
