@@ -11,6 +11,7 @@ import {
   storedInteger,
 } from "./connection.ts";
 import { FEED_DECISIONS, type FeedChange } from "./feed-changes.ts";
+import { openedPulls } from "./publication.ts";
 import { parseStoredJson } from "./records.ts";
 import { readPosition } from "./recover.ts";
 import { controlInForce } from "./work.ts";
@@ -106,11 +107,12 @@ function lapsed(db: Queries, fromMs: number, toMs: number) {
   };
 }
 
-/** The work at the other end of every link of an item, whichever states it. */
+/** The work at the other end of every link of an item, whichever states it,
+ * and of the pull requests that attempts opened. */
 function linkedIds(db: Queries, workId: string): readonly string[] {
   const ref = sourceItemOf(workId);
   if (!ref) return [];
-  return db
+  const stated = db
     .all<{ partition: string; item: string }>(
       sql`SELECT peer_p AS partition,peer AS item FROM item_edge
           WHERE p=${ref.partition} AND item=${ref.item}
@@ -119,6 +121,10 @@ function linkedIds(db: Queries, workId: string): readonly string[] {
     )
     .map(workIdOf)
     .filter((id) => id !== undefined);
+  const opened = openedPulls(db, ref).map((found) =>
+    found.pullId === workId ? found.workId : found.pullId,
+  );
+  return [...stated, ...opened];
 }
 
 /** Whether a reader may see an item, or could before it left. A row shows

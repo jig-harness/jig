@@ -7,6 +7,7 @@ import type { HubListener, HubOptions } from "./types.ts";
 import { readHeaders, readTarget } from "./wire.ts";
 
 const assets = new Map([
+  ["/favicon.svg", "image/svg+xml"],
   ["/relay.html", "text/html"],
   ["/relay.js", "text/javascript"],
   ["/styles.css", "text/css"],
