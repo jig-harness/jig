@@ -9,20 +9,17 @@ The existing plugin remains the production writer.
 
 Install the contents of the Hub and app [builds](../README.md) in separate
 directories. The example runs from the Hub directory and reads Relay from
-`/srv/relay`. Keep both directories read-only. Prepare the
-[independent recovery log](#independent-hub-recovery-log) first, with
-`directory` and `work` heads for the same instance. The Hub needs the
-writer role for its log. Starting also fences the log, which only the operator
-role may do, so give the Hub a second connection file for that role. The Hub
-opens it at start, advances the fence once, closes it and keeps nothing of it.
+`/srv/relay`. Keep both directories read-only.
 
 Save the following as `hub.json` after replacing the paths and digest
-placeholders. All paths must be absolute. Mount an Ed25519 private key in
-Privacy-Enhanced Mail format, the PostgreSQL writer connection URL and the
-operator connection URL as separate files
+placeholders. All paths must be absolute. `recoveryLogPath` names the file of
+the [recovery log](#the-recovery-log-in-a-file), which needs no database
+server. A team that runs PostgreSQL can
+[keep the log there](#the-recovery-log-in-postgresql) instead. Mount an Ed25519
+private key in Privacy-Enhanced Mail format as a file
 readable only by the service account: start refuses a file that group or others
 can write, or can read unless it sits on a read-only mount that root or the
-service account owns. `provision` reads none of them. Keep secret values out of the
+service account owns. `provision` does not read it. Keep secret values out of the
 configuration. Use the approved lowercase SHA-256 values for the release
 manifest and each package. The package values come from `outputDigest` in
 each trusted build's `.evidence/build.record`. Until signed manifests arrive
@@ -35,8 +32,7 @@ in #3572, protect the configuration itself as the source of approval.
   "databasePath": "/var/lib/hub/hub.sqlite",
   "relayPath": "/srv/relay",
   "signingKeyFile": "/run/secrets/hub-signing-key",
-  "recoveryUrlFile": "/run/secrets/hub-writer-url",
-  "recoveryOperatorUrlFile": "/run/secrets/hub-operator-url",
+  "recoveryLogPath": "/var/lib/hub/recovery-log.sqlite",
   "expectedManifestDigest": "<approved manifest digest>",
   "expectedPackageDigest": "<approved Hub digest>",
   "compatiblePackageDigests": ["<approved dispatcher digest>"],
@@ -59,8 +55,15 @@ as `X-Jig-Front-Secret`, with the identity it verified as `X-Jig-Viewer`, and
 drops both headers from what a browser sent. In `front` mode leave out the
 `auth` listener. The [Tailscale front](../front/README.md) is one such front.
 
-Create the database's parent directory with write access for the service
-account. Provision the local database once, then start the foreground process.
+Create the directory of the database and the log on a local disk. The service
+account owns it, and no other account may write in it:
+
+```sh
+sudo install -d -o hub -g hub -m 0700 /var/lib/hub
+```
+
+As the service account, provision the database and the log once, then start the
+foreground process.
 
 ```sh
 bun --no-env-file --no-install main.js provision hub.json
@@ -71,7 +74,9 @@ A Hub that also reads GitHub and Linear needs a
 [`sources` field](#configuring-the-sources).
 
 Provisioning migrates the database and pins the instance, generation and
-manifest. `generation` is the
+manifest. It also makes the recovery log, which no other command does. Run
+again, it makes only what is missing, and it never makes a new log for a
+database that a Hub has served from. `generation` is the
 [authority generation](../../GLOSSARY.md#authority-generation) the Hub begins
 with. Leave it as it is afterwards: each [restore](#back-up-and-restore)
 advances the stored one, and the recovery log keeps it. Startup requires an existing matching database. An empty file, or one
@@ -82,9 +87,8 @@ and that its recovery would succeed. A start refused by one of these checks
 leaves the log's fence alone, so it cannot stop a Hub that is serving. After
 them startup fences the independent log, replays the decisions this database
 missed and passes the recovered authority to the listeners, which sign host
-replies under that fence. PostgreSQL itself [verifies every entry and
-payload](#independent-hub-recovery-log) up to the local checkpoint, and the
-start reads only the entries from there to the independent head. An entry or a
+replies under that fence. Each start verifies every entry and payload of the
+log, and keeps only those after the local checkpoint in memory. An entry or a
 payload that was lost or changed on either side of the checkpoint refuses the
 start. A pause or a stopped recovery logs `hub.recovery-failure` once, with a
 closed code, the kind of partition and the entry it concerns, and never a
@@ -114,14 +118,78 @@ host's join, so enroll hosts after it ends. The server's `approve`, `grant`,
 refreshes a token. No browser session opens either. Lists, `revoke` and signing
 out still work.
 
+### The recovery log in a file
+
+A restored Hub database can be missing decisions that were already made. The
+recovery log holds each decision before the database does, so a
+[restore](#back-up-and-restore) replays what the copy misses. With
+`recoveryLogPath` the log is a second SQLite file.
+
+It survives a crash, a power cut, and a damaged, lost or restored database. It
+does not survive its disk, which it usually shares with the database: losing
+that disk loses the Hub. A copy of the log on a second disk is planned (#4011).
+
+Keep these rules, because no database server enforces them:
+
+- **Never start a Hub from a snapshot of a whole disk or virtual machine.**
+  The snapshot takes back the database and the log together, and the Hub cannot
+  notice. It could start work twice or accept a host that you revoked.
+- **Run agents where they cannot open the log**, under another account or in
+  an isolation without its directory. Whoever can write the log can rewrite
+  what the Hub decided.
+- **Leave the file alone.** The Hub refuses it for good after it was copied
+  back or renamed, after its mode or owner changed, and after another program
+  wrote to it. Changing it back does not help. The
+  files beside it whose names begin with its name belong to it. Open it
+  only read-only, for example with `sqlite3 -readonly`.
+- **Keep it on a local disk**, with more free space than the file that ends in
+  `-wal` takes. The Hub moves that file into the log from time to time.
+
+A refused log ends the command with one line: the cause, the file and the next
+step. A Hub that already serves stops deciding and signing instead. `/ready`
+answers 503, and its log has the cause as `kind` of the event `hub.recovery`.
+Start it again to read the whole line.
+
+| Cause | What happened |
+| --- | --- |
+| `log-missing` | There is no log, or the database was used with another one. |
+| `log-leftovers` | A log that is gone left files at this path. |
+| `log-exists` | Another `provision` was faster. |
+| `log-invalid` | The file is not a recovery log, or it is damaged. |
+| `log-moved` | The log was made at another path. |
+| `log-replaced` | The file is not as the Hub left it. |
+| `log-older` | The log misses runs of this database. `restore` refuses it too. |
+| `log-foreign` | The log belongs to another Hub. |
+| `log-insecure` | Another account owns the log, can open it, or can write in its directory. |
+| `log-on-network` | The log is on a network file system, or on one that a program provides, such as `sshfs`. |
+| `log-busy` | Another process holds the log. |
+| `log-full` | The disk is full. No acknowledged decision is lost. |
+| `log-unavailable` | The file cannot be read or written. |
+
+#### After the recovery log is lost
+
+No command makes a lost or refused log again, and a database backup cannot be
+opened without it. Set up a new Hub:
+
+1. Stop the Hub. Keep a copy of the database to look things up in.
+2. Move the old database, the log and every file whose name begins with theirs
+   out of the directory.
+3. Give the configuration a new `instanceId` and a new signing key, so nothing
+   that the old Hub signed is accepted.
+4. Run `provision` and `start`.
+5. Bind the [sources](#configuring-the-sources) to the new instance and
+   [enroll each host](#enroll-a-host) again.
+6. Settle by hand what the old Hub had started: its open pull requests and
+   branches are still on the forge.
+
 ### Back up and restore
 
 Take a backup with the `backup` command. The Hub may keep serving. The command
 writes the committed state to a new file that only the service account can
 read, and refuses a file that exists. First it rehearses the restore of that
 file, which reads every entry of the recovery log: a log that lost or changed
-an entry is found now, not when you need the backup. Store the file away from the Hub machine,
-and never beside the recovery log.
+an entry is found now, not when you need the backup. Store the file away from the Hub machine.
+The backup does not contain the recovery log, and cannot be restored without it.
 
 ```sh
 bun --no-env-file --no-install main.js backup hub.json /srv/backups/hub.sqlite
@@ -232,7 +300,9 @@ generation in a source's own record stays as its owner left it.
    closing storage and flushing the log.
 
 The [installed walkthrough](../../tools/packages/hub-program.test.ts) exercises
-these steps and restarts the same database. It needs a disposable local
+these steps and restarts the same database, with the log in PostgreSQL. The
+[walkthrough with the log in a file](../../tools/packages/hub-log-file-program.test.ts)
+needs no server. The first needs a disposable local
 PostgreSQL primary with a synchronous standby and an empty `jig_hub_test`
 database, and the owner connection in `JIG_HUB_POSTGRES_TEST_URL`. It creates
 roles and tables. `tools/packages/start-hub-postgres.sh` starts such a pair in
@@ -1238,6 +1308,9 @@ keeps those decisions outside the Hub backup set so recovery can verify and
 replay them in order.
 
 `@jig/hub/recovery-log` defines the reader and writer contract. The
+[SQLite adapter](src/recovery-log/sqlite.ts) keeps the log
+[in a file](#the-recovery-log-in-a-file): `openSqliteRecoveryLog` for the Hub and
+`openSqliteRecoveryCoordinator` for the operator's part. The
 [PostgreSQL adapter](src/recovery-log/postgres.ts) exposes
 `openPostgresRecoveryLog` for the Hub and `openPostgresRecoveryCoordinator`
 for the operator, each with its own connection credentials.
@@ -1643,7 +1716,24 @@ again: it can prove nothing about what it left before. A host that leaves by
 itself keeps its open effects as they are until you revoke it, but one that it
 had escalated before is yours to decide from then on.
 
-## PostgreSQL setup
+## The recovery log in PostgreSQL
+
+Leave `recoveryLogPath` out of the configuration and name two files instead,
+each with one connection URL and
+[protected like the signing key](#run-the-installed-hub). A configuration with
+both kinds, or with neither, is refused.
+
+```json
+{
+  "recoveryUrlFile": "/run/secrets/hub-writer-url",
+  "recoveryOperatorUrlFile": "/run/secrets/hub-operator-url"
+}
+```
+
+The Hub needs the writer role for its log. Starting also fences the log, which
+only the operator role may do. The Hub opens that second connection at start,
+advances the fence once, closes it and keeps nothing of it. `provision` makes
+only the local database: prepare the log as follows before the first start.
 
 Use a dedicated database per trust boundary. Keep its credentials, storage
 and backups outside the Hub machine and backup set. Configure a required

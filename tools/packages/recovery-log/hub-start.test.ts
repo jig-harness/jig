@@ -58,8 +58,10 @@ async function hub() {
     });
     const start = (port?: number) =>
       connectRecovery(
-        log.login("writer", port).href,
-        () => log.login("operator", port).href,
+        {
+          url: log.login("writer", port).href,
+          readOperatorUrl: () => log.login("operator", port).href,
+        },
         local.config,
         clock,
         logger,
