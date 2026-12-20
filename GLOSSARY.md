@@ -3218,6 +3218,21 @@ make, use the entry's term instead.
   hook. Not the [machine file](plugin/CONFIGURATION.md#the-machines-dispatch-file),
   a person's own configuration.
 
+<a id="attempt-record"></a>
+
+- **Attempt record** — the file the *standalone harness* keeps while one
+  attempt of a managed work order is under way: which harness runs it, the
+  mark its processes carry and its temporary directory. A record whose harness
+  is gone names an attempt that was cut off, so what it left can be ended
+  ([how](packages/README.md#when-the-harness-is-killed)).
+
+<a id="attempt-guard"></a>
+
+- **Guard (of an attempt)** — a second process of the *standalone harness*
+  that waits beside one attempt and ends the agent and what it started when
+  the harness itself is killed
+  ([how](packages/README.md#when-the-harness-is-killed)).
+
 <a id="spki-der"></a>
 
 - **SPKI DER (SubjectPublicKeyInfo in the Distinguished Encoding Rules)** —
