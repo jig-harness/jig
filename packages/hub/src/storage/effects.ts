@@ -1,4 +1,4 @@
-import { publicationAllowsPush } from "./publication-decisions.ts";
+import { publicationAllowsPush } from "./publication-record.ts";
 import {
   type EffectAdmittedReply,
   type EffectTarget,

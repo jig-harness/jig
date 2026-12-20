@@ -2,7 +2,7 @@
 // read from what its host reported and from the effects the Hub admitted.
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
-import { publicationStarted, proposalRecord } from "./publication-decisions.ts";
+import { publicationStarted, proposalRecord } from "./publication-record.ts";
 import { parseStoredJson } from "./records.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
