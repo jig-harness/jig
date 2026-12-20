@@ -25,7 +25,15 @@ export interface TracedRequest {
 const KEPT_FIELDS = new Set([
   ...["data", "repository", "databaseId", "owner", "id", "name"],
   ...["ref", "target", "object", "__typename", "oid", "sha", "tree"],
-  ...["history", "nodes", "parents", "totalCount", "directory", "entries"],
+  ...[
+    "history",
+    "nodes",
+    "parents",
+    "totalCount",
+    "directory",
+    "entries",
+    "mode",
+  ],
   ...["text", "isBinary", "isTruncated", "byteSize"],
   ...["updateRefs", "errors", "type", "message", "status"],
   ...["ruleset_id", "ruleset_source_type", "source_type", "enforcement"],
@@ -34,8 +42,8 @@ const KEPT_FIELDS = new Set([
   ...["bypass_actors", "actor_type", "bypass_mode", "permissions", "admin"],
 ]);
 
-/** The aliases of the adapter's query for files. */
-const ALIAS = /^[cf]\d+$/;
+/** The aliases of the adapter's queries for files and listings. */
+const ALIAS = /^(?:[cf]\d+|d\d+_\d+)$/;
 
 function kept(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(kept);
