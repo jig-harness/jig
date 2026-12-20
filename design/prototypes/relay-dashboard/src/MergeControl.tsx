@@ -105,15 +105,9 @@ function Branch({ id }: { id: number }) {
 }
 
 type Prompt = { entry: Entry; tap: number; intent: Signal };
-function confirmLabel(
-  unlock: boolean,
-  needsUnlock: boolean,
-  enabling: boolean,
-  action: string,
-) {
+function confirmLabel(unlock: boolean, needsUnlock: boolean, action: string) {
   if (unlock) return "Simulate unlock";
-  if (needsUnlock) return "Continue to unlock";
-  return enabling ? "Switch on" : action;
+  return needsUnlock ? "Continue to unlock" : action;
 }
 function CommitSummary({ r, entry: e }: { r: WorkItem; entry: Entry }) {
   const pick = proof.find((p) => p.issue === r.issue);
@@ -211,7 +205,6 @@ function ConfirmationDetails({
   e,
   moved,
   unlock,
-  enabling,
   read,
   ack,
   remember,
@@ -222,7 +215,6 @@ function ConfirmationDetails({
   e: Entry;
   moved: boolean;
   unlock: boolean;
-  enabling: boolean;
   read: boolean;
   ack: (v: boolean) => void;
   remember: (v: number) => void;
@@ -241,27 +233,21 @@ function ConfirmationDetails({
     </section>
   ) : (
     <>
-      <p>
-        {enabling
-          ? "This merges automatically once it’s ready. Switch it off any time before the merge is sent."
-          : statusText(r, e)}
-      </p>
+      <p>{statusText(r, e)}</p>
       {e.protected && (
         <ProtectedFiles r={r} read={read} ack={ack} remember={remember} />
       )}
-      {!enabling && (
-        <label className="demo-push">
-          <input
-            type="checkbox"
-            checked={simulate}
-            onChange={(ev) => {
-              simulatePush(ev.target.checked);
-              remember(ev.target.getBoundingClientRect().top);
-            }}
-          />{" "}
-          Demo only · Simulate a new commit
-        </label>
-      )}
+      <label className="demo-push">
+        <input
+          type="checkbox"
+          checked={simulate}
+          onChange={(ev) => {
+            simulatePush(ev.target.checked);
+            remember(ev.target.getBoundingClientRect().top);
+          }}
+        />{" "}
+        Demo only · Simulate a new commit
+      </label>
     </>
   );
 }
@@ -274,21 +260,17 @@ function Confirmation({
   prompt: Prompt;
   close: () => void;
 }) {
-  const { board, send, phone, locked, scene } = useDemo();
+  const { board, send, phone, needsComputer, scene } = useDemo();
   const { intent, entry: e } = prompt;
 
   const [read, ack] = useState(false);
   const [unlock, advance] = useState(false);
   const [simulate, simulatePush] = useState(false);
   const [tap, remember] = useState(prompt.tap);
-  const enabling = intent === "enable";
-  const action = enabling
-    ? "Merge when ready"
-    : e.phase === "unchecked"
-      ? "Check and merge"
-      : "Merge";
-  const moved = board[r.issue] !== e || locked || scene === "offline";
-  const needsUnlock = useRef(phone).current || phone;
+  const action = e.phase === "unchecked" ? "Check and merge" : "Merge";
+  const moved = board[r.issue] !== e || needsComputer(e) || scene === "offline";
+  // Only protected files ask a phone for its unlock (Phone B).
+  const needsUnlock = (useRef(phone).current || phone) && !!e.protected;
   const ref = useConfirmationDialog(tap, unlock, needsUnlock);
   function confirm(y: number) {
     if (needsUnlock && !unlock) {
@@ -319,7 +301,6 @@ function Confirmation({
           e={e}
           moved={moved}
           unlock={unlock}
-          enabling={enabling}
           read={read}
           ack={ack}
           remember={remember}
@@ -339,7 +320,7 @@ function Confirmation({
             disabled={e.protected && !read}
             onClick={(ev) => confirm(ev.clientY)}
           >
-            {confirmLabel(unlock, needsUnlock, enabling, action)}
+            {confirmLabel(unlock, needsUnlock, action)}
           </button>
         )}
       </footer>
@@ -418,14 +399,13 @@ function MergeSwitch({ e, act }: ControlProps) {
   );
 }
 function Actions({ e, act }: ControlProps) {
-  const { scene, locked } = useDemo();
+  const { scene, needsComputer } = useDemo();
   const p = e.phase;
   const offline = scene === "offline";
   const request = canRequest(p);
   const enable = canEnable(p) && !e.protected;
   const stop = ["checking", "queued"].includes(p);
-  if (locked && (request || enable || p === "hold"))
-    return <p>Use a computer to {p === "hold" ? "lift the hold" : "merge"}.</p>;
+  if (request && needsComputer(e)) return <p>Use a computer to merge.</p>;
   const toggle = enable || (e.auto && automatic(e));
   return (
     <>
@@ -455,7 +435,7 @@ function Actions({ e, act }: ControlProps) {
   );
 }
 export function MergeControl({ r }: { r: WorkItem }) {
-  const { board, scene, send, phone } = useDemo();
+  const { board, scene, send } = useDemo();
   const [prompt, ask] = useState<Prompt>();
   const root = useRef<HTMLElement>(null);
   const id = r.issue,
@@ -464,11 +444,7 @@ export function MergeControl({ r }: { r: WorkItem }) {
   const focus = () =>
     requestAnimationFrame(() => root.current?.focus({ preventScroll: true }));
   function act(intent: Signal, y: number) {
-    if (
-      intent === "request" ||
-      intent === "acknowledge" ||
-      (phone && intent === "enable")
-    )
+    if (intent === "request" || intent === "acknowledge")
       ask({ intent, tap: y, entry: e });
     else {
       send(id, intent);

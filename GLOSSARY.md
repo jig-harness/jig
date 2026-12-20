@@ -928,6 +928,20 @@ make, use the entry's term instead.
 - **Merge class** — a repository rule that selects pull requests whose
   exact reviewed head the dispatcher may merge. The default branch defines
   the class, its checks and its exclusions. See [delegated merge](plugin/CONFIGURATION.md#delegated-merge).
+
+<a id="merge-wish"></a>
+
+- **Merge wish** — a person's recorded instruction to the hosted Hub to merge
+  one pull request, now or once it is ready. It names the commit the person
+  saw, can be withdrawn until the merge is sent, and is not itself a
+  permission: the merge still passes every condition. See
+  [merging from the dashboard](design/merge-from-dashboard.md).
+
+<a id="merge-check"></a>
+
+- **Merge check** — an agent's read-only look at one exact commit and base just
+  before a merge, which answers pass, block or unsure with its findings. It
+  adds to the required checks and never merges.
 - **Shadow mode** — running a repository's delegated merge policy (its
   *merge classes*) against live pull requests while recording what it would
   merge, or why it would refuse, without merging anything. A person compares
