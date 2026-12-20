@@ -4,7 +4,7 @@ import type { ArtifactRules } from "./artifacts.ts";
 import { ORDER_KINDS } from "./orders.ts";
 import type { Order } from "./protocol.ts";
 import { RESULT_FILE, RESULT_SCHEMA } from "./result.ts";
-import { workingRules } from "./working-rules.ts";
+import { comparedCommit, workingRules } from "./working-rules.ts";
 
 export interface PromptPlaces {
   readonly snapshot: string;
@@ -83,7 +83,7 @@ ${bullets([
     : "Your current directory is the checkout to work in. Change nothing outside it and the output directory.",
   ...(places.isIsolated === true
     ? [
-        "You run isolated, with the system's own programs and no network but the one to your model. The git directory is a copy of your own: what you stage or commit there helps you make the patch and reaches nobody. It holds no remote branch: where a check compares with one, give it the order's starting commit, if need be under that branch's name with `git update-ref refs/remotes/origin/<branch> <commit>` and `git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/<branch>`. When a check cannot run here, say so in the summary instead of claiming it.",
+        `You run isolated, with the system's own programs and no network but the one to your model. The git directory is a copy of your own: what you stage or commit there helps you make the patch and reaches nobody. It holds no remote branch: where a check compares with one, give it ${comparedCommit(order)}, if need be under that branch's name with \`git update-ref refs/remotes/origin/<branch> <commit>\` and \`git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/<branch>\`. When a check cannot run here, say so in the summary instead of claiming it.`,
       ]
     : []),
   "Do not push, and do not open, change or comment on a pull request or an issue. You hold no credential for it, and another program publishes what you propose after checking it.",
