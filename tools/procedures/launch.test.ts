@@ -141,7 +141,9 @@ describe("a check ends with the process that started it", () => {
     async () => {
       const { end, stage } = await midCheck();
       await end("SIGKILL", 137);
-      rmSync(stage, { recursive: true });
+      // Another launch can reclaim the dead caller's staging directory.
+      rmSync(stage, { recursive: true, force: true });
+      expect(existsSync(stage)).toBe(false);
     },
     TIMEOUT,
   );
