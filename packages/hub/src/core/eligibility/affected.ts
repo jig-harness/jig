@@ -457,7 +457,9 @@ function controlChangedWorkIds(
     .filter(
       (item) =>
         item.repo === event.repo &&
-        (item.workId === event.targetId || item.itemId === event.targetId),
+        (item.workId === event.targetId ||
+          item.itemId === event.targetId ||
+          item.stableId === event.targetId),
     )
     .map((item) => item.workId);
 }

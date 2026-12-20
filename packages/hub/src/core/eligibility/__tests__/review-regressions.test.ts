@@ -237,4 +237,18 @@ describe("review regressions", () => {
     expect(stalled(1).offers).toEqual([]);
     expect(stalled(2).offers).toHaveLength(1);
   });
+
+  test("a control change on a stable identity refreshes its replacement work", () => {
+    const state = {
+      repos: [repo()],
+      items: [pickup("new", { stableId: "drive-1" }), pickup("other")],
+    };
+    expect(
+      affectedWorkIds(state, {
+        kind: "control-changed",
+        repo: "acme/app",
+        targetId: "drive-1",
+      }),
+    ).toEqual(["acme/app#new"]);
+  });
 });
