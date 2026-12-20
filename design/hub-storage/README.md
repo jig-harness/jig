@@ -119,6 +119,15 @@ propagates outside the restore set to every sealed copy. Restore replays
 those purge markers, including for a pending refresh, before admitting a
 delivery.
 
+### Request reasons
+
+A control in `control_request` and its recovery log entry keep the request's
+kind, scope, actor and time and a digest of its free-text reason, never the
+text. The text is sensitive evidence beside the log, under the request's ID,
+and commits with the entry. A purge marker removes it from every recoverable
+copy while the control stays in force. A missing or altered text changes no
+decision.
+
 ### Outbound holds
 
 Keep [breaker decisions](../hub-resilience.md) in the work partition

@@ -349,7 +349,7 @@ describe.skipIf(
         suite,
         "with-dependencies",
         suite.release,
-        ["--dependencies", "node_modules"],
+        { extra: ["--dependencies", "node_modules"] },
       );
       expectSpawnExit(second.ran, 0, "jig install --dependencies");
       withDependencies = second;

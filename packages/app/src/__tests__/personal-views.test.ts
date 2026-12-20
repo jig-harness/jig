@@ -300,6 +300,17 @@ function submit(root: HTMLElement) {
   );
 }
 
+test("the Reason field is described by what becomes of the text", async () => {
+  const fixture = await writesFixture();
+  const actions = new HubActions(fixture.viewer);
+  const described = actions.root
+    .querySelector("input")
+    ?.getAttribute("aria-describedby");
+  const note = actions.root.querySelector(`#${described}`)?.textContent;
+  expect(note).toContain("Its administrator can remove the text");
+  expect(note).toContain("Leave out passwords and personal details");
+});
+
 test("a lost reply repeats the same Hub request rather than asking twice", async () => {
   const fixture = await writesFixture();
   const { viewer } = fixture;

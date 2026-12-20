@@ -32,6 +32,7 @@ import {
   readHead,
   readStored,
   safeInteger,
+  storedInteger,
 } from "./connection.ts";
 import { admitAlone, inspectDatabase, runCommits } from "./origin.ts";
 import {
@@ -383,6 +384,61 @@ async function planReplay(
   };
 }
 
+/**
+ * An independent store brought back from a copy older than a purge holds the
+ * evidence again. This database's own markers remove it once more.
+ */
+async function repeatLostPurges(
+  db: Queries,
+  log: HostedRecoveryLog,
+  fence: RecoveryFence,
+  anchored: readonly RecoveryPurgeMarker[],
+) {
+  const covered = new Map(
+    anchored.map(({ objectId, throughRevision }) => [
+      objectId,
+      throughRevision,
+    ]),
+  );
+  const applied = db.all<{ object_id: string; through_rev: bigint }>(
+    sql`SELECT object_id,through_rev FROM applied_purge ORDER BY object_id`,
+  );
+  for (const row of applied) {
+    const marker = {
+      objectId: row.object_id,
+      throughRevision: storedInteger(
+        row.through_rev,
+        "applied_purge.through_rev",
+        1,
+      ),
+    };
+    if ((covered.get(marker.objectId) ?? 0) < marker.throughRevision)
+      required(await log.purgeEvidence(fence, marker));
+  }
+}
+
+/**
+ * A database written before a request's reason moved out of its arguments
+ * still holds the text, and a later release would append it to the log again.
+ * It is refused whole, to be recreated with its log.
+ */
+function refuseStoredReasons(db: Queries) {
+  const rows = db.all<{ arguments: string }>(
+    sql`SELECT arguments FROM control_request`,
+  );
+  for (const { arguments: stored } of rows) {
+    const body = parseStoredJson(stored);
+    if (typeof body !== "object" || body === null || Array.isArray(body))
+      continue;
+    const { args } = body as { args?: unknown };
+    if (
+      "reason" in body ||
+      (typeof args === "object" && args !== null && "reason" in args)
+    )
+      throw new RecoveryStopped("invalid-input");
+  }
+}
+
 async function replay(
   sqlite: Database,
   db: Queries,
@@ -402,7 +458,10 @@ async function replay(
     rows.apply(entry.partition, entry.payload);
     advanceHead(db, entry.partition, entry, entry.opId);
   }
-  applyPurgeMarkers(db, required(await log.readPurgeMarkers(fence)));
+  refuseStoredReasons(db);
+  const markers = required(await log.readPurgeMarkers(fence));
+  await repeatLostPurges(db, log, fence, markers);
+  applyPurgeMarkers(db, markers);
   db.run(sql`INSERT INTO recovery_position (singleton,fence,epoch,serial,op_id)
     VALUES (1,${fence.coordinatorFenceToken},${fence.recoveryEpoch},${position.serial},${position.opId})
     ON CONFLICT(singleton) DO UPDATE SET fence=excluded.fence,epoch=excluded.epoch,serial=excluded.serial,op_id=excluded.op_id`);
