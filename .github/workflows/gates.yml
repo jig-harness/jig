@@ -9,8 +9,9 @@
 # (the catalog's separate suites, read by scripts/gates.ts; a few reached
 # drive-pr tests run in gate-set's test legs instead of starting every shard);
 # the workspace packages run in their own `packages` job with a Turborepo
-# cache; the website's checks, tests and build run in the `checks` leg after
-# the gate set, so they cost no job of their own.
+# cache, which then runs the installed Hub walkthrough against a PostgreSQL
+# primary and its synchronous standby; the website's checks, tests and build run
+# in the `checks` leg after the gate set, so they cost no job of their own.
 #
 # Which jobs and test legs a pull request runs comes from Jig's change-area
 # catalog (.config/change-areas.yaml, resolved by scripts/change-areas.ts):
@@ -561,6 +562,7 @@ jobs:
           restore-keys: |
             bun-${{ runner.os }}-
       - name: Install locked dependencies, scripts off
+        id: install
         run: bun install --frozen-lockfile --ignore-scripts
       # Turborepo caches deterministic outputs (generate, typecheck, build)
       # only; tools/packages/cache-policy.ts forbids caching install-test,
@@ -604,6 +606,29 @@ jobs:
               || { echo "::error::the previous tip $BEFORE_SHA is not an ancestor of the pushed tip (rewritten history), so obligations cannot be compared with it"; exit 1; }
             bun run packages --all --base "$BEFORE_SHA"
           fi
+      # The installed Hub walkthrough needs PostgreSQL with a synchronous
+      # standby, which the adapter requires before it starts. The script fails
+      # unless the standby is synchronous, so the test never runs without one.
+      # Both steps run after a failed boundary check so one run reports both.
+      - name: Start PostgreSQL primary and synchronous standby
+        id: hub-postgres
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          # renovate: datasource=docker depName=postgres
+          HUB_POSTGRES_VERSION: 18.7-alpine
+        run: |
+          url=$(tools/packages/start-hub-postgres.sh)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: Run the installed Hub walkthrough on PostgreSQL
+        if: ${{ !cancelled() && steps.hub-postgres.outcome == 'success' }}
+        env:
+          JIG_HUB_POSTGRES_TEST_URL: ${{ steps.hub-postgres.outputs.url }}
+          JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
+          JIG_SELECTION_AUDIT_PRODUCER: packages (linux)
+        run: |
+          # An empty URL would skip the walkthrough and pass.
+          : "${JIG_HUB_POSTGRES_TEST_URL:?the PostgreSQL setup step gave no URL}"
+          bun run test ./tools/packages/hub-program.test.ts
       - name: Upload selection-audit failure records
         if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
