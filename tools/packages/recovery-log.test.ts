@@ -60,9 +60,11 @@ async function start<T>(dir: string, env: Record<string, string>) {
   }
   let stopping: Promise<void> | undefined;
   const stop = () => (stopping ??= kill());
+  // Startup includes a fresh process, module loading and opening the log.
+  // A 5.2 s startup stall reproduces the CI timeout before IPC readiness.
   const timeout = setTimeout(
     () => ready.reject(new Error("recovery fixture startup timed out")),
-    5_000,
+    10_000,
   );
   const exited = child.exited.then(async () => {
     const [stdout, stderr] = await diagnostics;
@@ -361,4 +363,4 @@ test("persists a newer recovery epoch independently and fences old writers and r
   } finally {
     await f.close();
   }
-});
+}, 25_000);
