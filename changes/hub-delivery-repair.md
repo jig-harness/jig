@@ -1,3 +1,7 @@
+---
+release: minor
+---
+
 ### Added
 
 - The installed Hub can use a GitHub App's delivery log to recover refused
