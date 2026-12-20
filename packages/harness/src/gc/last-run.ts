@@ -1,12 +1,12 @@
 /**
  * The verdict on the last run, from its receipts: the check
- * `jig gc doctor` reports as `gc:last-run`.
+ * `jig doctor` reports as `gc:last-run`.
  */
 import type { LastRun } from "./scheduler/job-status.ts";
 
-/** One check `jig gc doctor` reports. */
+/** One check `jig doctor` reports. */
 export interface DoctorCheck {
-  /** Its stable name: `gc:<what>`. */
+  /** Its stable name, such as `gc:<what>`, `plugin:<tool>` or `harness`. */
   id: string;
   /** `skip` where the check does not apply on this machine; `warn` for what a person should look at that does not fail the machine. */
   status: "pass" | "fail" | "skip" | "warn";

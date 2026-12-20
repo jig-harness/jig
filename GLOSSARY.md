@@ -2785,11 +2785,12 @@ make, use the entry's term instead.
   history rows and board, so each is written once. They coordinate launches
   and never authorize an act a person takes
   ([plugin/RECORDS.md](plugin/RECORDS.md)).
-- **Lifecycle verb (of the `jig` command)** — a command of the plugin's `jig`
-  command that keeps the plugin and the command itself in place rather than
-  doing a tool's work: `jig install`, `jig uninstall`, `jig upgrade` and
-  `jig doctor`. Machine tools such as resource collection (`jig gc`) are
-  commands of the *standalone harness* instead.
+- **Lifecycle verb (of the `jig` command)** — a command of the *standalone
+  harness*'s `jig` command that keeps the installed set and the command itself
+  in place rather than doing a tool's work: `jig install`, `jig uninstall`,
+  `jig upgrade` and `jig doctor`. Machine tools such as resource collection
+  (`jig gc`) are commands of the same harness. The plugin has no `jig`
+  command.
 - **Type guard** — a function that checks at run time that a value has a
   given shape, and tells the type checker so when it does. Data read from
   outside the program (JSON, a configuration file) is checked by one before
@@ -2898,11 +2899,6 @@ make, use the entry's term instead.
   its updates, where a pinned version receives none. npm's dist-tags
   (`latest`, `next`) are channels; Jig's plugin has `latest` and `stable`
   ([plugin/README.md](plugin/README.md#release-channels)).
-- **Scheduled upgrade** — the plugin update `jig upgrade --scheduled` makes on
-  the *release channel* the machine follows, at most once per interval however
-  often it is started. Jig installs no timer for it: a person puts it on a
-  schedule of their own. A pinned machine and one that opted out receive
-  nothing ([plugin/README.md](plugin/README.md#automatic-updates)).
 - **Git tree id** — the hash git gives what it records of a folder: each
   file's path, git mode (a plain file, an executable one by its owner's
   execute bit, or a symbolic link) and bytes, so changing any of those changes
@@ -2912,9 +2908,9 @@ make, use the entry's term instead.
   the agent tool's `jig` marketplace holds: its git tree id equals the
   `plugin` folder of the marketplace clone's current commit (a *release
   channel* commit, the tag a pin names, or `main`) or of a commit in the clone
-  that records the copy's version, which no rollback has withdrawn. A
-  *scheduled upgrade* runs only a released copy and refuses any other with a
-  named reason ([plugin/MECHANISMS.md](plugin/MECHANISMS.md#the-jig-command)).
+  that records the copy's version, which no rollback has withdrawn. The
+  plugin's older *launcher* runs only a released copy and refuses any other
+  with a named reason ([plugin/MECHANISMS.md](plugin/MECHANISMS.md#the-jig-command)).
 - **Trusted publishing** — publishing to a package registry without a
   stored token: the registry is told once which repository and workflow may
   publish a package, the publishing job proves it is that workflow with a
@@ -3197,6 +3193,17 @@ make, use the entry's term instead.
   that does not match it is refused
   ([its form](plugin/RECORDS.md#the-standalone-harness-installation)).
 
+- **Installed set** — what one *installation record* pins together: the
+  *standalone harness*'s program, its *release manifest*, and each agent tool's
+  program and plugin copy. A *signed successor* is a release signed with the
+  same key and a higher sequence number; `jig upgrade` installs nothing else
+  over an installed set.
+- **Harness machine files** — the files outside the *installed set* that name
+  its program and that every install and upgrade refreshes: the collection
+  job, the `jig` command with its launcher copy, and the Codex turn-budget
+  hook. Not the [machine file](plugin/CONFIGURATION.md#the-machines-dispatch-file),
+  a person's own configuration.
+
 <a id="spki-der"></a>
 
 - **SPKI DER (SubjectPublicKeyInfo in the Distinguished Encoding Rules)** —
@@ -3273,8 +3280,8 @@ make, use the entry's term instead.
   issue to a file the agent reads, chooses the repository from the issue's
   label and opens a workspace for the agent through a *workspace provider*.
   It left with the `hub-1.0` cutover and lives on `main`. Not the
-  plugin's launchers, which start the `jig` command with its scheduled jobs
-  and the *standalone harness*.
+  plugin's launchers, which start the *standalone harness* and the jobs
+  earlier releases wrote.
 - **Workspace runtime** — the app or terminal tool that creates an agent's
   workspace, usually a git *worktree*, and runs the agent session in it.
   Jig's practices name none; its tooling targets Herdr first and also

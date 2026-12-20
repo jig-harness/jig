@@ -64,7 +64,7 @@ export function fixtures(): Fixtures {
     return loaded.case;
   }
 
-  /** A tree whose `jig` lists only these commands and has no skill, agent or hook; it carries a copy of the workflow catalog, and the parity folder is this repository's (`PARITY`). */
+  /** A tree whose `jig` (its harness source) lists only these commands and has no skill, agent or hook; it carries a copy of the workflow catalog, and the parity folder is this repository's (`PARITY`). */
   function treeListing(commands: string[]): string {
     const root = mkdtempSync(join(tmpdir(), "jig-hub-parity-tree-"));
     temps.push(root);
@@ -74,11 +74,12 @@ export function fixtures(): Fixtures {
       join(root, "design", "hub-protocol", "catalog.md"),
     );
     mkdirSync(join(root, "plugin"));
+    mkdirSync(join(root, "packages", "harness", "src"), { recursive: true });
     const listed = commands
       .map((c) => `  ${c.padEnd(12)}A command.`)
       .join("\n");
     writeFileSync(
-      join(root, "plugin", "jig.ts"),
+      join(root, "packages", "harness", "src", "main.ts"),
       `const [name, ...rest] = process.argv.slice(2);
 if (name === "--help") {
   console.log(${JSON.stringify(`Usage: jig COMMAND\n\n${listed}\n`)});
