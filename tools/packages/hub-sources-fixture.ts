@@ -18,7 +18,7 @@ import {
   linearDelivery,
   pullEvent,
 } from "./hub-intake-fixture.ts";
-import { linearIssue, pullData } from "./hub-read-fixture.ts";
+import { issueData, linearIssue, pullData } from "./hub-read-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import {
   attested,
@@ -71,6 +71,17 @@ export const pullDelivery = (
   githubDelivery(pullEvent({ repository: repository(REPO_ID), ...overrides }), {
     secret,
   });
+
+/** A signed event about an issue of the bound repository. */
+export const issueDelivery = () =>
+  githubDelivery(
+    {
+      action: "opened",
+      issue: { number: 12, updated_at: "2026-12-16T10:00:00Z" },
+      repository: repository(REPO_ID),
+    },
+    { secret: SECRETS.github[0], deliveryId: "delivery-issue" },
+  );
 
 /** The same event of a repository this Hub does not read. */
 export const foreignDelivery = () =>
@@ -171,6 +182,7 @@ const ANSWERS: Readonly<Record<string, () => object>> = {
     }),
   JigIssues: () =>
     repositoryAnswer({ issues: { nodes: [], pageInfo: noMore } }),
+  JigIssue: () => repositoryAnswer({ issue: issueData() }),
   JigCommit: () =>
     repositoryAnswer({
       object: {
