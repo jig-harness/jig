@@ -28,7 +28,7 @@ import { OUTPUTS_MANIFEST } from "./inputs.ts";
 
 const root = join(import.meta.dirname, "..", "..");
 
-async function prepareProtocol(): Promise<void> {
+export async function prepareProtocol(): Promise<void> {
   const protocol = join(root, "packages", "protocol");
   const generated = join(protocol, "generated");
   const manifest = join(generated, OUTPUTS_MANIFEST);
