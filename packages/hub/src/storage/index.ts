@@ -8,6 +8,7 @@ import {
 import { directoryOperations } from "./directory.ts";
 import { hostOperations } from "./host.ts";
 import { sourceOperations } from "./source.ts";
+import { sourceBatchOperations } from "./source-batch.ts";
 import { workOperations } from "./work.ts";
 
 export {
@@ -44,6 +45,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
   return {
     ...directoryOperations(db, mutate),
     ...sourceOperations(db, mutate),
+    ...sourceBatchOperations(mutate),
     ...hostOperations(mutate),
     ...workOperations(db, mutate),
     startupSnapshot: () => startupSnapshot(sqlite),

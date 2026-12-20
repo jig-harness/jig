@@ -2,6 +2,7 @@
 // its own report, the files it lists as this harness measured them, and the
 // tokens its tool reported.
 import type { AgentEnd } from "./agent.ts";
+import { classifyAntigravityFailure } from "./antigravity.ts";
 import { collectArtifacts } from "./artifacts.ts";
 import { CONTENT_CHECKS, ORDER_KINDS, proposalPayload } from "./orders.ts";
 import { fileBelow } from "./paths.ts";
@@ -56,6 +57,51 @@ function usageOf(
   });
 }
 
+/** Tool-level execution failure before reading result files. */
+function endProblem(toolId: InstalledTool["id"], end: AgentEnd) {
+  if (toolId === "antigravity") {
+    const failure = classifyAntigravityFailure(end);
+    if (failure !== undefined) return failure;
+  }
+  if (end.failure !== undefined)
+    return refuse(
+      "dependency-unavailable",
+      `${toolId} could not be started (${end.failure})`,
+    );
+  if (end.code !== 0)
+    return refuse(
+      "internal-defect",
+      `${toolId} ended with ${end.signal ?? `exit code ${end.code}`}`,
+    );
+  return undefined;
+}
+
+/** Reject patch artifacts or code-fix claims produced by a read-only tool. */
+function readOnlyArtifactProblem(
+  toolId: InstalledTool["id"],
+  proposal: {
+    readonly artifacts: readonly { readonly kind: string }[];
+    readonly threadOutcomes?: readonly { readonly disposition: string }[];
+    readonly summaryOutcomes?: readonly { readonly disposition: string }[];
+  },
+) {
+  if (TOOLS[toolId].readOnly !== true) return undefined;
+  if (proposal.artifacts.some((a) => a.kind === "patch"))
+    return refuse(
+      "effect-forbidden",
+      `read-only ${toolId} attempts may not propose code patches`,
+    );
+  const claimedFix =
+    proposal.threadOutcomes?.some((t) => t.disposition === "fixed") === true ||
+    proposal.summaryOutcomes?.some((s) => s.disposition === "fixed") === true;
+  if (claimedFix)
+    return refuse(
+      "effect-forbidden",
+      `read-only ${toolId} attempts may not claim fixed code dispositions`,
+    );
+  return undefined;
+}
+
 /** The proposal the agent's files make, checked and measured. */
 export function proposalOf(
   order: Order,
@@ -63,16 +109,8 @@ export function proposalOf(
   end: AgentEnd,
   startedAtMs: number,
 ): Outcome<Readonly<Record<string, unknown>>> {
-  if (end.failure !== undefined)
-    return refuse(
-      "dependency-unavailable",
-      `${prepared.tool.id} could not be started (${end.failure})`,
-    );
-  if (end.code !== 0)
-    return refuse(
-      "internal-defect",
-      `${prepared.tool.id} ended with ${end.signal ?? `exit code ${end.code}`}`,
-    );
+  const ended = endProblem(prepared.tool.id, end);
+  if (ended !== undefined) return ended;
   const { artifacts, fields } = ORDER_KINDS[order.kind];
   const body = fileBelow(
     prepared.outputDir,
@@ -88,6 +126,8 @@ export function proposalOf(
     Object.keys(fields) as ResultField[],
   );
   if (!proposal.ok) return proposal;
+  const readOnly = readOnlyArtifactProblem(prepared.tool.id, proposal.value);
+  if (readOnly !== undefined) return readOnly;
   const made = collectArtifacts(
     prepared.outputDir,
     proposal.value.artifacts,
