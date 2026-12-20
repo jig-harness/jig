@@ -35,7 +35,9 @@ test("an uncertain answer blocks its branch until confirmation", () => {
   b = change(b, 83, "github");
   expect(line(b, 88)).toEqual([88, 42]);
   expect(b[88].phase).toBe("checking");
-  expect(change(b, 88, "cancel")[42].phase).toBe("checking");
+  const cancelled = change(b, 88, "cancel");
+  expect(cancelled[88]).toMatchObject({ phase: "protected", protected: true });
+  expect(cancelled[42].phase).toBe("checking");
 });
 test("auto-merge stays visible until sending, including while checking", () => {
   const b = start("queue");
@@ -56,4 +58,15 @@ test("a new commit invalidates confirmation even for protected files", () => {
   const moved = change(start("protected"), 83, "move");
   expect(change(moved, 83, "enable")).toEqual(moved);
   expect(change(moved, 83, "acknowledge")).toEqual(moved);
+});
+test("rechecks restore each sibling's prior protection state", () => {
+  const rechecking = start("merged");
+  expect(change(rechecking, 88, "pass")[88]).toMatchObject({
+    phase: "protected",
+    protected: true,
+  });
+  expect(change(rechecking, 42, "pass")[42]).toMatchObject({
+    phase: "ready",
+    protected: false,
+  });
 });

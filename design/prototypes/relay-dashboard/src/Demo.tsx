@@ -34,6 +34,7 @@ const Context = createContext({
   phone: false,
   locked: false,
   send: (_id: number, _event: Signal): void => undefined,
+  reset: (): void => undefined,
 });
 
 export const useDemo = () => useContext(Context);
@@ -70,8 +71,13 @@ export function Demo({ children }: { children: ReactNode }) {
     () => matchMedia("(max-width: 800px)").matches,
   );
   const prior = useRef(board);
+  const currentScene = useRef(scene);
   const [message, announce] = useState("");
   const locked = phone && version === "A";
+  function reset() {
+    set(start(scene));
+    announce(scenes[scene]);
+  }
   function send(id: number, event: Signal) {
     if (
       scene === "offline" ||
@@ -87,7 +93,8 @@ export function Demo({ children }: { children: ReactNode }) {
     function load() {
       if (!params().has("state")) return;
       const s = sample();
-      if (s === scene) return;
+      if (s === currentScene.current) return;
+      currentScene.current = s;
       setScene(s);
       set(start(s));
       if (params().has("phone"))
@@ -116,7 +123,7 @@ export function Demo({ children }: { children: ReactNode }) {
   const offline = scene === "offline";
   return (
     <Context.Provider
-      value={{ board, scene, send, phone, locked, version, choose }}
+      value={{ board, scene, send, phone, locked, version, choose, reset }}
     >
       <div className="sr-only" role="status">
         {message}
@@ -135,7 +142,7 @@ export function Demo({ children }: { children: ReactNode }) {
   );
 }
 export function Picker() {
-  const { scene, version, choose, phone, send, board } = useDemo();
+  const { scene, version, choose, phone, send, board, reset } = useDemo();
   const checking = board[83].phase === "checking";
   const dependency =
     scene !== "offline" && board[90].phase === "enabled" && !board[90].running;
@@ -154,8 +161,7 @@ export function Picker() {
             if (s === "approval") return send(90, "run");
             if (s === "fail" && checking) return send(83, "fail");
             if (s === scene) {
-              set(start(s));
-              announce(scenes[s]);
+              reset();
               return;
             }
             location.hash =
