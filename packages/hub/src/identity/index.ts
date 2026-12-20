@@ -9,14 +9,27 @@ import { joinHandlers } from "./joins.ts";
 import { viewerAdministration } from "./viewer-administration.ts";
 import { viewerHandlers } from "./viewer-handlers.ts";
 import { viewerSessions } from "./viewer-sessions.ts";
+import { leaseHandlers, type OfferedTarget } from "../work/leases.ts";
 
-export async function createHubIdentity(options: HubIdentityOptions) {
+export interface HubHandlerOptions extends HubIdentityOptions {
+  /** What an offer asks for. Without it this Hub grants no claim. */
+  readonly offeredTarget?: (offerId: string) => OfferedTarget | undefined;
+}
+
+export async function createHubIdentity({
+  offeredTarget = () => undefined,
+  ...options
+}: HubHandlerOptions) {
   const context = identityContext(options);
   const viewers = await viewerSessions(context);
   return {
     auth: { ...hostAuth(context), ...viewers.auth },
     handlers: {
-      host: { ...joinHandlers(context), ...hostHandlers(context) },
+      host: {
+        ...joinHandlers(context),
+        ...hostHandlers(context),
+        ...leaseHandlers({ ...context, offeredTarget }),
+      },
       ...viewerHandlers(context, viewers),
     },
     administration: {

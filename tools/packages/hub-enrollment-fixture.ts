@@ -97,6 +97,9 @@ export async function openHub(
     readonly seed?: string;
     readonly signingKey?: KeyObject;
     readonly hostPackage?: string;
+    readonly offeredTarget?: Parameters<
+      typeof createHubIdentity
+    >[0]["offeredTarget"];
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
   } = {},
 ) {
@@ -138,6 +141,9 @@ export async function openHub(
       now: scratch.clock.now,
       frontSecret: FRONT_SECRET,
       random,
+      ...(options.offeredTarget
+        ? { offeredTarget: options.offeredTarget }
+        : {}),
     });
     const head = EMPTY_RECOVERY_CHECKPOINT;
     const started = await startHub({
