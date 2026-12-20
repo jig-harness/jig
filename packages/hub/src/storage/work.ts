@@ -30,6 +30,8 @@ import {
 import { blockingControls } from "./controls-in-force.ts";
 import type { DriveRound } from "../drives/round.ts";
 import { roundHeld, roundRuns, roundStands } from "./drive-rounds.ts";
+import { type Followup, followupStands, issueControls } from "./followup.ts";
+import { retrySlotObstacle } from "./retry.ts";
 import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
 import {
   type SourcePosition,
@@ -147,6 +149,8 @@ export function targetKey(target: ExclusiveTarget): TargetKey {
 export function offerBody(
   input: Pick<WorkOffer, "targets" | "inputs"> & {
     readonly automatic?: true;
+    /** The merge that a follow-up is bound to. */
+    readonly followup?: Followup;
     /** What a repair of a pull request is bound to. */
     readonly round?: DriveRound;
   },
@@ -196,6 +200,7 @@ export function offerBody(
     targets,
     inputs,
     ...(input.automatic ? { automatic: true } : {}),
+    ...(input.followup ? { followup: input.followup } : {}),
     ...(input.round ? { round: input.round } : {}),
   } as const;
 }
@@ -213,20 +218,28 @@ function storedTargetId(kind: string, id: unknown): id is string {
 }
 
 function validOfferFields(body: object): boolean {
-  const kind = "round" in body || "automatic" in body ? 4 : 3;
+  const kind =
+    "round" in body || "followup" in body || "automatic" in body ? 4 : 3;
   return (
     Object.keys(body).length === kind &&
     (!("automatic" in body) || body.automatic === true) &&
     (!("round" in body) ||
-      (typeof body.round === "object" && body.round !== null))
+      (typeof body.round === "object" && body.round !== null)) &&
+    (!("followup" in body) ||
+      (typeof body.followup === "object" && body.followup !== null))
   );
 }
 
 const offerOptions = (
   body: object,
-): { readonly automatic?: true; readonly round?: DriveRound } => ({
+): {
+  readonly automatic?: true;
+  readonly round?: DriveRound;
+  readonly followup?: Followup;
+} => ({
   ...("automatic" in body ? { automatic: true } : {}),
   ...("round" in body ? { round: body.round as DriveRound } : {}),
+  ...("followup" in body ? { followup: body.followup as Followup } : {}),
 });
 
 export function decodeOffer(body: string): ReturnType<typeof offerBody> {
@@ -410,17 +423,21 @@ export function offeredEventRow(tx: Queries, offerId: string) {
 }
 
 /** Whether an offer still says what its source does. One of a round is decided
- * again, so a newer read that changes nothing does not end it. */
-export const offerStands = (
+ * again, so a newer read that changes nothing does not end it. One of a
+ * follow-up rests on a merge, which no later read changes. */
+export function offerStands(
   tx: Queries,
   workId: string,
-  { inputs, round }: ReturnType<typeof decodeOffer>,
+  { inputs, round, followup }: ReturnType<typeof decodeOffer>,
   nowMs: number,
   feedOffer = true,
-): boolean =>
-  round
-    ? roundStands(tx, workId, round, nowMs)
-    : inputs.every((position) => offerEvidenceMatches(tx, position, feedOffer));
+): boolean {
+  if (round) return roundStands(tx, workId, round, nowMs);
+  if (followup) return followupStands(tx, workId, followup, nowMs);
+  return inputs.every((position) =>
+    offerEvidenceMatches(tx, position, feedOffer),
+  );
+}
 
 function claim(
   tx: Queries,
@@ -478,6 +495,8 @@ export function decideWorkClaim(tx: Queries, input: WorkClaim & ClaimEvidence) {
     return refuse("missing-partition");
   if (body.automatic && pickupBlocked(tx, body.inputs))
     return refuse("stale-evidence");
+  // The pull request of an earlier attempt may have been merged since.
+  if (retrySlotObstacle(tx, offer.work_id)) return refuse("stale-evidence");
   return claim(tx, input, offer.payload, body, input, input.nowMs);
 }
 
@@ -500,13 +519,13 @@ export function currentAttemptEvidence(
       AND work_order.evidence_rev=${expectedRevision}`,
   );
   if (!record || workBlocked(tx, workId, record.target, nowMs)) return false;
-  const { inputs, round } = decodeOffer(record.payload);
-  return (
-    inputs.every(({ partition }) => readHead(tx, partition) !== undefined) &&
-    (round
-      ? !roundHeld(tx, workId) && roundRuns(tx, { workId, attempt, round })
-      : inputs.every((position) => startedEvidenceMatches(tx, position)))
-  );
+  const { inputs, round, followup } = decodeOffer(record.payload);
+  if (!inputs.every(({ partition }) => readHead(tx, partition) !== undefined))
+    return false;
+  if (round)
+    return !roundHeld(tx, workId) && roundRuns(tx, { workId, attempt, round });
+  if (followup) return !issueControls(tx, followup, nowMs).length;
+  return inputs.every((position) => startedEvidenceMatches(tx, position));
 }
 
 const ownerDrainMs = 60_000;

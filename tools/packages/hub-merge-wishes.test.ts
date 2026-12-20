@@ -10,6 +10,7 @@ import type {
   MergeWishRequest,
 } from "../../packages/protocol/src/contract/entry.ts";
 import type { PullReadinessFacts } from "../../packages/hub/src/core/pull-readiness.ts";
+import { matchesGlob } from "../../packages/hub/src/core/eligibility/glob.ts";
 import { copyDatabase } from "../../packages/hub/src/storage/copy.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import { protectedPathsDigest } from "../../packages/hub/src/work/merge-controls.ts";
@@ -440,6 +441,21 @@ test("Jig's default branch list covers each exclusion named in the merge ADR", a
   expect(pull_requests.merge.protected_paths).toEqual(
     expect.arrayContaining(documented),
   );
+  for (const path of [
+    "packages/hub/src/work/merge-controls.ts",
+    "packages/front/src/front.ts",
+    "packages/dispatcher/src/publisher/publish.ts",
+    "packages/harness/src/shared/orca-workspace/hooks.ts",
+    "packages/harness/src/shared/machine-file/config.ts",
+    "packages/harness/src/shared/machine-file/provider-credential.ts",
+  ]) {
+    expect(await Bun.file(path).exists()).toBe(true);
+    expect(
+      pull_requests.merge.protected_paths.some((glob) =>
+        matchesGlob(path, glob),
+      ),
+    ).toBe(true);
+  }
 });
 
 test("auth requires a browser session and a failed check or hold removes the button", async () => {
