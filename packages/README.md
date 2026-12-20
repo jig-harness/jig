@@ -274,8 +274,8 @@ hands the worktree over. This is the rule for that dispatcher:
   person's global ignore file or `core.excludesFile`. An ignore file that
   the harness must read to decide about a directory or file refuses the order
   when it is larger than 256 KiB or has a line longer than 4096 bytes. So do
-  ignore files that together hold more than 512 KiB, identical files counted
-  once.
+  ignore files that together hold more than 512 KiB; identical `.gitignore`
+  files count once.
 - **It is a real directory without tracked files.** It may sit at any depth
   (`packages/x/node_modules`). A link with a configured name is refused. A
   directory that git does not ignore, or that holds a tracked file, is checked

@@ -492,6 +492,7 @@ class Ignorer implements GitIgnore {
   ): Promise<IgnoreAnswer> {
     const checkpoint = this.#source.checkpoint;
     for (let above = depth - 1; above >= 0; above -= 1) {
+      if (above % CHECK_EVERY === 0) await yieldInput();
       checkPoint(checkpoint);
       const dir = names.slice(0, above).join("/");
       const rules = this.#rulesIn(dir);

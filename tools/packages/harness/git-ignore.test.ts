@@ -580,6 +580,22 @@ describe.skipIf(
     await expect(ignore.check("x", false)).rejects.toBeInstanceOf(Stopped);
   });
 
+  test("a stop that arrives while no directory has rules is seen", async () => {
+    const stop = refuse("deadline-passed", "the order's deadline passed");
+    let arrived = false;
+    const ignore = gitIgnore({
+      objects,
+      files: new Map(),
+      commonDir: join(scratch, "no-such-repository"),
+      checkpoint: () => (arrived ? stop : undefined),
+    });
+    setImmediate(() => {
+      arrived = true;
+    });
+    const deep = Array.from({ length: 60 }, () => "a").join("/");
+    await expect(ignore.check(deep, true)).rejects.toBeInstanceOf(Stopped);
+  });
+
   test("a checkpoint that refuses stops the weighing of a long rule list", async () => {
     const { checkpoint, arm } = limited();
     const ignore = ignoreOf(rules(""), checkpoint);
