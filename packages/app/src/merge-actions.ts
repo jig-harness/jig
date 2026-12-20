@@ -223,11 +223,7 @@ export class MergeActions {
       if (signal.aborted) return;
       this.#item = item;
       this.#stamp = this.#item ? new Date().toISOString() : "";
-      if (this.#confirmed) {
-        const current = this.#item && confirmation(this.#item);
-        if (!current || !sameConfirmation(this.#confirmed, current))
-          this.#invalidateDialog();
-      }
+      this.#checkConfirmation(item);
     } catch (error) {
       if (!signal.aborted) {
         this.#item = undefined;
@@ -243,6 +239,13 @@ export class MergeActions {
         this.#paint();
       }
     }
+  }
+
+  #checkConfirmation(item: MergeControl | undefined): void {
+    if (!this.#confirmed) return;
+    const current = item && confirmation(item);
+    if (!current || !sameConfirmation(this.#confirmed, current))
+      this.#invalidateDialog();
   }
 
   #invalidateDialog(): void {
@@ -378,45 +381,52 @@ export class MergeActions {
     this.#paint();
   }
 
+  #cancelWish(workId: string, requestId: string): HTMLElement {
+    return action("Cancel merge", () => {
+      const idempotencyKey = randomHex(16);
+      this.#run((signal) =>
+        this.#viewer.change(
+          "merge.withdraw",
+          { workId, requestId, idempotencyKey },
+          signal,
+        ),
+      );
+    });
+  }
+
+  #release({
+    workId,
+    evidenceRevision,
+  }: NonNullable<MergeControl["releases"]>[number]): HTMLElement {
+    return action("Lift hold", () => {
+      const request = {
+        workId,
+        expectedEvidenceRevision: evidenceRevision,
+        idempotencyKey: randomHex(16),
+      };
+      this.#run((signal) =>
+        this.#viewer.change("work.release", request, signal),
+      );
+    });
+  }
+
   #actions(item: MergeControl): HTMLElement[] {
     if (this.#sending || this.#retry || !this.#live) return [];
     const { wish, workId } = item;
     if (wish && ["merged", "verifying"].includes(wish.stage)) return [];
-    if (
-      wish &&
-      ["waiting", "checking", "sending"].includes(wish.stage) &&
-      (this.#allowed || this.#canLift)
-    ) {
-      return [
-        action("Cancel merge", () => {
-          const idempotencyKey = randomHex(16);
-          this.#run((signal) =>
-            this.#viewer.change(
-              "merge.withdraw",
-              { workId, requestId: wish.requestId, idempotencyKey },
-              signal,
-            ),
-          );
-        }),
-      ];
-    }
+    if (wish && ["waiting", "checking", "sending"].includes(wish.stage))
+      return [this.#cancelWish(workId, wish.requestId)];
     if (item.releases?.length && this.#canLift)
-      return item.releases.map((release) =>
-        action("Lift hold", () => {
-          const request = {
-            workId: release.workId,
-            expectedEvidenceRevision: release.evidenceRevision,
-            idempotencyKey: randomHex(16),
-          };
-          this.#run((signal) =>
-            this.#viewer.change("work.release", request, signal),
-          );
-        }),
-      );
-    const shown =
-      wish?.stage !== "needs-person" && this.#allowed && confirmation(item);
+      return item.releases.map((release) => this.#release(release));
+    return this.#offer(item);
+  }
+
+  #offer(item: MergeControl): HTMLElement[] {
+    if (!this.#allowed) return [];
+    const { wish } = item;
+    const shown = wish?.stage !== "needs-person" && confirmation(item);
     if (shown) return [action("Merge", () => this.#open(shown))];
-    if (item.button === "merge" && this.#allowed)
+    if (item.button === "merge")
       return [
         h(
           "p",
@@ -427,7 +437,6 @@ export class MergeActions {
     const url = this.#target?.url;
     if (
       url &&
-      this.#allowed &&
       (item.unavailable === "held" ||
         item.unavailable === "no-merge-identity" ||
         item.unavailable === "too-many-protected-paths" ||
@@ -442,6 +451,15 @@ export class MergeActions {
         ),
       ];
     return [];
+  }
+
+  #retryButton(): HTMLElement[] {
+    if (!this.#retry || this.#sending || !this.#live) return [];
+    return [
+      action("Check request", () => {
+        if (this.#retry) this.#run(this.#retry);
+      }),
+    ];
   }
 
   #paint(): void {
@@ -483,13 +501,7 @@ export class MergeActions {
       heading,
       h("p", "", this.#note || message),
       ...(item ? this.#actions(item) : []),
-      ...(this.#retry && !this.#sending && this.#live
-        ? [
-            action("Check request", () => {
-              if (this.#retry) this.#run(this.#retry);
-            }),
-          ]
-        : []),
+      ...this.#retryButton(),
     );
   }
 }

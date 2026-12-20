@@ -11,7 +11,7 @@ import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import type {
   PublisherMergeRequest,
   PublisherMergeReply,
-} from "@jig/protocol/contract";
+} from "../../packages/protocol/src/contract/entry.ts";
 import { buildPackage } from "./build-package.ts";
 import {
   enrollmentScratch,

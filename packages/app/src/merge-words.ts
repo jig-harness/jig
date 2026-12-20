@@ -84,7 +84,7 @@ const noAccess =
   "You can no longer merge here. Nothing merged. Ask the owner for access.";
 const busy = "The Hub is busy. Nothing merged. Try again soon.";
 
-export const refusals: Readonly<Record<string, string>> = {
+const refusals: Readonly<Record<string, string>> = {
   "stale-revision": changedConfirmation,
   "effect-forbidden":
     "This cannot merge from here. Review the current state before trying again.",
