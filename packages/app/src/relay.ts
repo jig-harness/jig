@@ -35,7 +35,7 @@ function browserStorage(): Pick<Storage, "getItem" | "setItem" | "removeItem"> {
 
 const headings: Record<Section, readonly [title: string, hint: string]> = {
   work: ["All work", "Across your repositories"],
-  merge: ["Merge", "Pull requests with current or pending merge evidence."],
+  merge: ["Ready to merge", "Choose a pull request to see what would change."],
   epic: ["Epic progress", "See progress and dependencies for an epic."],
   inbox: ["Inbox", "Answer as yourself. Nothing is sent until you confirm it."],
   health: [
@@ -44,6 +44,24 @@ const headings: Record<Section, readonly [title: string, hint: string]> = {
   ],
   account: ["Account", "The accounts Relay acts with from this browser."],
 };
+
+const nothingToMerge = [
+  "Nothing to merge",
+  "No pull requests are ready. Follow their progress in Work.",
+] as const;
+
+/** Leaves a text that did not change alone, so nothing announces it again. */
+function setText(node: HTMLElement, text: string): void {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+function hostsOnline({ view, authority }: LiveState): string {
+  const hosts =
+    authority?.fleetScope === "all" ? view?.health.activeHosts : undefined;
+  return hosts === undefined
+    ? ""
+    : ` · ${hosts} ${hosts === 1 ? "host" : "hosts"} online`;
+}
 
 /** Rows that nobody confirms now are kept to read, and say how old they are. */
 function staleText({ current, view, confirmedAtMs }: LiveState) {
@@ -69,8 +87,12 @@ function mountRelay(
   const lifetime = new AbortController();
   const signal = lifetime.signal;
   const narrow = matchMedia(PHONE_QUERY);
-  // Where styles.css puts an item of Work on a page of its own.
-  const oneColumn = matchMedia("(max-width: 1050px)");
+  // Where styles.css puts an item on a page of its own, in the sections that
+  // otherwise show it beside its list.
+  const ownPage = new Map<Section, MediaQueryList>([
+    ["work", matchMedia("(max-width: 1050px)")],
+    ["merge", matchMedia("(max-width: 965px)")],
+  ]);
   const storage = browserStorage();
   const vault = new CredentialVault({
     storage,
@@ -84,7 +106,9 @@ function mountRelay(
   const { find } = frame;
   const palette = new SearchPalette(viewer, find);
   const skip = link("Skip to main content", "#relay-main", "skip-link");
-  const title = h("h1");
+  const heading = h("span", "");
+  const count = h("span", "heading-count");
+  const title = h("h1", "", heading, " ", count);
   title.tabIndex = -1;
   const guidance = h("p", "view-hint");
   const hint = h("span", "");
@@ -123,17 +147,19 @@ function mountRelay(
   let content: { root?: HTMLElement; dispose(): void } | undefined;
   let refresh: () => void;
   let defaultSelection: string | undefined;
-  let autoSelect = route.section === "merge" && !route.workId;
+  let pickLabel: string | undefined;
 
-  /** Whether the first item stands open beside its list without a choice. */
-  function opensFirst(): boolean {
-    if (route.section === "work") return !oneColumn.matches;
-    return route.section === "merge" && autoSelect && !narrow.matches;
-  }
+  /** Beside its list, the first item stands open without a choice. */
+  const opensFirst = () => ownPage.get(route.section)?.matches === false;
 
   function detailUpdate() {
     if (route.section === "inbox" || route.section === "account") return;
-    detail.update(state, route, opensFirst() ? defaultSelection : undefined);
+    detail.update(
+      state,
+      route,
+      opensFirst() ? defaultSelection : undefined,
+      pickLabel,
+    );
   }
 
   function mountRecords(section: "work" | "merge" | "epic") {
@@ -144,9 +170,10 @@ function mountRelay(
       grid.replaceChildren(graph.root, detail.root);
       return;
     }
-    const list = new WorkList(viewer, section, (id) => {
-      if (defaultSelection === id) return;
+    const list = new WorkList(viewer, section, (id, label) => {
+      if (defaultSelection === id && pickLabel === label) return;
       defaultSelection = id;
+      pickLabel = label;
       detailUpdate();
     });
     refresh = () => list.update(state, route.workId, opensFirst());
@@ -158,6 +185,7 @@ function mountRelay(
     content?.dispose();
     detail.dispose();
     defaultSelection = undefined;
+    pickLabel = undefined;
     if (route.section === "inbox") {
       const view = new InboxView(state, writes);
       refresh = () => view.update(state, route.workId);
@@ -218,11 +246,10 @@ function mountRelay(
     const { view, phase } = state;
     const listed = view?.listed !== undefined;
     const waiting = decisions();
-    const ready = listed
-      ? 0
-      : [...(view?.rows.values() ?? [])].filter(
-          (row) => mergeStatus(row, state.now) === "ready",
-        ).length;
+    const pulls = [...(listed ? [] : (view?.rows.values() ?? []))]
+      .map((row) => mergeStatus(row, state.now))
+      .filter((status) => status !== undefined);
+    const ready = pulls.filter((status) => status === "ready").length;
     frame.update({
       section,
       workId,
@@ -237,24 +264,24 @@ function mountRelay(
     allWork.hidden = section !== "epic";
     main.dataset.section = section;
     main.toggleAttribute("data-open", workId !== undefined);
-    const [name, summary] = headings[section];
-    if (title.textContent !== name) title.textContent = name;
+    paintHeading(section, ready, pulls.length);
+  }
+
+  function paintHeading(section: Section, ready: number, pulls: number) {
+    const { view } = state;
+    const merge = section === "merge" && view !== undefined;
+    const [name, summary] =
+      merge && !pulls ? nothingToMerge : headings[section];
+    const counted = merge && pulls ? String(ready) : "";
+    setText(heading, name);
+    setText(count, counted);
+    count.hidden = !counted;
     const work = section === "work";
-    const hosts =
-      work && state.authority?.fleetScope === "all"
-        ? view?.health.activeHosts
-        : undefined;
-    const said =
-      hosts === undefined
-        ? summary
-        : `${summary} · ${hosts} ${hosts === 1 ? "host" : "hosts"} online`;
-    if (hint.textContent !== said) hint.textContent = said;
-    const partial = view?.health.degradedSources.length
-      ? work
-        ? " · Source coverage is partial"
-        : " Source coverage is partial."
-      : "";
-    if (gaps.textContent !== partial) gaps.textContent = partial;
+    setText(hint, summary + (work ? hostsOnline(state) : ""));
+    const gap = work
+      ? " · Source coverage is partial"
+      : " Source coverage is partial.";
+    setText(gaps, view?.health.degradedSources.length ? gap : "");
   }
 
   function paint() {
@@ -276,7 +303,7 @@ function mountRelay(
       .filter(Boolean)
       .join(" ");
     condition.hidden = !message;
-    if (condition.textContent !== message) condition.textContent = message;
+    setText(condition, message);
     if (!shown) return;
     refresh();
     detailUpdate();
@@ -301,7 +328,6 @@ function mountRelay(
       const clear = relayHref(route.section);
       history.replaceState(history.state, "", clear);
       route = relayRoute(clear);
-      autoSelect = false;
       rebuild();
     }
     palette.update(
@@ -316,9 +342,8 @@ function mountRelay(
       const prior = route;
       route = relayRoute(location.hash);
       if (route.section !== prior.section || route.epicId !== prior.epicId) {
-        autoSelect = route.section === "merge" && !route.workId;
         rebuild();
-      } else if (prior.workId && !route.workId) autoSelect = false;
+      }
       paint();
       const opener =
         prior.workId && !route.workId && route.section === prior.section
@@ -329,7 +354,7 @@ function mountRelay(
       if (route.workId) {
         const panel = grid.querySelector<HTMLElement>(".work-detail");
         panel?.focus({ preventScroll: true });
-        if (narrow.matches || (route.section === "work" && oneColumn.matches))
+        if (narrow.matches || ownPage.get(route.section)?.matches)
           panel?.scrollIntoView({ block: "start" });
       } else if (opener) {
         // Back where the item was opened from, in a list that may be long.
@@ -359,7 +384,7 @@ function mountRelay(
     },
     { signal },
   );
-  for (const query of [narrow, oneColumn])
+  for (const query of [narrow, ...ownPage.values()])
     query.addEventListener("change", paint, { signal });
   const syncConnection = () => {
     vault.check();

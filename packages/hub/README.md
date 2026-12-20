@@ -437,15 +437,20 @@ names another one as `state`. Name every program by its absolute path:
   },
   "repositories": { "acme/app": "/srv/jig/clones/app" },
   "execution": {
-    "model": "<model>",
-    "effort": "high",
+    "model": "claude-opus-5-5",
+    "effort": "medium",
     "procedure": "do-item",
-    "minutes": 120
+    "minutes": 45
   },
   "git": "/usr/bin/git",
   "gh": "/usr/bin/gh"
 }
 ```
+
+The agent reads the repository's `AGENTS.md` (or `CLAUDE.md`) and runs the
+checks it finds there, so give `minutes` room for your quick checks as well as
+for the change. `claude-opus-5-5` at `medium` effort with 45 minutes is a good
+start; work that only takes a few lines also goes well at `low`.
 
 The program path and the two digests are in the harness's installation record,
 `~/.jig/harness/installation.json`. Each repository
