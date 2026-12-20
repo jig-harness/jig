@@ -255,11 +255,14 @@ test("private MCP permits only generated tools and rejects personal writes by se
         tools: { name: string; description: string; inputSchema: unknown }[];
       };
     };
-    // No host is told to stop yet, so neither tool may read as if it were.
-    for (const name of ["hub_work_hold", "hub_work_stop"])
+    // A stop reaches a running agent, and a hold does not.
+    for (const [name, effect] of [
+      ["hub_work_hold", "already running finishes"],
+      ["hub_work_stop", "already running is ended"],
+    ] as const)
       expect(
         body.result.tools.find((item) => item.name === name)?.description,
-      ).toContain("does not interrupt work that is already running");
+      ).toContain(effect);
     expect(
       body.result.tools.find((item) => item.name === "hub_work_retry")
         ?.inputSchema,

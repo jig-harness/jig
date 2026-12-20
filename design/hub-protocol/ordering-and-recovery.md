@@ -761,13 +761,23 @@ manual administrator re-approval:
 
 **Stop/hold propagation and quarantine/outage handling for running workers:**
 
-- When `work.stop` or `work.hold` commits, the hub immediately pushes
+- When `work.stop` commits, the hub immediately pushes
   `work.stopped` on `host.feed` (`OP-HOST-01`) and returns `status: "work-stopped"`
-  on the host's next `lease.renew` (`OP-HOST-05`). Upon receiving either signal
-  (or `lease-lost` / `lease-expired`), the dispatcher sends `worker.cancel`
+  with `stopReason: "stop"` on the host's next `lease.renew` (`OP-HOST-05`).
+  Upon receiving either signal (or `lease-lost` / `lease-expired`), the dispatcher sends `worker.cancel`
   (`OP-WORK-10`) over `stdin` with a bounded cleanup deadline (default 15s),
   force-kills uncooperative workers on cleanup expiry, retains local capacity
   until verified process exit, and reports `work.result (aborted)`.
+- When `work.hold` commits, the next `lease.renew` extends the lease and answers
+  `status: "work-stopped"` with `stopReason: "hold"` and the new
+  `leaseExpiresAtMs`. The running worker finishes. The hub refuses every
+  `effect.reserve` and `effect.consume` of the attempt until `work.release`, so
+  the publisher waits, also between a push and its pull request, and goes on
+  after the release.
+- An attempt whose `work.result (proposed)` is recorded has no worker any more.
+  Its publication waits for approval or a release as long as it takes, and
+  `lease.renew` from the same incarnation extends its lease also after it ran
+  out during a hub outage. The attempt still holds its exclusive targets.
 - **During 6-minute quarantine or hub outage:** Because quarantine (6 minutes)
   matches/exceeds the 5-minute lease + 60-second drain, any running worker whose
   lease cannot be renewed before `leaseExpiresAtMs` is **not** silently

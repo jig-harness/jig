@@ -8,7 +8,7 @@ recorded messages. Its fixtures cannot answer in production.
 The branch serves host enrollment and identity, viewer sessions and tokens,
 signed source webhooks and private intake, the offer feed and work claims,
 lease renewal and release, effect reservation, consumption and settlement,
-work results, and scoped viewer reads and commands. The
+work results, and scoped viewer reads and commands, including retry. The
 [coverage map](coverage.md#batches) records batch completion separately
 from partial deliveries and tracks the evidence still due.
 
@@ -108,7 +108,8 @@ faulty field as written.
 
 When a batch finishes its production handlers, record its status and fill
 its case rows. The verifier reports outstanding case rows from open batches
-and fails when a merged batch owes a cutover Hub case. Update proof and replay
+and fails when a merged batch owes a cutover Hub case. It lists the
+documented exception for the CLI watch output. Update proof and replay
 cells when the corresponding evidence can be checked.
 
 The evidence readers are code, not discovery over the tree: the check

@@ -1,6 +1,7 @@
-// Scope: keeping one lease while its attempt runs. Work goes on only while the
-// hub says so: any other answer, or none for too long, stops it while the
-// lease still covers the cleanup.
+// Scope: keeping one lease while its attempt runs. A worker goes on only while
+// the hub says so: any other answer, or none for too long, stops it while the
+// lease still covers the cleanup. Once the worker has ended, its proposal may
+// wait for the hub as long as it takes.
 import type { HostClock } from "../enrollment/hub-client.ts";
 import { type CancelReason, CLEANUP_MS } from "./harness.ts";
 import {
@@ -25,6 +26,12 @@ const CANCELS: Record<Exclude<Renewal["status"], "renewed">, CancelReason> = {
   "quarantine-active": "quarantine-active",
 };
 
+/** What says nothing against a proposal, which no worker can harm any more. */
+const PASSING: readonly Renewal["status"][] = [
+  "lease-expired",
+  "quarantine-active",
+];
+
 /** Resolves after `ms`, or as soon as `signal` ends. */
 export async function pause(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return;
@@ -46,10 +53,16 @@ export function keepLease(
   const over = new AbortController();
   let wake = new AbortController();
   let cutoff: ReturnType<typeof setTimeout> | undefined;
+  let hasWorker = true;
+  let isHeld = false;
+  let { endsAtMs } = grant;
+  let retryMs = RETRY_MS;
 
-  /** End the work in time for its cleanup, also while the hub is being asked. */
-  function runsUntil(endsAtMs: number) {
+  /** End the worker in time for its cleanup, also while the hub is asked. */
+  function runsUntil(atMs: number) {
+    endsAtMs = atMs;
     clearTimeout(cutoff);
+    if (!hasWorker) return;
     cutoff = setTimeout(
       () => {
         over.abort();
@@ -59,22 +72,34 @@ export function keepLease(
     );
   }
 
+  /** A longer pause after each failure, up to that between two renewals. */
+  function later(): number {
+    const waitMs = retryMs;
+    retryMs = Math.min(retryMs * 2, RENEW_MS);
+    return waitMs;
+  }
+
   /** How long until the next renewal, or undefined when the work must stop. */
   async function renew(): Promise<number | undefined> {
+    let renewal: Renewal;
     try {
-      const renewal = await hub.renew(grant);
-      if (over.signal.aborted) return undefined;
-      if (renewal.status !== "renewed") {
-        stop(CANCELS[renewal.status]);
-        return undefined;
-      }
-      runsUntil(renewal.endsAtMs);
-      return RENEW_MS;
+      renewal = await hub.renew(grant);
     } catch (error) {
-      if (mayAnswerLater(error)) return RETRY_MS;
+      if (mayAnswerLater(error)) return later();
       stop("lease-lost");
       return undefined;
     }
+    if (over.signal.aborted) return undefined;
+    const { status, stopReason } = renewal;
+    isHeld = status === "work-stopped" && stopReason === "hold";
+    if (status !== "renewed" && !isHeld) {
+      if (!hasWorker && PASSING.includes(status)) return later();
+      stop(CANCELS[status]);
+      return undefined;
+    }
+    retryMs = RETRY_MS;
+    runsUntil(renewal.endsAtMs);
+    return RENEW_MS;
   }
 
   async function keep() {
@@ -94,6 +119,14 @@ export function keepLease(
   return {
     /** Ask the hub now whether the work may go on. */
     renewNow: () => wake.abort(),
+    /** The worker has ended. Only the hub's word ends the attempt from now. */
+    workerEnded() {
+      hasWorker = false;
+      clearTimeout(cutoff);
+    },
+    /** Why the attempt may not act now, although it is not over. */
+    obstacle: (): "hold" | "hub" | undefined =>
+      isHeld ? "hold" : clock.now() >= endsAtMs ? "hub" : undefined,
     async [Symbol.asyncDispose]() {
       over.abort();
       clearTimeout(cutoff);
@@ -101,3 +134,5 @@ export function keepLease(
     },
   };
 }
+
+export type KeptLease = ReturnType<typeof keepLease>;

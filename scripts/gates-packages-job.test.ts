@@ -393,6 +393,14 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
       "read the bound repository's work with the installed client and no host",
     ],
     [
+      "first-run.test.ts",
+      "take an issue from dispatch to one draft pull request, and then the next issue",
+    ],
+    [
+      "first-run.test.ts",
+      "do nothing twice when the Hub, the dispatcher or the harness is killed",
+    ],
+    [
       "hub-merge-readiness.test.ts",
       "a Hub restart keeps the comparison and original readiness expiry",
     ],

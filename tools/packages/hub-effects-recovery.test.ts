@@ -11,6 +11,10 @@ import type { EffectTry } from "../../packages/dispatcher/src/effects/journal.ts
 import { MAX_TRIES } from "../../packages/dispatcher/src/effects/ledger.ts";
 import { EnrollmentFailure } from "../../packages/dispatcher/src/enrollment/failure.ts";
 import { openAdministration } from "../../packages/hub/src/program/administration-channel.ts";
+import {
+  type EffectEscalateReply,
+  isEffectEscalateReply,
+} from "../../packages/protocol/src/contract/entry.ts";
 import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import {
   attemptOnHub,
@@ -19,11 +23,21 @@ import {
   launch,
   launched,
   opened,
+  openLedger,
   pullRequest,
   push,
   pushed,
   recordProposal,
 } from "./hub-effects-fixture.ts";
+
+import { enrollmentScratch, openHub } from "./hub-enrollment-fixture.ts";
+import { ask, asAlice, frame, terms } from "./hub-viewer-requests.ts";
+import {
+  claimedWork,
+  LEASE,
+  repositories,
+  WORK,
+} from "./hub-work-result-fixture.ts";
 
 type On = Awaited<ReturnType<typeof attemptOnHub>>;
 /** A push to whichever branch. */
@@ -447,6 +461,75 @@ test("an effect that the Hub already escalated is not escalated again", async ()
   expect(await ledger.recover()).toMatchObject([
     { outcome: { state: "uncertain", reported: true } },
   ]);
+});
+
+test("the signed escalation preserves exclusivity at the pending Inbox projection boundary", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub", { repositories });
+  const { client, signer } = await claimedWork(hub, scratch);
+  const lease = {
+    workId: WORK,
+    attempt: 1,
+    leaseId: LEASE,
+    grantRevision: 1,
+    evidenceRevision: 1,
+  };
+  recordProposal(hub, lease);
+  await hub.admin.allowViewer(terms);
+
+  let escalated: EffectEscalateReply["payload"] | undefined;
+  using ledger = openLedger(
+    join(scratch.directory, "host"),
+    "hub",
+    scratch.clock.now,
+    {
+      wrap: (writer) => ({
+        ...writer,
+        async consume(payload) {
+          const admitted = await writer.consume(payload);
+          const escalation = frame("effect.escalate", {
+            idempotencyKey: "escalate-inbox",
+            reservationId: payload.reservationId,
+            invocationId: payload.invocationId,
+            reason: "ambiguous-network-timeout",
+            observedStateSummary: "The call ended without an answer",
+            escalatedAtMs: scratch.clock.now(),
+          });
+          const { payload: result } = await client.signed(
+            "/v1/effect/escalate",
+            escalation,
+            signer(),
+            isEffectEscalateReply,
+          );
+          escalated = result;
+          return admitted;
+        },
+      }),
+    },
+  );
+  await ledger.perform(lease, push, () => {
+    throw new EnrollmentFailure("hub-unreachable", "No destination reply");
+  });
+  assert(escalated);
+  expect(
+    await ledger.hub.status({ reservationId: escalated.reservationId }),
+  ).toMatchObject({ state: "escalated", exclusivityHeld: true });
+  const snapshot = await ask(
+    hub,
+    "feed",
+    "/feed/snapshot",
+    asAlice,
+    frame("viewer.snapshot", { views: ["work", "inbox"] }),
+  );
+  expect(snapshot, `Inbox item ${escalated.inboxItemId}`).toMatchObject({
+    status: 200,
+    payload: {
+      rows: expect.arrayContaining([expect.objectContaining({ workId: WORK })]),
+      // The Inbox projection is owed in #3797. The independent contract
+      // case separately requires this item, using the ID from the reply.
+      inbox: [],
+    },
+  });
 });
 
 test("a host that sees its write after the owner decided keeps what it saw", async () => {

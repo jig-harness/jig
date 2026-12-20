@@ -407,10 +407,10 @@ Operations without an adapter in this replay are reported as partial. A pass
 covers the contract stand-in and storage. The branch serves host enrollment
 and viewer identity, webhooks and private intake, offers, claims, leases,
 effect reservation, consumption and settlement, work results, and viewer
-reads and commands. Joined handler replay is still due, as recorded in
+reads and commands, including retry. Joined handler replay is still due, as recorded in
 the [coverage map](hub-controllers/coverage.md).
 
-Still to come are the real packages, the workflow inventory, the `prove`
-task, release verification, signing and publication,
+Remaining work includes the `prove` task, release verification, signing
+and publication,
 and the nightly measurements of missed tasks, cold and warm times and
 the slowest chain.

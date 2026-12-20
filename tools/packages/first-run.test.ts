@@ -1,0 +1,322 @@
+// Scope: the first run as its owner sees it, through the installed programs:
+// an offered issue becomes an attempt, a proposal, an approval and one draft
+// pull request, and then the next issue does. Whatever is killed, stopped or
+// held on the way, there are never two agents, two pushes or two pull requests.
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { eventually, hasUserManager } from "./dispatcher-host-fixture.ts";
+import { type FirstRun, openFirstRun } from "./first-run-fixture.ts";
+import { skipsIsolation } from "./harness/isolated-host.ts";
+import {
+  agentEvent,
+  agentLog,
+  isolatedProcesses,
+  planAgent,
+  signalIsolatedAgent,
+  USAGE_LINE,
+} from "./harness/session.ts";
+import { SIGN_IN, startSuite, type Suite } from "./harness/suite.ts";
+import {
+  type Program,
+  provisionAnchor,
+  withProgram,
+} from "./hub-program-install.ts";
+
+const SLOW = 240_000;
+/** The Hub admits nothing in its first six minutes. */
+const HOLD_MS = 360_000;
+
+const postgres = process.env.JIG_HUB_POSTGRES_TEST_URL;
+const isSkipped =
+  !postgres || !hasUserManager || skipsIsolation("the first run");
+
+let suite: Suite;
+beforeAll(async () => {
+  if (isSkipped) return;
+  suite = await startSuite({ managed: true });
+}, SLOW);
+afterAll(() => suite?.stop());
+
+const started = () =>
+  agentLog(suite).filter(({ event }) => event === "started").length;
+
+/** What the agent leaves of an issue, at once or when it is told to. */
+function plan(world: FirstRun, text: string, stays = false) {
+  planAgent(suite, {
+    files: {
+      "a.patch": world.forge.patchOf(text),
+      "pr.json": JSON.stringify({
+        title: text.trim(),
+        body: "Why.",
+        draft: true,
+      }),
+      "jig-result.json": JSON.stringify({
+        schema: "jig-worker-result/v1",
+        summary: "Said more.",
+        artifacts: [
+          { artifactId: "patch", kind: "patch", relativePath: "a.patch" },
+          { artifactId: "pr", kind: "pr-draft", relativePath: "pr.json" },
+        ],
+        proposedBranch: "main",
+      }),
+    },
+    stdout: USAGE_LINE,
+    ...(stays ? { stays: "until signalled" } : {}),
+  });
+}
+
+/** Everything set up, with the Hub's first minutes over. */
+async function withFirstRun(
+  run: (
+    world: FirstRun,
+    serve: (
+      walk: () => Promise<void>,
+      options?: { crash: boolean },
+    ) => Promise<unknown>,
+  ) => Promise<void>,
+) {
+  await withProgram(async (program: Program) => {
+    const { config, clock } = program;
+    await using world = await openFirstRun(suite, program);
+    const { sources } = world;
+    const anchor = await provisionAnchor(postgres ?? "");
+    writeFileSync(config.recoveryUrlFile, anchor.writer);
+    writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
+    program.run("provision", { sources });
+    clock.set(-HOLD_MS);
+    await run(world, (walk, options) =>
+      program.serve(
+        async (listeners) => {
+          world.hubIsAt(listeners);
+          clock.set(0);
+          await walk();
+        },
+        { ...world.apis.start, overrides: { sources }, ...options },
+      ),
+    );
+  });
+}
+
+test.skipIf(isSkipped)(
+  "take an issue from dispatch to one draft pull request, and then the next issue",
+  async () => {
+    await withFirstRun(async (world, serve) => {
+      const { forge } = world;
+      const waits = (issue: number) =>
+        world
+          .events()
+          .filter(
+            ({ event, workId }) =>
+              event === "waiting" && String(workId).endsWith(`:${issue}`),
+          )
+          .map((event) => event.for)
+          // How a hold first shows depends on who hears of it first.
+          .filter((reason) => reason !== "evidence");
+      await serve(async () => {
+        await world.enroll();
+        world.startUnit();
+        await world.event("following");
+
+        // One issue, held before the push and between push and pull request.
+        world.openIssue(12);
+        plan(world, "The sample, and more.\n");
+        await world.dispatch(12);
+        const proposal = await world.waiting(12, "approval");
+        expect(started()).toBe(1);
+        expect(world.ghEnvironment()).not.toContain(SIGN_IN);
+        await world.control("hold", 12);
+        world.approve(proposal);
+        await world.waiting(12, "release");
+        expect(forge.branches()).toEqual([]);
+        forge.afterPush = () => world.control("hold", 12);
+        await world.control("release", 12);
+        await eventually("the push", () => forge.pushes === 1);
+        await eventually("a second hold", () => waits(12).length === 3);
+        expect(waits(12)).toEqual(["approval", "release", "release"]);
+        expect(forge.pulls).toEqual([]);
+        forge.afterPush = () => undefined;
+        await world.control("release", 12);
+        await world.event("released", 12);
+        expect(forge.pulls).toMatchObject([
+          {
+            draft: true,
+            title: "The sample, and more.",
+            head: "jig/issue-12-1",
+            base: "main",
+          },
+        ]);
+        expect(forge.show("jig/issue-12-1:README.md")).toBe(
+          "The sample, and more.",
+        );
+        expect(world.attempts(12)).toEqual(["completed"]);
+        expect(world.effects(12)).toEqual([
+          "1 launch settled",
+          "1 git.push confirmed-applied",
+          "1 forge.write confirmed-applied",
+        ]);
+        expect(await world.dispatch(12, 1)).toStartWith("work-completed:");
+
+        // The push of the next one is lost. Its owner finds that it never
+        // arrived, and the approved proposal is sent once more.
+        world.openIssue(13);
+        plan(world, "The sample, again.\n");
+        await world.dispatch(13);
+        forge.losesPush = true;
+        world.approve(await world.waiting(13, "approval"));
+        await world.waiting(13, "decision");
+        expect(forge.pushes).toBe(1);
+        await world.decideAbsent();
+        await world.event("released", 13);
+        expect(world.attempts(13)).toEqual(["completed"]);
+        expect(forge.pushes).toBe(2);
+        expect(forge.pulls).toHaveLength(2);
+
+        // One is stopped while it waits, so its approval is too late.
+        world.openIssue(14);
+        plan(world, "The sample, stopped.\n");
+        await world.dispatch(14);
+        const late = await world.waiting(14, "approval");
+        await world.control("stop", 14);
+        await world.event("released", 14);
+        world.approve(late, 1);
+        expect(world.attempts(14)).toEqual(["released:stopped"]);
+
+        // And one is stopped while its agent works.
+        world.openIssue(15);
+        plan(world, "The sample, once more.\n", true);
+        await world.dispatch(15);
+        await agentEvent(suite, "staying");
+        await world.control("stop", 15);
+        await world.event("released", 15);
+        expect(isolatedProcesses(suite)).toEqual([]);
+        expect(world.attempts(15)).toEqual(["released:stopped"]);
+        expect(world.proposals()).toEqual([]);
+        expect(forge.branches()).toEqual(["jig/issue-12-1", "jig/issue-13-1"]);
+        expect(forge.pulls).toHaveLength(2);
+      });
+    });
+  },
+  SLOW,
+);
+
+test.skipIf(isSkipped)(
+  "do nothing twice when the Hub, the dispatcher or the harness is killed",
+  async () => {
+    await withFirstRun(async (world, serve) => {
+      const { forge } = world;
+      /** The Hub dies when the push has arrived and nobody told it. */
+      const arrived = Promise.withResolvers<void>();
+      const gone = Promise.withResolvers<void>();
+      await serve(
+        async () => {
+          await world.enroll();
+          world.startUnit();
+          await world.event("following");
+          world.openIssue(12);
+          plan(world, "The sample, and more.\n");
+          await world.dispatch(12);
+          forge.afterPush = () => {
+            arrived.resolve();
+            return gone.promise;
+          };
+          world.approve(await world.waiting(12, "approval"));
+          await arrived.promise;
+        },
+        { crash: true },
+      );
+      forge.afterPush = () => undefined;
+      gone.resolve();
+      await world.waiting(12, "hub");
+      expect(forge.pulls).toEqual([]);
+
+      // It dies again while the next agent works, which ends without it.
+      await serve(
+        async () => {
+          await world.event("released", 12);
+          expect(world.attempts(12)).toEqual(["completed"]);
+          expect(forge.pushes).toBe(1);
+          expect(forge.pulls).toHaveLength(1);
+          expect(started()).toBe(1);
+          world.openIssue(16);
+          plan(world, "The sample, unheard.\n", true);
+          await world.dispatch(16);
+          await agentEvent(suite, "staying");
+        },
+        { crash: true },
+      );
+      signalIsolatedAgent(suite);
+      await world.waiting(16, "hub");
+      // And once more while its owner approves.
+      await serve(
+        async () => {
+          await world.waiting(16, "approval");
+        },
+        { crash: true },
+      );
+      world.approve(await world.waiting(16, "approval"));
+      await world.waiting(16, "hub");
+
+      await serve(async () => {
+        await world.event("released", 16);
+        expect(world.attempts(16)).toEqual(["completed"]);
+        expect(forge.pushes).toBe(2);
+        expect(forge.pulls).toHaveLength(2);
+        expect(world.unpublished()).toEqual([]);
+
+        // The dispatcher dies when the pull request is open and nobody knows.
+        world.openIssue(13);
+        plan(world, "The sample, again.\n");
+        forge.afterPull = () => {
+          process.kill(world.mainPid(), "SIGKILL");
+        };
+        await world.dispatch(13);
+        world.approve(await world.waiting(13, "approval"));
+        await world.event("recovered", 13);
+        await world.event("released", 13);
+        forge.afterPull = () => undefined;
+        expect(world.proposals()).toEqual([]);
+        expect(await world.dispatch(13, 1)).toStartWith("already-published:");
+        expect(world.effects(13)).toEqual([
+          "1 launch settled",
+          "1 git.push confirmed-applied",
+          "1 forge.write confirmed-applied",
+        ]);
+        expect(forge.pulls).toHaveLength(3);
+        expect(started()).toBe(1);
+
+        // The harness dies while its agent works. The unit ends the agent, and
+        // the unit's next run proves that to the Hub.
+        world.openIssue(14);
+        plan(world, "The sample, once more.\n", true);
+        await world.dispatch(14);
+        await agentEvent(suite, "staying");
+        const { process: pid } = await world.event("started", 14);
+        process.kill(Number(pid), "SIGKILL");
+        await world.event("released", 14);
+        expect(isolatedProcesses(suite)).toEqual([]);
+        expect(started()).toBe(1);
+        expect(world.attempts(14)).toEqual(["released:host-shutdown"]);
+        expect(world.effects(14)).toEqual(["1 launch settled"]);
+
+        // So nothing holds the issue, but its one attempt is spent.
+        expect(await world.dispatch(14, 1)).toStartWith("attempts-exhausted:");
+        expect(forge.pushes).toBe(3);
+
+        // The dispatcher restarts while GitHub refuses its token. The attempt
+        // is over, and what its agent made is still there.
+        world.openIssue(15);
+        plan(world, "The sample, kept.\n");
+        forge.refusesToken = true;
+        await world.dispatch(15);
+        await world.event("waiting", 15);
+        world.restartUnit();
+        await world.event("released", 15);
+        expect(world.unpublished()).toContainEqual(
+          expect.stringContaining("+The sample, kept."),
+        );
+        expect(forge.pushes).toBe(3);
+      });
+    });
+  },
+  SLOW,
+);

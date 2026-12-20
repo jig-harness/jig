@@ -29,6 +29,7 @@ import {
   createPublisher,
   type Publisher,
   type PublisherOptions,
+  type PublishRequest,
   type WorkResult,
 } from "../../packages/dispatcher/src/publisher/publish.ts";
 import { parseSettings } from "../../packages/dispatcher/src/publisher/settings.ts";
@@ -104,6 +105,8 @@ function scriptedForge(headOf: (branch: string) => string) {
     requests: [] as { method: string; path: string; authorization: string }[],
     /** Answer the next ones this way, before the pull request is made. */
     failing: [] as number[],
+    /** Answer the next reads of the pull requests this way. */
+    unread: [] as number[],
     /** Make the next pull request, and lose the answer. */
     loseAnswer: false,
   };
@@ -133,6 +136,8 @@ function scriptedForge(headOf: (branch: string) => string) {
         });
       if (pathname !== `/repos/${REPO}/pulls`)
         return Response.json({}, { status: 404 });
+      const refused = request.method === "GET" && script.unread.shift();
+      if (refused) return Response.json({}, { status: refused });
       if (request.method === "GET")
         return Response.json(
           script.pulls
@@ -171,6 +176,9 @@ function ledger(file: string, observer: () => Publisher) {
   const script = {
     /** The hub's next refusals, before anything is reserved. */
     refusals: [] as string[],
+    /** What the hub has yet to hear of: the next tries it was asked for and
+     * never answered. */
+    unheard: [] as string[],
     effects: [] as PublishEffect[],
     handOvers: [] as Kind[],
     beforeHandOver: undefined as (() => void) | undefined,
@@ -189,6 +197,8 @@ function ledger(file: string, observer: () => Publisher) {
     const { workId, attempt } = lease;
     const code = script.refusals.shift();
     if (code) return { state: "not-started", code, reported: true };
+    const step = script.unheard.shift();
+    if (step) return { state: "not-started", code: step, reported: false };
     const settle = async (): Promise<EffectOutcome> => {
       const seen = await observer().observe({
         request: { ...effect, workId, attempt },
@@ -222,13 +232,18 @@ function ledger(file: string, observer: () => Publisher) {
       return settle();
     }
     if (script.killAfter === kind) throw new Killed();
-    const step = "applied" in ended ? "applied" : "refused";
+    const state = "applied" in ended ? "applied" : "refused";
     const proof = "applied" in ended ? ended.applied : ended.refused;
-    write(kind, { step, proof });
-    return { state: step, proof, reported: true };
+    write(kind, { step: state, proof });
+    return { state, proof, reported: true };
   };
   return Object.assign(script, {
     perform,
+    /** The owner found that an effect did not happen. */
+    decideAbsent(kind: Kind) {
+      const { [kind]: _, ...others } = read();
+      writeFileSync(file, JSON.stringify(others));
+    },
     proofOf: (kind: Kind) => read()[kind]?.proof,
   });
 }
@@ -336,8 +351,9 @@ export function publisherScratch() {
   });
 
   /** What runs whenever the publisher waits. */
-  let waits: (count: number) => void = () => undefined;
+  let waits: (count: number, nowMs: number) => void = () => undefined;
   let count = 0;
+  let obstacle: PublishRequest["obstacle"] = () => undefined;
 
   return {
     root,
@@ -359,7 +375,19 @@ export function publisherScratch() {
       remote.git("checkout", "--quiet", "--", "README.md");
       return patch;
     },
-    onWait(run: (count: number) => void) {
+    /** The remote makes the next branch twice, as when git sends a push again
+     * because the connection ended before the answer. */
+    receivesTwice: () =>
+      writeFileSync(
+        join(remote.bare, "hooks", "update"),
+        '#!/bin/sh\ngit update-ref "$1" "$3"\n',
+        { mode: 0o755 },
+      ),
+    /** What keeps the attempt from acting, asked before each effect. */
+    blockedBy(reason: PublishRequest["obstacle"]) {
+      obstacle = reason;
+    },
+    onWait(run: (count: number, nowMs: number) => void) {
       waits = run;
       count = 0;
     },
@@ -381,7 +409,7 @@ export function publisherScratch() {
           nowMs += ms;
           count += 1;
           assert(count < 200, "The publisher waits for ever");
-          waits(count);
+          waits(count, nowMs);
           return Promise.resolve();
         },
       });
@@ -400,6 +428,8 @@ export function publisherScratch() {
           grantRevision: 1,
           evidenceRevision,
         }),
+        obstacle: () => obstacle(),
+        recheck: () => undefined,
         signal: stop.signal,
       };
     },
@@ -427,6 +457,7 @@ export function publisherScratch() {
       nowMs += 60_000;
     },
     openToken: () => chmodSync(tokenFile, 0o644),
+    closeToken: () => chmodSync(tokenFile, 0o600),
     async [Symbol.asyncDispose]() {
       await forge[Symbol.asyncDispose]();
       rmSync(root, { recursive: true, force: true });
