@@ -1,0 +1,16 @@
+### Added
+
+- A hosted Hub offers work to more than one enrolled host. Each issue, repair
+  round and follow-up goes to one host whose grant names its repository, that
+  has connected with that grant and has a free slot among those approved at its
+  enrollment; a round or follow-up prefers the host of the work's last attempt.
+  With several hosts, one that has not asked for its feed in two minutes gets
+  nothing new. `dispatch` refuses with `hosts-busy` when no such host has a
+  free slot, and no longer with `several-hosts`.
+
+### Fixed
+
+- An attempt whose host stopped mid-attempt no longer holds its issue for good.
+  A minute after its lease runs out, the Hub ends it as `released:lease-lapsed`
+  and gives the issue's attempt back once, so another host takes it. An attempt
+  whose result waits for its owner stays with its own host.

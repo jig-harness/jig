@@ -1,0 +1,104 @@
+// Scope: which enrolled host an offer goes to. Each offer names one host, and
+// the storage keeps one claimable offer and one open attempt per work, so two
+// hosts never hold one work. A host is chosen only while its grant names the
+// repository, it has connected with that grant, and it has a free slot: its
+// enrolled slots less the attempts it holds and the offers it may still claim.
+// A host whose process said that none of its runners can start an agent gets
+// nothing until it says otherwise. With several hosts, one that has not asked
+// for its feed lately is passed over, so work does not wait on a host that went
+// away; a single host is offered work as it always was.
+import type { StoredEnrollment } from "../storage/enrollment-records.ts";
+import type { HostLoad } from "../storage/host-load.ts";
+import type { RecoveredHubStorage } from "../storage/index.ts";
+import { grantedHosts } from "./issue-offers.ts";
+
+/** A host asks for its feed at least every 30 s while it runs. */
+const PRESENT_MS = 120_000;
+
+/** Why no host was chosen, from the least to the most specific. */
+export type NoHost =
+  /** No dispatcher host is enrolled with a grant that has not ended. */
+  | "no-host"
+  /** No such host's grant names the repository. */
+  | "outside-scope"
+  /** Each host that may serve it has not connected with its present grant. */
+  | "grant-unavailable"
+  /** Each host that may serve it has no free slot now. */
+  | "hosts-busy";
+
+export type HostChoice =
+  | { readonly host: StoredEnrollment }
+  | { readonly host?: undefined; readonly why: NoHost };
+
+type Storage = Pick<
+  RecoveredHubStorage,
+  "enrollments" | "hostLoads" | "feedAskedAt"
+>;
+
+/**
+ * The hosts as they are now, for the offers of one pass. Each offer made in
+ * the pass counts against its host's slots before the storage records it.
+ */
+export function hostChoice(storage: Storage, nowMs: number) {
+  const hosts = grantedHosts(storage.enrollments(), nowMs);
+  const loads = storage.hostLoads(hosts);
+  const taken = new Map<string, number>();
+  const several = hosts.length > 1;
+
+  const loadOf = (hostId: string): HostLoad =>
+    loads.get(hostId) ?? {
+      ready: false,
+      held: 0,
+      waiting: 0,
+      runnersOut: true,
+    };
+  const free = (host: StoredEnrollment) => {
+    const { held, waiting } = loadOf(host.hostId);
+    return host.totalSlots - held - waiting - (taken.get(host.hostId) ?? 0);
+  };
+  const present = ({ hostId }: StoredEnrollment) =>
+    !several || (storage.feedAskedAt(hostId) ?? -Infinity) > nowMs - PRESENT_MS;
+
+  /** The host for an offer in `repo`, the one named by `prefer` when it may
+   * take it, else the one with the most free slots. */
+  function pick(repo: string, prefer?: string): HostChoice {
+    if (!hosts.length) return { why: "no-host" };
+    const serving = hosts.filter(({ scope }) =>
+      scope.repositories.includes(repo),
+    );
+    if (!serving.length) return { why: "outside-scope" };
+    const ready = serving.filter(
+      (host) => loadOf(host.hostId).ready && present(host),
+    );
+    if (!ready.length) return { why: "grant-unavailable" };
+    const open = ready.filter(
+      (host) => !loadOf(host.hostId).runnersOut && free(host) > 0,
+    );
+    const [host] = open.toSorted(
+      (a, b) =>
+        Number(b.hostId === prefer) - Number(a.hostId === prefer) ||
+        free(b) - free(a) ||
+        loadOf(a.hostId).held - loadOf(b.hostId).held ||
+        a.hostId.localeCompare(b.hostId),
+    );
+    return host ? { host } : { why: "hosts-busy" };
+  }
+
+  return {
+    pick,
+    /** The repositories that some host may be offered work in now. */
+    servedRepositories(): ReadonlySet<string> {
+      return new Set(
+        hosts
+          .filter((host) => loadOf(host.hostId).ready && present(host))
+          .flatMap(({ scope }) => scope.repositories),
+      );
+    },
+    /** An offer to the host was recorded in this pass. */
+    took(hostId: string): void {
+      taken.set(hostId, (taken.get(hostId) ?? 0) + 1);
+    },
+  };
+}
+
+export type HostChoices = ReturnType<typeof hostChoice>;

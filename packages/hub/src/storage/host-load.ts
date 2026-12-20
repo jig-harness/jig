@@ -1,0 +1,110 @@
+// Scope: what the choice of a host for an offer reads of each enrolled host:
+// whether it may claim with its present grant, the attempts it holds, the
+// offers it may still claim, and whether its process said that none of its
+// runners can start an agent. A host's feed requests are kept in memory only:
+// they say who is there now, which a restart of the Hub cannot know anyway.
+import { sql } from "drizzle-orm/sql";
+import {
+  first,
+  type Queries,
+  readQuery,
+  safeInteger,
+  storedInteger,
+} from "./connection.ts";
+import type { StoredEnrollment } from "./enrollment-records.ts";
+import { claimable, type PendingOffer } from "./offers.ts";
+import { hostGrantMatches, hostPartition, parseStoredJson } from "./records.ts";
+
+export interface HostLoad {
+  /** The host has connected with its present grant, so it may claim. */
+  readonly ready: boolean;
+  /** Its attempts that have not ended, a proposal waiting for its owner too. */
+  readonly held: number;
+  /** The offers to it that it may still claim. */
+  readonly waiting: number;
+  /** Its newest status says that it holds nothing and no runner can start. */
+  readonly runnersOut: boolean;
+}
+
+type Host = Pick<
+  StoredEnrollment,
+  "hostId" | "boot" | "grantRevision" | "grantExpiresAtMs"
+>;
+
+interface StatusSample {
+  readonly availableSlots?: number;
+  readonly activeAttempts?: number;
+  readonly degraded?: boolean;
+}
+
+/** The newest status of the host's present process. */
+function runnersOut(db: Queries, { hostId, boot }: Host): boolean {
+  const row = first<{ details: string }>(
+    db,
+    sql`SELECT details FROM observation WHERE p=${hostPartition(hostId)}
+      AND source='host-status' AND event_id=${boot}
+      ORDER BY revision DESC LIMIT 1`,
+  );
+  if (!row) return false;
+  const { payload } = parseStoredJson(row.details) as {
+    payload?: StatusSample;
+  };
+  return (
+    payload?.degraded === true &&
+    payload.availableSlots === 0 &&
+    payload.activeAttempts === 0
+  );
+}
+
+function loadOf(db: Queries, host: Host, nowMs: number): HostLoad {
+  const { hostId, boot, grantRevision } = host;
+  const held = first<{ n: bigint }>(
+    db,
+    sql`SELECT count(*) AS n FROM attempt WHERE p='work' AND host_id=${hostId} AND terminal IS NULL`,
+  );
+  const pending = db.all<PendingOffer>(
+    sql`SELECT work_id,host_id,boot,grant_rev,payload FROM offer
+      WHERE p='work' AND host_id=${hostId} AND status='pending' AND expires_ms>${nowMs}`,
+  );
+  return {
+    ready: hostGrantMatches(db, "work", { hostId, boot, grantRevision, nowMs }),
+    held: storedInteger(held?.n ?? 0n, "held attempts"),
+    waiting: pending.filter((offer) => claimable(db, offer, nowMs)).length,
+    runnersOut: runnersOut(db, host),
+  };
+}
+
+export function hostLoadOperations(read: Queries, now: () => number) {
+  const askedAt = new Map<string, number>();
+  return {
+    /** Each host's load, read at one moment. */
+    hostLoads(hosts: readonly Host[]): ReadonlyMap<string, HostLoad> {
+      return readQuery(() => {
+        const nowMs = safeInteger(now(), "Hub clock");
+        return new Map(
+          hosts.map((host) => [host.hostId, loadOf(read, host, nowMs)]),
+        );
+      });
+    },
+
+    /** The host of the work's latest attempt, which a later round or
+     * follow-up of the same work prefers. */
+    lastHostOf: (workId: string): string | undefined =>
+      readQuery(
+        () =>
+          first<{ host_id: string }>(
+            read,
+            sql`SELECT host_id FROM attempt WHERE p='work' AND work_id=${workId}
+              ORDER BY attempt_no DESC LIMIT 1`,
+          )?.host_id,
+      ),
+
+    /** A host asked for its feed now. */
+    feedAsked(hostId: string): void {
+      askedAt.set(hostId, safeInteger(now(), "Hub clock"));
+    },
+
+    /** When the host last asked for its feed since this Hub started. */
+    feedAskedAt: (hostId: string): number | undefined => askedAt.get(hostId),
+  };
+}

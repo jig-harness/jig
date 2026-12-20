@@ -1,14 +1,13 @@
 // Scope: offers made without a command. After a decision that could matter, and
 // when a stored deadline passes, the Hub evaluates every open issue with the
-// pickup label, offers the eligible ones to its host, and keeps why each of the
-// others waits. Nothing else starts an evaluation.
+// pickup label, offers each eligible one to a host that may take it, and keeps
+// why each of the others waits. Nothing else starts an evaluation.
 import type { HubClock } from "../core/clock.ts";
 import { evaluateEligibility } from "../core/eligibility/index.ts";
 import type { GithubRepository, ManagedBase } from "../intake/index.ts";
-import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import type { PickupWork, RecoveredHubStorage } from "../storage/index.ts";
+import { type HostChoices, hostChoice } from "./host-choice.ts";
 import {
-  grantedHosts,
   type InTurn,
   type IssueSource,
   pickupTerms,
@@ -22,6 +21,7 @@ import {
   keptPickup,
   UNREAD_BASE,
   withoutBase,
+  withoutHost,
 } from "./pickup-input.ts";
 
 export interface PickupOptions {
@@ -48,20 +48,16 @@ export function createPickups(options: PickupOptions) {
   const names = issueNames(source);
   const { partition } = names;
 
-  /** The only host. With none or several there is nobody to offer to. */
-  function soleHost(): StoredEnrollment | undefined {
-    const hosts = grantedHosts(storage.enrollments(), clock.wallMs());
-    return hosts.length === 1 ? hosts[0] : undefined;
-  }
-
-  const look = (host: StoredEnrollment | undefined) =>
-    storage.pickupWork({
+  /** The marked issues, and whether any host may be offered work now. */
+  const look = (choice: HostChoices): PickupWork => ({
+    ...storage.pickupWork({
       partition,
       repositoryIds: repositories.map(({ repositoryId }) => repositoryId),
       label,
       workIdOf: names.workIdOf,
-      ...(host ? { host } : {}),
-    });
+    }),
+    hostReady: choice.servedRepositories().size > 0,
+  });
 
   /** Read the dependencies that nothing ever named to the Hub, such as an
    * issue that was closed before the Hub knew its repository. */
@@ -135,10 +131,10 @@ export function createPickups(options: PickupOptions) {
   /** Look again, evaluate, and record what came of it. Answers when stored
    * time alone can change the outcome, and whether a step failed. */
   async function decide(
-    host: StoredEnrollment | undefined,
+    choice: HostChoices,
     answers: Answers,
   ): Promise<{ dueAtMs: number | null; failed: boolean }> {
-    const work = look(host);
+    const work = look(choice);
     const result = evaluateEligibility(eligibilityInput(names, work, answers));
     const issues = new Map(work.issues.map((issue) => [issue.workId, issue]));
     const offered: string[] = [];
@@ -148,12 +144,19 @@ export function createPickups(options: PickupOptions) {
     for (const offer of result.offers) {
       const { workId, target } = offer;
       const issue = issues.get(workId);
-      if (!host || !issue || target.targetKind !== "pickup") continue;
+      if (!issue || target.targetKind !== "pickup") continue;
       const { repository, number, ...own } = names.resolve(issue.item.item);
       const base = answers.bases.get(repository);
       if (typeof base !== "object" || target.baseSha === UNREAD_BASE) {
         waiting.push(withoutBase(offer));
         if (typeof base === "string") baseRefusals.set(workId, base);
+        failed = true;
+        continue;
+      }
+      const { host } = choice.pick(repoName(repository));
+      if (!host) {
+        // A slot frees, or a host comes back, without a decision of the Hub.
+        waiting.push(withoutHost(offer));
         failed = true;
         continue;
       }
@@ -174,6 +177,7 @@ export function createPickups(options: PickupOptions) {
         }),
       );
       offered.push(workId);
+      if (ok) choice.took(host.hostId);
       failed ||= !ok;
     }
     const kept = waiting.flatMap((item) => {
@@ -200,13 +204,13 @@ export function createPickups(options: PickupOptions) {
   /** Evaluate every marked issue once. Answers when to do it again if nothing
    * is decided until then. */
   async function evaluate(signal: AbortSignal): Promise<number | null> {
-    const host = soleHost();
-    await readBlockers(look(host), signal);
-    const work = look(host);
+    const choice = hostChoice(storage, clock.wallMs());
+    await readBlockers(look(choice), signal);
+    const work = look(choice);
     const { served, unsure } = await bindings(work);
-    const scope = host?.scope.repositories ?? [];
+    const scope = choice.servedRepositories();
     const granted = new Set(
-      repositories.filter((repository) => scope.includes(repoName(repository))),
+      repositories.filter((repository) => scope.has(repoName(repository))),
     );
     const before = { served, granted, bases: new Map() };
     const { offers } = evaluateEligibility(
@@ -217,7 +221,7 @@ export function createPickups(options: PickupOptions) {
       signal,
     );
     if (signal.aborted) return null;
-    const { dueAtMs, failed } = await decide(host, { ...before, bases });
+    const { dueAtMs, failed } = await decide(choice, { ...before, bases });
     const again = unsure || failed ? clock.wallMs() + RETRY_MS : null;
     return dueAtMs === null || again === null
       ? (dueAtMs ?? again)

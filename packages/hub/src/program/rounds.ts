@@ -1,10 +1,10 @@
 // Scope: offers of the next repair round of each pull request that the Hub's
 // own work opened. The storage decides whether there is one; this looks after
-// every decision of the Hub and offers it to the one host.
+// every decision of the Hub and offers it to a host that may take it.
 import type { HubClock } from "../core/clock.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
+import { hostChoice } from "./host-choice.ts";
 import {
-  grantedHosts,
   type InTurn,
   type IssueSource,
   OFFER_MS,
@@ -30,19 +30,21 @@ async function offerRounds(
   { storage, clock, random, inTurn }: RoundOptions,
   source: IssueSource,
 ): Promise<void> {
-  const [host, ...others] = grantedHosts(storage.enrollments(), clock.wallMs());
-  // With several hosts nobody has said which one repairs.
-  if (!host || others.length > 0) return;
+  const choice = hostChoice(storage, clock.wallMs());
+  const served = choice.servedRepositories();
   for (const repository of source.repositories) {
-    if (!host.scope.repositories.includes(repoName(repository))) continue;
+    const repo = repoName(repository);
+    if (!served.has(repo)) continue;
     const due = storage.roundsToOffer(source.forgeId, repository.repositoryId);
     if (!due.length) continue;
     const bound = await source.scope.check(
       repositorySubject(source, repository),
     );
     if (bound.kind !== "served") continue;
-    for (const workId of due)
-      await inTurn(() =>
+    for (const workId of due) {
+      const { host } = choice.pick(repo, storage.lastHostOf(workId));
+      if (!host) continue;
+      const offered = await inTurn(() =>
         storage.offerRound({
           workId,
           hostId: host.hostId,
@@ -52,6 +54,8 @@ async function offerRounds(
           lifetimeMs: OFFER_MS,
         }),
       );
+      if (offered.ok) choice.took(host.hostId);
+    }
   }
 }
 

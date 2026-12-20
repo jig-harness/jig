@@ -22,6 +22,7 @@ import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
 import { takeTurns } from "./issue-offers.ts";
 import { startFollowups } from "./followups.ts";
+import { startLapses } from "./lapses.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
 import { startPickups } from "./pickups.ts";
 import { startRounds } from "./rounds.ts";
@@ -311,6 +312,22 @@ async function serve(
   await using _pickups = startPickups(offering("pickups"));
   await using _rounds = startRounds(offering("rounds"));
   await using _followups = startFollowups(offering("followups"));
+  await using _lapses = startLapses({
+    storage: authority,
+    clock,
+    onLapse: ({ hostId, attempt, givenBack }) =>
+      logger.log({
+        level: "warn",
+        event: "hub.attempt-lapsed",
+        fields: { hostId, attempt, try: givenBack ? "given-back" : "spent" },
+      }),
+    onDefect: () =>
+      logger.log({
+        level: "error",
+        event: "hub.defect",
+        fields: { phase: "lapses" },
+      }),
+  });
   await using _upkeep = startMeasurementUpkeep({
     clock,
     storage: authority,
@@ -384,9 +401,15 @@ export async function run(command: "start" | "provision", args: string[]) {
               "pickups",
               "rounds",
               "followups",
+              "lapses",
             ],
           },
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
+        },
+        "hub.attempt-lapsed": {
+          hostId: "identifier",
+          attempt: "finite",
+          try: { codes: ["given-back", "spent"] },
         },
         "hub.source": {
           stage: {

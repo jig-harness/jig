@@ -230,6 +230,18 @@ export const withoutBase = ({
   nextDeadlineMs: null,
 });
 
+/** What an issue waits for while no host that serves it has a free slot. */
+export const withoutHost = ({
+  workId,
+  repo,
+}: Pick<WaitingItem, "workId" | "repo">): WaitingItem => ({
+  workId,
+  repo,
+  status: "waiting",
+  reasons: [{ code: "capacity-limit", scope: "global" }],
+  nextDeadlineMs: null,
+});
+
 /** What to keep of an issue that is not offered now. An offer or an attempt
  * has its own row, so only the evaluator's mark on its own offer is kept. */
 export function keptPickup(

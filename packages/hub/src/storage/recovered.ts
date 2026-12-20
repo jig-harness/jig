@@ -54,6 +54,8 @@ import {
 import { joinOperations } from "./joins.ts";
 import { measurementOperations } from "./measurement/index.ts";
 import { purgedThrough } from "./purged.ts";
+import { hostLoadOperations } from "./host-load.ts";
+import { lapseOperations } from "./lapse.ts";
 import { leaseOperations } from "./lease.ts";
 import {
   hostGrantMatches,
@@ -497,7 +499,10 @@ export async function recoverHubStorage(
         pickupOperations(writer.mutate, read, now),
         roundOfferOperations(writer.mutate, read, now),
         followupOfferOperations(writer.mutate, read, now),
-        leaseOperations(writer.mutate, now),
+        Object.assign(
+          leaseOperations(writer.mutate, now),
+          lapseOperations(writer.mutate, now),
+        ),
       ),
     ),
     controlOperations(writer.mutate, read, writer.serving, now, (failure) =>
@@ -513,6 +518,7 @@ export async function recoverHubStorage(
     Object.assign(
       workItemOperations(read, now),
       feedOperations(read, writer.keepDerived),
+      hostLoadOperations(read, now),
     ),
     {
       onDecision: writer.onDecision,
