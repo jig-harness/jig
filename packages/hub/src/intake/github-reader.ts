@@ -50,13 +50,7 @@ import {
   scopeNamespace,
   targetNamespace,
 } from "./targets.ts";
-import {
-  instantMs,
-  itemNumber,
-  type Json,
-  stableId,
-  stated,
-} from "./values.ts";
+import { instantMs, itemNumber, type Json, stableId } from "./values.ts";
 
 /** One repository this reader may ask about. Its IDs decide; its name only
  * addresses the query and may go out of date. */
@@ -367,8 +361,8 @@ export interface ListedIssues {
   readonly issues: readonly {
     readonly itemId: string;
     readonly updatedAtMs: number;
-    /** All its labels. Left out when the source did not list them all. */
-    readonly labels?: readonly string[];
+    /** All its labels, or null when the source did not list them all. */
+    readonly labels: readonly string[] | null;
   }[];
   readonly next: string | null;
 }
@@ -396,7 +390,7 @@ function listedIssue(node: unknown) {
         {
           itemId: String(number),
           updatedAtMs,
-          ...stated("labels", issueLabels(issue)),
+          labels: issueLabels(issue) ?? null,
         },
       ];
 }

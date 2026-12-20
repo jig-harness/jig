@@ -11,7 +11,7 @@ import type { StoragePort } from "./storage-port.ts";
 
 export interface IssueListerOptions {
   readonly forgeId: string;
-  readonly storage: StoragePort<"issuesToRead">;
+  readonly storage: StoragePort<"issuesToRead" | "listingStart">;
   readonly reader: {
     openIssues(
       repositoryId: string,
@@ -47,7 +47,10 @@ const ENDS_PASS: readonly CoverageGapReason[] = [
   "cancelled",
 ];
 
-type Listing = Omit<Parameters<HubStorage["issuesToRead"]>[0], "nowMs">;
+type Listing = Omit<
+  Parameters<HubStorage["issuesToRead"]>[0],
+  "nowMs" | "since"
+>;
 
 export function createIssueLister(options: IssueListerOptions): IssueLister {
   const { storage, reader, refresher, nowMs } = options;
@@ -85,8 +88,13 @@ export function createIssueLister(options: IssueListerOptions): IssueLister {
 
   return {
     async list(repositoryId, signal) {
+      const since = await storage.listingStart(partition);
       const { listing, holdUntilAtMs } = await listOpen(repositoryId, signal);
-      const due = await storage.issuesToRead({ ...listing, nowMs: nowMs() });
+      const due = await storage.issuesToRead({
+        ...listing,
+        nowMs: nowMs(),
+        since,
+      });
       let read = 0;
       for (const captured of due.slice(0, MAX_READS)) {
         // Another read of one that was read or delivered since would end an

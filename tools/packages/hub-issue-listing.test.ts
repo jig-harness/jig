@@ -176,12 +176,40 @@ test("a label that changed within the second of the last read is found", async (
   state.labels[12] = ["jig:hold"];
   expect((await list()).issues).toEqual([12]);
   expect((await list()).issues).toEqual([]);
-  // A listing that does not hold every label says nothing about them.
-  const page = { ...labelled(["more"]), pageInfo: { hasNextPage: true } };
+  // Nothing may rest on an issue with more labels than one answer holds, so it
+  // is read once to say so.
+  const more = { ...labelled(["more"]), pageInfo: { hasNextPage: true } };
   reads.answer("JigOpenIssues", () =>
-    openIssuesAnswer({ 12: EARLY, 13: EARLY }, undefined, {}, page),
+    openIssuesAnswer({ 12: EARLY, 13: EARLY }, undefined, {}, more),
   );
+  reads.answer("JigIssue", ({ variables }) =>
+    issueAnswer({ number: variables.number, updatedAt: EARLY, labels: more }),
+  );
+  expect((await list()).issues).toEqual([12, 13]);
   expect((await list()).issues).toEqual([]);
+  expect(
+    reads.storage.sourceItem(ISSUE_PARTITION, target(12))?.families.issueLabels
+      ?.coverage,
+  ).toBe("unknown");
+});
+
+test("a listing says nothing about an issue that was read while it was made", async () => {
+  using listing = await openListing({ 12: EARLY });
+  const { reads, state, list } = listing;
+  await list();
+  const before = openIssuesAnswer(state.issues);
+  reads.answer("JigOpenIssues", async () => {
+    // An issue changes and another one opens once the source has answered.
+    state.labels[12] = ["ready"];
+    for (const number of [12, 14])
+      await reads.refresher.refresh({
+        partition: ISSUE_PARTITION,
+        target: target(number),
+      });
+    return before;
+  });
+  expect(await list()).toMatchObject({ read: 0, issues: [12, 14] });
+  expect(stateOf(reads, 14)).toBe("open");
 });
 
 test("a spent quota ends the pass, and a held issue waits", async () => {

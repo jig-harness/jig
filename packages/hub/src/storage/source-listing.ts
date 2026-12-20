@@ -5,6 +5,7 @@ import { sql } from "drizzle-orm/sql";
 import {
   first,
   identifier,
+  readHead,
   type Queries,
   readQuery,
   safeInteger,
@@ -21,8 +22,8 @@ export interface ListedIssue {
   readonly itemId: string;
   /** When the source last changed the issue. */
   readonly updatedAtMs: number;
-  /** All its labels, when the source listed them all. */
-  readonly labels?: readonly string[];
+  /** All its labels, or null when the source did not list them all. */
+  readonly labels: readonly string[] | null;
 }
 
 export interface IssueListing {
@@ -32,6 +33,9 @@ export interface IssueListing {
   /** The listing holds every open issue, so a missing one is not open. */
   readonly complete: boolean;
   readonly nowMs: number;
+  /** The partition's position before the source was asked. What the Hub wrote
+   * later is as new as the listing, so only a later update time counts. */
+  readonly since: number;
 }
 
 /** The update time of the newest trusted answer about a target. */
@@ -49,6 +53,10 @@ function confirmedUpdate(db: Queries, p: string, target: string) {
 export function sourceListingOperations(db: Queries) {
   const items = sourceItemOperations(db);
   return {
+    /** Where a partition stands now, for the `since` of a listing. */
+    listingStart: (partition: string) =>
+      readHead(db, checkSourcePartition(partition))?.sequence ?? 0,
+
     /** The targets to read, as the source ordered them, then those it left
      * out, each with its newest evidence now. One whose last read failed stays
      * out until its hold ends. */
@@ -62,16 +70,22 @@ export function sourceListingOperations(db: Queries) {
           return [issueItem(namespace, identifier(issue.itemId)), issue];
         }),
       );
+      const since = safeInteger(listing.since, "listing start");
       /** A source may state its update times in whole seconds, so a second
        * change within one shows in the labels only. */
-      const relabelled = (target: string, labels: readonly string[]) => {
+      const relabelled = (
+        target: string,
+        labels: readonly string[] | null,
+      ): boolean => {
         const item = items.sourceItem(p, target);
         const { issueLabels } = item?.families ?? {};
+        if (!item || !issueLabels || issueLabels.coverage === "unknown")
+          return false;
+        const stored = new Set(item.labels);
         return (
-          !!item &&
-          !!issueLabels &&
-          issueLabels.coverage !== "unknown" &&
-          new Set(labels).symmetricDifference(new Set(item.labels)).size > 0
+          item.evidenceRevision <= since &&
+          (labels === null ||
+            new Set(labels).symmetricDifference(stored).size > 0)
         );
       };
       const held = (target: string) => {
@@ -83,7 +97,7 @@ export function sourceListingOperations(db: Queries) {
           const known = confirmedUpdate(db, p, target);
           return known === undefined ||
             known < issue.updatedAtMs ||
-            (issue.labels && relabelled(target, issue.labels))
+            relabelled(target, issue.labels)
             ? [target]
             : [];
         });
@@ -91,7 +105,8 @@ export function sourceListingOperations(db: Queries) {
           ? db
               .all<{ item: string }>(
                 sql`SELECT item FROM source_item WHERE p=${p} AND source_kind='issue'
-                  AND source_state='open' AND json_extract(item,'$[0]')=${namespace}
+                  AND source_state='open' AND evidence_rev<=${since}
+                  AND json_extract(item,'$[0]')=${namespace}
                   ORDER BY item`,
               )
               .map(({ item }) => storedIdentifier(item))
