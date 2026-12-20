@@ -491,11 +491,18 @@ point it at the `stable` branch where the sync lets you choose one.
 
 ## Antigravity CLI
 
-Use Antigravity CLI (`agy`) for interactive Jig sessions. Google restricts
-third-party wrappers around consumer Antigravity accounts, so start and drive
-your own session. For an unattended Jig review loop, have a scheduler
-of your own run `drive-pr` in an agent that allows unattended use.
-[Google Antigravity frequently asked questions](https://antigravity.google/docs/faq/)
+Use Antigravity CLI (`agy`) for interactive Jig sessions. Opt-in bounded
+read-only headless passes (`agy -p`, CLI `>= 1.5.30`) run through the
+standalone harness and host dispatcher admission path on an isolated Linux
+execution host bound to one named user's own eligible seat; the plugin's
+`drive-pr` pass route does not register Antigravity until its launch boundary
+can enforce the same read-only settings and admission. Keep Google sign-in
+inside the native Antigravity client's isolated profile; never proxy raw model
+inference through Antigravity, never share, pool or resell a personal seat, and
+never route Google consumer logins through third-party harnesses. For an
+unattended read-write review loop, run `drive-pr` in an agent whose policy
+and permissions allow it.
+[Google Antigravity frequently asked questions](https://antigravity.google/docs/faq/#can-i-use-antigravity-cli-headless-mode-from-another-harness-or-share-accounts)
 
 Install Bun, Git and Antigravity CLI first. Tracker and review commands also
 need the credentials and tools listed under [Requirements](#requirements).

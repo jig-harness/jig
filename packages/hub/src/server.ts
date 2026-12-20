@@ -1,8 +1,10 @@
 import { createServer } from "node:http";
+import type { Server as NetServer } from "node:net";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { reportDefect } from "./server/defect.ts";
 import { type DispatchContext, dispatch } from "./server/dispatch.ts";
+import { takeOver } from "./server/takeover.ts";
 import { relayFrame } from "./server/relay.ts";
 import { createChallengeQuota, createLanes } from "./server/lanes.ts";
 import { type Failure, failed, type Outcome } from "./server/outcome.ts";
@@ -37,6 +39,13 @@ import type {
 import { readHeaders } from "./server/wire.ts";
 
 export type { Failure, Outcome } from "./server/outcome.ts";
+export {
+  createSourceIntakeHandlers,
+  type IntegrationIdentity,
+  type IntegrationIntakeGrant,
+  type IntegrationSourceBinding,
+  type SourceIntakeOptions,
+} from "./server/intake.ts";
 export { HUB_SCHEMA_VERSION } from "./storage/version.ts";
 export type {
   HostCredential,
@@ -190,7 +199,7 @@ function listenerServer(
       const correlation: ReplyCorrelation = {};
       try {
         const frame =
-          (relay && relayFrame(context, listener, request, relay)) ??
+          (relay && (await relayFrame(context, listener, request, relay))) ??
           (await requestFrame(context, listener, request, correlation));
         writeFrame(
           response,
@@ -238,13 +247,20 @@ async function bind(
   server: Server,
   listener: HubListener,
   address: HubAddress,
+  reservation?: NetServer,
 ): Promise<Outcome<URL, Failure<"listener-bind-failed">>> {
   const { promise, resolve, reject } = Promise.withResolvers<void>();
   server.once("error", reject);
   try {
-    server.listen({ host: address.hostname, port: address.port }, resolve);
+    if (reservation) {
+      // Take over a socket that has been listening since before the fence moved.
+      takeOver(server, reservation);
+      resolve();
+    } else {
+      server.listen({ host: address.hostname, port: address.port }, resolve);
+    }
     await promise;
-    const bound = server.address();
+    const bound = reservation ? reservation.address() : server.address();
     if (!bound || typeof bound === "string") {
       return failed(
         "listener-bind-failed",
@@ -268,6 +284,7 @@ async function close(
   server: Server,
   listener: HubListener,
   drainMs: number,
+  reservation?: NetServer,
 ): Promise<HubStopOutcome> {
   return await new Promise((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -288,6 +305,18 @@ async function close(
       }
     }
     try {
+      if (reservation) {
+        // The Hub's server never listened itself: the reservation accepts, and
+        // ends once every connection it handed over has ended.
+        server.close(() => undefined);
+        reservation.close(() => {
+          clearTimeout(timer);
+          resolve({ ok: true, value: undefined });
+        });
+        if (drainMs > 0) timer = setTimeout(forceClose, drainMs);
+        else forceClose();
+        return;
+      }
       server.close((error) => {
         clearTimeout(timer);
         if (
@@ -369,11 +398,21 @@ export async function startHub(
   let stopped: Promise<HubStopOutcome> | undefined;
   function stop(drainMs = 0): Promise<HubStopOutcome> {
     accepting = false;
-    stopped ??= Promise.all(
-      Array.from(servers, ([listener, server]) =>
-        close(server, listener, drainMs),
+    const reservations = options.reservations ?? {};
+    stopped ??= Promise.all([
+      ...Array.from(servers, ([listener, server]) =>
+        close(server, listener, drainMs, reservations[listener]),
       ),
-    ).then((outcomes): HubStopOutcome => {
+      // A reservation no listener took over still ends with this start.
+      ...Object.entries(reservations)
+        .filter(([listener]) => !servers.has(listener as HubListener))
+        .map(
+          ([, held]) =>
+            new Promise<HubStopOutcome>((done) =>
+              held.close(() => done({ ok: true, value: undefined })),
+            ),
+        ),
+    ]).then((outcomes): HubStopOutcome => {
       const failures = outcomes.flatMap((outcome) =>
         outcome.ok ? [] : [outcome.failure],
       );
@@ -412,7 +451,12 @@ export async function startHub(
     for (const [listener, address] of addresses) {
       const server = listenerServer(context, listener, options.relay);
       servers.set(listener, server);
-      const bound = await bind(server, listener, address);
+      const bound = await bind(
+        server,
+        listener,
+        address,
+        options.reservations?.[listener],
+      );
       if (!bound.ok) return await rollback(bound.failure);
       listeners[listener] = bound.value;
     }

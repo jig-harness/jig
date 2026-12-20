@@ -11,7 +11,7 @@ import type { SpecAdapter } from "../spec/adapter.ts";
 import { bodyAdapter } from "../spec/adapters/body.ts";
 import { checkedFiles } from "../spec/files.ts";
 import { checkPath } from "../spec/references.ts";
-import { resolveSpec } from "../spec/resolve.ts";
+import { type Expiry, resolveSpec } from "../spec/resolve.ts";
 import { issue, only, put, scratchRepo, stub } from "./spec-helpers.ts";
 
 describe("a folder reference", () => {
@@ -733,9 +733,21 @@ test("an adapter that does not answer by the deadline is given up on, its signal
   const { root } = scratchRepo("spec-safety-");
   put(root, "notes/a.md", "AC-1 x\n");
   const aborted: string[] = [];
+  // The deadline passes when a call hangs, not after a stretch of the clock a
+  // busy machine could spend on the real work (checking the file) instead.
+  const waiting = new Set<() => void>();
+  const expire: Expiry = () => {
+    let end: (() => void) | undefined;
+    const promise = new Promise<void>((resolve) => {
+      end = resolve;
+      waiting.add(resolve);
+    });
+    return { promise, cancel: () => end && waiting.delete(end) };
+  };
   const hang = (what: string, signal: AbortSignal) =>
     new Promise<never>(() => {
       signal.addEventListener("abort", () => aborted.push(what));
+      for (const end of waiting) end();
     });
   const slowDetect: SpecAdapter = {
     ...stub("slow", "slow"),
@@ -749,6 +761,7 @@ test("an adapter that does not answer by the deadline is given up on, its signal
     registry: [slowDetect, slowRead],
     config: only("slow", "notes"),
     deadlineMs: 50,
+    expire,
   });
   expect(result.sources).toEqual([]);
   expect(result.unresolved).toEqual([
@@ -757,6 +770,34 @@ test("an adapter that does not answer by the deadline is given up on, its signal
   ]);
   expect(aborted.sort()).toEqual(["detect", "read"]);
 });
+
+test("a call without an expiry of its own ends once deadlineMs have passed", async () => {
+  const { root } = scratchRepo("spec-safety-");
+  let wasAborted = false;
+  // Nothing but the hanging call is under the deadline, so a busy machine can
+  // only make the real timer late.
+  const slow: SpecAdapter = {
+    ...stub("slow", "slow"),
+    detect: (_root, signal) =>
+      new Promise<never>(() => {
+        signal.addEventListener("abort", () => {
+          wasAborted = true;
+        });
+      }),
+  };
+  const started = performance.now();
+  const result = await resolveSpec(issue(""), root, {
+    registry: [slow],
+    config: only("slow"),
+    deadlineMs: 50,
+  });
+  // A timer may fire a fraction of a millisecond early.
+  expect(performance.now() - started).toBeGreaterThan(45);
+  expect(result.unresolved).toEqual([
+    "slow adapter (could not tell whether its layout is present: no answer within 0.05 seconds)",
+  ]);
+  expect(wasAborted).toBe(true);
+}, 10_000);
 
 test("a source whose lists share an id is refused, since both would get one key", async () => {
   const { root } = scratchRepo("spec-safety-");

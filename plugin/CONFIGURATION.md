@@ -196,8 +196,8 @@ field only to override the derivation:
 
 | Field | Type | When absent | Read by | What it does |
 |-------|------|-------------|---------|--------------|
-| `gates.command` | shell command | **Required by `resolve-review-comments`**, which refuses without it. `drive-pr` then has no local checks unless `drive.validation_plan_command` is set | resolve-review-comments, drive-pr, fix-ci, resolve-conflicts, descar | The repository's complete local checks, run before every push; a session the dispatcher starts may run fewer, as `gates.dispatch_fast` says. The [repository commands chapter](protocol/repo-commands.md) gives its invocation, input, answer, exits and deadline. |
-| `gates.dispatch_fast` | boolean | Full local gates | jig-gates | Jig’s repository gate command runs fast checks and targeted tests in the sessions the dispatcher starts when this repository-only setting is true. CI retains the full gate set. Other repositories can opt in by implementing this setting in their own gate command, using the dispatch launch identifier in `JIG_LAUNCH` or, in a drive a dispatched session armed, in `JIG_DISPATCHED_FROM`. |
+| `gates.command` | shell command | **Required by `resolve-review-comments`**, which refuses without it. `drive-pr` then has no local checks unless `drive.validation_plan_command` is set | resolve-review-comments, drive-pr, fix-ci, resolve-conflicts, descar | The repository's complete local checks, run before every push; a session the dispatcher starts, or a pass of a drive that opted in, may run fewer, as `gates.dispatch_fast` says. The [repository commands chapter](protocol/repo-commands.md) gives its invocation, input, answer, exits and deadline. |
+| `gates.dispatch_fast` | boolean | Full local gates | jig-gates | Jig’s repository gate command runs fast checks and targeted tests in the sessions the dispatcher starts, and in the passes of a drive that opted in (`arm-drive.ts --targeted-checks`), when this repository-only setting is true. CI keeps its existing required checks and selection policy. Without the setting an opted-in drive's passes run the manual selection as any other. Other repositories can honour it in their own gate command, using the dispatch launch identifier in `JIG_LAUNCH` or, in a drive a dispatched session armed, in `JIG_DISPATCHED_FROM`, or the drive's own choice in `JIG_TARGETED_CHECKS` (`1`). |
 | `gates.single_file_test_cap` | `fail` or `warn` | `fail` | jig-gates | What a test file over Jig's 90 s single-file cap does to a run that checks test durations (`bun run test` on Linux CI outside the nightly run, or where the check is switched on explicitly): `fail` fails the run unless the file is in the slow-tests baseline; `warn` reports an unbaselined file as a warning and the run passes. A baselined file still prints its baseline note, and a failing test still fails the run. Meant for an integration branch that lands its first pull requests before the slow files are split; the default branch keeps `fail`. Repository-only; `null` is refused. |
 
 ## `review`
@@ -1881,6 +1881,7 @@ These are set per machine or per run, not committed:
 | `JIG_UPGRADE_SCHEDULED` | Set by the line, never by a person: `1` tells the installed copy's `jig upgrade --jobs-only` that `jig upgrade --scheduled` started it |
 | `JIG_LAUNCH` | Set by the line, never by a person: the launch record a dispatched session runs under (the dispatcher's wrapper sets it), or the driver a drive's pass belongs to |
 | `JIG_DISPATCHED_FROM` | Set by the line, never by a person: the launch record of the dispatched session that armed a drive, which a drive armed in a terminal tab does not run under. The driver hands it to every pass; what a pass reports as its launch stays `JIG_LAUNCH` |
+| `JIG_TARGETED_CHECKS` | Set by the line, never by a person: `1` in every pass of a drive that opted in to the targeted local checks (`arm-drive.ts --targeted-checks`, recorded with the drive so a re-arm, a restart and a takeover keep it), removed from every pass of a drive that did not. It is the drive's own choice and no launch record: `JIG_LAUNCH` and `JIG_DISPATCHED_FROM` are never set for it. A gate command that honours `gates.dispatch_fast` reads it beside a launch id; only the exact value `1` counts |
 | `JIG_SESSION_ID` | Set by the line, never by a person: the session a dispatched stage runs in, which the dispatcher sets from the launch record's minted session id for a harness that takes one, since a harness does not reliably export its own session id into the subprocesses it starts. |
 | `JIG_REFOCUS` | `1` or `0` puts `do-item`'s intent-chain snapshot in the Refocus calibration's on or off arm; unset, odd issue numbers are on |
 | `BASH_MAX_TIMEOUT_MS` | Claude Code's own variable, not Jig's: the longest `timeout` an agent may give a background command in an unattended session, 2 hours unless raised. Set it to `28800000` so a drive can outlast 2 hours (see [the background time limit](skills/drive-pr/README.md#the-background-time-limit)) |
@@ -2463,7 +2464,7 @@ dispatch:
     allow_implicit_todo: false            # effective only for GitHub Issues in labels mode
 gates:
   command: make check                    # required by resolve-review-comments
-  dispatch_fast: false
+  dispatch_fast: false                   # true: fast checks in dispatched passes and in drives armed with --targeted-checks
   single_file_test_cap: fail             # `warn` on an integration branch
 review:
   bots:

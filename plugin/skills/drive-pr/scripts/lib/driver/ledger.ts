@@ -614,22 +614,33 @@ export function ledgerRenewal(
   };
 }
 
+/** How an initial running-ledger publication ended. */
+export type StartupPublication =
+  | "no-ledger"
+  | "landed"
+  | "refused"
+  | "unwritten";
+
 /**
  * Publish before a long first status probe, so an operator can stop this
  * acquisition; once the running ledger is out, the pull request's state
  * label follows it before the first round, best effort. A drive with no
  * ledger publishes and labels nothing.
  */
-export async function publishStartup(pr: string): Promise<void> {
-  if (ledgerDriverFromEnv() === null) return;
+export async function publishStartup(pr: string): Promise<StartupPublication> {
+  if (ledgerDriverFromEnv() === null) return "no-ledger";
   const publication = await mirrorNow(pr, true);
   const next = afterHandoff(publication);
-  if (next === "label") await labelOwnDrive(pr, { armed: true });
+  if (next === "label") {
+    await labelOwnDrive(pr, { armed: true });
+    return "landed";
+  }
   // A write the guards refused leaves a ledger that is not this driver's.
-  if (next !== "unwritten") return;
+  if (next === "refused") return "refused";
   console.error(
     `ledger: initial running-ledger publication failed (exit ${publication}); stop requests remain refused until this acquisition publishes, and round-boundary writes retry it.`,
   );
+  return "unwritten";
 }
 
 /**

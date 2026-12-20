@@ -102,6 +102,19 @@
  *                    recorded in the drive state and its ledger; implies
  *                    `--rearm-budget`. An agent never passes it, and the
  *                    dispatcher never does.
+ *   --targeted-checks  opt this drive in to the targeted local checks: the
+ *                    choice is recorded in the drive state and ledger, so a
+ *                    restart, a re-arm and a takeover keep it, and every pass
+ *                    carries `JIG_TARGETED_CHECKS=1`. A gate command that
+ *                    honours it (Jig's, under `gates.dispatch_fast`) runs fast
+ *                    checks and targeted tests and leaves the rest to CI.
+ *                    Never a dispatcher launch id: `JIG_LAUNCH` and
+ *                    `JIG_DISPATCHED_FROM` are untouched. Without either flag
+ *                    the drive keeps what it recorded, else off. The driver
+ *                    log names the choice and where it came from, and
+ *                    `drives.ts` lists it.
+ *   --no-targeted-checks  withdraw a recorded opt-in. Giving both flags is a
+ *                    usage error. Neither is written on a `--dry-run`.
  *
  * The pass command is given as ARGV after `--`, and is executed directly —
  * with Windows batch shims adapted through cmd.exe by the process runner.
