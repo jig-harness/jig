@@ -9,6 +9,14 @@ import {
 } from "node:fs";
 import { isAbsolute } from "node:path";
 
+import {
+  mergeSettings,
+  type MergeSettings,
+  SettingsProblem,
+} from "./merge-settings.ts";
+
+export { SettingsProblem };
+
 export interface PublisherSettings {
   /** The only repositories this host publishes to, `owner/name` in lower case. */
   readonly repositories: readonly string[];
@@ -21,15 +29,12 @@ export interface PublisherSettings {
   /** Wait for the owner's approval of a pull request that changes a protected
    * file, and of each round and follow-up. On unless turned off. */
   readonly approval: boolean;
+  readonly merge?: MergeSettings;
   /** The owner may give that approval in the dashboard. */
   readonly dashboardApproval?: boolean;
   /** Both addresses of one GitHub server, so that the repository it describes
    * is the one the push goes to. */
   readonly forge: { readonly api: string; readonly git: string };
-}
-
-export class SettingsProblem extends Error {
-  override name = "SettingsProblem";
 }
 
 const GITHUB = "https://github.com";
@@ -41,6 +46,7 @@ const FIELDS = [
   "approval",
   "dashboardApproval",
   "server",
+  "merge",
 ];
 const SLUG = /^[a-z0-9-]{1,39}\/(?!\.{1,2}$)[a-z0-9._-]{1,100}$/;
 const PERSON = /^[^\p{Cc}<>]{1,128}$/u;
@@ -111,7 +117,9 @@ export function parseSettings(text: string): PublisherSettings {
     !PERSON.test(email)
   )
     return fail("committer");
+  const merge = mergeSettings(settings.merge);
   return {
+    ...(merge ? { merge } : {}),
     repositories,
     resolveThreads,
     tokenFile,

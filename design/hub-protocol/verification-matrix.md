@@ -152,7 +152,7 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-VIEW-14` `browser.personal.write` | B | Catalog contract | Direct browser personal writes (`ADR-0019` / `ADR-0023`) remain client-attributed. Lose a response after send, check destination before any fresh decision and refuse automatic resend (`browser.personal.write`) |
 | `OP-VIEW-15` `host.capacity` | B | Schema + accepted/rejected fixtures (shared vs personal `oneOf`, `metrics24h` bounds) | Post-grant computation of workload-derived counts (`usedSlots`, `availableSlots`, `activeAttemptCount`, `unresolvedEffectCount`, `metrics24h`) for non-`all` viewers; keyset paging + grant-change check before emission (`host.capacity`) |
 | `OP-VIEW-16` `merge.wish` | D | Schema + accepted/rejected fixtures + catalog contract | Record a wish only from a person's own session with `work.merge`, at the head, base and revision shown. Refuse a protected change without its second look. End every wish of an earlier recovery epoch |
-| `OP-VIEW-17` `merge.withdraw` | D | Schema + fixture + catalog contract | Order withdrawal against `effect.consume` in one partition: exactly one of them wins, and a withdrawn wish never merges |
+| `OP-VIEW-17` `merge.withdraw` | D | Schema + fixture + catalog contract | Order withdrawal against consumption in `merge.send` in one partition: exactly one of them wins, and a withdrawn wish never merges |
 | `OP-VIEW-18` `merge.show` | D | Schema + fixtures + catalog contract | Compute button, switch and waiting reasons from the same evaluation that admits the merge. Leave out pull requests the grant does not cover |
 | `OP-VIEW-19` `work.publication.decide` | A | Schema + signed host feed and recovered publisher integration | Bind the decision to one attempt and preview digest. Recheck the grant and decision before effect consumption and serialize against withdrawal. |
 | `OP-VIEW-20` `work.publication.show` | B | Schema + browser integration | Show the prepared preview only within the human viewer's scope. A revoked or expired decision grants no push. |
@@ -199,7 +199,7 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-WORK-10` `worker.cancel` | C | Schema + fixtures | Local `worker.cancel` stdio notice enforces `cleanupDeadlineAtMs` and clean subprocess termination on `work-stopped`/quarantine/outage |
 | `OP-WORK-11` `merge.check` | D | Schema + accepted/rejected fixtures + catalog contract | Bind the verdict to head and base, refuse an answer without findings for `block` or `unsure`, and prove the worker holds neither a write credential nor the network |
 
-### Boundary 6: Consequential Actions (`OP-EFF-01`..`OP-EFF-09`)
+### Boundary 6: Consequential Actions (`OP-EFF-01`..`OP-EFF-10`)
 
 | Operation ID and kind | Risk | Design-time check | Implementation-time verification |
 | --- | --- | --- | --- |
@@ -212,6 +212,7 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-EFF-07` `grant.propagate` | A | Catalog contract | Quint concurrency model required. Directory closure gates new requests; work-partition commit orders consume vs disable; already-admitted effect preserves exclusivity until settled |
 | `OP-EFF-08` `effect.abandon` | A | Schema + fixtures | Conditional abandon fails with `409 already-consumed` if `effect.consume` committed first; cleanly frees reservation otherwise |
 | `OP-EFF-09` `effect.escalate` | A | Schema + fixtures + Trace 3 validated | Keeps `exclusivityHeld: true`, raises Inbox item, awaits a later `confirmed-applied` proof of the exact write, a `runtime-fence` of the launch, or Admin CLI `admin.effect.resolve` (`operator-resolved`) |
+| `OP-EFF-10` `merge.send` | D | Schema + integration tests | One repository flight, durable one-use consumption against the pinned comparison; read-back only after unknown handoff |
 
 ### Boundary 7: Extensions (`OP-EXT-01`..`OP-EXT-19`)
 
