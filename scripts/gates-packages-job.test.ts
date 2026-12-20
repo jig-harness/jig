@@ -349,6 +349,16 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
   );
   expect(setup).toBeGreaterThan(-1);
   expect(walkthrough).toBeGreaterThan(setup);
+  // A failing setup or walkthrough must fail the job.
+  for (const index of [setup, walkthrough])
+    expect(steps[index]?.["continue-on-error"]).toBeUndefined();
+  expect(steps.some((step) => step.id === "install")).toBe(true);
+  expect(steps[setup]?.if).toBe(
+    "$" + "{{ !cancelled() && steps.install.outcome == 'success' }}",
+  );
+  expect(steps[walkthrough]?.if).toBe(
+    "$" + "{{ !cancelled() && steps.hub-postgres.outcome == 'success' }}",
+  );
   const env = steps[walkthrough]?.env as Record<string, string>;
   expect(env.JIG_HUB_POSTGRES_TEST_URL).toBe(
     "$" + "{{ steps.hub-postgres.outputs.url }}",
@@ -364,12 +374,13 @@ function runPostgresScript(replication: string) {
     const bin = join(dir, "bin");
     mkdirSync(bin);
     // A docker that fails `inspect` (no old containers), prints the given
-    // replication state for the pg_stat_replication query and accepts the rest.
+    // replication state for the pg_stat_replication query and answers the rest
+    // with an id, as the real one does, which must never reach stdout.
     writeFileSync(
       join(bin, "docker"),
       `#!/usr/bin/env bash
 [ "$1" = inspect ] && exit 1
-case "$*" in *pg_stat_replication*) echo '${replication}';; esac
+case "$*" in *pg_stat_replication*) echo '${replication}';; *) echo stub-id;; esac
 exit 0
 `,
       { mode: 0o755 },

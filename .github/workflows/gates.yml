@@ -613,6 +613,8 @@ jobs:
       - name: Start PostgreSQL primary and synchronous standby
         id: hub-postgres
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        # The script's deadlines bound its waits, not a Docker call that hangs.
+        timeout-minutes: 5
         env:
           # renovate: datasource=docker depName=postgres
           HUB_POSTGRES_VERSION: 18.7-alpine

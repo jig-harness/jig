@@ -26,33 +26,37 @@ owner=hub_owner
 database=jig_hub_test
 
 log() { echo "$@" >&2; }
+removal="docker rm -f $primary $standby; docker network rm $name"
 
-for existing in "$primary" "$standby"; do
+for existing in "$primary" "$standby" "$name"; do
   if docker inspect "$existing" >/dev/null 2>&1; then
     log "$existing already exists; remove the old pair first:"
-    log "  docker rm -f $primary $standby && docker network rm $name"
+    log "  $removal"
     exit 1
   fi
 done
 
 fail() {
   if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::error::$1" >&2; else log "$1"; fi
-  if [ -n "${2:-}" ]; then log "pg_stat_replication shows: $2"; fi
+  if [ -n "${2:-}" ]; then log "the last answer was: $2"; fi
   for container in "$primary" "$standby"; do
     log "--- docker logs --tail 50 $container"
     docker logs --tail 50 "$container" >&2 || true
   done
+  log "The containers are left for inspection; remove them with:"
+  log "  $removal"
   exit 1
 }
 
 # wait_for <what> <container> <expected> <psql args...>: polls until the query
-# prints exactly <expected> ("" accepts any success).
+# prints exactly <expected> ("" accepts any success). The last answer, psql's
+# own error included, is reported at the deadline.
 wait_for() {
   local what=$1 container=$2 expected=$3 out="" end
   shift 3
   end=$((SECONDS + deadline))
   while [ "$SECONDS" -lt "$end" ]; do
-    if out=$(docker exec "$container" psql -U "$owner" -d "$database" -Atc "$@" 2>/dev/null); then
+    if out=$(docker exec -e PGCONNECT_TIMEOUT=5 "$container" psql -U "$owner" -d "$database" -Atc "$@" 2>&1); then
       if [ -z "$expected" ] || [ "$out" = "$expected" ]; then return 0; fi
     fi
     sleep 0.5
@@ -64,7 +68,8 @@ docker network create "$name" >&2
 docker run -d --name "$primary" --network "$name" -p "127.0.0.1:$port:5432" \
   -e POSTGRES_USER="$owner" -e POSTGRES_DB="$database" \
   -e POSTGRES_HOST_AUTH_METHOD=trust --tmpfs /var/lib/postgresql \
-  "$image" -c wal_level=replica -c max_wal_senders=5 >&2
+  "$image" -c wal_level=replica -c max_wal_senders=5 >&2 ||
+  fail "could not start the primary"
 
 # The image's init phase listens on the socket only; a TCP query on 127.0.0.1
 # succeeds only once the real server is up.
@@ -74,7 +79,8 @@ docker exec "$primary" psql -U "$owner" -d "$database" -qc "select pg_reload_con
 
 docker run -d --name "$standby" --network "$name" --tmpfs /var/lib/postgresql \
   --user postgres --entrypoint sh "$image" -c \
-  "mkdir -p -m 700 /var/lib/postgresql/d && pg_basebackup -h $primary -U $owner -D /var/lib/postgresql/d -R -d 'host=$primary user=$owner application_name=sb' && exec postgres -D /var/lib/postgresql/d" >&2
+  "mkdir -p -m 700 /var/lib/postgresql/d && pg_basebackup -h $primary -U $owner -D /var/lib/postgresql/d -R -d 'host=$primary user=$owner application_name=sb' && exec postgres -D /var/lib/postgresql/d" >&2 ||
+  fail "could not start the standby"
 wait_for "the standby to accept queries" "$standby" "" "select 1"
 
 docker exec "$primary" psql -U "$owner" -d "$database" -qc "alter system set synchronous_standby_names='FIRST 1 (sb)'" >&2

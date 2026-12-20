@@ -269,25 +269,34 @@ JIG_RECOVERY_POSTGRES_STANDBY_TEST_URL=postgres://postgres@127.0.0.1:5433/jig_re
 
 `hub-program.test.ts` provisions and restarts the installed Hub on PostgreSQL.
 The Hub's adapter refuses to start without a connected synchronous standby, so
-the test needs a primary and a standby, not one server. It skips when
+the test needs a primary and a standby (a second server that confirms each
+write before it counts as committed), not one server. It skips when
 `JIG_HUB_POSTGRES_TEST_URL` is unset. The `packages` job in CI starts the pair
 and runs the test, and fails if the URL is empty.
 
 `start-hub-postgres.sh` starts the pair in Docker with fresh in-memory data and
 prints the owner URL on stdout. It exits 1, with the container logs on stderr,
-unless the standby shows as synchronous within the deadline. It never removes
-existing containers. Locally:
+unless the standby shows as synchronous within the deadline. The cluster asks
+for no password and is reachable from this machine only. Locally:
 
 ```sh
-export JIG_HUB_POSTGRES_TEST_URL=$(tools/packages/start-hub-postgres.sh)
-bun run test ./tools/packages/hub-program.test.ts
-docker rm -f jig-hub-postgres-primary jig-hub-postgres-standby \
-  && docker network rm jig-hub-postgres
+JIG_HUB_POSTGRES_TEST_URL=$(tools/packages/start-hub-postgres.sh) &&
+  export JIG_HUB_POSTGRES_TEST_URL &&
+  bun run test ./tools/packages/hub-program.test.ts
 ```
 
-`HUB_POSTGRES_NAME` (name prefix), `HUB_POSTGRES_PORT` (host port, default
-57432), `HUB_POSTGRES_VERSION` (image tag) and `HUB_POSTGRES_DEADLINE_SECONDS`
-change the defaults. The cluster owner is `hub_owner`.
+The script never removes containers, and the test needs a fresh database, so
+remove the pair after each run:
+
+```sh
+docker rm -f jig-hub-postgres-primary jig-hub-postgres-standby
+docker network rm jig-hub-postgres
+```
+
+`HUB_POSTGRES_NAME` (the `jig-hub-postgres` prefix above), `HUB_POSTGRES_PORT`
+(host port, default 57432), `HUB_POSTGRES_VERSION` (image tag) and
+`HUB_POSTGRES_DEADLINE_SECONDS` change the defaults. The cluster owner is
+`hub_owner`.
 
 ## Source bindings on GitHub
 
