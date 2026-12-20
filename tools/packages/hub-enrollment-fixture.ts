@@ -173,6 +173,9 @@ export async function openHub(
       frontSecret: FRONT_SECRET,
       ...(options.forge ? { forge: options.forge } : {}),
       random,
+      ...(options.dashboardApprovalHosts
+        ? { dashboardApprovalHosts: options.dashboardApprovalHosts }
+        : {}),
       ...(options.repositories ? { repositoryOf } : {}),
       offeredTarget: options.offeredTarget ?? hub.offeredTarget,
     };

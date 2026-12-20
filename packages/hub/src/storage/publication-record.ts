@@ -2,6 +2,7 @@
 import type { PublicationPreview } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
+import { readEnrollments } from "./enrollment-records.ts";
 import { parseStoredJson } from "./records.ts";
 
 export interface PublicationDecision {
@@ -22,6 +23,22 @@ interface StoredProposal {
 
 export const proposalRecord = (value: string | null) =>
   value === null ? undefined : (parseStoredJson(value) as StoredProposal);
+
+export function isolationVerified(
+  tx: Queries,
+  hostId: string,
+  verified: readonly string[],
+) {
+  return (
+    verified.includes(hostId) &&
+    readEnrollments(tx).every(
+      (host) =>
+        host.status !== "active" ||
+        host.role !== "dispatcher" ||
+        verified.includes(host.hostId),
+    )
+  );
+}
 
 /** A reservation can still be stopped. Consumption puts the push beyond recall. */
 export function publicationStarted(
@@ -68,7 +85,12 @@ export function publicationAllowsPush(
     readonly publicationDecisionId?: string;
     readonly expectedNewHeadSha: string;
   },
-  input: { readonly nowMs: number; readonly authorityGeneration: number },
+  input: {
+    readonly hostId: string;
+    readonly nowMs: number;
+    readonly authorityGeneration: number;
+  },
+  verifiedHosts: readonly string[],
 ): boolean {
   if (!target.publicationDecisionId) return true; // Local approval or approval disabled.
   const stored = proposalRecord(proposal);
@@ -79,5 +101,8 @@ export function publicationAllowsPush(
     stored?.publicationPreview?.commit !== target.expectedNewHeadSha
   )
     return false;
-  return approvalGrantCurrent(tx, decision, input.nowMs);
+  return (
+    isolationVerified(tx, input.hostId, verifiedHosts) &&
+    approvalGrantCurrent(tx, decision, input.nowMs)
+  );
 }

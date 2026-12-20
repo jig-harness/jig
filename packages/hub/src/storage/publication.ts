@@ -75,7 +75,9 @@ export function publicationOf(
   const asked = first(
     db,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
-      AND attempt_no=${attempt} AND effect_kind='git.push' LIMIT 1`,
+      AND attempt_no=${attempt} AND effect_kind='git.push'
+      AND (json_extract(target_body,'$.publicationDecisionId') IS NULL OR consumed_ms IS NOT NULL)
+      LIMIT 1`,
   );
   return !asked && typeof approvalId === "string" && APPROVAL.test(approvalId)
     ? { state: "waiting", approvalId, ...approvedBy }

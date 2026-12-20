@@ -276,6 +276,7 @@ function checkAdmissionTarget(
   input: ConsumeEffect,
   effect: StoredEffect,
   current: Extract<ReturnType<typeof readyAttempt>, { ok: true }>["attempt"],
+  verifiedHosts: readonly string[],
 ) {
   const { reservationId, workId, attempt, authorityGeneration } = input;
   if (
@@ -308,7 +309,13 @@ function checkAdmissionTarget(
       input.patchDigest !== target.patchDigest ||
       input.patchDigest !== current.patch_digest ||
       current.proposal === null ||
-      !publicationAllowsPush(tx, current.proposal, target, input))
+      !publicationAllowsPush(
+        tx,
+        current.proposal,
+        target,
+        input,
+        verifiedHosts,
+      ))
   )
     return conflict("proposal-mismatch");
   return undefined;
@@ -484,7 +491,10 @@ export function effectOperations(
 ) {
   const issuable = new WeakSet<AdmissionReceipt>();
   return {
-    reserveEffect(request: EffectReservation) {
+    reserveEffect(
+      request: EffectReservation,
+      verifiedHosts: readonly string[] = [],
+    ) {
       validateAttempt(request);
       const {
         workId,
@@ -552,7 +562,13 @@ export function effectOperations(
           if (!current.ok) return current;
           if (
             isGitPushTarget(target) &&
-            !publicationAllowsPush(tx, current.attempt.proposal, target, input)
+            !publicationAllowsPush(
+              tx,
+              current.attempt.proposal,
+              target,
+              input,
+              verifiedHosts,
+            )
           )
             return conflict("proposal-mismatch");
           const expiresAtMs = Math.min(
@@ -607,7 +623,10 @@ export function effectOperations(
         { retryKey: identity.key },
       );
     },
-    async consumeEffect(request: ConsumeEffect) {
+    async consumeEffect(
+      request: ConsumeEffect,
+      verifiedHosts: readonly string[] = [],
+    ) {
       validateAttempt(request);
       const {
         id,
@@ -641,6 +660,7 @@ export function effectOperations(
           input,
           effect,
           current.attempt,
+          verifiedHosts,
         );
         if (targetRefusal) return targetRefusal;
         const proof = consumeJournal(tx, journal, input);

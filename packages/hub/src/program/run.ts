@@ -165,6 +165,7 @@ async function serve(
     ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
     ...(intake?.forge ? { forge: intake.forge } : {}),
     random: randomBytes,
+    dashboardApprovalHosts: config.dashboardApprovalHosts,
     ...(sources?.github ? { repositoryOf } : {}),
     offeredTarget: authority.offeredTarget,
   };
@@ -183,7 +184,7 @@ async function serve(
     ...publicationActions({
       ...views,
       repositoryOf,
-      verifiedHosts: config.dashboardApprovalHosts,
+      verifiedHosts: identityOptions.dashboardApprovalHosts,
       generation: identityOptions.instance.generation,
     }),
   };

@@ -15,9 +15,9 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
-import { readEnrollments } from "./enrollment-records.ts";
 import {
   approvalGrantCurrent,
+  isolationVerified,
   liveDecision,
   type PublicationDecision,
   publicationStarted,
@@ -59,22 +59,6 @@ function newest(tx: Queries, workId: string): Attempt | undefined {
   );
 }
 
-function isolationVerified(
-  tx: Queries,
-  hostId: string,
-  verified: readonly string[],
-) {
-  return (
-    verified.includes(hostId) &&
-    readEnrollments(tx).every(
-      (host) =>
-        host.status !== "active" ||
-        host.role !== "dispatcher" ||
-        verified.includes(host.hostId),
-    )
-  );
-}
-
 interface DecisionInput {
   readonly intent: Intent;
   readonly id: string;
@@ -89,7 +73,7 @@ interface DecisionInput {
 
 function currentProposal(tx: Queries, input: DecisionInput) {
   const {
-    intent: { workId, attempt, digest },
+    intent: { workId, attempt, digest, action },
     generation,
     verifiedHosts,
   } = input;
@@ -107,7 +91,10 @@ function currentProposal(tx: Queries, input: DecisionInput) {
     return conflict("stale-revision");
   if (publicationStarted(tx, workId, attempt))
     return conflict("already-consumed");
-  if (!isolationVerified(tx, held.host_id, verifiedHosts))
+  if (
+    action === "approve" &&
+    !isolationVerified(tx, held.host_id, verifiedHosts)
+  )
     return refuse("effect-forbidden");
   return {
     ok: true,
@@ -290,18 +277,17 @@ export function publicationDecisionOperations(
         const open = held.terminal === null;
         const started = publicationStarted(read, workId, attempt);
         const waiting =
-          open &&
-          !started &&
-          Number(held.generation) === generation &&
-          isolationVerified(read, held.host_id, verifiedHosts);
+          open && !started && Number(held.generation) === generation;
+        const verified =
+          waiting && isolationVerified(read, held.host_id, verifiedHosts);
         const shownDecision = decisionStatus(
           decision,
           started || (open && live),
         );
         return {
-          ...(waiting ? { preview, attempt } : {}),
+          ...(waiting && (verified || live) ? { preview, attempt } : {}),
           canApprove:
-            waiting &&
+            verified &&
             !live &&
             !blockingControls(read, workId, held.target, nowMs).length,
           canWithdraw: waiting && live,
@@ -316,10 +302,12 @@ export function publicationDecisionOperations(
       generation: number,
       after: number,
       limit: number,
+      verifiedHosts: readonly string[],
     ) {
       return readQuery(() =>
-        read
-          .all<{ delta: string; stream_seq: bigint }>(sql`
+        isolationVerified(read, hostId, verifiedHosts)
+          ? read
+              .all<{ delta: string; stream_seq: bigint }>(sql`
         SELECT s.delta,s.stream_seq FROM stream_delta AS s JOIN attempt AS a ON a.p=s.p
           AND a.work_id=json_extract(s.delta,'$.payload.workId')
           AND a.attempt_no=json_extract(s.delta,'$.payload.attempt')
@@ -329,14 +317,17 @@ export function publicationDecisionOperations(
           AND json_extract(s.delta,'$.payload.expiresAtMs')>${now()} AND s.stream_seq>${after}
         ORDER BY s.stream_seq LIMIT ${limit}
       `)
-          .map((row) => ({
-            event: parseStoredJson(row.delta) as WorkPublicationApprovedEvent,
-            seq: storedInteger(
-              row.stream_seq,
-              "publication stream position",
-              1,
-            ),
-          })),
+              .map((row) => ({
+                event: parseStoredJson(
+                  row.delta,
+                ) as WorkPublicationApprovedEvent,
+                seq: storedInteger(
+                  row.stream_seq,
+                  "publication stream position",
+                  1,
+                ),
+              }))
+          : [],
       );
     },
   };

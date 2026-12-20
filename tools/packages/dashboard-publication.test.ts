@@ -365,11 +365,22 @@ test("withdrawal, expiry, an unverified host and replacement leave no usable app
     hub: {
       ...api,
       async consume(request) {
+        world.verified.splice(world.verified.indexOf(verified), 1);
+        await expect(api.consume(request)).rejects.toMatchObject({
+          code: "proposal-mismatch",
+        });
+        expect((await world.approvals(null)).events).toEqual([]);
+        expect(await world.show()).toMatchObject({
+          preview: { digest: current.digest },
+          canApprove: false,
+          canWithdraw: true,
+        });
         await world.decide({
           ...current,
           idempotencyKey: "withdraw",
           action: "withdraw",
         });
+        world.verified.push(verified);
         return api.consume(request);
       },
     },
@@ -410,6 +421,9 @@ test("withdrawal, expiry, an unverified host and replacement leave no usable app
     canApprove: true,
     decision: { state: "withdrawn" },
   });
+  expect(
+    world.hub.hub.workItem(WORK, ["12345"])?.attempt?.publication?.state,
+  ).toBe("waiting");
   await world.decide({ ...current, idempotencyKey: "approve-again" });
   world.scratch.advance(3_600_001);
   expect((await world.approvals(null)).events).toEqual([]);
