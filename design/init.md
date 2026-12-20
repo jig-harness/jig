@@ -152,9 +152,9 @@ field-adding release with the same remedy.
   before the first audit becomes "run `/jig:init`".
 - The audit's configuration-fit findings gain a `remedy: init` marker, and
   the sheet shows the command.
-- [plugin/README.md](../plugin/README.md): the install section ends with
-  `/jig:init` in the repository; `tools/plugin/setup.ts`
-  (`packages/harness/src/plugin-tools/harness.ts`) prints it as the next step.
+- [plugin/README.md](../plugin/README.md): build step 3 adds
+  `/jig:init` to the install section and to the next steps printed by
+  `tools/plugin/setup.ts`.
 - [docs/LIFECYCLE.md](../docs/LIFECYCLE.md): a row in the table of skills
   outside the loop: a repository adopts Jig, or updates its configuration
   after a plugin release.

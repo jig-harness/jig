@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 /**
  * Install, update or check the `jig` plugin for every agent harness on
- * this machine, from a checkout of this repository: the first install, before
- * the standalone harness is installed. The work is the plugin's own
- * (`packages/harness/src/plugin-tools/harness.ts`); this script only reads its arguments.
+ * this machine, from a checkout of this repository. This entry point reads
+ * arguments for the harness's marketplace tooling and supports the first
+ * setup before the standalone harness is installed.
  *
  * Usage:
  *   bun tools/plugin/setup.ts            install, or update to the newest release

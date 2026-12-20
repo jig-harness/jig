@@ -263,33 +263,47 @@ test.skipIf(process.platform === "win32")(
   "the plugin gate refuses moved commands and executable skill files in the artifact",
   () => {
     const repo = mkdtempSync(join(tmpdir(), "jig-plugin-layout-"));
-    const forbidden = [
-      "plugin/budget/main.ts",
-      "plugin/jig.ts",
-      "plugin/skills/future/scripts/entry",
-      "plugin/skills/future/run.mjs",
-    ];
+    const skill = "plugin/skills/future";
+    const forbidden = {
+      "plugin/budget/main.ts": "",
+      "plugin/jig.ts": "",
+      "plugin/runtime/harness.ts": "",
+      "plugin/shared/conflicts/replay.ts": "",
+      [`${skill}/scripts/entry`]: "",
+      [`${skill}/lib/task.md`]: "",
+      [`${skill}/run.mjs`]: "",
+      [`${skill}/references/task.md`]: "#!/bin/sh\nexit 0\n",
+      [`${skill}/references/executable.txt`]: "exit 0\n",
+    };
+    const write = (file: string, text: string, mode = 0o644) => {
+      const path = join(repo, file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, text, { mode });
+    };
     try {
       expectSpawnExit(
-        Bun.spawnSync([requireUnshimmedGit(), "init", "-q", repo]),
+        Bun.spawnSync([requireUnshimmedGit(), "init", "-q", repo], {
+          env: withoutLeakyGitEnv(),
+        }),
         0,
       );
-      for (const [file, text] of Object.entries({
-        ...Object.fromEntries(
-          FILES.map((file) => [file, readFileSync(join(root, file), "utf8")]),
-        ),
-        "plugin/skills/future/SKILL.md": "# Future",
-        "plugin/skills/future/__tests__/run.ts": "throw 1;",
-        ...Object.fromEntries(forbidden.map((file) => [file, ""])),
-      })) {
-        const path = join(repo, file);
-        mkdirSync(dirname(path), { recursive: true });
-        writeFileSync(path, text);
+      for (const file of FILES)
+        write(file, readFileSync(join(root, file), "utf8"));
+      write(`${skill}/SKILL.md`, "# Future");
+      write(`${skill}/references/lib/example.md`, "# An ordinary reference");
+      write(`${skill}/templates/notes.txt`, "An ordinary template");
+      write(`${skill}/__tests__/run.ts`, "throw 1;");
+      const clean = runGate(0, {}, repo);
+      expectSpawnExit({ ...clean, exitCode: clean.status }, 0);
+
+      for (const [file, text] of Object.entries(forbidden)) {
+        const mode = file.endsWith("/executable.txt") ? 0o755 : 0o644;
+        write(file, text, mode);
       }
       const result = runGate(0, {}, repo);
       expectSpawnExit({ ...result, exitCode: result.status }, 1);
-      for (const file of forbidden) expect(result.stderr).toContain(file);
-      expect(result.stderr).not.toContain("__tests__/");
+      const paths = result.stderr.match(/^plugin\/[^:]+(?=:)/gm) ?? [];
+      expect([...paths].sort()).toEqual(Object.keys(forbidden).sort());
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }

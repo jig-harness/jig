@@ -307,7 +307,7 @@ areas:
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/runtime/ ./tools/packages/harness/plugin-tools/"
+      ownTests: "bun run test ./plugin/runtime/ ./tools/packages/harness/plugin-tools/ ./tools/plugin/"
 
   hooks:
     title: "Plugin lifecycle hooks"

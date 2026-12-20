@@ -421,7 +421,7 @@ export async function checkPlugin(
     const findings = await charge(() => [
       ...manifestFindings(built.files),
       ...built.written
-        .filter(outsidePluginLayout)
+        .filter((path) => outsidePluginLayout(out, path))
         .map((path) =>
           finding(
             path,
