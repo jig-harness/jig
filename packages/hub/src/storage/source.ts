@@ -371,6 +371,67 @@ export function sourceEvidenceMatches(
   );
 }
 
+function observationBody(input: SourceObservation): string {
+  return canonicalJson({
+    version: 1,
+    trust: sourceTrust(input.trust),
+    coverage: sourceCoverage(input.coverage),
+    observation: input.observation,
+  });
+}
+
+type PriorObservation = {
+  revision: bigint;
+  same_content: bigint;
+};
+
+/**
+ * Compare an observation with the stored one at its revision. A later re-read
+ * of an unchanged revision differs only in `observedAtMs`, so that field never
+ * counts. For connector trust the top-level `coverage` is also left out: the
+ * Hub lowers it after a dispute, while the connector's own coverage claims stay
+ * inside the observation and are still compared.
+ */
+export function comparePriorObservation(
+  tx: Queries,
+  input: SourceObservation,
+): "none" | "stale" | "repeat" | "conflict" {
+  const {
+    partition,
+    target,
+    entity,
+    legacyEntity = entity,
+  } = sourceKeys(input);
+  const trust = sourceTrust(input.trust);
+  const key = observationEntity(trust, entity);
+  const legacyKey = observationEntity(trust, legacyEntity);
+  const { sourceRevision } = input.observation;
+  const body = observationBody(input);
+  const leftOut =
+    trust === "connector"
+      ? sql`'$.observation.observedAtMs','$.coverage'`
+      : sql`'$.observation.observedAtMs'`;
+  const prior = first<PriorObservation>(
+    tx,
+    sql`SELECT revision,
+      CASE WHEN json_valid(details) THEN
+        json_remove(details,${leftOut}) = json_remove(${body},${leftOut})
+      ELSE 0 END AS same_content
+    FROM observation
+    WHERE p=${partition} AND source=${input.kind} AND revision>=${sourceRevision}
+      AND (event_id=${key} OR (binding=${target} AND (
+        event_id=${legacyKey} OR ((event_id=${entity} OR event_id=${legacyEntity})
+          AND CASE WHEN json_valid(details) THEN json_extract(details,'$.trust') END=${trust}))))
+    ORDER BY revision,(event_id=${key}) DESC LIMIT 1`,
+  );
+  if (!prior) return "none";
+  if (
+    storedInteger(prior.revision, "observation.revision", 1) !== sourceRevision
+  )
+    return "stale";
+  return prior.same_content === 1n ? "repeat" : "conflict";
+}
+
 export function sourceOperations<Result>(db: Queries, mutate: Mutate<Result>) {
   return {
     nextSourceInvalidation(partition: string): SourcePosition | undefined {
@@ -400,23 +461,12 @@ export function sourceOperations<Result>(db: Queries, mutate: Mutate<Result>) {
     // source integration records a trusted read bound to the current
     // watermark. Capturing and binding that read belong to that integration.
     recordSourceObservation(input: SourceObservation) {
-      const {
-        partition,
-        target,
-        entity,
-        legacyEntity = entity,
-      } = sourceKeys(input);
+      const { partition, target, entity } = sourceKeys(input);
       const trust = sourceTrust(input.trust);
       const coverage = sourceCoverage(input.coverage);
       const key = observationEntity(trust, entity);
-      const legacyKey = observationEntity(trust, legacyEntity);
       const { sourceRevision, observedAtMs } = input.observation;
-      const body = canonicalJson({
-        version: 1,
-        trust,
-        coverage,
-        observation: input.observation,
-      });
+      const body = observationBody(input);
       const approval =
         input.kind === "forge" && input.observation.approvalEvidence
           ? {
@@ -455,36 +505,10 @@ export function sourceOperations<Result>(db: Queries, mutate: Mutate<Result>) {
         trust,
         coverage,
       };
-      type PriorObservation = {
-        revision: bigint;
-        details: string;
-        same_content: bigint;
-      };
-      function recordRepeat(prior: PriorObservation) {
-        if (
-          storedInteger(prior.revision, "observation.revision", 1) !==
-          sourceRevision
-        )
-          return unchanged;
-        if (trust === "trusted" && prior.same_content === 1n) return unchanged;
-        return prior.details === body ? unchanged : refuse("revision-conflict");
-      }
       return mutate(partition, [], (tx) => {
-        const prior = first<PriorObservation>(
-          tx,
-          sql`SELECT revision,details,
-            CASE WHEN json_valid(details) THEN
-              json_remove(details,'$.observation.observedAtMs') =
-              json_remove(${body},'$.observation.observedAtMs')
-            ELSE 0 END AS same_content
-          FROM observation
-          WHERE p=${partition} AND source=${input.kind} AND revision>=${sourceRevision}
-            AND (event_id=${key} OR (binding=${target} AND (
-              event_id=${legacyKey} OR ((event_id=${entity} OR event_id=${legacyEntity})
-                AND CASE WHEN json_valid(details) THEN json_extract(details,'$.trust') END=${trust}))))
-          ORDER BY revision,(event_id=${key}) DESC LIMIT 1`,
-        );
-        if (prior) return recordRepeat(prior);
+        const prior = comparePriorObservation(tx, input);
+        if (prior === "conflict") return refuse("revision-conflict");
+        if (prior !== "none") return unchanged;
         tx.run(sql`INSERT INTO observation (p,source,event_id,revision,binding,observed_ms,coverage,details)
           VALUES (${partition},${input.kind},${key},${sourceRevision},${target},${observedAtMs},${coverage},${body})`);
         if (approvalBody)

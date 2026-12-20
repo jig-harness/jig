@@ -16,6 +16,8 @@ import {
   type InventoryBoundary,
   type InventoryPayload,
   isIntakeRequest,
+  type PermanentRefusalCode,
+  permanentRefusalCodes,
   type PollDiagnosticHandler,
   PollStopped,
   reportDiagnostic,
@@ -36,6 +38,13 @@ export interface Scan {
   consistencyMode?: InventoryPayload["consistencyMode"];
 }
 
+/** The last batch the Hub refused for good; `cursor` is where its page was read. */
+export interface Refusal {
+  code: PermanentRefusalCode;
+  atMs: number;
+  cursor: Cursor;
+}
+
 export interface Checkpoint {
   version: 1;
   target: string;
@@ -46,6 +55,7 @@ export interface Checkpoint {
   lastAcknowledgedAtMs?: number;
   lastCompletedAtMs?: number;
   lastGapAtMs?: number;
+  lastRefusal?: Refusal;
   scan?: Scan;
   pending?: Pending;
 }
@@ -105,6 +115,17 @@ function validScan(value: unknown): boolean {
   );
 }
 
+function validRefusal(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (record(value) &&
+      (permanentRefusalCodes as readonly unknown[]).includes(value.code) &&
+      typeof value.atMs === "number" &&
+      timestamp(value.atMs) &&
+      validCursor(value.cursor))
+  );
+}
+
 function validPending(value: unknown): boolean {
   return (
     value === undefined ||
@@ -130,6 +151,7 @@ function validCheckpoint(value: unknown, target: string): value is Checkpoint {
       value.lastCompletedAtMs,
       value.lastGapAtMs,
     ].every(timestamp) &&
+    validRefusal(value.lastRefusal) &&
     validScan(value.scan) &&
     validPending(value.pending)
   );

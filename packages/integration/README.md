@@ -45,3 +45,23 @@ message ID, idempotency key and payload before the poller reads another page.
 An expired inventory boundary ends the scan and the next poll can obtain
 a fresh boundary. The result reports the last acknowledgement, completed
 sync and known gap times and whether the current sync is incomplete.
+
+## Refused batches
+
+Resending a batch cannot help when the Hub answers `invalid-request`,
+`stale-revision`, `key-reused` or `payload-too-large`. The poller reports
+that refusal to `onDiagnostic`, drops the page, records a gap and goes on
+with the next page in the same run. The gap stays until a repair or full
+rescan. The checkpoint keeps the code, the time and the cursor the page was
+read from. The result gives `refused` (the batches dropped in this run) and
+`lastRefusal` with the code and time. When the run stops on nothing else,
+`pollFailureOf` returns the reason.
+
+Every other refusal, such as `outside-scope`, `grant-stale` or
+`recovery-paused`, concerns the credential, the grant or the Hub. The run
+stops, and the next one sends the same request again. A page that fails
+validation before it is sent also stops the run.
+
+An inventory scan cannot skip a page. When the Hub refuses one of its requests
+with a code from the first list, the run ends with that code and the next run
+starts a new scan.

@@ -15,6 +15,7 @@ import {
   unchanged,
 } from "./connection.ts";
 import {
+  comparePriorObservation,
   type SourceObservation,
   sourceKeys,
   sourceOperations,
@@ -112,6 +113,9 @@ function applyObservations(
   });
   let retainedPage = false;
   for (const member of members) {
+    // A replay is recognised before history is checked: the retained history
+    // may already hold later corrections that the replayed revision predates.
+    if (comparePriorObservation(tx, member.input) === "repeat") continue;
     if (retainApprovalPage(tx, member)) retainedPage = true;
     const history = checkHistory(tx, partition, member.target, member.input);
     const decision = source.recordSourceObservation(history.effective);

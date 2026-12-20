@@ -73,6 +73,27 @@ export class PollStopped extends Error {
   }
 }
 
+/**
+ * Hub refusals that concern one batch and not the credential, the grant or the
+ * Hub: resending the same request cannot succeed, so its page is dropped.
+ */
+export const permanentRefusalCodes = [
+  "invalid-request",
+  "stale-revision",
+  "key-reused",
+  "payload-too-large",
+] as const;
+export type PermanentRefusalCode = (typeof permanentRefusalCodes)[number];
+
+export function permanentRefusal(
+  error: PollStopped,
+): error is PollStopped & { code: PermanentRefusalCode } {
+  return (
+    error.operation === "hub-refusal" &&
+    (permanentRefusalCodes as readonly string[]).includes(error.code)
+  );
+}
+
 export interface PollFailure {
   readonly code: PollStatus;
   readonly operation: PollDiagnostic["operation"] | undefined;
@@ -91,7 +112,10 @@ export function attachPollFailure<T extends object>(
   return result;
 }
 
-/** The private failure behind a poll result, when the run stopped on one. */
+/**
+ * The private failure behind a poll result: the failure the run stopped on or,
+ * when the run otherwise completed, the last batch the Hub refused for good.
+ */
 export function pollFailureOf(result: object): PollFailure | undefined {
   return failures.get(result);
 }
