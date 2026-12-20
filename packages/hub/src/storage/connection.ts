@@ -239,7 +239,9 @@ function verifyDatabase(
   if (
     !root ||
     root.instance_id !== pin.instanceId ||
-    safeInteger(root.generation, "instance_root.generation", 1) !==
+    // Each restore moves the stored generation past the provisioned one. The
+    // recovery compares it with the independent log.
+    safeInteger(root.generation, "instance_root.generation", 1) <
       pin.generation ||
     root.manifest_digest !== pin.manifestDigest
   )

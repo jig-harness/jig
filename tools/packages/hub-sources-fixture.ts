@@ -175,6 +175,8 @@ const repositoryAnswer = (fields: object) => ({
 
 interface SourceState {
   down: boolean;
+  /** Runs before the registry answers, and may answer in its place. */
+  registry?: () => Promise<Response | undefined>;
   /** What the issue is at its source now, where that is not the sample. */
   issue: Record<string, unknown>;
 }
@@ -215,32 +217,33 @@ const ANSWERS: Readonly<Record<string, (state: SourceState) => object>> = {
   }),
 };
 
+const REPOSITORY: SourceSubject = {
+  kind: "repository",
+  forgeId: LOCATION.forgeId,
+  ownerId: LOCATION.ownerId,
+  repoId: String(REPO_ID),
+};
+const TEAM_ISSUES: SourceSubject = {
+  kind: "tracker",
+  trackerInstanceId: WORKSPACE,
+  trackerNamespace: TEAM,
+};
+
+const ownerOf = (registry: ReturnType<typeof githubRegistry>) =>
+  createSourceBindings({
+    store: registry.store({ as: "admin" }),
+    location: LOCATION,
+    nowMs: registry.clock.nowMs,
+  });
+
 async function bind(
   registry: ReturnType<typeof githubRegistry>,
   instanceId: string,
   readme = "Source bindings.\n",
 ) {
   seed(registry.repository, [{ "README.md": readme }]);
-  const bindings = createSourceBindings({
-    store: registry.store({ as: "admin" }),
-    location: LOCATION,
-    nowMs: registry.clock.nowMs,
-  });
-  const forgeId = LOCATION.forgeId;
-  const subjects: SourceSubject[] = [
-    {
-      kind: "repository",
-      forgeId,
-      ownerId: LOCATION.ownerId,
-      repoId: String(REPO_ID),
-    },
-    {
-      kind: "tracker",
-      trackerInstanceId: WORKSPACE,
-      trackerNamespace: TEAM,
-    },
-  ];
-  for (const subject of subjects) {
+  const bindings = ownerOf(registry);
+  for (const subject of [REPOSITORY, TEAM_ISSUES]) {
     const bound = await bindings.activate(subject, {
       instanceId,
       unresolvedSends: 0,
@@ -263,6 +266,10 @@ export async function openSources(instanceId: string) {
     const body = await request.text();
     const source = host === "api.linear.app" ? "linear" : "github";
     if (path.join("/") === "rate_limit") return Response.json({});
+    if (token === `Bearer ${TOKENS.registry}`) {
+      const instead = await state.registry?.();
+      if (instead) return instead;
+    }
     if (token === `Bearer ${TOKENS.registry}` || token === "Bearer admin")
       return await registry.fake.fetch(
         `https://${host}/${path.join("/")}${search}`,
@@ -283,6 +290,17 @@ export async function openSources(instanceId: string) {
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: answer });
   return {
     registry,
+    /** The owner moves the repository to another Hub, and leaves the team. */
+    async moveRepository() {
+      const moved = await ownerOf(registry).transfer(REPOSITORY, {
+        fromInstanceId: instanceId,
+        toInstanceId: "another-hub",
+        expectedGeneration: 1,
+        drained: true,
+        unresolvedSends: 0,
+      });
+      if (isRefusal(moved)) throw new HubFixtureError(moved.reason);
+    },
     /** Replace the registry's branch by another history that binds the same. */
     rewrite: () => bind(registry, instanceId, "Another history.\n"),
     /** The source queries so far, by operation name. */

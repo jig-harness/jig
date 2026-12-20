@@ -9,6 +9,7 @@ type Code =
   | "relay-incompatible"
   | "recovery-unavailable"
   | "restore-required"
+  | "registry-unavailable"
   | "backup-exists"
   | "hub-unreachable"
   | "insecure-secret-file";
@@ -18,6 +19,9 @@ const restoreHint =
 
 const unsafeHint =
   "this database and the recovery log disagree, or the log is damaged. Stop the Hub, put a backup of this Hub at databasePath, then run: main.js restore <configuration>";
+
+const registryHint =
+  "the binding of a configured source could not be read from its registry, so nothing was restored and the Hub stays closed. The lines above name each source. Make its registry reachable or take the source out of the configuration, then run again: main.js restore <configuration>";
 
 // Keep the original error for diagnosis. Only closed codes and the server's
 // fixed bind description may cross the command boundary.
@@ -32,6 +36,9 @@ export class Refusal extends Error {
   }
   static unsafe(cause?: unknown) {
     return new Refusal("recovery-unsafe", cause, unsafeHint);
+  }
+  static registry() {
+    return new Refusal("registry-unavailable", undefined, registryHint);
   }
   static listener(failure: Failure<HubStartupFailureCode>) {
     // bind() constructs this reason solely from a HubListener. Never
