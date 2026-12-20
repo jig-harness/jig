@@ -7,9 +7,12 @@ import type { Boundary } from "./boundary.ts";
 
 export const PURGED_OBJECT = "measurement:";
 
+/** Names in code-unit order, so a marker's text never depends on the locale. */
+const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
 /** One marker covers every stable and display name of a repository together. */
 export const purgeObject = (names: readonly string[]) =>
-  `${PURGED_OBJECT}${canonicalJson([...new Set(names)].sort())}`;
+  `${PURGED_OBJECT}${canonicalJson([...new Set(names)].sort(byName))}`;
 
 export function purgeNames(objectId: string): readonly string[] {
   const encoded = objectId.slice(PURGED_OBJECT.length);

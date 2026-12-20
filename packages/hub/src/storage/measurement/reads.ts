@@ -144,7 +144,7 @@ const WITHHELD: MeasuredValue = { kind: "withheld" };
 function figureOf(measure: Measure, parts: readonly Total[]): MeasuredValue {
   const atMs = parts.flatMap(({ withdrawnAtMs }) => withdrawnAtMs ?? []);
   if (atMs.length > 0) return { kind: "withdrawn", atMs: Math.max(...atMs) };
-  const stats = parts.map((part) => part.stats).reduce(add, EMPTY);
+  const stats = parts.reduce((total, part) => add(total, part.stats), EMPTY);
   if (
     !exact(stats) ||
     (stats.missing > 0 && NEEDS_EVERY_FACT.includes(measure))
