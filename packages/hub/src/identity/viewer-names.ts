@@ -41,3 +41,14 @@ export function namedViewer(name: string):
     principalKind: principalId.startsWith("service:") ? "service" : "human",
   };
 }
+
+/** The name an administrator uses for a stored principal. */
+export function viewerName(principalId: string): string {
+  if (!principalId.startsWith(FRONT)) return principalId;
+  const identity = principalId
+    .slice(FRONT.length)
+    .replace(/(?::[0-9a-f]{2})+/g, (encoded) =>
+      Buffer.from(encoded.replaceAll(":", ""), "hex").toString("utf8"),
+    );
+  return FRONT + identity;
+}

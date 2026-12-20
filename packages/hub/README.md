@@ -194,8 +194,9 @@ bun --no-env-file --no-install main.js token hub.json \
 
 A name starts with `front:` for someone the front verified, and the rest is
 the identity as the front reports it. A service is `service:` and a name of
-your choice; it only reads, whatever its scope says. The Hub lists a viewer
-under an ID that has no special characters, so `@` appears there as `:40`.
+your choice; it only reads, whatever its scope says. The Hub lists a viewer by
+this name and by its principal ID, which has no special characters: `@` appears
+there as `:40`. The commands take the name.
 
 | On the server | What it does |
 | --- | --- |

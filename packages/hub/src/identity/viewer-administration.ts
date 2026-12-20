@@ -9,12 +9,15 @@ import type { StoredViewer } from "../storage/index.ts";
 import { viewerSubject } from "../storage/viewers.ts";
 import type { IdentityContext } from "./context.ts";
 import { accepted, viewerValue } from "./refusals.ts";
-import { namedViewer } from "./viewer-names.ts";
+import { namedViewer, viewerName } from "./viewer-names.ts";
 import type { ViewerSessions } from "./viewer-sessions.ts";
 
 const ADMISSION_MS = 5_000;
 
-const view = ({ version: _version, ...viewer }: StoredViewer) => viewer;
+const view = ({ version: _version, ...viewer }: StoredViewer) => ({
+  viewer: viewerName(viewer.principalId),
+  ...viewer,
+});
 
 function known(name: string) {
   const viewer = namedViewer(name);

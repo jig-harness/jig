@@ -8,7 +8,11 @@ import { readFileSync } from "node:fs";
 import { createRecoveredViewerWorkStore } from "../../packages/hub/src/adapters/viewer/recovered-work-store.ts";
 import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
 import { createWorkRequests } from "../../packages/hub/src/core/viewer/work-requests.ts";
-import { frontPrincipal } from "../../packages/hub/src/identity/viewer-names.ts";
+import {
+  frontPrincipal,
+  namedViewer,
+  viewerName,
+} from "../../packages/hub/src/identity/viewer-names.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
 import type { HubRequest } from "../../packages/hub/src/server/types.ts";
@@ -167,6 +171,9 @@ test("two identities of a front never share a principal", () => {
   expect(frontPrincipal(" A@B ")).toBe(frontPrincipal("a@b"));
   for (const name of ["", "  ", "oidc:1", "front:a", "x".repeat(129)])
     expect(frontPrincipal(name)).toBeUndefined();
+  // The name in the administrator's list is the one the commands take.
+  for (const name of ["front:a:40b@é", "front:a/b", "service:a:40b"])
+    expect(viewerName(namedViewer(name)?.principalId ?? "")).toBe(name);
 });
 
 test("a browser changes nothing without its origin and synchronizer token", async () => {
@@ -293,6 +300,7 @@ test("a viewer holds at most twenty tokens, however many it asks for at once", a
   const signal = AbortSignal.timeout(10_000);
   const session = {
     principalId: "front:alice:40example.com",
+    grantRevision: 1,
     authenticatedAtMs: scratch.clock.now(),
   };
   const asked = await Promise.all(
@@ -474,46 +482,102 @@ test("a request prepared in a browser session ends with that session", async () 
   });
 });
 
+/** Alice's token requests as her listener admitted them. Each reaches its
+ * decision only when a test sends it on. */
+async function admitted(hub: TestHub, proof: "front" | "session") {
+  const { signal } = new AbortController();
+  const { instanceId } = hub.pin;
+  const principal =
+    proof === "front"
+      ? await hub.viewers.auth.front(
+          { instanceId, secret: FRONT_SECRET, identity: "alice@example.com" },
+          signal,
+          0,
+        )
+      : await hub.viewers.auth.session(
+          { instanceId, ...(await hub.viewers.openSession(principalOfAlice)) },
+          signal,
+          0,
+        );
+  assert(principal?.session);
+  const caller = { ...principal, kind: proof };
+  return {
+    access: principal.session.access,
+    async decide(message: ReturnType<typeof frame>) {
+      const handler = hub.handlers.auth?.[message.kind];
+      assert(handler);
+      const request: Partial<HubRequest> = {
+        principal: caller,
+        message,
+        signal,
+      };
+      return await handler(request as HubRequest);
+    },
+  };
+}
+
+const principalOfAlice = "front:alice:40example.com";
+const refreshOf = (tokenId: string, key: string) =>
+  frame("viewer.token.refresh", { idempotencyKey: key, tokenId });
+const revokeOf = (tokenId: string) => frame("viewer.token.revoke", { tokenId });
+
+test("a token request that a new grant overtook changes no token", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  await hub.admin.allowViewer(terms);
+  const { decide } = await admitted(hub, "front");
+  const { tokenId } = await hub.admin.issueToken({
+    viewer: ALICE,
+    tokenClass: "human-cli",
+    label: "laptop",
+    lifetimeMs: HOUR,
+  });
+  await hub.admin.allowViewer(terms);
+  const overtaken = new RequestRefusal("grant-changed");
+  for (const message of [
+    issue("late"),
+    refreshOf(tokenId, "late"),
+    revokeOf(tokenId),
+    frame("viewer.token.list", { limit: 10 }),
+  ])
+    await expect(decide(message)).rejects.toEqual(overtaken);
+  // Nor does a decision that was waiting while the grant changed.
+  expect(
+    await hub.hub.revokeTokens(
+      principalOfAlice,
+      [tokenId],
+      scratch.clock.now(),
+      { grantRevision: 1 },
+    ),
+  ).toMatchObject({ ok: false, code: "grant-unavailable" });
+  expect(hub.admin.viewers()).toMatchObject([
+    { viewer: ALICE, tokens: [{ tokenId }] },
+  ]);
+  const { decide: current } = await admitted(hub, "front");
+  expect(await current(revokeOf(tokenId))).toMatchObject({ status: 200 });
+});
+
 test("a token request that a sign-out overtook changes no token", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub");
   await hub.admin.allowViewer(terms);
   const alice = await browser(hub);
   const { payload: held } = await tokens(hub, alice, "issue", issue("held"));
-  const { token } = await hub.viewers.openSession("front:alice:40example.com");
-  const { signal } = new AbortController();
-  const principal = await hub.viewers.auth.session(
-    { instanceId: hub.pin.instanceId, token },
-    signal,
-    0,
-  );
-  assert(principal?.session);
-  const { principalId, sessionHash } = principal.session.access;
-  // The listener admitted the request. It reaches its decision only later.
-  const decide = async (message: ReturnType<typeof frame>) => {
-    const handler = hub.handlers.auth?.[message.kind];
-    assert(handler);
-    const caller = { ...principal, kind: "session" } as const;
-    const request: Partial<HubRequest> = { principal: caller, message, signal };
-    return await handler(request as HubRequest);
-  };
-  const refresh = (key: string) =>
-    frame("viewer.token.refresh", {
-      idempotencyKey: key,
-      tokenId: held.tokenId,
-    });
+  const { access, decide } = await admitted(hub, "session");
   expect(await decide(issue("open"))).toMatchObject({ status: 200 });
-  await hub.hub.endSessions(principalId, sessionHash);
+  await hub.hub.endSessions(access.principalId, access.sessionHash);
   const ended = new RequestRefusal("unauthorized");
-  await expect(decide(issue("late"))).rejects.toEqual(ended);
-  await expect(decide(refresh("late"))).rejects.toEqual(ended);
-  const revoke = frame("viewer.token.revoke", { tokenId: held.tokenId });
-  await expect(decide(revoke)).rejects.toEqual(ended);
+  for (const message of [
+    issue("late"),
+    refreshOf(held.tokenId, "late"),
+    revokeOf(held.tokenId),
+  ])
+    await expect(decide(message)).rejects.toEqual(ended);
   const [viewer] = hub.admin.viewers();
   expect(viewer?.tokens).toHaveLength(2);
   // The person is still signed in elsewhere, and the token was left alone.
   expect(
-    await tokens(hub, alice, "refresh", refresh("elsewhere")),
+    await tokens(hub, alice, "refresh", refreshOf(held.tokenId, "elsewhere")),
   ).toMatchObject({ status: 200 });
 });
 

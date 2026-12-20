@@ -66,31 +66,38 @@ export interface ViewerTokenRecord {
  * Authoritative Directory transaction. Check cancellation before starting the
  * recovery append. Once admission is durable, finish the local commit.
  */
+/** What an admitted request stood on: one grant revision, and the stored
+ * browser session that vouched for it, if one did. */
+export interface ViewerProof {
+  readonly grantRevision: number;
+  readonly sessionHash?: string;
+}
+
 export interface ViewerTokenTransaction {
   grant: LiveViewerGrant;
   token(tokenId: string): ViewerTokenRecord | undefined;
   activeCount(nowMs: number): number;
   listAfter(after: string, limit: number): readonly ViewerTokenRecord[];
   spent(operation: "issue" | "refresh", key: string): boolean;
-  /** A `sessionHash` names the browser session that must still be open. */
+  /** The decision that stores a change refuses when its proof has ended. */
   issue(
     record: ViewerTokenRecord,
     key: string,
     signal: AbortSignal,
-    sessionHash?: string,
+    proof?: ViewerProof,
   ): Awaitable<ViewerResult<undefined>>;
   rotate(
     prior: ViewerTokenRecord,
     successor: ViewerTokenRecord,
     key: string,
     signal: AbortSignal,
-    sessionHash?: string,
+    proof?: ViewerProof,
   ): Awaitable<ViewerResult<undefined>>;
   revoke(
     tokenIds: readonly string[],
     revokedAtMs: number,
     signal: AbortSignal,
-    sessionHash?: string,
+    proof?: ViewerProof,
   ): Awaitable<ViewerResult<undefined>>;
 }
 

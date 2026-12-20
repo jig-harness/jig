@@ -18,6 +18,7 @@ import {
   refuse,
   succeed,
   type BearerViewerAccess,
+  type ViewerProof,
   type ViewerResult,
   type ViewerTokenDirectory,
   type ViewerTokenMetadata,
@@ -32,11 +33,9 @@ const ROTATION_GRACE = 60_000;
 const MAX_ACTIVE = 20;
 
 /** Issued only by the browser listener after session, Origin and CSRF checks. */
-export interface TokenSession {
+export interface TokenSession extends ViewerProof {
   principalId: string;
   authenticatedAtMs: number;
-  /** The stored session that vouches for this one, if one does. */
-  sessionHash?: string;
 }
 
 /** A person's own session, or the server's administrator for that viewer. */
@@ -45,6 +44,12 @@ export type TokenIssuer =
   | { administratorFor: string };
 
 export type TokenActor = TokenIssuer | { bearer: BearerViewerAccess };
+
+const grantChanged = () =>
+  refuse(
+    "grant-changed",
+    "The viewer grant changed while serving the request.",
+  );
 
 function currentActor(
   actor: TokenActor,
@@ -66,7 +71,9 @@ function currentActor(
         "unauthorized",
         "A current human viewer session is required.",
       );
-    return succeed(undefined);
+    return actor.session.grantRevision === grant.grantRevision
+      ? succeed(undefined)
+      : grantChanged();
   }
   const { bearer } = actor;
   const token = transaction.token(bearer.tokenId);
@@ -77,12 +84,9 @@ function currentActor(
     );
   const invalid = tokenProblem(token, grant, now);
   if (invalid !== undefined) return invalid;
-  if (bearer.grantRevision !== grant.grantRevision)
-    return refuse(
-      "grant-changed",
-      "The viewer grant changed while serving the request.",
-    );
-  return succeed(token);
+  return bearer.grantRevision === grant.grantRevision
+    ? succeed(token)
+    : grantChanged();
 }
 
 function writeActor(
@@ -96,8 +100,11 @@ function writeActor(
     : currentActor(actor, transaction, now);
 }
 
-function sessionHashOf(actor: TokenActor): string | undefined {
-  return "session" in actor ? actor.session.sessionHash : undefined;
+function proofOf(actor: TokenActor): ViewerProof | undefined {
+  if ("administratorFor" in actor) return undefined;
+  return "session" in actor
+    ? actor.session
+    : { grantRevision: actor.bearer.grantRevision };
 }
 
 function ownerOf(actor: TokenActor): string {
@@ -229,7 +236,7 @@ export function createViewerTokens(
           record,
           payload.idempotencyKey,
           signal,
-          sessionHashOf(issuer),
+          proofOf(issuer),
         );
         return commit.ok ? succeed(issued(secret, record, now)) : commit;
       });
@@ -327,7 +334,7 @@ export function createViewerTokens(
             record,
             payload.idempotencyKey,
             signal,
-            session.sessionHash,
+            session,
           );
           return commit.ok ? succeed(issued(secret, record, now)) : commit;
         },
@@ -370,7 +377,7 @@ export function createViewerTokens(
             revoke,
             now,
             signal,
-            sessionHashOf(actor),
+            proofOf(actor),
           );
           return commit.ok
             ? succeed({

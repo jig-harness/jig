@@ -6,6 +6,7 @@
 import { sql } from "drizzle-orm/sql";
 import type {
   LiveViewerGrant,
+  ViewerProof,
   ViewerTokenRecord,
 } from "../core/viewer/ports.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
@@ -234,6 +235,22 @@ function openSession(
   };
 }
 
+/** Why a request that was admitted on this proof no longer counts. */
+function endedProof(
+  tx: Queries,
+  principalId: string,
+  proof: ViewerProof | undefined,
+  nowMs: number,
+) {
+  if (!proof) return undefined;
+  const { grantRevision, sessionHash } = proof;
+  if (!holdsGrant(tx, principalId, grantRevision, nowMs))
+    return refuse("grant-unavailable");
+  if (sessionHash && !openSession(tx, sessionHash, nowMs))
+    return refuse("credential-revoked");
+  return undefined;
+}
+
 function grantOperations(mutate: RecoveryMutation, clock: () => number) {
   return {
     /** Grant a viewer exactly these terms. The prior revision ends with it. */
@@ -275,25 +292,24 @@ function grantOperations(mutate: RecoveryMutation, clock: () => number) {
 function tokenDecisions(mutate: RecoveryMutation, clock: () => number) {
   return {
     /** Store a new token, and end its predecessor's use after the grace it
-     * carries. The caller decided both under `record.grantRevision`, and in
-     * the browser session `sessionHash` if it names one. */
+     * carries. The caller decided both under `record.grantRevision`. */
     admitToken(
       record: ViewerTokenRecord,
       requestKey: string,
       {
         prior,
-        sessionHash,
+        proof,
       }: {
         readonly prior?: ViewerTokenRecord;
-        readonly sessionHash?: string | undefined;
+        readonly proof?: ViewerProof | undefined;
       } = {},
     ) {
       return mutate("directory", [], (tx) => {
         const { principalId, grantRevision } = record;
         if (!holdsGrant(tx, principalId, grantRevision, clock()))
           return refuse("grant-unavailable");
-        if (sessionHash && !openSession(tx, sessionHash, clock()))
-          return refuse("credential-revoked");
+        const ended = endedProof(tx, principalId, proof, clock());
+        if (ended) return ended;
         if (prior && !recordRotation(tx, prior))
           return refuse("grant-unavailable");
         insertToken(tx, record, requestKey);
@@ -305,11 +321,11 @@ function tokenDecisions(mutate: RecoveryMutation, clock: () => number) {
       principalId: string,
       tokenIds: readonly string[],
       revokedAtMs: number,
-      sessionHash?: string,
+      proof?: ViewerProof,
     ) {
       return mutate("directory", [], (tx) => {
-        if (sessionHash && !openSession(tx, sessionHash, clock()))
-          return refuse("credential-revoked");
+        const ended = endedProof(tx, principalId, proof, clock());
+        if (ended) return ended;
         for (const tokenId of tokenIds)
           tx.run(sql`UPDATE credential SET revoked_ms=${revokedAtMs} WHERE p='directory' AND credential_id=${tokenId}
             AND subject=${principalId} AND kind='viewer-token' AND revoked_ms IS NULL`);

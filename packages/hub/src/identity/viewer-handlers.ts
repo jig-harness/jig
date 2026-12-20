@@ -36,10 +36,11 @@ function sessionOf({ principal }: HubRequest): ViewerSession {
 
 function tokenActor({ access, authenticatedAtMs }: ViewerSession): TokenActor {
   if ("tokenHash" in access) return { bearer: access };
-  const { principalId, sessionHash } = access;
+  const { principalId, grantRevision, sessionHash } = access;
   return {
     session: {
       principalId,
+      grantRevision,
       authenticatedAtMs,
       ...(sessionHash ? { sessionHash } : {}),
     },

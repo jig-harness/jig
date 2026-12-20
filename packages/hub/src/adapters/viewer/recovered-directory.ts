@@ -117,17 +117,17 @@ export function createRecoveredViewerDirectory(hub: RecoveredHubStorage) {
       listAfter: (after, limit) => hub.tokensAfter(principalId, after, limit),
       spent: (operation, key) =>
         hub.tokenKeySpent(principalId, `${operation}:${key}`),
-      issue: (record, key, signal, sessionHash) =>
+      issue: (record, key, signal, proof) =>
         store(principalId, signal, () =>
-          hub.admitToken(record, `issue:${key}`, { sessionHash }),
+          hub.admitToken(record, `issue:${key}`, { proof }),
         ),
-      rotate: (prior, successor, key, signal, sessionHash) =>
+      rotate: (prior, successor, key, signal, proof) =>
         store(principalId, signal, () =>
-          hub.admitToken(successor, `refresh:${key}`, { prior, sessionHash }),
+          hub.admitToken(successor, `refresh:${key}`, { prior, proof }),
         ),
-      revoke: (tokenIds, revokedAtMs, signal, sessionHash) =>
+      revoke: (tokenIds, revokedAtMs, signal, proof) =>
         store(principalId, signal, () =>
-          hub.revokeTokens(principalId, tokenIds, revokedAtMs, sessionHash),
+          hub.revokeTokens(principalId, tokenIds, revokedAtMs, proof),
         ),
     };
   }
