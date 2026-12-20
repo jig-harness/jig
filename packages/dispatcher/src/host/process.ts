@@ -142,7 +142,8 @@ export async function endLeftover(
   process.kill(name.pid, "SIGTERM");
   if (await isGone(name, graceMs, clock)) return;
   process.kill(name.pid, "SIGKILL");
-  // A harness that is killed ends nothing of what it started.
+  // A killed harness cannot say that its agent ended. Its guard ends that
+  // agent, or else its next start does before it takes an order.
   throw new StillRunning(
     "An earlier harness had to be killed, so its agent may still run",
   );
