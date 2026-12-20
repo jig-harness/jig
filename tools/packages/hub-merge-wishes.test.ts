@@ -1101,6 +1101,22 @@ test("a later ready switch gets the next bounded publisher page", async () => {
   ).toMatchObject({
     payload: { step: "prepare", target: { prNumber: 58 } },
   });
+
+  // End enough of the earlier comparisons to cross a queue page.
+  for (let number = 7; number <= 40; number++) {
+    scratch.advance(1);
+    await keep(hub, scratch.clock.now(), {
+      paths: ["src/widget.ts"],
+      prNumber: number,
+      head: "d".repeat(40),
+    });
+  }
+  const [detail] = (await show(hub, headers, ["pull:github.com:1001:57"]))
+    .items;
+  expect(detail?.baseQueue).toMatchObject({ more: false });
+  expect(detail?.baseQueue?.entries.map(({ prNumber }) => prNumber)).toEqual(
+    Array.from({ length: 18 }, (_, index) => 41 + index),
+  );
 });
 
 test("an uncertain merge blocks only its base and the next press needs the new comparison", async () => {
@@ -1202,6 +1218,24 @@ test("an uncertain merge blocks only its base and the next press needs the new c
   ).toMatchObject({ status: 200 });
   // The PR snapshot can still look ready immediately after GitHub settles.
   expect((await reserve(next)).status).not.toBe(200);
+  // Even a new press after settlement cannot use the old cached comparison.
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), { prNumber: 11, paths: ["widget.ts"] });
+  const oldWorkId = "pull:github.com:1001:11";
+  const [old] = (await show(hub, headers, [oldWorkId])).items;
+  assert(old);
+  const stalePress = await browserPost(
+    hub,
+    headers,
+    "wish",
+    wish(old.evidenceRevision, {
+      workId: oldWorkId,
+      prNumber: 11,
+      idempotencyKey: "after-settlement-old-base",
+    }),
+  );
+  expect(stalePress.status).toBe(409);
+  expect(old.button).toBe("none");
   scratch.advance(1);
   await keep(hub, scratch.clock.now(), {
     prNumber: 9,

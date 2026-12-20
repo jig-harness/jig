@@ -8,7 +8,7 @@ import {
   readEnrollments,
   type StoredEnrollment,
 } from "./enrollment-records.ts";
-import { branchWishes } from "./merge-branch.ts";
+import { baseAdvanced, branchWishes } from "./merge-branch.ts";
 import {
   currentMergeWish,
   readMergeWish,
@@ -122,13 +122,20 @@ function originsOf(
   ].flatMap((workId) => items.workItem(workId, ids) ?? []);
 }
 
-function waits({ work, pull, origins }: Pull, nowMs: number) {
+function waits(
+  db: Queries,
+  { work, pull, origins, repoId }: Pull,
+  nowMs: number,
+) {
   const relevant = [work, pull, ...origins];
   const pending = relevant.flatMap(({ attempt }) =>
     attempt?.terminal === null ? [attempt] : [],
   );
   const controls = relevant.flatMap((item) => item.controls);
   const reasons = [...(pull.pullJudgment?.reasons ?? ["evidence" as const])];
+  const { baseSha, approval } = pull.item;
+  if (baseAdvanced(db, repoId, approval?.baseRef, baseSha ?? undefined))
+    reasons.push("evidence");
   if (pending.some(({ leaseExpiresAtMs }) => leaseExpiresAtMs <= nowMs))
     reasons.push("evidence");
   if (pending.some(({ publication }) => publication?.state === "waiting"))
@@ -185,7 +192,7 @@ function controlsFor(
       identityReady: readiness?.identityReady === true,
       isolated: readiness?.identityReady === true && hostsIsolated(db, scope),
       closed: state === "closed" || state === "merged",
-      reasons: waits(target, nowMs),
+      reasons: waits(db, target, nowMs),
       ...(pull.pullJudgment?.files ? { files: pull.pullJudgment.files } : {}),
       ...(check ? { check } : {}),
       ...(headSha ? { headSha } : {}),
@@ -304,21 +311,36 @@ function baseQueue(
     return undefined;
   const records = branchWishes(db, target.repoId, baseRef, nowMs, epoch);
   const items = workItemOperations(db, () => nowMs);
-  const entries = records.slice(0, 20).flatMap((record) => {
-    const peer = items.workItem(record.pullId, [repositoryId])?.item;
-    if (!peer?.prNumber) return [];
-    const { stage } = liveMergeWish(db, record, peer, scope);
-    if (stage === "ended" || stage === "merged") return [];
-    return [
-      {
-        workId: record.pullId,
-        prNumber: peer.prNumber,
-        stage,
-        ...(peer.title ? { title: peer.title } : {}),
-      },
-    ];
-  });
-  return { entries, more: records.length > 20 };
+  const entries: NonNullable<MergeControl["baseQueue"]>["entries"] = [];
+  for (const record of records) {
+    const entry = branchEntry(
+      db,
+      record,
+      items.workItem(record.pullId, [repositoryId])?.item,
+      scope,
+    );
+    if (!entry) continue;
+    if (entries.length === 20) return { entries, more: true };
+    entries.push(entry);
+  }
+  return { entries, more: false };
+}
+
+function branchEntry(
+  db: Queries,
+  record: StoredMergeWish,
+  peer: SourceItemView | undefined,
+  scope: MergeDecisionScope,
+) {
+  if (!peer?.prNumber) return undefined;
+  const { stage } = liveMergeWish(db, record, peer, scope);
+  if (stage === "ended" || stage === "merged") return undefined;
+  return {
+    workId: record.pullId,
+    prNumber: peer.prNumber,
+    stage,
+    ...(peer.title ? { title: peer.title } : {}),
+  };
 }
 
 export function describeMergePull(

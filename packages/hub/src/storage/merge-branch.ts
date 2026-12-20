@@ -43,32 +43,59 @@ export function flightIn(
 
 /** Once GitHub confirms our merge, a cached comparison to its former base
  * cannot admit another write, even if a forge read is also briefly stale. */
-export function baseAdvanced(db: Queries, record: StoredMergeWish): boolean {
+export function baseAdvanced(
+  db: Queries,
+  repoId: string,
+  baseRef: string | undefined,
+  baseSha: string | undefined,
+): boolean {
+  if (!baseRef || !baseSha) return false;
   return (
     db.all(sql`SELECT 1 FROM merge_wish
-    WHERE ${branch(record.repoId, record.baseRef)} AND pull_id<>${record.pullId}
+    WHERE ${branch(repoId, baseRef)}
     AND json_extract(body,'$.wish.stage')='merged'
-    AND CAST(json_extract(body,'$.wish.settledAtMs') AS INTEGER)>=${record.wish.askedAtMs}
-    AND json_extract(body,'$.baseSha')=${record.baseSha} LIMIT 1`).length > 0
+    AND json_extract(body,'$.baseSha')=${baseSha} LIMIT 1`).length > 0
   );
 }
 
+type QueueRow = {
+  readonly body: string;
+  readonly flight: number;
+  readonly priority: number;
+  readonly asked: number;
+  readonly pull_id: string;
+};
+
+const QUEUE_PAGE = 32;
+
 /** The projection and the publisher rank the same records the same way. */
-export function branchWishes(
+export function* branchWishes(
   db: Queries,
   repoId: string,
   baseRef: string,
   nowMs: number,
   epoch: number,
 ) {
-  const rows = db.all<{ body: string }>(sql`SELECT body FROM merge_wish
-    WHERE ${branch(repoId, baseRef)} AND (${unresolvedMerge} OR (
-      json_extract(body,'$.wish.stage') IN ('waiting','checking','sending')
-      AND ${activeWish(nowMs, epoch)}))
-    ORDER BY ${flightRank(nowMs, epoch)}, ${mergePriority},
-      CAST(json_extract(body,'$.wish.askedAtMs') AS INTEGER), pull_id LIMIT 21`);
-  return rows.flatMap((row) => {
-    const wish = readMergeWishRow(row);
-    return wish ? [wish] : [];
-  });
+  let after: QueueRow | undefined;
+  for (;;) {
+    const next = after
+      ? sql`WHERE (flight, priority, asked, pull_id)>
+          (${after.flight}, ${after.priority}, ${after.asked}, ${after.pull_id})`
+      : sql``;
+    const rows = db.all<QueueRow>(sql`WITH queue AS (
+      SELECT body, pull_id, ${flightRank(nowMs, epoch)} AS flight,
+        ${mergePriority} AS priority, CAST(json_extract(body,'$.wish.askedAtMs') AS INTEGER) AS asked
+      FROM merge_wish WHERE ${branch(repoId, baseRef)} AND (${unresolvedMerge} OR (
+        json_extract(body,'$.wish.stage') IN ('waiting','checking','sending')
+        AND ${activeWish(nowMs, epoch)}))
+      )
+      SELECT * FROM queue ${next}
+      ORDER BY flight, priority, asked, pull_id LIMIT ${QUEUE_PAGE}`);
+    for (const row of rows) {
+      const wish = readMergeWishRow(row);
+      if (wish) yield wish;
+    }
+    if (rows.length < QUEUE_PAGE) return;
+    after = rows.at(-1);
+  }
 }
