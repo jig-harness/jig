@@ -28,8 +28,13 @@ releases leaves the exchanges in between unproven.
 ## Decision
 
 Keep [ADR-0004](ADR-0004-change-notes-released-after-the-merge.md) for
-publication, enrollment and first activation. Each release still names one
-tested set. After Hub 1.0, allow a time-limited rolling update only when
+publication, version lines, enrollment and first activation, and
+[ADR-0016](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)
+with the [hosted hub cutover](../../design/hosted-hub.md#changing-mode-and-recovering-authority)
+for fresh registration, authority transfer and installing one tested
+set. Each release still names one tested set, and an installation
+activates it only after its local launcher verifies the selected harness
+and plugin. After Hub 1.0, allow a time-limited rolling update only when
 the release authority signs the exact intermediate combinations and order
 that passed together, and the installation authorizes their use. Retain one
 Hub writer. Treat every return to earlier code as another verified transition.

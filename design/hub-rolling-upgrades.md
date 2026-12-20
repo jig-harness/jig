@@ -24,19 +24,29 @@ Record each component separately even when several share a tag.
 | --- | --- | --- |
 | Hub server and administration tools | `hub-v` | Service operator checks storage, recovery log and pending work |
 | Dashboard app | `hub-v` | Service operator serves immutable assets and checks cached desktop and phone clients on reconnect |
-| Trusted front, where deployed | `hub-v` | Access operator checks viewer identity and forwarding to the Hub |
+| Trusted front (`feed` and `auth` listeners of the Hub, where deployed) | `hub-v` | Access operator checks viewer identity and forwarding to the Hub |
 | Integration runtime | `hub-v` | Source operator checks observation formats, credentials and durable cursors |
 | Dispatcher and publisher | `hub-v` | Host supervisor checks enrollment, claims and publication receipts |
 | Local harness, worker and direct Hub client | `harness-v` | Host installer verifies the executable and handshake for all callers |
 | Agent plugin per tool | `v` | Enrollment installer verifies the pinned artifact, receipt and matching harness |
+
+The trusted front is part of the Hub package's own listeners, not a
+separate Jig package. An operator-managed reverse proxy or private-network
+front in front of it is outside the signed set: transition evidence
+records it as an excluded external dependency, and tests it when its
+identity contract (TLS termination, front headers or trusted client
+address) changes.
 
 The internal protocol follows each consuming build. Bind its generated
 contracts to the artifact digest. Track installed, active, staged and
 last verified versions and digests by installation, platform and scope,
 including last contact, interface versions, schema and outstanding jobs.
 Distinguish absent optional components from unreachable installations.
-Keep browser build reports advisory. The server enforces permissions
-and message versions independently on every operation.
+Keep browser build reports advisory. Serving an app, including a cached
+desktop or phone app, uses the [viewer exchange](hub-protocol/catalog-identity-and-sources.md#op-view-01--viewerhello-v-1)
+as its separately versioned operation contract; the server enforces app
+membership by exact manifest digest, permissions and message versions
+independently on every operation, and rejects an unlisted digest.
 
 ### Authorize a path
 
@@ -44,19 +54,34 @@ Publish one signed manifest per tested set. A separate signed transition
 binds the source and destination manifest digests, allowed intermediate
 states and steps, operations, storage formats, platforms, test evidence,
 expiry and permitted recovery paths. Verify against pinned trust roots.
-Persist the highest accepted sequence and revocations outside restorable
-state. Reject replay, forks, missing predecessors and unlisted combinations.
+Persist the highest accepted sequence, revocations, fleet approvals,
+pauses, consumed switch permissions and unsettled batch reservations
+[outside restorable state](hosted-hub.md#changing-mode-and-recovering-authority),
+replay them before reopening and block on a gap. Reconcile them with
+host pins before reopening. Reject replay, forks, missing predecessors
+and unlisted combinations.
 
-The Hub owns one durable rollout generation per fleet. In one transaction
-compare the expected generation, step and verified inventory, reserve
-the whole batch and its capacity across every affected scope, and record
-the permitted mixed states. Count unreachable and already draining hosts
-as unavailable. Immediately before each switch, require a successful
-compare-and-swap against that reservation and current capacity. Serialize
-local changes against the expected pin. Keep the reservation until the
-actual outcome and readiness are verified. After a lost reply or restart,
-reconcile durable intent with active digests before advancing. A competing
-operator cannot spend the same capacity or authorize another path.
+The Hub owns one [rollout generation](../GLOSSARY.md#rollout-generation)
+per fleet. In one transaction compare the expected generation, step and
+verified inventory, reserve the whole batch and its capacity across every
+affected scope, and record the permitted mixed states. Count unreachable
+and already draining hosts as unavailable. Immediately before each switch,
+the host takes one bounded, single-use switch permission for that step and
+requires a successful compare-and-swap against the reservation and current
+capacity. A switch permission authorizes one step within its expiry; the
+installer checks the selected digests, retained predecessor and expected
+local pin again immediately before replacing the pin. Serialize local
+changes against the expected pin. Keep the reservation, and everything a
+possibly executed switch may have spent, until the actual outcome and
+readiness are verified, so no second operator can use them. A host that
+changes its pin, loses the acknowledgment and stays offline is fenced at
+the Hub and charged against unavailable capacity; its part of the
+reservation stays held until it reconnects and reconciles, or another
+operator settles it by a new transition, without assuming its local
+switch happened. Unaffected scopes continue under their own reservations
+while that portion waits. After a lost reply or restart, reconcile
+durable intent with active digests before advancing. A competing operator
+cannot spend the same capacity or authorize another path.
 
 A scheduled installer checks for signed successors through the
 [governed transport](../docs/adr/ADR-0021-outbound-calls-are-governed.md).
@@ -79,9 +104,11 @@ The singleton Hub rehearses in staging and switches once in production.
 A signed emergency revocation overrides every pin and rollout permission.
 Stop affected starts and writes, withdraw grants at the sources, isolate
 running attempts and reconcile possible effects. Reject revoked recovery
-targets. Expire managed authorization when revocation freshness runs out.
-Disconnected machines can retain verified local-only use subject to known
-revocations. Require fresh evidence before rejoining.
+targets. Expire managed authorization when its
+[revocation freshness](../GLOSSARY.md#revocation-freshness) runs out —
+when its last verified revocation check is older than the operator's
+bound. Disconnected machines can retain verified local-only use subject
+to known revocations. Require fresh evidence before rejoining.
 
 ### Enforce the approved combination
 
@@ -96,7 +123,11 @@ versions (426, work pending). Invalidate stale sessions on replacement,
 revocation or loss of eligibility. Require a fresh exchange to rejoin.
 
 Before a claim and again at invocation, verify the selected plugin,
-receipt and executable against that selection. Run
+receipt and executable against that selection. A trusted local supervisor,
+selected by the host installer from the pinned installation record,
+measures the active dispatcher, publisher and harness binaries and refuses
+the verified selection and credentials to any other executable, including
+a same-protocol binary substituted after claim. Run
 [harness.handshake](hub-protocol/catalog-host-and-worker.md#op-work-01--harnesshandshake-v-1)
 (`OP-WORK-01`) with the harness's own expected manifest and package digest.
 Require readiness and the requested workflow. Hold on mismatch. Bind
@@ -109,6 +140,11 @@ fences again. A successful handshake cannot extend authorization.
 Example for a release changing every component. Each cell denotes the
 exact old (A) or new (B) digest for that column. Execute each row and
 the transition into it with real packages. Reuse unchanged digests.
+
+A coordinated baseline already supports the exchange version negotiation
+and the first B Hub handover: the Hub keeps answering `OP-ID-06` v1 to
+clients that do not offer the versioned exchange, while clients that
+support it use the versioned exchange.
 
 | Step | Hub | Front | App | Integration | Dispatcher | Harness | Plugin |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -130,10 +166,16 @@ lost replies, replay and restart at each step. Test reverse steps against
 state written by B before authorizing them. Reject a B dispatcher on
 Hub A in this example. Never infer support from pairwise results.
 Race two operators for the last available host and restart one after a
-switch with no acknowledgment. Require one reservation and no second
-switch. Substitute a same-protocol binary after claim and replay an
-expired session during renewal and publication. Require rejection before
-effects. If a row fails, prove a different order or use the paused path.
+switch with no acknowledgment. Have another host change its pin and lose
+the acknowledgment while offline; fence it, count it against unavailable
+capacity and settle its held reservation only on reconciliation. Require
+one reservation and no second switch. Rehearse a shared-harness switch
+while an A dispatcher attempt is still running; require that the running
+attempt keeps its original executable and selection and that new attempts
+use the new selection. Substitute a same-protocol binary after claim and
+replay an expired session during renewal and publication. Require
+rejection before effects. If a row fails, prove a different order or
+use the paused path.
 
 ### Hand over work and recover
 
@@ -141,31 +183,60 @@ Close admissions briefly for Hub replacement. Stop the old writer,
 fence its storage and log access, verify exclusion and acquire exclusive
 ownership before the successor writes. Keep one primary. Check the
 schema, independent log, pending records and readiness before reopening.
-Back up before migration. Permit only proven backward-readable changes
-during the overlap. Defer destructive cleanup until old readers have
-retired and the rollback window has closed.
+Back up before migration. Permit only changes proven readable in both
+directions during the overlap: prior software must represent the pending
+work, stops, grants, receipts, budgets and independent log records the
+new software can write, and must exclude previous writers. Defer
+destructive cleanup until old readers have retired and the rollback
+window has closed.
+
+A fenced planned handover qualifies for a separate opening rule and does
+not run the ordinary startup and restore
+[quarantine](hub-protocol/ordering-and-recovery.md#expiry-quarantine-outage-and-stop-propagation):
+the successor proves exclusion of the previous writer, exclusive storage
+and log ownership, verified schema and pending records, and continuous
+verified authority. The ordinary six-minute quarantine still applies at
+every unplanned restart, restore, lost reply or handover that does not
+prove that continuity, and refuses new claims and lease extensions
+during it.
 
 Keep active attempts on their original binaries and work identities.
-Before replacing a dispatcher, stop local claims and drain its workers,
-publisher and durable outbox. Across a Hub restart, preserve a lease only
-if the successor verifies its owner, remaining time and current authority.
-If renewal fails, stop protected work at the lease boundary. A timeout
-cannot prove an old publisher stopped. Fence it at the source before
-reassignment. Recover missing receipts by original operation identity
-and source evidence. Hold uncertain writes and reserved budgets for
-reconciliation. Never resend merely because the reply was lost.
+The trusted local installation record selects the harness for each new
+attempt, and a switch of the tool covers that selection in the same
+atomic local record. A dispatcher drains before any row that replaces
+it; an attempt that already holds a selection keeps its executable and
+selection until it ends, and the host starts no new attempt with the old
+selection once the record switches. Before replacing a dispatcher, stop
+local claims and drain its workers, publisher and durable outbox. Across
+a Hub restart, preserve a lease only if the successor verifies its
+owner, remaining time and current authority. If renewal fails, stop
+protected work at the lease boundary. A timeout cannot prove an old
+publisher stopped. Fence it at the source before reassignment. Recover
+missing receipts by original operation identity and source evidence.
+Hold uncertain writes and reserved budgets for reconciliation. Never
+resend merely because the reply was lost.
 
 At expiry close affected admissions, require old clients to refresh or
 install a verified successor, and reject stale grants on reconnect.
-Preserve late evidence for reconciliation without restoring write access.
-An unreachable possible writer blocks affected handover until excluded.
-Keep unrelated scopes open where authority is independent.
+Before overlap ends, start no job that cannot finish in the remaining
+overlap; when it ends, stop an old attempt from starting new work, drain
+or cancel it at local handoff, and reconcile its possibly sent effects
+and already issued receipts without restoring write access. Preserve
+late evidence for reconciliation. An unreachable possible writer blocks
+affected handover until excluded. Keep unrelated scopes open where
+authority is independent.
 
 Test a laptop reconnecting after several missed releases. Follow the
-signed enrollment sequence from its recorded pin. If a required step
-has expired or been revoked, keep it out of managed service until an
-authorized current successor from that pin or explicit enrollment repair
-is available. Never activate an invalid intermediate artifact.
+signed enrollment sequence from its recorded pin to a current
+combination. Intermediate artifacts only contribute verified history
+along that path; a laptop that does not hold the steps needs a separately
+signed transition from its recorded pin to a current combination, or
+explicit enrollment repair. If a required step has expired or been
+revoked, keep it out of managed service until an authorized current
+successor from that pin or the repair is available. Enrollment repair
+proves the recorded pin and holds the laptop's outstanding work for
+reconciliation until the new enrollment is verified. Never activate an
+invalid intermediate artifact.
 
 On failure halt promotion. Retain a still-authorized combination or issue
 a higher-sequence signed successor using previous digests only along a
@@ -182,18 +253,29 @@ Keep admissions closed if neither recovery can be proved.
 ### Show progress and measure disruption
 
 Expose the same redacted status in Fleet Health and the administrative
-command. Show current and target digests, last check, update age,
-approval, remaining overlap, draining jobs, unavailable capacity, failed
-probe, safe next action and owner. Audit approvals, pauses, resumptions,
-revocations and recovery with actor, scope, evidence, time and result.
+command. Both surfaces authorize every row and derived total against the
+caller's current [fleet scope](hub-protocol/catalog-identity-and-sources.md#op-view-01--viewerhello-v-1)
+before redaction, so a viewer restricted to owned hosts sees neither
+rows nor counts for other installations. Show current and target digests,
+last check, update age, approval, remaining overlap, draining jobs,
+unavailable capacity, failed probe, safe next action and owner. Audit
+approvals, pauses, resumptions, revocations and recovery with actor,
+scope, evidence, time and result.
 
 Proposed rehearsal targets, subject to pilot measurements, are daily
 discovery on connected installations and a seven-day overlap limit.
 Under representative load probe reads and eligible starts every second.
-Require at most 10 seconds of consecutive failed reads and 30 seconds of
-blocked starts per compatible Hub switch. Keep one eligible host serving
-each scope during fleet batches. Observe each canary for at least 15
-minutes and one complete authorized job. Stop on a missed target or
+Time consecutive failed reads from the last successful probe before the
+outage to the first successful probe after it, so probe timing
+uncertainty counts inside the measured interval; a measured result passes
+only when successful probes bracket it. Require at most 10 seconds of
+consecutive failed reads and 30 seconds of blocked starts per compatible
+Hub switch. Keep one eligible host serving each scope during fleet
+batches, except an announced pause when the sole eligible host cannot
+move work; the next batch waits until a serving host is available.
+Unplanned loss of a serving host halts further switches until capacity
+is verified. Observe each first upgraded production host for at least
+15 minutes and one complete authorized job. Stop on a missed target or
 missing evidence. Report single-host and incompatible downtime separately
 from admission closure through successful reopening against the approved
 window. No path permits overlapping writers, lost accepted work, duplicate
