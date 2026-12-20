@@ -134,22 +134,21 @@ describe.skipIf(process.platform !== "linux")("settling an attempt", () => {
     expect(said).toEqual(["ended 1 process left by attempt 4 of w9"]);
   });
 
-  test.each<[string, Partial<AttemptRecord["harness"]>, string[]]>([
-    ["that still runs", {}, []],
-    [
-      "in another pid namespace",
-      { pidNamespace: "pid:[1]", startTicks: 1 },
-      [
-        "attempt 4 of w9 is left alone: its harness was started in another pid namespace, so whether it still runs cannot be seen from here",
-      ],
-    ],
-  ])("leaves the attempt of a harness %s alone", async (_, harness, told) => {
+  test("leaves the attempt of a harness that still runs alone", async () => {
     const id = randomUUID();
     const pid = marked(id);
-    const file = recorded(id, harness);
+    const file = recorded(id, {});
     expect(await settle()).toBeUndefined();
+    expect([existsSync(file), isAlive(pid), said]).toEqual([true, true, []]);
+  });
+
+  test("refuses a harness in another pid namespace", async () => {
+    const id = randomUUID();
+    const pid = marked(id);
+    const file = recorded(id, { pidNamespace: "pid:[1]", startTicks: 1 });
+    expect(await settle()).toMatchObject({ code: "dependency-unavailable" });
     expect([existsSync(file), isAlive(pid)]).toEqual([true, true]);
-    expect(said).toEqual(told);
+    expect(said).toEqual([]);
   });
 
   test("records together what two who settled it ended", async () => {

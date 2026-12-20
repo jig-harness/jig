@@ -98,6 +98,7 @@ function launch(
     cwd: workspace,
     env: isolation?.env ?? agentEnv(process.env, tool.id),
     mark: attempt.mark,
+    started: attempt.registered,
     input: spec.promptOnStdin === false ? "" : prompt,
     ...stderrRules(tool.id, isolation),
   });

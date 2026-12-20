@@ -23,7 +23,7 @@ import {
   markOf,
   newMark,
 } from "./marked.ts";
-import { ifThere, standingOf, startOf } from "./proc.ts";
+import { groupExists, ifThere, standingOf, startOf } from "./proc.ts";
 import {
   errorName,
   EXIT,
@@ -61,15 +61,14 @@ async function toldUntilAlone(
 }
 
 /**
- * The agent's process, when the harness had told it and no later process has
- * its number. One that is gone still names its group, whose number the system
- * gives to nobody while a process is in it.
+ * The agent's group leader, only while it is still that process or a member
+ * proves the group remains. A reused number must never select another group.
  */
 function agentIn(told: string): number | undefined {
   const [, pid, start] = /^(\d+) (\d+)\n/.exec(told) ?? [];
   if (pid === undefined || Number(pid) <= 1) return undefined;
   const since = startOf(Number(pid));
-  return since === undefined || since === Number(start)
+  return since === Number(start) || groupExists(Number(pid))
     ? Number(pid)
     : undefined;
 }
@@ -129,7 +128,7 @@ export async function guardAttempt(args: readonly string[]): Promise<number> {
 const KEPT_CHARS = 2_000;
 
 interface Guard {
-  /** Tells the guard which process the agent is. */
+  /** Tells the guard which process group the agent will lead. */
   readonly tell: (pid: number, startTicks: number) => void;
   /** Closes the channel: the attempt is settled and the guard may go. */
   readonly release: () => void;
@@ -195,7 +194,9 @@ export interface GuardedAttempt {
   readonly mark: Mark;
   /** Where the attempt's temporary files go; whoever needs it makes it. */
   readonly directory: string;
-  /** Tells the guard which process the agent is. */
+  /** Tells the guard which process group the agent will lead. */
+  readonly registered: (pid: number) => void;
+  /** Retains the agent's cleanup result before its traces can be removed. */
   readonly started: (agent: Agent) => void;
   /**
    * Removes the temporary directory and the record, then lets the guard go.
@@ -254,10 +255,12 @@ export function guardedAttempt(
   return ok({
     mark,
     directory,
+    registered: (pid) => {
+      const start = startOf(pid);
+      if (start !== undefined) tell(pid, start);
+    },
     started: (it) => {
       agent = it;
-      const start = it.pid === undefined ? undefined : startOf(it.pid);
-      if (it.pid !== undefined && start !== undefined) tell(it.pid, start);
     },
     end: () => {
       if (agent?.isCleared() === false) return;

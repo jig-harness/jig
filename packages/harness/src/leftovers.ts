@@ -142,27 +142,50 @@ export async function settleAttempt(
   until: number,
   dying: readonly number[] = [],
 ): Promise<Outcome<Settled>> {
-  const { workId, attempt, mark } = record;
-  const { ended, left } = await endMarked(markOf(mark), until, dying);
-  if (left.length > 0)
-    return refuse(
-      "dependency-unavailable",
-      `process ${left.slice(0, NAMED_PIDS).join(", ")} left by attempt ${attempt} of ${workId} could not be ended`,
-    );
-  const removed = removeDirectory(record, until);
-  const what = { pids: ended, directory: removed.ok ? removed.value : null };
-  try {
-    recordEnded(dirname(file), record, by, what);
-    if (!removed.ok) return ok({ ...what, stays: removed.reason });
-    rmSync(file, { force: true });
-  } catch (error) {
-    const stays = removed.ok ? "" : `; ${removed.reason}`;
-    return refuse(
-      "dependency-unavailable",
-      `the processes attempt ${attempt} of ${workId} left were ended but not recorded below ${dirname(file)} (${errorName(error)})${stays}`,
-    );
+  const lock = `${file}.settling`;
+  while (true) {
+    try {
+      mkdirSync(lock, { mode: 0o700 });
+      break;
+    } catch (error) {
+      if (errorName(error) !== "EEXIST") throw error;
+      if (now() >= until)
+        return refuse(
+          "dependency-unavailable",
+          `attempt ${record.attempt} of ${record.workId} is being settled by another process`,
+        );
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
   }
-  return ok(what);
+  try {
+    const current = readAttempt(file);
+    if (!current.ok) return current;
+    if (current.value === undefined) return ok({ pids: [], directory: null });
+    record = current.value;
+    const { workId, attempt, mark } = record;
+    const { ended, left } = await endMarked(markOf(mark), until, dying);
+    if (left.length > 0)
+      return refuse(
+        "dependency-unavailable",
+        `process ${left.slice(0, NAMED_PIDS).join(", ")} left by attempt ${attempt} of ${workId} could not be ended`,
+      );
+    const removed = removeDirectory(record, until);
+    const what = { pids: ended, directory: removed.ok ? removed.value : null };
+    try {
+      recordEnded(dirname(file), record, by, what);
+      if (!removed.ok) return ok({ ...what, stays: removed.reason });
+      rmSync(file, { force: true });
+    } catch (error) {
+      const stays = removed.ok ? "" : `; ${removed.reason}`;
+      return refuse(
+        "dependency-unavailable",
+        `the processes attempt ${attempt} of ${workId} left were ended but not recorded below ${dirname(file)} (${errorName(error)})${stays}`,
+      );
+    }
+    return ok(what);
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
 }
 
 /** Settles the attempt in `file` unless its harness still runs, or runs where this process cannot see it. */
@@ -178,8 +201,9 @@ async function settleLeftover(
   const standing = standingOf(record.harness);
   const name = `attempt ${record.attempt} of ${record.workId}`;
   if (standing === "hidden")
-    say(
-      `${name} is left alone: its harness was started in another pid namespace, so whether it still runs cannot be seen from here`,
+    return refuse(
+      "dependency-unavailable",
+      `${name} cannot be verified because its harness was started in another pid namespace`,
     );
   if (standing !== "gone") return undefined;
   const settled = await settleAttempt(file, record, "next-start", until);

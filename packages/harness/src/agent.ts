@@ -15,6 +15,8 @@ export interface AgentLaunch {
   readonly env: Readonly<Record<string, string>>;
   /** Carried by everything the program starts, so that it can be found again. */
   readonly mark: Mark;
+  /** Receives the process-group leader before the configured program may run. */
+  readonly started?: (pid: number) => void;
   /** What the program reads on standard input. */
   readonly input: string;
   /** Optional stderr line redactor applied before forwarding to `process.stderr` or keeping `stderr`. */
@@ -176,15 +178,36 @@ const ownEnd = (child: ChildProcess): Promise<Omit<AgentEnd, "stdout">> =>
   });
 
 export function startAgent(launch: AgentLaunch): Agent {
-  const { mark } = launch;
-  const child = childProcess.spawn(launch.program, [...launch.args], {
-    cwd: launch.cwd,
-    env: { ...launch.env, ...mark },
-    shell: false,
-    detached: process.platform !== "win32",
-    windowsHide: true,
-    stdio: ["pipe", "pipe", "pipe"],
-  });
+  const { mark, started } = launch;
+  // The guard must know this process group before the configured program can
+  // start: a killed harness can otherwise leave an unmarked child behind.
+  const gate = process.platform === "linux";
+  const child = childProcess.spawn(
+    gate ? "/bin/sh" : launch.program,
+    gate
+      ? [
+          "-c",
+          'read -r _ <&3; exec "$@"',
+          "jig-agent-gate",
+          launch.program,
+          ...launch.args,
+        ]
+      : [...launch.args],
+    {
+      cwd: launch.cwd,
+      env: { ...launch.env, ...mark },
+      shell: false,
+      detached: process.platform !== "win32",
+      windowsHide: true,
+      stdio: gate ? ["pipe", "pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe"],
+    },
+  );
+  if (child.pid !== undefined) started?.(child.pid);
+  // The pipe is a launch latch, not input to the configured program. Its
+  // close releases the shell only after the guard has the group's identity.
+  const gatePipe = child.stdio[3];
+  if (gatePipe !== undefined && gatePipe !== null && "end" in gatePipe)
+    gatePipe.end();
   // However the harness ends, by a defect of its own included, what it started ends with it.
   const atExit = (): void => {
     signalGroup(child, "SIGKILL");
