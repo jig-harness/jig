@@ -4,6 +4,7 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { reportDefect } from "./server/defect.ts";
 import { type DispatchContext, dispatch } from "./server/dispatch.ts";
+import { takeOver } from "./server/takeover.ts";
 import { relayFrame } from "./server/relay.ts";
 import { createChallengeQuota, createLanes } from "./server/lanes.ts";
 import { type Failure, failed, type Outcome } from "./server/outcome.ts";
@@ -246,10 +247,7 @@ async function bind(
   try {
     if (reservation) {
       // Take over a socket that has been listening since before the fence moved.
-      reservation.on("connection", (socket) =>
-        server.emit("connection", socket),
-      );
-      reservation.maxConnections = Number.POSITIVE_INFINITY;
+      takeOver(server, reservation);
       resolve();
     } else {
       server.listen({ host: address.hostname, port: address.port }, resolve);
@@ -303,7 +301,7 @@ async function close(
       if (reservation) {
         // The Hub's server never listened itself: the reservation accepts, and
         // ends once every connection it handed over has ended.
-        server.closeIdleConnections();
+        server.close(() => undefined);
         reservation.close(() => {
           clearTimeout(timer);
           resolve({ ok: true, value: undefined });
