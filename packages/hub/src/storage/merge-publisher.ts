@@ -283,7 +283,7 @@ function decideSend(
   context: Context,
 ): Result {
   const { caller, epoch } = context;
-  const { nowMs, hostId } = caller;
+  const { nowMs } = caller;
   const proof = proofOf(db, caller, nowMs, epoch);
   const target = wireTarget(stored, context.repositories);
   if (!proof?.repositories.includes(stored.repoId) || !target)
@@ -297,12 +297,6 @@ function decideSend(
   if (!access) return endAccess(db, stored, nowMs);
   if (!publisherReady(db, proof, nowMs)) return refuse("effect-forbidden");
   if ((stored.send?.retryAfter ?? 0) > nowMs) return refuse("effect-forbidden");
-  if (
-    request.step === "reserve" &&
-    stage === "sending" &&
-    (stored.send?.until ?? 0) > nowMs
-  )
-    return refuse("exclusive-target-conflict");
   const evidence = liveEvidence(db, stored, context, access);
   if (
     !evidence ||
@@ -320,16 +314,40 @@ function decideSend(
       evidence.revision,
       proof.identity,
     );
+  return reserve(
+    db,
+    stored,
+    target,
+    request.evidence,
+    evidence.revision,
+    context,
+    proof.identity,
+  );
+}
+
+function reserve(
+  db: Queries,
+  stored: StoredMergeWish,
+  target: Target,
+  fingerprint: string,
+  revision: number,
+  context: Context,
+  identity: "app" | "publisher",
+): Result {
+  const { caller } = context;
+  const { hostId, nowMs } = caller;
+  if (stored.wish.stage === "sending" && (stored.send?.until ?? 0) > nowMs)
+    return refuse("exclusive-target-conflict");
   const send = {
     hostId,
     boot: caller.boot,
-    revision: evidence.revision,
+    revision,
     reservation: context.random(),
-    evidence: request.evidence,
+    evidence: fingerprint,
     until: nowMs + 30_000,
     tries: stored.send?.tries ?? 0,
     preHandoffMisses: stored.send?.preHandoffMisses ?? 0,
-    identity: proof.identity,
+    identity,
   };
   writeMergeWish(db, {
     ...stored,
@@ -422,39 +440,54 @@ function settle(
       return endAccess(db, stored, caller.nowMs);
     case "not-sent":
     case "refused": {
-      const tries = outcome.kind === "not-sent" ? send.tries - 1 : send.tries;
-      const misses =
-        (send.preHandoffMisses ?? 0) + Number(outcome.kind === "not-sent");
-      const retry =
-        misses < 3 &&
-        wish.mode === "when-ready" &&
-        tries < 3 &&
-        stored.epoch === epoch &&
-        wish.endsAtMs > caller.nowMs;
-      writeMergeWish(db, {
-        ...stored,
-        send: {
-          ...send,
-          tries,
-          preHandoffMisses: misses,
-          ...(outcome.kind === "not-sent"
-            ? { retryAfter: caller.nowMs + 30_000 }
-            : {}),
-        },
-        wish: retry
-          ? { ...wish, stage: "waiting" }
-          : {
-              ...wish,
-              ...time,
-              stage: "ended",
-              endReason:
-                outcome.kind === "not-sent" ? "check-blocked" : "forge-refused",
-            },
-      });
+      afterRefusal(
+        db,
+        stored,
+        send,
+        outcome.kind === "not-sent",
+        caller.nowMs,
+        epoch,
+      );
       break;
     }
   }
   return { ...changed, payload: { step: "settled" } };
+}
+
+function afterRefusal(
+  db: Queries,
+  stored: StoredMergeWish,
+  send: NonNullable<StoredMergeWish["send"]>,
+  notSent: boolean,
+  nowMs: number,
+  epoch: number,
+) {
+  const { wish } = stored;
+  const tries = notSent ? send.tries - 1 : send.tries;
+  const misses = (send.preHandoffMisses ?? 0) + Number(notSent);
+  const retry =
+    misses < 3 &&
+    wish.mode === "when-ready" &&
+    tries < 3 &&
+    stored.epoch === epoch &&
+    wish.endsAtMs > nowMs;
+  writeMergeWish(db, {
+    ...stored,
+    send: {
+      ...send,
+      tries,
+      preHandoffMisses: misses,
+      ...(notSent ? { retryAfter: nowMs + 30_000 } : {}),
+    },
+    wish: retry
+      ? { ...wish, stage: "waiting" }
+      : {
+          ...wish,
+          settledAtMs: nowMs,
+          stage: "ended",
+          endReason: notSent ? "check-blocked" : "forge-refused",
+        },
+  });
 }
 
 export function mergePublisherOperations(
