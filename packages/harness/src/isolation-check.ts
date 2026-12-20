@@ -123,16 +123,26 @@ const TYPES: Partial<Record<Place["access"], string>> = {
   devices: "tmpfs",
 };
 
-/** What is wrong with the mount at `at` below `/dev`, or undefined. */
-function deviceProblem({ at, type }: Mounted): string | undefined {
+/** What is wrong with the mount at `at` below `/dev`, or undefined; what a device is, deviceProblem says. */
+function mountInDevProblem({ at, type }: Mounted): string | undefined {
   if (at === TERMINALS)
     return type === "devpts" ? undefined : `${at} is not a new file system`;
-  const number = DEVICES[at.slice("/dev/".length)];
-  if (number === undefined) return `${at} is mounted`;
-  const stat = lstatSync(at);
-  return stat.isCharacterDevice() && stat.rdev === number
+  return Object.hasOwn(DEVICES, at.slice("/dev/".length))
     ? undefined
-    : `${at} is another device`;
+    : `${at} is mounted`;
+}
+
+/** The first entry of `/dev` that is not what it should be, mounted or not. */
+function deviceProblem(): string | undefined {
+  const stray = readdirSync("/dev").find(
+    (name) => !IN_DEV.includes(name) && !Object.hasOwn(DEVICES, name),
+  );
+  if (stray !== undefined) return `/dev/${stray} is there`;
+  const other = Object.keys(DEVICES).find((name) => {
+    const stat = lstatSync(join("/dev", name));
+    return !stat.isCharacterDevice() || stat.rdev !== DEVICES[name];
+  });
+  return other && `/dev/${other} is another device`;
 }
 
 function mountProblem(
@@ -142,7 +152,7 @@ function mountProblem(
   const { at, isReadOnly, type } = mount;
   const place = places.find((one) => one.at === at);
   if (place === undefined) {
-    if (isWithin("/dev", at)) return deviceProblem(mount);
+    if (isWithin("/dev", at)) return mountInDevProblem(mount);
     const isExpected =
       isReadOnly &&
       places.some((one) => one.access === "system" && isWithin(one.at, at));
@@ -188,10 +198,8 @@ function viewProblem(expected: Expected): string | undefined {
     const count = found.filter((mount) => mount.at === at).length;
     if (count !== 1) return `${at} is mounted ${count} times`;
   }
-  const device = readdirSync("/dev").find(
-    (name) => !IN_DEV.includes(name) && !Object.hasOwn(DEVICES, name),
-  );
-  if (device !== undefined) return `/dev/${device} is there`;
+  const device = deviceProblem();
+  if (device !== undefined) return device;
   const stray = strayBelow("/", expected);
   return stray === undefined ? undefined : `${stray} is there`;
 }

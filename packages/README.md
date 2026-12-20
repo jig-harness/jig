@@ -323,13 +323,16 @@ service's user can read (mode `0600`), and name the file in the unit's
 Every process of the service then has it in its environment, which other
 processes of the same user can read. Without one the order is refused. The
 files that `claude` itself signs in with are never read, copied or shown to
-the agent, because they can hold sign-ins for other services. The harness blanks the value in what it passes on from standard
-error, and refuses and deletes a result or patch that contains it.
+the agent, because they can hold sign-ins for other services. The harness
+blanks the value in what it passes on from standard error, and refuses and
+deletes a result or patch that contains it.
 
 What this does not close: the agent can read its own model sign-in, as any
 program can that uses one. It can send it only to the model's host, but could
-disguise it in a proposal. No filter limits which system calls the agent makes.
-A model host that is reached only through a proxy is not supported.
+disguise it in a proposal. The harness does not look at what the agent sends to
+the model's address, so `ANTHROPIC_BASE_URL` must name a service that it is
+safe to let the agent send anything to. No filter limits which system calls the
+agent makes. A model host that is reached only through a proxy is not supported.
 
 An agent on a tool that the harness does not isolate gets a short list of
 variables: the paths and locale a program needs, a proxy, and the model

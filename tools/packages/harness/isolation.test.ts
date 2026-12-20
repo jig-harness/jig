@@ -331,6 +331,24 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
         added(() => ["--dev-bind", "/dev/zero", "/dev/null"]),
       ],
       [
+        "something else has a device's name",
+        "file system view: /dev/null is another device",
+        (args) => {
+          const made = ["--tmpfs", "/dev", "--dir", "/dev/null"];
+          const real = ["zero", "full", "random", "urandom", "tty"];
+          return args.toSpliced(
+            args.indexOf("--dev"),
+            2,
+            ...made,
+            ...real.flatMap((name) => [
+              "--dev-bind",
+              `/dev/${name}`,
+              `/dev/${name}`,
+            ]),
+          );
+        },
+      ],
+      [
         "git may use another transport",
         "environment: the variable GIT_ALLOW_PROTOCOL has another value",
         added(() => ["--setenv", "GIT_ALLOW_PROTOCOL", "https"]),

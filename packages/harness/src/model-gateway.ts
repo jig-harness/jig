@@ -32,8 +32,9 @@ const answer = (status: string): string => `HTTP/1.1 ${status}${HEAD_END}`;
 
 /**
  * Where Claude Code sends its requests: the operator's own base address, or
- * the provider's. Only `https`, so that the model proves who it is whatever
- * address its name leads to.
+ * the provider's. Only `https`, so that Claude Code checks who answers. The
+ * gateway itself passes any bytes on: what an agent may say there is for the
+ * service at that address to decide.
  */
 export function modelHostOf(env: Environment): Outcome<ModelHost> {
   const written = env.ANTHROPIC_BASE_URL || ANTHROPIC;
