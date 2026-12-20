@@ -1,3 +1,4 @@
+import { computerBrowser } from "./computer-browser.ts";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import {
@@ -397,6 +398,9 @@ async function authenticateRequest(
     path: target.path,
     query: target.query,
     remoteAddress: raw.socket.remoteAddress ?? "",
+    ...(target.path.startsWith("/feed/work/publication/")
+      ? { computerBrowser: computerBrowser(headers) }
+      : {}),
     ...deliveryHint(listener, headers),
     message: undefined,
     rawBody,

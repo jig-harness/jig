@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { expectSpawnExited } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   connect,
+  type Decision,
   gatedWriter,
   orderedPartitions,
 } from "../../packages/hub/src/storage/connection.ts";
@@ -704,11 +705,20 @@ for (const target of [branch, assignment]) {
       expectSpawnExited(a.child, 0),
       expectSpawnExited(b.child, 0),
     ]);
-    const outcomes = (await Promise.all([a.line(), b.line()])).map((line) =>
-      JSON.parse(line),
+    const outcomes = (await Promise.all([a.line(), b.line()])).map(
+      (line) => JSON.parse(line) as Decision,
     );
     expect(outcomes).toContainEqual(accepted);
-    expect(outcomes).toContainEqual({
+    // A scheduled-out writer can hold the SQLite lock past the loser's busy
+    // timeout. Both children have exited, so retry that same losing claim
+    // against the committed winner to check the exclusive target itself.
+    const settled = outcomes.map((decision, index) => {
+      if (!decision.ok && decision.code === "busy") {
+        return store.claimWork(claimInput(index === 0 ? "a" : "b"));
+      }
+      return decision;
+    });
+    expect(settled).toContainEqual({
       ok: false,
       code: "exclusive-target-conflict",
     });
