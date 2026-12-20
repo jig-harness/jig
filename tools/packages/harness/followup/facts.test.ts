@@ -3,8 +3,8 @@ import {
   areasFromPlan,
   itemOf,
   parsePrView,
-  settlingBranch,
 } from "../../../../packages/harness/src/skills/followup/lib/facts.ts";
+import { settlingBranch } from "../../../../packages/harness/src/skills/followup/lib/integration.ts";
 import { failed, ok, type Outcome } from "../../../../plugin/shared/outcome.ts";
 
 describe("change-area plan facts", () => {

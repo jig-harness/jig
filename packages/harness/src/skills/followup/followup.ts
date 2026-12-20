@@ -125,7 +125,6 @@ import {
   gatherFacts,
   integrationBranchOf,
   remoteDefaultBranch,
-  settlingBranch,
   PR_VIEW_FIELDS,
   prViewOf,
   type PrView,
@@ -142,7 +141,6 @@ import {
   type FollowupSettings,
   parseFollowupSettings,
   runConfig,
-  type ShowFile,
 } from "../../shared/followup/settings.ts";
 import { mergeNotes, statusInCheckout } from "./lib/release.ts";
 import { type ForgeRead, readDeployRun, STUCK_AFTER_MS } from "./lib/deploy.ts";
@@ -160,10 +158,7 @@ import {
 } from "./lib/archive-reference-read.ts";
 import { parsePostMerge } from "../../shared/pickup/post-merge.ts";
 import { runSibling } from "../self.ts";
-import {
-  pullPolicyBranch,
-  repoTarget,
-} from "../../shared/drive/default-branch.ts";
+import { settlingBase, showFile } from "./lib/integration.ts";
 import { openTracker } from "../../shared/tracker/index.ts";
 import { failureExit } from "../../shared/pickup/failure-exit.ts";
 import { trackerConfigFrom } from "../../../../../plugin/shared/tracker/config.ts";
@@ -216,19 +211,6 @@ const root = (): string => consumerRoot();
 function gitIn(dir: string, timeoutSec = GIT_TIMEOUT_SEC) {
   return (args: string[]) =>
     git(args, { cwd: dir, timeoutSec, env: gitIdentityEnv() });
-}
-
-/** A file as a revision holds it, through git. */
-function showFile(dir: string): ShowFile {
-  const g = gitIn(dir);
-  return async (ref, path) => {
-    const commit = await g(["rev-parse", "--verify", "-q", `${ref}^{commit}`]);
-    if (commit.code !== 0) return undefined;
-    const exists = await g(["cat-file", "-e", `${ref}:${path}`]);
-    if (exists.code !== 0) return null;
-    const shown = await g(["show", `${ref}:${path}`]);
-    return shown.code === 0 ? shown.stdout : undefined;
-  };
 }
 
 /** The pull request, through `gh`; a rate limit names when it clears. */
@@ -289,32 +271,6 @@ interface RunSettings {
   ref: string;
   /** Whether the repository sets `changelog.file`. */
   changelog: boolean;
-}
-
-/**
- * Bring `<remote>/<branch>` up to the remote's tip before its settings are
- * read, or stop: a stale or missing copy would settle under settings the
- * branch no longer holds.
- */
-async function refreshSettlingBase(
-  dir: string,
-  remote: string,
-  branch: string,
-): Promise<void> {
-  const fetched = await gitIn(
-    dir,
-    FETCH_TIMEOUT_SEC,
-  )([
-    "fetch",
-    "--quiet",
-    remote,
-    `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`,
-  ]);
-  if (fetched.code !== 0)
-    stop(
-      1,
-      `${remote}/${branch} could not be fetched, so its follow-up settings cannot be read: ${fetched.stderr.trim()}`,
-    );
 }
 
 async function settingsFor(
@@ -401,9 +357,7 @@ async function factsCommand(args: string[]): Promise<number> {
     stop(1, `PR #${pr} names no base branch`);
   // The integration branch is established apart from the pull request: the
   // remote's default branch names it, and that branch's configuration may name
-  // another.  The pull request's base replaces it only where the forge takes
-  // changes into that base by pull request only; otherwise the base is checked
-  // against the integration branch's policy.
+  // another.  The pull request's base is then checked against its policy.
   const defaulted =
     (await integrationBranchOf({}, remote, local)) ??
     (await remoteDefaultBranch(remote, local));
@@ -415,31 +369,15 @@ async function factsCommand(args: string[]): Promise<number> {
   const bootstrap = await settingsFor(dir, remote, defaulted);
   const chosen =
     (await integrationBranchOf(bootstrap.values, remote, local)) ?? defaulted;
-  // A merge into a base the forge takes changes into by pull request only
-  // is settled there, under that base's own settings.
-  const settling = await settlingBranch(
-    viewed.value.baseRefName,
-    chosen,
-    async () => {
-      const repo = await repoTarget(dir);
-      return repo.ok ? pullPolicyBranch(repo.value, pr) : repo;
-    },
+  const base = viewed.value.baseRefName;
+  const integration = must(
+    await settlingBase(dir, remote, pr, base, chosen),
+    1,
   );
-  if (!settling.ok) stop(1, settling.failure.reason);
-  const integration = settling.value;
-  if (integration !== chosen)
-    await refreshSettlingBase(dir, remote, integration);
   const read =
     integration === defaulted
       ? bootstrap
       : await settingsFor(dir, remote, integration);
-  // A base taken from the pull request is settled under its own file alone:
-  // with none readable there, the working tree is no stand-in.
-  if (integration !== chosen && read.origin !== "integration branch")
-    stop(
-      1,
-      `the configuration at ${read.ref} cannot be read, so PR #${pr}'s follow-up does not use working-tree settings`,
-    );
   const gathered = await gatherFacts(pr, integration, {
     view: viewPr,
     git: local,

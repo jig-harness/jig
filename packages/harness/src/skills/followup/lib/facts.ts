@@ -336,26 +336,6 @@ export async function integrationBranchOf(
     : null;
 }
 
-/**
- * The branch a follow-up settles a merge into and reads its settings from:
- * the pull request's base when it differs from the integration branch
- * `chosen` and the forge names that base as the pull request's policy
- * branch (`pullPolicyBranch`: it takes changes through pull requests
- * only); `chosen` otherwise, whose base check then decides. `policy` is
- * asked only when the base differs; a failed read fails the whole, so the
- * follow-up never settles under a branch it could not check.
- */
-export async function settlingBranch(
-  base: string,
-  chosen: string,
-  policy: () => Promise<Outcome<{ branch: string }, "unreadable">>,
-): Promise<Outcome<string, "unreadable">> {
-  if (base === chosen) return ok(chosen);
-  const read = await policy();
-  if (!read.ok) return read;
-  return ok(read.value.branch === base ? base : chosen);
-}
-
 /** The remote's default branch, asked of the remote when the clone holds no `refs/remotes/<remote>/HEAD`. */
 export async function remoteDefaultBranch(
   remote: string,

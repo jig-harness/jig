@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { PULL_DOCUMENT_JQ } from "./drive-pr-pull-document.ts";
 import { QUERY_FIXTURE_CASE } from "./drive-pr-query-fixture.ts";
-import { RUN_FORGE_FIXTURE } from "./drive-pr-run-forge.ts";
+import { POLICY_READS, RUN_FORGE_FIXTURE } from "./drive-pr-run-forge.ts";
 
 const SCRIPTS = join(
   import.meta.dir,
@@ -457,22 +457,7 @@ resolve_pr_view_hooks() {
   fi
   return 0
 }
-
-# The policy branch's reads, \`gh api <path>\` and nothing else: the pull
-# request's base as \`pr-view.json\` names it (else the default branch), and
-# that base's rules, which take changes by pull request only.
-if [ "$#" -eq 2 ] && [ "$1" = "api" ]; then
-  case "$2" in
-    repos/*/rules/branches/*)
-      echo '[{"type":"pull_request"}]'
-      exit 0 ;;
-    repos/*/pulls/*[0-9])
-      jq -c '{base: {ref: (.baseRefName // "main")}}' "$F/pr-view.json" 2>/dev/null \
-        || echo '{"base":{"ref":"main"}}'
-      exit 0 ;;
-  esac
-fi
-
+${POLICY_READS}
 # REST pull read: \`gh api -i repos/{owner}/{repo}/pulls/<N>\`.
 rest_pr=""
 if [ "\${1:-}" = "api" ]; then

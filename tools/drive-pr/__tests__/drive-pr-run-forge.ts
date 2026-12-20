@@ -56,3 +56,22 @@ if [ "\${1:-}" = "run" ] && [ "\${2:-}" = "rerun" ]; then
 fi
 
 `;
+
+/**
+ * The policy branch's reads, \`gh api <path>\` and nothing else: the pull
+ * request's base as \`pr-view.json\` names it (else the default branch), and
+ * that base's rules, which take changes by pull request only. It runs before
+ * the stub's REST pull read, which answers other pull request reads.
+ */
+export const POLICY_READS = `if [ "$#" -eq 2 ] && [ "$1" = "api" ]; then
+  case "$2" in
+    repos/*/rules/branches/*)
+      echo '[{"type":"pull_request"}]'
+      exit 0 ;;
+    repos/*/pulls/*[0-9])
+      jq -c '{base: {ref: (.baseRefName // "main")}}' "$F/pr-view.json" 2>/dev/null \\
+        || echo '{"base":{"ref":"main"}}'
+      exit 0 ;;
+  esac
+fi
+`;
