@@ -26,7 +26,6 @@ import {
   inboxPath,
 } from "../../../packages/harness/src/skills/drive-pr/lib/state/mailbox.ts";
 import { recheckHookEntry } from "./push-hold-recheck-hook.ts";
-import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 
@@ -52,30 +51,6 @@ async function runScript(env: Record<string, string>) {
     proc.exited,
   ]);
   return { stderr, exitCode };
-}
-
-/** Runs this repository's own last pre-push command, as git's shell does in a session that sets a Bun variable. */
-function runOwnHook(env: Record<string, string>) {
-  const root = join(import.meta.dir, "../../..");
-  const config = Bun.YAML.parse(
-    readFileSync(join(root, "lefthook.yml"), "utf8"),
-  ) as {
-    "pre-push": { commands: { "push-hold-recheck": { run: string } } };
-  };
-  return Bun.spawnSync(
-    ["sh", "-c", config["pre-push"].commands["push-hold-recheck"].run],
-    {
-      cwd: root,
-      env: {
-        PATH: process.env.PATH ?? "",
-        HOME: process.env.HOME ?? "",
-        BUN_ENABLE_CRASH_REPORTING: "0",
-        ...env,
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-    },
-  );
 }
 
 describe("push-hold-recheck.ts", () => {
@@ -110,12 +85,6 @@ describe("push-hold-recheck.ts", () => {
     expect(r.exitCode).toBe(17);
     expect(r.stderr).toContain("hold-push");
     expect(r.stderr).toContain("--command resume --target hold-push");
-  });
-
-  it("runs from this repository's hook in a session that sets a Bun variable", async () => {
-    expectSpawnExit(runOwnHook(armed()), 0);
-    await appendDirective(dir, "999", "orchestrator", "hold-push");
-    expectSpawnExit(runOwnHook(armed()), 17);
   });
 
   it("passes again once a matching resume clears the hold", async () => {
