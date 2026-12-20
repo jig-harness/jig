@@ -249,17 +249,8 @@ export class WorkDetail {
     pick = "Pull request",
   ): void {
     const id = route.workId ?? defaultId;
-    const changed =
-      id !== this.#id ||
-      state.dataVersion !== this.#state.dataVersion ||
-      state.scopeEpoch !== this.#state.scopeEpoch;
+    const changed = this.#forget(state, id);
     const connected = state.phase === "live" && this.#state.phase !== "live";
-    if (changed) {
-      this.#show = undefined;
-      this.#extra = undefined;
-      this.#message = undefined;
-      this.#copyStatus = "";
-    }
     this.#state = state;
     this.#route = route;
     this.#pick = pick;
@@ -278,6 +269,22 @@ export class WorkDetail {
     const committed = id ? state.view?.rows.get(id) : undefined;
     this.#actions.update(state, committed);
     this.#publication.update(state, route, committed?.workId);
+  }
+
+  /** Drops what a change makes stale, and says whether anything changed. */
+  #forget(state: LiveState, id: string | undefined): boolean {
+    const moved =
+      id !== this.#id || state.scopeEpoch !== this.#state.scopeEpoch;
+    const changed = moved || state.dataVersion !== this.#state.dataVersion;
+    // What the item showed stays until it is read again, or its place moves
+    // under the reader's pointer with every change to the feed.
+    if (moved) this.#show = undefined;
+    if (changed) {
+      this.#extra = undefined;
+      this.#message = undefined;
+      this.#copyStatus = "";
+    }
+    return changed;
   }
 
   dispose(): void {
@@ -308,13 +315,12 @@ export class WorkDetail {
         if (controller.signal.aborted) return;
         this.#showSignal = undefined;
         const row = this.#state.view?.rows.get(id);
-        if (
+        this.#show =
           !row ||
           (row.repoId === show.row.repoId &&
             row.evidenceRevision === show.row.evidenceRevision)
-        ) {
-          this.#show = show;
-        }
+            ? show
+            : undefined;
         this.#render();
       })
       .catch((error: unknown) => {

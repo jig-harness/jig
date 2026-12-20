@@ -409,3 +409,39 @@ test("a line that grows older keeps the focus on its links", async () => {
   expect(document.activeElement).toBe(page());
   list.dispose();
 });
+
+test("the details keep what they showed while a change is read again", async () => {
+  const { view, show, fixture } = await details(issue);
+  const reads: ((attempt: number, row?: ViewerRowUpdate) => void)[] = [];
+  fixture.viewer.show = (_id, signal) =>
+    new Promise((resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(signal.reason));
+      reads.push((activeAttempt, row = issue) =>
+        resolve({ ...scope, row, activeAttempt }),
+      );
+    });
+  const said = () => view.root.querySelector(".detail-body")?.textContent;
+  show(fixture.set({ dataVersion: 8 }));
+  await until(() => reads.length === 1);
+  reads[0]?.(2);
+  await until(() => said()?.includes("Active attempt 2") ?? false);
+  // Another line changing asks again; what stands above the facts stays put.
+  show(fixture.set({ dataVersion: 9 }));
+  await until(() => reads.length === 2);
+  expect(said()).toContain("Active attempt 2");
+  reads[1]?.(3);
+  await until(() => said()?.includes("Active attempt 3") ?? false);
+  // An answer about another version of the item replaces what was shown.
+  show(fixture.set({ dataVersion: 10 }));
+  await until(() => reads.length === 3);
+  reads[2]?.(4, { ...issue, evidenceRevision: 4 });
+  await until(() => !said()?.includes("Active attempt"));
+  // Another item never shows the one before it.
+  const other = { ...issue, workId: "issue:2", issueKey: "13" };
+  view.update(fixture.rows(issue, other), {
+    section: "work",
+    workId: other.workId,
+  });
+  expect(said()).not.toContain("Active attempt");
+  view.dispose();
+});
