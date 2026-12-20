@@ -92,12 +92,20 @@ export const ISSUES_QUERY = listQuery(
   "JigIssues",
   "issues(first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC})",
 );
-/** The open issues only, with the newest change first. */
-export const OPEN_ISSUES_QUERY = listQuery(
-  "JigOpenIssues",
-  "issues(first: 100, after: $cursor, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC})",
-  "number updatedAt labels(first: 64) { nodes { name } pageInfo { hasNextPage } }",
-);
+/** The open issues only, with the newest change first, and the base commit
+ * so direct dispatch needs no extra read when the hourly budget is spent. */
+export const OPEN_ISSUES_QUERY = `query JigOpenIssues($owner: String!, $name: String!, $cursor: String, $ref: String!) {
+  repository(owner: $owner, name: $name) {
+    databaseId
+    owner { ... on User { databaseId } ... on Organization { databaseId } }
+    defaultBranchRef { name target { oid } }
+    ref(qualifiedName: $ref) { target { oid } }
+    issues(first: 100, after: $cursor, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes { number updatedAt labels(first: 64) { nodes { name } pageInfo { hasNextPage } } }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}`;
 
 export const OPEN_PULLS_QUERY = listQuery(
   "JigOpenPulls",

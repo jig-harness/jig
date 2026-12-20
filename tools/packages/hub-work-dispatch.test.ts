@@ -1,0 +1,552 @@
+// Scope: direct dashboard dispatch (`OP-VIEW-21`, POST /feed/work/dispatch)
+// through the trusted front to the Hub, its host feed and claim, its
+// idempotency, its refusal classes, and coexistence with label-based pickup.
+import { expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { createFront } from "../../packages/front/src/front.ts";
+import { createIssueLister } from "../../packages/hub/src/intake/index.ts";
+import {
+  type IssueSource,
+  takeTurns,
+} from "../../packages/hub/src/program/issue-offers.ts";
+import { createPickups } from "../../packages/hub/src/program/pickups.ts";
+import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
+import {
+  enrollmentScratch,
+  FRONT_SECRET,
+  openHost,
+  openHub,
+  ORIGIN,
+  request,
+} from "./hub-enrollment-fixture.ts";
+import { BASE, FORGE, REPO_ID } from "./hub-intake-fixture.ts";
+import {
+  claim,
+  feedOf,
+  ISSUE,
+  REPO,
+  SCOPE,
+  WORK_ID,
+} from "./hub-offers-fixture.ts";
+import {
+  baseAnswer,
+  issueAnswer,
+  list,
+  openIssuesAnswer,
+  openReads,
+  REPOSITORY,
+} from "./hub-read-fixture.ts";
+import { INSTANCE_ID } from "./hub-server-data.ts";
+import {
+  frame,
+  issue as issueTokenFrame,
+  terms,
+} from "./hub-viewer-requests.ts";
+
+const PARTITION = trackerPartition(FORGE);
+const SERVE = "http://localhost";
+const opened = { "X-Forwarded-Host": new URL(ORIGIN).host };
+const as = (person: string) => ({ ...opened, "Tailscale-User-Login": person });
+const asAlice = as("alice@example.com");
+const PICKUP_LABEL = "jig:hub-pickup";
+
+const helloFrame = frame("viewer.hello", {
+  clientKind: "browser",
+  protocolVersions: [1],
+});
+
+interface FixtureOptions {
+  readonly capacity?: number;
+  readonly quarantine?: boolean;
+  readonly joinHost?: boolean;
+}
+
+async function openDirectDispatch(options: FixtureOptions = {}) {
+  const { capacity = 100, quarantine = false, joinHost = true } = options;
+  const scratch = enrollmentScratch();
+  const inTurn = takeTurns();
+  let sourceRef: IssueSource | undefined;
+  const hub = await openHub(scratch, INSTANCE_ID, {
+    repositories: [{ repositoryId: String(REPO_ID), repoId: REPO }],
+    githubPickupLabel: PICKUP_LABEL,
+    dispatchSource: () => sourceRef,
+    inTurn,
+    quarantine,
+  });
+  expect((await hub.hub.addPartition(PARTITION)).ok).toBe(true);
+  const reads = await openReads({
+    storage: hub.hub,
+    nowMs: scratch.clock.now,
+    capacity,
+  });
+  reads.answer("JigBase", () => baseAnswer());
+  reads.answer("JigIssue", ({ variables }) =>
+    issueAnswer({ number: variables.number }),
+  );
+  sourceRef = {
+    forgeId: FORGE,
+    repositories: [REPOSITORY],
+    scope: reads.scope,
+    refresher: reads.refresher,
+    reader: reads.github,
+    pickupLabel: PICKUP_LABEL,
+  };
+  await hub.admin.allowViewer({
+    ...terms,
+    repositories: [REPO],
+    capabilities: ["work.read", "work.operate", "health.read"],
+  });
+  const host = openHost(scratch, hub);
+  if (joinHost) await host.join({ ...request, scope: SCOPE });
+  const unix = join(scratch.directory, "front.sock");
+  const frontServer = createFront({
+    hubUrl: hub.listeners.feed.origin,
+    dashboardOrigin: ORIGIN,
+    secret: FRONT_SECRET,
+  });
+  await new Promise<void>((resolve) => frontServer.listen(unix, resolve));
+  const post = (
+    path: string,
+    message: object,
+    headers: Record<string, string> = asAlice,
+  ) =>
+    fetch(`${SERVE}${path}`, {
+      unix,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify(message),
+    });
+  const hello = await post("/feed/hello", helloFrame);
+  const { csrfToken: token = "" } = (
+    (await hello.json()) as { payload: { csrfToken?: string } }
+  ).payload;
+  const authHeaders = { ...asAlice, Origin: ORIGIN, "X-Jig-Csrf": token };
+  const feed = feedOf(host, hub, scratch);
+  const dispatchRequest = (
+    payload: {
+      workId?: string;
+      expectedEvidenceRevision?: number;
+      idempotencyKey?: string;
+    } = {},
+    headers: Record<string, string> = authHeaders,
+  ) =>
+    post(
+      "/feed/work/dispatch",
+      frame("work.dispatch", {
+        workId: WORK_ID,
+        expectedEvidenceRevision: 1,
+        idempotencyKey: `dispatch-${randomBytes(8).toString("hex")}`,
+        ...payload,
+      }),
+      headers,
+    );
+  return {
+    scratch,
+    hub,
+    host,
+    reads,
+    source: sourceRef,
+    inTurn,
+    feed,
+    post,
+    token,
+    authHeaders,
+    dispatchRequest,
+    async seedIssue(number = 12, extra: Record<string, unknown> = {}) {
+      reads.answer("JigIssue", ({ variables }) =>
+        issueAnswer({ number: variables.number, ...extra }),
+      );
+      const target = JSON.stringify([String(REPO_ID), String(number)]);
+      const res = await reads.refresher.refresh({
+        partition: PARTITION,
+        target,
+      });
+      expect(res).toMatchObject({ kind: "refreshed" });
+      const work = hub.hub.workItem(`issue:${FORGE}:${REPO_ID}:${number}`, [
+        String(REPO_ID),
+      ]);
+      return work?.order?.evidenceRevision ?? work?.item.evidenceRevision ?? 0;
+    },
+    async [Symbol.asyncDispose]() {
+      frontServer.closeAllConnections();
+      frontServer.close();
+      reads[Symbol.dispose]();
+      await hub[Symbol.asyncDispose]();
+      scratch[Symbol.dispose]();
+    },
+  };
+}
+
+test("direct dispatch is claimed immediately even with the GitHub read budget exhausted", async () => {
+  // Capacity of 2: 1 read for JigBase (or JigOpenIssues) + 1 read for JigIssue #12.
+  // After seeding, 0 GitHub read budget remains.
+  await using env = await openDirectDispatch({ capacity: 2 });
+  const baseRead = await env.reads.github.base(REPOSITORY);
+  expect(baseRead.ok).toBe(true);
+  const rev = await env.seedIssue(12);
+
+  // Confirm the Hub's GitHub read budget is now completely exhausted.
+  const spentBase = await env.reads.github.base(REPOSITORY);
+  expect(spentBase).toMatchObject({
+    ok: false,
+    failure: { code: "budget-exhausted" },
+  });
+  const readsBefore = env.reads.requests.length;
+
+  // Host holds a long poll on its feed.
+  const held = env.feed.poll(null, { waitMs: 10_000 });
+  const response = await env.dispatchRequest({
+    expectedEvidenceRevision: rev,
+    idempotencyKey: "dispatch-budget-exhausted",
+  });
+  expect(response.status).toBe(200);
+  const body = (await response.json()) as {
+    kind: string;
+    payload: { requestId: string; state: string };
+  };
+  expect(body).toMatchObject({
+    kind: "request.recorded",
+    payload: {
+      requestId: expect.stringMatching(/^[a-f0-9]{32}$/),
+      state: "applied",
+    },
+  });
+
+  // Zero GitHub reads were spent on dispatch or waiting.
+  expect(env.reads.requests.length).toBe(readsBefore);
+
+  // The host receives the offer immediately and claims it.
+  const served = await held;
+  expect(served.events).toMatchObject([
+    {
+      kind: "work.offered",
+      payload: {
+        offerId: body.payload.requestId,
+        workId: WORK_ID,
+        repo: REPO,
+        actionKind: "pickup",
+        target: {
+          targetKind: "pickup",
+          itemId: "12",
+          baseSha: BASE,
+          baseBranch: "main",
+        },
+      },
+    },
+  ]);
+  expect(
+    await claim(
+      { hub: env.hub, host: env.host, scratch: env.scratch } as never,
+      served,
+    ),
+  ).toMatchObject({ ok: true });
+});
+
+test("dispatch without a valid session, Origin, CSRF token or work.operate grant is refused", async () => {
+  await using env = await openDirectDispatch();
+  const rev = await env.seedIssue(12);
+
+  // Bad Origin / missing CSRF / wrong CSRF -> 403 csrf-failed
+  for (const headers of [
+    asAlice,
+    { ...asAlice, Origin: ORIGIN },
+    { ...asAlice, "X-Jig-Csrf": env.token },
+    {
+      ...asAlice,
+      Origin: "https://evil.example.test",
+      "X-Jig-Csrf": env.token,
+    },
+    { ...asAlice, Origin: ORIGIN, "X-Jig-Csrf": "wrong-token" },
+  ]) {
+    const res = await env.dispatchRequest(
+      { expectedEvidenceRevision: rev },
+      headers,
+    );
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({
+      kind: "error",
+      payload: { code: "csrf-failed" },
+    });
+  }
+
+  // Unauthenticated (no Tailscale user) -> 403 from front
+  const unauth = await env.dispatchRequest(
+    { expectedEvidenceRevision: rev },
+    { ...opened, Origin: ORIGIN, "X-Jig-Csrf": env.token },
+  );
+  expect(unauth.status).toBe(403);
+
+  // Read-only viewer (missing work.operate) -> 403 outside-scope
+  await env.hub.admin.allowViewer({
+    ...terms,
+    viewer: "front:bob@example.com",
+    repositories: [REPO],
+    capabilities: ["work.read"],
+  });
+  const bobHello = (await (
+    await env.post("/feed/hello", helloFrame, as("bob@example.com"))
+  ).json()) as { payload: { csrfToken?: string } };
+  const readOnly = await env.dispatchRequest(
+    { expectedEvidenceRevision: rev },
+    {
+      ...as("bob@example.com"),
+      Origin: ORIGIN,
+      "X-Jig-Csrf": bobHello.payload.csrfToken ?? "",
+    },
+  );
+  expect(readOnly.status).toBe(403);
+  expect(await readOnly.json()).toMatchObject({
+    kind: "error",
+    payload: { code: "outside-scope" },
+  });
+
+  // Viewer without grant for this repository -> 404 not-found
+  await env.hub.admin.allowViewer({
+    ...terms,
+    viewer: "front:carol@example.com",
+    repositories: ["example-owner/other"],
+    capabilities: ["work.read", "work.operate"],
+  });
+  const carolHello = (await (
+    await env.post("/feed/hello", helloFrame, as("carol@example.com"))
+  ).json()) as { payload: { csrfToken?: string } };
+  const foreignRepo = await env.dispatchRequest(
+    { expectedEvidenceRevision: rev },
+    {
+      ...as("carol@example.com"),
+      Origin: ORIGIN,
+      "X-Jig-Csrf": carolHello.payload.csrfToken ?? "",
+    },
+  );
+  expect(foreignRepo.status).toBe(404);
+  expect(await foreignRepo.json()).toMatchObject({
+    kind: "error",
+    payload: { code: "not-found" },
+  });
+
+  // Bearer token (CLI) on the feed listener cannot call dashboard-only dispatch -> 403 outside-scope
+  const issued = await env.post(
+    "/feed/tokens/issue",
+    issueTokenFrame("cli-dispatch"),
+    env.authHeaders,
+  );
+  expect(issued.status).toBe(200);
+  const { token: bearerToken } = (
+    (await issued.json()) as { payload: { token: string } }
+  ).payload;
+  const cliAttempt = await fetch(
+    `${env.hub.listeners.feed.origin}/feed/work/dispatch`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${bearerToken}`,
+      },
+      body: JSON.stringify(
+        frame("work.dispatch", {
+          workId: WORK_ID,
+          expectedEvidenceRevision: rev,
+          idempotencyKey: "cli-attempt",
+        }),
+      ),
+    },
+  );
+  expect(cliAttempt.status).toBe(403);
+  expect(await cliAttempt.json()).toMatchObject({
+    kind: "error",
+    payload: { code: "outside-scope" },
+  });
+
+  // No offer was recorded by any refused call.
+  expect((await env.feed.poll(null)).events).toEqual([]);
+});
+
+test("refused dispatches (hold, open blocker, quarantine, already started) produce no offer", async () => {
+  // 1. Open blocker
+  {
+    await using env = await openDirectDispatch();
+    await env.seedIssue(11, { state: "OPEN" });
+    const rev = await env.seedIssue(12, {
+      blockedBy: list([{ number: 11, repository: { databaseId: REPO_ID } }]),
+    });
+    const res = await env.dispatchRequest({ expectedEvidenceRevision: rev });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({
+      kind: "error",
+      payload: { code: "effect-forbidden" },
+    });
+    expect((await env.feed.poll(null)).events).toEqual([]);
+  }
+
+  // 2. jig:hold label
+  {
+    await using env = await openDirectDispatch();
+    const rev = await env.seedIssue(12, {
+      labels: list([{ name: "jig:hold" }]),
+    });
+    const res = await env.dispatchRequest({ expectedEvidenceRevision: rev });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({
+      kind: "error",
+      payload: { code: "work-stopped" },
+    });
+    expect((await env.feed.poll(null)).events).toEqual([]);
+  }
+
+  // 3. Hub hold control
+  {
+    await using env = await openDirectDispatch();
+    const rev = await env.seedIssue(12);
+    await env.hub.hub.recordWorkControl({
+      requestId: "hold-1",
+      revision: 1,
+      target: WORK_ID,
+      action: "hold",
+      actor: "operator",
+    });
+    const res = await env.dispatchRequest({ expectedEvidenceRevision: rev });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({
+      kind: "error",
+      payload: { code: "work-stopped" },
+    });
+    expect((await env.feed.poll(null)).events).toEqual([]);
+  }
+
+  // 4. Active recovery quarantine
+  {
+    await using env = await openDirectDispatch({
+      quarantine: true,
+      joinHost: false,
+    });
+    const rev = await env.seedIssue(12);
+    const res = await env.dispatchRequest({ expectedEvidenceRevision: rev });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({
+      kind: "error",
+      payload: { code: "quarantine-active" },
+    });
+  }
+
+  // 5. Stale revision
+  {
+    await using env = await openDirectDispatch();
+    const rev = await env.seedIssue(12);
+    const res = await env.dispatchRequest({
+      expectedEvidenceRevision: rev + 1,
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({
+      kind: "error",
+      payload: { code: "stale-revision" },
+    });
+    expect((await env.feed.poll(null)).events).toEqual([]);
+  }
+});
+
+test("replayed key and two concurrent tabs produce exactly one offer", async () => {
+  await using env = await openDirectDispatch();
+  const rev = await env.seedIssue(12);
+
+  // Two concurrent requests with DIFFERENT keys (two tabs racing)
+  const [first, second] = await Promise.all([
+    env.dispatchRequest({
+      expectedEvidenceRevision: rev,
+      idempotencyKey: "tab-1",
+    }),
+    env.dispatchRequest({
+      expectedEvidenceRevision: rev,
+      idempotencyKey: "tab-2",
+    }),
+  ]);
+  const statuses = [first.status, second.status].sort((a, b) => a - b);
+  expect(statuses).toEqual([200, 409]);
+  const winner = first.status === 200 ? first : second;
+  const loser = first.status === 200 ? second : first;
+  const winnerBody = (await winner.json()) as {
+    payload: { requestId: string; recordedAtMs: number };
+  };
+  expect(await loser.json()).toMatchObject({
+    kind: "error",
+    payload: { code: "exclusivity-held" },
+  });
+
+  // Replaying the winner's exact key returns the same receipt, still 1 offer.
+  const winnerKey = first.status === 200 ? "tab-1" : "tab-2";
+  const replay = await env.dispatchRequest({
+    expectedEvidenceRevision: rev,
+    idempotencyKey: winnerKey,
+  });
+  expect(replay.status).toBe(200);
+  expect(await replay.json()).toMatchObject({
+    kind: "request.recorded",
+    payload: {
+      requestId: winnerBody.payload.requestId,
+      recordedAtMs: winnerBody.payload.recordedAtMs,
+    },
+  });
+
+  // Reusing the winner's key for a different issue refuses key-reused.
+  const reused = await env.dispatchRequest({
+    workId: `issue:${FORGE}:${REPO_ID}:13`,
+    expectedEvidenceRevision: rev,
+    idempotencyKey: winnerKey,
+  });
+  expect(reused.status).toBe(409);
+  expect(await reused.json()).toMatchObject({
+    kind: "error",
+    payload: { code: "key-reused" },
+  });
+
+  // Exactly one offer reached the host feed.
+  const served = await env.feed.poll(null);
+  expect(served.events).toHaveLength(1);
+});
+
+test("a pickup label added by another actor is still offered by the Hub's own read", async () => {
+  await using env = await openDirectDispatch();
+  env.reads.answer("JigOpenIssues", () =>
+    openIssuesAnswer({ 13: "2026-12-20T12:00:00Z" }, undefined, {
+      13: [PICKUP_LABEL],
+    }),
+  );
+  env.reads.answer("JigIssue", ({ variables }) =>
+    issueAnswer({
+      number: variables.number,
+      updatedAt: "2026-12-20T12:00:00Z",
+      labels: list([{ name: PICKUP_LABEL }]),
+    }),
+  );
+  const lister = createIssueLister({
+    forgeId: FORGE,
+    storage: env.hub.hub,
+    reader: env.reads.github,
+    refresher: env.reads.refresher,
+    nowMs: env.scratch.clock.now,
+    onDefect: (defect) => env.reads.defects.push(defect),
+  });
+  expect(
+    (await lister.list(String(REPO_ID), AbortSignal.timeout(5_000))).read,
+  ).toBe(1);
+  const pickups = createPickups({
+    storage: env.hub.hub,
+    clock: { wallMs: env.scratch.clock.now, sleep: async () => "elapsed" },
+    source: env.source,
+    inTurn: env.inTurn,
+    label: PICKUP_LABEL,
+    random: randomBytes,
+  });
+  await pickups.evaluate(AbortSignal.timeout(5_000));
+  const served = await env.feed.poll(null);
+  expect(served.events).toMatchObject([
+    {
+      kind: "work.offered",
+      payload: {
+        workId: `issue:${FORGE}:${REPO_ID}:13`,
+        target: { targetKind: "pickup", itemId: "13" },
+      },
+    },
+  ]);
+  expect(ISSUE.repo).toBe(REPO);
+});

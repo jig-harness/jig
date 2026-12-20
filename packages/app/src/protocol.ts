@@ -22,6 +22,7 @@ type Route =
 
 /** Calls that change Hub state, which carry the session's synchronizer token. */
 export type Mutation =
+  | "work.dispatch"
   | "work.publication.decide"
   | "work.retry"
   | "work.hold"
@@ -43,6 +44,7 @@ const limits: Record<
   "work.show": [5_000, 1_048_576],
   "work.publication.show": [2_000, 1_048_576],
   "work.publication.decide": [5_000, 16_384],
+  "work.dispatch": [10_000, 16_384],
   "host.capacity": [2_000, 1_048_576],
   "receipt.get": [2_000, 524_288],
   "thread.get": [5_000, 1_048_576],

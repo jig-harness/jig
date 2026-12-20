@@ -572,6 +572,8 @@ export interface GithubReader extends SourceReader {
     repository: GithubRepository,
     signal?: AbortSignal,
   ): Promise<ReadOutcome<ManagedBase>>;
+  /** The last verified managed or default branch observed for `repository`. */
+  knownBase?(repository: GithubRepository): ManagedBase | undefined;
 }
 
 function listedIssue(node: unknown) {
@@ -592,15 +594,22 @@ function listedIssue(node: unknown) {
 async function listOpenIssues(
   { pages, repository }: Session,
   cursor: string | null,
+  onBase?: (base: ManagedBase) => void,
 ): Promise<ReadOutcome<ListedIssues>> {
   const answer = await pages.page({
     operation: "JigOpenIssues",
     query: OPEN_ISSUES_QUERY,
-    variables: { ...address(repository), cursor },
+    variables: {
+      ...address(repository),
+      cursor,
+      ref: `refs/heads/${repository.baseBranch ?? "HEAD"}`,
+    },
   });
   if (!answer.ok) return answer;
   const enclosing = visible(answer.value, repository);
   if (!enclosing) return unread("not-visible");
+  const base = baseAt(enclosing, repository.baseBranch);
+  if (base.ok) onBase?.(base.value);
   const nodes = nodesOf(enclosing.issues);
   const next = nextCursor(enclosing.issues);
   const issues = nodes?.flatMap(listedIssue);
@@ -712,6 +721,13 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     comparisonFiles: options.comparisonFiles === true,
   });
 
+  const lastBase = new Map<string, ManagedBase>();
+  const baseKey = ({ repositoryId, baseBranch }: GithubRepository) =>
+    `${repositoryId}:${baseBranch ?? ""}`;
+  const rememberBase = (repository: GithubRepository, value: ManagedBase) => {
+    lastBase.set(baseKey(repository), value);
+  };
+
   return {
     subjectOf(partition, namespace) {
       const repository = repositoryOf(partition, namespace);
@@ -734,10 +750,17 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     async openIssues(repositoryId, cursor, signal) {
       const repository = byId.get(repositoryId);
       return repository
-        ? await listOpenIssues(open(repository, signal), cursor)
+        ? await listOpenIssues(open(repository, signal), cursor, (base) =>
+            rememberBase(repository, base),
+          )
         : unread("outside-scope");
     },
-    base: (repository, signal) => readBase(open(repository, signal)),
+    async base(repository, signal) {
+      const answer = await readBase(open(repository, signal));
+      if (answer.ok) rememberBase(repository, answer.value);
+      return answer;
+    },
+    knownBase: (repository) => lastBase.get(baseKey(repository)),
     async list(partition, scope, cursor, signal, openOnly) {
       const repository = repositoryOf(partition, scopeNamespace(scope));
       return repository

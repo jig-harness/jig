@@ -4,7 +4,7 @@ type: adr
 status: amended
 description: "The overview's acts are writes the person's browser makes as the person, on the path of ADR-0019, widened to the overview's acts, with a confirmation for each, no merge sent by a phone's browser, an optional unlock that keeps the stored token encrypted through WebAuthn's key-derivation extension, and a scoped exception to the outbound-call rule for what a browser cannot record on a host"
 lifecycle: permanent
-version: "1.1"
+version: "1.2"
 last_updated: 2026-12-20
 owner: maintainers
 decision_date: 2026-11-17
@@ -281,3 +281,35 @@ a trusted host carries it out
   does so on a phone, and a phone's token still has no right to merge. Every
   other act keeps its path and the exception to ADR-0021, since no attested proof
   enables this route.
+
+### 2026-12-20 — the hosted Hub's dashboard dispatches directly to the Hub (v1.2)
+
+Touches the Decision and Alternatives sections. For hosted GitHub issues,
+Relay's **Dispatch** previously added `jig:hub-pickup` on GitHub alone, leaving
+the Hub to notice the label only on its five-minute listing within its GitHub
+request budget. Dispatch now sends a Hub command (`work.dispatch`,
+`OP-VIEW-21`) directly to the Hub first, and then puts the configured pickup
+label (`jig:hub-pickup`) on the GitHub issue from the browser.
+
+- **Why this is not a Hub forge write.** The Hub records an offer for its
+  enrolled host; it writes nothing to GitHub for this command and receives no
+  browser forge credential. No new credential is kept in the browser.
+- **What protects the route.** The person's authenticated human dashboard
+  session (through the front or auth listener), exact `Origin` and `X-Jig-Csrf`
+  checks, a viewer grant carrying `work.operate` and `work.read` for the
+  issue's repository, `expectedEvidenceRevision`, and keyed idempotency
+  (`idempotencyKey`) serialized on the Hub's offer turn so double clicks and
+  concurrent tabs produce one offer.
+- **Order of command and label, and why.** Relay sends `work.dispatch` to the
+  Hub **first**, and writes `jig:hub-pickup` to GitHub **second** using the
+  person's existing browser token when unlocked. Putting the Hub command first
+  ensures a Relay pickup label never exists without a Hub dispatch behind it
+  (avoiding labels stranded while the Hub's read budget is spent) and ensures a
+  Hub refusal (hold, open blocker, missing `work.operate`, quarantine, already
+  started) writes no label. The cost is that a label failure or absent browser
+  token after Hub acceptance leaves a dispatched issue without the GitHub
+  label; Relay explicitly reports that state and offers to add the label
+  without sending `work.dispatch` again.
+- **What stays unchanged.** Labels added on GitHub by other actors remain
+  picked up by the Hub's own reads and evaluator unchanged. Other browser acts
+  keep their ADR-0019 / ADR-0023 path and outbound-call rules.

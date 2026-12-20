@@ -132,7 +132,7 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-SRC-07` `ci.observed` | B | Schema + accepted fixtures | Batch limit (100); `provider`, `runId`, `runAttempt` binding; `sourceRevision` staleness ignore count; `ciProviders[]` grant enforcement (`ci.observed`) |
 | `OP-SRC-08` `intake.inventory` | A | Schema + accepted/rejected fixtures (Mode A `candidateDeletions[]` vs Mode B `providerSnapshotAttestation` `oneOf`, forbidding unsigned connector claims) | Hub-issued `scanBoundaryId` + `baselineEvidenceRevision` expiry (`409 scan-boundary-expired`); deletion requires contiguous pages `1..totalPages` with zero gaps, `complete: true`, and either Mode A Hub-executed direct source read (`OP-SRC-03`/`04`) over `candidateDeletions[]` recording internal `hubVerificationDigest` or Mode B Hub-derived deletion from a Hub-verified `providerSnapshotAttestation` (`providerSignature` over canonical `RFC 8785` snapshot with `completenessScope: "full-scope-complete"`, matching `pageChainDigest`, `1..totalPages`, `scanBoundaryId`, scope and live grant); unverified rows remain `stale-unverified` (`intake.inventory`) |
 
-### Boundary 3: Dashboard, CLI and MCP (`OP-VIEW-01`..`OP-VIEW-20`)
+### Boundary 3: Dashboard, CLI and MCP (`OP-VIEW-01`..`OP-VIEW-21`)
 
 | Operation ID and kind | Risk | Design-time check | Implementation-time verification |
 | --- | --- | --- | --- |
@@ -156,6 +156,7 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-VIEW-18` `merge.show` | D | Schema + fixtures + catalog contract | Compute button, switch and waiting reasons from the same evaluation that admits the merge. Leave out pull requests the grant does not cover |
 | `OP-VIEW-19` `work.publication.decide` | A | Schema + signed host feed and recovered publisher integration | Bind the decision to one attempt and preview digest. Recheck the grant and decision before effect consumption and serialize against withdrawal. |
 | `OP-VIEW-20` `work.publication.show` | B | Schema + browser integration | Show the prepared preview only within the human viewer's scope. A revoked or expired decision grants no push. |
+| `OP-VIEW-21` `work.dispatch` | A | Schema + fixture + front/Hub integration | Enforce human browser session, `Origin`/`X-Jig-Csrf`, `work.operate`, repo scope, quarantine, holds, open blockers, `expectedEvidenceRevision` and keyed replay; produce one offer under double clicks or two tabs, also with GitHub read budget exhausted. |
 
 ### Boundary 4: Hub and Dispatcher (`OP-HOST-01`..`OP-HOST-21`)
 

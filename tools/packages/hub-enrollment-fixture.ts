@@ -47,7 +47,13 @@ import {
   recoverHubStorage,
 } from "../../packages/hub/src/storage/index.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
+import {
+  type InTurn,
+  type IssueSource,
+  takeTurns,
+} from "../../packages/hub/src/program/issue-offers.ts";
 import { publicationActions } from "../../packages/hub/src/viewer/publication-actions.ts";
+import { workDispatchActions } from "../../packages/hub/src/viewer/work-dispatch.ts";
 import { feedReads } from "../../packages/hub/src/viewer/feed-reads.ts";
 import {
   workReadHandlers,
@@ -141,6 +147,11 @@ export async function openHub(
     readonly relay?: ReadonlyMap<string, Uint8Array>;
     /** The label that makes this Hub offer an issue by itself. */
     readonly githubPickupLabel?: string;
+    /** Optional source for direct viewer dispatch (`OP-VIEW-21`). */
+    readonly dispatchSource?: IssueSource | (() => IssueSource | undefined);
+    readonly inTurn?: InTurn;
+    /** Leave the Hub's initial recovery quarantine active. */
+    readonly quarantine?: boolean;
   } = {},
 ) {
   const { dashboardOrigin = ORIGIN } = options;
@@ -149,7 +160,7 @@ export async function openHub(
     instance: { instanceId, generation: 1, manifestDigest: MANIFEST },
   };
   provision(config);
-  endFirstStartHold(config.databasePath);
+  if (!options.quarantine) endFirstStartHold(config.databasePath);
   const anchor = openLocalRecoveryAnchor(
     join(scratch.directory, `${instanceId}.anchor`),
     { instanceId, partitions: ["directory", "work"] },
@@ -228,6 +239,16 @@ export async function openHub(
             repositoryOf,
             generation: config.instance.generation,
             verifiedHosts: options.dashboardApprovalHosts,
+          })
+        : {}),
+      ...(options.dispatchSource
+        ? workDispatchActions({
+            hub,
+            viewers: identity.viewers,
+            source: options.dispatchSource,
+            clock: { wallMs: scratch.clock.now },
+            random,
+            inTurn: options.inTurn ?? takeTurns(),
           })
         : {}),
     };

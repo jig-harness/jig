@@ -32,6 +32,7 @@ import { armShutdownDeadline } from "./shutdown.ts";
 import { connectSources } from "./sources.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
 import { publicationActions } from "../viewer/publication-actions.ts";
+import { workDispatchActions } from "../viewer/work-dispatch.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
 
 // Starting never creates a database, and it never adopts one that provisioning
@@ -202,6 +203,7 @@ async function serve(
     repositories,
     now: clock.wallMs,
   };
+  const inTurn = takeTurns();
   const feed = feedReads(views);
   const viewReads = {
     ...workReadHandlers(views),
@@ -211,6 +213,14 @@ async function serve(
       repositoryOf,
       verifiedHosts: identityOptions.dashboardApprovalHosts,
       generation: identityOptions.instance.generation,
+    }),
+    ...workDispatchActions({
+      hub: authority,
+      viewers: identity.viewers,
+      source: issueSource,
+      clock,
+      random: randomBytes,
+      inTurn,
     }),
   };
   using stop = termination(config.shutdownMs);
@@ -270,7 +280,6 @@ async function serve(
       if (!outcome.ok) throw Refusal.listener(outcome.failure);
     },
   };
-  const inTurn = takeTurns();
   // Ends the held polls before the listeners wait for their requests.
   using _feed = feed;
   await using _administration = await openAdministration(

@@ -209,6 +209,24 @@ export const viewerPart2 = {
     },
     { additionalProperties: false },
   ),
+  workDispatchRequest: Type.Object(
+    {
+      kind: Type.Literal("work.dispatch"),
+      v: Type.Literal(1),
+      id: Type.Ref("common.schema.json#/$defs/idToken"),
+      payload: Type.Object(
+        {
+          workId: Type.Ref("common.schema.json#/$defs/subjectId"),
+          expectedEvidenceRevision: Type.Ref(
+            "common.schema.json#/$defs/posSeq",
+          ),
+          idempotencyKey: Type.Ref("common.schema.json#/$defs/subjectId"),
+        },
+        { additionalProperties: false },
+      ),
+    },
+    { additionalProperties: false },
+  ),
   workRetryRequest: Type.Object(
     {
       kind: Type.Literal("work.retry"),

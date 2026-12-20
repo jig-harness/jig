@@ -23,6 +23,10 @@ export interface SendOffer {
   readonly prepare: (signal: AbortSignal) => Promise<PreparedWrite>;
   /** What acceptance by GitHub does not show. */
   readonly pending: string;
+  /** Never render a disabled primary button when blocked or lacking access. */
+  readonly hideWhenBlocked?: boolean;
+  /** Whether a browser GitHub token is required before starting (default true). */
+  readonly needsToken?: boolean;
 }
 
 /** The option an answer picks, in the words the person chose it by. A restored
@@ -107,14 +111,73 @@ export class SendPanel {
     return control;
   }
 
+  #unlabelled(
+    offer: SendOffer,
+    outcome: Extract<Outcome, { state: "unlabelled" }>,
+  ): HTMLElement[] {
+    const { attempt, reason, labelUncertain } = outcome;
+    const label =
+      attempt.kind === "dispatch" ? attempt.place.pickup?.label : undefined;
+    const access = offer.repo ? this.#access(offer.repo) : undefined;
+    const add =
+      !access && label
+        ? [
+            this.#action(`Add label ${label}`, () =>
+              this.#task.run(() => this.#writes.addPickupLabel(offer.subject)),
+            ),
+          ]
+        : [];
+    const check = labelUncertain
+      ? [
+          this.#action("Check GitHub", () =>
+            this.#task.run(() => this.#writes.reconcile(offer.subject)),
+          ),
+        ]
+      : [];
+    return [
+      h("p", "good send-step", icon("ready", 17), "Dispatched by the Hub"),
+      h(
+        "p",
+        "",
+        label
+          ? `The Hub dispatched ${attempt.target}, but ${label} was not added on GitHub. ${reason}`
+          : reason,
+      ),
+      ...(access ? [access] : add),
+      ...check,
+    ];
+  }
+
+  #sentHeadline(
+    outcome: Extract<Outcome, { state: "sent" }>,
+    hosted: boolean,
+  ): string {
+    if (outcome.attempt.kind === "answer")
+      return "Answer sent · Accepted by GitHub";
+    if (!hosted) return "Accepted by GitHub";
+    return outcome.requests > 0
+      ? "Dispatched by the Hub · Label added on GitHub"
+      : "Dispatched by the Hub";
+  }
+
   #settled(
     offer: SendOffer,
     outcome: Exclude<Outcome, { state: "refused" }>,
   ): HTMLElement[] {
     if (outcome.state === "sending" || outcome.state === "writing")
       return [h("p", "", "Sending…")];
+    if (outcome.state === "hub-unknown")
+      return [
+        h("h3", "", "Dispatch outcome unknown"),
+        h("p", "", outcome.reason),
+        this.#action("Repeat the same dispatch", () =>
+          this.#task.run((signal) =>
+            this.#writes.retryHubDispatch(offer.subject, signal),
+          ),
+        ),
+      ];
+    if (outcome.state === "unlabelled") return this.#unlabelled(offer, outcome);
     const { sender, target, kind } = outcome.attempt;
-    const option = picked(outcome.attempt);
     if (outcome.state === "unknown")
       return [
         h("h3", "", "Outcome unknown"),
@@ -136,6 +199,8 @@ export class SendPanel {
           this.#render();
         }),
       ];
+    const hosted = kind === "dispatch" && outcome.attempt.hosted === true;
+    const option = picked(outcome.attempt);
     return [
       ...(kind === "answer" ? [h("h3", "", "Decision receipt")] : []),
       ...(option ? [h("strong", "", `You · ${option.name}`)] : []),
@@ -143,14 +208,14 @@ export class SendPanel {
         "p",
         "good send-step",
         icon("ready", 17),
-        kind === "answer"
-          ? "Answer sent · Accepted by GitHub"
-          : "Accepted by GitHub",
+        this.#sentHeadline(outcome, hosted),
       ),
       h(
         "p",
         "",
-        `Sent to ${target} as ${sender.login} · ${requestCount(outcome.requests)}. `,
+        hosted && !sender.login
+          ? `Dispatched ${target} through the Hub.`
+          : `Sent to ${target} as ${sender.login} · ${requestCount(outcome.requests)}. `,
         outcome.url && sourceLink("Open comment", outcome.url),
       ),
       h("p", "muted", offer.pending),
@@ -159,9 +224,18 @@ export class SendPanel {
 
   #confirm(prepared: PreparedWrite): HTMLElement[] {
     const { sender, target, warning, write, requests } = prepared;
+    const hosted = prepared.kind === "dispatch" && prepared.hosted === true;
     const option = picked(prepared);
     return [
-      h("h3", "", option ? "Confirm your answer" : "Confirm what is sent"),
+      h(
+        "h3",
+        "",
+        option
+          ? "Confirm your answer"
+          : hosted
+            ? "Confirm dispatch"
+            : "Confirm what is sent",
+      ),
       ...(option
         ? [
             h(
@@ -172,10 +246,20 @@ export class SendPanel {
             ),
           ]
         : []),
-      h("p", "", `To ${target} as ${sender.login}.`),
+      h(
+        "p",
+        "",
+        hosted
+          ? sender.login
+            ? `${target} · label as ${sender.login}.`
+            : `${target}.`
+          : `To ${target} as ${sender.login}.`,
+      ),
       ...(warning ? [h("p", "notice", warning)] : []),
       h("pre", "command-text", write),
-      h("p", "muted", `Checked with ${requestCount(requests)}.`),
+      ...(requests > 0
+        ? [h("p", "muted", `Checked with ${requestCount(requests)}.`)]
+        : []),
       h(
         "div",
         "detail-actions",
@@ -184,7 +268,7 @@ export class SendPanel {
           this.#render();
         }),
         this.#action(
-          `Send as ${sender.login}`,
+          hosted ? "Confirm dispatch" : `Send as ${sender.login}`,
           () => this.#send(prepared),
           "button primary",
         ),
@@ -213,16 +297,18 @@ export class SendPanel {
 
   #idle(offer: SendOffer): HTMLElement[] {
     const fault = this.#writes.sessionFault() ?? offer.fault;
-    const access = offer.repo ? this.#access(offer.repo) : undefined;
-    return [
-      ...(fault ? [h("p", "muted", fault)] : access ? [access] : []),
-      this.#action(
-        this.#task.busy ? "Checking…" : offer.action,
-        () => this.#prepare(offer),
-        "button primary",
-        !fault && !access,
-      ),
-    ];
+    const needsToken = offer.needsToken !== false && offer.repo !== undefined;
+    const access = needsToken ? this.#access(offer.repo as string) : undefined;
+    const notice = fault ? h("p", "muted", fault) : access;
+    if (notice && offer.hideWhenBlocked) return [notice];
+    const label = this.#task.busy ? "Checking…" : offer.action;
+    const press = this.#action(
+      label,
+      () => this.#prepare(offer),
+      "button primary",
+      !notice,
+    );
+    return notice ? [notice, press] : [press];
   }
 
   #render(): void {

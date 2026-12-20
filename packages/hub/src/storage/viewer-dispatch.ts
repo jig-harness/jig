@@ -1,0 +1,339 @@
+// Scope: direct dashboard dispatch (`OP-VIEW-21`): replay lookup, known base
+// lookup, and the single atomic decision that checks viewer authority,
+// obstacles, revision, labels, blockers and quarantine, records one offer and
+// its host-feed event, and saves the keyed replay receipt.
+import type {
+  RequestRecordedReply,
+  WorkDispatchRequest,
+} from "@jig/protocol/contract";
+import { sql } from "drizzle-orm/sql";
+import type { ViewerAccess, ViewerResult } from "../core/viewer/ports.ts";
+import {
+  changed,
+  type Decision,
+  first,
+  HubStorageError,
+  identifier,
+  type Queries,
+  readQuery,
+  refuse,
+  safeInteger,
+  storedInteger,
+  unchanged,
+} from "./connection.ts";
+import {
+  decidedNow,
+  hostGrantMatches,
+  parseStoredJson,
+  quarantined,
+  repoPartition,
+} from "./records.ts";
+import type { RecoveryMutation } from "./recovered.ts";
+import { checkReplay, replayIdentity, saveReplay } from "./replay.ts";
+import { HOLD_LABEL } from "./retry.ts";
+import { sourceItemOperations } from "./source-items.ts";
+import type { SourceTarget } from "./source-model.ts";
+import {
+  offerEvidenceMatches,
+  pickupBlocked,
+  readUpToDate,
+} from "./source-reads.ts";
+import { offerBody, type WorkOffer } from "./work.ts";
+import type { OfferTerms } from "./offers.ts";
+
+type DispatchReceipt = Omit<
+  Pick<
+    RequestRecordedReply["payload"],
+    "requestId" | "requestRevision" | "recordedAtMs"
+  >,
+  never
+> & { readonly state: "applied" };
+
+interface DispatchReplay {
+  readonly repoId: string;
+  readonly receipt: DispatchReceipt;
+}
+
+export interface ViewerDispatchCaller {
+  readonly message: WorkDispatchRequest;
+  readonly access: ViewerAccess;
+  readonly signal: AbortSignal;
+  readonly verify: () => ViewerResult<undefined>;
+}
+
+interface OfferHelpers {
+  readonly heldTargets: (
+    tx: Queries,
+    terms: OfferTerms,
+  ) => WorkOffer["targets"];
+  readonly obstacle: (
+    tx: Queries,
+    work: Pick<OfferTerms, "workId" | "target" | "targets">,
+    nowMs: number,
+  ) => Decision;
+  readonly recordOffer: (
+    tx: Queries,
+    terms: OfferTerms,
+    targets: WorkOffer["targets"],
+    nowMs: number,
+  ) => Decision;
+}
+
+const SHA = /^[a-f0-9]{40}$/;
+
+function readReplayReceipt(value: unknown): DispatchReplay {
+  const replay = value as DispatchReplay | undefined;
+  if (
+    typeof replay?.repoId !== "string" ||
+    typeof replay.receipt?.requestId !== "string" ||
+    replay.receipt.state !== "applied" ||
+    replay.receipt.requestRevision !== 1 ||
+    !Number.isSafeInteger(replay.receipt.recordedAtMs)
+  )
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid viewer dispatch receipt",
+    );
+  return replay;
+}
+
+function checkViewerAccess(
+  caller: ViewerDispatchCaller,
+  nowMs: number,
+): Extract<Decision, { ok: false }> | undefined {
+  const { access, signal } = caller;
+  if (
+    access.audience !== "browser" ||
+    access.principalKind !== "human" ||
+    !access.capabilities.includes("work.operate") ||
+    !access.capabilities.includes("work.read")
+  )
+    return refuse("outside-scope");
+  if (signal.aborted) return refuse("deadline-passed");
+  if (access.grantExpiresAtMs <= nowMs || !caller.verify().ok)
+    return refuse("grant-stale");
+  return undefined;
+}
+
+function currentEvidenceRevision(
+  tx: Queries,
+  workId: string,
+  itemRevision: number,
+): number {
+  const order = first<{ evidence_rev: bigint }>(
+    tx,
+    sql`SELECT evidence_rev FROM work_order WHERE p='work' AND work_id=${workId}`,
+  );
+  return order
+    ? storedInteger(order.evidence_rev, "work_order.evidence_rev", 1)
+    : itemRevision;
+}
+
+function checkIssueReady(
+  tx: Queries,
+  terms: OfferTerms,
+  expectedEvidenceRevision: number,
+): Extract<Decision, { ok: false }> | undefined {
+  const [input] = terms.inputs;
+  if (!input) return refuse("stale-evidence");
+  const item = sourceItemOperations(tx).sourceItem(
+    input.partition,
+    input.target,
+  );
+  if (!item) return refuse("not-found");
+  if (
+    currentEvidenceRevision(tx, terms.workId, item.evidenceRevision) !==
+    expectedEvidenceRevision
+  )
+    return refuse("stale-revision");
+  if (item.state !== "open") return refuse("attempt-closed");
+  const { issueLabels, blockedBy } = item.families;
+  if (!issueLabels || issueLabels.coverage === "unknown")
+    return refuse("work-unavailable");
+  if (item.labels.includes(HOLD_LABEL)) return refuse("work-held");
+  if (!blockedBy || blockedBy.coverage === "unknown")
+    return refuse("work-unavailable");
+  if (pickupBlocked(tx, terms.inputs)) return refuse("effect-forbidden");
+  if (!offerEvidenceMatches(tx, input, true)) return refuse("stale-evidence");
+  return undefined;
+}
+
+function knownBaseFromOffers(
+  db: Queries,
+  forgeId: string,
+  repositoryId: string,
+  baseBranch: string | undefined,
+): { baseBranch: string; baseSha: string } | undefined {
+  const prefix = `issue:${forgeId}:${repositoryId}:`;
+  const rows = db.all<{ delta: string }>(
+    sql`SELECT delta FROM stream_delta
+      WHERE p='work' AND audience='dispatcher'
+        AND substr(json_extract(delta,'$.workId'), 1, ${prefix.length}) = ${prefix}
+        AND json_extract(delta,'$.target.targetKind')='pickup'
+      ORDER BY stream_seq DESC LIMIT 16`,
+  );
+  for (const row of rows) {
+    const body = parseStoredJson(row.delta) as
+      | { target?: { baseBranch?: unknown; baseSha?: unknown } }
+      | undefined;
+    const branch = body?.target?.baseBranch;
+    const sha = body?.target?.baseSha;
+    if (
+      typeof branch === "string" &&
+      typeof sha === "string" &&
+      SHA.test(sha) &&
+      (baseBranch === undefined || branch === baseBranch)
+    )
+      return { baseBranch: branch, baseSha: sha };
+  }
+  return undefined;
+}
+
+function knownBaseFromPulls(
+  db: Queries,
+  forgeId: string,
+  repositoryId: string,
+  baseBranch: string | undefined,
+): { baseBranch: string; baseSha: string } | undefined {
+  const partition = repoPartition(forgeId, repositoryId);
+  const rows = db.all<{ body: string }>(
+    sql`SELECT body FROM source_item
+      WHERE p=${partition} AND kind='pull'
+      ORDER BY evidence_rev DESC LIMIT 16`,
+  );
+  for (const row of rows) {
+    const body = parseStoredJson(row.body) as
+      | { baseSha?: unknown; approval?: { baseRef?: unknown } }
+      | undefined;
+    const branch = body?.approval?.baseRef;
+    const sha = body?.baseSha;
+    if (
+      typeof branch === "string" &&
+      typeof sha === "string" &&
+      SHA.test(sha) &&
+      (baseBranch === undefined || branch === baseBranch)
+    )
+      return { baseBranch: branch, baseSha: sha };
+  }
+  return undefined;
+}
+
+export function viewerDispatchOperations(
+  mutate: RecoveryMutation,
+  read: Queries,
+  now: () => number,
+  helpers: OfferHelpers,
+) {
+  function identityOf(
+    principalId: string,
+    message: WorkDispatchRequest,
+    nowMs: number,
+  ) {
+    return {
+      ...replayIdentity(
+        principalId,
+        "OP-VIEW-21",
+        { id: message.id, idempotencyKey: message.payload.idempotencyKey },
+        message.payload,
+        nowMs,
+      ),
+      messageId: null,
+    };
+  }
+
+  return {
+    /** Whether the Hub has already confirmed the newest change of `item`. */
+    readUpToDate(item: SourceTarget): boolean {
+      return readQuery(() => readUpToDate(read, item));
+    },
+
+    /** Last known `{ baseBranch, baseSha }` for a repository from stored offers
+     * or pulls, used when the Hub's GitHub read budget is exhausted. */
+    knownRepoBase(
+      forgeId: string,
+      repositoryId: string,
+      baseBranch?: string,
+    ): { baseBranch: string; baseSha: string } | undefined {
+      return readQuery(
+        () =>
+          knownBaseFromOffers(read, forgeId, repositoryId, baseBranch) ??
+          knownBaseFromPulls(read, forgeId, repositoryId, baseBranch),
+      );
+    },
+
+    /** Check whether a viewer dispatch idempotency key already committed. */
+    findViewerDispatchReplay(
+      principalId: string,
+      message: WorkDispatchRequest,
+    ) {
+      return readQuery(() => {
+        const checked = checkReplay(
+          read,
+          identityOf(principalId, message, now()),
+          "work",
+        );
+        if (checked.kind === "new") return { kind: "new" as const };
+        if (checked.kind === "conflict") return { kind: "conflict" as const };
+        return {
+          kind: "prior" as const,
+          ...readReplayReceipt(checked.outcome),
+        };
+      });
+    },
+
+    /** Atomically validate viewer grant, replay, quarantine, obstacles,
+     * revision, labels and blockers, then record one offer and replay receipt. */
+    dispatchViewerWork(terms: OfferTerms, caller: ViewerDispatchCaller) {
+      const { workId, target, offerId, hostId, boot } = terms;
+      [workId, target, offerId, hostId, boot].forEach(identifier);
+      safeInteger(terms.evidenceRevision, "work evidence revision", 1);
+      safeInteger(terms.lifetimeMs, "offer lifetime", 1);
+      const sources = offerBody(terms).inputs.map((input) => input.partition);
+      const { message, access } = caller;
+      return mutate(
+        "work",
+        ["directory", ...sources],
+        (tx, opId) => {
+          const { nowMs } = decidedNow({ nowMs: 0 }, now);
+          const denied = checkViewerAccess(caller, nowMs);
+          if (denied) return denied;
+          const identity = identityOf(access.principalId, message, nowMs);
+          const prior = checkReplay(tx, identity, "work");
+          if (prior.kind === "conflict") return refuse("key-reused");
+          if (prior.kind === "prior") {
+            const { repoId, receipt } = readReplayReceipt(prior.outcome);
+            return access.repositories.includes(repoId)
+              ? { ...unchanged, receipt }
+              : refuse("not-found");
+          }
+          if (quarantined(tx, nowMs)) return refuse("quarantine-active");
+          if (!hostGrantMatches(tx, "work", { ...terms, nowMs }))
+            return refuse("grant-unavailable");
+          const targets = helpers.heldTargets(tx, terms);
+          const free = helpers.obstacle(tx, { ...terms, targets }, nowMs);
+          if (!free.ok) return free;
+          const issueProblem = checkIssueReady(
+            tx,
+            terms,
+            message.payload.expectedEvidenceRevision,
+          );
+          if (issueProblem) return issueProblem;
+          const stored = helpers.recordOffer(tx, terms, targets, nowMs);
+          if (!stored.ok) return stored;
+          const receipt: DispatchReceipt = {
+            requestId: offerId,
+            requestRevision: 1,
+            state: "applied",
+            recordedAtMs: nowMs,
+          };
+          saveReplay(tx, identity, "work", opId, {
+            repoId: terms.repo,
+            receipt,
+          } satisfies DispatchReplay);
+          return { ...changed, receipt };
+        },
+        { retryKey: message.payload.idempotencyKey },
+      );
+    },
+  };
+}

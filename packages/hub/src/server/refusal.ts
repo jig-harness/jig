@@ -58,6 +58,7 @@ const REFUSALS = {
   "rate-limited": [429, "The caller exceeded its request quota"],
   "internal-defect": [500, "The Hub could not complete the request"],
   "hub-busy": [503, "The request lane is full"],
+  "dependency-unavailable": [503, "A required host or source is unavailable"],
   "quarantine-active": [503, "The Hub is still in recovery quarantine"],
   "recovery-paused": [503, "The Hub cannot verify its recovery state"],
   "deadline-passed": [504, "The request deadline has passed"],

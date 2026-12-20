@@ -102,6 +102,7 @@ How to read the columns:
 | `OP-VIEW-18` | `merge.show` | 1 | hub | deferred | `feed client-to-hub POST /feed/merge/show` `auth client-to-hub POST /feed/merge/show` | hub | E8 | R | n/a | deferred | deferred |
 | `OP-VIEW-19` | `work.publication.decide` | 1 | hub | cutover | `feed client-to-hub POST /feed/work/publication/decide` `auth client-to-hub POST /feed/work/publication/decide` | hub | E9 | K | `publication-cli-cannot-approve` | owed | owed |
 | `OP-VIEW-20` | `work.publication.show` | 1 | hub | cutover | `feed client-to-hub POST /feed/work/publication/show` `auth client-to-hub POST /feed/work/publication/show` | hub | E9 | R | `publication-preview-hides-foreign-work` | owed | owed |
+| `OP-VIEW-21` | `work.dispatch` | 1 | hub | cutover | `feed client-to-hub POST /feed/work/dispatch` `auth client-to-hub POST /feed/work/dispatch` | hub | E9 | K | `dispatch-cli-cannot-dispatch` | owed | owed |
 | `OP-HOST-01` | `host.feed` | 1 | hub | cutover | `host client-to-hub POST /v1/feed` | hub | M1 | R | `offer-outside-host-scope` | owed | owed |
 | `OP-HOST-02` | `host.ack` | 1 | hub | cutover | `host client-to-hub POST /v1/ack` `host client-to-hub POST /v1/feed` | hub | M2 | S | `host-ack-cannot-rewind-checkpoint` | owed | owed |
 | `OP-HOST-03` | `host.status` | 1 | hub | cutover | `host client-to-hub POST /v1/status` | hub | M2 | S | `host-status-stale-sample-is-atomic` | not required | owed |
