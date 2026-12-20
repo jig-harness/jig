@@ -80,7 +80,7 @@ function check(conclusion = "SUCCESS", databaseId = 12) {
   };
 }
 
-function answer(pullRequest: unknown): Response {
+function answer(pullRequest: unknown, configuredPolicy = policy): Response {
   return Response.json({
     data: {
       repository: {
@@ -90,7 +90,7 @@ function answer(pullRequest: unknown): Response {
         policy: {
           __typename: "Blob",
           oid: "c".repeat(40),
-          text: policy,
+          text: configuredPolicy,
           isTruncated: false,
         },
         pullRequest,
@@ -392,3 +392,48 @@ for (const missing of ["403", "null"] as const) {
     },
   );
 }
+
+test.skipIf(!postgresAddress)(
+  "a green reviewer check needs a witness for this head",
+  async () => {
+    await using run = await setup();
+    const configured = policy + "review:\n  reviewer_app: reviewer\n";
+    const config = (head: string) =>
+      answer(
+        pull({
+          headRef: {
+            target: {
+              oid: HEAD,
+              statusCheckRollup: {
+                contexts: list([
+                  check(),
+                  {
+                    ...check("SUCCESS", 14),
+                    name: "AI review",
+                    isRequired: false,
+                    checkSuite: { app: { slug: "reviewer" } },
+                  },
+                ]),
+              },
+            },
+          },
+          witnessComments: list([
+            {
+              body: `<!-- ai-code-review -->\n<!-- ai-reviewed-sha: ${head} -->`,
+              author: { __typename: "Bot", login: "reviewer" },
+              updatedAt: "2026-12-16T12:00:00Z",
+            },
+          ]),
+        }),
+        configured,
+      );
+    run.setReply(() => config(NEXT_HEAD));
+    await run.read();
+    expect(run.row()).toMatchObject({
+      mergeReadiness: "blocked",
+      blockerKinds: ["review-needed"],
+    });
+    run.setReply(() => config(HEAD));
+    await establishReady(run);
+  },
+);

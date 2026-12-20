@@ -641,6 +641,7 @@ jobs:
             "a cut-short check page cannot keep a ready verdict" \
             "GitHub returning 403 retires readiness" \
             "GitHub returning null retires readiness" \
+            "a green reviewer check needs a witness for this head" \
             "a Hub restart keeps the comparison and original readiness expiry"; do
             grep -qE "^\(pass\) $walk \[[0-9.]+ms\]$" "$RUNNER_TEMP/hub-program.out" \
               || { echo "::error::this PostgreSQL walkthrough did not run and pass: $walk"; exit 1; }

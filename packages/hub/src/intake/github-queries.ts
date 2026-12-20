@@ -54,6 +54,10 @@ export const PULL_READINESS_QUERY = pullQuery(
   "JigPullReadiness",
   'policy: object(expression: "HEAD:.config/jig.yaml") { __typename ... on Blob { oid text isTruncated } }',
   `mergeable
+    witnessComments: comments(first: 100) {
+      nodes { body updatedAt author { __typename login } }
+      pageInfo { hasNextPage }
+    }
     baseRef { target { oid } }
     headRef { target { oid ... on Commit {
       statusCheckRollup {

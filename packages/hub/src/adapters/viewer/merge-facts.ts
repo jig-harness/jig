@@ -51,6 +51,7 @@ const needsReview = ({ approval }: SourceItemView): boolean =>
 
 const BLOCKERS: Partial<Record<MergeReason, Blocker>> = {
   approval: "review-needed",
+  review: "review-needed",
   "changes-requested": "review-needed",
   conflict: "conflict",
   "check-failed": "ci-failing",
@@ -121,6 +122,7 @@ const WAIT_WORDS: Record<MergeReason, string> = {
   "check-failed": "a failed check to be repaired",
   threads: "review threads to be resolved",
   approval: "an approval at this commit",
+  review: "the reviewer to review this commit",
   conflict: "a conflict to be resolved",
   "changes-requested": "requested changes",
   "behind-base": "an update from the base branch",

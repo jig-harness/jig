@@ -1,6 +1,5 @@
 // The extra fields of the governed pull read. Head checks, mergeability and
 // default-branch policy are selected in the same response as the pull.
-import { JSON_SCHEMA, load, YAMLException } from "js-yaml";
 import type {
   MergePolicy,
   PullCheck,
@@ -8,6 +7,7 @@ import type {
 } from "../core/pull-readiness.ts";
 import { object } from "../server/wire.ts";
 import { checkRun, commitStatus } from "./github-facts.ts";
+import { reviewedHead, type ReviewWitness } from "./github-review-witness.ts";
 import { members, wholeList } from "./graphql.ts";
 import { commitSha, instantMs, text, type Json } from "./values.ts";
 
@@ -23,6 +23,7 @@ const DEFAULT_POLICY: MergePolicy = {
   requiredChecks: [],
   reviewerApp: null,
   reviewerPattern: null,
+  reviewWitness: null,
   holdLabels: ["jig:hold", "ci:hold"],
 };
 
@@ -48,6 +49,44 @@ function reviewPattern(
   return new RegExp(source, "i").source;
 }
 
+function reviewWitness(
+  review: Json | undefined,
+  app: string | null,
+): ReviewWitness | undefined {
+  const mode =
+    review?.reviewer_evidence === undefined
+      ? app === "coderabbitai"
+        ? "review_object"
+        : "sticky"
+      : review.reviewer_evidence;
+  const stickyMarker =
+    review?.sticky_marker === undefined
+      ? "<!-- ai-code-review -->"
+      : text(review.sticky_marker, 128);
+  const shaMarker =
+    review?.reviewed_sha_marker === undefined
+      ? "ai-reviewed-sha"
+      : text(review.reviewed_sha_marker, 128);
+  if (
+    (mode !== "sticky" && mode !== "review_object") ||
+    !stickyMarker?.trim() ||
+    !shaMarker?.trim()
+  )
+    return undefined;
+  const bots = Array.isArray(review?.bots) ? review.bots : [];
+  const logins =
+    app === null
+      ? bots.flatMap((bot: unknown) => {
+          const login = text(
+            typeof bot === "string" ? bot : object(bot)?.login,
+            128,
+          );
+          return login ? [login.toLowerCase()] : [];
+        })
+      : [app.toLowerCase()];
+  return { mode, stickyMarker, shaMarker, logins, requireBot: app !== null };
+}
+
 function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
   const root = object(value);
   if (!root) return undefined;
@@ -70,10 +109,13 @@ function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
     return undefined;
   const pattern = reviewPattern(app, review?.reviewer_check_pattern);
   if (pattern === undefined) return undefined;
+  const witness = pattern === null ? null : reviewWitness(review, app);
+  if (witness === undefined) return undefined;
   return {
     requiredChecks,
     reviewerApp: app,
     reviewerPattern: pattern,
+    reviewWitness: witness,
     holdLabels: ["jig:hold", hold],
   };
 }
@@ -91,11 +133,10 @@ function readPolicy(value: unknown): MergePolicy | null {
   )
     return null;
   try {
-    const policy = settings(load(blob.text, { schema: JSON_SCHEMA }));
+    const policy = settings(Bun.YAML.parse(blob.text));
     return policy ? { ...policy, revision } : null;
   } catch (error) {
-    if (error instanceof YAMLException || error instanceof SyntaxError)
-      return null;
+    if (error instanceof SyntaxError) return null;
     throw error;
   }
 }
@@ -146,10 +187,12 @@ export function readReadiness(pull: Json, policy: unknown): PullReadinessFacts {
   const rollup = head?.statusCheckRollup;
   const checks = members(object(rollup)?.contexts, pullCheck, 100);
   const mergeable = pull.mergeable;
+  const parsedPolicy = readPolicy(policy);
   return {
     threadsComplete: completeThreads(pull.reviewThreads),
     checks: rollup === null ? [] : checks.complete ? checks.values : null,
-    policy: readPolicy(policy),
+    policy: parsedPolicy,
+    reviewedHead: reviewedHead(pull, parsedPolicy?.reviewWitness ?? null),
     mergeable:
       mergeable === "MERGEABLE" ||
       mergeable === "CONFLICTING" ||

@@ -66,9 +66,7 @@
       "dependencies": {
         "@jig/protocol": "workspace:*",
         "@logtape/logtape": "2.4.2",
-        "@types/js-yaml": "4.0.9",
         "drizzle-orm": "0.45.4",
-        "js-yaml": "4.3.2",
       },
     },
     "packages/integration": {

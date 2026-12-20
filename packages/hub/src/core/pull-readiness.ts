@@ -11,6 +11,7 @@ export const MERGE_REASONS = [
   "checks",
   "check-failed",
   "threads",
+  "review",
   "approval",
   "conflict",
   "changes-requested",
@@ -27,6 +28,13 @@ export interface MergePolicy {
   readonly requiredChecks: readonly string[];
   readonly reviewerApp: string | null;
   readonly reviewerPattern: string | null;
+  readonly reviewWitness: {
+    readonly mode: "sticky" | "review_object";
+    readonly logins: readonly string[];
+    readonly requireBot: boolean;
+    readonly stickyMarker: string;
+    readonly shaMarker: string;
+  } | null;
   readonly holdLabels: readonly string[];
 }
 
@@ -47,6 +55,7 @@ export interface PullReadinessFacts {
   readonly mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN" | null;
   readonly mergeState: string | null;
   readonly threadsComplete: boolean;
+  readonly reviewedHead: boolean;
 }
 
 export interface PullJudgment {
@@ -171,6 +180,7 @@ export function judgePull(
   if (pull.unresolvedThreadCount) reasons.add("threads");
   if (checks === "queued") reasons.add("checks");
   if (checks === "failed") reasons.add("check-failed");
+  if (facts.policy?.reviewWitness && !facts.reviewedHead) reasons.add("review");
   if (
     facts.policy?.holdLabels.some((label) => pull.pullLabels?.includes(label))
   )
