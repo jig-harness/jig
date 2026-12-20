@@ -176,7 +176,7 @@ test("the host's new incarnation settles or escalates the effects of its earlier
         id: "late",
         idempotencyKey: "late",
       }),
-    ).toMatchObject({ ok: false, code: "escalation-required" });
+    ).toMatchObject({ ok: false, code: "reconciliation-proof-invalid" });
   }
 });
 

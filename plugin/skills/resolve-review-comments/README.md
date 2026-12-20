@@ -150,7 +150,7 @@ required.
 Each repository keeps its values in `.config/jig.yaml` (JSON is
 valid YAML, so a JSON-formatted file works too). The scripts read it from the
 root of the repository the agent is working in; the procedure starts by
-printing it (`scripts/consumer-config.ts`) and stops when it is missing or
+printing it (`consumer-config.ts`) and stops when it is missing or
 invalid. `JIG_OVERLAY` points at another file and
 `JIG_CONSUMER_ROOT` at another repository root; tests use both. Fields
 the skill does not read are ignored, so a configuration shared with other
@@ -284,7 +284,7 @@ and resolving the thread does not close the alert: an open alert keeps the
 tool's check failing and reopens on the default branch after the merge. So
 the listing attaches the alert to its thread, its severity and whether it is
 a security finding included, and an outcome that leaves the code as it is
-dismisses the alert with the matching reason (`scripts/dismiss-alert.ts`):
+dismisses the alert with the matching reason (`dismiss-alert.ts`):
 `rejected` as a false positive or as used in tests, `wont-fix` and
 `deferred` as won't fix. A fix needs no dismissal: the tool closes the alert
 when it next analyses the pushed head. The tool's own record follows the
@@ -315,7 +315,7 @@ Some tools report to the pull request as
 (check-run annotations) rather than as review threads or code scanning alerts:
 SonarQube Cloud's pull request decoration is one. They appear as warnings on
 the changed lines, and nothing in the thread listing shows them.
-`scripts/list-scanner-annotations.ts` lists the warnings and failures of the
+`list-scanner-annotations.ts` lists the warnings and failures of the
 apps named in `review.scanner_apps` (default `sonarqubecloud`) on the head
 commit, and the skill works each as a finding: a fix, or a line in the round's
 report. Nothing can be replied to, resolved or dismissed from here, and the app

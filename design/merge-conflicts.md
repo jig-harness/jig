@@ -65,7 +65,7 @@ Each source yields the same record per conflicted path: the operation, the
 path, the kind of file, the conflicting regions with a cause for each
 (below), and the decision and reason when they are known.
 
-1. **Replay** (`resolve-conflicts/scripts/history.ts`): for every merge commit
+1. **Replay** (`packages/harness/src/skills/resolve-conflicts/history.ts`): for every merge commit
    reachable from the repository's refs, and from the forge's pull-request
    heads when they have been fetched, run
    `git merge-tree --write-tree` on its two parents, with
@@ -166,7 +166,7 @@ The causes are recognised from the regions' shape, so the report says how
 sure it is. Building the replay includes hand-checking a sample of regions
 for each cause, and the report states the result for each, so a cause that
 is often wrong is named as such. The result is kept beside the skill
-(`references/cause-accuracy.json`), and the report prints it. On Jig's
+(`cause-accuracy.json` beside the scripts), and the report prints it. On Jig's
 history, every sampled region was right except some `overlap` ones: counts
 of something outside the file, and release versions in a region that held
 another change too, which the rules leave to `overlap` because the region

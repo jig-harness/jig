@@ -251,7 +251,7 @@ deferred thread resolves as soon as its reply posts, so include the
 resolved ones:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/list-unresolved-threads.ts" <PR> --resolved-summary --verify-authors
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments list-unresolved-threads <PR> --resolved-summary --verify-authors
 bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/summary-findings.ts" <PR> --json
 ```
 
@@ -309,7 +309,7 @@ reads. Take the rows in order, the first that holds:
 
 Then the tags, on every merge (a tag an earlier release left owed is owed
 now): the report's `tags`, or for each check's verdict the tag plan,
-`bun "${CLAUDE_SKILL_DIR}/../changelog/scripts/tag.ts" --json`.
+`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog tag --json`.
 
 | Tag `state` | Verdict |
 |---|---|

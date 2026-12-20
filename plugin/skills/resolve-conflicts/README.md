@@ -97,7 +97,7 @@ See [configuration](../../CONFIGURATION.md#procedure-skills) for field details.
 
 ## Where past merges conflicted
 
-`scripts/history.ts` replays the merge commits of a range of time (the last
+`history.ts` replays the merge commits of a range of time (the last
 30 days by default) with `git merge-tree`, which changes nothing in the
 repository, and reports the paths that conflicted most often, a cause for
 each conflicting region (a lockfile, a release version, a count, a list
@@ -129,7 +129,7 @@ has the flags and the causes, and
 ## What each resolution leaves
 
 The snapshot of an operation is overwritten by the next one, so a rebase that
-stops five times kept only its last stop. `scripts/events.ts` runs after an
+stops five times kept only its last stop. `events.ts` runs after an
 operation concludes (the skill's Step 7 does it) and appends one line per
 conflicted path to `conflict-events.jsonl` in git's common directory: the
 operation, the path, why it conflicted, the decision and reason, how long

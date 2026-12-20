@@ -23,16 +23,42 @@ export interface PullRequest {
   readonly baseBranch: string;
 }
 
+/** A pull request as GitHub shows it, for the hub to compare. */
+export interface ShownPull {
+  readonly number: number;
+  readonly pullRequest: {
+    readonly repo: string;
+    readonly baseBranch: string;
+    readonly headBranch: string;
+    readonly headCommitSha: string;
+  };
+}
+
 export type Opened =
-  | { readonly kind: "open"; readonly number: number }
+  | { readonly kind: "open"; readonly shown: ShownPull }
   | { readonly kind: "refused"; readonly status: number };
 
-function pullNumber(value: unknown): number | undefined {
-  const { number } = object(value);
+function shownPull(value: unknown): ShownPull | undefined {
+  const { number, head, base } = object(value);
+  const { ref: headBranch, sha: headCommitSha, repo } = object(head);
+  const { full_name: name } = object(repo);
+  const { ref: baseBranch } = object(base);
   return typeof number === "number" &&
     Number.isSafeInteger(number) &&
-    number > 0
-    ? number
+    number > 0 &&
+    typeof name === "string" &&
+    typeof baseBranch === "string" &&
+    typeof headBranch === "string" &&
+    typeof headCommitSha === "string"
+    ? {
+        number,
+        pullRequest: {
+          repo: name.toLowerCase(),
+          baseBranch,
+          headBranch,
+          headCommitSha,
+        },
+      }
     : undefined;
 }
 
@@ -92,16 +118,13 @@ export function githubForge(api: string, repo: string, token: () => string) {
     });
     const pulls = readable(await ask(`/pulls?${query}`));
     if (!Array.isArray(pulls)) throw new Unanswered("GitHub sent no list");
-    const ours = pulls.find((pull) => {
-      const head = object(object(pull).head);
-      const { full_name: name } = object(head.repo);
-      return (
-        head.ref === branch &&
-        typeof name === "string" &&
-        name.toLowerCase() === repo
+    return pulls
+      .map(shownPull)
+      .find(
+        (shown) =>
+          shown?.pullRequest.headBranch === branch &&
+          shown.pullRequest.repo === repo,
       );
-    });
-    return pullNumber(ours);
   }
 
   return {
@@ -126,7 +149,7 @@ export function githubForge(api: string, repo: string, token: () => string) {
      * when the outcome is unknown. */
     async open(pull: PullRequest): Promise<Opened> {
       const existing = await find(pull);
-      if (existing !== undefined) return { kind: "open", number: existing };
+      if (existing) return { kind: "open", shown: existing };
       const { status, body } = await ask("/pulls", {
         title: pull.title,
         body: pull.body,
@@ -135,8 +158,8 @@ export function githubForge(api: string, repo: string, token: () => string) {
         draft: true,
         maintainer_can_modify: false,
       });
-      const number = status === 201 ? pullNumber(body) : undefined;
-      if (number !== undefined) return { kind: "open", number };
+      const shown = status === 201 ? shownPull(body) : undefined;
+      if (shown) return { kind: "open", shown };
       if (status >= 400 && status < 500 && status !== 408)
         return { kind: "refused", status };
       throw new Unanswered(`GitHub answered ${status} to the pull request`);
