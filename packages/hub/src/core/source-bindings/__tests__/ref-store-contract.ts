@@ -9,6 +9,7 @@ import { RegistryOperationError } from "../git-ref-store.ts";
 import { isRefusal } from "../refusals.ts";
 import type { RegistryLocation } from "../registry-location.ts";
 import { createSourceBindings } from "../service.ts";
+import { generateCheckpointKeyPair } from "../signing.ts";
 import type { RepositorySubject } from "../subjects.ts";
 import { racing, refused } from "./fixtures.ts";
 
@@ -158,6 +159,89 @@ export function gitRefStoreContract(name: string, open: OpenRegistry): void {
       );
       await expect(store.readFile(missing, "README.md")).rejects.toBeInstanceOf(
         RegistryOperationError,
+      );
+    });
+
+    test("a commit lists the records it holds, and one that cannot be read lists nothing", async () => {
+      const registry = await started(open);
+      const { store, root } = registry;
+      const first = await child(registry, root, { "repos/1001.json": "1\n" });
+      const next = await child(registry, first, {
+        "repos/2002.json": "2\n",
+        "trackers/a.json": "a\n",
+      });
+      expect(await store.listFiles(root)).toEqual(["README.md"]);
+      expect(await store.listFiles(next)).toEqual([
+        "README.md",
+        "repos/1001.json",
+        "repos/2002.json",
+        "trackers/a.json",
+      ]);
+      expect(await store.listFiles(first)).toEqual([
+        "README.md",
+        "repos/1001.json",
+      ]);
+      await expect(
+        store.listFiles("1".repeat(root.length)),
+      ).rejects.toBeInstanceOf(RegistryOperationError);
+    });
+
+    test("a commit descends from each commit before it on its chain and from no other", async () => {
+      const registry = await started(open);
+      const { store, root } = registry;
+      const next = await child(registry, root, { "a.json": "1\n" });
+      const last = await child(registry, next, { "a.json": "2\n" });
+      const aside = await child(registry, root, { "a.json": "3\n" });
+      const descends = (from: string, to: string) => store.isAncestor(from, to);
+      expect(await descends(root, last)).toBe(true);
+      expect(await descends(next, last)).toBe(true);
+      expect(await descends(last, last)).toBe(true);
+      expect(await descends(last, root)).toBe(false);
+      expect(await descends(aside, last)).toBe(false);
+      const missing = "1".repeat(root.length);
+      expect(await descends(missing, last)).toBe(false);
+      await expect(descends(root, missing)).rejects.toBeInstanceOf(
+        RegistryOperationError,
+      );
+    });
+
+    test("a checkpoint is written, verified by a new reader and carries on over later changes", async () => {
+      const registry = await started(open);
+      const { signer, publicKey } = await generateCheckpointKeyPair("owner-k1");
+      const reader = () =>
+        createSourceBindings({
+          store: registry.store,
+          location: registry.location,
+          nowMs: registry.nowMs,
+          checkpointKeys: [publicKey],
+        });
+      const early = reader();
+      const change = { instanceId: "hub-a", unresolvedSends: 0 };
+      const managed = { mode: "managed", pinnedInstanceId: "hub-a" };
+      const [first, second] = [
+        repository(registry, "1001"),
+        repository(registry, "2002"),
+      ];
+      expect(await early.activate(first, change)).toMatchObject(managed);
+      for (const sequence of [1, 2]) {
+        expect(await reader().checkpoint({ signer })).toMatchObject({
+          sequence,
+          keyId: "owner-k1",
+        });
+        expect(await reader().verify(first)).toMatchObject(managed);
+        expect(await reader().verify(second)).toMatchObject(
+          sequence === 1 ? { proof: "verified-absence" } : managed,
+        );
+        if (sequence === 1)
+          expect(await reader().activate(second, change)).toMatchObject(
+            managed,
+          );
+      }
+      // One that last looked before either checkpoint sees the same branch.
+      expect(await early.verify(second)).toMatchObject(managed);
+      // One that trusts no checkpoint authority refuses the registry.
+      expect(await bindings(registry).verify(first)).toMatchObject(
+        refused("checkpoint-untrusted"),
       );
     });
 

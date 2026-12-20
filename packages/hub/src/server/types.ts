@@ -213,6 +213,8 @@ export interface HubOptions {
   > & {
     readonly auth?: HubAddress;
   };
+  /** Verified browser files keyed by absolute URL path. Enables local readiness. */
+  readonly relay?: ReadonlyMap<string, Uint8Array>;
   readonly authMode?: HubAuthMode;
   readonly dashboardOrigin?: string;
   /** Public scheme for the signed authority when a dedicated proxy terminates TLS. */
@@ -235,5 +237,6 @@ export interface RunningHub {
   readonly listeners: Readonly<Record<Exclude<HubListener, "auth">, URL>> & {
     readonly auth?: URL;
   };
-  stop(): Promise<HubStopOutcome>;
+  /** Stop accepting now, then force remaining connections closed after drainMs. */
+  stop(drainMs?: number): Promise<HubStopOutcome>;
 }

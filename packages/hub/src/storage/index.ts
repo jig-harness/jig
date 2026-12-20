@@ -1,3 +1,4 @@
+import { startupSnapshot } from "./program.ts";
 import {
   connect,
   gatedWriter,
@@ -53,6 +54,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...inventoryOperations(db, mutate),
     ...hostOperations(mutate),
     ...workOperations(db, mutate),
+    startupSnapshot: () => startupSnapshot(sqlite),
     partitionHead: (partition: string) => readHead(db, partition),
     [Symbol.dispose]: () => sqlite.close(),
   };

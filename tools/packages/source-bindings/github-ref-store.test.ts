@@ -9,6 +9,8 @@ import {
   RegistryOperationError,
   TransientRegistryError,
 } from "../../../packages/hub/src/core/source-bindings/git-ref-store.ts";
+import { createSourceBindings } from "../../../packages/hub/src/core/source-bindings/service.ts";
+import { generateCheckpointKeyPair } from "../../../packages/hub/src/core/source-bindings/signing.ts";
 import type { RepositorySubject } from "../../../packages/hub/src/core/source-bindings/subjects.ts";
 import {
   recordText,
@@ -99,10 +101,11 @@ describe("reading the history", () => {
       JigRegistryRef: 1,
       // 350 commits in pages of 100.
       JigRegistryHistory: 4,
-      // 350 commits in queries of 25, the record and the declaration together.
-      JigRegistryFiles: 14,
-      // No record in the first commit, and no declaration in any.
-      JigRegistryAbsence: 2,
+      // The head's checkpoint, which it lacks; then 350 commits in queries of 25,
+      // the checkpoint and the declaration together, and then the record.
+      JigRegistryFiles: 29,
+      // No checkpoint and no declaration in any commit, and no record in the first.
+      JigRegistryAbsence: 3,
     });
   });
 
@@ -125,6 +128,8 @@ describe("reading the history", () => {
       "GET repos/example-owner/.jig-hub-authority/rulesets/70",
       "GET repos/example-owner/.jig-hub-authority/rulesets/70",
       "JigRegistryAbsence",
+      "JigRegistryAbsence",
+      "JigRegistryFiles",
       "JigRegistryFiles",
       "JigRegistryHistory",
       "JigRegistryIdentity",
@@ -176,6 +181,114 @@ describe("reading the history", () => {
     await expect(
       store().readCommit(commit([left, right, root])),
     ).rejects.toBeInstanceOf(RegistryOperationError);
+  });
+});
+
+describe("a registry with checkpoints", () => {
+  const { branch } = LOCATION;
+  const count = (registry: GitHubRegistry, name: string) =>
+    registry.fake.operations().filter((operation) => operation === name).length;
+
+  test("ancestry takes as many requests over 1,000 commits as over 300, and sees a merge between", async () => {
+    const registry = githubRegistry();
+    const oids = seed(registry.repository, longHistory(1_200));
+    const [root, near, last] = [oids[0], oids[899], oids[1_199]] as string[];
+    const requests = async (from: string | undefined, expected: boolean) => {
+      registry.fake.requests.length = 0;
+      const answer = registry.store().isAncestor(String(from), last as string);
+      expect(await answer).toBe(expected);
+      return registry.fake.operations();
+    };
+    const far = await requests(root, true);
+    expect(far).toEqual([
+      "JigRegistryHistory",
+      "JigRegistryCounts",
+      "JigRegistryCommitAt",
+    ]);
+    expect(await requests(near, true)).toEqual(far);
+
+    // The same way, with a commit the root lacks merged in half-way.
+    const { repository } = registry;
+    const tree = repository.commit(String(root))?.tree as string;
+    const commit = (parents: string[]) =>
+      repository.addCommit({ tree, parents, message: "aside", signature: 0 });
+    const merge = commit([String(oids[500]), commit([String(root)])]);
+    const tips = seed(repository, longHistory(150), merge);
+    const store = registry.store();
+    expect(await store.isAncestor(merge, tips.at(-1) as string)).toBe(true);
+    expect(
+      await registry.store().isAncestor(String(root), tips.at(-1) as string),
+    ).toBe(false);
+  });
+
+  test("a listing refuses what is no regular file where the registry keeps its state, and leaves the rest out", async () => {
+    const odd = { mode: "120000", text: "../README.md" };
+    const submodule = { mode: "160000", text: "", submodule: true };
+    const { repository, store } = githubRegistry();
+    const oids = seed(repository, [
+      { ...README, "link.md": odd, "docs/deep/a.md": "a\n" },
+      { ...README, "repos/1001.json": odd },
+      { ...README, "repos/1001.json": submodule },
+      { ...README, "repos/nested/1001.json": "{}\n" },
+      { ...README, repos: "a file\n" },
+      { ...README, trackers: submodule },
+      { ...README, "checkpoint.json": odd },
+    ]);
+    const [fine, ...refusals] = oids as [string, ...string[]];
+    expect(await store().listFiles(fine)).toEqual(["README.md"]);
+    for (const oid of refusals)
+      await expect(store().listFiles(oid)).rejects.toBeInstanceOf(
+        RegistryOperationError,
+      );
+  });
+
+  test("a checkpoint's text is read once, however many commits follow it", async () => {
+    const registry = githubRegistry();
+    const { signer, publicKey } = await generateCheckpointKeyPair("owner-k1");
+    const open = () =>
+      createSourceBindings({
+        store: registry.store(),
+        location: LOCATION,
+        nowMs: registry.clock.nowMs,
+        checkpointKeys: [publicKey],
+      });
+    seed(registry.repository, [README]);
+    expect(await open().activate(SUBJECT, ACTIVATION)).toMatchObject({
+      mode: "managed",
+    });
+    registry.clock.advance(1_000);
+    const { commitOid } = (await open().checkpoint({ signer })) as {
+      commitOid: string;
+    };
+    const held = registry.repository.tree(
+      registry.repository.commit(commitOid)?.tree as string,
+    );
+    seed(
+      registry.repository,
+      Array.from({ length: 120 }, (_, i) => ({
+        ...Object.fromEntries(held ?? []),
+        "notes.md": `${i}\n`,
+      })),
+      commitOid,
+    );
+    registry.fake.requests.length = 0;
+    expect(await open().verify(SUBJECT)).toMatchObject({ mode: "managed" });
+    expect(count(registry, "JigRegistryBlob")).toBe(1);
+  });
+
+  test("a file GitHub would not give back whole is refused before anything is written", async () => {
+    const registry = githubRegistry();
+    const [head] = seed(registry.repository, [README]) as [string];
+    await expect(
+      registry.store().writeCommit({
+        parent: head,
+        files: { "checkpoint.json": "é".repeat(250_001) },
+        message: "a checkpoint",
+        timeMs: 0,
+      }),
+    ).rejects.toBeInstanceOf(RegistryOperationError);
+    expect(registry.fake.requests).toEqual([]);
+    expect(registry.repository.refs.get(`refs/heads/${branch}`)).toBe(head);
   });
 });
 

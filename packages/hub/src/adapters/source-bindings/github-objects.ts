@@ -5,61 +5,49 @@
 // and what protects it can change, so neither is kept here.
 import { RegistryOperationError } from "../../core/source-bindings/git-ref-store.ts";
 import { isOid } from "../../core/source-bindings/reader.ts";
-import { ORG_DEFAULT_PATH } from "../../core/source-bindings/subjects.ts";
+import {
+  CHECKPOINT_PATH,
+  ORG_DEFAULT_PATH,
+} from "../../core/source-bindings/subjects.ts";
 import { type Fields, fieldsOf } from "./answer-fields.ts";
 import type { RegistryCalls } from "./github-calls.ts";
-import { ABSENCE, filesDocument, HISTORY } from "./github-documents.ts";
+import {
+  ABSENCE,
+  BLOB,
+  COMMIT_AT,
+  COMMIT_COUNTS,
+  COMMITS_PER_QUERY,
+  type FilePart,
+  filesDocument,
+  HISTORY,
+} from "./github-documents.ts";
+import { RegistryListings } from "./github-listings.ts";
+import { Held } from "./held.ts";
 
-/** The commits whose files one query asks for. Asked for 100 at once, GitHub took 2 to 3 seconds; asked for 25, less than one, so queries of 25 run side by side. */
-const COMMITS_PER_QUERY = 25;
 /** How many commits, the one asked for included, one read of a file covers. */
 const MOST_AHEAD = 400;
 const MOST_COMMITS = 50_000;
 /** Characters of paths and texts. */
 const MOST_TEXT = 16_000_000;
 
-/** A map that forgets its oldest entries once its values together weigh more than `limit`. */
-class Held<T> {
-  readonly #entries = new Map<string, T>();
-  readonly #limit: number;
-  readonly #weigh: (key: string, value: T) => number;
-  #weight = 0;
+/** What each verification reads in every commit it walks, beside the subject's record. */
+const ALWAYS_READ = [ORG_DEFAULT_PATH, CHECKPOINT_PATH];
 
-  constructor(limit: number, weigh: (key: string, value: T) => number) {
-    this.#limit = limit;
-    this.#weigh = weigh;
-  }
-
-  get(key: string): T | undefined {
-    return this.#entries.get(key);
-  }
-
-  set(key: string, value: T): void {
-    this.#drop(key);
-    this.#entries.set(key, value);
-    this.#weight += this.#weigh(key, value);
-    for (const oldest of this.#entries.keys()) {
-      if (this.#weight <= this.#limit) return;
-      this.#drop(oldest);
-    }
-  }
-
-  #drop(key: string): void {
-    const value = this.#entries.get(key);
-    if (value === undefined) return;
-    this.#entries.delete(key);
-    this.#weight -= this.#weigh(key, value);
-  }
-}
-
-/** A file's text, null when the commit has no such file, or why neither can be told. */
-type FileRead = { text: string | null } | { problem: string };
+/** A file's text, null when the commit has no such file, the ID of its content, or why none can be told. */
+type FileRead =
+  | { text: string | null }
+  | { blob: string }
+  | { problem: string };
 
 /** One commit and the files to read in it. */
 interface Wanted {
   oid: string;
   paths: string[];
 }
+
+/** A checkpoint states every subject and stays the same in each commit after it, so it is asked for by its content's ID and its text read once. */
+const partOf = (path: string): FilePart =>
+  path === CHECKPOINT_PATH ? "id" : "text";
 
 const fileKey = (oid: string, path: string) => `${oid}:${path}`;
 
@@ -109,10 +97,14 @@ function namesIn(directory: unknown): string[] | null {
   });
 }
 
-function fileOf(value: unknown): FileRead {
+function fileOf(value: unknown, part: FilePart): FileRead {
   if (value === null) return { text: null };
   const blob = fieldsOf(value);
   if (blob === null) return { problem: "is missing from the answer" };
+  if (part === "id" && blob.__typename === "Blob")
+    return isOid(blob.oid)
+      ? { blob: blob.oid }
+      : { problem: "has no content ID" };
   const problem = blobProblem(blob);
   return problem === null ? { text: blob.text as string } : { problem };
 }
@@ -123,10 +115,16 @@ export class RegistryObjects {
     MOST_TEXT,
     (key, text) => key.length + (text?.length ?? 0),
   );
+  /** The content each file holds that is read by its ID, and the text of each such content. */
+  readonly #blobs = new Held<string>(MOST_COMMITS, () => 1);
+  readonly #texts = new Held<string>(MOST_TEXT, (_id, text) => text.length);
+  /** Each commit, with one proven to be before it on its chain. */
+  readonly #descends = new Held<true>(MOST_COMMITS, () => 1);
+  readonly #listings = new RegistryListings((oid) => this.#ahead(oid));
   /** The paths that are directories. */
   readonly #directories = new Held<true>(MOST_COMMITS, () => 1);
-  /** The files GitHub gave nothing for that are proven to be no submodule. */
-  readonly #absent = new Held<true>(MOST_COMMITS, () => 1);
+  /** The files GitHub gave nothing for that are proven to be no submodule, and whether no commit up to that one ever touched the path. */
+  readonly #absent = new Held<{ untouched: boolean }>(MOST_COMMITS, () => 1);
   /** For each commit walked to, the one the walk came from: the next on the branch. */
   readonly #next = new Held<string>(MOST_COMMITS, () => 1);
 
@@ -154,22 +152,114 @@ export class RegistryObjects {
     oid: string,
     path: string,
   ): Promise<string | null> {
-    const held = this.#files.get(fileKey(oid, path));
     const read =
-      held === undefined
-        ? await this.#readFiles(calls, oid, path)
-        : { text: held };
+      this.#held(oid, path) ?? (await this.#readFiles(calls, oid, path));
     if ("problem" in read)
       throw new RegistryOperationError(
         `${path} in commit ${oid} ${read.problem}`,
       );
+    if ("blob" in read) return this.#text(calls, read.blob);
     if (read.text !== null) return read.text;
+    // The files read with this one are asked about next, so each that is
+    // missing too is proven beside it. Only this one's answers count here.
+    const beside = ALWAYS_READ.filter(
+      (name) => name !== path && this.#files.get(fileKey(oid, name)) === null,
+    ).map((name) => this.#proveAbsent(calls, oid, name));
     const directory = directoryOf(path);
-    await Promise.all([
-      this.#proveAbsent(calls, oid, path),
-      directory === null ? null : this.#proveDirectory(calls, oid, directory),
+    const [proven] = await Promise.allSettled([
+      Promise.all([
+        this.#proveAbsent(calls, oid, path),
+        directory === null ? null : this.#proveDirectory(calls, oid, directory),
+      ]),
+      ...beside,
     ]);
+    if (proven.status === "rejected") throw proven.reason;
     return null;
+  }
+
+  /** The files of commit `oid`, read with those of the commits after it. */
+  files(calls: RegistryCalls, oid: string): Promise<string[]> {
+    return this.#listings.files(calls, oid);
+  }
+
+  /**
+   * Whether `newer` is `older` or has it on its first-parent chain, with no
+   * merge between them that brings in a commit `older` does not have.
+   *
+   * The commits held are walked first. A longer way is proven by counting: a
+   * chain of as many commits as `newer` has and `older` has not, from the one
+   * to the other, leaves no room for a commit beside it. So the number of
+   * requests is the same for any distance.
+   */
+  async descends(
+    calls: RegistryCalls,
+    older: string,
+    newer: string,
+  ): Promise<boolean> {
+    const key = `${older} ${newer}`;
+    if (this.#descends.get(key) === true) return true;
+    await this.parents(calls, newer);
+    const answer =
+      this.#walkedTo(older, newer) ??
+      (await this.#counted(calls, older, newer));
+    if (answer) this.#descends.set(key, true);
+    return answer;
+  }
+
+  /** The answer the commits held give, or null when they end before it. */
+  #walkedTo(older: string, newer: string): boolean | null {
+    let at: string | undefined = newer;
+    while (at !== older) {
+      const parents: string[] | null | undefined = this.#parents.get(at);
+      if (parents === undefined) return null;
+      if (parents?.length !== 1) return false;
+      at = parents[0] as string;
+    }
+    return true;
+  }
+
+  async #counted(
+    calls: RegistryCalls,
+    older: string,
+    newer: string,
+  ): Promise<boolean> {
+    const answer = await calls.repository(COMMIT_COUNTS, { older, newer });
+    if (answer.older === null) return false;
+    const [before, all] = [answer.older, answer.newer].map(
+      (commit) => fieldsOf(fieldsOf(commit)?.history)?.totalCount,
+    );
+    if (typeof before !== "number" || typeof all !== "number")
+      throw new RegistryOperationError(
+        `GitHub did not count the commits up to ${older} and ${newer}`,
+      );
+    if (all <= before) return false;
+    const { object } = await calls.repository(COMMIT_AT, {
+      expression: `${newer}~${all - before}`,
+    });
+    return fieldsOf(object)?.oid === older;
+  }
+
+  /** What is held of the file, or undefined when it has not been read. */
+  #held(oid: string, path: string): FileRead | undefined {
+    const key = fileKey(oid, path);
+    const blob = this.#blobs.get(key);
+    if (blob !== undefined) return { blob };
+    const text = this.#files.get(key);
+    return text === undefined ? undefined : { text };
+  }
+
+  /** The text of the content `blob`. */
+  async #text(calls: RegistryCalls, blob: string): Promise<string> {
+    const held = this.#texts.get(blob);
+    if (held !== undefined) return held;
+    const { object } = await calls.repository(BLOB, { oid: blob });
+    const read = fileOf(object ?? undefined, "text");
+    if (!("text" in read) || read.text === null)
+      throw new RegistryOperationError(
+        `the content ${blob} ${"problem" in read ? read.problem : "is missing"}`,
+      );
+    this.#texts.set(blob, read.text);
+    return read.text;
   }
 
   /** Proves that `directory` is one in commit `oid`, or absent there: no history of a path below it shows a submodule in its place. */
@@ -179,7 +269,8 @@ export class RegistryObjects {
     directory: string,
   ): Promise<void> {
     const key = fileKey(oid, directory);
-    if (!this.#isHeld(key)) await this.#readFiles(calls, oid, directory);
+    if (!this.#isHeld(oid, directory))
+      await this.#readFiles(calls, oid, directory);
     if (this.#directories.get(key) === true) return;
     if (this.#files.get(key) !== null)
       throw new RegistryOperationError(
@@ -188,10 +279,10 @@ export class RegistryObjects {
     await this.#proveAbsent(calls, oid, directory);
   }
 
-  #isHeld(key: string): boolean {
+  #isHeld(oid: string, path: string): boolean {
     return (
-      this.#files.get(key) !== undefined ||
-      this.#directories.get(key) !== undefined
+      this.#held(oid, path) !== undefined ||
+      this.#directories.get(fileKey(oid, path)) !== undefined
     );
   }
 
@@ -206,17 +297,26 @@ export class RegistryObjects {
     oid: string,
     path: string,
   ): Promise<void> {
-    if (this.#absent.get(fileKey(oid, path)) === true) return;
+    if (this.#absent.get(fileKey(oid, path)) !== undefined) return;
     const run: string[] = [];
     let at: string | undefined = oid;
-    while (at !== undefined && this.#files.get(fileKey(at, path)) === null) {
+    let untouched = false;
+    while (
+      !untouched &&
+      at !== undefined &&
+      this.#files.get(fileKey(at, path)) === null
+    ) {
       run.push(at);
+      untouched = this.#absent.get(fileKey(at, path))?.untouched === true;
       at = this.#next.get(at);
     }
     const last = run.at(-1) ?? oid;
-    const proof = await this.#absence(calls, last, path);
+    const proof = untouched
+      ? { listed: null, touched: 0 }
+      : await this.#absence(calls, last, path);
     if (proof.listed === null && proof.touched === 0) {
-      for (const commit of run) this.#absent.set(fileKey(commit, path), true);
+      for (const commit of run)
+        this.#absent.set(fileKey(commit, path), { untouched: true });
       return;
     }
     const { listed } =
@@ -225,7 +325,7 @@ export class RegistryObjects {
       throw new RegistryOperationError(
         `${listed} in commit ${oid} is an entry GitHub gives no content for, such as a submodule`,
       );
-    this.#absent.set(fileKey(oid, path), true);
+    this.#absent.set(fileKey(oid, path), { untouched: false });
   }
 
   /** What commit `oid` lists at `path`, or above it where its directory should be (null: nothing), and how many commits up to it touched `path`. */
@@ -268,25 +368,30 @@ export class RegistryObjects {
       this.#parents.set(commit.oid, commit.parents);
   }
 
-  /** The files still to read from commit `oid` on, `oid`'s first: `path`, the directory it is in, and the declaration each verification reads too. */
-  #wanted(oid: string, path: string): Wanted[] {
-    const wanted: Wanted[] = [];
-    const all = [
-      ...new Set([path, directoryOf(path) ?? path, ORG_DEFAULT_PATH]),
-    ];
+  /** Commit `oid`, and those after it on the branch that one read covers. */
+  #ahead(oid: string): string[] {
+    const commits: string[] = [];
     let at: string | undefined = oid;
-    for (let count = 0; at !== undefined && count < MOST_AHEAD; count += 1) {
-      const commit: string = at;
-      // The file asked for goes first, whatever is held of it.
-      const paths = all.filter(
-        (name) =>
-          (name === path && commit === oid) ||
-          !this.#isHeld(fileKey(commit, name)),
-      );
-      if (paths.length > 0) wanted.push({ oid: commit, paths });
-      at = this.#next.get(commit);
+    while (at !== undefined && commits.length < MOST_AHEAD) {
+      commits.push(at);
+      at = this.#next.get(at);
     }
-    return wanted;
+    return commits;
+  }
+
+  /** The files still to read from commit `oid` on, `oid`'s first: `path`, the directory it is in, and what each verification reads too. */
+  #wanted(oid: string, path: string): Wanted[] {
+    const all = [...new Set([path, directoryOf(path) ?? path, ...ALWAYS_READ])];
+    return this.#ahead(oid)
+      .map((commit) => ({
+        oid: commit,
+        // The file asked for goes first, whatever is held of it.
+        paths: all.filter(
+          (name) =>
+            (name === path && commit === oid) || !this.#isHeld(commit, name),
+        ),
+      }))
+      .filter(({ paths }) => paths.length > 0);
   }
 
   /** Reads `path` in commit `oid`, and ahead of it. Only the query that holds that commit can fail the read. */
@@ -312,10 +417,17 @@ export class RegistryObjects {
     wanted: readonly Wanted[],
   ): Promise<FileRead> {
     const files = wanted.flatMap(({ oid, paths }, commit) =>
-      paths.map((path) => ({ commit, key: fileKey(oid, path) })),
+      paths.map((path) => ({
+        commit,
+        key: fileKey(oid, path),
+        part: partOf(path),
+      })),
     );
     const answer = await calls.repository(
-      filesDocument(wanted.length, files.length),
+      filesDocument(
+        wanted.length,
+        files.map(({ part }) => part),
+      ),
       Object.fromEntries([
         ...wanted.map(({ oid }, i) => [`c${i}`, oid]),
         ...files.map(({ key }, i) => [`f${i}`, key]),
@@ -325,13 +437,14 @@ export class RegistryObjects {
       const commit = fieldsOf(answer[`c${i}`]);
       return commit?.__typename === "Commit" && commit.oid === oid;
     });
-    const reads = files.map(({ commit, key }, i): FileRead => {
+    const reads = files.map(({ commit, key, part }, i): FileRead => {
       if (known[commit] !== true)
         return { problem: "is in no commit of the registry" };
       if (fieldsOf(answer[`f${i}`])?.__typename === "Tree")
         this.#directories.set(key, true);
-      const read = fileOf(answer[`f${i}`]);
+      const read = fileOf(answer[`f${i}`], part);
       if ("text" in read) this.#files.set(key, read.text);
+      if ("blob" in read) this.#blobs.set(key, read.blob);
       return read;
     });
     return reads[0] ?? { problem: "was not read" };
