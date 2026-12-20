@@ -11,6 +11,11 @@ const assets = new Map([
   ["/styles.css", "text/css"],
 ]);
 
+// The browser applies this header and the page's own policy, so it has to
+// allow what the app calls (its GitHub client) and nothing wider.
+const policy =
+  "default-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; frame-ancestors 'none'; object-src 'none'";
+
 function frame(status: number, type: string, bytes: Buffer): ReplyFrame {
   return {
     status,
@@ -20,21 +25,34 @@ function frame(status: number, type: string, bytes: Buffer): ReplyFrame {
       "Content-Length": String(bytes.length),
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy":
-        "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'",
+      "Content-Security-Policy": policy,
     }),
   };
 }
 
-function readiness(context: DispatchContext, peer: string | undefined) {
+async function readiness(context: DispatchContext, peer: string | undefined) {
   if (peer !== "127.0.0.1" && peer !== "::1" && peer !== "::ffff:127.0.0.1")
     return;
-  const ready = context.accepting();
+  // A hub another start has fenced refuses every decision: not ready.
+  const ready =
+    context.accepting() && (await context.authority?.ready()) !== false;
   return frame(
     ready ? 200 : 503,
     "text/plain",
-    Buffer.from(ready ? "ready" : "not ready"),
+    Buffer.from(ready ? `ready${holdNotice(context)}` : "not ready"),
   );
+}
+
+/** A quarantined Hub serves, so it stays ready; this says why it admits no
+ * work, and until when. */
+function holdNotice(context: DispatchContext): string {
+  const { active, endsAtMs } = context.quarantine();
+  if (!active) return "";
+  const until =
+    endsAtMs === null
+      ? "restored effects are settled or escalated"
+      : Temporal.Instant.fromEpochMilliseconds(endsAtMs).toString();
+  return `\nquarantine-active until ${until}`;
 }
 
 function viewerAsset(
@@ -64,12 +82,12 @@ function viewerAsset(
 }
 
 /** Only installed browser files and a local probe bypass protocol dispatch. */
-export function relayFrame(
+export async function relayFrame(
   context: DispatchContext,
   listener: HubListener,
   request: IncomingMessage,
   relay: NonNullable<HubOptions["relay"]>,
-): ReplyFrame | undefined {
+): Promise<ReplyFrame | undefined> {
   if (request.method !== "GET" || (listener !== "feed" && listener !== "auth"))
     return;
   try {
@@ -81,7 +99,7 @@ export function relayFrame(
     )
       return;
     if (listener === "feed" && target.path === "/ready" && !target.query)
-      return readiness(context, request.socket.remoteAddress);
+      return await readiness(context, request.socket.remoteAddress);
     return viewerAsset(context, listener, relay, target);
   } catch (error) {
     // Let normal dispatch frame the protocol refusal.

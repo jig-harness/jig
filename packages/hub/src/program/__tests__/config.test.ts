@@ -1,0 +1,66 @@
+import { expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readConfig } from "../config.ts";
+
+test("start keeps the operator connection out of the configuration", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-hub-config-"));
+  try {
+    const url = "postgres://operator-marker@127.0.0.1:1/jig_hub_test";
+    const files = {
+      signingKeyFile: join(dir, "signer"),
+      recoveryUrlFile: join(dir, "writer"),
+      recoveryOperatorUrlFile: join(dir, "operator"),
+    };
+    writeFileSync(
+      files.signingKeyFile,
+      generateKeyPairSync("ed25519").privateKey.export({
+        type: "pkcs8",
+        format: "pem",
+      }),
+      { mode: 0o600 },
+    );
+    writeFileSync(files.recoveryUrlFile, url.replace("operator", "writer"), {
+      mode: 0o600,
+    });
+    writeFileSync(files.recoveryOperatorUrlFile, url, { mode: 0o600 });
+    const loopback = { hostname: "127.0.0.1", port: 0 };
+    writeFileSync(
+      join(dir, "hub.json"),
+      JSON.stringify({
+        instanceId: "hub",
+        generation: 1,
+        databasePath: join(dir, "hub.sqlite"),
+        ...files,
+        authMode: "front",
+        dashboardOrigin: "http://viewer.test",
+        listeners: { webhooks: loopback, feed: loopback, host: loopback },
+        shutdownMs: 1000,
+        expectedPackageDigest: "a".repeat(64),
+        compatiblePackageDigests: ["d".repeat(64)],
+        expectedManifestDigest: "b".repeat(64),
+        relayPath: dir,
+        expectedRelayDigest: "c".repeat(64),
+      }),
+    );
+    const config = readConfig(join(dir, "hub.json"), "start");
+    expect(JSON.stringify(Object.entries(config))).not.toContain(
+      "operator-marker",
+    );
+    expect(config.readOperatorUrl()).toBe(url);
+    // Paths are validated even where provisioning opens no secret.
+    const text = readFileSync(join(dir, "hub.json"), "utf8");
+    writeFileSync(
+      join(dir, "relative.json"),
+      text.replace(files.recoveryUrlFile, "relative/writer"),
+    );
+    expect(() => readConfig(join(dir, "relative.json"), "provision")).toThrow();
+    expect(readConfig(join(dir, "hub.json"), "provision").storage).toEqual(
+      config.storage,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

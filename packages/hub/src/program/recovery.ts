@@ -32,7 +32,7 @@ function verified<T>(
  * different from the anchor never reaches the listeners. */
 export async function connectRecovery(
   url: string,
-  operatorUrl: string,
+  readOperatorUrl: () => string,
   storage: ListenerStorageConfig,
   clock: HubClock,
   logger: BoundedLogger,
@@ -48,7 +48,7 @@ export async function connectRecovery(
   let recovered: RecoveredHubStorage | undefined;
   try {
     const coordinator = checked("recovery-unavailable", () =>
-      openPostgresRecoveryCoordinator(operatorUrl, options),
+      openPostgresRecoveryCoordinator(readOperatorUrl(), options),
     );
     await using _closeCoordinator = {
       [Symbol.asyncDispose]: () => coordinator.close(),
@@ -97,7 +97,6 @@ export async function connectRecovery(
           anchor: head,
           recoveryEpoch: fence.recoveryEpoch,
           quarantineEndsAtMs,
-          quarantineActive: quarantineEndsAtMs > clock.wallMs(),
         };
     }
     if (!evidence || !partitions.some(({ p }) => p === "work"))

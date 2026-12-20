@@ -1,0 +1,414 @@
+// Scope: turn one GitHub answer into observations the contract can carry. A
+// value the source did not state, or that does not fit, is left out; a list
+// that is not whole makes the read partial.
+import {
+  type CiObservation,
+  type ForgeObservation,
+  isCiObservation,
+  isForgeObservation,
+  isTrackerObservation,
+  type TrackerObservation,
+} from "@jig/protocol/contract";
+import { createHash } from "node:crypto";
+import { object } from "../server/wire.ts";
+import { trackerPartition } from "../storage/records.ts";
+import type { LinkAssertion, TrustedRead } from "../storage/source-model.ts";
+import { approvalEvidence } from "./github-approval.ts";
+import { members, named, wholeList } from "./graphql.ts";
+import type { TargetAnswer } from "./read.ts";
+import { issueTarget } from "./targets.ts";
+import {
+  commitSha,
+  count,
+  instantMs,
+  itemNumber,
+  type Json,
+  stableId,
+  stated,
+  text,
+} from "./values.ts";
+
+/** What every fact of one read shares. */
+export interface GithubContext {
+  readonly forgeId: string;
+  readonly repositoryId: string;
+  /** The repository's current `owner/name`, in lower case. */
+  readonly repo: string;
+  readonly observedAtMs: number;
+  /** Whether the answer carried errors below the item. */
+  readonly partial: boolean;
+}
+
+type Found = Extract<TargetAnswer, { readonly kind: "found" }>;
+const MAX_MEMBERS = 64;
+/** Observations are checked as the contract states them, with a revision. */
+const anyRevision = { sourceRevision: 1 } as const;
+
+const labelName = (label: Json) => text(label.name, 64);
+
+function reviewerName(requested: Json): string | undefined {
+  const reviewer = object(requested.requestedReviewer);
+  return text(reviewer?.login ?? reviewer?.combinedSlug, 128);
+}
+
+/** An issue of this forge, by the stable repository and its number. */
+function issueIdentity(issue: Json) {
+  const namespace = stableId(object(issue.repository)?.databaseId);
+  const number = itemNumber(issue.number);
+  return namespace === undefined || number === undefined
+    ? undefined
+    : { namespace, itemId: String(number) };
+}
+
+function attribution(actor: unknown) {
+  const externalActorId = stableId(object(actor)?.databaseId);
+  return externalActorId === undefined
+    ? undefined
+    : ({
+        sourceSystem: "github",
+        externalActorId,
+        principalId: null,
+      } as const);
+}
+
+const MERGEABLE = {
+  CLEAN: "clean",
+  DIRTY: "dirty",
+  BLOCKED: "blocked",
+  BEHIND: "behind",
+} as const;
+const PULL_STATE = {
+  OPEN: "open",
+  CLOSED: "closed",
+  MERGED: "merged",
+} as const;
+
+/** The whole history of one pull, gathered over its pages. */
+export interface PullPages {
+  readonly pull: Json;
+  readonly threads: readonly unknown[];
+  readonly timeline: readonly unknown[];
+}
+
+function unresolvedThreads(threads: readonly unknown[]): number | undefined {
+  let unresolved = 0;
+  for (const thread of threads) {
+    const resolved = object(thread)?.isResolved;
+    if (typeof resolved !== "boolean") return undefined;
+    if (!resolved) unresolved += 1;
+  }
+  return count(unresolved, 1_000);
+}
+
+/** The issues a pull closes: the producer's complete set, or none at all. */
+function closingLinks(
+  pull: Json,
+  context: GithubContext,
+): { links: readonly LinkAssertion[]; complete: boolean } {
+  const { forgeId, repositoryId } = context;
+  const partition = trackerPartition(forgeId);
+  const peers = members(
+    pull.closingIssuesReferences,
+    (issue) => {
+      const peer = issueIdentity(issue);
+      return (
+        peer && { partition, item: issueTarget(peer.namespace, peer.itemId) }
+      );
+    },
+    MAX_MEMBERS,
+  );
+  // A cut list would retract the links it leaves out.
+  if (!peers.complete) return { links: [], complete: false };
+  return {
+    links: [
+      {
+        producer: forgeId,
+        scope: repositoryId,
+        factFamily: "closing-references",
+        relation: "closes",
+        peers: peers.values,
+      },
+    ],
+    complete: true,
+  };
+}
+
+export function pullFacts(
+  { pull, threads, timeline }: PullPages,
+  context: GithubContext,
+): Found | undefined {
+  const labels = members(pull.labels, labelName, MAX_MEMBERS);
+  const reviewers = members(pull.reviewRequests, reviewerName, MAX_MEMBERS);
+  const closing = closingLinks(pull, context);
+  const baseRef = text(pull.baseRefName, 255);
+  const sourceUpdatedAtMs = instantMs(pull.updatedAt);
+  const observation = {
+    sourceInstanceId: context.forgeId,
+    repo: context.repo,
+    prNumber: pull.number,
+    observedAtMs: context.observedAtMs,
+    headSha: commitSha(pull.headRefOid),
+    baseSha: commitSha(pull.baseRefOid),
+    mergeableState: named(MERGEABLE, pull.mergeStateStatus) ?? "unknown",
+    unresolvedThreadCount: unresolvedThreads(threads),
+    ...stated("pullLabels", wholeList(labels)),
+    ...stated("requestedReviewers", wholeList(reviewers)),
+    ...stated("state", named(PULL_STATE, pull.state)),
+    ...stated("title", text(pull.title, 256)),
+    ...stated("url", text(pull.url, 512)),
+    ...stated("author", text(object(pull.author)?.login, 128)),
+    ...(typeof pull.isDraft === "boolean" ? { isDraft: pull.isDraft } : {}),
+    ...stated(
+      "commentCount",
+      count(object(pull.comments)?.totalCount, 100_000),
+    ),
+    ...stated("additions", count(pull.additions, 10_000_000)),
+    ...stated("deletions", count(pull.deletions, 10_000_000)),
+    ...stated("changedFiles", count(pull.changedFiles, 100_000)),
+    ...stated("actorAttribution", attribution(pull.author)),
+    ...(baseRef === undefined
+      ? {}
+      : { approvalEvidence: approvalEvidence(pull, baseRef, timeline) }),
+  };
+  if (sourceUpdatedAtMs === undefined || !isForge(observation))
+    return undefined;
+  const { repositoryId } = context;
+  const whole =
+    !context.partial &&
+    labels.complete &&
+    reviewers.complete &&
+    closing.complete &&
+    baseRef !== undefined;
+  return {
+    kind: "found",
+    sourceUpdatedAtMs,
+    coverage: whole ? "complete" : "partial",
+    reads: [{ kind: "forge", repositoryId, observation }],
+    links: closing.links,
+  };
+}
+
+function isForge(
+  value: object,
+): value is Omit<ForgeObservation, "sourceRevision"> {
+  return isForgeObservation({ ...value, ...anyRevision });
+}
+
+export function isTracker(
+  value: object,
+): value is Omit<TrackerObservation, "sourceRevision"> {
+  return isTrackerObservation({ ...value, ...anyRevision });
+}
+
+function isCi(value: object): value is Omit<CiObservation, "sourceRevision"> {
+  return isCiObservation({ ...value, ...anyRevision });
+}
+
+const ISSUE_STATE = { OPEN: "open", CLOSED: "closed" } as const;
+/** A closed issue says how it ended. An open one states no workflow. */
+const CLOSED_AS = {
+  COMPLETED: "done",
+  NOT_PLANNED: "cancelled",
+  DUPLICATE: "cancelled",
+} as const;
+
+/** The one assignee the contract carries: null when there is none, nothing
+ * when several people share the issue. */
+function soleAssignee(issue: Json): {
+  assignee?: string | null;
+  complete: boolean;
+} {
+  const assignees = members(
+    issue.assignees,
+    (person) => text(person.login, 256),
+    1,
+  );
+  if (!assignees.complete) return { complete: false };
+  return { assignee: assignees.values[0] ?? null, complete: true };
+}
+
+/** The parent inside the same repository. One elsewhere needs a namespace the
+ * contract has no place for. */
+function parentOf(issue: Json, context: GithubContext) {
+  if (issue.parent === null) return { parentIssueId: null, complete: true };
+  const parent = issueIdentity(object(issue.parent) ?? {});
+  return parent?.namespace === context.repositoryId
+    ? { parentIssueId: parent.itemId, complete: true }
+    : { complete: false };
+}
+
+export function issueFacts(
+  issue: Json,
+  context: GithubContext,
+): Found | undefined {
+  const { forgeId, repositoryId, observedAtMs } = context;
+  const labels = members(issue.labels, labelName, MAX_MEMBERS);
+  const blockers = members(
+    issue.blockedBy,
+    (blocker) => {
+      const blocking = issueIdentity(blocker);
+      return (
+        blocking && {
+          trackerInstanceId: forgeId,
+          namespace: blocking.namespace,
+          issueId: blocking.itemId,
+          issueKey: blocking.itemId,
+        }
+      );
+    },
+    MAX_MEMBERS,
+  );
+  const { complete: assigned, ...assignee } = soleAssignee(issue);
+  const { complete: placed, ...parent } = parentOf(issue, context);
+  const number = itemNumber(issue.number);
+  const sourceUpdatedAtMs = instantMs(issue.updatedAt);
+  const closedAtMs = issue.closedAt === null ? null : instantMs(issue.closedAt);
+  const observation = {
+    sourceInstanceId: forgeId,
+    namespace: repositoryId,
+    itemId: String(number),
+    issueKey: String(number),
+    observedAtMs,
+    state: named(ISSUE_STATE, issue.state),
+    ...stated("issueLabels", wholeList(labels)),
+    ...stated("blockedBy", wholeList(blockers)),
+    ...assignee,
+    ...parent,
+    ...stated("title", text(issue.title, 256)),
+    ...stated("url", text(issue.url, 512)),
+    ...stated("closedAtMs", closedAtMs),
+    ...(issue.state === "CLOSED"
+      ? stated("workflowState", named(CLOSED_AS, issue.stateReason))
+      : {}),
+    ...stated("actorAttribution", attribution(issue.author)),
+  };
+  if (
+    number === undefined ||
+    sourceUpdatedAtMs === undefined ||
+    !isTracker(observation)
+  )
+    return undefined;
+  const whole =
+    !context.partial &&
+    labels.complete &&
+    blockers.complete &&
+    assigned &&
+    placed;
+  return {
+    kind: "found",
+    sourceUpdatedAtMs,
+    coverage: whole ? "complete" : "partial",
+    reads: [
+      {
+        kind: "tracker",
+        observation,
+        verifiedRepositoryId: repositoryId,
+      },
+    ],
+    links: [],
+  };
+}
+
+type CheckStatus = CiObservation["status"];
+
+const CHECK_PENDING = {
+  QUEUED: "queued",
+  REQUESTED: "queued",
+  WAITING: "queued",
+  PENDING: "queued",
+  IN_PROGRESS: "running",
+} as const satisfies Record<string, CheckStatus>;
+/** GitHub lets a neutral or skipped required check pass. */
+const CHECK_CONCLUSION = {
+  SUCCESS: "passed",
+  NEUTRAL: "passed",
+  SKIPPED: "passed",
+  FAILURE: "failed",
+  TIMED_OUT: "failed",
+  ACTION_REQUIRED: "failed",
+  STARTUP_FAILURE: "failed",
+  CANCELLED: "cancelled",
+  STALE: "cancelled",
+} as const satisfies Record<string, CheckStatus>;
+const STATUS_STATE = {
+  EXPECTED: "queued",
+  PENDING: "running",
+  SUCCESS: "passed",
+  FAILURE: "failed",
+  ERROR: "failed",
+} as const satisfies Record<string, CheckStatus>;
+const PROVIDER = {
+  "github-actions": "github-actions",
+  buildkite: "buildkite",
+  "circleci-checks": "circleci",
+} as const;
+
+function checkRun(check: Json) {
+  return {
+    provider:
+      named(PROVIDER, object(object(check.checkSuite)?.app)?.slug) ?? "custom",
+    // A rerun gets a new check run ID, so one ID has one attempt.
+    runId: stableId(check.databaseId),
+    checkName: check.name,
+    status:
+      check.status === "COMPLETED"
+        ? named(CHECK_CONCLUSION, check.conclusion)
+        : named(CHECK_PENDING, check.status),
+    url: check.detailsUrl,
+    changedAt: check.completedAt ?? check.startedAt,
+  };
+}
+
+/** A status is replaced, not updated, so its context is its lasting identity. */
+function commitStatus(status: Json) {
+  return {
+    provider: "custom" as const,
+    runId: `status-${createHash("sha256").update(String(status.context)).digest("hex").slice(0, 32)}`,
+    checkName: status.context,
+    status: named(STATUS_STATE, status.state),
+    url: status.targetUrl,
+    changedAt: status.createdAt,
+  };
+}
+
+/**
+ * The complete current check set of a commit, or undefined when the contract
+ * cannot carry every check: leaving one out would state a smaller set.
+ */
+export function commitFacts(
+  contexts: readonly unknown[],
+  headSha: string,
+  context: GithubContext,
+): Found | undefined {
+  const { forgeId, repositoryId, repo, observedAtMs } = context;
+  let sourceUpdatedAtMs = 0;
+  const reads: TrustedRead[] = [];
+  for (const value of contexts) {
+    const fields = object(value);
+    if (!fields) return undefined;
+    const { url, changedAt, ...check } =
+      fields.__typename === "CheckRun"
+        ? checkRun(fields)
+        : commitStatus(fields);
+    const observation = {
+      sourceInstanceId: forgeId,
+      repo,
+      headSha,
+      observedAtMs,
+      runAttempt: 1,
+      ...check,
+      ...stated("conclusionUrl", text(url, 512)),
+    };
+    if (!isCi(observation)) return undefined;
+    sourceUpdatedAtMs = Math.max(sourceUpdatedAtMs, instantMs(changedAt) ?? 0);
+    reads.push({ kind: "ci", repositoryId, observation });
+  }
+  return {
+    kind: "found",
+    // No check carries a time, so "none" is dated by the read itself.
+    sourceUpdatedAtMs: reads.length === 0 ? observedAtMs : sourceUpdatedAtMs,
+    coverage: "complete",
+    reads,
+    links: [],
+  };
+}

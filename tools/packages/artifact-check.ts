@@ -101,11 +101,19 @@ interface ExtraModules {
 /** The packages that may import more, by the name in their artifact's manifest. */
 export const EXTRA_MODULES: ReadonlyMap<string, ExtraModules> = new Map([
   [
+    "@jig/hub",
+    {
+      modules: ["net"],
+      reason:
+        "the installed Hub holds its listening sockets from before the recovery fence moves until its servers take them over, which node:http alone cannot do",
+    },
+  ],
+  [
     "@jig/harness",
     {
-      modules: ["child_process"],
+      modules: ["child_process", "async_hooks", "bun:sqlite"],
       reason:
-        "the local harness starts the agent tools, git and gh that its installation record names by absolute path",
+        "the local harness starts the agent tools, git and gh that its installation record names by absolute path; its host-local commands keep a caller's name across awaited work (async_hooks) and read the cost ledger and the machine's state databases (bun:sqlite)",
     },
   ],
 ]);

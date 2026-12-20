@@ -239,6 +239,19 @@ test("a task retired with a reason is no longer owed; a thin reason keeps it", (
   expect(moved("moved")).toContain("@jig/dispatcher#replay");
 });
 
+test("a change under a folder a package bundles selects that package and its dependents only", () => {
+  const candidate = workspace();
+  for (const area of Object.values(candidate.areas)) area.impliedBy = [];
+  const harness = candidate.packages.find((p) => p.name === "@jig/harness");
+  if (harness) harness.bundledSources = ["plugin/shared"];
+  const selected = (path: string) =>
+    selectEvidence({ base: workspace(), candidate, changes: [{ path }] })
+      .packages;
+  expect(selected("plugin/shared/proc.ts")).toContain("@jig/harness");
+  expect(selected("plugin/shared/deep/inner.ts")).toContain("@jig/harness");
+  expect(selected("plugin/shared-other/x.ts")).not.toContain("@jig/harness");
+});
+
 /** The tasks a candidate package owes in the stand-in workspace's selection of everything. */
 const owedBy = (
   edit: (snap: ReturnType<typeof workspace>) => void,

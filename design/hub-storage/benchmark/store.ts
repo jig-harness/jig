@@ -14,7 +14,11 @@ import {
   readHead,
 } from "../../../packages/hub/src/storage/connection.ts";
 import { directoryOperations } from "../../../packages/hub/src/storage/directory.ts";
-import { sourceOperations } from "../../../packages/hub/src/storage/source.ts";
+import {
+  addInvalidation,
+  type RecordedObservation,
+  sourceOperations,
+} from "../../../packages/hub/src/storage/source.ts";
 import { workOperations } from "../../../packages/hub/src/storage/work.ts";
 import {
   type Engine,
@@ -149,6 +153,15 @@ function open(target: Target, ctx: Context) {
   };
 }
 
+/** The candidate layouts maintain the item rows under test themselves
+ * (project.ts), so an observation here commits only its obligation. The
+ * package's own projection writes the same tables under other item keys. */
+const obligationOnly = (
+  tx: Queries,
+  { partition, target }: RecordedObservation,
+  delta: string,
+) => addInvalidation(tx, partition, target, delta);
+
 export function openStore(target: Target, layoutName: "copy" | "pin"): Store {
   const ctx: Context = {
     hook: undefined,
@@ -160,7 +173,7 @@ export function openStore(target: Target, layoutName: "copy" | "pin"): Store {
   const opened = open(target, ctx);
   const mutate = hooked(opened.mutate, ctx);
   const ops = {
-    ...sourceOperations(opened.q, mutate),
+    ...sourceOperations(opened.q, mutate, obligationOnly),
     ...workOperations(opened.q, mutate),
     ...directoryOperations(opened.q, mutate),
   };

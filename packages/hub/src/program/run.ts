@@ -1,12 +1,16 @@
+import { randomBytes } from "node:crypto";
 import { createJsonLinesWriter } from "../adapters/json-lines-writer.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
+import { createHostIdentity } from "../identity/index.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { startHub } from "../server.ts";
 import { openHubStorage } from "../storage/index.ts";
 import { isProvisioned, provision } from "../storage/program.ts";
+import { openAdministration } from "./administration-channel.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
+import { reserveListeners } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
 
@@ -59,17 +63,32 @@ async function serve(
   const relay = checked("relay-incompatible", () =>
     loadRelay(config.relayPath, config.expectedRelayDigest),
   );
+  // Refuse before the anchor's fence moves, which would stop a running hub.
+  await using reserved = await reserveListeners(server.listeners);
   await using anchor = await connectRecovery(
     config.recoveryUrl,
-    config.recoveryOperatorUrl,
+    config.readOperatorUrl,
     storage,
     clock,
     logger,
   );
+  const { authority } = anchor;
+  // A stop between a revocation and its last partition left work to finish.
+  const resumed = await authority.resumeGrants();
+  if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
+  const identity = createHostIdentity({
+    hub: authority,
+    instance: storage.instance,
+    signingKey: config.signingKey,
+    dashboardOrigin: server.dashboardOrigin,
+    now: clock.wallMs,
+    random: randomBytes,
+  });
   using stop = termination(config.shutdownMs);
   const result = await startHub({
     ...server,
     relay,
+    reservations: reserved.servers,
     signingKey: config.signingKey,
     now: clock.wallMs,
     onDefect: ({ phase, listener, traceId }) =>
@@ -79,12 +98,15 @@ async function serve(
         ...(traceId ? { traceId } : {}),
         fields: { phase, ...(listener ? { listener } : {}) },
       }),
-    authority: anchor.authority,
+    authority,
+    auth: identity.auth,
+    handlers: { host: identity.handlers },
     recoveryEpoch: anchor.recovery.recoveryEpoch,
     startup: {
       packageDigest,
       expectedPackageDigest,
       expectedManifestDigest,
+      compatiblePackageDigests: config.compatiblePackageDigests,
       schemaVersion: anchor.schemaVersion,
       recovery: anchor.recovery,
     },
@@ -98,6 +120,20 @@ async function serve(
       if (!outcome.ok) throw Refusal.listener(outcome.failure);
     },
   };
+  await using _administration = await openAdministration(
+    {
+      databasePath: storage.databasePath,
+      instanceId: storage.instance.instanceId,
+      fenceToken: authority.fence.coordinatorFenceToken,
+    },
+    identity.administration,
+    () =>
+      logger.log({
+        level: "error",
+        event: "hub.defect",
+        fields: { phase: "administration" },
+      }),
+  );
   for (const [listener, url] of Object.entries(hub.listeners)) {
     logger.log({
       level: "info",
@@ -105,7 +141,12 @@ async function serve(
       fields: { listener, port: Number(url.port || 80) },
     });
   }
-  console.log(JSON.stringify({ listeners: hub.listeners }));
+  console.log(
+    JSON.stringify({
+      listeners: hub.listeners,
+      keyFingerprint: identity.keyFingerprint,
+    }),
+  );
   await stop.requested;
 }
 
@@ -113,11 +154,16 @@ export async function run(command: "start" | "provision", args: string[]) {
   try {
     const [file] = args;
     if (!file || args.length !== 1) throw new Refusal("invalid-configuration");
-    const config = checked("invalid-configuration", () => readConfig(file));
     if (command === "provision") {
-      checked("storage-unavailable", () => provision(config.storage));
+      const { storage } = checked("invalid-configuration", () =>
+        readConfig(file, "provision"),
+      );
+      checked("storage-unavailable", () => provision(storage));
       return;
     }
+    const config = checked("invalid-configuration", () =>
+      readConfig(file, "start"),
+    );
     const clock = createSystemClock();
     const logger = createBoundedLogger({
       clock,
@@ -133,7 +179,7 @@ export async function run(command: "start" | "provision", args: string[]) {
         },
         "hub.stopped": {},
         "hub.defect": {
-          phase: { codes: ["request", "clock", "startup"] },
+          phase: { codes: ["request", "clock", "startup", "administration"] },
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
         },
         "hub.recovery": { kind: { codes: ["deadline", "database-error"] } },

@@ -11,7 +11,8 @@ map of who releases what.
 
 The harness includes the [Hub command line](harness/README.md).
 The Hub exports the [viewer endpoints](hub/README.md#private-viewer-ingress),
-the [independent recovery log](hub/README.md) and
+the [independent recovery log](hub/README.md), the
+[signed source intake](hub/README.md#signed-source-intake) and
 [source bindings](hub/src/core/source-bindings/README.md). The workspace
 also holds the hosted hub contract in `protocol` (below) and the hub's
 portable core and adapters (both in `hub`). Each package can report its
@@ -25,7 +26,7 @@ describes the complete installations.
 | `harness` | The [standalone harness](#the-standalone-harness), the real program. | `harness-v` |
 | `hub` | The hub server. | `hub-v` |
 | `app` | The dashboard the hub serves. | `hub-v` |
-| `dispatcher` | The dispatcher on each execution host. | `hub-v` |
+| `dispatcher` | The dispatcher on each execution host. It [joins and leaves a hub](hub/README.md#enroll-a-host); its routing is still a stand-in. | `hub-v` |
 | `integration` | The [private reporting poller](#private-reporting). | `hub-v` |
 
 The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
@@ -102,9 +103,26 @@ published yet, and no skill starts it yet.
 | `jig stdio` | One session of the worker protocol on standard input and output. |
 | `jig install ...` | Installs a release after checking its signature. |
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
+| `jig gc` | Resource collection: reports what agent sessions leave behind and, with `--collect`, removes what is finished. `jig gc install` schedules the daily job. |
+| `jig budget` | What the outbound calls and each provider account spent. |
 | `jig version` | Its version and protocol. |
 
-Every command ends with one of these codes, and says why on standard error as
+`jig gc` and `jig budget` are host-local commands: they run on one machine,
+need no hub, plugin or network, and do not check the installed set on each
+start (`jig hub` is the same). They keep their own exit codes, 0, 1 and 2,
+and their options. `jig gc install` is the one that needs the installed set:
+it schedules the installed harness program (`gc --scheduled`), so it refuses
+when the installation does not verify; `--uninstall` withdraws authority and
+does not check. Installing a new harness release moves an installed job to the
+new program, keeping its schedule and environment, and says on standard error
+what to run when it cannot. Run these commands by the program path
+`jig install` prints: the plugin's `jig` command on `PATH` is another program
+and refuses them. Hidden `jig gc status` and
+`jig gc doctor` report the job and the collection's own checks. Collection's
+code and its [README](harness/src/gc/README.md) live in `harness/src/gc/`,
+the budget report in `harness/src/budget/`.
+
+Every other command ends with one of these codes, and says why on standard error as
 `jig: <code>: <reason>`:
 
 | Code | Meaning |
@@ -139,7 +157,7 @@ replaced: a person removes it to start over. The last two releases stay on
 disk. [plugin/RECORDS.md](../plugin/RECORDS.md#the-standalone-harness-installation)
 has the form of both files.
 
-Every start checks the set again, offline: the record and the manifest are
+Every start of the work-order commands checks the set again, offline: the record and the manifest are
 the user's own regular files (or root's) that nobody else can write to,
 outside every repository checkout and the current directory; every folder
 above them belongs to this user or root, and cannot be written by its group
@@ -179,10 +197,11 @@ One session carries one order:
    lockfile once more and rechecks that the checkout is still the one it
    verified. A stale, foreign or changed checkout launches nothing; a tool or
    plugin that changed since the handshake also refuses the order, and ends
-   the session with exit code 4. The check does not lock the checkout: the
-   dispatcher keeps every other writer out of a worktree it hands over. The
-   snapshot must be read-only and have the order's digest, revision,
-   generation and commits.
+   the session with exit code 4. The worktree holds no file the commit does
+   not name, except [installed dependencies](#installed-dependencies). The
+   check does not lock the checkout: the dispatcher keeps every other writer
+   out of a worktree it hands over. The snapshot must be read-only and have
+   the order's digest, revision, generation and commits.
 3. The agent tool that runs the order's model gets the instructions on its
    standard input, with the snapshot named as untrusted data and the verified
    plugin's directory as the only place to read the procedure from. It runs
@@ -254,10 +273,63 @@ user, or in a container, whose home holds no credentials and that reaches no
 forge; managed work runs on Codex, whose `workspace-write` sandbox denies
 network access.
 
+### Installed dependencies
+
+A worktree must be exactly its commit: a file the index does not name refuses
+the order, and so does a file that git ignores, because an ignored file can
+change what an agent does. One exception exists for a dispatcher that installs
+dependencies (a `node_modules` directory, say) into the worktree before it
+hands the worktree over. This is the rule for that dispatcher:
+
+- **Name the directories when you install the harness.** Pass
+  `--dependencies node_modules` to `jig install`, once for each name (`.venv`
+  and others). A name is a plain directory name, never a path, `.`, `..` or
+  `.git`. Without the option no directory is accepted, and each install states
+  it anew.
+- **Git must ignore the directory.** The `.gitignore` files of the checked-out
+  commit or the repository's `info/exclude` ignore it. The harness reads the
+  `.gitignore` files from the commit, not from the disk. It does not read the
+  person's global ignore file or `core.excludesFile`. An ignore file that
+  the harness must read to decide about a directory or file refuses the order
+  when it is larger than 256 KiB or has a line longer than 4096 bytes. So do
+  ignore files that together hold more than 512 KiB; identical `.gitignore`
+  files count once.
+- **It is a real directory without tracked files.** It may sit at any depth
+  (`packages/x/node_modules`). A link with a configured name is refused. A
+  directory that git does not ignore, or that holds a tracked file, is checked
+  as any other directory, so its untracked files refuse the order.
+- **Install with copies.** A file shared by a hard link with a place outside
+  the dependency directories is refused: an agent that edits it would change
+  it for every other attempt. Bun on Linux and pnpm share files with their
+  global cache or store in this way. Use `bun install --backend=copyfile`, or
+  `pnpm install --config.package-import-method=copy`. npm copies already.
+- **Keep them to a million entries.** The harness holds every file, directory
+  and link below the dependency directories in memory until the agent starts,
+  and refuses a worktree with more than 1,000,000 of them.
+- **Keep links inside the worktree.** A symbolic link below the directory may
+  lead to any place inside the worktree (the links that Bun makes in
+  `.bin`, and that Bun and pnpm make for packages, do). A link that leads outside it, into
+  `.git`, or in a loop is refused. A link whose target does not exist yet is
+  accepted when the place would be inside. A plain `python3 -m venv .venv`
+  links to the system interpreter and is refused; use
+  `python3 -m venv --copies .venv`. A named pipe, socket or device file is
+  refused, and so is a name or a link target that is not valid UTF-8.
+- **Finish before the handover.** The harness records every entry below the
+  directory and checks them again right before the agent starts. A change,
+  addition or removal after the scan refuses the order.
+- **You vouch for the contents.** The harness does not compare them with a
+  lockfile.
+- **Every other ignored file refuses the order**, with a reason that says the
+  file is ignored by git.
+
+A read-only tool is held to the same record: the harness scans the worktree
+again after the run, and refuses the attempt as `effect-forbidden` when
+anything below a dependency directory differs from what the run started with.
+
 ### Without a hub
 
 Local runs with a person's own credentials are not part of this release:
-`jig run` and the local admission it needs are separated from the shipped
+a local run and the admission it needs are separated from the shipped
 installer and launcher. The designed boundary remains that a local run starts
 only when every repository it can name is proven unmanaged, with the person's
 own token sent only to the address the installation record names for that
@@ -298,7 +370,10 @@ built plugin, outside the checkout. The rest test one module each. The
 end-to-end suite takes about 25 seconds, cold or warm: 1.5 to 3 seconds build
 and compile the program, and 17 wait on purpose, for the protocol's own time
 limits and for a pipe that stays open. `order-kinds.test.ts` takes about 3
-seconds.
+seconds. `host-commands.test.ts` runs the compiled program's `jig gc` and
+`jig budget` against the last captured release's help, refusals and
+behaviour; the tests of the collection and budget modules are in
+`tools/packages/harness/gc/` and `tools/packages/harness/budget/`.
 
 ## The hosted hub contract
 
@@ -538,7 +613,11 @@ Every script file in a package's `src/handlers/` (`.ts`, `.tsx`, `.mts`,
 owes `typecheck`, `build` and `install-test`, and an internal package owes
 `typecheck`, whatever its scripts define; only a justified `taskRetirements`
 entry lifts one. Each package may read only its own
-directory and those of the workspace packages it declares: a build or
+directory, those of the workspace packages it declares and the repository
+folders its `package.json` lists in `bundledSources` (`harness` bundles
+`plugin/shared` and `plugin/skills/drive-pr/scripts`, the one source of code
+the skills also load; a bundled source must exist, lie outside `packages/`
+and have a `globalDependencies` glob in `turbo.json`): a build or
 typecheck fails on any file it reads outside them (or on a git-ignored file
 the key does not hold, except an output of a package's `generate` task), and a
 replay fails on any file its tests import outside them (it runs under

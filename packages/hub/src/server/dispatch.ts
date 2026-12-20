@@ -17,6 +17,7 @@ import {
   REQUEST_DEADLINE_MS,
 } from "./lanes.ts";
 import type { Outcome } from "./outcome.ts";
+import { checkQuarantine, type QuarantineContext } from "./quarantine.ts";
 import {
   type RequestFailure,
   requestFailure,
@@ -63,13 +64,14 @@ import {
   type RequestTarget,
 } from "./wire.ts";
 
-export interface DispatchContext extends AuthContext, ReplyContext {
+export interface DispatchContext
+  extends AuthContext,
+    ReplyContext,
+    QuarantineContext {
   readonly compatibleDigests: ReadonlySet<string>;
   readonly handlers: HubHandlers;
   readonly lanes: ReturnType<typeof createLanes>;
   readonly challengeQuota: ReturnType<typeof createChallengeQuota>;
-  readonly quarantineActive: boolean;
-  readonly quarantineEndsAtMs: number | null | undefined;
   readonly accepting: () => boolean;
 }
 
@@ -123,6 +125,18 @@ async function authenticate(
     browserWrite(listener, target.path, target.method, candidates),
     deadline,
   );
+}
+
+function deliveryHint(
+  listener: HubListener,
+  headers: Headers,
+): Pick<HubRequest, "deliveryHint"> {
+  if (listener !== "webhooks") return {};
+  const hint =
+    headers.get("x-github-delivery") ?? headers.get("linear-delivery");
+  return hint !== null && /^[A-Za-z0-9._-]{1,128}$/.test(hint)
+    ? { deliveryHint: hint }
+    : {};
 }
 
 function challengeFrom(
@@ -189,6 +203,7 @@ function epochReply(
   challenge: string,
   replyTo: string,
 ): HubReply {
+  const { active, endsAtMs } = context.quarantine();
   return {
     status: 200,
     message: {
@@ -199,52 +214,13 @@ function epochReply(
       payload: {
         instanceId: context.instanceId,
         recoveryEpoch: context.recoveryEpoch,
-        quarantineActive: context.quarantineActive,
-        ...(context.quarantineEndsAtMs === undefined
-          ? {}
-          : { quarantineEndsAtMs: context.quarantineEndsAtMs }),
+        quarantineActive: active,
+        quarantineEndsAtMs: endsAtMs,
         issuedAtMs: context.now(),
         challenge,
       },
     },
   };
-}
-
-const QUARANTINE_OPERATIONS = new Set([
-  "epoch.fetch",
-  "host.hello",
-  "host.status",
-  "host.held-state",
-  "host.feed",
-  "host.resync",
-  "host.ack",
-  "work.result",
-  "lease.release",
-  "effect.status",
-  "effect.abandon",
-  "effect.reconcile",
-  "effect.escalate",
-]);
-
-function checkQuarantine(
-  context: DispatchContext,
-  listener: HubListener,
-  operation: string,
-): void {
-  if (
-    listener === "host" &&
-    context.quarantineActive &&
-    !QUARANTINE_OPERATIONS.has(operation)
-  ) {
-    const retryMs =
-      context.quarantineEndsAtMs == null
-        ? 2_000
-        : Math.max(
-            1_000,
-            Math.min(300_000, context.quarantineEndsAtMs - context.now()),
-          );
-    throw new RequestRefusal("quarantine-active", retryMs);
-  }
 }
 
 function readProof(
@@ -329,9 +305,15 @@ async function dispatchMessage(
   { request, route, tool }: PreparedRequest,
   correlation: ReplyCorrelation,
 ): Promise<HubReply> {
-  checkQuarantine(context, request.listener, route.name);
+  const local = checkQuarantine(
+    context,
+    request.listener,
+    route.name,
+    request.message,
+  );
   if (!context.accepting()) throw new RequestRefusal("recovery-paused");
-  const reply = await replyForRoute(context, request, route.name, correlation);
+  const reply =
+    local ?? (await replyForRoute(context, request, route.name, correlation));
   checkReply(reply, route, correlation.replyTo);
   return tool
     ? {
@@ -415,6 +397,7 @@ async function authenticateRequest(
     path: target.path,
     query: target.query,
     remoteAddress: raw.socket.remoteAddress ?? "",
+    ...deliveryHint(listener, headers),
     message: undefined,
     rawBody,
   };

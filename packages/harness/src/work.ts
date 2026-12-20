@@ -11,7 +11,7 @@ import {
   createAntigravitySettingsFile,
   redactOAuthText,
 } from "./antigravity.ts";
-import { verifyCheckout } from "./checkout.ts";
+import { checkoutRules, verifyCheckout } from "./checkout.ts";
 import { confirm } from "./confirm.ts";
 import { gitMetadataDigest } from "./git-metadata.ts";
 import { ORDER_KINDS } from "./orders.ts";
@@ -121,6 +121,14 @@ async function runWatchedAgent(
   }
 }
 
+/** What a read-only tool's run is compared with. */
+interface WorkspaceBefore {
+  /** The fingerprint of the git metadata, when the tool is read-only. */
+  readonly metadata: string | undefined;
+  /** The digest of what was accepted below the installed dependency directories. */
+  readonly dependencies: string;
+}
+
 /** Ensures a read-only tool left the checked-out worktree untouched. */
 async function verifyReadOnlyWorkspace(
   order: Order,
@@ -128,14 +136,14 @@ async function verifyReadOnlyWorkspace(
   session: Session,
   checkpoint: Checkpoint,
   hadFailure: boolean,
-  metadataBefore: string | undefined,
+  before: WorkspaceBefore,
 ): Promise<Ending | undefined> {
   if (TOOLS[prepared.tool.id].readOnly !== true || hadFailure) return undefined;
   const checked = await verifyCheckout(
     prepared.workspace,
     order,
     prepared.snapshot,
-    session.installed.record.forges.map(({ host }) => host),
+    checkoutRules(session.installed.record),
     checkpoint,
   );
   if (!("ok" in checked)) return checked;
@@ -144,6 +152,14 @@ async function verifyReadOnlyWorkspace(
       "effect-forbidden",
       `read-only ${prepared.tool.id} attempt modified the workspace (${checked.reason})`,
     );
+  // A fresh scan accepts whatever an installed dependency directory holds, so
+  // what it accepted is compared with what the run began with.
+  if (checked.value.dependencies !== before.dependencies)
+    return refuse(
+      "effect-forbidden",
+      `read-only ${prepared.tool.id} attempt modified the workspace (an installed dependency directory changed)`,
+    );
+  const metadataBefore = before.metadata;
   if (metadataBefore === undefined) return undefined;
   // The worktree scan skips `.git`: its files, refs, config and hooks, and
   // those of the repository it shares, are compared as a whole.
@@ -228,9 +244,13 @@ async function attemptOrder(
     session,
     checkpoint,
     end.failure !== undefined,
-    metadataBefore !== undefined && "ok" in metadataBefore
-      ? metadataBefore.value
-      : undefined,
+    {
+      metadata:
+        metadataBefore !== undefined && "ok" in metadataBefore
+          ? metadataBefore.value
+          : undefined,
+      dependencies: verified.value.dependencies,
+    },
   );
   if (workspaceEnding !== undefined) return workspaceEnding;
   return answerOf(order, prepared.value, session, end, startedAtMs);

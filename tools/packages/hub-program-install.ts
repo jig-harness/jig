@@ -1,13 +1,18 @@
 import { expect } from "bun:test";
 import { SQL } from "bun";
-import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createPublicKey, generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../packages/hub/src/recovery-log/port.ts";
+import {
+  keyFingerprint,
+  wirePublicKey,
+} from "../../packages/protocol/src/host-proof.ts";
 import { installEnv } from "./artifact-check.ts";
 import { buildPackage } from "./build-package.ts";
+import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 import { within } from "./hub-server-inbox.ts";
@@ -56,6 +61,16 @@ export async function provisionAnchor(address: string) {
   }
 }
 
+/** Moves the coordinator fence as another hub's start would. */
+export async function fenceAnchor(ownerUrl: string) {
+  const owner = new SQL(ownerUrl, { max: 1 });
+  try {
+    await owner`UPDATE public.coordinator SET coordinator_fence_token = coordinator_fence_token + 1`;
+  } finally {
+    await owner.close();
+  }
+}
+
 /** The anchor's coordinator fence token, read through the owner's URL. */
 export async function readFenceToken(ownerUrl: string) {
   const owner = new SQL(ownerUrl, { max: 1 });
@@ -84,12 +99,18 @@ async function install(cwd: string) {
   const installed = join(cwd, "hub");
   const relay = await buildPackage(root, "packages/app", relayPath);
   const hub = await buildPackage(root, "packages/hub", installed);
+  const dispatcher = await buildPackage(
+    root,
+    "packages/dispatcher",
+    join(cwd, "dispatcher"),
+  );
   const config = {
     instanceId: "hub",
     generation: 1,
     databasePath: join(cwd, "hub.sqlite"),
     expectedManifestDigest: "a".repeat(64),
     expectedPackageDigest: hub.digest,
+    compatiblePackageDigests: [dispatcher.digest],
     expectedRelayDigest: relay.digest,
     relayPath,
     recoveryUrlFile: join(cwd, "anchor"),
@@ -105,17 +126,24 @@ async function install(cwd: string) {
     },
     shutdownMs: 2000,
   };
+  const signer = generateKeyPairSync("ed25519").privateKey;
+  const hubKeyFingerprint = keyFingerprint(
+    wirePublicKey(createPublicKey(signer)),
+  );
   writeFileSync(
     config.signingKeyFile,
-    generateKeyPairSync("ed25519").privateKey.export({
+    signer.export({
       type: "pkcs8",
       format: "pem",
     }),
     { mode: 0o600 },
   );
   for (const file of [config.recoveryUrlFile, config.recoveryOperatorUrlFile])
-    writeFileSync(file, "postgres://private-marker@127.0.0.1:1/jig_hub_test");
+    writeFileSync(file, "postgres://private-marker@127.0.0.1:1/jig_hub_test", {
+      mode: 0o600,
+    });
   const env = installEnv(cwd, join(cwd, "denied.log"));
+  const clock = controlledClock(cwd);
   function command(action: string, overrides: object = {}) {
     writeFileSync(
       join(cwd, "config.json"),
@@ -125,6 +153,7 @@ async function install(cwd: string) {
       process.execPath,
       "--no-install",
       "--no-env-file",
+      ...clock.preload,
       "hub/main.js",
       action,
       "config.json",
@@ -149,7 +178,7 @@ async function install(cwd: string) {
       listeners: Record<"auth" | "feed" | "host" | "webhooks", string>,
     ) => Promise<void>,
   ) {
-    const before = Temporal.Now.instant().epochMilliseconds;
+    const before = clock.now();
     const child = Bun.spawn(command("start"), {
       cwd,
       env,
@@ -165,7 +194,8 @@ async function install(cwd: string) {
         throw new HubFixtureError(await errors);
       }
       const stdout = first;
-      const { listeners } = JSON.parse(stdout);
+      const { listeners, keyFingerprint } = JSON.parse(stdout);
+      expect(keyFingerprint).toBe(hubKeyFingerprint);
       expect(Object.keys(listeners).sort()).toEqual([
         "auth",
         "feed",
@@ -199,9 +229,7 @@ async function install(cwd: string) {
         );
         expect(log?.fields.port).toBe(Number(new URL(address).port));
         expect(log?.atMs).toBeGreaterThanOrEqual(before);
-        expect(log?.atMs).toBeLessThanOrEqual(
-          Temporal.Now.instant().epochMilliseconds,
-        );
+        expect(log?.atMs).toBeLessThanOrEqual(clock.now());
       }
     } finally {
       if (child.exitCode === null) child.kill("SIGKILL");
@@ -209,7 +237,44 @@ async function install(cwd: string) {
       await errors;
     }
   }
-  return { config, run, serve };
+  /** The installed programs of one host that trusts this Hub's key. */
+  const enrollment = (hubUrl: string) =>
+    enrollmentPrograms(cwd, env, clock.preload, {
+      instanceId: config.instanceId,
+      hubUrl: new URL(hubUrl).origin,
+      hubKeyFingerprint,
+    });
+  return { config, run, serve, enrollment, clock };
+}
+
+/** The wall clock of the installed programs, set from outside them: a preload
+ * shifts what each one reads by the offset in a file, at every reading, so a
+ * running Hub sees a new offset too. Host and Hub share it, since their signed
+ * requests have to agree on the time. */
+function controlledClock(cwd: string) {
+  const file = join(cwd, "clock-offset");
+  let offsetMs = 0;
+  const set = (ms: number) => {
+    offsetMs = ms;
+    writeFileSync(`${file}.next`, String(ms));
+    renameSync(`${file}.next`, file);
+  };
+  set(0);
+  writeFileSync(
+    join(cwd, "clock.js"),
+    `const { readFileSync } = require("node:fs");
+const offset = () => Number(readFileSync(${JSON.stringify(file)}, "utf8"));
+const instant = Temporal.Now.instant.bind(Temporal.Now);
+Temporal.Now.instant = () => instant().add({ milliseconds: offset() });
+const now = Date.now;
+Date.now = () => now() + offset();
+`,
+  );
+  return {
+    preload: ["--preload", "./clock.js"],
+    set,
+    now: () => Temporal.Now.instant().epochMilliseconds + offsetMs,
+  };
 }
 
 async function readLine(output: ReadableStream<Uint8Array>) {

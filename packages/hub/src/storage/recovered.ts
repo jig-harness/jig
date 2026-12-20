@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm/sql";
 import {
+  addedPartitionKind,
   digestBytes,
   entryDigest,
   failure,
@@ -16,41 +17,60 @@ import {
   changed,
   contention,
   type Decision,
+  HubStorageError,
   type ListenerStorageConfig,
   type Mutate,
   type Queries,
   orderedPartitions,
   readHead,
   refuse,
+  readQuery,
   storageFailure,
   storedInteger,
   unchanged,
 } from "./connection.ts";
 import { claimOperations } from "./claim.ts";
-import { controlOperations } from "./control.ts";
+import { controlOperations, storedViewerRequest } from "./control.ts";
 import { directoryOperations } from "./directory.ts";
-import { effectOperations, storedEffect } from "./effects.ts";
+import { effectOperations } from "./effects.ts";
 import { evidenceOperations, purgedThrough } from "./evidence.ts";
 import { grantStale } from "./replay.ts";
+import { requestReasonOperations } from "./request-reason.ts";
+import { propagateGrant, resumeGrants } from "./grant-propagation.ts";
 import { hostOperations } from "./host.ts";
-import { hostGrantMatches, type CheckedHost } from "./records.ts";
+import { inventoryOperations } from "./inventory.ts";
+import {
+  enrolledHostOperations,
+  insertNonce,
+  type RequestNonce,
+} from "./hosts.ts";
+import { joinOperations } from "./joins.ts";
+import {
+  hostGrantMatches,
+  type CheckedHost,
+  quarantineState,
+} from "./records.ts";
 import {
   advanceHead,
   applyPurgeMarkers,
   checkpoint,
   diagnose,
   encodeDecision,
+  insertPartition,
   type HubRecoveryOptions,
   readPosition,
   recoverDatabase,
 } from "./recover.ts";
 import { settlementOperations } from "./settlement.ts";
+import { sourceItemOperations } from "./source-items.ts";
+import { sourceReadOperations } from "./source-reads.ts";
 import { sourceOperations } from "./source.ts";
 import { workOperations } from "./work.ts";
 
 interface MutationConfig {
   readonly retryKey?: string;
-  readonly evidence?: AppendRecoveryEntry["evidence"];
+  /** Evaluated after a decision that appends, so it can name what that created. */
+  readonly evidence?: () => AppendRecoveryEntry["evidence"];
 }
 
 type Refused = Extract<Decision, { ok: false }>;
@@ -61,6 +81,12 @@ export type RecoveryMutation = <Result extends Decision>(
   decide: (db: Queries, opId: string) => Result,
   config?: MutationConfig,
 ) => Promise<Result | Refused>;
+
+/** Purge one object's evidence unless `settled` already answers the caller. */
+export type RecoveryPurge = (
+  marker: RecoveryPurgeMarker,
+  settled: (db: Queries) => Decision | undefined,
+) => Promise<Decision>;
 
 function coordinatorWriter(
   connection: Extract<
@@ -178,6 +204,7 @@ function coordinatorWriter(
       const outcome = decide(db, opId);
       if (!outcome.ok || !outcome.changed) return outcome;
       const payload = changes();
+      const evidence = config?.evidence?.();
       const request: AppendRecoveryEntry = {
         ...fence,
         partition,
@@ -189,7 +216,7 @@ function coordinatorWriter(
         decidedTransition: encodeDecision({ serial, opId: position.op_id }),
         payload,
         payloadDigest: digestBytes(payload),
-        ...(config?.evidence ? { evidence: config.evidence } : {}),
+        ...(evidence ? { evidence } : {}),
       };
       const expected = entryDigest({ ...request, seq });
       beginDurableWrite();
@@ -239,12 +266,20 @@ function coordinatorWriter(
     });
   }
 
-  function purge(
-    reservationId: string,
-    marker: RecoveryPurgeMarker,
-  ): Promise<Decision> {
-    return write(async (_position, beginDurableWrite) => {
-      if (!storedEffect(db, reservationId)) return refuse("not-found");
+  /** Whether this writer can still decide: it was not paused or disposed, and
+   * the independent log still holds its fence. A fence another start moved
+   * pauses it, so the next decision is refused without a trial. */
+  async function ready(): Promise<boolean> {
+    if (paused || disposed) return false;
+    const held = await options.log.withCurrentFence(fence, () => true);
+    if (!held.ok && held.code === "stale-fence") pause(held.code);
+    return held.ok && !paused && !disposed;
+  }
+
+  const purge: RecoveryPurge = (marker, settled) =>
+    write(async (_position, beginDurableWrite) => {
+      const answer = settled(db);
+      if (answer) return answer;
       if (purgedThrough(db, marker.objectId) >= marker.throughRevision)
         return unchanged;
       beginDurableWrite();
@@ -255,13 +290,48 @@ function coordinatorWriter(
       sqlite.run("COMMIT");
       return changed;
     });
+
+  /** The independent log creates the partition first. If this process stops
+   * before its own commit, the next recovery copies the partition. */
+  function addPartition(partition: string): Promise<Decision> {
+    return write(async (_position, beginDurableWrite) => {
+      if (!addedPartitionKind(partition))
+        throw new HubStorageError(
+          "invalid-input",
+          "expected a Hub host, repository or tracker partition",
+        );
+      if (readHead(db, partition)) return unchanged;
+      beginDurableWrite();
+      const added = await options.log.addPartition(fence, partition);
+      if (!added.ok) return pause(added.code);
+      if (disposed) return pause();
+      insertPartition(db, partition);
+      sqlite.run("COMMIT");
+      return changed;
+    });
+  }
+
+  /** Commit a request nonce before the request may act. */
+  async function recordNonce(
+    nonce: RequestNonce,
+  ): Promise<"recorded" | "reused" | "unavailable"> {
+    const stored = await write<Decision>(async () => {
+      if (!insertNonce(db, nonce, now())) return unchanged;
+      sqlite.run("COMMIT");
+      return changed;
+    });
+    if (!stored.ok) return "unavailable";
+    return stored.changed ? "recorded" : "reused";
   }
 
   return {
     mutate,
     sign,
     purge,
+    addPartition,
+    recordNonce,
     serving: () => !paused && !disposed,
+    ready,
     [Symbol.dispose]() {
       if (disposed) return;
       disposed = true;
@@ -285,10 +355,17 @@ export async function recoverHubStorage(
   // A recovered Hub claims by request key, so the unkeyed claim is left out.
   const { claimWork: _unkeyed, ...work } = workOperations(read, mutate, now);
   // Object.assign keeps its types up to three sources, so combine in groups.
+  const directory = directoryOperations(read, mutate, now);
   const intake = Object.assign(
-    directoryOperations(read, mutate),
+    directory,
     sourceOperations(read, mutate),
     hostOperations(mutate, now),
+  );
+  const sources = Object.assign(
+    intake,
+    sourceReadOperations(read, mutate),
+    sourceItemOperations(read),
+    inventoryOperations(read, mutate),
   );
   const decisions = Object.assign(
     work,
@@ -296,6 +373,16 @@ export async function recoverHubStorage(
     controlOperations(writer.mutate, read, writer.serving, now, (failure) =>
       diagnose(options.onFailure, failure),
     ),
+  );
+  const hosts = Object.assign(
+    joinOperations(writer.mutate, read, fence.recoveryEpoch, now),
+    enrolledHostOperations(writer.mutate, read, now),
+    {
+      recordNonce: writer.recordNonce,
+      propagateGrant: (subject: string) =>
+        propagateGrant(directory, subject, now),
+      resumeGrants: () => resumeGrants(directory, now),
+    },
   );
   const effects = Object.assign(
     effectOperations(writer.mutate, read, fence.instanceId, writer.sign, now),
@@ -308,12 +395,25 @@ export async function recoverHubStorage(
       writer.purge,
       writer.serving,
     ),
+    requestReasonOperations(
+      read,
+      options.log,
+      fence,
+      writer.purge,
+      writer.serving,
+      (db, requestId) => storedViewerRequest(db, requestId, now()),
+    ),
   );
   return success(
-    Object.assign(intake, decisions, effects, {
+    Object.assign(sources, Object.assign(decisions, effects), hosts, {
+      addPartition: writer.addPartition,
+      serving: writer.serving,
       partitionHead: (partition: string) => readHead(read, partition),
+      /** The committed quarantine state at the storage clock. */
+      quarantine: () => readQuery(() => quarantineState(read, now())),
       fence,
       sign: writer.sign,
+      ready: writer.ready,
       [Symbol.dispose]: writer[Symbol.dispose],
     }),
   );

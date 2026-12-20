@@ -308,6 +308,32 @@ describe.skipIf(ON_WINDOWS)("a file the harness is started from", () => {
     expect(home.starts).toEqual([]);
   });
 
+  test("whose record names dependency directories is read as it is", async () => {
+    const home = install({
+      record: (body) => ({
+        ...body,
+        dependencyDirs: ["node_modules", ".venv"],
+      }),
+    });
+    expect(await launch(RUN, home.place)).toEqual({ ok: true, value: 7 });
+  });
+
+  test.each([
+    ["a path", ["a/b"]],
+    ["a parent", [".."]],
+    ["the git directory in any letter case", [".GiT"]],
+    ["a name twice", ["node_modules", "node_modules"]],
+    ["a name too long", ["a".repeat(65)]],
+  ])(
+    "whose record names %s as a dependency directory is refused",
+    async (_name, dirs) => {
+      const home = install({
+        record: (body) => ({ ...body, dependencyDirs: dirs }),
+      });
+      await expectRefusal(home, /not in the form this launcher reads/);
+    },
+  );
+
   test("whose path in the record is relative is refused", async () => {
     const home = install({
       record: (body) => ({

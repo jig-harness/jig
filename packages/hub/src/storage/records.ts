@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm/sql";
+import { addedPartitionKind } from "../recovery-log/integrity.ts";
 import {
   first,
   HubStorageError,
@@ -59,11 +60,9 @@ export function trackerPartition(sourceInstanceId: string): string {
 }
 
 export function isSourcePartition(value: unknown): value is string {
-  return (
-    isIdentifier(value) &&
-    ((value.startsWith("repo:") && value.length > "repo:".length) ||
-      (value.startsWith("tracker:") && value.length > "tracker:".length))
-  );
+  if (!isIdentifier(value)) return false;
+  const kind = addedPartitionKind(value);
+  return kind === "repo" || kind === "tracker";
 }
 
 export interface CheckedHost {
@@ -115,14 +114,41 @@ export function hostGrantMatches(
   );
 }
 
-export function quarantined(db: Queries, nowMs: number): boolean {
+/** A consumed effect whose outcome nobody has settled or escalated. */
+export const outstandingEffect = sql.raw(
+  "p='work' AND status IN ('possibly-started','possibly-sent','running')",
+);
+
+export interface QuarantineState {
+  readonly active: boolean;
+  /** The deadline, or null once it has passed. An active quarantine without
+   * one waits for the disposition of a restored effect. */
+  readonly endsAtMs: number | null;
+}
+
+/** Admissions reopen when the deadline has passed and every restored effect
+ * is settled or escalated. Nothing is consumed during a quarantine, so the
+ * consumption time tells a restored effect from one admitted after reopening.
+ * A reservation left unconsumed has expired by the deadline. */
+export function quarantineState(db: Queries, nowMs: number): QuarantineState {
   const root = first<{ quarantine_until: bigint }>(
     db,
     sql`SELECT quarantine_until FROM instance_root WHERE singleton=1`,
   );
-  return (
-    !root ||
-    storedInteger(root.quarantine_until, "instance_root.quarantine_until") >
-      nowMs
+  if (!root) return { active: true, endsAtMs: null };
+  const until = storedInteger(
+    root.quarantine_until,
+    "instance_root.quarantine_until",
   );
+  if (until > nowMs) return { active: true, endsAtMs: until };
+  const restored = first<{ found: bigint }>(
+    db,
+    sql`SELECT 1 AS found FROM effect
+      WHERE ${outstandingEffect} AND consumed_ms<${until} LIMIT 1`,
+  );
+  return { active: restored !== undefined, endsAtMs: null };
+}
+
+export function quarantined(db: Queries, nowMs: number): boolean {
+  return quarantineState(db, nowMs).active;
 }

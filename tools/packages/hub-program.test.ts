@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { once } from "node:events";
 import {
+  fenceAnchor,
   provisionAnchor,
   readFenceToken,
   withProgram,
@@ -86,6 +87,24 @@ test("a stop that outlives its limit is ended, and a finished stop is left alone
   expect(late).toBe(false);
 });
 
+test("secret files that others can read or write are refused at start, and provisioning reads none", async () => {
+  await withProgram(async ({ config, run }) => {
+    // Provisioning touches only the database, so it needs no secret file.
+    run("provision", { recoveryUrlFile: `${config.databasePath}.none` });
+    for (const file of [
+      config.signingKeyFile,
+      config.recoveryUrlFile,
+      config.recoveryOperatorUrlFile,
+    ])
+      for (const mode of [0o640, 0o604, 0o620, 0o602, 0o666]) {
+        chmodSync(file, mode);
+        run("start", {}, "insecure-secret-file");
+        chmodSync(file, 0o600);
+      }
+    run("start", {}, "recovery-unavailable");
+  });
+}, 30000);
+
 test("the installed Hub refuses an unreachable anchor", async () => {
   await withProgram(async ({ run }) => {
     run("provision");
@@ -97,7 +116,7 @@ const postgres = process.env.JIG_HUB_POSTGRES_TEST_URL;
 test.skipIf(!postgres)(
   "open Relay, try login and work, stop during a held request and restart",
   async () => {
-    await withProgram(async ({ config, run, serve }) => {
+    await withProgram(async ({ config, run, serve, enrollment, clock }) => {
       run("provision");
       const anchor = await provisionAnchor(postgres ?? "");
       writeFileSync(config.recoveryUrlFile, anchor.writer);
@@ -113,18 +132,37 @@ test.skipIf(!postgres)(
         "relay-incompatible",
       );
       const headers = [["Host", new URL(config.dashboardOrigin).host]] as const;
-      const ready = async (feed: string) => {
+      const readiness = async (feed: string) => {
         const reply = await sendRequest(new URL(feed), {
           path: "/ready",
           method: "GET",
         });
         expect(reply.status).toBe(200);
-        expect(reply.bytes.toString()).toBe("ready");
+        return reply.bytes.toString();
       };
+      const ready = async (feed: string) =>
+        expect(await readiness(feed)).toBe("ready");
+      // A new Hub admits no work for six minutes. Its first start reads a
+      // clock that far behind, so the hold ends at the real time.
+      const holdMs = 360_000;
+      const held503 = /^quarantine-active:/;
+      let notice = "";
+      clock.set(-holdMs);
       let held: ReturnType<typeof connect> | undefined;
       try {
-        await serve(async ({ auth, feed }) => {
-          await ready(feed);
+        await serve(async ({ auth, feed, host }) => {
+          notice = await readiness(feed);
+          const until = notice.match(/^ready\nquarantine-active until (.+)$/);
+          const endsAtMs = Date.parse(until?.[1] ?? "");
+          expect(endsAtMs - clock.now()).toBeGreaterThan(holdMs - 60_000);
+          expect(endsAtMs - clock.now()).toBeLessThanOrEqual(holdMs);
+          expect(await enrollment(host).refusedJoin()).toMatch(held503);
+          // A second start on the same ports and database refuses before it
+          // moves the fence, so the running hub still signs and reports ready.
+          const fence = await readFenceToken(postgres ?? "");
+          run("start", {}, "listener-bind-failed");
+          expect(await readFenceToken(postgres ?? "")).toBe(fence);
+          expect(await readiness(feed)).toBe(notice);
           const foreign = await sendRequest(new URL(auth), {
             method: "GET",
             path: "/",
@@ -142,6 +180,32 @@ test.skipIf(!postgres)(
             });
             expect(asset.status).toBe(200);
             expect(asset.bytes.toString()).toContain(text);
+            // The browser applies this header and the page's own policy, so
+            // the header has to allow what the app calls: GitHub, nothing else.
+            const policy = asset.headers[
+              asset.headers.findIndex(
+                (name, i) =>
+                  i % 2 === 0 &&
+                  name.toLowerCase() === "content-security-policy",
+              ) + 1
+            ] as string;
+            expect(policy).toContain(
+              "connect-src 'self' https://api.github.com;",
+            );
+            expect(policy.match(/https?:\/\/[^\s;]+/g)).toEqual([
+              "https://api.github.com",
+            ]);
+            if (path === "/")
+              expect(
+                asset.bytes
+                  .toString()
+                  .match(
+                    /Content-Security-Policy"[^>]*connect-src ([^;]*);/,
+                  )?.[1],
+              ).toBe(policy.match(/connect-src ([^;]*);/)?.[1]);
+            expect(policy).toContain("frame-ancestors 'none'");
+            expect(policy).toContain("base-uri 'none'");
+            expect(policy).toContain("object-src 'none'");
           }
           // Every answer on the viewer origin refuses framing, errors included.
           for (const path of ["/", "/nope", "/auth/login"] as const) {
@@ -203,7 +267,7 @@ test.skipIf(!postgres)(
           held.write(
             "POST /feed/work/show HTTP/1.1\r\nHost: viewer.test\r\nContent-Length: 2\r\n\r\n{",
           );
-          await ready(feed);
+          expect(await readiness(feed)).toBe(notice);
           expect(held.destroyed).toBe(false);
         });
       } finally {
@@ -212,8 +276,41 @@ test.skipIf(!postgres)(
       // Every start that reaches the listeners fenced the anchor once; the two
       // refused starts above never touched it.
       expect(await readFenceToken(postgres ?? "")).toBe(2);
-      await serve(({ feed }) => ready(feed));
-      expect(await readFenceToken(postgres ?? "")).toBe(3);
+      // A restart halfway through keeps the end it stored.
+      clock.set(-holdMs / 2);
+      await serve(async ({ feed, host }) => {
+        expect(await readiness(feed)).toBe(notice);
+        expect(await enrollment(host).refusedJoin()).toMatch(held503);
+        // Past that end the running Hub admits work.
+        clock.set(0);
+        await ready(feed);
+        // A host enrolled on a database that already served one Hub.
+        await enrollment(host).walk();
+      });
+      await serve(async ({ host }) => {
+        const programs = enrollment(host);
+        expect(await programs.administer(["hosts"])).toMatchObject([
+          { status: "revoked" },
+        ]);
+        await programs.join();
+        expect(await programs.host("status")).toMatchObject({
+          grantRevision: 1,
+        });
+      });
+      expect(await readFenceToken(postgres ?? "")).toBe(4);
+      // Another hub's start moves the fence: this one can no longer decide,
+      // so it must stop answering as ready before any request finds out.
+      await serve(async ({ feed }) => {
+        await ready(feed);
+        await fenceAnchor(postgres ?? "");
+        const reply = await sendRequest(new URL(feed), {
+          path: "/ready",
+          method: "GET",
+        });
+        expect(reply.status).toBe(503);
+        expect(reply.bytes.toString()).toBe("not ready");
+      });
+      expect(await readFenceToken(postgres ?? "")).toBe(6);
       // A local write lock is available again. No acknowledged recovery entry
       // authorizes this checkpoint, so the next start has to refuse it.
       {
@@ -226,5 +323,5 @@ test.skipIf(!postgres)(
       run("start", {}, "recovery-unsafe");
     });
   },
-  45000,
+  90000,
 );

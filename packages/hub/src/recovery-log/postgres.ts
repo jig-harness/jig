@@ -1,5 +1,6 @@
 import type { SQL } from "bun";
 import {
+  addedPartitionKind,
   type CoordinatorRow,
   decodeFence,
   decodeHead,
@@ -42,6 +43,16 @@ type Connection = { close(): Promise<void> };
 
 class RecoveryLogConfigurationError extends Error {
   readonly code = "invalid-recovery-anchor-configuration";
+}
+
+/** Takes a refused routine's answer out of the transaction it rolls back. */
+class RefusedWrite extends Error {
+  readonly result: string | undefined;
+
+  constructor(result: string | undefined) {
+    super("The recovery anchor refused a write");
+    this.result = result;
+  }
 }
 
 const refusals = [
@@ -235,20 +246,33 @@ function open(url: string | URL, options: PostgresOptions) {
     }
   }
 
-  const write = (
+  /** Commits only what every routine in `run` accepted. A refusal rolls back. */
+  async function write(
     connection: SQL,
     deadline: AbortSignal,
     run: (query: Bun.TransactionSQL) => Promise<string | undefined>,
-  ) =>
-    connection.begin("isolation level read committed", async (query) => {
-      if (deadline.aborted) return undefined;
-      await query`SET LOCAL synchronous_commit TO 'on'`;
-      // A server-side timeout during synchronous COMMIT can acknowledge a local-only commit.
-      await query`SET LOCAL statement_timeout TO '0'`;
-      await query`SELECT set_config('lock_timeout', ${`${timeoutMs}ms`}, true)`;
-      if (deadline.aborted) return undefined;
-      return run(query);
-    });
+  ) {
+    try {
+      return await connection.begin(
+        "isolation level read committed",
+        async (query) => {
+          if (deadline.aborted) return undefined;
+          await query`SET LOCAL synchronous_commit TO 'on'`;
+          // A server-side timeout during synchronous COMMIT can acknowledge a local-only commit.
+          await query`SET LOCAL statement_timeout TO '0'`;
+          await query`SELECT set_config('lock_timeout', ${`${timeoutMs}ms`}, true)`;
+          if (deadline.aborted) return undefined;
+          const result = await run(query);
+          if (result !== "ok" && !validDigest(result ?? ""))
+            throw new RefusedWrite(result);
+          return result;
+        },
+      );
+    } catch (error) {
+      if (error instanceof RefusedWrite) return error.result;
+      throw error;
+    }
+  }
 
   return {
     bounded,
@@ -400,16 +424,6 @@ export function openPostgresRecoveryLog(
         } = request;
 
         const stored = await write(db, deadline, async (query) => {
-          if (evidence) {
-            const [checked] = await query<{ result: string }[]>`
-              SELECT public.recovery_store_evidence(
-                ${instanceId}, ${coordinatorFenceToken}::bigint, ${recoveryEpoch}::bigint,
-                ${evidence.objectId}, ${evidence.revision}::bigint, ${evidence.digest}, ${evidence.bytes}::bytea
-              ) AS result
-            `;
-            if (checked?.result !== "ok" || deadline.aborted)
-              return checked?.result;
-          }
           const [row] = await query<{ result: string }[]>`
             SELECT public.recovery_store_payload(
               ${instanceId}, ${coordinatorFenceToken}::bigint, ${recoveryEpoch}::bigint,
@@ -420,7 +434,19 @@ export function openPostgresRecoveryLog(
         });
         if (stored !== "ok" || deadline.aborted) return refusal(stored);
 
+        // Evidence commits with the entry that names it or not at all. Stored
+        // alone, no purge could reach it.
         const digest = await write(db, deadline, async (query) => {
+          if (evidence) {
+            const [checked] = await query<{ result: string }[]>`
+              SELECT public.recovery_store_evidence(
+                ${instanceId}, ${coordinatorFenceToken}::bigint, ${recoveryEpoch}::bigint,
+                ${evidence.objectId}, ${evidence.revision}::bigint, ${evidence.digest}, ${evidence.bytes}::bytea
+              ) AS result
+            `;
+            if (checked?.result !== "ok") return checked?.result;
+            if (deadline.aborted) return undefined;
+          }
           const [row] = await query<{ result: string }[]>`
             SELECT public.recovery_append(
               ${instanceId}, ${partition}, ${coordinatorFenceToken}::bigint, ${recoveryEpoch}::bigint,
@@ -476,6 +502,23 @@ export function openPostgresRecoveryLog(
         return rows.every(({ p }) => validText(p))
           ? success(rows.map(({ p }) => p))
           : failure("invalid-anchor-evidence");
+      });
+    },
+    async addPartition(input, partition) {
+      const expected = { ...input };
+      if (!validFence(expected) || !addedPartitionKind(partition))
+        return failure("invalid-input");
+      return bounded(async (deadline, db) => {
+        const result = await write(db, deadline, async (query) => {
+          const [row] = await query<{ result: string }[]>`
+            SELECT public.recovery_add_partition(
+              ${expected.instanceId}, ${expected.coordinatorFenceToken}::bigint, ${expected.recoveryEpoch}::bigint,
+              ${partition}
+            ) AS result
+          `;
+          return row?.result;
+        });
+        return result === "ok" ? success(undefined) : refusal(result);
       });
     },
     async withCurrentFence(input, emit) {

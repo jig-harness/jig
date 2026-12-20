@@ -4,6 +4,7 @@ import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { type SQL, sql } from "drizzle-orm/sql";
+import { addedPartitionKind } from "../recovery-log/integrity.ts";
 import { requireHubSchema } from "./schema.ts";
 
 export interface ListenerStorageConfig {
@@ -36,10 +37,16 @@ export type StorageRefusal =
   | "stale-revision"
   | "exclusive-target-conflict"
   | "stale-evidence"
+  | "scan-boundary-expired"
   | "grant-unavailable"
   | "work-unavailable"
   | "lease-unavailable"
-  | "person-required";
+  | "person-required"
+  | "rate-limited"
+  | "outside-scope"
+  | "host-conflict"
+  | "credential-revoked"
+  | "incarnation-fenced";
 
 /** Closed error classes thrown by the SQLite Hub storage adapter.
  * - `invalid-input`: caller supplied arguments outside the storage contract.
@@ -238,7 +245,7 @@ function verifyDatabase(db: Database, pin: ListenerStorageConfig["instance"]) {
       throw new HubStorageError("invalid-database", `missing ${key} partition`);
   for (const { p, kind } of heads) {
     if (kind === "directory" || kind === "work") continue;
-    if (!p.startsWith(`${kind}:`) || p.length <= kind.length + 1)
+    if (addedPartitionKind(p) !== kind)
       throw new HubStorageError(
         "invalid-database",
         `invalid ${kind} partition identity`,

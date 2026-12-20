@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { sql } from "drizzle-orm/sql";
 import {
+  addedPartitionKind,
   digestBytes,
   entryDigest,
   failure,
@@ -30,8 +31,13 @@ import {
   type Queries,
   readHead,
   safeInteger,
+  storedInteger,
 } from "./connection.ts";
-import { canonicalJson, parseStoredJson } from "./records.ts";
+import {
+  canonicalJson,
+  outstandingEffect,
+  parseStoredJson,
+} from "./records.ts";
 import { recoveryRows } from "./row-changes.ts";
 
 export interface HubRecoveryOptions {
@@ -87,6 +93,15 @@ export function advanceHead(
 ) {
   db.run(
     sql`UPDATE partition_head SET applied_seq=${head.seq},op_id=${opId},entry_digest=${head.digest} WHERE p=${partition}`,
+  );
+}
+
+/** Create the empty local head of a partition the independent log holds. */
+export function insertPartition(db: Queries, partition: string) {
+  const kind = addedPartitionKind(partition);
+  if (!kind) throw new RecoveryStopped("invalid-anchor-evidence");
+  db.run(
+    sql`INSERT INTO partition_head(p,kind,applied_seq) VALUES (${partition},${kind},0)`,
   );
 }
 
@@ -197,6 +212,20 @@ function verifyChain(
   if (!sameCheckpoint(previous, head)) throw new RecoveryStopped("history-gap");
 }
 
+/** A partition is created in the independent log first. Copy those this
+ * database misses, and refuse one that only this database has. */
+async function adoptPartitions(
+  db: Queries,
+  log: HostedRecoveryLog,
+  fence: RecoveryFence,
+) {
+  const missing = new Set(required(await log.readPartitions(fence)));
+  for (const { p } of db.all<{ p: string }>(sql`SELECT p FROM partition_head`))
+    if (!missing.delete(p)) throw new RecoveryStopped("unknown-head");
+  for (const partition of missing) insertPartition(db, partition);
+  return missing.size;
+}
+
 function localPositions(db: Queries, fence: RecoveryFence) {
   const partitions = orderedPartitions(
     db.all<{ p: string }>(sql`SELECT p FROM partition_head`).map(({ p }) => p),
@@ -218,7 +247,7 @@ function localPositions(db: Queries, fence: RecoveryFence) {
   )
     throw new RecoveryStopped("checkpoint-mismatch");
   const epoch = position ? Number(position.epoch) : 0;
-  return { position: { serial, opId }, epoch, partitions, heads };
+  return { position: { serial, opId }, epoch, heads };
 }
 
 function verifyLocalEntry(
@@ -241,10 +270,7 @@ async function collectReplay(
   fence: RecoveryFence,
   local: ReturnType<typeof localPositions>,
 ) {
-  const { partitions, heads, position: localPosition } = local;
-  const anchored = orderedPartitions(required(await log.readPartitions(fence)));
-  if (canonicalJson(partitions) !== canonicalJson(anchored))
-    throw new RecoveryStopped("unknown-head");
+  const { heads, position: localPosition } = local;
   const missing = [];
   let latest: SerialPosition = { serial: 0, opId: null };
   const seenSerials = new Set<number>();
@@ -280,6 +306,61 @@ async function collectReplay(
   return missing;
 }
 
+/**
+ * An independent store brought back from a copy older than a purge holds the
+ * evidence again. This database's own markers remove it once more.
+ */
+async function repeatLostPurges(
+  db: Queries,
+  log: HostedRecoveryLog,
+  fence: RecoveryFence,
+  anchored: readonly RecoveryPurgeMarker[],
+) {
+  const covered = new Map(
+    anchored.map(({ objectId, throughRevision }) => [
+      objectId,
+      throughRevision,
+    ]),
+  );
+  const applied = db.all<{ object_id: string; through_rev: bigint }>(
+    sql`SELECT object_id,through_rev FROM applied_purge ORDER BY object_id`,
+  );
+  for (const row of applied) {
+    const marker = {
+      objectId: row.object_id,
+      throughRevision: storedInteger(
+        row.through_rev,
+        "applied_purge.through_rev",
+        1,
+      ),
+    };
+    if ((covered.get(marker.objectId) ?? 0) < marker.throughRevision)
+      required(await log.purgeEvidence(fence, marker));
+  }
+}
+
+/**
+ * A database written before a request's reason moved out of its arguments
+ * still holds the text, and a later release would append it to the log again.
+ * It is refused whole, to be recreated with its log.
+ */
+function refuseStoredReasons(db: Queries) {
+  const rows = db.all<{ arguments: string }>(
+    sql`SELECT arguments FROM control_request`,
+  );
+  for (const { arguments: stored } of rows) {
+    const body = parseStoredJson(stored);
+    if (typeof body !== "object" || body === null || Array.isArray(body))
+      continue;
+    const { args } = body as { args?: unknown };
+    if (
+      "reason" in body ||
+      (typeof args === "object" && args !== null && "reason" in args)
+    )
+      throw new RecoveryStopped("invalid-input");
+  }
+}
+
 async function replay(
   sqlite: Database,
   db: Queries,
@@ -287,6 +368,7 @@ async function replay(
   fence: RecoveryFence,
   reason: HubRecoveryOptions["reason"],
 ) {
+  const adopted = await adoptPartitions(db, log, fence);
   const local = localPositions(db, fence);
   // A restore commits its new epoch and quarantine together. A database behind
   // the anchor's epoch is an older copy or a restore that never committed.
@@ -294,9 +376,9 @@ async function replay(
     throw new RecoveryStopped("restore-required");
   const missing = await collectReplay(log, fence, local);
   // A coordinator stops at its first unconfirmed commit, so its own database
-  // misses at most one decision. A longer gap is an older copy, which needs
-  // the epoch advance and quarantine of a restore.
-  if (reason === "reconcile" && missing.length > 1)
+  // misses at most one decision or one added partition. A longer gap is an
+  // older copy, which needs the epoch advance and quarantine of a restore.
+  if (reason === "reconcile" && adopted + missing.length > 1)
     throw new RecoveryStopped("restore-required");
   const { position } = local;
   missing.sort((left, right) => left.position.serial - right.position.serial);
@@ -312,7 +394,10 @@ async function replay(
     position.serial = decided.serial;
     position.opId = entry.opId;
   }
-  applyPurgeMarkers(db, required(await log.readPurgeMarkers(fence)));
+  refuseStoredReasons(db);
+  const markers = required(await log.readPurgeMarkers(fence));
+  await repeatLostPurges(db, log, fence, markers);
+  applyPurgeMarkers(db, markers);
   db.run(sql`INSERT INTO recovery_position (singleton,fence,epoch,serial,op_id)
     VALUES (1,${fence.coordinatorFenceToken},${fence.recoveryEpoch},${position.serial},${position.opId})
     ON CONFLICT(singleton) DO UPDATE SET fence=excluded.fence,epoch=excluded.epoch,serial=excluded.serial,op_id=excluded.op_id`);
@@ -347,11 +432,23 @@ export async function recoverDatabase(
     sqlite.run("PRAGMA busy_timeout=0");
     sqlite.run("BEGIN IMMEDIATE");
     const rows = await replay(sqlite, db, options.log, fence, options.reason);
-    if (options.reason === "restore") {
-      const now = safeInteger((options.now ?? Date.now)(), "restore time");
+    // Provisioning records no deadline, so zero marks a Hub's first start. It
+    // holds admissions from then, as a restore does.
+    const fresh = first<{ found: bigint }>(
+      db,
+      sql`SELECT 1 AS found FROM instance_root
+        WHERE singleton=1 AND quarantine_until=0`,
+    );
+    if (options.reason === "restore" || fresh) {
+      const now = safeInteger((options.now ?? Date.now)(), "quarantine start");
       const until = safeInteger(now + 360_000, "minimum quarantine deadline");
+      // The quarantine rule tells restored effects by their consumption time,
+      // so the deadline also covers a backup whose clock ran ahead.
       db.run(
-        sql`UPDATE instance_root SET quarantine_until=max(quarantine_until,${until}) WHERE singleton=1`,
+        sql`UPDATE instance_root SET quarantine_until=max(quarantine_until,${until},
+          COALESCE((SELECT max(consumed_ms)+1 FROM effect WHERE ${outstandingEffect}),0),
+          COALESCE((SELECT max(expires_ms) FROM effect WHERE p='work'
+            AND status='reserved'),0)) WHERE singleton=1`,
       );
     }
     const writer = sqlite;

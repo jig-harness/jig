@@ -7,11 +7,11 @@ import { areasAt, examineChanges, type Subject } from "./examine.ts";
 
 const REPOSITORY = "example/app";
 const REFERENCE = "plugin/CONFIGURATION.md";
-const READER = "plugin/gc/config.ts";
+const READER = "packages/harness/src/gc/config.ts";
 
 const defaults: Subject = {
   instance: "machine-defaults",
-  paths: ["plugin/**"],
+  paths: ["plugin/**", "packages/harness/src/gc/**"],
   context: ["changed_paths", "configuration_reference", "setting_behavior"],
 };
 const ci: Subject = {
@@ -71,7 +71,7 @@ describe("a change for the procedure over machine settings", () => {
       at.write(REFERENCE, `${reference("`false`; whether it runs")}\nMore.\n`),
     (at) => at.write(REFERENCE, reference("`true`; whether it runs")),
     (at) => at.write(READER, "export const on = true;\n"),
-    (at) => at.git("mv", READER, "plugin/gc/moved.ts"),
+    (at) => at.git("mv", READER, "packages/harness/src/gc/moved.ts"),
   ]);
 
   test("is out unless it edits a mapped setting's entry or reader, whatever else it edits", async () => {

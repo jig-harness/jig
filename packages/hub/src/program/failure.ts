@@ -7,7 +7,9 @@ type Code =
   | "storage-unavailable"
   | "foreign-database"
   | "relay-incompatible"
-  | "recovery-unavailable";
+  | "recovery-unavailable"
+  | "hub-unreachable"
+  | "insecure-secret-file";
 
 // Keep the original error for diagnosis. Only closed codes and the server's
 // fixed bind description may cross the command boundary.

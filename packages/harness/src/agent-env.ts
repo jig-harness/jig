@@ -90,3 +90,12 @@ export function agentEnv(
     ...FIXED,
   };
 }
+
+/** Variables that change the runtime: the code or options it reads, or what it prints. */
+const ALTERING = /^(?:BUN_.*|NODE_OPTIONS)$/;
+/** Where Bun and its global packages are kept: a shell's settings, which change nothing here. */
+const SHELL_SETTING = /^BUN_INSTALL(?:_.*)?$/;
+
+/** Whether a variable named `name` changes the program that runs, so the harness refuses to start with it. */
+export const altersRuntime = (name: string): boolean =>
+  ALTERING.test(name) && !SHELL_SETTING.test(name);

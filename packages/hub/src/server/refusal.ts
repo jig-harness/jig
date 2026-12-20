@@ -22,6 +22,8 @@ const REFUSALS = {
   ],
   "incarnation-fenced": [409, "The caller incarnation is not active"],
   "lease-expired": [409, "The lease lapsed before reply emission"],
+  "host-conflict": [409, "The host or its key is already enrolled"],
+  "key-reused": [409, "The idempotency key names a different request"],
   "already-consumed": [409, "The admission has been consumed"],
   "payload-too-large": [413, "The request body exceeds the allowed size"],
   "version-incompatible": [

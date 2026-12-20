@@ -135,6 +135,15 @@ async function startInstalled(scenario: RunningScenario, config: SpawnConfig) {
       child.send("release");
       await inbox.receive("released", ended);
     },
+    /** Moves the Hub's clock; the Hub reads it on its next request. */
+    async setClock(nowMs: number) {
+      child.send({ clock: nowMs });
+      await inbox.receive(
+        "clock-set",
+        ended,
+        (message) => message.nowMs === nowMs,
+      );
+    },
     async statistics() {
       child.send("statistics");
       return (await inbox.receive("statistics", ended)).statistics;

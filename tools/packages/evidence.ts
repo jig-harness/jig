@@ -135,6 +135,11 @@ export function inputDigest(
     seen.add(pkgName);
     const parts = [
       digestFiles(join(root, pkg.dir), inputFiles(join(root, pkg.dir))),
+      ...[...(pkg.bundledSources ?? [])]
+        .sort()
+        .map((dir) =>
+          digestFiles(join(root, dir), inputFiles(join(root, dir))),
+        ),
       ...[...pkg.deps].sort().map(one),
     ];
     seen.delete(pkgName);

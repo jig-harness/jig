@@ -118,7 +118,8 @@ mapping dropped passes every build and fails here.
 ## Inputs
 
 A bundle, a typecheck and a replay may read their own package's files and
-those of the workspace packages it declares as dependencies (and theirs),
+those of the workspace packages it declares as dependencies (and theirs)
+and the repository folders its `package.json` names in `bundledSources`,
 because the cache key and the input digest hold exactly those. A file inside
 those directories must be one git lists (tracked or untracked, not ignored)
 or one a package's declared `generate` task lists in its `generated/outputs.json`
@@ -141,6 +142,16 @@ closure. The replay reads the metafile of each test entry point, binding
 each replay suite to the file its test file imports. The replay's tests also
 run under `bun test`, which can read any file at run time; only the imports
 are checked, not what a test reads by path.
+
+`bundledSources` is the one declared exception to "only its own directory": a
+list of repository folders (the harness lists `plugin/shared` and
+`plugin/skills/drive-pr/scripts`) whose code the package bundles from its single
+source, where the skills load it too. A listed folder must exist, lie outside
+`packages/`, and have a glob in `packages/turbo.json`'s `globalDependencies`,
+which the cache policy check requires. The input digest, the typecheck and the
+replay hold those folders, and a change under one selects the package's
+evidence. A package that does not list a folder may not read it. Nothing in
+`plugin/` may name or import `packages/`.
 
 ## What the check does not cover
 
@@ -185,9 +196,10 @@ import of any module not on a short
 allow-list of built-ins (`node:fs`, `node:path`, `node:crypto` and a few more;
 `bun`, `node:net`, `node:dgram`, `undici`, `ws` and the rest are refused, as is
 `node:process`, whose import would hand out a loader under another name; code
-reads the `process` global; `EXTRA_MODULES` names the one exception with its
-reason: `@jig/harness` may import `node:child_process`, because it starts the
-agent tools), a
+reads the `process` global; `EXTRA_MODULES` names the exceptions with their
+reasons: `@jig/harness` may import `node:child_process`, because it starts the
+agent tools, and `@jig/hub` may import `node:net`, because it holds its
+listening sockets from before the recovery fence moves), a
 load by a computed name (`import()` or `require()` of a variable, `createRequire`,
 `getBuiltinModule`; a member of those names counts when read from the global
 object, `process`, `Bun`, `import.meta`, `require` or a module object
@@ -239,9 +251,12 @@ still denies and records calls to bind a socket.
 | `turbo.ts`, `git-source.ts`                                       | The pinned Turborepo and git as sources.                      |
 | `harness/release.ts`                                              | Compiles and signs a release of the standalone harness.       |
 | `harness/suite.ts`, `session.ts`, `agent-program.ts`              | Test support: an installed harness, its dispatcher and agent. |
+| `harness/host-commands.test.ts`, `harness/gc/`, `harness/budget/` | The harness's `jig gc` and `jig budget`: parity with the last captured release, and the moved modules' tests. |
 | `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures.                 |
 | `start-hub-postgres.sh`                                           | Starts a disposable PostgreSQL primary and synchronous standby. |
 | `hub-server-data.ts`, `hub-server-fixture.ts`, `hub-server-inbox.ts`, `hub-server-install.ts`, `hub-server-wire.ts` | Test support: installed Hub process, its messages, wire requests and fixtures. |
+| `hub-intake-fixture.ts`, `hub-read-fixture.ts` | Test support: a running Hub that takes webhooks over real storage, and a scripted source for its readers. |
+| `hub-enrollment-fixture.ts`, `hub-enrollment-programs.ts` | Test support: whole Hubs with the real host client, and the installed programs that enroll a host. |
 | `hub-source-intake-fixture.ts`, `integration-restart-fixture.ts` | Test support: a Hub with signed source intake; a poller process to interrupt and restart. |
 
 The tests that build copy the workspace to a temporary directory and never
@@ -253,7 +268,8 @@ Use a disposable local PostgreSQL primary with a running synchronous replica
 and a fresh database named `jig_recovery_test`. The test applies the production
 schema and documented grants, creates the writer and operator roles, and
 temporarily changes the primary's required standby to simulate a loss of
-synchronous replication. Use a disposable cluster because those roles and
+synchronous replication. It then runs the Hub's
+[partition cases](../design/hub-storage-partition-cases.ts) on that log. Use a disposable cluster because those roles and
 the database fixtures stay in place after the test.
 
 Run the suite with a local database owner URL for a login that can create roles

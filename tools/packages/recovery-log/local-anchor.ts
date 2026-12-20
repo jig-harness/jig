@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { closeSync, openSync, readFileSync } from "node:fs";
 import {
+  addedPartitionKind,
   type CoordinatorRow,
   decodeFence,
   decodeHead,
@@ -45,6 +46,15 @@ function inStore<T>(read: () => RecoveryResult<T>): RecoveryResult<T> {
     return read();
   } catch {
     return failure("unavailable");
+  }
+}
+
+class RefusedAppend extends Error {
+  readonly refusal: ReturnType<typeof failure>;
+
+  constructor(refusal: ReturnType<typeof failure>) {
+    super(refusal.code);
+    this.refusal = refusal;
   }
 }
 
@@ -202,6 +212,14 @@ export function openLocalRecoveryAnchor(
     return success({ seq, digest });
   });
 
+  /** Evidence commits with the entry that names it or not at all. */
+  const decide = db.transaction((request: AppendRecoveryEntry) => {
+    const evidence = storeEvidence(request);
+    const appended = evidence.ok ? append(request) : evidence;
+    if (!appended.ok) throw new RefusedAppend(appended);
+    return appended;
+  });
+
   const readTail = db.transaction((request: ReadRecoveryTail) => {
     if (!validTail(request)) return failure("invalid-input");
     const active = checkFence(request);
@@ -250,10 +268,14 @@ export function openLocalRecoveryAnchor(
       return inStore(() => {
         const invalid = validateAppend(request);
         if (invalid) return failure(invalid);
-        const evidence = storeEvidence.immediate(request);
-        if (!evidence.ok) return evidence;
         const stored = storePayload.immediate(request);
-        return stored.ok ? append.immediate(request) : stored;
+        if (!stored.ok) return stored;
+        try {
+          return decide.immediate(request);
+        } catch (error) {
+          if (error instanceof RefusedAppend) return error.refusal;
+          throw error;
+        }
       });
     },
     async readTail(request) {
@@ -295,6 +317,27 @@ export function openLocalRecoveryAnchor(
               : active;
           })
           .deferred(),
+      );
+    },
+    async addPartition(expected, partition) {
+      return inStore(() =>
+        db
+          .transaction(() => {
+            if (!validFence(expected) || !addedPartitionKind(partition))
+              return failure("invalid-input");
+            const active = checkFence(expected);
+            if (!active.ok) return active;
+            const { instanceId } = expected;
+            if (head(instanceId, partition))
+              return failure("duplicate-operation");
+            db.run("INSERT INTO anchor_head VALUES (?, ?, 0, ?)", [
+              instanceId,
+              partition,
+              EMPTY_RECOVERY_CHECKPOINT.digest,
+            ]);
+            return success(undefined);
+          })
+          .immediate(),
       );
     },
     async readEvidence(expected, key) {
