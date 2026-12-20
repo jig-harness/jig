@@ -17,10 +17,11 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import {
@@ -41,6 +42,7 @@ import {
 } from "./antigravity-fixture.ts";
 import {
   Dispatcher,
+  guardsOf,
   handshake,
   HEAD,
   isAlive,
@@ -739,6 +741,99 @@ describe.skipIf(
     expect(
       Temporal.Now.instant().epochMilliseconds - cancelStarted,
     ).toBeLessThan(3_000);
+  }, 30_000);
+
+  /** Waits until `holds`, for five seconds at most; the caller asserts. */
+  async function waitFor(holds: () => boolean): Promise<void> {
+    const until = performance.now() + 5_000;
+    while (!holds() && performance.now() < until) await Bun.sleep(20);
+  }
+
+  /** A harness killed by force while its agent stays, after `first` acted on the harness. */
+  async function killedHarness(
+    name: string,
+    plan: { readonly outlivesHarness?: boolean },
+    first: (harness: number) => void = () => undefined,
+  ): Promise<{
+    readonly agent: number;
+    readonly settingsDir: string;
+    readonly clean: () => void;
+  }> {
+    planAgy(agyDir, {
+      version: "1.6.0",
+      signedIn: true,
+      stays: "until killed",
+      ...plan,
+    });
+    const attempt = newAttempt(suite, name);
+    const session = new Dispatcher(suite, installed, attempt.root, agyExtra());
+    await session.send(handshake(installed, true));
+    await session.next();
+    await session.send(reviewOrder(attempt));
+    const entry = (event: string) =>
+      readAgyLog(agyDir).find((line) => line.event === event);
+    await waitFor(() => entry("staying") !== undefined);
+    const args = entry("print")?.args as string[];
+    const settingsDir = dirname(args[args.indexOf("--settings") + 1] ?? "");
+    const { pid, child } = entry("staying") ?? {};
+    expect(basename(settingsDir)).toStartWith("jig-agent-");
+    expect(existsSync(settingsDir)).toBe(true);
+    first(session.pid);
+    await session.killed();
+    return {
+      agent: Number(pid),
+      settingsDir,
+      clean: () => {
+        for (const left of [pid, child].filter(isAlive))
+          process.kill(Number(left), "SIGKILL");
+        rmSync(settingsDir, { recursive: true, force: true });
+      },
+    };
+  }
+
+  test.each([
+    ["with the parent-death signal", false],
+    ["by its guard alone, without that signal", true],
+  ])(
+    "takes the agent, its child and its settings with a harness killed by force, %s",
+    async (_, outlivesHarness) => {
+      const { settingsDir, clean } = await killedHarness(
+        `agy-killed-${outlivesHarness}`,
+        { outlivesHarness },
+      );
+      try {
+        await expectAgentGone("killed harness");
+        await waitFor(() => !existsSync(settingsDir));
+        expect(existsSync(settingsDir)).toBe(false);
+      } finally {
+        clean();
+      }
+    },
+    30_000,
+  );
+
+  test("takes the agent with a harness killed by force after its guard", async () => {
+    const { agent, settingsDir, clean } = await killedHarness(
+      "agy-signal-alone",
+      {},
+      (harness) => {
+        const guards = guardsOf(harness);
+        expect(guards).toHaveLength(1);
+        for (const guard of guards) process.kill(guard, "SIGKILL");
+      },
+    );
+    try {
+      await waitFor(() => !isAlive(agent));
+      expect(isAlive(agent)).toBe(false);
+      // Nobody else was there to end anything.
+      expect(existsSync(settingsDir)).toBe(true);
+    } finally {
+      clean();
+      rmSync(join(dirname(installed.recordFile), "attempts"), {
+        recursive: true,
+        force: true,
+      });
+    }
   }, 30_000);
 
   test("demonstrates the normal @jig/dispatcher host entry point with a controlled fixture", async () => {

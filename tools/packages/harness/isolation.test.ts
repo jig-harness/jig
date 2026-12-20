@@ -21,6 +21,7 @@ import {
   isolate,
   isolationRefusal,
 } from "../../../packages/harness/src/isolation.ts";
+import { removeWritten } from "../../../packages/harness/src/paths.ts";
 import type { Try } from "./agent-program.ts";
 import { git } from "./git-fixture.ts";
 import { skipsIsolation } from "./isolated-host.ts";
@@ -290,6 +291,7 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
       },
       record,
       from,
+      join(realpathSync(suite.scratch), `jig-agent-${crypto.randomUUID()}`),
     );
     if (!isolation.ok) throw new Error(isolation.reason);
     return { isolation: isolation.value, env: { ...isolation.value.env } };
@@ -525,6 +527,7 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
         isolation.end();
       }
       // Also when the agent made a part of it that cannot be written.
+      removeWritten(made);
       expect(existsSync(made)).toBe(false);
       expect(git(places.main, ["for-each-ref"])).toBe(before);
       expect(readFileSync(join(common, "config"), "utf8")).not.toContain(

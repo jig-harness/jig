@@ -10,12 +10,10 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readlinkSync,
-  realpathSync,
   statSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join, sep } from "node:path";
 import type { AgentEnd } from "./agent.ts";
 import { AGENT_HOME, type Environment, isolatedEnv } from "./agent-env.ts";
@@ -33,7 +31,6 @@ import {
   VERIFIED,
 } from "./isolation-check.ts";
 import { modelHostOf, openGateway } from "./model-gateway.ts";
-import { removeAttemptDirectory } from "./paths.ts";
 import type { Prepared } from "./prepare.ts";
 import type { InstallationRecord } from "./record.ts";
 import {
@@ -110,7 +107,7 @@ export interface Isolation {
     merge?: string,
   ): { readonly program: string; readonly args: readonly string[] };
   readonly env: Readonly<Record<string, string>>;
-  /** Closes the way to the model and removes what was made for the attempt. */
+  /** Closes the way to the model. The directory it was built in is the attempt's to remove. */
   end(): void;
 }
 
@@ -295,13 +292,18 @@ function entered(
   };
 }
 
-/** Builds the isolation of one attempt, or says why this host cannot. */
+/**
+ * Builds the isolation of one attempt in `scratch`, or says why this host
+ * cannot. The directory must not exist yet; the attempt that named it removes
+ * it, however this ends (attempts.ts).
+ */
 export async function isolate(
   prepared: Prepared,
   snapshotPath: string,
   binding: CheckedOut,
   record: InstallationRecord,
   from: Environment,
+  scratch: string,
 ): Promise<Outcome<Isolation>> {
   const { tool, workspace } = prepared;
   const problem = bubblewrapProblem();
@@ -313,15 +315,9 @@ export async function isolate(
     );
   const model = modelHostOf(from);
   if (!model.ok) return model;
-  const scratch = realpathSync.native(
-    mkdtempSync(join(tmpdir(), "jig-agent-")),
-  );
-  const opened: (() => void)[] = [];
-  const end = (): void => {
-    for (const close of opened) close();
-    removeAttemptDirectory(scratch);
-  };
+  let close: (() => void) | undefined;
   try {
+    mkdirSync(scratch, { mode: 0o700 });
     mkdirSync(join(scratch, "git"));
     const view = writeGitView(
       binding,
@@ -332,16 +328,13 @@ export async function isolate(
     const gateway = view.ok
       ? await openGateway(join(scratch, "model.sock"), model.value)
       : view;
-    if (!gateway.ok) {
-      end();
-      return gateway;
-    }
-    opened.push(gateway.value);
+    if (!gateway.ok) return gateway;
+    close = gateway.value;
     return ok(
-      entered(prepared, snapshotPath, binding, record, from, scratch, end),
+      entered(prepared, snapshotPath, binding, record, from, scratch, close),
     );
   } catch (error) {
-    end();
+    close?.();
     return unavailable(`${tool.id} cannot be isolated (${errorName(error)})`);
   }
 }

@@ -14,8 +14,10 @@ import {
 import { checkoutRules, verifyCheckout } from "./checkout.ts";
 import { confirm } from "./confirm.ts";
 import { gitMetadataDigest } from "./git-metadata.ts";
+import { type GuardedAttempt, guardedAttempt } from "./guard.ts";
 import { type Isolation, isolate, signInsOf, VERDICT } from "./isolation.ts";
 import { ORDER_KINDS } from "./orders.ts";
+import { dyingWithHarness, startFailureOf } from "./parent-death.ts";
 import { lastWords } from "./last-words.ts";
 import { prepare, type Prepared, type Session } from "./prepare.ts";
 import { orderPrompt } from "./prompt.ts";
@@ -50,14 +52,15 @@ function stderrRules(tool: ToolId, isolation: Isolation | undefined) {
 
 /** What one launch is made with besides its order. */
 interface LaunchedWith {
-  readonly settingsFile?: string;
+  readonly settingsFile?: string | undefined;
   readonly isolation?: Isolation | undefined;
 }
 
 function launch(
   order: Order,
   prepared: Prepared,
-  root: string,
+  { root, say }: Session,
+  attempt: GuardedAttempt,
   { settingsFile, isolation }: LaunchedWith,
 ): Agent {
   const { tool, workspace, outputDir } = prepared;
@@ -81,20 +84,29 @@ function launch(
     settingsFile,
     timeoutSeconds: remainingSec,
   });
-  return startAgent({
-    ...(isolation?.enter(
-      tool.program,
-      args,
-      order.kind === "conflict.resolve" ? order.payload.baseSha : undefined,
-    ) ?? {
-      program: tool.program,
-      args,
-    }),
+  const merge =
+    order.kind === "conflict.resolve" ? order.payload.baseSha : undefined;
+  const entered = isolation?.enter(tool.program, args, merge) ?? {
+    program: tool.program,
+    args,
+  };
+  const tied = dyingWithHarness(entered.program, entered.args);
+  if (tied.problem !== undefined)
+    say(
+      `the agent gets no parent-death signal (${tied.problem}); the attempt's guard alone ends it if the harness is killed`,
+    );
+  const agent = startAgent({
+    program: tied.program,
+    args: tied.args,
     cwd: workspace,
     env: isolation?.env ?? agentEnv(process.env, tool.id),
+    mark: attempt.mark,
+    started: attempt.registered,
     input: spec.promptOnStdin === false ? "" : prompt,
     ...stderrRules(tool.id, isolation),
   });
+  attempt.started(agent);
+  return agent;
 }
 
 async function sendRefusal(
@@ -126,33 +138,31 @@ function prelaunchEnding(order: Order, session: Session): Ending | undefined {
   return pendingEnding(order, session);
 }
 
-/** Runs the configured agent with any ephemeral per-attempt settings cleaned up on exit. */
+/** Starts the configured agent in the same turn and waits for its end. */
 async function runWatchedAgent(
   order: Order,
   prepared: Prepared,
   session: Session,
+  attempt: GuardedAttempt,
   isolation: Isolation | undefined,
-): Promise<Awaited<ReturnType<typeof watch>> | Refusal> {
-  if (prepared.tool.id !== "antigravity") {
-    const agent = launch(order, prepared, session.root, { isolation });
-    return watch(agent, order, session);
-  }
-  const ephemeral = createAntigravitySettingsFile({
-    workspace: prepared.workspace,
-    outputDir: prepared.outputDir,
-    snapshotPath: join(session.root, order.payload.snapshot.snapshotRef),
-    pluginRoot: prepared.tool.pluginRoot,
-    profileDir: process.env[ANTIGRAVITY_PROFILE_ENV] ?? "",
+): Promise<Awaited<ReturnType<typeof watch>>> {
+  const settings =
+    prepared.tool.id === "antigravity"
+      ? createAntigravitySettingsFile(attempt.directory, {
+          workspace: prepared.workspace,
+          outputDir: prepared.outputDir,
+          snapshotPath: join(session.root, order.payload.snapshot.snapshotRef),
+          pluginRoot: prepared.tool.pluginRoot,
+          profileDir: process.env[ANTIGRAVITY_PROFILE_ENV] ?? "",
+        })
+      : ok(undefined);
+  if (!settings.ok) return settings;
+  const agent = launch(order, prepared, session, attempt, {
+    settingsFile: settings.value,
+    isolation,
   });
-  if (!ephemeral.ok) return ephemeral;
-  try {
-    const agent = launch(order, prepared, session.root, {
-      settingsFile: ephemeral.value.file,
-    });
-    return await watch(agent, order, session);
-  } finally {
-    ephemeral.value.cleanup();
-  }
+  const end = await watch(agent, order, session);
+  return "stdout" in end ? startFailureOf(end) : end;
 }
 
 /** What a read-only tool's run is compared with. */
@@ -254,23 +264,54 @@ async function attemptOrder(
   await yieldInput();
   const late = checkpoint();
   if (late !== undefined) return late;
+  const attempt = guardedAttempt(
+    session.attemptsDir,
+    order.payload,
+    session.say,
+  );
+  if (!attempt.ok) return attempt;
+  try {
+    return await runGuarded(
+      order,
+      prepared.value,
+      verified.value,
+      session,
+      attempt.value,
+      checkpoint,
+    );
+  } finally {
+    attempt.value.end();
+  }
+}
+
+/** Builds the isolation of an attempt on record, when its tool takes one, and runs the attempt in it. */
+async function runGuarded(
+  order: Order,
+  prepared: Prepared,
+  verified: VerifiedLaunch,
+  session: Session,
+  attempt: GuardedAttempt,
+  checkpoint: Checkpoint,
+): Promise<{ readonly reply: string } | Ending> {
   const isolation =
-    isolatedTool(prepared.value.tool.id) === undefined
+    isolatedTool(prepared.tool.id) === undefined
       ? ok(undefined)
       : await isolate(
-          prepared.value,
+          prepared,
           join(session.root, order.payload.snapshot.snapshotRef),
-          verified.value.binding,
+          verified.binding,
           session.installed.record,
           process.env,
+          attempt.directory,
         );
   if (!isolation.ok) return isolation;
   try {
     return await runVerified(
       order,
-      prepared.value,
-      verified.value,
+      prepared,
+      verified,
       session,
+      attempt,
       isolation.value,
       checkpoint,
     );
@@ -285,6 +326,7 @@ async function runVerified(
   prepared: Prepared,
   verified: VerifiedLaunch,
   session: Session,
+  attempt: GuardedAttempt,
   isolation: Isolation | undefined,
   checkpoint: Checkpoint,
 ): Promise<{ readonly reply: string } | Ending> {
@@ -304,7 +346,13 @@ async function runVerified(
   const drift = verified.confirm(checkpoint);
   if (drift !== undefined) return drift;
   const startedAtMs = now();
-  const end = await runWatchedAgent(order, prepared, session, isolation);
+  const end = await runWatchedAgent(
+    order,
+    prepared,
+    session,
+    attempt,
+    isolation,
+  );
   if (!("stdout" in end)) return end;
   if (isolation !== undefined) {
     const { tool, outputDir } = prepared;
