@@ -17,15 +17,23 @@
  * rest locally: the landed commit is on the new base, the earlier base's tip
  * is not, and the chosen base lies above git's own.
  */
-import { isRecord, isString, valueAt } from "../guards.ts";
-import { failed, ok, type Outcome } from "../outcome.ts";
-import { graphqlAnswer } from "../outbound/github.ts";
+import {
+  isRecord,
+  isString,
+  valueAt,
+} from "../../../../../plugin/shared/guards.ts";
+import {
+  failed,
+  ok,
+  type Outcome,
+} from "../../../../../plugin/shared/outcome.ts";
+import { graphqlAnswer } from "../../../../../plugin/shared/outbound/github.ts";
 import {
   ghCall,
   ghRepoEnv,
   git as gitAsync,
   gitCallTimeoutSeconds,
-} from "../drive/proc.ts";
+} from "../../../../../plugin/shared/drive/proc.ts";
 import { gitRaw, resolveCommit } from "./git.ts";
 
 /** The query reading the pull request's base changes, as the cost ledger names it. */

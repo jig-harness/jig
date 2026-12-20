@@ -18,6 +18,7 @@ import { type GuardedAttempt, guardedAttempt } from "./guard.ts";
 import { type Isolation, isolate, signInsOf, VERDICT } from "./isolation.ts";
 import { ORDER_KINDS } from "./orders.ts";
 import { dyingWithHarness, startFailureOf } from "./parent-death.ts";
+import { lastWords } from "./last-words.ts";
 import { prepare, type Prepared, type Session } from "./prepare.ts";
 import { orderPrompt } from "./prompt.ts";
 import { proposalOf } from "./proposal.ts";
@@ -351,6 +352,10 @@ async function runVerified(
     isolation,
   );
   if (!("stdout" in end)) return end;
+  if (isolation !== undefined) {
+    const { tool, outputDir } = prepared;
+    session.say(lastWords(tool.id, end, outputDir));
+  }
   const workspaceEnding = await verifyReadOnlyWorkspace(
     order,
     prepared,

@@ -200,6 +200,27 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     },
   );
 
+  test("reports a fixed sign-in diagnostic when the agent left no result", async () => {
+    planAgent(suite, {
+      stdout: JSON.stringify({
+        type: "result",
+        subtype: "success",
+        num_turns: 1,
+        result: `Invalid sign-in ${SIGN_IN}. Please run /login`,
+      }),
+    });
+    const { answer, ran } = await order("no-result");
+    expect(answer).toMatchObject({
+      kind: "worker.refused",
+      payload: { code: "proposal-mismatch" },
+    });
+    expectSpawnExit(ran, 1, "an agent that left no result");
+    expect(ran.stderr).toContain(
+      "jig: claude-code ended with exit code 0 (success, 1 turns); 0 output entries; sign-in required",
+    );
+    expect(ran.stdout + ran.stderr).not.toContain(SIGN_IN);
+  });
+
   test("refuses usage naming the sign-in as a model", async () => {
     planAgent(suite, {
       ...conflictPlan(),

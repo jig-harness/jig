@@ -1,6 +1,6 @@
 /** Reading the directory a `claude plugin update --json` result names. */
 import { expect, test } from "bun:test";
-import { updatedProject } from "../scoped-installs.ts";
+import { updatedProject } from "../../../../packages/harness/src/plugin-tools/scoped-installs.ts";
 
 const result = (message: unknown) =>
   JSON.stringify({ command: "update", outcome: "ok", message });

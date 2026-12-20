@@ -548,6 +548,11 @@ test.skipIf(!postgres)(
           payload: { code: "stale-recovery-epoch" },
         });
         await enrollment(host).host("status");
+        const { authorityGeneration } = openEnrollmentState(
+          join(dirname(databasePath), "state"),
+          config.instanceId,
+        ).current();
+        expect(authorityGeneration).toBe(2);
       });
 
       // Record one decision, then put back a backup that misses it.

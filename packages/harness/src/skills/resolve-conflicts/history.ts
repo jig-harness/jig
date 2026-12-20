@@ -66,7 +66,7 @@ import { prNumber } from "./conflict-map.ts";
 import {
   generatedEntries,
   hotspotMinMerges,
-} from "../../../../../plugin/shared/conflicts/classify.ts";
+} from "../../shared/conflicts/classify.ts";
 import {
   type PathSetup,
   pathRecord,
@@ -92,7 +92,7 @@ import {
   pullRequestHeads,
   readObjects,
   withScratchObjects,
-} from "../../../../../plugin/shared/conflicts/replay.ts";
+} from "../../shared/conflicts/replay.ts";
 import { proposeSerialize, renderProposal } from "./lib/propose-serialize.ts";
 import { inheritDispatcherShare } from "../../../../../plugin/shared/outbound/budget.ts";
 import { askCohortPage } from "./lib/cohort.ts";

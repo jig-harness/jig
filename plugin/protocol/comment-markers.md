@@ -63,7 +63,8 @@ The same values, for a program in any language:
 "Markers" gives how each marker's comment opens after `<!-- `; what follows
 it, on the same line or the next, is the kind's own. "Written by" is `Jig`
 for a kind Jig writes, and names the tool or the person that writes a kind
-Jig only reads.
+Jig only reads. The drive ledger renews its heartbeat at each
+[ledger beat](https://github.com/jig-harness/jig/blob/hub-1.0/GLOSSARY.md#ledger-beat).
 
 <!-- protocol:generated source=plugin/shared/records/registry.ts#RECORD_KINDS -->
 

@@ -111,6 +111,9 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-VIEW-13` | `request.show` | `new` | `cutover` | `read-idempotent` | App / CLI / MCP → Hub | `POST /feed/requests/show` (`feed`/`auth`) & `POST /mcp` |
 | `OP-VIEW-14` | `browser.personal.write` | `retained` | `cutover` | `at-most-once-no-retry` | Browser / Person → Forge / Tracker | Direct HTTPS (`ADR-0019` / `ADR-0023`) |
 | `OP-VIEW-15` | `host.capacity` | `new` | `cutover` | `read-idempotent` | App / CLI / MCP → Hub | `POST /feed/fleet/hosts` (`feed`/`auth`) & `POST /mcp` |
+| `OP-VIEW-16` | `merge.wish` | `new` | `later` | `keyed-replay` | App → Hub | `POST /feed/merge/wish` (`feed`/`auth`) |
+| `OP-VIEW-17` | `merge.withdraw` | `new` | `later` | `keyed-replay` | App → Hub | `POST /feed/merge/withdraw` (`feed`/`auth`) |
+| `OP-VIEW-18` | `merge.show` | `new` | `later` | `read-idempotent` | App → Hub | `POST /feed/merge/show` (`feed`/`auth`) |
 
 ### Boundary 4: Hub and dispatcher
 
@@ -152,6 +155,7 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-WORK-08` | `worker.evidence.refresh` | `new` | `cutover` | `read-idempotent` | Local Worker ↔ Dispatcher | Local `stdin`/`stdout` |
 | `OP-WORK-09` | `local.unmanaged.run` | `retained` | `cutover` | `local-one-use-handoff` | Person / Plugin → Local Harness | Local CLI (after `OP-ID-11` unmanaged proof) |
 | `OP-WORK-10` | `worker.cancel` | `new` | `cutover` | `state-idempotent` | Dispatcher → Local Worker | Local `stdin` cancel frame + cleanup deadline |
+| `OP-WORK-11` | `merge.check` | `new` | `later` | `local-one-use-handoff` | Dispatcher ↔ Local Worker | Local `stdin`/`stdout` (no `leaseId`) |
 
 ### Boundary 6: Consequential actions
 

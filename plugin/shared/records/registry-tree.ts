@@ -106,7 +106,7 @@ export const TREE: RecordKind[] = [
   plain(
     "tree",
     "conflict-snapshot",
-    "shared/conflicts/snapshot.ts",
+    "harness:shared/conflicts/snapshot.ts",
     "<git dir>/jig/conflicts.json, jig/pending/<kind>-<head>-<incoming>.json",
     1,
     "The map of a stopped merge's conflicts, with each side's version and the resolver's record, so the check after resolution compares each resolved file with both sides.",

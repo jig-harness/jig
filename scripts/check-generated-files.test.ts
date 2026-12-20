@@ -20,11 +20,12 @@ function run(cwd: string) {
   };
 }
 
+// The full inventory compiles the formal proofs and replays the Hub model.
 test("every generated file Jig declares is fresh", () => {
   const result = run(root);
   expectSpawnExit(result, 0);
   expect(result.stdout).toContain("generated-files: OK —");
-});
+}, 90_000);
 
 test("a root without the catalog, or with one declaring nothing, could not be checked", () => {
   const temp = mkdtempSync(join(tmpdir(), "jig-generated-files-"));

@@ -44,6 +44,14 @@ dispatch:
   adopt:
     enabled: true
     authors: [liqweed, ophir-docomply]
+workspace:
+  # How the hosted Hub's dispatcher prepares an agent's worktree: the agent has
+  # no network, and `bun check` needs the generated protocol modules. A host
+  # installs the harness with `--dependencies node_modules --dependencies
+  # generated`, the directories these leave (packages/hub/README.md).
+  setup:
+    - bun install --frozen-lockfile --ignore-scripts --backend=copyfile --no-progress
+    - bun packages/protocol/scripts/generate.ts
 design_brief:
   # Where finished design bundles land, one folder per flow, and what the
   # design-handback landing check needs. The browser script finds the

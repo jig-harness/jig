@@ -400,6 +400,10 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
       "first-run.test.ts",
       "do nothing twice when the Hub, the dispatcher or the harness is killed",
     ],
+    [
+      "hub-merge-readiness.test.ts",
+      "a Hub restart keeps the comparison and original readiness expiry",
+    ],
   ] as const) {
     expect(script).toContain(`./tools/packages/${file}`);
     expect(script).toContain(`"${name}"`);

@@ -74,7 +74,7 @@ function extraDetails(extra: { item?: Extra; message?: string }): HTMLElement {
 }
 
 function inMergeQueue(status: MergeStatus): boolean {
-  return status === "ready" || status === "checking";
+  return status !== undefined;
 }
 
 function recordIntroduction(

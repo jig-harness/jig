@@ -11,7 +11,7 @@ import { join } from "node:path";
 import {
   Git,
   ReplayError,
-} from "../../../../plugin/shared/conflicts/replay.ts";
+} from "../../../../packages/harness/src/shared/conflicts/replay.ts";
 import {
   ancestryOf,
   commitFiles,

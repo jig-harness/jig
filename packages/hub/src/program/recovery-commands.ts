@@ -7,8 +7,10 @@ import { measurePackage } from "./artifacts.ts";
 import { type Config, readConfig } from "./config.ts";
 import { checked, diagnostic, primary, Refusal } from "./failure.ts";
 import { connectRecovery, connectRehearsal } from "./recovery.ts";
+import { verifyBindings } from "./restore-bindings.ts";
 
-// Only closed codes reach this log, so a command prints them as they are.
+// Only closed codes, scrubbed causes and names from the operator's own
+// configuration reach this log, so a command prints them as they are.
 const logger = {
   log: ({ event, fields }: LogInput) =>
     console.error(JSON.stringify({ event, ...fields })),
@@ -38,10 +40,11 @@ async function backup(config: Config, target: string | undefined) {
   }
 }
 
-/** Open the copy at the database path as a backup. The new epoch and its
- * quarantine are committed before this returns, and it opens no listener. */
+/** Open the copy at the database path as a backup. Every source binding is
+ * verified first. The new epoch, authority generation and quarantine are
+ * committed before this returns, and it opens no listener. */
 async function restore(config: Config) {
-  const { storage } = config;
+  const { storage, sources } = config;
   if (
     checked("package-incompatible", measurePackage) !==
     config.expectedPackageDigest
@@ -49,17 +52,37 @@ async function restore(config: Config) {
     throw new Refusal("package-incompatible");
   if (!existsSync(storage.databasePath))
     throw new Refusal("unprovisioned-database");
+  const clock = createSystemClock();
+  let refusedSources: readonly string[] = [];
   await using restored = await connectRecovery(
     config.recoveryUrl,
     config.readOperatorUrl,
     storage,
-    createSystemClock(),
+    clock,
     logger,
     "restore",
+    async () => {
+      if (!sources) return;
+      refusedSources = await verifyBindings({
+        config: sources,
+        instanceId: storage.instance.instanceId,
+        clock,
+        fetch: (url, init) => fetch(url, init),
+        log: logger.log,
+      });
+    },
   );
   const { recoveryEpoch, quarantineEndsAtMs } = restored.recovery;
+  const { authorityGeneration } = restored;
   console.log(
-    JSON.stringify({ restored: { recoveryEpoch, quarantineEndsAtMs } }),
+    JSON.stringify({
+      restored: {
+        recoveryEpoch,
+        authorityGeneration,
+        quarantineEndsAtMs,
+        refusedSources,
+      },
+    }),
   );
 }
 

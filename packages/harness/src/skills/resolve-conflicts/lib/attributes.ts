@@ -29,7 +29,7 @@ import {
   gitRaw,
   splitNul,
   type GitResult,
-} from "../../../../../../plugin/shared/conflicts/git.ts";
+} from "../../../shared/conflicts/git.ts";
 
 /**
  * Settings for git calls on a throwaway index: none that would set a flag on

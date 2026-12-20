@@ -790,8 +790,12 @@ test("replays interleaved directory, source and work decisions from a genesis ba
   );
   expect(await recovered.consumeEffect(consume)).toMatchObject({
     ok: false,
-    code: "quarantine-active",
+    code: "grant-stale",
   });
+  // A host that learned the new authority generation waits out the quarantine.
+  expect(
+    await recovered.consumeEffect({ ...consume, authorityGeneration: 2 }),
+  ).toMatchObject({ ok: false, code: "quarantine-active" });
   using restored = new Database(databasePath, { readonly: true });
   for (const statement of [
     "SELECT * FROM partition_head ORDER BY p",

@@ -63,7 +63,7 @@ export function provision(config: ListenerStorageConfig) {
     } else if (
       !db
         .query(
-          "SELECT 1 FROM instance_root WHERE singleton=1 AND instance_id=? AND generation=? AND manifest_digest=?",
+          "SELECT 1 FROM instance_root WHERE singleton=1 AND instance_id=? AND generation>=? AND manifest_digest=?",
         )
         .get(instanceId, generation, manifestDigest)
     ) {
@@ -72,17 +72,27 @@ export function provision(config: ListenerStorageConfig) {
   }).immediate();
 }
 
+function rootState(db: Database) {
+  const [quarantineEndsAtMs, authorityGeneration] = (
+    db
+      .query(
+        "SELECT quarantine_until,generation FROM instance_root WHERE singleton=1",
+      )
+      .values()[0] ?? []
+  ).map(Number);
+  return {
+    quarantineEndsAtMs: quarantineEndsAtMs ?? Number.NaN,
+    authorityGeneration: authorityGeneration ?? Number.NaN,
+  };
+}
+
 export function startupSnapshot(db: Database) {
   return db
     .transaction(() => ({
       schemaVersion: Number(
         db.query("PRAGMA main.user_version").values()[0]?.[0],
       ),
-      quarantineEndsAtMs: Number(
-        db
-          .query("SELECT quarantine_until FROM instance_root WHERE singleton=1")
-          .values()[0]?.[0],
-      ),
+      ...rootState(db),
       partitions: db
         .query<
           { p: string; applied_seq: bigint; entry_digest: string | null },

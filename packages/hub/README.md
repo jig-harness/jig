@@ -71,7 +71,10 @@ A Hub that also reads GitHub and Linear needs a
 [`sources` field](#configuring-the-sources).
 
 Provisioning migrates the database and pins the instance, generation and
-manifest. Startup requires an existing matching database. An empty file, or one
+manifest. `generation` is the
+[authority generation](../../GLOSSARY.md#authority-generation) the Hub begins
+with. Leave it as it is afterwards: each [restore](#back-up-and-restore)
+advances the stored one, and the recovery log keeps it. Startup requires an existing matching database. An empty file, or one
 whose provisioning stopped before its instance row, is refused as unprovisioned;
 run `provision` again to finish it. Startup then takes its listener
 addresses and checks that the database is [not a copy](#back-up-and-restore)
@@ -129,10 +132,15 @@ To restore it:
 1. Stop the Hub, and keep it from starting again by itself.
 2. Delete the database with its `-wal` and `-shm` files, and copy the backup to
    `databasePath`, owned by the service account.
-3. Open the copy with the `restore` command. It first upgrades a backup that an
-   earlier version of the Hub wrote. It replays every decision the copy misses, advances the [recovery epoch](../../GLOSSARY.md#recovery-epoch),
+3. Open the copy with the `restore` command. It verifies the
+   [binding of every configured source](#source-bindings-at-a-restore), upgrades
+   a backup that an earlier version of the Hub wrote, replays every decision the
+   copy misses, advances the
+   [recovery epoch](../../GLOSSARY.md#recovery-epoch) and the
+   [authority generation](../../GLOSSARY.md#authority-generation),
    starts the quarantine of at least six minutes and exits. It opens no
-   listener, and prints the new epoch and the end of the quarantine.
+   listener, and prints the new epoch and generation, the end of the quarantine
+   and the sources it refused.
 4. Start the Hub.
 
 ```sh
@@ -178,6 +186,36 @@ put back before the next start is the same database, and it starts.
 A restore refused as `recovery-unsafe` found a copy that does not belong to
 this recovery log, for example another installation's backup, and changed
 nothing in the log.
+
+#### Source bindings at a restore
+
+A source can move to another Hub after a backup was written. So `restore` asks
+the registry of every repository and team in the
+[`sources` field](#configuring-the-sources) who holds it now, before it changes
+the database or the recovery log. A Hub without `sources` has nothing to ask.
+
+| What the registry says | What `restore` does |
+| --- | --- |
+| The source is bound to this Hub. | Goes on. |
+| The source is bound elsewhere or to nobody, or its record cannot be trusted. | Logs `hub.binding-refused` with the source and the cause, lists it in `refusedSources`, and goes on with the others. |
+| Nothing: the registry could not be read. | Logs the same event, then stops as `registry-unavailable`. Nothing has changed, and `start` still refuses the copy. |
+
+After `registry-unavailable`, make the registry reachable or replace the token
+in `registryTokenFile`, then run `restore` again. That token only has to read: a
+restore needs no registry-write credential, so one revoked after the activation
+stays revoked. To go on without a source, take it out of `sources` first. The other refusals need no second restore: the running Hub
+asks the registry itself before it reads a source, and serves one again only
+once the registry binds it to this Hub.
+
+The new authority generation ends every attempt from before the restore: the
+Hub admits no further effect of it. The restore also ends every offer that still
+waited for a host in the backup. Issues with the pickup label are offered again
+after the quarantine; repeat `dispatch` for any other. A host
+learns the new generation when it greets the Hub again, and can then settle the
+effects it had already started. A running dispatcher does not greet again by
+itself, and its claims are refused as `grant-stale`: restart it once the Hub has
+started. The restore does not write to a registry, so the
+generation in a source's own record stays as its owner left it.
 
 ### Walk through Relay
 
@@ -367,8 +405,8 @@ This runs on Linux with systemd. Set a host up in this order:
 1. Install `bwrap` (Debian and Ubuntu: `bubblewrap`), `git` and `gh`, and the
    [harness](../README.md#the-standalone-harness) with its tools. The harness
    runs the agent in an isolation without your files, your sign-ins and the
-   network, and refuses managed work without it. For a repository that uses
-   Bun, also do what [its dependencies](#dependencies-of-an-attempt) need.
+   network, and refuses managed work without it. Also provide what
+   [the workspaces](#the-workspace-of-an-attempt) of your repositories need.
 2. Sign `gh` in as the user who runs the dispatcher. It reads the issues and
    needs no write access. The agent never sees this sign-in.
 3. [Enroll the host](#enroll-a-host).
@@ -448,35 +486,63 @@ one the file names or does not verify for managed work, when the repository has
 no clone here or is not in the publisher's settings, or when the work is not a pickup or needs context bundles or
 connectors.
 
-### Dependencies of an attempt
+### The workspace of an attempt
 
-Each attempt works in a new worktree, and its agent has no network. When the
-commit has a `bun.lock` or `bun.lockb` at its top, the dispatcher therefore
-installs exactly what that file names before it starts the agent. Two things
-on the host are yours to set up, once:
+Each attempt works in a new worktree, and its agent has no network. So the
+dispatcher prepares the worktree before it starts the agent, as the repository
+says in `.config/jig.yaml` at the base commit that the order names:
 
-- **Bun in `/usr/local/bin` or `/usr/bin`**, as a file and not as a link into
-  your home. The agent sees the system's programs and nothing of a runtime
-  manager in your home, so the dispatcher installs with the same Bun that the
-  agent will run: `sudo install -m 755 "$(bun -p process.execPath)"
-  /usr/local/bin/bun`. Use the version the repository asks for.
-- **`--dependencies node_modules` when you install the harness.** Without it
-  the harness refuses a worktree with
-  [installed dependencies](../README.md#installed-dependencies).
+- **The repository lists its commands** in
+  [`workspace.setup`](../../plugin/CONFIGURATION.md#workspace). The dispatcher
+  runs them in order, in five minutes altogether unless the repository names
+  another limit.
+- **It lists none.** When the commit has a `bun.lock` or `bun.lockb` at its top,
+  the dispatcher installs exactly what that file names, without any script of
+  the repository or of a package. For another package manager it installs
+  nothing.
 
-The install may take five minutes. It runs in an isolation that holds the
-worktree and reaches `registry.npmjs.org` alone, without your files, your
-variables, your sign-ins and the rest of your network, and it runs no script of
-the repository or of a package. So a package from another registry, from Git or
-from a web address refuses the attempt, and a package that only works after its
-own install script is there without it. Nothing is kept for the next attempt,
-because another repository's lockfile could have put it there; the files go with
-the worktree when the attempt ends.
+Set this up on the host, once for the repositories it serves:
 
-When the install fails, the agent is not started: the journal says
-`not-started` with the reason, and the attempt is spent. The usual causes are a
-missing Bun, a lockfile that does not fit `package.json`, and a registry that
-does not answer. For another package manager nothing is installed yet.
+- **Every program that the commands start, in `/usr/local/bin` or `/usr/bin`**:
+  Bun for the derived install, or Node and `pnpm`, `uv`, Go, a compiler. Each is
+  a file and not a link into your home. The commands and the agent see the
+  system's programs and nothing of a runtime manager in your home. For Bun:
+  `sudo install -m 755 "$(bun -p process.execPath)" /usr/local/bin/bun`. A
+  program that needs files beside it, as Node's `npm` does, belongs below `/usr`
+  as a whole. Use the versions the repository asks for: the dispatcher installs
+  no programs.
+- **`--dependencies <name>` for each directory that the commands leave**, when
+  you install the harness, such as `--dependencies node_modules --dependencies
+  generated`. The harness refuses a worktree that holds anything else than its
+  commit and these [installed dependencies](../README.md#installed-dependencies).
+  `jig upgrade` keeps the names it finds, so a host whose repository starts to
+  leave another directory needs a new `jig install` with every name. Do that
+  before the change is merged: until then each attempt is refused and spent. A
+  host that works on Jig itself needs `node_modules` and `generated`.
+  Git must ignore the directory, and the commands must change no tracked file.
+- **Further registries, if a repository needs them.** The commands reach the
+  public registries of the package managers whose lockfiles the base commit
+  holds. Allow others in the host's configuration, as `host` or `host:port`:
+  `"registries": { "acme/app": ["npm.acme.example"] }`. The repository cannot
+  add one itself. There is no sign-in, so a registry that asks for one does not
+  work.
+
+The commands run in an isolation that holds the worktree, the system's programs
+and an empty home directory. They have none of your files, variables, sockets or
+sign-ins, and reach nothing of your network but the registries. Everything else,
+such as a package from Git or from a web address, is refused. They can read the
+system's list of accounts (`/etc/passwd`, `/etc/group`), as the agent can.
+Whatever runs, a package's install script or a script of the worktree itself,
+can read the worktree and send it to one of those registries. For private code,
+list only commands whose scripts you trust. Nothing is kept for the next
+attempt, because another repository's files could have put it there.
+
+When a command fails, the agent is not started and the attempt is spent. The
+journal says `not-started` with the command, its exit code and the last lines it
+printed. The usual causes are a program that this host lacks (`pnpm: not found
+on this host`), a lockfile that does not fit its manifest, a registry that is not
+allowed (`403`), and the time limit. When the harness refuses the prepared
+worktree, its reason names the file that may not be there.
 
 ## Publish what an attempt made
 
@@ -1039,9 +1105,10 @@ for the operator, each with its own connection credentials.
   sensitive evidence and the new head together. A refused append keeps none of
   them, so no evidence stays that no decision names.
 - `advanceFence` compares the current coordinator state and advances its fence.
-  A restore also increments the [recovery epoch](../../GLOSSARY.md#recovery-epoch).
-  This value is an unsigned integer at rest. The Hub protocol signs the
-  epoch when it is exchanged with enrolled clients.
+  A restore also increments the [recovery epoch](../../GLOSSARY.md#recovery-epoch)
+  and, in the same commit, records the Hub's new authority generation in
+  `authority_advance`. The epoch is an unsigned integer at rest. The Hub
+  protocol signs the epoch when it is exchanged with enrolled clients.
 - `readTail` takes the active fence and a local checkpoint. It verifies the
   retained chain, its payloads and the latest head in one database snapshot,
   returning the entries after the local checkpoint once all checks pass. The
@@ -1083,7 +1150,8 @@ path, the pinned instance identity, the independent log and the operator's
 expected fence. Opening advances the fence before inspecting the log. It
 checks the local operation and digest against every retained partition head,
 then replays missing decisions in their original order under one SQLite writer
-lock. A restore also advances the epoch and records the quarantine deadline,
+lock. A restore also advances the epoch and the authority generation, and
+records the quarantine deadline,
 six minutes ahead. The first recovery of a newly provisioned database records
 the same deadline.
 The supervisor completes the [restore sequence](../../design/hub-protocol/ordering-and-recovery.md#restore-fence-recovery-epoch-and-reopening-predicate)
@@ -1117,10 +1185,11 @@ restored effect holds admissions. During the quarantine the Hub answers
 none. Without an `authority`, the server applies only the deadline in the
 startup evidence.
 
-The Hub does not check the last condition of the restore sequence, verified
-source authority. Before opening any listener, the supervisor must advance the
-[authority generation](../../GLOSSARY.md#authority-generation) and verify it
-for every bound repository and tracker.
+`recoverHubStorage` does not check the last condition of the restore sequence,
+verified source authority. The `restore` command
+[does](#source-bindings-at-a-restore) before it calls this function. Any other
+supervisor must verify every bound repository and tracker itself before it opens
+a listener.
 
 The database must be newly provisioned and migrated, with every partition at
 sequence zero, or already opened by `recoverHubStorage`. Recovery cannot verify
@@ -1479,10 +1548,11 @@ GRANT EXECUTE ON FUNCTION
   public.recovery_record_run(text, bigint, bigint, bigint)
   TO hub_writer;
 
-GRANT SELECT ON public.coordinator, public.recovery_run
+GRANT SELECT ON public.coordinator, public.recovery_run,
+  public.authority_advance
   TO recovery_operator;
 GRANT EXECUTE ON FUNCTION
-  public.recovery_advance_fence(text, bigint, bigint, boolean)
+  public.recovery_advance_fence(text, bigint, bigint, bigint)
   TO recovery_operator;
 ```
 
@@ -1607,7 +1677,7 @@ these requests or its lookup fails, including when the database is locked. It
 receives the cause of a pause once, not again for each request refused
 afterwards. The viewer receives only a general code.
 
-## Slack notifications and Socket Mode chat bridge
+## Slack notifications and [Socket Mode](../../GLOSSARY.md#socket-mode) chat bridge
 
 Read-only notifications (`OP-EXT-01`, `chat.slack.notify`) and interactive
 Slack actions (`OP-EXT-02`, `chat.slack.action`) are built as separate paths:
@@ -1627,7 +1697,8 @@ Slack actions (`OP-EXT-02`, `chat.slack.action`) are built as separate paths:
   `createSqliteChatLinkStore`, `createSqliteInteractionJournal`,
   `startSlackSocketModeClient`).** Opens an outbound Socket Mode WebSocket via
   `apps.connections.open` and binds no listening socket. Verifies the pinned app,
-  workspace, enterprise, full workspace membership, `chat-link` record (stored
+  workspace, enterprise, full workspace membership, the
+  [`chat-link` record](../../GLOSSARY.md#chat-link) (stored
   in `event_record` family `chat-link`), and live rights through the
   `ChatActorDirectory` port. Admits each interaction durably before acknowledging
   within Slack's 3-second budget and turns each verified interaction—including

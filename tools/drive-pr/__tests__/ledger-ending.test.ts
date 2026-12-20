@@ -8,7 +8,8 @@
 import { describe, expect, it } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import { labelForge } from "./state-labels-forge.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { SCRIPTS } from "../../../plugin/shared/__tests__/ledger-forge-fixtures.ts";
 import {
@@ -55,7 +56,12 @@ function recordDriver(
 }
 
 /** Run `body` as `s`'s driver, its settlement open and the runtime in scope. */
-async function asDriver(s: Stage, body: string) {
+async function asDriver(
+  s: Stage,
+  body: string,
+  env: Record<string, string> = {},
+  recheck = "undefined",
+) {
   const code = `const fs = await import("node:fs");
 const forge = ${JSON.stringify(s.forge.dir)};
 const until = async (what, met) => { const end = Date.now() + 20_000; while (!met()) { if (Date.now() > end) throw new Error("never: " + what); await Bun.sleep(5); } };
@@ -64,13 +70,14 @@ const { ledgerSettlement } = await import(${module("driver", "ledger-settlement.
 const { driverRuntime } = await import(${module("driver", "runtime.ts")});
 const { beginShutdown } = await import(${JSON.stringify(join(SCRIPTS, "../../../../../plugin/shared/cleanup.ts"))});
 const held = [{ dir: "held-lock" }];
-const settlement = ledgerSettlement("999", held);
+const settlement = ledgerSettlement("999", held, false, ${recheck});
 ${body}
 process.exit(0);`;
   const proc = Bun.spawn([process.execPath, "-e", code], {
     cwd: s.forge.repo,
     env: {
       ...s.forge.env,
+      ...env,
       DRIVE_PR_STATE_DIR: s.leaf,
       DRIVE_PR_LEDGER_DRIVER: JSON.stringify({
         actor: s.actor,
@@ -325,6 +332,38 @@ await driverRuntime.settleOnSignal(true);`,
     expectSpawnExit(r, 0);
     expect(driverOf(s)?.state).toBe("stopped");
     expect(driverOf(s)?.exit).toBeUndefined();
+  }, 60_000);
+
+  it("publishes its stop when signalled while recording the converged CI park", async () => {
+    const s = driving();
+    const head = "a".repeat(40);
+    const gh = Bun.which("gh", { PATH: s.forge.env.PATH ?? "" });
+    if (gh === null) throw new Error("the fake forge's gh is not on PATH");
+    const labels = labelForge(s.forge.dir, gh, [], head);
+    const r = await asDriver(
+      s,
+      `const { openStore } = await import(${module("state", "store.ts")});
+await (await openStore("999")).update((state) => ({...state, verifiedSha: "${head}"}));
+const { installStopControls } = await import(${module("driver", "lifecycle.ts")});
+const { registerCleanup } = await import(${JSON.stringify(join(SCRIPTS, "../../../../../plugin/shared/cleanup.ts"))});
+installStopControls(held);
+registerCleanup(() => console.log("HELD " + held.length));
+void settlement.done(0);
+await until("the park's state lock", () => fs.existsSync(forge + "/park-locked"));
+delete process.env.DRIVE_PR_UPDATE_TEST_DELAY;
+delete process.env.DRIVE_PR_UPDATE_TEST_SIGNAL;
+process.kill(process.pid, "SIGTERM");
+await new Promise(() => {});`,
+      { PATH: `${labels.bin}${delimiter}${s.forge.env.PATH}` },
+      `async () => {
+        process.env.DRIVE_PR_UPDATE_TEST_DELAY = "2";
+        process.env.DRIVE_PR_UPDATE_TEST_SIGNAL = forge + "/park-locked";
+        return {kind: "park", reason: "CI unsettled", labelCaused: false};
+      }`,
+    );
+    expectSpawnExit(r, 143);
+    expect(r.stdout).toContain("HELD 1");
+    expect(driverOf(s)?.state).toBe("stopped");
   }, 60_000);
 
   it("publishes its stop, and keeps its locks to release, through a second signal", async () => {
