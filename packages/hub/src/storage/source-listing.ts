@@ -71,21 +71,20 @@ export function sourceListingOperations(db: Queries) {
         }),
       );
       const since = safeInteger(listing.since, "listing start");
-      /** A source may state its update times in whole seconds, so a second
-       * change within one shows in the labels only. */
-      const relabelled = (
+      /** State and labels can change within the same source timestamp. */
+      const changedFacts = (
         target: string,
         labels: readonly string[] | null,
       ): boolean => {
         const item = items.sourceItem(p, target);
-        const { issueLabels } = item?.families ?? {};
-        if (!item || !issueLabels || issueLabels.coverage === "unknown")
-          return false;
-        const stored = new Set(item.labels);
+        if (!item || item.evidenceRevision > since) return false;
+        if (item.state === "closed") return true;
+        const { issueLabels } = item.families;
         return (
-          item.evidenceRevision <= since &&
+          !!issueLabels &&
+          issueLabels.coverage !== "unknown" &&
           (labels === null ||
-            new Set(labels).symmetricDifference(stored).size > 0)
+            new Set(labels).symmetricDifference(new Set(item.labels)).size > 0)
         );
       };
       const held = (target: string) => {
@@ -97,7 +96,7 @@ export function sourceListingOperations(db: Queries) {
           const known = confirmedUpdate(db, p, target);
           return known === undefined ||
             known < issue.updatedAtMs ||
-            relabelled(target, issue.labels)
+            changedFacts(target, issue.labels)
             ? [target]
             : [];
         });

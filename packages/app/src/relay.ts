@@ -102,6 +102,16 @@ const headings: Record<Section, readonly [title: string, hint: string]> = {
   account: ["Account", "The accounts Relay acts with from this browser."],
 };
 
+/** What a Hub without feeds shows instead, and what is missing. */
+function listText({ view }: LiveState): string {
+  const { listed = 0, rows } = view ?? {};
+  const part =
+    rows && rows.size < listed
+      ? `Showing the newest ${rows.size} of ${listed} items.`
+      : "Showing all open work.";
+  return `${part} Updated every few seconds. Search, Merge, Inbox and Health appear once this Hub serves its live feeds.`;
+}
+
 function mountRelay(
   root: HTMLElement,
   viewer = new LiveViewer(new ViewerProtocol(browser)),
@@ -253,6 +263,8 @@ function mountRelay(
 
   function paintNavigation() {
     const { section, workId } = route;
+    const listed = state.view?.listed !== undefined;
+    for (const node of [merge, health, inbox, find]) node.hidden = listed;
     const inWork = section === "work" || section === "epic";
     current(work, inWork);
     current(merge, section === "merge");
@@ -273,7 +285,7 @@ function mountRelay(
     if (inbox.textContent !== label) inbox.textContent = label;
     const [name, summary] = headings[section];
     if (title.textContent !== name) title.textContent = name;
-    sub.hidden = !inWork;
+    sub.hidden = !inWork || listed;
     if (guidance.textContent !== summary) guidance.textContent = summary;
   }
 
@@ -287,8 +299,16 @@ function mountRelay(
       state.authority?.fleetScope === "all"
         ? state.view?.health.activeHosts
         : undefined;
+    const listed = state.view?.listed;
+    const shown =
+      listed === undefined ||
+      route.section === "work" ||
+      route.section === "account";
+    grid.hidden = !shown;
     const message = [
       state.problem,
+      listed === undefined ? undefined : listText(state),
+      shown ? undefined : "This page needs them. Open Work instead.",
       sourceCount ? "Source coverage is partial." : undefined,
       activeHosts === undefined
         ? undefined
@@ -298,6 +318,7 @@ function mountRelay(
       .join(" ");
     condition.hidden = !message;
     if (condition.textContent !== message) condition.textContent = message;
+    if (!shown) return;
     refresh();
     detailUpdate();
   }
@@ -360,7 +381,8 @@ function mountRelay(
       if (
         (event.metaKey || event.ctrlKey) &&
         !event.altKey &&
-        event.key.toLowerCase() === "k"
+        event.key.toLowerCase() === "k" &&
+        !find.hidden
       ) {
         event.preventDefault();
         palette.open();

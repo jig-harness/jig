@@ -2,6 +2,14 @@
 // reads of one issue behind it, and what a host does with an offer.
 import { expect } from "bun:test";
 import { randomBytes } from "node:crypto";
+import {
+  openPostgresRecoveryCoordinator,
+  openPostgresRecoveryLog,
+} from "../../packages/hub/src/recovery-log/postgres.ts";
+import {
+  postgresAddress,
+  recoveryDatabase,
+} from "./recovery-log/postgres-fixture.ts";
 import { createDispatch } from "../../packages/hub/src/program/dispatch.ts";
 import {
   type IssueSource,
@@ -40,6 +48,7 @@ export const PARTITION = trackerPartition(FORGE);
 export const TARGET = JSON.stringify([String(REPO_ID), "12"]);
 export const SCOPE = { repositories: [REPO], queues: ["default"] };
 export const OFFER_MS = 600_000;
+export const LEASE = "1".repeat(32);
 
 export type Served = HostBatchReply["payload"];
 
@@ -81,7 +90,16 @@ export function feedOf(
 
 export async function openOffers({ partition = true } = {}) {
   const scratch = enrollmentScratch();
-  const hub = await openHub(scratch, INSTANCE_ID);
+  const database = postgresAddress
+    ? await recoveryDatabase(INSTANCE_ID, ["directory", "work"])
+    : undefined;
+  const recovery = database && {
+    log: database.use(openPostgresRecoveryLog(database.login("writer"))),
+    coordinator: database.use(
+      openPostgresRecoveryCoordinator(database.login("operator")),
+    ),
+  };
+  const hub = await openHub(scratch, INSTANCE_ID, recovery ? { recovery } : {});
   if (partition) expect((await hub.hub.addPartition(PARTITION)).ok).toBe(true);
   const host = openHost(scratch, hub);
   const asked = { ...request, scope: SCOPE };
@@ -130,6 +148,7 @@ export async function openOffers({ partition = true } = {}) {
     async [Symbol.asyncDispose]() {
       reads[Symbol.dispose]();
       await hub[Symbol.asyncDispose]();
+      await database?.[Symbol.asyncDispose]();
       scratch[Symbol.dispose]();
     },
   };
@@ -171,6 +190,7 @@ export function claim(
   { hub, host, scratch }: Offers,
   served: Served,
   leaseId = "lease",
+  leaseMs = 60_000,
 ) {
   const [event] = served.events;
   const enrollment = host.state.read();
@@ -190,7 +210,7 @@ export function claim(
     expectedEvidenceRevision: evidenceRevision,
     evaluationGeneration,
     leaseId,
-    expiresAtMs: nowMs + 60_000,
+    expiresAtMs: nowMs + leaseMs,
     nowMs,
   });
 }

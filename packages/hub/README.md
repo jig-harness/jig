@@ -57,7 +57,7 @@ With `"authMode": "front"` or `"both"`, also name a `frontSecretFile`: at least
 32 printable characters that only the trusted front knows. The front sends them
 as `X-Jig-Front-Secret`, with the identity it verified as `X-Jig-Viewer`, and
 drops both headers from what a browser sent. In `front` mode leave out the
-`auth` listener.
+`auth` listener. The [Tailscale front](../front/README.md) is one such front.
 
 Create the database's parent directory with write access for the service
 account. Provision the local database once, then start the foreground process.
@@ -283,14 +283,17 @@ feed. A refusal stores no offer and names the reason:
 | `grant-unavailable` | The host has not connected with its current grant. |
 | `not-found`, `closed`, `held`, `work-held` | The issue does not exist or is not open, has the label `jig:hold`, or was held or stopped in the Hub. |
 | `already-offered`, `already-claimed` | A host can still claim an earlier offer, or works on the issue. |
+| `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget. |
 | `source-unread`, `stale-evidence` | GitHub gave no usable answer, or the issue changed during each of three reads. |
 
 `host.feed` returns the host's open offers after the position in its cursor,
 oldest first, and waits up to 30 seconds for one. An offer keeps its position
 when the Hub restarts. It leaves the feed once it is claimed, held or stopped,
-after ten minutes, when a delivery or another read of the issue replaces its
-evidence, when a read of the issue fails, and when the host starts a new process
-or gets another grant. Run `dispatch` again then: each offer allows one attempt.
+after ten minutes, or when the host starts a new process or gets another grant.
+A new delivery or failed read suspends the offer until the issue is read again.
+A complete read with unchanged facts preserves the offer and the evidence of a
+running attempt. Each issue starts with one attempt. Replacing an unclaimed
+offer preserves that budget.
 
 The claim of an offer holds the issue and one new branch in its repository,
 `jig/issue-<number>-<attempt>`. The Hub reserves a push or a pull request of the
@@ -299,7 +302,8 @@ attempt only for that branch and that repository.
 A cursor belongs to one host of one Hub. After a changed grant or a restored
 Hub, the reply sets `reset` and the feed starts again from the first open
 offer. The host follows the new cursor until a batch is empty, and has then seen
-every offer it can still claim.
+every offer it can still claim. The protocol's subsequent `host.resync`
+operation is still pending.
 
 ### Offers without the command
 
@@ -319,7 +323,7 @@ host unless one of these holds it:
 - a delivery the Hub has not read yet, or more labels or blocking issues than
   one read shows;
 - an open offer, a running attempt, or an attempt that already ended. The Hub
-  starts an issue once. Run `dispatch` to start it again;
+  starts an issue once;
 - the recovery quarantine, a binding that is not verified, or a host that is not
   connected, is not the only one, or has no grant for the repository.
 
@@ -329,7 +333,7 @@ outlive a restart. An offer that nobody claims is replaced after ten minutes
 by a new one on the newest commit. When a blocking issue opens again, the Hub
 withdraws its own open offer; the offer of a `dispatch` command stays.
 
-The [offer suite](../../tools/packages/hub-offers.test.ts) covers each refusal
+The [offer suite](../../tools/packages/hub-offers.test.ts) covers dispatch refusals
 and each way an offer ends, and the
 [pickup suite](../../tools/packages/hub-pickups.test.ts) the offers without the
 command. The
