@@ -277,6 +277,7 @@ still denies and records calls to bind a socket.
 | `hub-enrollment-fixture.ts`, `hub-enrollment-programs.ts` | Test support: whole Hubs with the real host client, and the installed programs that enroll a host. |
 | `hub-source-intake-fixture.ts`, `hub-connector-fixture.ts` | Test support: a Hub with signed source intake and a scripted grant; a connector enrolled on a whole Hub. |
 | `integration-restart-fixture.ts`, `integration-hub-fixture.ts` | Test support: a poller process to interrupt and restart, against a simulated and a running Hub. |
+| `hub-merge-fixture.ts` | Test support: a kept pull, the viewer's merge controls, and a publisher enrolled for dashboard merges. |
 
 The tests that build copy the workspace to a temporary directory and never
 write to the checkout.
