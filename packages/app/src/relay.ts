@@ -38,10 +38,7 @@ const headings: Record<Section, readonly [title: string, hint: string]> = {
   merge: ["Ready to merge", "Choose a pull request to see what would change."],
   epic: ["Epic progress", "See progress and dependencies for an epic."],
   inbox: ["Inbox", "Answer as yourself. Nothing is sent until you confirm it."],
-  health: [
-    "Fleet Health",
-    "Capacity, usage and holds on the hosts you can see.",
-  ],
+  health: ["Factory health", "Capacity and holds you can see"],
   account: ["Account", "The accounts Relay acts with from this browser."],
 };
 
@@ -276,7 +273,7 @@ function mountRelay(
     setText(heading, name);
     setText(count, counted);
     count.hidden = !counted;
-    const work = section === "work";
+    const work = section === "work" || section === "health";
     setText(hint, summary + (work ? hostsOnline(state) : ""));
     const gap = work
       ? " · Source coverage is partial"
