@@ -302,6 +302,19 @@ JIG_RECOVERY_POSTGRES_STANDBY_TEST_URL=postgres://postgres@127.0.0.1:5433/jig_re
   bun test tools/packages/recovery-log/postgres-integration.test.ts
 ```
 
+## The recovery log in a file
+
+`recovery-log/sqlite-log.test.ts` runs the SQLite log in processes of their own.
+It freezes, wakes and kills them, replaces their files and fills a small file
+system. The full disk needs `bwrap` (bubblewrap) and is skipped without it. Set
+`JIG_LOG_ROUNDS` to repeat the tests that depend on the moment, and
+`JIG_LOG_ENTRIES` to verify a longer log:
+
+```sh
+JIG_LOG_ROUNDS=60 JIG_LOG_ENTRIES=400000 \
+  bun test tools/packages/recovery-log/sqlite-log.test.ts --timeout 600000
+```
+
 ## Installed Hub walkthrough on PostgreSQL
 
 `hub-program.test.ts` provisions and restarts the installed Hub on PostgreSQL.
