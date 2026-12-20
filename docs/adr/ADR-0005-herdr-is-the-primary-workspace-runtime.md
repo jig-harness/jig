@@ -92,7 +92,7 @@ presented as Jig's default.
 ## Extraction (decisions-become-checks)
 
 Not yet checked by a gate. `reflect` records Herdr as the session's wrapper
-when `HERDR_ENV` is set (`plugin/skills/reflect/__tests__/events.test.ts`).
+when `HERDR_ENV` is set (`tools/packages/harness/reflect/events.test.ts`).
 The Herdr workspace tool carries its own tests (`tools/herdr/__tests__/`; the
 launcher's Herdr provider and its tests left with the `hub-1.0` cutover), and the tool's README lists the Herdr commands and output it relies on.
 

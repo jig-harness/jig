@@ -1,11 +1,12 @@
 /**
- * The whole-changelog check run the way a plugin cache holds it: copied
+ * The whole-changelog check run from the harness's source copied
  * outside this repository, invoked in a configured scratch consumer
  * repository with a tagged release, so its parsing, rules and report are
  * exercised outside the Jig checkout.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
+  cpSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -34,13 +35,20 @@ let scratch: string;
 beforeAll(() => {
   scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-lint-copy-")));
   writeWorkingArtifact(root, join(scratch, "artifact"));
+  // The harness holds the scripts, built with the plugin's shared code beside it.
+  for (const path of ["skills", "self.ts", "refusal.ts"])
+    cpSync(
+      join(root, "packages", "harness", "src", path),
+      join(scratch, "artifact", "packages", "harness", "src", path),
+      { recursive: true },
+    );
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const changelog = (date: string): string =>
   `# Changelog\n\nThis project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).\n\n## [Unreleased]\n\n## [1.0.0] - ${date}\n\n### Added\n\n- The first release.\n\n[unreleased]: https://example.com/o/r/compare/v1.0.0...HEAD\n[1.0.0]: https://example.com/o/r/releases/tag/v1.0.0\n`;
 
-test("the whole-changelog check runs from the plugin cache on a configured repository", () => {
+test("the whole-changelog check runs from a copy on a configured repository", () => {
   const consumer = join(scratch, "consumer");
   mkdirSync(join(consumer, ".config"), { recursive: true });
   writeFileSync(
@@ -64,10 +72,8 @@ test("the whole-changelog check runs from the plugin cache on a configured repos
   const script = join(
     scratch,
     "artifact",
-    "plugin",
-    "skills",
+    "packages/harness/src/skills",
     "changelog",
-    "scripts",
     "lint.ts",
   );
   const lint = () =>

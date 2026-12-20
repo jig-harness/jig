@@ -402,7 +402,7 @@ The quota is also the growth bound of ordinary observations, which the Hub
 does not remove yet. An accepted source revision adds one observation, at most
 one approval decision, one invalidation and one row for each new event
 revision. A stale report can add only event revisions the Hub has not seen and
-one dispute for each subject. Small reports can take about six times their
+one dispute for each subject until a trusted read settles it. Small reports can take about six times their
 size once stored and indexed, so plan for up to 400 MiB an hour from a
 credential that spends its whole quota. Incomplete approval histories have
 [their own bounds](ordering-and-recovery.md#approval-replay).

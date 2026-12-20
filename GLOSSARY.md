@@ -3169,7 +3169,8 @@ make, use the entry's term instead.
 
 - **Standalone harness** — the `jig` program installed once on a machine,
   apart from the *plugin* and with its own releases, to carry out work orders
-  for the *dispatcher* and to run a skill for a person on work no hub manages.
+  for the *dispatcher*, to run a skill for a person on work no hub manages and
+  to run the scripts of the review and delivery skills.
   Such a run needs no *marketplace*, dispatcher or hub. The plugin's launcher starts
   it only after checking it against the *installation record*. No release is
   published yet. Not the *agent harness*, which runs the model

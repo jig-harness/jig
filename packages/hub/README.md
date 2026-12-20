@@ -263,6 +263,88 @@ held the prior grant has applied the new one. If the command fails with
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
 
+## Run work on a host
+
+An enrolled host's dispatcher follows the Hub's feed and carries out one offer
+at a time. It claims the offer, makes a worktree of the repository at the
+offered commit, freezes the issue in a snapshot, starts the installed
+[harness](../README.md#the-standalone-harness) on one order, and renews the
+lease each minute while the order runs. When the Hub says stop, when the lease
+cannot be renewed in time, or when the dispatcher is asked to end, it cancels
+the order, waits until nothing of it runs, and gives the lease back.
+
+**This build claims nothing yet.** The installed Hub still needs its host feed,
+and the installed dispatcher still needs its launch ledger and publisher
+connected. Enable managed runs only with a harness that isolates the agent's
+filesystem and network. Give the agent a credential-free home and allow
+network access only to its model endpoint. Keep the service user's forge and
+tracker credentials outside the agent's filesystem. The rest of this section
+describes the joined installation.
+
+This runs on Linux. Describe the host in a file, with every program by its
+absolute path:
+
+```json
+{
+  "instance": "hub",
+  "harness": {
+    "program": "<harness.path of the installation record>",
+    "manifestDigest": "sha256:<the installed release's manifest>",
+    "packageDigest": "sha256:<the installed harness program>"
+  },
+  "repositories": { "acme/app": "/srv/jig/clones/app" },
+  "execution": {
+    "model": "<model>",
+    "effort": "high",
+    "procedure": "do-item",
+    "minutes": 120
+  },
+  "git": "/usr/bin/git",
+  "gh": "/usr/bin/gh"
+}
+```
+
+The program path and the two digests are in the harness's installation record,
+`~/.jig/harness/installation.json`. Each repository
+names a clone that nobody else works in, whose `origin` is the repository on
+its forge. `state` names another directory than `~/.jig/dispatcher`, and must
+be the one the host was enrolled with. The dispatcher reads the issue using
+the service user's `gh` sign-in, which only needs read access.
+
+The dispatcher and everything it starts run in one systemd user unit:
+
+```sh
+bun --no-env-file --no-install main.js unit --config host.json \
+  > ~/.config/systemd/user/jig-dispatcher.service
+systemctl --user daemon-reload
+systemctl --user enable --now jig-dispatcher
+```
+
+| On the host, with `--config <file>` | What it does |
+| --- | --- |
+| `unit` | Prints the unit. |
+| `pause` | Claims nothing more, also after a restart. An attempt that runs goes on. |
+| `resume` | Claims again. |
+| `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal. |
+
+The unit is the last guard against an agent that cannot be stopped. `systemctl
+--user stop` asks the dispatcher to end its attempt in order, and after that,
+or after a minute, systemd kills every process that is left in the unit,
+whatever group or session it moved to. The same happens when the dispatcher is
+killed or stops because it could not account for a process, and only then does
+systemd start it again. Without that guard `run` refuses to start.
+
+Each step is on disk before it is taken, so a new dispatcher knows what the
+last one may have done. It never continues an attempt: it ends what is left,
+gives the lease back, and the Hub decides on a new attempt. A dispatcher that
+the Hub fenced, because `restart` was run or another machine took its identity,
+ends with exit code 3 and is not started again by itself.
+
+A host refuses an offer, and logs why, when the installed harness is not the
+one the file names or does not verify for managed work, when the repository has
+no clone here, or when the work is not a pickup or needs context bundles or
+connectors.
+
 ## Publish what an attempt made
 
 An agent must not be able to push, or to choose where its work goes. So an
@@ -845,12 +927,12 @@ reopening never closes admissions again. A backup written under a faster clock
 moves the deadline past its latest outstanding effect or reservation, so
 admissions wait for that time.
 
-Only the host that consumed an effect can settle or escalate it, and only
-while its grant is enabled and unexpired. A restored effect of a host whose
+Only the host that consumed an effect can settle or escalate it over the
+network, and only while its grant is enabled and unexpired. A restored effect of a host whose
 grant was revoked or has expired therefore holds admissions until a newer
 enabled grant is applied and that host settles or escalates it. A restored
-effect of a host that never returns holds them until an administrator can
-resolve it, which this package does not yet offer. Until admissions reopen,
+effect that its host never escalated, because the host never returned, cannot
+be resolved by an administrator yet and goes on holding them. Until admissions reopen,
 the Hub also refuses every other host operation that does not settle, release
 or report, including credential refresh and a leave. Do not edit the
 database to release an effect.
@@ -921,7 +1003,8 @@ retained hash chain. The host's current incarnation may settle or escalate an
 effect that an earlier one consumed. After a valid proof is overtaken, the reply includes the
 live tip and the host may re-sign once with a fresh request key. Use
 `escalateEffect` when the proof exceeds the chain limit. An escalated effect
-retains its settlement lock.
+retains its settlement lock until its host proves the exact outcome or
+`resolveEffect` records the owner's decision.
 
 `recordEffectEvidence` stores sensitive bytes in the independent anchor.
 SQLite and the replay log retain a digest and the minimum settlement records.
@@ -974,14 +1057,16 @@ for them:
 | `effect.consume` | Spends the reservation once. The grant and the lease are checked again in the same transaction. |
 | `effect.reconcile` | Records what the host can prove: the effect happened, was refused, or never started. |
 | `effect.abandon` | Gives back a reservation that was never consumed. |
-| `effect.escalate` | Says that nobody can prove the outcome. The targets stay held for a person. |
+| `effect.escalate` | Says that the host cannot prove the outcome. The targets stay held until it can, or until the owner decides. |
 | `effect.status` | Returns the state of one of the host's own effects. |
 
 An effect with a proven outcome frees its targets, so one attempt can launch,
 push and then open its pull request. A reservation that expires unconsumed
 frees them too. The Hub refuses every other kind of effect for now. Each
 attempt gets one launch and one opened pull request, and the same applied
-effect is never reserved again. An attempt pushes to, and opens a pull request
+effect is never reserved again. A pull request needs a settled push of its
+branch. Its proof names the repository, both branches and the head commit, and
+the Hub compares them with the reservation and that push. An attempt pushes to, and opens a pull request
 from, only a branch that it claimed. The Hub does not yet store the repository
 of claimed work. It checks the repository against the host's enrolled scope
 only, so the host must check the claimed repository itself.
@@ -989,15 +1074,53 @@ only, so the host must check the claimed repository itself.
 On the host, `effectLedger` in `packages/dispatcher/src/effects/ledger.ts` runs
 an effect. It writes a spent marker to a journal on disk before it hands the
 effect over. After a crash it reports each effect as applied, not started or
-uncertain, and it never repeats an uncertain one. One process holds the journal
-at a time, so everything on a host that performs effects shares one ledger. An
-effect that fails three times in an attempt waits for a person.
+uncertain, and it never repeats an uncertain one. It looks for an uncertain
+effect again at each `recover` and each repeated `perform`. A commit or a pull
+request that it then finds settles the effect, also after the escalation. One
+process holds the journal at a time, so everything on a host that performs
+effects shares one ledger. An effect that fails three times in an attempt waits
+for a person.
 
-A launch that broke off can be tried again once a runtime fence proves that
-none of its processes is left. The Hub accepts the fence only if the name of
-the runtime handle contains the launch's invocation id.
+A launch whose dispatcher stopped before it saw the worker exit stays held
+until the host's machine has restarted. Nothing less proves that the worker is
+gone, because a worker can leave the service and the process group it was
+started in. After the restart the dispatcher settles the launch by itself, and
+the issue goes on in a new attempt. The Hub accepts a runtime fence only if the
+name of the runtime handle contains the launch's invocation id.
 
-No command releases an escalated effect yet.
+### Decide an effect that nothing settles
+
+When the network or the host failed before a write, nothing at the destination
+proves that the write can no longer arrive. The effect then waits for the
+owner, who decides it on the server:
+
+```sh
+bun --no-env-file --no-install main.js resolve-effect hub.json
+bun --no-env-file --no-install main.js resolve-effect hub.json <id>
+```
+
+The first command lists the effects that wait, and the second shows one: the
+repository, the branch, the commit and the host. Look at the destination, then
+record what you verified of a push or a pull request in one of two ways:
+
+| Options after `<id>` | When |
+| --- | --- |
+| `--applied <result> --checked <text>` | The write happened. The result is the reserved commit of a push, or the number of a pull request. The Hub reads the branch or the pull request on GitHub, shows it, and refuses the result when it is not the one that was reserved. |
+| `--not-applied --checked <text> --sender <text> --destination <text>` | The write did not happen and no longer can. Say what you looked at, why nothing can still send it, and why it can no longer arrive. |
+
+The command never makes the effect. It frees the targets. After `--not-applied`
+the same attempt may make the identical write again and no other one of its
+kind, and an attempt that has ended no longer holds its issue. The Hub keeps a
+digest of your words in its database and the words in the independent evidence
+store.
+
+`--applied` needs the `github` source of this Hub, whose token must be able to
+read the repository. When someone has moved the branch since, put it back on
+the reserved commit and run the command again.
+
+The command refuses a launch, because the server cannot see the processes of a
+host. Restart the host's machine instead. Until it has restarted, the launch
+keeps its issue held.
 
 ## PostgreSQL setup
 

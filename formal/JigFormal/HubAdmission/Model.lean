@@ -204,6 +204,12 @@ inductive Evidence where
   | operatorResolved
   deriving DecidableEq, Repr
 
+/-- The proofs that still settle an escalated effect: the write was made, or
+    the launch is fenced. Anything weaker leaves it to an administrator. -/
+def Evidence.settlesEscalated : Evidence → Bool
+  | .confirmedApplied | .runtimeFence => true
+  | _ => false
+
 /-- An administrator's `admin.effect.resolve` decision. The proofs it needs
     are read from the state, never from the request. -/
 inductive AdminDecision where
@@ -467,7 +473,8 @@ def settle (s : State) (r : Nat) (o : Outcome) : State × Decision :=
 def reconcileWith (f : Fault) (s : State) (r : Nat) : Evidence → State × Decision
   | .confirmedApplied =>
     if s.resKind r = .externalWrite ∧ s.journal r = .handoffStarted ∧
-        s.phase r = .possiblySent then settle s r .confirmedApplied
+        (s.phase r = .possiblySent ∨ s.phase r = .escalated) then
+      settle s r .confirmedApplied
     else (s, .refused .reconciliationProofInvalid)
   | .definiteRefusal =>
     if s.journal r = .handoffStarted ∧ s.launches r = 0 ∧
@@ -657,7 +664,8 @@ def stepWith (f : Fault) (s : State) : Event → State × Decision
   | .reconcile r inv a ev =>
     if ev = .operatorResolved then (s, .refused .invalidRequest)
     else if s.phase r ≠ .possiblySent ∧ s.phase r ≠ .possiblyStarted ∧
-        s.phase r ≠ .running then
+        s.phase r ≠ .running ∧
+        ¬(s.phase r = .escalated ∧ ev.settlesEscalated = true) then
       (s, .refused .reconciliationProofInvalid)
     else if s.invocation r ≠ some inv ∨ s.resAttempt r ≠ a then
       (s, .refused .reconciliationProofInvalid)
@@ -1025,13 +1033,21 @@ def Event.adminResolves (r : Nat) : Event → Bool
   | .adminResolve k _ => k == r
   | _ => false
 
-/-- An escalated effect leaves escalation only through `admin.effect.resolve`. -/
-theorem escalation_resolved_only_by_admin (s : State) (hs : Safe s) (e : Event) (r : Nat)
-    (h : s.phase r = .escalated) :
-    (step s e).1.phase r ≠ .escalated → e.adminResolves r = true := by
+/-- The event is `effect.reconcile` for reservation `r`, with a proof that
+    still settles an escalated effect. -/
+def Event.provesEscalated (r : Nat) : Event → Bool
+  | .reconcile k _ _ ev => k == r && ev.settlesEscalated
+  | _ => false
+
+/-- An escalated effect leaves escalation only through `admin.effect.resolve`,
+    or by the proof that the write was made or that the launch is fenced. -/
+theorem escalation_resolved_only_by_admin_or_proof (s : State) (hs : Safe s) (e : Event)
+    (r : Nat) (h : s.phase r = .escalated) :
+    (step s e).1.phase r ≠ .escalated →
+      e.adminResolves r = true ∨ e.provesEscalated r = true := by
   have hf : s.phase s.next = .free := (hs.1 s.next).1 (Nat.le_refl _)
   cases e <;> simp only [step, stepWith, settle, reconcileWith, grantOk] <;>
-    (repeat' split) <;> grind [upd, Event.adminResolves]
+    (repeat' split) <;> grind [upd, Event.adminResolves, Event.provesEscalated]
 
 /-- A result bound to another invocation or an older attempt cannot settle
     this reservation. -/

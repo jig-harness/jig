@@ -42,9 +42,9 @@ and composes these existing pieces:
   and the shared `Tracker` interface
   (`plugin/shared/tracker/port.ts`);
 - deterministic CI infrastructure classification (`plugin/shared/ci-infra.ts`),
-  CI log parsing (`plugin/skills/fix-ci/scripts/parse-ci-log.ts`,
+  CI log parsing (`packages/harness/src/skills/fix-ci/parse-ci-log.ts`,
   `plugin/shared/ci-log.ts`), the [fresh-base probe](../GLOSSARY.md)
-  (`plugin/skills/fix-ci/scripts/probe-base.ts`), and the bounded debugging
+  (`packages/harness/src/skills/fix-ci/probe-base.ts`), and the bounded debugging
   protocol and [evidence record](../GLOSSARY.md) of
   [verify-and-debug.md](verify-and-debug.md) (plan item 28,
   [#240](https://github.com/jig-harness/jig/issues/240));
@@ -165,7 +165,7 @@ Evidence handling and identity normalization live in shared plugin modules
   [scheduled-failure-reconciliation.md § Evidence handling](scheduled-failure-reconciliation.md#evidence-handling),
   and apply here unchanged.
 - **Versioned cause fingerprint.** Sanitized diagnostics extracted via
-  `plugin/skills/fix-ci/scripts/parse-ci-log.ts` and `plugin/shared/ci-log.ts`
+  `packages/harness/src/skills/fix-ci/parse-ci-log.ts` and `plugin/shared/ci-log.ts`
   reduce to a deterministic [cause fingerprint](../GLOSSARY.md) containing:
   - the normalization schema version (so rule changes require an explicit
     migration rather than silently splitting existing issues);

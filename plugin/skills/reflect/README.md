@@ -309,7 +309,7 @@ business.
 **The conformance suite** checks a store command against all of this:
 
 ```sh
-bun "<skill-dir>/scripts/store-contract.ts" --command "<command> <its options>" [--bulk <events>]
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill reflect store-contract --command "<command> <its options>" [--bulk <events>]
 ```
 
 Point the command at a fresh, empty store. The suite appends findings and
@@ -376,7 +376,7 @@ integration's secret as `NOTION_TOKEN`, then create the database under that
 page:
 
 ```sh
-bun "<skill-dir>/scripts/notion-store.ts" init --parent <page id or link>
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill reflect notion-store init --parent <page id or link>
 ```
 
 It creates the database with its properties and views (*All changes*,
@@ -436,7 +436,7 @@ not create.
   yet merged, and otherwise its latest decision, so filters and boards on
   Status work. A property write that fails leaves the events stored and says
   so on standard error; the next append, of any event, or
-  `bun "<skill-dir>/scripts/notion-store.ts" --database <id> repair` recomputes them.
+  `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill reflect notion-store --database <id> repair` recomputes them.
 - **A status changed by hand is kept and surfaced.** The store also writes
   the Status it computed to a property no view shows, *Computed status*.
   Before every property update, `repair` included, a Status that differs from
@@ -547,7 +547,7 @@ the command above).
   next write. The store never closes, reopens, relabels or edits anything
   else. An update that fails leaves the events stored and says so on
   standard error; the next append, of any event, or
-  `bun "<skill-dir>/scripts/github-store.ts" --repository <owner/name> repair`
+  `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill reflect github-store --repository <owner/name> repair`
   recomputes it.
 - **Retries and races are harmless.** `append` reads the store before
   writing and does not write an event whose exact text is already there, so
@@ -600,13 +600,13 @@ Only when reflection is on; when it is off nothing below happens.
 
 | Script | What it does |
 |--------|--------------|
-| `scripts/journal.ts` | `note`, `revise`, `drop`, `unsent`, `park`, `path`: capture in the worktree's journal |
-| `scripts/reflect.ts` | `status`, `gather`, `plan`, `contribute`: the script half of the procedure. `gather` includes seeded classes alongside stored classes. `hotspots` records conflict hotspots in the journal |
-| `scripts/store.ts` | One store operation against the configured store, under its deadline |
-| `scripts/filesystem-store.ts` | The filesystem store, behind the contract |
-| `scripts/notion-store.ts` | The Notion store, behind the contract, with `init` and `repair` |
-| `scripts/github-store.ts` | The GitHub store, behind the contract, with `repair` |
-| `scripts/store-contract.ts` | The conformance suite |
+| `journal.ts` | `note`, `revise`, `drop`, `unsent`, `park`, `path`: capture in the worktree's journal |
+| `reflect.ts` | `status`, `gather`, `plan`, `contribute`: the script half of the procedure. `gather` includes seeded classes alongside stored classes. `hotspots` records conflict hotspots in the journal |
+| `store.ts` | One store operation against the configured store, under its deadline |
+| `filesystem-store.ts` | The filesystem store, behind the contract |
+| `notion-store.ts` | The Notion store, behind the contract, with `init` and `repair` |
+| `github-store.ts` | The GitHub store, behind the contract, with `repair` |
+| `store-contract.ts` | The conformance suite |
 
 ## Left out
 

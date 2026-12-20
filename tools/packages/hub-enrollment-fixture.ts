@@ -28,12 +28,14 @@ import {
   type Enrollment,
   openEnrollmentState,
 } from "../../packages/dispatcher/src/enrollment/state.ts";
+import type { HubIdentityOptions } from "../../packages/hub/src/identity/context.ts";
 import { createHubIdentity } from "../../packages/hub/src/identity/index.ts";
 import {
   EMPTY_RECOVERY_CHECKPOINT,
   type HostedRecoveryLog,
 } from "../../packages/hub/src/recovery-log/port.ts";
 import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
+import type { HubHandler } from "../../packages/hub/src/server/types.ts";
 import { recoverHubStorage } from "../../packages/hub/src/storage/index.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
 import { feedReads } from "../../packages/hub/src/viewer/feed-reads.ts";
@@ -103,9 +105,16 @@ export async function openHub(
     readonly seed?: string;
     readonly signingKey?: KeyObject;
     readonly hostPackage?: string;
+    readonly offeredTarget?: Parameters<
+      typeof createHubIdentity
+    >[0]["offeredTarget"];
+    /** Stands in for the feed, which nothing else of the Hub serves. */
+    readonly feed?: HubHandler;
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
     /** The repositories bound to this Hub. */
     readonly repositories?: WorkReadOptions["repositories"];
+    /** What the Hub reads of GitHub when an owner decides an effect. */
+    readonly forge?: HubIdentityOptions["forge"];
   } = {},
 ) {
   const config = {
@@ -151,8 +160,12 @@ export async function openHub(
       dashboardOrigin: ORIGIN,
       now: scratch.clock.now,
       frontSecret: FRONT_SECRET,
+      ...(options.forge ? { forge: options.forge } : {}),
       random,
       ...(options.repositories ? { repositoryOf } : {}),
+      ...(options.offeredTarget
+        ? { offeredTarget: options.offeredTarget }
+        : {}),
     });
     const views = {
       hub,
@@ -192,6 +205,9 @@ export async function openHub(
       auth: identity.auth,
       handlers: {
         ...identity.handlers,
+        ...(options.feed
+          ? { host: { ...identity.handlers.host, "host.feed": options.feed } }
+          : {}),
         feed: { ...identity.handlers.feed, ...viewReads },
         auth: { ...identity.handlers.auth, ...viewReads },
       },
@@ -243,10 +259,10 @@ export async function openHub(
     async restart(
       port = 0,
       reason?: "reconcile" | "restore",
-      whileStopped?: () => void,
+      whileStopped?: () => void | Promise<void>,
     ) {
       await stop();
-      whileStopped?.();
+      await whileStopped?.();
       running = await start(port, reason);
     },
     async [Symbol.asyncDispose]() {
@@ -340,14 +356,19 @@ export const hello = (previousIncarnation?: string) => ({
 });
 
 /** A host with its own private directory and the program's own client. */
-export function openHost(scratch: Scratch, hub: TestHub, name = "host") {
+export function openHost(
+  scratch: Scratch,
+  hub: TestHub,
+  name = "host",
+  hostPackage = HOST_PACKAGE,
+) {
   const state = openEnrollmentState(
     join(scratch.directory, name),
     hub.pin.instanceId,
   );
   return {
     state,
-    ...hostLifecycle(state, HOST_PACKAGE, scratch.clock),
+    ...hostLifecycle(state, hostPackage, scratch.clock),
     /** Join and let the administrator approve what the host displays. */
     join: (
       asked: JoinRequest = request,

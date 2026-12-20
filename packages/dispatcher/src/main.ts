@@ -1,8 +1,7 @@
 // Scope: the dispatcher of an execution host. Its enrollment commands join,
-// inspect and leave a hub, and its publisher's commands show and approve what
-// waits to be pushed. Routing is still a stand-in: it routes one built-in
-// work order and prints the result, so the build checks have a self-contained
-// artifact to install and run (packages/README.md).
+// inspect and leave a hub. Host commands manage attempts and publisher
+// commands show and approve proposals. Without a command the program routes
+// one built-in work order for the artifact checks (packages/README.md).
 import { readFileSync } from "node:fs";
 import { MESSAGE_KINDS, PROTOCOL_VERSION, type WorkOrder } from "@jig/protocol";
 import { enroll, isEnrollment } from "./enrollment/cli.ts";
@@ -11,8 +10,9 @@ import {
   runAntigravityFixtureScenario,
 } from "./handlers/admit-antigravity-workload.ts";
 import { routeWorkOrder } from "./handlers/route-work-order.ts";
+import { host, isHostCommand } from "./host/cli.ts";
+import { host as hostBinding } from "@jig/protocol/bindings/host";
 import { isPublication, publication } from "./publisher/cli.ts";
-import { host } from "@jig/protocol/bindings/host";
 import { worker, runSteps } from "@jig/protocol/bindings/worker";
 
 const order: WorkOrder = { id: "order-1", task: "check", attempt: 1 };
@@ -20,7 +20,7 @@ const order: WorkOrder = { id: "order-1", task: "check", attempt: 1 };
 // The dispatcher's host and worker bindings. Given the path of a file of steps
 // (packages/README.md), the installed program writes and reads those messages
 // through them and prints the results.
-const bindings = { host, worker };
+const bindings = { host: hostBinding, worker };
 const steps = process.argv[2];
 
 function runAntigravityFixtureFlag(fixturePath: string | undefined): void {
@@ -68,6 +68,7 @@ function runAntigravityFixtureFlag(fixturePath: string | undefined): void {
 
 if (isEnrollment(steps)) await enroll(steps, process.argv.slice(3));
 else if (isPublication(steps)) publication(steps, process.argv.slice(3));
+else if (isHostCommand(steps)) await host(steps, process.argv.slice(3));
 else if (steps === undefined)
   console.log(
     JSON.stringify({

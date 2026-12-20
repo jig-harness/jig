@@ -109,6 +109,35 @@ describe("findPassChild — the pure exclusion-list-plus-walk", () => {
     }
   });
 
+  it("a helper script the standalone harness runs → false, in both the launcher's and the installed program's form", () => {
+    const launcher = [
+      "/home/dev/.bun/bin/bun",
+      "--no-env-file",
+      "--config=/p/runtime/bunfig.toml",
+      "/p/runtime/standalone-harness.ts",
+      "--",
+    ];
+    const installed = ["/home/dev/.jig/harness/7-abc/jig"];
+    for (const start of [launcher, installed]) {
+      const words = [...start, "skill", "resolve-review-comments"];
+      const argv = [...words, "await-round", "12", "--once"];
+      const driver = { pid: DRIVER, ppid: 1, args: "drive.ts" };
+      const child = { pid: 101, ppid: DRIVER, args: argv.join(" ") };
+      expect(findPassChild(DRIVER, [driver, child])).toBe(false);
+      expect(findPassChild(DRIVER, [driver, { ...child, argv }])).toBe(false);
+    }
+  });
+
+  it("an agent whose prompt names the harness's command is still a pass", () => {
+    const prompt =
+      "run bun /p/runtime/standalone-harness.ts -- skill drive-pr drive-state";
+    const driver = { pid: DRIVER, ppid: 1, args: "drive.ts" };
+    const argv = ["claude", "-p", prompt];
+    const child = { pid: 101, ppid: DRIVER, args: argv.join(" ") };
+    expect(findPassChild(DRIVER, [driver, child])).toBe(true);
+    expect(findPassChild(DRIVER, [driver, { ...child, argv }])).toBe(true);
+  });
+
   it("a single descendant that is NOT a skill helper script → true", () => {
     const rows: ProcRow[] = [
       { pid: DRIVER, ppid: 1, args: "drive.ts" },
