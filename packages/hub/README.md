@@ -541,8 +541,9 @@ refusal.
 - An issue that moves to another visible team leaves a `stale-unverified` row
   in the old team. The Hub reads it again every hour, and only a scan that finds
   the issue in no visible team removes it.
-- The last page of a scan marks every row it missed in one transaction, however
-  many there are.
+- One write settles at most 200 of the rows a whole scan missed. The rest
+  follow right after it, so a page read in between can still show some of them
+  as current.
 
 The [installed walkthrough](../../tools/packages/hub-sources-program.test.ts)
 sends signed, forged and repeated deliveries to the installed Hub, ends it
@@ -667,7 +668,9 @@ one write and the rest right after it or at the next start. A scan that began
 before another one of the same scope and ended after it changes no row. A row
 is removed only in one of two ways:
 
-- The Hub reads the item itself and finds it absent.
+- The Hub reads the item itself and finds it absent. It asks about the missed
+  rows when the scan ends, and every five minutes while the boundary lives about
+  those it could not read. A later whole scan of the scope ends this.
 - The last page carries a snapshot of the whole scope, signed with a key in
   `snapshotKeys`.
 

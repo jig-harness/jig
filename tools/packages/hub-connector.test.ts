@@ -4,6 +4,7 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 import { describe, expect, spyOn, test } from "bun:test";
 import { createHubTransport } from "../../packages/integration/src/hub-transport.ts";
+import { createScriptedClock } from "../../packages/hub/src/core/__tests__/scripted-clock.ts";
 import type { IntakeTransport } from "../../packages/integration/src/intake.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import { digestBytes } from "../../packages/hub/src/recovery-log/integrity.ts";
@@ -467,6 +468,43 @@ describe("an inventory", () => {
     scratch.advance(15 * 60_000);
     await hub.restart();
     await Bun.sleep(50);
+    expect(missing).toHaveLength(2);
+  });
+
+  test("is asked about again while its boundary lives, unless a later one is whole", async () => {
+    using scratch = enrollmentScratch();
+    const clock = createScriptedClock();
+    const missing: string[] = [];
+    await using hub = await openHub(scratch, "hub", {
+      connectors: {
+        clock: { ...clock, wallMs: scratch.clock.now },
+        sources: {
+          wake: () => undefined,
+          confirmMissing: (scan) => missing.push(scan.scanBoundaryId),
+        },
+      },
+    });
+    const connector = await enrollConnector(scratch, hub);
+    await knowIssues(hub, ["a", "b"]);
+    const earlier = await connector.scan();
+    const later = await connector.scan();
+    await submit(connector, page(later, 1, ["a"], true));
+    await submit(connector, page(earlier, 1, ["a"], true));
+    missing.length = 0;
+
+    const pass = async (ms: number) => {
+      for (let passed = 0; passed < ms; passed += 30_000) {
+        await until(() => clock.pendingSleeps() > 0);
+        scratch.advance(30_000);
+        await clock.advance(30_000);
+      }
+      await until(() => clock.pendingSleeps() > 0);
+    };
+    await pass(4 * 60_000);
+    expect(missing).toEqual([]);
+    await pass(60_000);
+    expect(missing).toEqual([later.scanBoundaryId]);
+    await pass(10 * 60_000);
     expect(missing).toHaveLength(2);
   });
 

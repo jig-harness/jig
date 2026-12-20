@@ -44,6 +44,9 @@ export interface ConnectorIntake {
 
 /** How long a notice that could not be finished waits for another try. */
 const SWEEP_MS = 30_000;
+/** How many sweeps pass until the Hub asks its sources again about the rows a
+ * connector's scan missed: five minutes, a third of the life of a boundary. */
+const SWEEPS_PER_RESUME = 10;
 
 export function connectConnectors(
   options: ConnectorIntakeOptions,
@@ -101,7 +104,8 @@ export function connectConnectors(
     if (!scan.attested) sources?.confirmMissing(scan);
   }
 
-  /** Ask again about the rows that live scans of connectors missed. */
+  /** Ask again about the rows that live scans of connectors missed. An earlier
+   * process may have stopped, or a source may not have answered. */
   function resume(partition: string): void {
     for (const scan of storage.openInventoryScans(partition, nowMs()))
       if (scan.issuedTo !== null)
@@ -109,8 +113,8 @@ export function connectConnectors(
   }
 
   async function sweep(): Promise<void> {
-    await eachPartition(resume);
-    while (!signal.aborted) {
+    for (let sweeps = 0; !signal.aborted; sweeps += 1) {
+      if (sweeps % SWEEPS_PER_RESUME === 0) await eachPartition(resume);
       await eachPartition(finish);
       await clock.sleep(SWEEP_MS, signal);
     }

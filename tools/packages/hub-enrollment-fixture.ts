@@ -104,7 +104,7 @@ export async function openHub(
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
     /** What the configuration says about connectors, and the Hub's readers. */
     readonly connectors?: Partial<
-      Pick<ConnectorIntakeOptions, "config" | "sources">
+      Pick<ConnectorIntakeOptions, "config" | "sources" | "clock">
     >;
   } = {},
 ) {
@@ -151,9 +151,9 @@ export async function openHub(
     const connectors = connectConnectors({
       config: { repositories: [], snapshotKeys: [] },
       sources: undefined,
+      clock: { ...createSystemClock(), wallMs: scratch.clock.now },
       ...options.connectors,
       storage: hub,
-      clock: { ...createSystemClock(), wallMs: scratch.clock.now },
       onDefect: (defect) => defects.push(defect),
     });
     const head = EMPTY_RECOVERY_CHECKPOINT;

@@ -123,6 +123,9 @@ async function withStore(
       credentialId?: string,
       recordedAtMs?: number,
     ) => ReturnType<typeof submit>;
+    /** Retain the page stored for a pull again for the pulls that follow it,
+     * each received a millisecond later. */
+    repeat: (prNumber: number, copies: number) => void;
     retained: () => { pages: number; bytes: number };
     events: () => unknown[][];
     /** The bytes the last batch added to the recovery log. */
@@ -153,6 +156,16 @@ async function withStore(
           observation,
         })),
         credentialId,
+      );
+    },
+    repeat: (prNumber, copies) => {
+      f.db.run(
+        `WITH RECURSIVE copy(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM copy WHERE n<?)
+        INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
+        SELECT p,family,json_set(entity,'$[0]',?+n),revision,binding,occurred_ms+n,body
+        FROM event_record,copy
+        WHERE family='connector-slice' AND json_extract(entity,'$[0]')=?`,
+        [copies, prNumber, prNumber],
       );
     },
     retained: () => {
@@ -221,43 +234,40 @@ test("one credential's incomplete snapshots of a pull stop growing in rows and b
 }, 60_000);
 
 test("one credential's pages across pulls stay within the partition bound", async () => {
-  await withStore(async ({ save, retained, events }) => {
+  await withStore(async ({ save, repeat, retained, events }) => {
     const [first, last] = historyPages(1, { prNumber: 999 });
     expect(await save([first], "other")).toMatchObject({ ok: true });
-    for (let batch = 0; batch < 100; batch++)
+    const send = async (
+      firstPull: number,
+      count: number,
+      body: Events,
+      recordedAtMs: number,
+    ) =>
       expect(
         await save(
-          Array.from({ length: 50 }, (_, n) => {
-            const prNumber = batch * 50 + n + 1_000;
+          Array.from({ length: count }, (_, n) => {
+            const prNumber = firstPull + n;
             return report(
               1,
-              [],
+              body,
               { digest: fakeDigest(prNumber), page: 0, totalPages: 2 },
               { prNumber },
             );
           }),
           "reader",
-          NOW_MS + batch,
+          recordedAtMs,
         ),
       ).toMatchObject({ ok: true });
+
+    await send(1_000, 1, [], NOW_MS);
+    repeat(1_000, 4_090);
+    await send(6_000, 50, [], NOW_MS + 5_000);
     // The other credential's page is counted apart and was not displaced.
     expect(retained().pages).toBe(4096 + 1);
-    for (let batch = 0; batch < 45; batch++)
-      expect(
-        await save(
-          Array.from({ length: 20 }, (_, n) => {
-            const prNumber = batch * 20 + n + 10_000;
-            return report(
-              1,
-              fullPage,
-              { digest: fakeDigest(prNumber), page: 0, totalPages: 2 },
-              { prNumber },
-            );
-          }),
-          "reader",
-          NOW_MS + 1_000 + batch,
-        ),
-      ).toMatchObject({ ok: true });
+
+    await send(10_000, 1, fullPage, NOW_MS + 6_000);
+    repeat(10_000, 690);
+    await send(11_000, 50, fullPage, NOW_MS + 7_000);
     expect(retained().bytes).toBeGreaterThan(31 * MEBIBYTE);
     expect(retained().bytes).toBeLessThanOrEqual(32 * MEBIBYTE + 1024);
     expect(await save([last], "other")).toMatchObject({ ok: true });

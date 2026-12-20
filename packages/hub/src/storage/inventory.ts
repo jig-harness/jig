@@ -409,13 +409,15 @@ function appendScan(
   });
 }
 
-/** Whether this direct read settles that the item is gone. */
+/** Whether this direct read settles that the item is gone. A later whole scan
+ * may have seen it since this one began. */
 function provesAbsence(
   tx: Queries,
   scan: InventoryScan,
   input: InventoryDeletion,
 ): boolean {
   return (
+    !isSuperseded(tx, scan) &&
     latestWatermark(tx, input.captured) === input.captured.watermark &&
     scan.completedAtMs !== null &&
     input.verifiedAtMs >= scan.completedAtMs &&
@@ -698,7 +700,7 @@ export function inventoryOperations<Result>(
 
     /** The complete scans of a partition that still have something to do: rows
      * to settle, or a live boundary under which the Hub may ask about the rows
-     * a connector missed. */
+     * a connector missed. No later whole scan may have superseded the latter. */
     openInventoryScans(
       partition: string,
       nowMs: number,
@@ -717,11 +719,13 @@ export function inventoryOperations<Result>(
                 WHERE p=scan.p AND family=scan.family AND entity=scan.entity)
               ORDER BY occurred_ms,entity`,
           )
-          .flatMap(({ entity }) => readScan(db, p, entity) ?? []),
+          .flatMap(({ entity }) => readScan(db, p, entity) ?? [])
+          .filter((scan) => scan.settling !== null || !isSuperseded(db, scan)),
       );
     },
 
-    /** Rows a complete scan missed, in item order. Pass the last item as
+    /** Rows a complete scan missed, in item order, unless a later whole scan of
+     * the scope superseded it. Pass the last item as
      * `after` to go past the ones a read could not settle. */
     inventoryDeletionCandidates(
       partition: string,
@@ -735,7 +739,7 @@ export function inventoryOperations<Result>(
       const from = after === undefined ? "" : identifier(after);
       return readQuery(() => {
         const scan = readScan(db, p, id);
-        if (!scan?.complete) return [];
+        if (!scan?.complete || isSuperseded(db, scan)) return [];
         const { sourceId } = scopeSql(scan.scope);
         return db
           .all<{ item: string; source_id: string; evidence_rev: bigint }>(

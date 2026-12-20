@@ -441,6 +441,29 @@ test("a scan that began earlier and ends later changes no row", () => {
   expect(marks(store)).toEqual(settled);
 });
 
+test("a scan's deletions end when a later scan of its scope is whole", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  seed(store, ["a", "b"]);
+  store.startInventoryScan(start);
+  store.startInventoryScan({ ...start, scanBoundaryId: "later" });
+  store.recordInventoryPage(last(1, ["a"]));
+  expect(candidates(store)).toEqual(["b"]);
+  const absent = deletion(store, "b");
+  store.recordInventoryPage({
+    ...last(1, ["a", "b"]),
+    scanBoundaryId: "later",
+  });
+  expect(store.confirmInventoryDeletion(absent)).toEqual(
+    refused("stale-evidence"),
+  );
+  expect(candidates(store)).toEqual([]);
+  expect(marks(store)).toEqual([
+    [key("a"), "current"],
+    [key("b"), "current"],
+  ]);
+});
+
 test("a scan that could not end within its page limit is refused at once", () => {
   using f = fixture();
   using store = openHubStorage(f.config);
