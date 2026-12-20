@@ -181,15 +181,17 @@ class Gathered {
   readonly nodes: unknown[] = [];
   cursor: string | null = null;
   done = false;
+  readonly #seen = new Set<string | null>();
 
   /** Take the list's part of one page. False when the page does not hold its
-   * nodes, or does not say whether the list goes on. A finished list ignores
-   * later pages. */
+   * nodes, does not say whether the list goes on, or names a page that was
+   * already asked for. A finished list ignores later pages. */
   add(connection: unknown): boolean {
     if (this.done) return true;
     const nodes = nodesOf(connection);
     const next = nextCursor(connection);
-    if (!nodes || next === undefined) return false;
+    if (!nodes || next === undefined || this.#seen.has(next)) return false;
+    this.#seen.add(next);
     this.nodes.push(...nodes);
     this.done = next === null;
     this.cursor = next ?? this.cursor;

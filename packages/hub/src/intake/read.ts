@@ -7,6 +7,7 @@ import {
   governedCall,
   type SendResult,
 } from "../core/governed-call.ts";
+import { bounded } from "../core/bounded-wait.ts";
 import { type Deadline, startDeadline } from "../core/clock.ts";
 import { type Outcome, failed, ok } from "../core/outcome.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
@@ -159,7 +160,22 @@ export function startRead(
 
   /** The generation the source is served at, which no page may change. */
   async function verified(): Promise<ReadOutcome<number>> {
-    const answer = await source.scope.check(subject);
+    let thrown: string | undefined;
+    // The registry keeps its own limits, and they can outlast this read.
+    const checked = await bounded(clock, deadline, async () => {
+      try {
+        return await source.scope.check(subject);
+      } catch (error) {
+        thrown = faultKind(error);
+        throw error;
+      }
+    });
+    if (checked.kind === "threw") return unread("defect", null, thrown);
+    if (checked.kind !== "done")
+      return unread(
+        checked.kind === "deadline" ? "deadline-passed" : "cancelled",
+      );
+    const answer = checked.value;
     if (answer.kind === "unavailable")
       return unread("scope-unverified", null, answer.cause);
     if (answer.kind === "outside") return unread("outside-scope");
