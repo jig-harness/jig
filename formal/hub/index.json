@@ -2010,10 +2010,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "6a47e863f77ff025a9bc04461d03837be92ffd22585e38516124202bc072cc8b",
+      "specSha256": "ed3805889b6bcb942939911d55d1a0c6a2311a0f0f4d53bbe69feb5d66e817b4",
       "disposition": "modeled",
       "rules": ["dependency-recovery"],
-      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state; the decisions the models cover are unchanged."
+      "unchangedReason": "Page retention, quota limits and how long a connector's dispute row stays open are storage bounds outside the models' state; the decisions the models cover are unchanged."
     },
     {
       "id": "OP-SRC-05",

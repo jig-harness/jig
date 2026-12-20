@@ -205,7 +205,8 @@ One session carries one order:
    verified. A stale, foreign or changed checkout launches nothing; a tool or
    plugin that changed since the handshake also refuses the order, and ends
    the session with exit code 4. The worktree holds no file the commit does
-   not name, except [installed dependencies](#installed-dependencies). The
+   not name, except [installed dependencies](#installed-dependencies), and
+   shares no file of it with another place by a hard link. The
    check does not lock the checkout: the dispatcher keeps every other writer
    out of a worktree it hands over. The snapshot must be read-only and have
    the order's digest, revision, generation and commits.
@@ -214,8 +215,9 @@ One session carries one order:
    plugin's directory as the only place to read the procedure from. It runs
    without the settings, rules and MCP (Model Context Protocol) servers of
    the person and of the checkout. Its output never reaches the session.
-   Managed Claude Code orders are refused until the real CLI's settings and
-   hook boundary is verified; managed write orders run on Codex. An opt-in
+   Managed Claude Code runs on Linux in [an isolation the harness builds and
+   checks](#the-agents-isolation). Managed Codex orders are refused until
+   Codex has the same proof. An opt-in
    native Antigravity CLI tool (`antigravity`, invoking `agy -p` `>= 1.5.30`
    inside `--sandbox` with an ephemeral least-privilege read-only `--settings`
    file, isolated `0700` user profile and verified native login) is disabled by
@@ -258,8 +260,8 @@ find depends on the system:
 A dispatcher that must rule out every such process, on any system, runs the
 harness in a container or another boundary it can end as a whole.
 
-When the harness is killed by force (`SIGKILL`), it ends nothing: the
-dispatcher owns that case too. The harness itself exits even when a process
+When the harness is killed by force (`SIGKILL`), it ends nothing but an
+[isolated agent](#the-agents-isolation): the dispatcher owns that case too. The harness itself exits even when a process
 it could not end still holds the agent's output.
 
 Two variables are internal to the harness and nobody else's to set:
@@ -267,18 +269,80 @@ Two variables are internal to the harness and nobody else's to set:
 harness started inside a managed worker to take no order, start no local run
 and install nothing.
 
-The agent's environment is a short list of names: the paths and locale a
-program needs, a proxy, and the model account's own variables. Tokens for a
-forge or a tracker, an SSH agent and variables that load code are not on it,
-and git and gh are pointed away from the person's configuration. Git may use
-no transport but local files (`GIT_ALLOW_PROTOCOL=file`), so an ordinary
-command in the agent does not carry a push through a key file in the home
-folder. That variable is inherited, not enforced: an agent with shell access
-can unset it. **The boundary is the dispatcher's to set:** the harness does
-not isolate the file system or the network, so a dispatcher runs it as a
-user, or in a container, whose home holds no credentials and that reaches no
-forge; managed work runs on Codex, whose `workspace-write` sandbox denies
-network access.
+### The agent's isolation
+
+The harness isolates the agent itself, and the dispatcher does not: the program
+that starts the agent is the only one that can check what it starts it in. It
+uses [bubblewrap](https://github.com/containers/bubblewrap), a program that
+starts another one with its own view of the file system, processes and network.
+It must be installed at `/usr/bin/bwrap`, changeable by root alone, and the
+system must let it make user namespaces. There is no other way yet, so managed
+Claude Code is refused on macOS and Windows.
+
+| The agent has | It does not have |
+| --- | --- |
+| The worktree and the output directory, to write | Any other worktree or the rest of the repository's checkout |
+| The snapshot, the plugin and the agent tool, to read | The person's home, and so no SSH key, `~/.config/gh`, agent settings or Git credential |
+| The system's programs in `/usr`, to read | Programs installed in the person's home, such as a runtime manager's |
+| A home and a `/tmp` of its own, in memory and gone afterwards | The sockets of systemd, D-Bus and containers |
+| A git directory of its own, which reads all of the repository's objects | The repository's configuration, hooks and remotes, and the names of its other branches |
+| The address of its model | Any other address, a forge or a package registry included |
+| Its own processes | A process outside to see or to signal |
+
+The objects are the repository's whole history: an agent that looks for them
+can read what other branches committed. It can stage and commit in its git
+directory, and nothing of that reaches the repository: the harness takes the
+patch from the output directory. It reaches its model through the harness,
+which connects it to that one host and port and refuses the rest. Dependencies
+therefore have to be
+[installed before the handover](#installed-dependencies).
+
+The first program inside is the harness again. It reads from the running system
+whether the isolation holds: separate processes without privileges, exactly the
+expected mounts and each of them showing the file or directory it should, none
+of the private places, no variable that is not on the list or has another
+value, and a way out that refuses every installed forge. It says the result on
+standard error, as `jig: isolation verified: ...` or
+`jig: isolation refused: <property>: <reason>`, and starts the agent only after
+the first. A refusal ends the order as `dependency-unavailable`. The agent also
+ends when the harness is killed by force; a folder named `jig-agent-*`
+then stays in the temporary directory, with whatever the agent wrote into its
+git directory, and the dispatcher or a person removes it.
+
+**The sign-in.** The operator gives the harness one of these variables, and the
+harness passes it to the agent's environment and nowhere else:
+
+- `CLAUDE_CODE_OAUTH_TOKEN`: a subscription account's token, from
+  `claude setup-token`;
+- `ANTHROPIC_API_KEY`, or `ANTHROPIC_AUTH_TOKEN` with `ANTHROPIC_BASE_URL`
+  (an `https` address), for an account billed by use or a gateway.
+
+For a dispatcher that runs as a systemd service, put the line
+`CLAUDE_CODE_OAUTH_TOKEN=...` into a file outside every checkout that only the
+service's user can read (mode `0600`), and name the file in the unit's
+`EnvironmentFile=`. The dispatcher must pass the variable on to `jig stdio`.
+Every process of the service then has it in its environment, which other
+processes of the same user can read. Without one the order is refused. The
+files that `claude` itself signs in with are never read, copied or shown to
+the agent, because they can hold sign-ins for other services. The harness
+blanks the value in what it passes on from standard error. If it finds the
+value in a result or artifact it discards the attempt's output and refuses
+the proposal. It also refuses usage that names the value as a model.
+
+What this does not close: the agent can read its own model sign-in, as any
+program can that uses one. It can send it only to the model's host, but could
+disguise it in a proposal. The harness does not look at what the agent sends to
+the model's address, so `ANTHROPIC_BASE_URL` must name a service that it is
+safe to let the agent send anything to. No filter limits which system calls the
+agent makes. A model host that is reached only through a proxy is not supported.
+
+An agent on a tool that the harness does not isolate gets a short list of
+variables: the paths and locale a program needs, a proxy, and the model
+account's own. Tokens for a forge or a tracker, an SSH agent and variables that
+load code are not on it, and git and gh are pointed away from the person's
+configuration. Git may use no transport but local files
+(`GIT_ALLOW_PROTOCOL=file`). These variables are inherited, not enforced, so
+for such a tool the boundary is still the dispatcher's to set.
 
 ### Installed dependencies
 
@@ -717,13 +781,19 @@ an artifact imports anything but the allowed built-in modules.
 
 The [private reporting poller](integration/README.md) runs where the sources
 are reachable. Its checkpoint can contain source data. Keep it private and
-give one process at a time access to it.
+give one process at a time access to it. The checkpoint also keeps the ranges
+the poller could not read or send, until a
+[repair](integration/README.md#repair-a-gap) covers them.
 
 On the Hub, `createSourceIntakeHandlers` supplies the tracker, forge and
-continuous integration handlers for `startHub`. The caller supplies the
-active grant lookup. The handlers check the whole batch and repeat the
-permission check inside the storage transaction. Reports remain unverified
-and cannot authorize work.
+continuous integration handlers for `startHub`. The caller supplies the storage
+from `openHubStorage` and the active grant lookup. The handlers check the whole
+batch and repeat the permission check inside the storage transaction. Reports
+remain unverified and cannot authorize work. A history that contradicts an
+earlier report is shown as unknown until a trusted read, which the Hub makes of
+the source itself, settles it. Ask `liveApproval` each time an approval is
+about to be used: it refuses a decision that has expired or that was made for
+another head, base or set of requirements.
 
 The handlers hold each credential to the
 [intake quota](../design/hub-protocol/catalog-identity-and-sources.md#intake-quota)

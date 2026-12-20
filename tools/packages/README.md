@@ -198,8 +198,9 @@ allow-list of built-ins (`node:fs`, `node:path`, `node:crypto` and a few more;
 `node:process`, whose import would hand out a loader under another name; code
 reads the `process` global; `EXTRA_MODULES` names the exceptions with their
 reasons: `@jig/harness` may import `node:child_process`, because it starts the
-agent tools, and `node:async_hooks` and `bun:sqlite`, because its governed
-GitHub transport records each call's caller, budget and cost; and `@jig/hub`
+agent tools, `node:async_hooks` and `bun:sqlite`, because its governed
+GitHub transport records each call's caller, budget and cost, and `node:net`,
+because it passes an isolated agent's connections on to its model; and `@jig/hub`
 may import `node:net`, because it holds its listening sockets from before the
 recovery fence moves), a
 load by a computed name (`import()` or `require()` of a variable, `createRequire`,

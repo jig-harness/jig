@@ -250,6 +250,8 @@ revision disputes coverage. So does a different merge event ID for
 the same pull. Keep the conflicting observations under retention,
 count at most one merge per canonical pull and withhold affected
 measurements until an authoritative read reconciles the disagreement.
+A repeated claim, and a connector that sends the dropped event again,
+reconcile nothing.
 
 ### Approval replay
 
