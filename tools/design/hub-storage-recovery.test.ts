@@ -7,7 +7,7 @@ import { Database } from "bun:sqlite";
 import {
   burnAttestationBytes,
   canonicalDigest,
-} from "../../packages/hub/src/storage/burn.ts";
+} from "../../packages/protocol/src/effect-journal.ts";
 import { generateKeyPairSync, sign } from "node:crypto";
 import type { LocalBurnAttestation } from "../../packages/protocol/src/contract/entry.ts";
 import { expect, test } from "bun:test";

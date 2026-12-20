@@ -6,7 +6,7 @@ import {
   journalGenesis,
   journalLinkDigest,
   type JournalLinkFields,
-} from "../../packages/hub/src/storage/burn.ts";
+} from "../../packages/protocol/src/effect-journal.ts";
 import type { LocalBurnAttestation } from "../../packages/protocol/src/contract/entry.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import * as storage from "../../packages/hub/src/storage/index.ts";

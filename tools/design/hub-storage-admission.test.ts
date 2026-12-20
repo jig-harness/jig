@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../packages/hub/src/recovery-log/port.ts";
-import { canonicalDigest } from "../../packages/hub/src/storage/burn.ts";
+import { canonicalDigest } from "../../packages/protocol/src/effect-journal.ts";
 import { recoverHubStorage } from "../../packages/hub/src/storage/index.ts";
 import type { LocalBurnAttestation } from "../../packages/protocol/src/contract/entry.ts";
 import {

@@ -16,7 +16,7 @@ import {
 import {
   canonicalDigest,
   journalGenesis,
-} from "../../packages/hub/src/storage/burn.ts";
+} from "../../packages/protocol/src/effect-journal.ts";
 import { isHostHelloReply } from "../../packages/protocol/src/contract/entry.ts";
 import {
   assignment,

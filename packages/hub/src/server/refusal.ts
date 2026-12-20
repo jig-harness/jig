@@ -28,6 +28,10 @@ const REFUSALS = {
   "host-conflict": [409, "The host or its key is already enrolled"],
   "key-reused": [409, "The idempotency key names a different request"],
   "already-consumed": [409, "The admission has been consumed"],
+  "reconciliation-proof-invalid": [
+    409,
+    "The report does not prove the outcome of this effect",
+  ],
   "payload-too-large": [413, "The request body exceeds the allowed size"],
   "version-incompatible": [
     426,

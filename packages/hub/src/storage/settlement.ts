@@ -15,6 +15,7 @@ import {
 } from "./burn.ts";
 import {
   changed,
+  first,
   HubStorageError,
   identifier,
   type Queries,
@@ -25,7 +26,7 @@ import {
 } from "./connection.ts";
 import { storedEffect } from "./effects.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import { type CheckedHost, decidedNow } from "./records.ts";
+import { canonicalJson, type CheckedHost, decidedNow } from "./records.ts";
 import {
   checkedGenerationAndGrant,
   checkReplay,
@@ -44,13 +45,19 @@ export interface EffectSettlement extends CheckedHost, KeyedRequest {
   readonly invocationId: string;
 }
 
+/** Why a host asks a person about an effect, kept with the effect. */
+export interface EffectEscalation extends EffectSettlement {
+  readonly reason?: string;
+  readonly summary?: string;
+}
+
 export interface BurnSettlement extends EffectSettlement {
   readonly proof: LocalBurnAttestation;
   /** Enrollment resolved by the authenticated caller for the original boot. */
   readonly publicKey: KeyObject;
 }
 
-function bindingPayload(input: EffectSettlement) {
+export function bindingPayload(input: EffectSettlement) {
   return {
     workId: identifier(input.workId),
     attempt: safeInteger(input.attempt, "effect settlement attempt", 1),
@@ -62,7 +69,7 @@ function bindingPayload(input: EffectSettlement) {
 /** The host's current incarnation owns the effects of its earlier ones. The
  * grant check fences retired incarnations, and each proof stays bound to the
  * incarnation that consumed the effect. */
-function matchingEffect(tx: Queries, input: EffectSettlement) {
+export function matchingEffect(tx: Queries, input: EffectSettlement) {
   const effect = storedEffect(tx, input.reservationId);
   return effect &&
     effect.work_id === input.workId &&
@@ -118,10 +125,22 @@ function burnReply(value: unknown, didChange: boolean) {
   }
 }
 
-function releaseSettledEffect(tx: Queries, input: EffectSettlement) {
+/** Close an effect whose outcome is known, so the attempt's next effect can
+ * take its targets. `evidence` is what proved the outcome. */
+export function releaseSettledEffect(
+  tx: Queries,
+  input: Omit<EffectSettlement, "invocationId">,
+  status:
+    | "settled"
+    | "confirmed-applied"
+    | "definite-refusal"
+    | "confirmed-absent"
+    | "abandoned",
+  evidence: unknown = {},
+) {
   const { workId, attempt, reservationId } = input;
   tx.run(
-    sql`UPDATE effect SET status='confirmed-absent' WHERE p='work' AND reservation=${reservationId}`,
+    sql`UPDATE effect SET status=${status},evidence=${canonicalJson(evidence)} WHERE p='work' AND reservation=${reservationId}`,
   );
   tx.run(sql`UPDATE exclusive_target SET reservation=NULL WHERE p='work' AND reservation=${reservationId}
     AND work_id=${workId} AND attempt_no=${attempt}`);
@@ -180,7 +199,7 @@ function recordBurnResolution(
   let state: "confirmed-absent" | "overtaken" | "escalated";
   if (verified.kind === "verified") {
     advanceBurnTip(tx, binding, verified.links);
-    releaseSettledEffect(tx, input);
+    releaseSettledEffect(tx, input, "confirmed-absent");
     state = "confirmed-absent";
   } else if (resigning) {
     tx.run(
@@ -219,8 +238,43 @@ export function settlementOperations(
           attempt: Number(effect.attempt_no),
           state: effect.status,
           invocationId: effect.invocation,
+          effectKind: effect.effect_kind,
+          hostId: effect.host_id,
+          boot: effect.boot,
+          admittedAtMs:
+            effect.consumed_ms === null ? null : Number(effect.consumed_ms),
+          evidenceDeadlineAtMs: Number(effect.evidence_deadline_ms),
+          exclusivityHeld: readQuery(
+            () =>
+              !!first(
+                db,
+                sql`SELECT 1 FROM exclusive_target WHERE p='work' AND reservation=${id}`,
+              ),
+          ),
         }
       );
+    },
+    /** The evidence revision a refused host must catch up with. */
+    workEvidenceRevision(workId: string): number | undefined {
+      const order = readQuery(() =>
+        first<{ evidence_rev: bigint }>(
+          db,
+          sql`SELECT evidence_rev FROM work_order WHERE p='work' AND work_id=${identifier(workId)}`,
+        ),
+      );
+      return (
+        order && storedInteger(order.evidence_rev, "work_order.evidence_rev", 1)
+      );
+    },
+    /** The reservation a host's request key made, if it made one. */
+    reservationFor(hostId: string, key: string): string | undefined {
+      return readQuery(() =>
+        first<{ id: string }>(
+          db,
+          sql`SELECT json_extract(outcome,'$.reservationId') AS id FROM replay
+            WHERE caller=${identifier(hostId)} AND operation='OP-EFF-01' AND retry_key=${identifier(key)}`,
+        ),
+      )?.id;
     },
     async reconcileLocalBurn(input: BurnSettlement) {
       const { proof } = input;
@@ -266,8 +320,13 @@ export function settlementOperations(
       );
       return result.ok ? result.reply : result;
     },
-    escalateEffect(input: EffectSettlement) {
-      const payload = bindingPayload(input);
+    escalateEffect(input: EffectEscalation) {
+      const { reason, summary } = input;
+      const said = {
+        ...(reason === undefined ? {} : { reason }),
+        ...(summary === undefined ? {} : { summary }),
+      };
+      const payload = { ...bindingPayload(input), ...said };
       const identity = replayIdentity(
         input.hostId,
         "OP-EFF-09",
@@ -287,7 +346,7 @@ export function settlementOperations(
           const effect = matchingEffect(tx, input);
           if (!effect || !unsettled(effect)) return conflict("lease-lost");
           tx.run(
-            sql`UPDATE effect SET status='escalated' WHERE p='work' AND reservation=${input.reservationId}`,
+            sql`UPDATE effect SET status='escalated',evidence=${canonicalJson(said)} WHERE p='work' AND reservation=${input.reservationId}`,
           );
           saveReplay(tx, identity, "work", opId, { state: "escalated" });
           return changed;
