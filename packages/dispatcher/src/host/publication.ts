@@ -34,6 +34,14 @@ function claimOf({ offer, grant }: Finished) {
   };
 }
 
+/** Why an answer holds no change to publish. */
+const whyNothing = (
+  answer: Exclude<Finished["answer"], { kind: "proposed" }>,
+) =>
+  answer.kind === "refused"
+    ? `${answer.code}: ${answer.reason}`
+    : "The harness ended without an answer";
+
 /** Throws when the publisher's settings or its token cannot be used, because
  * work that nobody can publish is better not started. */
 export function hostEffects(
@@ -99,12 +107,7 @@ export function hostEffects(
               recheck,
               signal,
             })
-          : await publisher.fail(
-              { claim, signal },
-              answer.kind === "refused"
-                ? `${answer.code}: ${answer.reason}`
-                : "The harness ended without an answer",
-            );
+          : await publisher.fail({ claim, signal }, whyNothing(answer));
       if (ended) log("finished", { workId, attempt, ...ended });
     },
   };

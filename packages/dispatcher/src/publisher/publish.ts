@@ -132,6 +132,14 @@ const HELD: Record<"hold" | "hub", Cause> = {
 
 const person = (reason: string) => new PublicationProblem("person", reason);
 
+/** What an effect waits for that the hub did not admit. */
+function waitsToStart(code: string, what: string): Cause {
+  if (OVER.has(code)) throw new Stopped(code);
+  if (MOVED.has(code)) return { for: "evidence", reason: code };
+  if (PASSING.has(code)) return { for: "hub", reason: code };
+  throw person(`The hub does not admit it: ${what} (${code})`);
+}
+
 /** What an effect that is not done waits for before it is asked for again.
  * Throws when it has ended and did not happen. */
 function waitsOn(outcome: EffectOutcome, what: string): Cause {
@@ -153,13 +161,8 @@ function waitsOn(outcome: EffectOutcome, what: string): Cause {
     case "absent":
     case "waiting-for-person":
       throw person(`${what} did not succeed`);
-    case "not-started": {
-      const { code } = outcome;
-      if (OVER.has(code)) throw new Stopped(code);
-      if (MOVED.has(code)) return { for: "evidence", reason: code };
-      if (PASSING.has(code)) return { for: "hub", reason: code };
-      throw person(`The hub does not admit it: ${what} (${code})`);
-    }
+    case "not-started":
+      return waitsToStart(outcome.code, what);
   }
 }
 
@@ -314,24 +317,36 @@ export function createPublisher(options: PublisherOptions) {
     }
   }
 
+  /** Wait until no hold and no unrenewed lease is in the way. Says whether one
+   * was. */
+  async function unobstructed({ request, pause }: Work): Promise<boolean> {
+    let waited = false;
+    for (
+      let obstacle = request.obstacle();
+      obstacle;
+      obstacle = request.obstacle()
+    ) {
+      waited = true;
+      await pause.wait(HELD[obstacle], "steady");
+    }
+    if (waited) pause.goOn();
+    return waited;
+  }
+
   /** Do one effect to its recorded end, or say why it cannot be done. `look`
    * reads the destination first: a hand-over that only fails to reach it would
    * leave an outcome that nobody knows. */
   async function carryOut(
-    { request, pause }: Work,
+    work: Work,
     effect: PublishEffect,
     what: string,
     look: () => Promise<unknown>,
     handOver: Parameters<PublisherEffects["perform"]>[2],
   ): Promise<object> {
+    const { request, pause } = work;
     const { signal } = request;
     for (let moved = 0; moved < STALE_TRIES; ) {
-      for (let obstacle = request.obstacle(); obstacle; ) {
-        moved = 0;
-        await pause.wait(HELD[obstacle], "steady");
-        obstacle = request.obstacle();
-        if (!obstacle) pause.goOn();
-      }
+      if (await unobstructed(work)) moved = 0;
       await pause.answered(look);
       if (signal.aborted) throw new Interrupted();
       const outcome = await effects.perform(request.lease(), effect, () => {

@@ -99,6 +99,16 @@ function storedLease(tx: Queries, { leaseId, workId, attempt }: HeldLease) {
   );
 }
 
+/** Why a lease is no longer this incarnation's to renew. */
+function lost(
+  lease: StoredLease | undefined,
+  { hostId, boot }: LeaseRenewal,
+): "lease-lost" | "attempt-closed" | "incarnation-fenced" | undefined {
+  if (lease?.host_id !== hostId) return "lease-lost";
+  if (lease.terminal !== null) return "attempt-closed";
+  return lease.boot === boot ? undefined : "incarnation-fenced";
+}
+
 /** Extend a lease, or say why it must end. A stop is named before anything that
  * could pass by itself, because only a person can end it. A hold keeps the
  * lease: the attempt waits, and goes on when the hold is released. */
@@ -108,11 +118,10 @@ function renewed(
   held: HeldLease,
 ): LeaseOutcome {
   const { leaseId, workId } = held;
-  const { hostId, boot, grantRevision, nowMs } = input;
+  const { grantRevision, nowMs } = input;
   const lease = storedLease(tx, held);
-  if (lease?.host_id !== hostId) return { leaseId, status: "lease-lost" };
-  if (lease.terminal !== null) return { leaseId, status: "attempt-closed" };
-  if (lease.boot !== boot) return { leaseId, status: "incarnation-fenced" };
+  const status = lost(lease, input);
+  if (!lease || status) return { leaseId, status: status ?? "lease-lost" };
   const controls = blockingControls(tx, workId, lease.target, nowMs);
   if (controls.includes("stop"))
     return { leaseId, status: "work-stopped", stopReason: "stop" };
