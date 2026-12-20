@@ -1,3 +1,4 @@
+import { administer, isAdministration } from "./program/administration-cli.ts";
 import { run } from "./program/run.ts";
 import {
   isRecoveryCommand,
@@ -140,6 +141,8 @@ if (import.meta.main) {
     await run(steps, process.argv.slice(3));
   else if (isRecoveryCommand(steps))
     await runRecoveryCommand(steps, process.argv.slice(3));
+  else if (isAdministration(steps))
+    await administer(steps, process.argv.slice(3));
   else if (steps === undefined)
     console.log(
       JSON.stringify({

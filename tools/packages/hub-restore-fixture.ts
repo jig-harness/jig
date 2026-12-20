@@ -1,5 +1,6 @@
 // One life of a Hub in its own process: recover, take the given steps and stop
 // or be killed. Each life prints what it found, or the code that refused it.
+import { statSync } from "node:fs";
 import { join } from "node:path";
 import { createSystemClock } from "../../packages/hub/src/adapters/system-clock.ts";
 import { Refusal } from "../../packages/hub/src/program/failure.ts";
@@ -8,11 +9,12 @@ import {
   admitCopy,
   writeBackup,
 } from "../../packages/hub/src/storage/backup.ts";
+import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
 import { grant } from "../design/hub-storage-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
 
-export type Step = "decide" | "partition" | "backup" | "kill";
+export type Step = "decide" | "partition" | "nonces" | "backup" | "kill";
 
 const repository = "repo:octo-org/one";
 
@@ -29,6 +31,21 @@ export function hubFiles(dir: string) {
       },
     },
   };
+}
+
+/** Record request nonces until a commit moves the log into the database. */
+async function fillLog(databasePath: string, hub: RecoveredHubStorage) {
+  const changed = () => statSync(databasePath, { bigint: true }).ctimeNs;
+  const before = changed();
+  for (let count = 0; changed() === before; count += 1) {
+    const recorded = await hub.recordNonce({
+      credentialId: "credential",
+      nonce: `nonce-${count}`,
+      retainUntilAtMs: Temporal.Now.instant().epochMilliseconds + 600_000,
+    });
+    if (recorded !== "recorded" || count === 5000)
+      throw new HubFixtureError(`${recorded} after ${count} nonces`);
+  }
 }
 
 async function live(
@@ -62,6 +79,7 @@ async function live(
   for (const step of steps) {
     if (step === "kill") process.kill(process.pid, "SIGKILL");
     else if (step === "backup") writeBackup(storage, backup);
+    else if (step === "nonces") await fillLog(storage.databasePath, hub);
     else {
       const decided =
         step === "partition"

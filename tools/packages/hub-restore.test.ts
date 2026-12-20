@@ -198,6 +198,12 @@ test("a start refused by its log leaves a crashed database able to start", async
   expect(hub.start()).toMatchObject({ epoch: 0, decisions: 1 });
 });
 
+test("a Hub that crashed on a checkpoint by a request nonce starts again", () => {
+  using hub = installation();
+  hub.start("decide", "nonces", "kill");
+  expect(hub.start()).toMatchObject({ epoch: 0, decisions: 1 });
+}, 30_000);
+
 test("a checkpoint inside a commit does not look like a replaced file", () => {
   using hub = installation();
   const { databasePath } = hub.storage;

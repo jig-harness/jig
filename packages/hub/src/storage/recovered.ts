@@ -34,7 +34,14 @@ import { directoryOperations } from "./directory.ts";
 import { effectOperations, storedEffect } from "./effects.ts";
 import { evidenceOperations, purgedThrough } from "./evidence.ts";
 import { grantStale } from "./replay.ts";
+import { propagateGrant, resumeGrants } from "./grant-propagation.ts";
 import { hostOperations } from "./host.ts";
+import {
+  enrolledHostOperations,
+  insertNonce,
+  type RequestNonce,
+} from "./hosts.ts";
+import { joinOperations } from "./joins.ts";
 import { hostGrantMatches, type CheckedHost } from "./records.ts";
 import {
   advanceHead,
@@ -307,11 +314,25 @@ function coordinatorWriter(
     });
   }
 
+  /** Commit a request nonce before the request may act. */
+  async function recordNonce(
+    nonce: RequestNonce,
+  ): Promise<"recorded" | "reused" | "unavailable"> {
+    const stored = await write<Decision>(async () => {
+      if (!insertNonce(db, nonce, now())) return unchanged;
+      file.commit(sqlite);
+      return changed;
+    });
+    if (!stored.ok) return "unavailable";
+    return stored.changed ? "recorded" : "reused";
+  }
+
   return {
     mutate,
     sign,
     purge,
     addPartition,
+    recordNonce,
     serving: () => !paused && !disposed,
     ready,
     [Symbol.dispose]() {
@@ -342,8 +363,9 @@ export async function recoverHubStorage(
   // A recovered Hub claims by request key, so the unkeyed claim is left out.
   const { claimWork: _unkeyed, ...work } = workOperations(read, mutate, now);
   // Object.assign keeps its types up to three sources, so combine in groups.
+  const directory = directoryOperations(read, mutate, now);
   const intake = Object.assign(
-    directoryOperations(read, mutate),
+    directory,
     sourceOperations(read, mutate),
     hostOperations(mutate, now),
   );
@@ -353,6 +375,16 @@ export async function recoverHubStorage(
     controlOperations(writer.mutate, read, writer.serving, now, (failure) =>
       diagnose(options.onFailure, failure),
     ),
+  );
+  const hosts = Object.assign(
+    joinOperations(writer.mutate, read, fence.recoveryEpoch, now),
+    enrolledHostOperations(writer.mutate, read, now),
+    {
+      recordNonce: writer.recordNonce,
+      propagateGrant: (subject: string) =>
+        propagateGrant(directory, subject, now),
+      resumeGrants: () => resumeGrants(directory, now),
+    },
   );
   const effects = Object.assign(
     effectOperations(writer.mutate, read, fence.instanceId, writer.sign, now),
@@ -367,8 +399,9 @@ export async function recoverHubStorage(
     ),
   );
   return success(
-    Object.assign(intake, decisions, effects, {
+    Object.assign(intake, Object.assign(decisions, effects), hosts, {
       addPartition: writer.addPartition,
+      serving: writer.serving,
       partitionHead: (partition: string) => readHead(read, partition),
       fence,
       sign: writer.sign,

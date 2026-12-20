@@ -23,6 +23,8 @@ import {
   openPostgresRecoveryLog,
 } from "../../packages/hub/src/recovery-log/postgres.ts";
 import { recoverHubStorage } from "../../packages/hub/src/storage/index.ts";
+import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
+import { hello, signedBy } from "./hub-enrollment-fixture.ts";
 import { armShutdownDeadline } from "../../packages/hub/src/program/shutdown.ts";
 import { sendRequest } from "./hub-server-wire.ts";
 
@@ -130,7 +132,7 @@ const postgres = process.env.JIG_HUB_POSTGRES_TEST_URL;
 test.skipIf(!postgres)(
   "open Relay, try login and work, stop during a held request and restart",
   async () => {
-    await withProgram(async ({ config, run, serve }) => {
+    await withProgram(async ({ config, run, serve, enrollment }) => {
       run("provision");
       const anchor = await provisionAnchor(postgres ?? "");
       writeFileSync(config.recoveryUrlFile, anchor.writer);
@@ -277,8 +279,22 @@ test.skipIf(!postgres)(
       // Every start that reaches the listeners fenced the anchor once; the two
       // refused starts above never touched it.
       expect(await readFenceToken(postgres ?? "")).toBe(2);
-      await serve(({ feed }) => ready(feed));
-      expect(await readFenceToken(postgres ?? "")).toBe(3);
+      await serve(async ({ feed, host }) => {
+        await ready(feed);
+        // A host enrolled on a database that already served one Hub.
+        await enrollment(host).walk();
+      });
+      await serve(async ({ host }) => {
+        const programs = enrollment(host);
+        expect(await programs.administer(["hosts"])).toMatchObject([
+          { status: "revoked" },
+        ]);
+        await programs.join();
+        expect(await programs.host("status")).toMatchObject({
+          grantRevision: 1,
+        });
+      });
+      expect(await readFenceToken(postgres ?? "")).toBe(4);
       // Another hub's start moves the fence: this one can no longer decide,
       // so it must stop answering as ready before any request finds out.
       await serve(async ({ feed }) => {
@@ -291,7 +307,7 @@ test.skipIf(!postgres)(
         expect(reply.status).toBe(503);
         expect(reply.bytes.toString()).toBe("not ready");
       });
-      expect(await readFenceToken(postgres ?? "")).toBe(5);
+      expect(await readFenceToken(postgres ?? "")).toBe(6);
       // A local write lock is available again. Another program changed the file
       // after the Hub closed it, so the next start cannot vouch for it.
       {
@@ -304,10 +320,10 @@ test.skipIf(!postgres)(
       run("start", {}, "restore-required");
       // No acknowledged recovery entry authorizes this checkpoint either.
       run("restore", {}, "recovery-unsafe");
-      expect(await readFenceToken(postgres ?? "")).toBe(5);
+      expect(await readFenceToken(postgres ?? "")).toBe(6);
     });
   },
-  45000,
+  90000,
 );
 
 /** What an enrolled host learns from the running Hub about its epoch. */
@@ -334,7 +350,7 @@ async function currentEpoch(host: string) {
 test.skipIf(!postgres)(
   "the installed Hub refuses a backup until the restore command has opened it",
   async () => {
-    await withProgram(async ({ config, run, serve }) => {
+    await withProgram(async ({ config, run, serve, enrollment }) => {
       const { databasePath } = config;
       const owner = postgres ?? "";
       const anchor = await provisionAnchor(owner);
@@ -342,13 +358,39 @@ test.skipIf(!postgres)(
       writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
       const backup = join(dirname(databasePath), "backup.sqlite");
       run("provision");
+      let replay: ReturnType<typeof signedBy> | undefined;
       await serve(async ({ host, feed }) => {
         expect(await currentEpoch(host)).toMatchObject({
           recoveryEpoch: 0,
           quarantineActive: false,
         });
+        await enrollment(host).join();
         // A backup is taken while the Hub serves.
         run("backup", {}, undefined, [backup]);
+        // The database remembers the nonce of this request. The backup does
+        // not, though it misses no decision.
+        const enrolled = openEnrollmentState(
+          join(dirname(databasePath), "state"),
+          config.instanceId,
+        ).current();
+        const { payload, ...message } = hello();
+        replay = signedBy(
+          enrolled,
+          enrolled,
+          { now: () => Temporal.Now.instant().epochMilliseconds },
+          "/v1/hello",
+          {
+            ...message,
+            payload: {
+              ...payload,
+              packageDigest: `sha256:${config.compatiblePackageDigests[0]}`,
+            },
+          },
+        );
+        expect(await replay()).toMatchObject({ status: 200 });
+        expect(await replay()).toMatchObject({
+          payload: { code: "nonce-reused" },
+        });
         // A second start of the same configuration is refused, and the Hub
         // that serves keeps its fence.
         const fence = await readFenceToken(owner);
@@ -370,6 +412,14 @@ test.skipIf(!postgres)(
       expect(await readCoordinator(owner)).toEqual({
         fence: before.fence + 1,
         epoch: 1,
+      });
+      await serve(async ({ host }) => {
+        // Only the new epoch refuses the request that the copy forgot. The
+        // host itself learns that epoch and signs again.
+        expect(await replay?.()).toMatchObject({
+          payload: { code: "stale-recovery-epoch" },
+        });
+        await enrollment(host).host("status");
       });
 
       // Record one decision, then put back a backup that misses it.
@@ -427,5 +477,5 @@ test.skipIf(!postgres)(
       });
     });
   },
-  60000,
+  90000,
 );

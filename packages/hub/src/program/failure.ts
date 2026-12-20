@@ -11,6 +11,7 @@ type Code =
   | "restore-required"
   | "stale-database-log"
   | "backup-exists"
+  | "hub-unreachable"
   | "insecure-secret-file";
 
 const restoreHint =

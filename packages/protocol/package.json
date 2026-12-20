@@ -7,6 +7,8 @@
     ".": "./src/index.ts",
     "./contract": "./src/contract/entry.ts",
     "./worker-files": "./src/worker-files.ts",
+    "./host-proof": "./src/host-proof.ts",
+    "./package-digest": "./src/package-digest.ts",
     "./bindings/browser": "./src/bindings/browser.ts",
     "./bindings/host": "./src/bindings/host.ts",
     "./bindings/integration": "./src/bindings/integration.ts",
