@@ -451,8 +451,9 @@ test("a read that a new grant overtook on its way is refused", async () => {
     0,
   );
   assert(caller);
+  let ready = true;
   const handlers = workReadHandlers({
-    hub: hub.hub,
+    hub: { ...hub.hub, ready: async () => ready },
     viewers: hub.viewers,
     repositories: [WIDGETS],
     now: scratch.clock.now,
@@ -467,4 +468,14 @@ test("a read that a new grant overtook on its way is refused", async () => {
   expect(await read()).toMatchObject({ status: 200 });
   await hub.admin.allowViewer({ ...terms, repositories: ["sample/secrets"] });
   await expect(read()).rejects.toEqual(new RequestRefusal("grant-stale"));
+  ready = false;
+  await expect(read()).rejects.toEqual(new RequestRefusal("recovery-paused"));
+  await expect(
+    handlers["work.list"]({
+      principal: { ...caller, kind: "front" },
+      path: "/feed/work/list",
+      message: frame("work.list", {}),
+      signal,
+    } as unknown as HubRequest),
+  ).rejects.toEqual(new RequestRefusal("recovery-paused"));
 });
