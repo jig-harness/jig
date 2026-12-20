@@ -177,7 +177,7 @@ const ANSWERS: Readonly<Record<string, () => object>> = {
   JigOpenIssues: () =>
     repositoryAnswer({
       issues: {
-        nodes: [{ number: 12, updatedAt: issueData().updatedAt }],
+        nodes: [issueData()],
         pageInfo: noMore,
       },
     }),
