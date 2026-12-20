@@ -19,7 +19,7 @@ This chapter covers these:
   [take it over](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
   from a driver whose
   [ledger](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#drive-ledger)
-  heartbeat is older than the lease window or whose run the claiming host
+  heartbeat is older than the [lease window](https://github.com/jig-harness/jig/blob/hub-1.0/GLOSSARY.md#lease-window) or whose run the claiming host
   shows ended, or to start where no driver of
   its clone held it. The drive's own scripts write and read it.
 - **The merge-ready announcement** (`drive-merge-ready`): a driver
@@ -71,7 +71,7 @@ comment wins:
 
 - **Takeover**: the key is `takeover:<generation>`, the ledger generation the
   claimant read. A driver that finds a claim in force from another clone,
-  newer than its own, stops at its next ledger beat or round boundary, and
+  newer than its own, stops at its next [ledger beat](https://github.com/jig-harness/jig/blob/hub-1.0/GLOSSARY.md#ledger-beat) or round boundary, and
   leaves its own comment as the record of the claim it lost. A claim made more than the
   lease window after the winner's claim replaces it, so an abandoned claim
   never holds the drive for good.
