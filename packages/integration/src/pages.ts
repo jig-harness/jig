@@ -23,6 +23,10 @@ export interface ReadContext {
   cursor: Cursor;
   pageItems: number;
   signal: AbortSignal;
+  /** Set when the page is read to repair a recorded gap. Read no further than
+   * `until`, or the source's end when it is null, and answer `done` once the
+   * range is read through. */
+  repair?: { until: Cursor };
 }
 
 type Observations = {
