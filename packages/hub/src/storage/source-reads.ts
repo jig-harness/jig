@@ -32,6 +32,7 @@ import {
   type CapturedTarget,
   COVERAGE_GAP_REASONS,
   type CoverageGap,
+  type CoverageGapWrite,
   type CoverageGapReason,
   type LinkAssertion,
   type PendingSourceRefresh,
@@ -550,13 +551,20 @@ export function sourceReadOperations<Result>(
 
     /** Record that a target, or the scan of a whole scope, could not be read.
      * No fact changes. */
-    recordCoverageGap(input: CoverageGap): Result {
+    recordCoverageGap(input: CoverageGapWrite): Result {
       const target = checkedTarget(input);
       const { reason, holdUntilAtMs } = input;
       if (!isGapReason(reason)) invalid("unknown coverage gap reason");
       if (holdUntilAtMs !== null) safeInteger(holdUntilAtMs, "retry time");
       const observedAtMs = safeInteger(input.observedAtMs, "gap time");
+      const { watermark } = input;
+      if (watermark !== undefined) safeInteger(watermark, "gap watermark");
       return mutate(target.partition, [], (tx) => {
+        if (
+          watermark !== undefined &&
+          latestWatermark(tx, target) !== watermark
+        )
+          return refuse("stale-evidence");
         const prior = latestGap(tx, target);
         const repeated =
           prior?.open &&

@@ -1,5 +1,9 @@
 import { administer, isAdministration } from "./program/administration-cli.ts";
 import { run } from "./program/run.ts";
+import {
+  isRecoveryCommand,
+  runRecoveryCommand,
+} from "./program/recovery-commands.ts";
 // Import the installed bundle to start the Hub with a verified configuration,
 // export its composable viewer feed, and replay its protocol bindings for
 // package checks.
@@ -138,6 +142,8 @@ if (import.meta.main) {
   const steps = process.argv[2];
   if (steps === "start" || steps === "provision")
     await run(steps, process.argv.slice(3));
+  else if (isRecoveryCommand(steps))
+    await runRecoveryCommand(steps, process.argv.slice(3));
   else if (isAdministration(steps))
     await administer(steps, process.argv.slice(3));
   else if (steps === undefined)
