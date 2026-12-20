@@ -106,7 +106,7 @@ test("the closed-mirror guard still lets a directly needed sentinel fail the ver
       mirrored({
         verdictIf: CLOSED_VERDICT_IF,
         verdictSteps:
-          "      - if: needs.hold.result == 'failure'\n        run: exit 1\n" +
+          "      - if: needs.hold.result == 'failure'\n        shell: bash\n        run: exit 1\n" +
           MIRROR_STEP +
           JUDGE_STEP,
         separateSentinel: true,
@@ -120,9 +120,11 @@ test("the closed-mirror guard still lets a directly needed sentinel fail the ver
 test("the closed-mirror guard does not count a dependency whose failure the verdict ignores", () => {
   for (const step of [
     "",
-    "      - if: needs.e2e.result == 'failure'\n        run: exit 1\n",
-    "      - if: needs.hold.result == 'failure'\n        run: exit 0\n",
-    "      - if: needs.hold.result == 'failure'\n        run: exit 1\n        continue-on-error: true\n",
+    "      - if: needs.e2e.result == 'failure'\n        shell: bash\n        run: exit 1\n",
+    "      - if: needs.hold.result == 'failure'\n        shell: bash\n        run: exit 0\n",
+    "      - if: needs.hold.result == 'failure'\n        shell: bash\n        run: exit 1\n        continue-on-error: true\n",
+    "      - if: needs.hold.result == 'failure'\n        shell: true {0}\n        run: exit 1\n",
+    "      - if: needs.hold.result == 'failure'\n        run: exit 1\n",
   ]) {
     const result = run([
       "--root",

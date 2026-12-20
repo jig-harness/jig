@@ -165,6 +165,7 @@ export function failsOnDependency(job: Job, id: string): boolean {
     (step) =>
       typeof step.if === "string" &&
       failed.test(bare(step.if)) &&
+      step.shell === "bash" &&
       typeof step.run === "string" &&
       step.run.trim() === "exit 1" &&
       failsOnError(step),
