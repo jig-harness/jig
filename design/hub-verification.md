@@ -87,8 +87,9 @@ states the request, caller, expected reply, state change and forbidden
 effects, and the suite shows that a deliberately changed grant, field
 type, refusal or transaction outcome fails its matching case. The
 [test-only controller inventory](hub-controllers/README.md) maps every
-operation to its boundary, owner, batch and evidence, and exercises each Hub
-call signature on a skeleton that refuses fixture handlers in production.
+operation to its boundary, owner, batch and the evidence it still owes. Its
+skeleton answers with recorded messages, so it is never evidence for the
+server's own handlers.
 
 Before publishing, check [names](hub-interfaces.md#field-names-and-operation-names)
 in schemas, generated chapters, client bindings and examples. Fail if
@@ -170,8 +171,9 @@ admission model above now covers the same stale-revision race, crashes
 and message delivery, and its examples record the refusal. What remains
 is implementation replay: the joined gate already runs the refused
 launch against the real partition transaction and expects refusal and
-zero launches. Showing that a fresh request under revision 2 can
-succeed waits for a way to end an attempt.
+zero launches. That case ends at the refusal, so it does not show that a
+fresh request under revision 2 succeeds. A replay through the server's
+request handlers is also due.
 
 <details>
 <summary>Reproduce the grant experiment</summary>
@@ -397,14 +399,26 @@ bounds and counterexample traces ([how to run it](../formal/README.md)).
 Quint cases through the test-only contract subject and the real SQLite
 storage. At each step it compares the decision, the served state, what
 survives a crash and the step's effects, and it proves that each seeded
-fault is caught, including by the storage with one guard broken. Two
-boundaries are declared, where storage must refuse what the model accepts: it
-does not sign a receipt after a revocation or lease expiry, and it does not
+fault is caught, including by the storage with one guard broken. A restore
+in a case is a real recovery of a copied database, and admissions open by
+storage's own rule. Two boundaries are declared, where storage must refuse
+what the model accepts: it does not sign a receipt after a revocation or lease expiry, and it does not
 settle or escalate an effect for a host whose grant is revoked, which is an
 open disagreement with the model
 ([both in full](../formal/README.md#replaying-the-same-cases-through-every-layer)).
-Operations without an adapter in this replay are reported as partial. A pass
-covers the contract stand-in and storage. The branch serves host enrollment
+A case that reaches an operation without an adapter is reported as partial,
+with the issue that owes it. A pass covers the contract stand-in and storage,
+not the server's handlers.
+
+The recovery and dependency recovery rules also have replays against SQLite
+storage under `tools/formal/hub-recovery-replay/`
+([how they work](../formal/README.md#replaying-the-recovery-rules)). The
+recovery replay keeps the log in a separate process, kills that process and the
+Hub's around an append, and expects one outcome. The
+[recovery gate](../tools/packages/README.md#recovery-gate) runs both replays
+together with a restore drill of the installed Hub, also on PostgreSQL.
+
+The branch serves host enrollment
 and viewer identity, webhooks and private intake, offers, claims, leases,
 effect reservation, consumption and settlement, work results, and viewer
 reads and commands, including retry. Joined handler replay is still due, as recorded in

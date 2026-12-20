@@ -42,7 +42,7 @@ test("the joined gate passes on the tree", () => {
   expect(report.ok).toBe(true);
 });
 
-test("each model fault is caught by the model and a broken storage guard, and each stand-in fault by the contract replay", () => {
+test("each model fault is caught by the model and a broken storage guard, each restore fault by storage and each stand-in fault by the contract replay", () => {
   const caught = report.faults
     .map((f) => `${f.fault}/${f.layer}/${f.caught}`)
     .sort();
@@ -57,6 +57,8 @@ test("each model fault is caught by the model and a broken storage guard, and ea
       ...faults.flatMap((f) => [`${f}/model/true`, `${f}/storage/true`]),
       "grant/contract/true",
       "refusal/contract/true",
+      "restoreForgetsReservations/storage/true",
+      "restoreHoldsNothing/storage/true",
     ].sort(),
   );
 });
@@ -81,6 +83,34 @@ test("a stale grant, a rival claim, a lost reply and a bare read replay in full 
     expect(run.problems).toEqual([]);
     expect(run.steps.flatMap((s) => s.differences)).toEqual([]);
     expect(run.status).toBe("full");
+  }
+});
+
+test("both restore cases replay in full, and the stand-in itself refuses the consume", async () => {
+  for (const name of ["quarantine", "premature_restore_open"]) {
+    const stored = await replayCase(storageSubject(storage), caseNamed(name));
+    expect(stored.problems).toEqual([]);
+    expect(stored.status).toBe("full");
+    expect(stored.steps.flatMap((s) => s.unobserved)).toEqual([]);
+    expect(stored.steps.flatMap((s) => s.differences)).toEqual([]);
+    const held = stored.steps.map((s) => s.observed.state?.quarantine);
+    expect(new Set(held)).toEqual(new Set([false, true]));
+    const contract = await replayCase(
+      contractSubject(root)([]),
+      caseNamed(name),
+    );
+    expect(contract.problems).toEqual([]);
+    expect(contract.status).toBe("full");
+    // What the replay wrote for the stand-in is never shown as its answer.
+    for (const step of contract.steps)
+      expect(step.unobserved.length > 0).toBe(
+        step.op !== "work.claim" && step.op !== "effect.consume",
+      );
+    if (name === "quarantine")
+      expect(contract.steps[3]?.observed.decision).toEqual({
+        kind: "refused",
+        code: "quarantine-active",
+      });
   }
 });
 

@@ -145,6 +145,39 @@ const HANDLERS: Partial<Record<Operation, Handler>> = {
       ctx,
     );
   },
+  "effect.abandon": async (w, ctx) =>
+    answer(
+      await w.abandon(ctx.index, need(ctx.step.event.reservation)),
+      "abandoned",
+      ctx,
+    ),
+  "lease.release": async (w, ctx) => {
+    const { event } = ctx.step;
+    const result = await w.release(
+      ctx.index,
+      need(event.leaseId),
+      need(event.host),
+    );
+    return result.ok
+      ? {
+          kind: "released",
+          exclusivityStillHeld: result.value.exclusivityStillHeld,
+        }
+      : refusal(STORAGE_ALIASES, result.code, ctx);
+  },
+  "restore.fence": async (w) => {
+    const unmoved = await w.restore();
+    return { kind: unmoved === undefined ? "ack" : `kept ${unmoved}` };
+  },
+  "restore.open": async (w, ctx) => {
+    const unconsumed = ctx.previous.reservations.some(
+      (r) => r.state === "reserved",
+    );
+    const now = w.reopened(unconsumed);
+    if (now === "held")
+      return refusal(STORAGE_ALIASES, "quarantine-active", ctx);
+    return { kind: now === "open" ? "ack" : now };
+  },
   "network.lose-reply": async (w, { step: { event } }) => {
     w.peer.loseReply(need(event.reservation));
     return { kind: "ack" };
@@ -212,7 +245,10 @@ class StorageSession implements Session {
     const effects = world.effectsSince(start);
     return {
       decision,
-      state: world.reader.readState(hostsOf(ctx.step.state, ctx.step.event)),
+      state: {
+        quarantine: world.quarantined(),
+        ...world.reader.readState(hostsOf(ctx.step.state, ctx.step.event)),
+      },
       durable: world.reader.readDurable(),
       effects,
     };
@@ -241,6 +277,8 @@ export function storageSubject(
       const world = new StorageWorld(module, fixture);
       try {
         await world.start(replayCase.initial);
+        if (replayCase.steps.some((s) => s.event.op === "restore.fence"))
+          world.backup();
       } catch (error) {
         world.close();
         fixture[Symbol.dispose]();

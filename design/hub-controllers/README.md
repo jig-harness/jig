@@ -3,7 +3,8 @@
 The hosted Hub answers calls on four listeners (webhooks, host, feed and
 auth). This folder maps the protocol's signatures to their listeners and
 evidence. The test-only route skeleton exercises their placement using
-recorded messages. Its fixtures cannot answer in production.
+recorded messages. Its fixtures cannot answer in production, so a pass here
+is no evidence for the handlers the server runs.
 
 The branch serves host enrollment and identity, viewer sessions and tokens,
 signed source webhooks and private intake, the offer feed and work claims,
