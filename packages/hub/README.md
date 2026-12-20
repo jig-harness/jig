@@ -289,11 +289,12 @@ feed. A refusal stores no offer and names the reason:
 oldest first, and waits up to 30 seconds for one. An offer keeps its position
 when the Hub restarts. It leaves the feed once it is claimed, held or stopped,
 after ten minutes, when a delivery or another read of the issue replaces its
-evidence, and when the host starts a new process or gets another grant. Run
-`dispatch` again then: each offer allows one attempt.
+evidence, when a read of the issue fails, and when the host starts a new process
+or gets another grant. Run `dispatch` again then: each offer allows one attempt.
 
 The claim of an offer holds the issue and one new branch in its repository,
-`jig/issue-<number>-<attempt>`, to which the attempt publishes.
+`jig/issue-<number>-<attempt>`. The Hub reserves a push or a pull request of the
+attempt only for that branch and that repository.
 
 A cursor belongs to one host of one Hub. After a changed grant or a restored
 Hub, the reply sets `reset` and the feed starts again from the first open

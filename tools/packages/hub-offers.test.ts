@@ -250,6 +250,35 @@ test("an offer ends with its time, its evidence, a hold, a stop or its host's pr
   }
 });
 
+test("an offer waits while a read of its issue fails, and an attempt goes on", async () => {
+  await using offers = await openOffers();
+  const { hub, reads, feed } = offers;
+  await offers.join();
+  await offers.dispatch();
+  const served = await feed.poll(null);
+  expect(served.events).toHaveLength(1);
+  const item = { partition: PARTITION, target: TARGET };
+  const failedRead = async () => {
+    reads.answer("JigIssue", () => refused("quota-wait"));
+    const captured = hub.hub.captureSourceTarget(item);
+    expect(await reads.refresher.refreshUnmoved(captured)).toMatchObject({
+      kind: "unread",
+    });
+  };
+  await failedRead();
+  expect((await feed.poll(null)).events).toEqual([]);
+  expect(await claim(offers, served)).toMatchObject({ code: "stale-evidence" });
+
+  reads.answer("JigIssue", () => issueAnswer());
+  await offers.dispatch();
+  const again = await feed.poll(null);
+  expect(await claim(offers, again, "lease-1")).toMatchObject({ ok: true });
+  await failedRead();
+  expect(
+    await reserve(offers, again, 1, "git.push", "jig/issue-12-1"),
+  ).toMatchObject({ ok: true });
+});
+
 test("a later offer of the same issue has its own position", async () => {
   await using offers = await openOffers();
   const { feed, scratch, dispatch } = offers;
@@ -274,6 +303,7 @@ function reserve(
   attempt: number,
   effectKind: "git.push" | "forge.write",
   branch: string,
+  repo = REPO,
 ) {
   const [event] = served.events;
   const enrollment = host.state.read();
@@ -283,7 +313,7 @@ function reserve(
   const target =
     effectKind === "git.push"
       ? {
-          repo: REPO,
+          repo,
           branch,
           expectedHeadSha: null,
           expectedNewHeadSha: "b".repeat(40),
@@ -292,7 +322,7 @@ function reserve(
         }
       : {
           action: "pr-open" as const,
-          repo: REPO,
+          repo,
           baseBranch: "main",
           headBranch: branch,
           titleDigest: DIGEST,
@@ -302,7 +332,7 @@ function reserve(
   const effect = { effectKind, workId: WORK_ID, attempt, target };
   return hub.hub.reserveEffect({
     ...effect,
-    id: `${effectKind}-${attempt}-${branch}`,
+    id: `${effectKind}-${attempt}-${repo}-${branch}`,
     hostId: enrollment.hostId,
     boot: enrollment.incarnation,
     grantRevision: enrollment.grantRevision,
@@ -329,11 +359,15 @@ test("a claimed offer lets its attempt publish to its own branch, and to no othe
     expect(await claim(offers, served, `lease-${attempt}`)).toMatchObject({
       ok: true,
     });
-    const ask = (branch: string) =>
-      reserve(offers, served, attempt, kind, branch);
+    const ask = (branch: string, repo?: string) =>
+      reserve(offers, served, attempt, kind, branch, repo);
     for (const other of ["main", `jig/issue-12-${3 - attempt}`])
       expect(await ask(other)).toMatchObject({ code: "effect-forbidden" });
-    expect(await ask(`jig/issue-12-${attempt}`)).toMatchObject({ ok: true });
+    const own = `jig/issue-12-${attempt}`;
+    expect(await ask(own, "example-owner/other")).toMatchObject({
+      code: "effect-forbidden",
+    });
+    expect(await ask(own)).toMatchObject({ ok: true });
     // End the attempt as its settled release would.
     using db = new Database(hub.config.databasePath, { readwrite: true });
     db.run("DELETE FROM exclusive_target");

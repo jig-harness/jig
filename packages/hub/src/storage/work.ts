@@ -26,6 +26,7 @@ import {
   isSourcePartition,
   quarantined,
 } from "./records.ts";
+import { offerEvidenceMatches } from "./source-reads.ts";
 import {
   type SourcePosition,
   sourceEvidenceMatches,
@@ -398,7 +399,7 @@ function claim(
   if (!offer) return refuse("work-unavailable");
   if (quarantined(tx, input.nowMs) || !hostGrantMatches(tx, "work", input))
     return refuse("grant-unavailable");
-  if (!body.inputs.every((position) => sourceEvidenceMatches(tx, position)))
+  if (!body.inputs.every((position) => offerEvidenceMatches(tx, position)))
     return refuse("stale-evidence");
   if (!eligibleWork(tx, offer, clock)) return refuse("work-unavailable");
   if (

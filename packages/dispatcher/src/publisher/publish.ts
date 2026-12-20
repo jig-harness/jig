@@ -11,11 +11,11 @@ import type {
   PublishEffect,
   PublisherEffects,
 } from "./effects.ts";
+import { attemptBranch } from "@jig/protocol/attempt-branch";
 import { githubForge } from "./forge.ts";
 import { gitRepository } from "./git.ts";
 import { PublicationProblem, Unanswered } from "./problem.ts";
 import {
-  branchFor,
   digestOf,
   type Proposal,
   type PublicationClaim,
@@ -185,7 +185,7 @@ export function createPublisher(options: PublisherOptions) {
     const { patch, title, body } = readProposal(claim, proposal, files);
     const { git, forge } = places(repo);
     const baseBranch = await forge.defaultBranch();
-    const branch = branchFor(claim);
+    const branch = attemptBranch(claim.workId, claim.attempt);
     if (branch === baseBranch)
       throw person("The attempt's branch is the default branch");
     await git.prepare(baseBranch, baseSha);
