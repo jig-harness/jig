@@ -5,6 +5,7 @@ import type { AgentEnd } from "./agent.ts";
 import { classifyAntigravityFailure } from "./antigravity.ts";
 import { collectArtifacts } from "./artifacts.ts";
 import { CONTENT_CHECKS, ORDER_KINDS, proposalPayload } from "./orders.ts";
+import { isolationRefusal, signInsOf } from "./isolation.ts";
 import { fileBelow } from "./paths.ts";
 import type { Prepared } from "./prepare.ts";
 import type { Order } from "./protocol.ts";
@@ -59,6 +60,8 @@ function usageOf(
 
 /** Tool-level execution failure before reading result files. */
 function endProblem(toolId: InstalledTool["id"], end: AgentEnd) {
+  const notIsolated = isolationRefusal(toolId, end);
+  if (notIsolated !== undefined) return notIsolated;
   if (toolId === "antigravity") {
     const failure = classifyAntigravityFailure(end);
     if (failure !== undefined) return failure;
@@ -121,6 +124,9 @@ export function proposalOf(
     },
   );
   if (!body.ok) return refuse("internal-defect", body.reason);
+  const secrets = signInsOf(prepared.tool.id, process.env);
+  if (secrets.some((secret) => body.value.includes(secret)))
+    return refuse("internal-defect", "the agent's result holds its sign-in");
   const proposal = parseResult(
     body.value.toString("utf8"),
     Object.keys(fields) as ResultField[],
@@ -133,6 +139,7 @@ export function proposalOf(
     proposal.value.artifacts,
     artifacts,
     CONTENT_CHECKS,
+    secrets,
   );
   if (!made.ok) return made;
   const usage = usageOf(order, prepared.tool, end, startedAtMs);

@@ -4,15 +4,14 @@
 // of stays out. Git and gh are pointed away from the person's configuration
 // and from every transport but local files. An agent that can run commands can
 // unset any of those variables, so this module is not the boundary by itself:
-// the dispatcher runs the harness where the home holds no credentials and
-// nothing reaches a forge, and the agent tool's sandbox keeps its commands off
-// the network. Other credentials kept in files are out of this module's reach.
+// isolation.ts is, for a tool that runs isolated. Such a tool gets a home and
+// a search path of the isolation's own, and no path of the person's.
 import { devNull } from "node:os";
 import {
   ANTIGRAVITY_PROFILE_ENV,
   antigravityEnvOverrides,
 } from "./antigravity.ts";
-import { TOOLS, type ToolId } from "./tools.ts";
+import { isolatedTool, TOOLS, type ToolId } from "./tools.ts";
 
 const KEPT = [
   "HOME",
@@ -90,6 +89,46 @@ export function agentEnv(
     ...FIXED,
   };
 }
+
+/** An isolated agent's home: new, empty and gone with the isolation. */
+export const AGENT_HOME = "/run/jig/home";
+/** What an isolated agent keeps of the caller's: words about the person and the language, never a path or a proxy. */
+const ISOLATED_KEPT = ["USER", "LOGNAME", "LANG", "LANGUAGE", "TZ", "TERM"];
+const ISOLATED_FIXED: Readonly<Record<string, string>> = {
+  ...FIXED,
+  HOME: AGENT_HOME,
+  PATH: "/usr/local/bin:/usr/bin:/bin",
+  SHELL: "/bin/bash",
+  TMPDIR: "/tmp",
+};
+/** What the isolation's own programs add: where it starts, the way to the model, and the attempt's mark. */
+const ISOLATED_ADDED = ["PWD", "HTTPS_PROXY", "JIG_WORKER_ATTEMPT"];
+
+const isKeptIsolated = (name: string, tool: ToolId): boolean =>
+  ISOLATED_KEPT.includes(name) ||
+  /^LC_[A-Z]+$/.test(name) ||
+  TOOLS[tool].account.includes(name);
+
+/** The whole environment of an agent that runs isolated. */
+export const isolatedEnv = (
+  from: Environment,
+  tool: ToolId,
+): Record<string, string> => ({
+  ...Object.fromEntries(
+    Object.entries(from).flatMap(([name, value]) =>
+      value !== undefined && isKeptIsolated(name, tool) ? [[name, value]] : [],
+    ),
+  ),
+  ...isolatedTool(tool)?.settings,
+  ...ISOLATED_FIXED,
+});
+
+/** Whether an isolated agent may have a variable named `name`. */
+export const isIsolatedName = (name: string, tool: ToolId): boolean =>
+  isKeptIsolated(name, tool) ||
+  ISOLATED_ADDED.includes(name) ||
+  Object.hasOwn(ISOLATED_FIXED, name) ||
+  Object.hasOwn(isolatedTool(tool)?.settings ?? {}, name);
 
 /** Variables that load code into, or change, the programs a person's own run starts. */
 const LOADING = /^(?:BUN_.*|NODE_OPTIONS|NODE_PATH|LD_.*|DYLD_.*)$/;

@@ -91,6 +91,8 @@ export function collectArtifacts(
   listed: readonly ListedArtifact[],
   rules: ArtifactRules,
   checks: ContentChecks,
+  /** Values no file may hold. */
+  secrets: readonly string[],
 ): Outcome<Collected> {
   const problem = listProblem(listed, rules);
   if (problem !== undefined) return unusable(problem);
@@ -103,6 +105,8 @@ export function collectArtifacts(
       most: holds === undefined ? ARTIFACT_BYTES : STRUCTURED_BYTES,
     });
     if (!bytes.ok) return unusable(bytes.reason);
+    if (secrets.some((secret) => bytes.value.includes(secret)))
+      return unusable(`the ${kind} file holds the agent's sign-in`);
     if (holds !== undefined) {
       const content = contentOf(bytes.value, holds);
       if ("problem" in content)

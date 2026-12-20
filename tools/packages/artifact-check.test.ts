@@ -416,7 +416,7 @@ describe.skipIf(
       ])
         expect(problems(name, program)).toContain("child_process; only these");
     }
-    for (const module of ["node:net", "node:http", "node:vm", "bun:ffi"])
+    for (const module of ["node:http", "node:dgram", "node:vm", "bun:ffi"])
       expect(
         problems(
           "@jig/harness",
@@ -426,19 +426,14 @@ describe.skipIf(
     expect(EXTRA_MODULES.get("@jig/harness")?.modules).toEqual(
       expect.arrayContaining(["async_hooks", "bun:sqlite"]),
     );
-    // The Hub may hold a listening socket; the harness may not.
-    expect(
-      problems(
-        "@jig/hub",
-        'import { createServer } from "node:net";\nconsole.log(createServer);\n',
-      ),
-    ).not.toContain("imports node:net");
-    expect(
-      problems(
-        "@jig/harness",
-        'import { createServer } from "node:net";\nconsole.log(createServer);\n',
-      ),
-    ).toContain("imports node:net");
+    // The Hub holds its listening sockets, and the harness an isolated
+    // agent's way to its model; no other package may open one.
+    const listens =
+      'import { createServer } from "node:net";\nconsole.log(createServer);\n';
+    for (const name of ["@jig/hub", "@jig/harness"])
+      expect(problems(name, listens)).not.toContain("imports node:net");
+    for (const name of ["@jig/probe", "@jig/dispatcher"])
+      expect(problems(name, listens)).toContain("imports node:net");
     for (const { modules, reason } of EXTRA_MODULES.values()) {
       expect(modules.length).toBeGreaterThan(0);
       expect(reason).not.toBe("");

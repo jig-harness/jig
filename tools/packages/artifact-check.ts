@@ -111,9 +111,9 @@ export const EXTRA_MODULES: ReadonlyMap<string, ExtraModules> = new Map([
   [
     "@jig/harness",
     {
-      modules: ["child_process", "async_hooks", "bun:sqlite"],
+      modules: ["child_process", "async_hooks", "bun:sqlite", "net"],
       reason:
-        "the local harness starts the agent tools, git and gh that its installation record names by absolute path; its governed GitHub transport and its host-local commands keep a caller's name across awaited work (async_hooks) and read the cost ledger and the machine's state databases (bun:sqlite)",
+        "the local harness starts the agent tools, git and gh that its installation record names by absolute path; its governed GitHub transport and its host-local commands keep a caller's name across awaited work (async_hooks) and read the cost ledger and the machine's state databases (bun:sqlite); an isolated agent has no network, so the harness passes its connections to the model's one address on, over a socket file only its user can open (net)",
     },
   ],
 ]);
