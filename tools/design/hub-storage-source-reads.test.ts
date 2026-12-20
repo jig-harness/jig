@@ -134,8 +134,9 @@ test("the Hub allocates rising revisions, so reviews sharing a timestamp survive
       ({ reviewId }: { reviewId: string }) => reviewId,
     ),
   ).toEqual(["one", "two"]);
-  // An older source clock still moves the revision forward.
-  readNow(store, pull, reviews(["one", "two"]), { sourceUpdatedAtMs: 10 });
+  // The same source clock still moves the revision forward. An older one is
+  // refused, which the test below shows.
+  readNow(store, pull, reviews(["one", "two"]), { sourceUpdatedAtMs: 900 });
   expect(
     store.sourceItem(pull.partition, pull.target)?.families.comparison,
   ).toEqual({ revision: 902, trust: "trusted", coverage: "complete" });
@@ -607,4 +608,29 @@ test("hints and confirmations are separate event families", () => {
       },
     },
   ]);
+});
+
+test("an answer older than the newest confirmation of an item is refused", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  readNow(store, pull, [pullRead({ state: "closed" })], {
+    sourceUpdatedAtMs: 1_100,
+  });
+  expect(store.recordWebhookDelivery(delivery(pull, "later"))).toEqual(
+    accepted,
+  );
+  const captured = store.captureSourceTarget(pull);
+  expect(
+    store.recordTrustedRead(
+      readCommit(captured, [pullRead({ state: "open" })], {
+        sourceUpdatedAtMs: 1_000,
+      }),
+    ),
+  ).toEqual({ ok: false, code: "stale-evidence" });
+  expect(store.sourceItem(pull.partition, pull.target)?.state).toBe("closed");
+  // The same clock, or a newer one, is accepted.
+  readNow(store, pull, [pullRead({ state: "open" })], {
+    sourceUpdatedAtMs: 1_100,
+  });
+  expect(store.sourceItem(pull.partition, pull.target)?.state).toBe("open");
 });

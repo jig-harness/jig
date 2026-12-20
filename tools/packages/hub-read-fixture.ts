@@ -171,6 +171,7 @@ const repositoryData = (fields: object) => ({
   repository: {
     databaseId: REPO_ID,
     nameWithOwner: "Example-Owner/Sample",
+    owner: { databaseId: OWNER_ID },
     ...fields,
   },
 });

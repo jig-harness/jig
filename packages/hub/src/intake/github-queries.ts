@@ -18,6 +18,7 @@ const REVIEWER = `__typename
 export const PULL_QUERY = `query JigPull($owner: String!, $name: String!, $number: Int!, $threads: String, $history: String) {
   repository(owner: $owner, name: $name) {
     databaseId nameWithOwner
+    owner { ... on User { databaseId } ... on Organization { databaseId } }
     pullRequest(number: $number) {
       number title url state isDraft updatedAt additions deletions changedFiles
       headRefOid baseRefOid baseRefName mergeStateStatus reviewDecision
@@ -44,6 +45,7 @@ export const PULL_QUERY = `query JigPull($owner: String!, $name: String!, $numbe
 export const ISSUE_QUERY = `query JigIssue($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     databaseId nameWithOwner
+    owner { ... on User { databaseId } ... on Organization { databaseId } }
     issue(number: $number) {
       number title url state stateReason updatedAt closedAt
       author { ${ACTOR} }
@@ -59,6 +61,7 @@ export const ISSUE_QUERY = `query JigIssue($owner: String!, $name: String!, $num
 export const COMMIT_QUERY = `query JigCommit($owner: String!, $name: String!, $sha: GitObjectID!) {
   repository(owner: $owner, name: $name) {
     databaseId nameWithOwner
+    owner { ... on User { databaseId } ... on Organization { databaseId } }
     object(oid: $sha) {
       __typename
       ... on Commit {

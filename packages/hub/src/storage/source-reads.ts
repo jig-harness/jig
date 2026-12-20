@@ -271,6 +271,22 @@ function confirmationOf(
   };
 }
 
+/** Whether the source already answered about this pull or issue at a later
+ * time than this read says. Such an answer is older than what is kept, and the
+ * reader must ask again. A commit's checks have no clock of their own. */
+function answeredBefore(
+  tx: Queries,
+  { captured: { partition, target }, sourceUpdatedAtMs }: TrustedReadCommit,
+): boolean {
+  if (commitOf(target)) return false;
+  const newest = first<{ at: bigint | null }>(
+    tx,
+    sql`SELECT MAX(json_extract(body,'$.sourceUpdatedAtMs')) AS at FROM event_record
+      WHERE p=${partition} AND family='trusted-confirmation' AND entity=${target}`,
+  );
+  return newest?.at != null && sourceUpdatedAtMs < Number(newest.at);
+}
+
 /** Commit every answer, the links and one work obligation in one decision. */
 function commitRead(
   tx: Queries,
@@ -455,6 +471,7 @@ export function sourceReadOperations<Result>(
       return mutate(read.captured.partition, [], (tx) => {
         if (latestWatermark(tx, read.captured) !== read.captured.watermark)
           return refuse("stale-evidence");
+        if (answeredBefore(tx, read)) return refuse("stale-evidence");
         commitRead(tx, read, entities);
         return changed;
       });

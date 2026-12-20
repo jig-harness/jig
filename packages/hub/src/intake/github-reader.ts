@@ -74,14 +74,17 @@ type Found = {
 };
 type Located = Found | Extract<TargetAnswer, { readonly kind: "absent" }>;
 
-/** The expected repository in an answer. A missing one, or another repository
- * under the same name, means the expected one is not visible. */
+/** The expected repository in an answer. A missing one, another repository
+ * under the same name, or the same repository under another owner (it was
+ * transferred) means the expected one is not visible. */
 function visible(
   answer: SourceAnswer,
   repository: GithubRepository,
 ): Json | undefined {
   const found = object(object(answer.data)?.repository);
-  return found && stableId(found.databaseId) === repository.repositoryId
+  return found &&
+    stableId(found.databaseId) === repository.repositoryId &&
+    stableId(object(found.owner)?.databaseId) === repository.ownerId
     ? found
     : undefined;
 }

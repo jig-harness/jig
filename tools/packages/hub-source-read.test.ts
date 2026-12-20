@@ -5,6 +5,7 @@ import { CLOCK_MS, HubFixtureError } from "./hub-server-data.ts";
 import {
   FORGE,
   HEAD,
+  OWNER_ID,
   REPO_ID,
   REPO_PARTITION,
   repositorySubject,
@@ -105,6 +106,18 @@ describe("a read that gives no facts", () => {
         repository: {
           databaseId: REPO_ID + 1,
           nameWithOwner: "example-owner/sample",
+          pullRequest: pullData(),
+        },
+      }),
+      "not-visible",
+    ],
+    [
+      "the same repository under another owner",
+      success({
+        repository: {
+          databaseId: REPO_ID,
+          nameWithOwner: "other-owner/sample",
+          owner: { databaseId: OWNER_ID + 1 },
           pullRequest: pullData(),
         },
       }),
