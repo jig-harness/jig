@@ -670,7 +670,9 @@ A purge names one repository and a time. It is a purge marker in the recovery
 log, under `measurement:` and the repository, so a restored copy applies it
 before it serves. From then on nothing of that time is shown or stored again,
 and upkeep removes the rows in steps. `measurement_erasure` says how far each
-purge has come. Every total with a part in the repository is withdrawn, months
+purge has come. Erasing tracker history keeps only an event identity digest in
+`erased_tracker_event`. If the issue changes repositories, a later source read
+cannot restore the erased event. Every total with a part in the repository is withdrawn, months
 included. A day that is not stored yet gets its withdrawn totals before the
 first row goes, or it would look whole afterwards. The recovery log keeps the
 images of the removed rows until its own retention ends.

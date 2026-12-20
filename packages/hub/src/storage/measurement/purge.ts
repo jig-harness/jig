@@ -8,7 +8,11 @@ import { type Queries, storedInteger } from "../connection.ts";
 import { canonicalJson, parseStoredJson } from "../records.ts";
 import { boundaryReader } from "./boundary.ts";
 import { readCharges } from "./charge-row.ts";
-import { MEASUREMENT_PURGE, purgeNames } from "./erased.ts";
+import {
+  MEASUREMENT_PURGE,
+  purgeNames,
+  rememberErasedTrackerEvent,
+} from "./erased.ts";
 import {
   countedAt,
   countedSql,
@@ -109,7 +113,7 @@ const naming = (table: string, column: string, { partition, names }: Purge) =>
     WHERE EXISTS (SELECT 1 FROM json_each(names) WHERE value IN (SELECT value FROM json_each(${canonicalJson(names)}))))`;
 
 const batchOf = (table: string, where: SQL) =>
-  sql`rowid IN (SELECT rowid FROM ${sql.raw(table)} WHERE ${where} LIMIT ${BATCH})`;
+  sql`rowid IN (SELECT rowid FROM ${sql.raw(table)} WHERE ${where} ORDER BY rowid LIMIT ${BATCH})`;
 
 /** Withdraw every stored total that the repository had a part in. */
 function withdrawTotals(tx: Queries, purge: Purge, nowMs: number) {
@@ -123,9 +127,18 @@ function withdrawTotals(tx: Queries, purge: Purge, nowMs: number) {
  * evidence from being stored again. */
 function forgetTrimmed(tx: Queries, purge: Purge) {
   const covered = sql`${naming("trimmed_evidence", "boundary", purge)} AND counted_ms<=${purge.throughMs}`;
-  tx.run(
-    sql`DELETE FROM trimmed_evidence WHERE ${batchOf("trimmed_evidence", covered)}`,
-  );
+  const batch = batchOf("trimmed_evidence", covered);
+  const rows = tx.all<{
+    event_id: string;
+  }>(sql`SELECT event_id FROM trimmed_evidence
+    WHERE ${batch} AND source='tracker-history'`);
+  for (const { event_id } of rows)
+    rememberErasedTrackerEvent(tx, {
+      partition: purge.partition,
+      source: "tracker-history",
+      eventId: event_id,
+    });
+  tx.run(sql`DELETE FROM trimmed_evidence WHERE ${batch}`);
 }
 
 function removeCharges(tx: Queries, { partition, names, throughMs }: Purge) {
@@ -168,9 +181,16 @@ function removeRows(tx: Queries, purge: Purge, from: Position) {
   );
   const boundaries = boundaryReader(tx);
   const covered = page
-    .filter((fact) => boundaries.of(fact).some((name) => names.includes(name)))
+    .filter((fact) =>
+      [...boundaries.of(fact), ...(fact.boundary ?? [])].some((name) =>
+        names.includes(name),
+      ),
+    )
     .slice(0, BATCH);
-  for (const fact of covered) removeFact(tx, fact);
+  for (const fact of covered) {
+    rememberErasedTrackerEvent(tx, fact);
+    removeFact(tx, fact);
+  }
   const last = covered.length === BATCH ? covered.at(-1) : page.at(-1);
   const isDone = covered.length < BATCH && page.length < PAGE;
   savePosition(tx, purge, isDone || !last ? null : positionOf(last));

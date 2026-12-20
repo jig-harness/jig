@@ -22,6 +22,7 @@ import {
   REPOSITORY_FAMILY,
   trackerFacts,
 } from "./source-facts.ts";
+import { keepRepository } from "./measurement/boundary.ts";
 import { itemMoved } from "./measurement/item-moved.ts";
 import { commitOf, headChecks } from "./source-checks.ts";
 import { foldHistory, foldLanded } from "./source-history.ts";
@@ -397,6 +398,7 @@ function rebind(
     ...row,
     columns: { ...columns, repo: repositoryId, source_state: state },
   };
+  if (repositoryId === null) keepRepository(tx, partition, row.item);
   writeRow(tx, bound, decidingRevision(tx, partition));
   itemMoved(tx, bound, previous, input.observation.observedAtMs);
 }

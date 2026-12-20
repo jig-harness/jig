@@ -1,11 +1,39 @@
 // Scope: which measurements a purge has ended. A purge names one repository and
 // a time, and stands in the independent log, so a restored copy knows it too.
 import { sql } from "drizzle-orm/sql";
-import type { Queries } from "../connection.ts";
+import { first, type Queries } from "../connection.ts";
 import { canonicalJson, parseStoredJson } from "../records.ts";
 import type { Boundary } from "./boundary.ts";
+import { digestOf } from "./model.ts";
 
-export const PURGED_OBJECT = "measurement:";
+interface EventIdentity {
+  readonly partition: string;
+  readonly source: string;
+  readonly eventId: string;
+}
+
+/** An erased event cannot come back under the issue's next repository. */
+export function rememberErasedTrackerEvent(
+  tx: Queries,
+  { partition, source, eventId }: EventIdentity,
+) {
+  if (source !== "tracker-history") return;
+  tx.run(sql`INSERT INTO erased_tracker_event(p,event_digest)
+    VALUES (${partition},${digestOf(eventId)}) ON CONFLICT DO NOTHING`);
+}
+
+export const wasErasedTrackerEvent = (
+  tx: Queries,
+  { partition, source, eventId }: EventIdentity,
+): boolean =>
+  source === "tracker-history" &&
+  first(
+    tx,
+    sql`SELECT 1 FROM erased_tracker_event
+    WHERE p=${partition} AND event_digest=${digestOf(eventId)}`,
+  ) !== undefined;
+
+const PURGED_OBJECT = "measurement:";
 
 /** Names in code-unit order, so a marker's text never depends on the locale. */
 const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);

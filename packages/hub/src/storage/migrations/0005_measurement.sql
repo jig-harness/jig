@@ -22,6 +22,12 @@ CREATE TABLE measurement_erasure (
   p TEXT NOT NULL, object_id TEXT NOT NULL, through_ms BIGINT NOT NULL, position TEXT,
   PRIMARY KEY(p,object_id)
 );
+-- Only the identity digest survives an erased tracker history event, so a
+-- trusted read cannot restore the event after its issue changes repositories.
+CREATE TABLE erased_tracker_event (
+  p TEXT NOT NULL, event_digest TEXT NOT NULL,
+  PRIMARY KEY(p,event_digest)
+);
 -- An event is counted when it occurred, or when it was seen if nobody said.
 CREATE INDEX observation_counted ON observation(p,COALESCE(occurred_ms,observed_ms),source,event_id);
 CREATE INDEX observation_event ON observation(p,event_id);

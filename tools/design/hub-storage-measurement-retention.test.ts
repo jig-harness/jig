@@ -468,7 +468,37 @@ test("a purge reaches the kept history of an issue that is unbound before upkeep
     ).toEqual([{ kind: "absent", missing: 0 }]);
 });
 
-/** History that carries the repository of a deleted issue. */
+test.each([false, true])(
+  "a purge during an unbound interval erases retained history (upkeep before rebinding: %s)",
+  async (upkeepBeforeRebinding) => {
+    using f = recoveryFixture();
+    const m = await startedHub(f);
+    using hub = m.hub;
+    const history = { deliveryHistory: complete(moved("b", NOON)) };
+    await m.readIssue(BETA, history);
+    await m.readIssue({ ...BETA, repositoryId: "" });
+    expect(
+      await hub.purgeMeasurements({
+        repositoryId: BETA.repositoryId,
+        repoId: BETA.repo,
+      }),
+    ).toEqual(accepted);
+    const remaining = () => count(f, "observation", "source='tracker-history'");
+    if (upkeepBeforeRebinding) {
+      await m.settle();
+      expect(remaining()).toBe(0);
+    }
+    const rebound = { ...BETA, repositoryId: ALPHA.repositoryId };
+    await m.readIssue(rebound, history);
+    await m.readIssue(rebound, history);
+    expect(remaining()).toBe(0);
+    expect(
+      figures(m, await m.grantReader([ALPHA.repo]), "workflow-transitions"),
+    ).toEqual([{ kind: "absent", missing: 0 }]);
+  },
+);
+
+/** History that carries the last repository of an unbound or deleted issue. */
 const KEPT = "source='tracker-history' AND boundary IS NOT NULL";
 
 /** Read an issue whose transition was counted 40 days ago and delete it. */
@@ -516,7 +546,7 @@ test("a deleted issue that returns unbound leaves its old repository", async () 
   await m.readIssue({ ...BETA, repositoryId: "" }, facts);
   await m.settle();
   expect(await seen("owner/other")).toMatchObject([{ kind: "withheld" }]);
-  expect(count(f, "observation", KEPT)).toBe(0);
+  expect(count(f, "observation", KEPT)).toBe(1);
 });
 
 test("a deleted issue that returns to its repository changes nothing", async () => {

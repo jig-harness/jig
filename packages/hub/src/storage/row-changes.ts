@@ -30,6 +30,7 @@ const tables = [
   "trimmed_evidence",
   "measurement_progress",
   "measurement_erasure",
+  "erased_tracker_event",
   "source_item",
   "item_edge",
   "item_facet",

@@ -4,7 +4,7 @@
 import { sql } from "drizzle-orm/sql";
 import type { Queries } from "../connection.ts";
 import { boundaryKey, boundaryReader, itemKey } from "./boundary.ts";
-import { isPurged } from "./erased.ts";
+import { isPurged, rememberErasedTrackerEvent } from "./erased.ts";
 import { countedAt, readEvidence } from "./model.ts";
 import { changeOf, evidenceChanged } from "./publish.ts";
 import { removeFact } from "./retention.ts";
@@ -36,17 +36,22 @@ export function itemMoved(
   const moved = history.filter(
     (fact) => boundaryKey(before.of(fact)) !== boundaryKey(now.of(fact)),
   );
-  // The row says it again, so the repository kept from a deletion has ended.
-  if (previous === undefined)
+  // Keep the former repository for purges until a trusted read binds the issue.
+  if (typeof columns.repo === "string")
     tx.run(sql`UPDATE observation SET boundary=NULL
       WHERE p=${partition} AND source='tracker-history' AND binding=${item}
         AND boundary IS NOT NULL`);
-  for (const fact of moved)
+  for (const fact of moved) {
+    const at = countedAt(fact);
     if (
-      isPurged(tx, before.of(fact), countedAt(fact)) ||
-      isPurged(tx, now.of(fact), countedAt(fact))
-    )
+      isPurged(tx, before.of(fact), at) ||
+      isPurged(tx, fact.boundary ?? [], at) ||
+      isPurged(tx, now.of(fact), at)
+    ) {
+      rememberErasedTrackerEvent(tx, fact);
       removeFact(tx, fact);
+    }
+  }
   evidenceChanged(
     tx,
     partition,

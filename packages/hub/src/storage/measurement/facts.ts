@@ -11,7 +11,7 @@ import {
   boundaryReader,
   workBoundary,
 } from "./boundary.ts";
-import { isPurged } from "./erased.ts";
+import { isPurged, wasErasedTrackerEvent } from "./erased.ts";
 import {
   contentDigest,
   countedAt,
@@ -134,6 +134,7 @@ function disputeTrimmed(tx: Queries, fact: Named, revision: number) {
 
 /** Whether a purge ended the time this fact belongs to. */
 export const isErased = (tx: Queries, fact: Fact) =>
+  wasErasedTrackerEvent(tx, fact) ||
   isPurged(
     tx,
     boundaryReader(tx).of({ ...fact, workId: fact.workId ?? null }),
