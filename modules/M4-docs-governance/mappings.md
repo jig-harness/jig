@@ -44,13 +44,15 @@ jobs:
       BASE: origin/${{ github.base_ref }}  # the target branch, passed as data
       M4: <m4>
       SHARED: <shared>                 # plugin/shared: the helpers <m4>'s scripts load
+      SCAR_TEST: tools/packages/harness/docs/check-descarring-scars.test.ts
+      SCAR_FIXTURES: tools/packages/harness/docs/fixtures/scar-lint
       VENDORED: ""                     # a vendored copy: its <m4> and <shared> paths, space-separated
     steps:
       - uses: actions/checkout@<full-commit-sha> # v4
         with: { fetch-depth: 0 }        # the merge base, new-doc detection and the scar lint need history
       - name: Select the work
         id: scope
-        run: git diff --quiet "$BASE"...HEAD -- docs/ $M4 "$SHARED" $VENDORED || echo "docs=true" >> "$GITHUB_OUTPUT"
+        run: git diff --quiet "$BASE"...HEAD -- docs/ "$M4" "$SHARED" "$SCAR_TEST" "$SCAR_FIXTURES" lib/test-helpers/expect-spawn-exit.ts $VENDORED || echo "docs=true" >> "$GITHUB_OUTPUT"
       - name: Frontmatter valid (blocking)
         if: steps.scope.outputs.docs
         run: |
@@ -73,7 +75,7 @@ jobs:
         run: bun "$M4/index/generate-index.ts" --check
       - name: Scar-lint self-test (blocking)
         if: steps.scope.outputs.docs
-        run: bun test "$M4/../../../../../tools/packages/harness/docs/check-descarring-scars.test.ts"
+        run: bun test "$SCAR_TEST"
       - name: Scar-lint scan (advisory)
         if: steps.scope.outputs.docs
         run: |
@@ -115,7 +117,13 @@ docs-governance:
   # any other pipeline, and the stale gate needs it for its range.
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes: ['docs/**/*', '<m4>/**', '<shared>/**']    # documents, the schema beside them and the scripts' paths
+      changes:
+        - 'docs/**/*'
+        - '<m4>/**'
+        - '<shared>/**'
+        - tools/packages/harness/docs/check-descarring-scars.test.ts
+        - 'tools/packages/harness/docs/fixtures/scar-lint/**/*'
+        - lib/test-helpers/expect-spawn-exit.ts
   variables: { GIT_DEPTH: 0, M4: <m4>, SHARED: <shared>, VENDORED: "" }   # full history: the merge base must be present
   image: <an image with bun and bash>
   script:
@@ -133,7 +141,7 @@ docs-governance:
       fi
     - DIFF_RANGE="$CI_MERGE_REQUEST_DIFF_BASE_SHA...HEAD" bun "$M4/stale-last-updated/stale-last-updated.ts" --ci
     - bun "$M4/index/generate-index.ts" --check
-    - bun test "$M4/../../../../../tools/packages/harness/docs/check-descarring-scars.test.ts"
+    - bun test tools/packages/harness/docs/check-descarring-scars.test.ts
   # advisory scar scan as a separate allow_failure job:
 docs-scars:
   allow_failure: true
