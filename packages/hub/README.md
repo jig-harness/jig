@@ -611,7 +611,9 @@ there as `:40`. The commands take the name.
 Grant `work.merge` explicitly to a human by adding it to `capabilities` and
 setting `forgeLogin` in the scope file to their GitHub login. The login is
 recorded with the grant. Upgrade dashboard readers before granting the new
-capability. Existing grants keep their original capabilities. CLI and MCP
+capability. Existing grants keep their original capabilities on upgrade. When
+adding the capability to an existing grant, include all the scope values the
+person should keep. CLI and MCP
 tokens cannot take the merge capability.
 
 | On the server | What it does |

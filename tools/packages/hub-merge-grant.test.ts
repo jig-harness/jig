@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test";
 import { enrollmentScratch, openHub } from "./hub-enrollment-fixture.ts";
-import { asAlice, browser, hello, terms } from "./hub-viewer-requests.ts";
+import {
+  asAlice,
+  browser,
+  hello,
+  issue,
+  refused,
+  terms,
+  tokens,
+} from "./hub-viewer-requests.ts";
 
 test("merging is an explicit grant for a human with a forge login", async () => {
   using scratch = enrollmentScratch();
@@ -39,4 +47,22 @@ test("merging is an explicit grant for a human with a forge login", async () => 
     lifetimeMs: 1_000,
   });
   expect(token.capabilities).toEqual(["work.read"]);
+  expect(
+    await tokens(
+      hub,
+      await browser(hub),
+      "issue",
+      issue("merge-capability", { capabilities: ["work.merge"] }),
+    ),
+  ).toEqual(refused(403, "outside-scope"));
+
+  await hub.admin.allowViewer({ ...named, capabilities: ["work.merge"] });
+  await expect(
+    hub.admin.issueToken({
+      viewer: terms.viewer,
+      tokenClass: "human-cli",
+      label: "Empty scope",
+      lifetimeMs: 1_000,
+    }),
+  ).rejects.toMatchObject({ failure: { code: "outside-scope" } });
 });
