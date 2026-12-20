@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import type {
   EffectOutcome,
@@ -66,8 +66,12 @@ function repository(root: string) {
   git(bare, "init", "--quiet", "--bare", "--initial-branch=main");
   git(root, "clone", "--quiet", bare, clone);
   git(clone, "checkout", "--quiet", "-B", "main");
-  const commit = (path: string, text: string) => {
+  const put = (path: string, text: string) => {
+    mkdirSync(dirname(join(clone, path)), { recursive: true });
     writeFileSync(join(clone, path), text);
+  };
+  const commit = (path: string, text: string) => {
+    put(path, text);
     git(clone, "add", path);
     git(clone, "commit", "--quiet", "-m", `Change ${path}`);
     return git(clone, "rev-parse", "HEAD").trim();
@@ -77,6 +81,7 @@ function repository(root: string) {
   return {
     bare,
     baseSha,
+    put,
     commit,
     git: (...args: string[]) => git(clone, ...args),
     show: (...args: string[]) => git(bare, ...args).trim(),
@@ -144,7 +149,11 @@ function scriptedForge(headOf: (branch: string) => string) {
       if (request.method === "GET")
         return Response.json(
           script.pulls
-            .filter(({ head }) => searchParams.get("head") === `sample:${head}`)
+            .filter(
+              ({ head, base }) =>
+                searchParams.get("head") === `sample:${head}` &&
+                searchParams.get("base") === base,
+            )
             .map(listed),
         );
       const status = script.failing.shift();
@@ -371,24 +380,38 @@ export function publisherScratch() {
     claim,
     settings,
     propose,
-    /** A pull request whose README conflicts with the one on `main`, where
-     * another file came in beside it. */
-    conflict() {
-      const { git, commit, baseSha } = remote;
+    /** A pull request whose README conflicts with the one on `main`, after what
+     * else each side did. */
+    conflict({
+      ours = () => undefined,
+      theirs = () => void remote.commit("NOTES.md", "new\n"),
+    }: {
+      ours?: () => void;
+      theirs?: () => void;
+    } = {}) {
+      const { git, put, commit, baseSha } = remote;
       git("checkout", "--quiet", "-b", BRANCH);
+      ours();
       const head = commit("README.md", "two\n");
       git("checkout", "--quiet", "main");
-      commit("NOTES.md", "new\n");
+      theirs();
       const base = commit("README.md", "three\n");
       git("push", "--quiet", "origin", "main", BRANCH);
+      forge.pulls.push({
+        number: 41,
+        title: "Say two",
+        body: "",
+        draft: true,
+        head: BRANCH,
+        base: "main",
+      });
       return {
         head,
         base,
         /** The round's result with these files, as a patch of the branch. */
         resolved(files: Readonly<Record<string, string>>) {
           git("checkout", "--quiet", "--detach", head);
-          for (const [path, text] of Object.entries(files))
-            writeFileSync(join(root, "clone", path), text);
+          for (const [path, text] of Object.entries(files)) put(path, text);
           git("add", "--all");
           const patch = git("diff", "--cached", "--binary", head);
           git("reset", "--quiet", "--hard", baseSha);

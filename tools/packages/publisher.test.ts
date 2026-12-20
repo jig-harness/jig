@@ -421,7 +421,7 @@ test("a conflict round pushes one merge of both commits, and shows what it chang
     assert(shown);
     // What Git would have done by itself is not what a person has to look at.
     const { stdout } = Bun.spawnSync(["sh", "-c", shown.inspect]);
-    expect(stdout.toString()).toContain("+newer");
+    expect(stdout.toString()).toContain("\n-new\n+newer\n");
     expect(stdout.toString()).toContain("+two and three");
     expectSpawnExit(host.cli("approve", shown.id), 0);
   });
@@ -435,7 +435,9 @@ test("a conflict round pushes one merge of both commits, and shows what it chang
   expect(host.effects.handOvers).toEqual(["git.push"]);
 });
 
-const MARKED = "<<<<<<< HEAD\ntwo\n=======\nthree\n>>>>>>> main\n";
+const marked = (width: number) =>
+  `${"<".repeat(width)} HEAD\ntwo\n${"=".repeat(width)}\nthree\n${">".repeat(width)} main\n`;
+const MARKED = marked(7);
 test.each([
   [{ ...BOTH, "README.md": MARKED }, "A conflict marker is left in README.md"],
   [
@@ -453,16 +455,87 @@ test.each([
   expect(host.effects.handOvers).toEqual([]);
 });
 
-test("a marker that a side has on purpose is no conflict left", async () => {
+test.each([
+  ["that a side has on purpose is none left", MARKED, published],
+  [
+    "that is there once more than before is left",
+    `${MARKED}${MARKED}`,
+    {
+      state: "failed",
+      reason: "A conflict marker is left in SAMPLE.md",
+    } as const,
+  ],
+])("a conflict marker %s", async (_name, sample, ended) => {
   await using host = publisherScratch();
   host.remote.commit("SAMPLE.md", MARKED);
   const { resolved, claim } = host.conflict();
-  const patch = resolved({ ...BOTH, "SAMPLE.md": MARKED });
+  const patch = resolved({ ...BOTH, "SAMPLE.md": sample });
+  expect(
+    await host
+      .start(trusting)
+      .publish(host.request(host.propose(patch), claim)),
+  ).toEqual(ended);
+});
+
+test("a conflict marker has the width that the repository gives it", async () => {
+  await using host = publisherScratch();
+  host.remote.commit(".gitattributes", "README.md conflict-marker-size=9\n");
+  const { resolved, claim } = host.conflict();
+  const patch = resolved({ ...BOTH, "README.md": marked(9) });
+  expect(
+    await host
+      .start(trusting)
+      .publish(host.request(host.propose(patch), claim)),
+  ).toEqual({
+    state: "failed",
+    reason: "A conflict marker is left in README.md",
+  });
+});
+
+test("every path of a conflict counts as in conflict", async () => {
+  await using host = publisherScratch();
+  const { git, commit } = host.remote;
+  commit("old/a.md", "a\n");
+  const { resolved, claim } = host.conflict({
+    ours: () => {
+      git("mv", "old", "new");
+      git("commit", "--quiet", "-m", "Rename the directory");
+    },
+    theirs: () => void commit("old/b.md", "b\n"),
+  });
+  const patch = resolved({ "README.md": "two and three\n", "old/b.md": "b\n" });
+  let files: unknown;
+  host.onWait(() => {
+    const shown = JSON.parse(host.cli("proposals").stdout);
+    files = shown.files;
+    expectSpawnExit(host.cli("approve", shown.id), 0);
+  });
+  expect(
+    await host.start().publish(host.request(host.propose(patch), claim)),
+  ).toEqual(published);
+  // Git itself would move the new file along to the new directory.
+  expect(files).toEqual([
+    { change: "M", path: "README.md", merge: "conflict" },
+    { change: "D", path: "new/b.md", merge: "conflict" },
+    { change: "A", path: "old/b.md", merge: "conflict" },
+  ]);
+});
+
+test("a resolution may keep the branch exactly as it is", async () => {
+  await using host = publisherScratch();
+  const { head, base, resolved, claim } = host.conflict({
+    theirs: () => undefined,
+  });
+  const patch = resolved({});
+  expect(patch).toBe("");
   expect(
     await host
       .start(trusting)
       .publish(host.request(host.propose(patch), claim)),
   ).toEqual(published);
+  expect(host.remote.show("show", "-s", "--format=%P", BRANCH)).toBe(
+    `${head} ${base}`,
+  );
 });
 
 test.each([
@@ -482,6 +555,14 @@ test.each([
       remote.git("push", "--quiet", "origin", BRANCH);
     },
     "The pull request's branch moved while the round worked on it",
+  ],
+  [
+    "the pull request goes to another branch",
+    ({ forge, remote }: PublisherScratch) => {
+      remote.git("push", "--quiet", "origin", "main:refs/heads/release");
+      forge.pulls = forge.pulls.map((pull) => ({ ...pull, base: "release" }));
+    },
+    "The pull request does not go to main",
   ],
   [
     "its commit has another second parent",
@@ -533,6 +614,23 @@ test("a merge that arrived is not sent again, also when the base moved since", a
   host.effects.killAfter = undefined;
   expect(await host.start(trusting).publish(request)).toEqual(published);
   expect(host.effects.handOvers).toEqual(["git.push"]);
+});
+
+test("a merge that somebody pushed on top of has arrived", async () => {
+  await using host = publisherScratch();
+  const { resolved, claim } = host.conflict();
+  const request = host.request(host.propose(resolved(BOTH)), claim);
+  host.effects.killAfter = "git.push";
+  await expect(host.start(trusting).publish(request)).rejects.toThrow(Killed);
+  const { git, commit } = host.remote;
+  git("fetch", "--quiet", "origin", BRANCH);
+  git("checkout", "--quiet", "--detach", "FETCH_HEAD");
+  const theirs = commit("THEIRS.md", "theirs\n");
+  git("push", "--quiet", "origin", `HEAD:refs/heads/${BRANCH}`);
+  host.effects.killAfter = undefined;
+  expect(await host.start(trusting).publish(request)).toEqual(published);
+  expect(host.effects.handOvers).toEqual(["git.push"]);
+  expect(host.remote.show("rev-parse", BRANCH)).toBe(theirs);
 });
 
 test("a push that git sent twice, because its answer was lost, counts once", async () => {

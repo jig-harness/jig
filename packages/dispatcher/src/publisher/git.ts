@@ -19,8 +19,13 @@ export const MOVED =
 /** And once there is another commit to merge. */
 export const BASE_MOVED =
   "The base branch moved while the round resolved its conflict";
-/** The lines by which Git marks a conflict in a file. */
-const MARKER = "^(<{7}|[|]{7}|={7}|>{7})([[:space:]]|$)";
+/** The lines by which Git marks a conflict in a file, at each of these widths. */
+const markerOf = (widths: Iterable<number>) =>
+  `^(${[...widths].map((n) => `<{${n}}|[|]{${n}}|={${n}}|>{${n}}`).join("|")})([[:space:]]|$)`;
+const WIDTH = "conflict-marker-size";
+const MARKER_WIDTH = 7;
+/** The widest one that a pattern of `git grep` can count. */
+const WIDEST = 255;
 const SHA = /^[0-9a-f]{40}$/;
 
 interface Ended {
@@ -46,6 +51,33 @@ export interface ChangedFile {
   readonly merge?: "conflict" | "outside";
 }
 
+/** What Git makes of a merge: its tree, and each path in a conflict. The last
+ * part names every path of a conflict, such as both names of a renamed file. */
+function readMerge(output: string) {
+  const fields = output.split("\0");
+  const [tree = ""] = fields;
+  const listed = fields.indexOf("", 1);
+  const end = listed < 0 ? fields.length : listed;
+  const conflicts = new Set(fields.slice(1, end).filter(Boolean));
+  for (let at = end + 1; at < fields.length; ) {
+    const count = Number(fields[at]);
+    if (!fields[at] || !Number.isSafeInteger(count)) break;
+    const type = fields[at + count + 1] ?? "";
+    if (type.startsWith("CONFLICT"))
+      for (const path of fields.slice(at + 1, at + 1 + count))
+        conflicts.add(path);
+    at += count + 3;
+  }
+  return { tree, conflicts };
+}
+
+/** How often each line is there. */
+function counted(lines: readonly string[]): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const line of lines) counts.set(line, (counts.get(line) ?? 0) + 1);
+  return counts;
+}
+
 export type Pushed =
   | { readonly kind: "pushed" }
   | { readonly kind: "refused"; readonly reason: string };
@@ -64,6 +96,7 @@ export function gitRepository(
     args: readonly string[],
     extra: Readonly<Record<string, string>> = {},
     timeout = LOCAL_MS,
+    input = "",
   ): Promise<Ended> {
     const env = {
       PATH: process.env.PATH ?? "/usr/bin:/bin",
@@ -78,11 +111,14 @@ export function gitRepository(
       ...extra,
     };
     try {
-      const { stdout } = await run(
+      const running = run(
         "git",
         ["-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", ...args],
         { env, timeout, maxBuffer: OUTPUT_BYTES, killSignal: "SIGKILL" },
       );
+      // A command that reads nothing may be gone before this is written.
+      running.child.stdin?.on("error", () => undefined).end(input);
+      const { stdout } = await running;
       return { code: 0, stdout };
     } catch (error) {
       const { code, stdout } = error as { code?: unknown; stdout?: string };
@@ -142,10 +178,34 @@ export function gitRepository(
     return files;
   }
 
+  /** The widths of the conflict markers that Git writes into these files. */
+  async function markerWidths(head: string, paths: ReadonlySet<string>) {
+    const { code, stdout } = await git(
+      [`--attr-source=${head}`, "check-attr", "--stdin", "-z", WIDTH],
+      {},
+      LOCAL_MS,
+      [...paths].map((path) => `${path}\0`).join(""),
+    );
+    if (code !== 0)
+      throw new PublicationProblem(
+        "person",
+        "This host's git could not read the attributes of the files in conflict",
+      );
+    const widths = stdout
+      .split("\0")
+      .filter((_, at) => at % 3 === 2)
+      .map(Number)
+      .filter((width) => width > 0 && width <= WIDEST);
+    return new Set([MARKER_WIDTH, ...widths]);
+  }
+
   /** The conflict markers in the files of a tree, each with its path. */
-  async function markers(tree: string): Promise<readonly string[]> {
+  async function markers(
+    tree: string,
+    pattern: string,
+  ): Promise<readonly string[]> {
     const { code, stdout } = await git([
-      ...["grep", "-I", "-z", "--full-name", "-E", "-e", MARKER, tree],
+      ...["grep", "-I", "-z", "--full-name", "-E", "-e", pattern, tree],
     ]);
     if (code > 1)
       throw new PublicationProblem(
@@ -156,6 +216,30 @@ export function gitRepository(
       .split("\n")
       .filter(Boolean)
       .map((line) => line.slice(tree.length + 1));
+  }
+
+  /** Refuse a tree with more markers than the side that has the most of them.
+   * The middle line of a marker is also the line under a heading, and each side
+   * may have added some of those. */
+  async function requireResolved(
+    [head, base, tree]: readonly [string, string, string],
+    conflicts: ReadonlySet<string>,
+  ) {
+    const pattern = markerOf(await markerWidths(head, conflicts));
+    const ours = counted(await markers(head, pattern));
+    const theirs = counted(await markers(base, pattern));
+    for (const [line, count] of counted(await markers(tree, pattern))) {
+      const [path, text = ""] = line.split("\0");
+      const sides = [ours.get(line) ?? 0, theirs.get(line) ?? 0] as const;
+      const most = text.startsWith("=")
+        ? sides[0] + sides[1]
+        : Math.max(...sides);
+      if (count > most)
+        throw new PublicationProblem(
+          "failed",
+          `A conflict marker is left in ${path}`,
+        );
+    }
   }
 
   /**
@@ -171,26 +255,16 @@ export function gitRepository(
   ): Promise<ChangedFile[]> {
     const merged = await git([
       `--attr-source=${head}`,
-      ...["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z"],
+      ...["merge-tree", "--write-tree", "--name-only", "--messages", "-z"],
       ...[head, base],
     ]);
-    const [own, ...paths] = merged.stdout.split("\0").filter(Boolean);
-    if (merged.code > 1 || !own || !SHA.test(own))
+    const { tree: own, conflicts } = readMerge(merged.stdout);
+    if (merged.code > 1 || !SHA.test(own))
       throw new PublicationProblem(
         "person",
         "This host's git could not merge the base branch itself",
       );
-    const before = new Set([
-      ...(await markers(head)),
-      ...(await markers(base)),
-    ]);
-    const left = (await markers(tree)).find((line) => !before.has(line));
-    if (left !== undefined)
-      throw new PublicationProblem(
-        "failed",
-        `A conflict marker is left in ${left.split("\0")[0]}`,
-      );
-    const conflicts = new Set(paths);
+    await requireResolved([head, base, tree], conflicts);
     const changed = await changes(own, tree);
     const sinceHead = new Set(
       (await changes(head, tree)).map(({ path }) => path),
@@ -207,7 +281,7 @@ export function gitRepository(
     return [
       // Git's own version of a file in conflict was kept, such as one that
       // only one side deleted.
-      ...paths
+      ...[...conflicts]
         .filter((path) => !isChanged.has(path))
         .map((path) => ({ change: "=", path, merge: "conflict" as const })),
       ...changed.map((file) => ({
@@ -269,7 +343,12 @@ export function gitRepository(
         const index = { GIT_INDEX_FILE: join(scratch, "index") };
         await done(["read-tree", baseSha], index);
         const applied = await git(
-          ["apply", "--cached", "--whitespace=nowarn", file],
+          [
+            ...["apply", "--cached", "--whitespace=nowarn"],
+            // A merge may leave the branch's own files as they were.
+            ...(merges ? ["--allow-empty"] : []),
+            file,
+          ],
           index,
         );
         if (applied.code !== 0)
@@ -319,6 +398,17 @@ export function gitRepository(
       const line = stdout.split("\n").find((one) => one.endsWith(`\t${ref}`));
       const sha = line?.split("\t")[0];
       return sha !== undefined && SHA.test(sha) ? sha : undefined;
+    },
+
+    /** Whether the branch's commit `tip` has this commit in its history. */
+    async contains(branch: string, tip: string, sha: string) {
+      const fetched = await remote([
+        ...["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", url],
+        `+refs/heads/${branch}:${BASE}`,
+      ]);
+      if (fetched.code !== 0)
+        throw new Unanswered("The remote branch cannot be read");
+      return (await git(["merge-base", "--is-ancestor", sha, tip])).code === 0;
     },
 
     /** Put the branch at the commit. Git and the remote refuse it unless the

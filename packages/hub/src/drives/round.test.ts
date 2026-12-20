@@ -223,6 +223,11 @@ const cases: [string, Partial<RoundFacts>, object][] = [
     { kind: "none" },
   ],
   [
+    "a conflict waits for the policy that names the labels of a hold",
+    { readiness: { ...conflicting, policy: null } },
+    { kind: "wait", reason: "evidence" },
+  ],
+  [
     "a conflict waits for the work that runs",
     { readiness: conflicting, working: true },
     { kind: "wait", reason: "working" },

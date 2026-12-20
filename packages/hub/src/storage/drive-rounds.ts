@@ -197,12 +197,12 @@ export function roundRuns(
   const hasMoved =
     item.headSha !== round.headSha ||
     (round.task === "conflict.resolve" && item.baseSha !== round.baseSha);
-  // A push that is on its way runs to its end, whatever the base does.
+  // A push that is on its way or arrived lets the round end its work.
   if (hasMoved)
     return !!first(
       db,
       sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
-        AND effect_kind='git.push' AND invocation IS NOT NULL
+        AND effect_kind='git.push' AND invocation IS NOT NULL AND (${UNSETTLED} OR ${madeEffect})
         AND ${item.headSha} IN (${round.headSha},json_extract(target_body,'$.expectedNewHeadSha'))`,
     );
   const readiness = readinessFacts(db, item, 0, true);

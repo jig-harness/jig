@@ -114,9 +114,11 @@ export function nextRound(facts: RoundFacts): RoundDecision {
   if (working) return { kind: "wait", reason: "working" };
   if (unsettled) return { kind: "wait", reason: "unsettled" };
   const limit = limitOf(facts);
-  // The forge checks no pull request that it cannot merge, so this comes first
-  // and waits for no check.
-  if (readiness?.mergeable === "CONFLICTING")
+  // The policy names the labels that hold a pull request.
+  if (!readiness?.policy) return { kind: "wait", reason: "evidence" };
+  // The forge runs no checks for a pull request that it cannot merge, so this
+  // comes first and waits for none.
+  if (readiness.mergeable === "CONFLICTING")
     return limit
       ? { kind: "person", reason: limit }
       : {
@@ -128,8 +130,8 @@ export function nextRound(facts: RoundFacts): RoundDecision {
             checks: [],
           },
         };
-  const head = readiness && headChecks(readiness);
-  if (!readiness?.points || !head) return { kind: "wait", reason: "evidence" };
+  const head = headChecks(readiness);
+  if (!readiness.points || !head) return { kind: "wait", reason: "evidence" };
   const points = readiness.points
     .filter(({ id, revision }) => revision > (answered.get(id) ?? 0))
     .slice(0, MAX_POINTS);

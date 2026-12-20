@@ -675,8 +675,8 @@ Hub offers them only while exactly one host is enrolled.
 
 Once GitHub says that the pull request conflicts with its base branch, the next
 round resolves that conflict and nothing else. It comes before review comments
-and waits for no check, because GitHub runs none on a pull request it cannot
-merge. While GitHub is still working out whether there is a conflict, the Hub
+and waits for no check, because GitHub runs no `pull_request` workflow on a pull
+request it cannot merge. While GitHub is still working out whether there is a conflict, the Hub
 offers no such round. It belongs to exactly the two commits that conflict.
 
 The harness starts the merge inside the agent's isolation and leaves the
@@ -692,9 +692,14 @@ publishes nothing when:
 - a conflict marker is left that neither side had;
 - a file without a conflict is back to what the pull request had, which would
   undo work that is already on the base branch;
-- the branch or the base branch moved since. The Hub then reads the pull request
-  again. If the new base conflicts too, that is a new round, and if it does not,
-  none is needed.
+- the branch or the base branch moved before the push, or the pull request goes
+  to another branch now. The Hub then reads the pull request again. If the new
+  base conflicts too, that is a new round, and if it does not, none is needed.
+
+A push never overwrites a commit on the branch. The base branch is read just
+before the Hub admits the push, so one that moves in that moment leaves a merge
+of the commit before. That merge is valid, and the next read shows whether the
+newer base conflicts.
 
 `proposals` shows what differs from Git's own merge. `merge` is `conflict` for a
 file that Git left in conflict, `outside` for any other file that the agent
@@ -803,7 +808,7 @@ more than 2,000 open items, the Hub answers a filter or an order with
 | `state` | The work |
 | --- | --- |
 | `queued` | Has a pending offer that has not expired. The Hub still checks the host and the evidence when the offer is claimed. |
-| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`; on a pull request it is the number of the [repair round](#repair-the-pull-request), and `reason` says "Repairing". With `stopped` or `hold` in `blockerKinds`, the attempt was asked to end and its host has not confirmed it. |
+| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`; on a pull request it is the number of the [repair round](#repair-the-pull-request), and `reason` says "Repairing" or "Resolving a conflict". With `stopped` or `hold` in `blockerKinds`, the attempt was asked to end and its host has not confirmed it. |
 | `checking` | Has an attempt without a result whose lease has ended. |
 | `waiting` | Is on hold, has no open offer, or waits after its last attempt. With `human-decision` in `blockerKinds`, the result of a live attempt waits for the approval of the host's owner. |
 | `blocked` | Has no attempts left. |

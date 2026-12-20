@@ -370,13 +370,25 @@ export function createPublisher(options: PublisherOptions) {
     });
   }
 
-  /** What the remote shows of the push, if it shows that it happened. */
-  async function pushed(prepared: Prepared): Promise<AppliedProof | undefined> {
-    const head = await places(prepared.repo).git.head(prepared.branch);
-    return head === prepared.commit
+  /** What the remote shows of the push, if it shows that it happened. Somebody
+   * may have pushed on top of it since. */
+  async function pushed({
+    repo,
+    branch,
+    baseSha,
+    commit,
+  }: Prepared): Promise<AppliedProof | undefined> {
+    const { git } = places(repo);
+    const head = await git.head(branch);
+    const isThere =
+      head === commit ||
+      (head !== undefined &&
+        head !== baseSha &&
+        (await git.contains(branch, head, commit)));
+    return isThere
       ? {
           kind: "git-push-applied",
-          observedCommitSha: prepared.commit,
+          observedCommitSha: commit,
           observedAtMs: now(),
         }
       : undefined;
@@ -501,17 +513,21 @@ export function createPublisher(options: PublisherOptions) {
   }
 
   /** Whether the push is there already. Before it is sent, a conflict round
-   * ends here once the base moved on from the commit it merges. */
+   * ends here once the base moved on from the commit it merges, or once the
+   * pull request goes to another branch. */
   async function pushedOrDue(prepared: Prepared) {
     const proof = await pushed(prepared);
     const { repo, baseBranch, round } = prepared;
-    if (
-      !proof &&
-      round?.merges &&
-      (await places(repo).git.head(baseBranch)) !== round.merges
-    )
+    if (proof || !round?.merges) return proof;
+    const { git, forge } = places(repo);
+    if ((await forge.find(prepared))?.number !== round.prNumber)
+      throw new PublicationProblem(
+        "failed",
+        `The pull request does not go to ${baseBranch}`,
+      );
+    if ((await git.head(baseBranch)) !== round.merges)
       throw new PublicationProblem("failed", BASE_MOVED);
-    return proof;
+    return undefined;
   }
 
   async function push(work: Work, prepared: Prepared, patchDigest: string) {

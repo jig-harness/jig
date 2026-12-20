@@ -135,6 +135,13 @@ async function pullOnHub() {
     ...on,
     ledger,
     end,
+    renew: ({ workId, attempt, leaseId }: Lease) =>
+      store.renewLeases({
+        ...host,
+        authorityGeneration: 1,
+        nowMs: scratch.clock.now(),
+        leases: [{ workId, attempt, leaseId }],
+      }),
     /** Ask the Hub for an effect as a host without a ledger would. */
     reserve(
       { workId, attempt, leaseId, evidenceRevision }: Lease,
@@ -379,6 +386,37 @@ test("a held pull request gets no round", async () => {
   expect(on.due()).toEqual([ROUND]);
   await on.read({}, { ...checked("FAILURE"), state: "MERGED", updatedAt });
   expect(on.due()).toEqual([]);
+});
+
+test("a push lets a conflict round outlive its base only while it counts", async () => {
+  const conflicting = { mergeable: "CONFLICTING" };
+  const later = {
+    ...conflicting,
+    baseRef: { target: { oid: "9".repeat(40) } },
+    updatedAt: "2026-12-16T11:30:00Z",
+  };
+  const refused = {
+    kind: "git-lease-rejected",
+    refusedAtMs: 1,
+    reason: "stale info",
+  } as const;
+  const applied = { ...pushed, observedCommitSha: "7".repeat(40) };
+  for (const [ended, state, renewal] of [
+    [{ refused }, "refused", { stopReason: "round-over" }],
+    [{ applied }, "applied", { status: "renewed" }],
+  ] as const) {
+    await using on = await pullOnHub();
+    await on.read({}, conflicting);
+    expect(await on.offer()).toMatchObject({ ok: true });
+    const lease = await on.claim();
+    assert(typeof lease === "object", String(lease));
+    recordProposal(on.hub, lease);
+    expect(
+      await on.ledger.perform(lease, moved(HEAD), async () => ended),
+    ).toMatchObject({ state });
+    await on.read({}, later);
+    expect(await on.renew(lease)).toMatchObject({ value: [renewal] });
+  }
 });
 
 test("a conflict round stands only on the two commits it was offered for", async () => {
