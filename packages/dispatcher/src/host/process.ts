@@ -112,7 +112,11 @@ export async function endLeftover(
 export function runTool(
   program: string,
   args: readonly string[],
-  { signal, timeoutMs }: { signal: AbortSignal; timeoutMs: number },
+  {
+    signal,
+    timeoutMs,
+    maxBytes = OUTPUT_LIMIT,
+  }: { signal: AbortSignal; timeoutMs: number; maxBytes?: number },
 ): Promise<string> {
   const { promise, resolve, reject } = Promise.withResolvers<string>();
   execFile(
@@ -122,7 +126,7 @@ export function runTool(
       signal,
       timeout: timeoutMs,
       killSignal: "SIGKILL",
-      maxBuffer: OUTPUT_LIMIT,
+      maxBuffer: maxBytes,
       env: {
         ...process.env,
         GIT_TERMINAL_PROMPT: "0",

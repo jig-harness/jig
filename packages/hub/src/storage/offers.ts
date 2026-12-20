@@ -1,5 +1,6 @@
 // Scope: offers of ordinary work to one host: the decision that records one
 // with its place in the host's feed, and the read that serves those still open.
+import { madeEffect } from "./publication.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import type { WorkOfferedEvent } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
@@ -16,7 +17,6 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
-import { madeEffect } from "./effects.ts";
 import {
   canonicalJson,
   type CheckedHost,
@@ -38,6 +38,7 @@ import {
   nextAttempt,
   offerBody,
   offeredEventRow,
+  offerStands,
   targetKey,
   type WorkOffer,
 } from "./work.ts";
@@ -89,6 +90,7 @@ export interface OfferPosition extends Omit<CheckedHost, "nowMs"> {
 const AUDIENCE = "dispatcher";
 
 export interface PendingOffer {
+  readonly work_id: string;
   readonly host_id: string;
   readonly boot: string;
   readonly grant_rev: bigint;
@@ -109,9 +111,7 @@ export function claimable(
   };
   return (
     hostGrantMatches(tx, "work", host) &&
-    decodeOffer(offer.payload).inputs.every((input) =>
-      offerEvidenceMatches(tx, input, true),
-    )
+    offerStands(tx, offer.work_id, decodeOffer(offer.payload), nowMs)
   );
 }
 
@@ -171,7 +171,7 @@ function obstacle(
   )
     return refuse("attempts-exhausted");
   const pending = tx.all<PendingOffer>(
-    sql`SELECT host_id,boot,grant_rev,payload FROM offer
+    sql`SELECT work_id,host_id,boot,grant_rev,payload FROM offer
       WHERE p='work' AND work_id=${workId} AND status='pending' AND expires_ms>${nowMs}`,
   );
   return pending.some((offer) => claimable(tx, offer, nowMs))
@@ -181,9 +181,9 @@ function obstacle(
 
 /** The generation of this offer. The evaluator's answer holds only for the
  * generation it looked at. Every offer starts another one. */
-function nextEvaluation(
+export function nextEvaluation(
   tx: Queries,
-  { workId, evaluated }: OfferTerms,
+  { workId, evaluated }: Pick<OfferTerms, "workId" | "evaluated">,
 ): number | undefined {
   const work = first<{ evaluation: bigint }>(
     tx,
@@ -197,9 +197,9 @@ function nextEvaluation(
 
 /** Give the offer the next position of the work partition, the one sequence
  * every host's feed follows. */
-function announce(
+export function announce(
   tx: Queries,
-  { hostId }: OfferTerms,
+  { hostId }: Pick<OfferTerms, "hostId">,
   event: Omit<OfferedWork, "streamSeq">,
 ) {
   tx.run(sql`INSERT INTO stream_delta (p,audience,stream_seq,part,revision,binding,delta)
@@ -329,7 +329,6 @@ export function offerOperations(
           const size = limit - ready.length;
           const pending = read.all<
             PendingOffer & {
-              work_id: string;
               stream_seq: bigint;
               delta: string;
             }
