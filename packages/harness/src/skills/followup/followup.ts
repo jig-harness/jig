@@ -371,7 +371,7 @@ async function factsCommand(args: string[]): Promise<number> {
     (await integrationBranchOf(bootstrap.values, remote, local)) ?? defaulted;
   const base = viewed.value.baseRefName;
   const integration = must(
-    await settlingBase(dir, remote, pr, base, chosen),
+    await settlingBase(dir, remote, pr, { base, chosen, defaulted }),
     1,
   );
   const read =
