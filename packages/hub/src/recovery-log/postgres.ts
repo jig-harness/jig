@@ -22,6 +22,7 @@ import {
 } from "./integrity.ts";
 import { verifyRetainedChain } from "./postgres-chain.ts";
 import type {
+  AppendRecoveryEntry,
   HostedRecoveryLog,
   RecoveryCoordinatorPort,
   RecoveryPurgeMarker,
@@ -110,6 +111,23 @@ function pinTransport(parsed: URL, options: PostgresOptions) {
   // Pin the SQL driver's mode even when its environment selects another mode.
   parsed.search = `?sslmode=${sslMode}`;
   return verifyServer;
+}
+
+/** What an entry counts for against the tail limit, as `fetchTailPage` adds it
+ * up. */
+function entryBytes({
+  opId,
+  retryKey,
+  decidedTransition,
+  payload,
+}: AppendRecoveryEntry): number {
+  return (
+    payload.byteLength +
+    Buffer.byteLength(opId) +
+    Buffer.byteLength(retryKey ?? "") +
+    Buffer.byteLength(decidedTransition) +
+    256
+  );
 }
 
 function recoveryLimits(options: PostgresOptions) {
@@ -439,7 +457,11 @@ export function openPostgresRecoveryLog(
       }
       const invalid = validateAppend(request);
       if (invalid) return failure(invalid);
-      if (request.evidence && request.evidence.bytes.byteLength > maxTailBytes)
+      // An entry that no recovery can read back must never be written.
+      if (
+        entryBytes(request) > maxTailBytes ||
+        (request.evidence?.bytes.byteLength ?? 0) > maxTailBytes
+      )
         return failure("tail-limit-exceeded");
       return bounded(async (deadline, db) => {
         const {
@@ -558,6 +580,27 @@ export function openPostgresRecoveryLog(
         return result === "ok" ? success(undefined) : refusal(result);
       });
     },
+    async recordRun(input, stoppedCommits) {
+      const expected = { ...input };
+      if (
+        !validFence(expected) ||
+        (stoppedCommits !== null &&
+          (!Number.isSafeInteger(stoppedCommits) || stoppedCommits < 0))
+      )
+        return failure("invalid-input");
+      return bounded(async (deadline, db) => {
+        const result = await write(db, deadline, async (query) => {
+          const [row] = await query<{ result: string }[]>`
+            SELECT public.recovery_record_run(
+              ${expected.instanceId}, ${expected.coordinatorFenceToken}::bigint, ${expected.recoveryEpoch}::bigint,
+              ${stoppedCommits}::bigint
+            ) AS result
+          `;
+          return row?.result;
+        });
+        return result === "ok" ? success(undefined) : refusal(result);
+      });
+    },
     async withCurrentFence(input, emit) {
       const expected = { ...input };
       if (!validFence(expected)) return failure("invalid-input");
@@ -641,6 +684,25 @@ export function openPostgresRecoveryCoordinator(
       return bounded(async (_deadline, db) => {
         if (!validText(instanceId)) return failure("invalid-input");
         return coordinator(db, instanceId);
+      });
+    },
+    async readRun(instanceId) {
+      return bounded(async (_deadline, db) => {
+        if (!validText(instanceId)) return failure("invalid-input");
+        const active = await coordinator(db, instanceId);
+        if (!active.ok) return active;
+        const [row] = await db<
+          { coordinator_fence_token: bigint; stopped_commits: bigint | null }[]
+        >`
+          SELECT coordinator_fence_token, stopped_commits FROM public.recovery_run WHERE instance_id = ${instanceId}
+        `;
+        return success(
+          row && {
+            coordinatorFenceToken: Number(row.coordinator_fence_token),
+            stoppedCommits:
+              row.stopped_commits === null ? null : Number(row.stopped_commits),
+          },
+        );
       });
     },
     async advanceFence(input, reason) {

@@ -99,7 +99,7 @@ function coordinatorWriter(
   options: HubRecoveryOptions,
   now: () => number,
 ) {
-  const { db, sqlite, reader, fence, capture } = connection;
+  const { db, sqlite, reader, fence, capture, run: file } = connection;
   let turn = Promise.resolve();
   let pending = 0;
   let paused = false;
@@ -147,6 +147,10 @@ function coordinatorWriter(
       Number(position.epoch) !== fence.recoveryEpoch
     ) {
       pause("stale-fence");
+      return undefined;
+    }
+    if (!file.unchanged()) {
+      pause("database-replaced");
       return undefined;
     }
     return position;
@@ -243,7 +247,7 @@ function coordinatorWriter(
       db.run(
         sql`UPDATE recovery_position SET serial=${serial},op_id=${opId} WHERE singleton=1`,
       );
-      sqlite.run("COMMIT");
+      file.commit();
       recorded = entry;
       return outcome;
     });
@@ -258,6 +262,7 @@ function coordinatorWriter(
         sqlite.run("BEGIN IMMEDIATE");
         if (!ownsPosition()) return failure("stale-fence");
         const frame = await options.log.withCurrentFence(fence, () => {
+          if (!file.unchanged()) pause("database-replaced");
           if (paused || disposed) return failure("unavailable");
           if (
             host &&
@@ -278,11 +283,16 @@ function coordinatorWriter(
     });
   }
 
-  /** Whether this writer can still decide: it was not paused or disposed, and
-   * the independent log still holds its fence. A fence another start moved
-   * pauses it, so the next decision is refused without a trial. */
+  /** Whether this writer can still decide: it was not paused or disposed, its
+   * file was not replaced, and the independent log still holds its fence. A
+   * fence another start moved pauses it, so the next decision is refused
+   * without a trial. */
   async function ready(): Promise<boolean> {
     if (paused || disposed) return false;
+    if (!file.unchanged()) {
+      pause("database-replaced");
+      return false;
+    }
     const held = await options.log.withCurrentFence(fence, () => true);
     if (!held.ok && held.code === "stale-fence") pause(held.code);
     return held.ok && !paused && !disposed;
@@ -301,7 +311,7 @@ function coordinatorWriter(
       if (!erased.ok) return pause(erased.code, entry);
       if (disposed) return pause();
       applyPurgeMarkers(db, [marker]);
-      sqlite.run("COMMIT");
+      file.commit();
       return changed;
     });
 
@@ -322,7 +332,7 @@ function coordinatorWriter(
       if (!added.ok) return pause(added.code, entry);
       if (disposed) return pause();
       insertPartition(db, partition);
-      sqlite.run("COMMIT");
+      file.commit();
       return changed;
     });
   }
@@ -333,11 +343,37 @@ function coordinatorWriter(
   ): Promise<"recorded" | "reused" | "unavailable"> {
     const stored = await write<Decision>(async () => {
       if (!insertNonce(db, nonce, now())) return unchanged;
-      sqlite.run("COMMIT");
+      file.commit();
       return changed;
     });
     if (!stored.ok) return "unavailable";
     return stored.changed ? "recorded" : "reused";
+  }
+
+  /** End the run after the decisions ahead of it. One more commit and its
+   * number in the independent log then tell this database from every copy that
+   * was made while the run served. A failure leaves what a crash leaves. */
+  async function stop() {
+    if (disposed) return;
+    await exclusively(async () => {
+      try {
+        sqlite.run("BEGIN IMMEDIATE");
+        if (!ownsPosition()) return;
+        const ended = await options.log.recordRun(fence, file.commit());
+        if (!ended.ok) pause(ended.code);
+      } catch (error) {
+        pause(error);
+      } finally {
+        paused = true;
+      }
+    });
+    dispose();
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    if (pending === 0) close();
   }
 
   return {
@@ -348,11 +384,8 @@ function coordinatorWriter(
     recordNonce,
     serving: () => !paused && !disposed,
     ready,
-    [Symbol.dispose]() {
-      if (disposed) return;
-      disposed = true;
-      if (pending === 0) close();
-    },
+    stop,
+    [Symbol.dispose]: dispose,
   };
 }
 
@@ -433,6 +466,7 @@ export async function recoverHubStorage(
       fence,
       sign: writer.sign,
       ready: writer.ready,
+      stop: writer.stop,
       anchorHeads,
       [Symbol.dispose]: writer[Symbol.dispose],
     }),

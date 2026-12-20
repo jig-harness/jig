@@ -1,15 +1,32 @@
 import { expect, test } from "bun:test";
+import { SQL } from "bun";
 import { Database } from "bun:sqlite";
-import { chmodSync, existsSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { connect } from "node:net";
 import { once } from "node:events";
+import { dirname, join } from "node:path";
 import {
   fenceAnchor,
   provisionAnchor,
+  readCoordinator,
   readFenceToken,
   refuseAppends,
   withProgram,
 } from "./hub-program-install.ts";
+import { grant } from "../design/hub-storage-fixture.ts";
+import {
+  openPostgresRecoveryCoordinator,
+  openPostgresRecoveryLog,
+} from "../../packages/hub/src/recovery-log/postgres.ts";
+import { recoverHubStorage } from "../../packages/hub/src/storage/index.ts";
+import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
+import { hello, signedBy } from "./hub-enrollment-fixture.ts";
 import { armShutdownDeadline } from "../../packages/hub/src/program/shutdown.ts";
 import { sendRequest } from "./hub-server-wire.ts";
 
@@ -395,7 +412,7 @@ test.skipIf(!postgres)(
       });
       expect(pauses(appendLogs)).toEqual([{ code: "unavailable", ...entry }]);
       // A local write lock is available again. No acknowledged recovery entry
-      // authorizes this checkpoint, so the next start has to refuse it.
+      // authorizes this checkpoint, so every command has to refuse it.
       {
         using db = new Database(config.databasePath, { readwrite: true });
         db.run(
@@ -403,7 +420,205 @@ test.skipIf(!postgres)(
           ["b".repeat(64)],
         );
       }
+      const fence = await readFenceToken(postgres ?? "");
       run("start", {}, "recovery-unsafe");
+      run("restore", {}, "recovery-unsafe");
+      expect(await readFenceToken(postgres ?? "")).toBe(fence);
+    });
+  },
+  90000,
+);
+
+/** What an enrolled host learns from the running Hub about its epoch. */
+async function currentEpoch(host: string) {
+  const challenge = "c".repeat(43);
+  const reply = await sendRequest(new URL(host), {
+    path: "/v1/epoch",
+    method: "POST",
+    headers: [
+      ["Host", new URL(host).host],
+      ["Content-Type", "application/json"],
+    ],
+    body: JSON.stringify({
+      kind: "epoch.fetch",
+      v: 1,
+      id: "epoch-1",
+      payload: { challenge },
+    }),
+  });
+  expect(reply.status).toBe(200);
+  return JSON.parse(reply.bytes.toString()).payload;
+}
+
+test.skipIf(!postgres)(
+  "the installed Hub refuses a backup until the restore command has opened it",
+  async () => {
+    await withProgram(async ({ config, run, serve, enrollment, clock }) => {
+      const { databasePath } = config;
+      const owner = postgres ?? "";
+      const anchor = await provisionAnchor(owner);
+      writeFileSync(config.recoveryUrlFile, anchor.writer);
+      writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
+      const backup = join(dirname(databasePath), "backup.sqlite");
+      run("provision");
+      let replay: ReturnType<typeof signedBy> | undefined;
+      using reader = new Database(databasePath, { readonly: true });
+      // The quarantine of a first start has ended by the real time.
+      clock.set(-360_000);
+      await serve(async ({ host, feed }) => {
+        clock.set(0);
+        expect(await currentEpoch(host)).toMatchObject({
+          recoveryEpoch: 0,
+          quarantineActive: false,
+        });
+        await enrollment(host).join();
+        // A backup is taken while the Hub serves.
+        run("backup", {}, undefined, [backup]);
+        // The database remembers the nonce of this request. The backup does
+        // not, though it misses no decision.
+        const enrolled = openEnrollmentState(
+          join(dirname(databasePath), "state"),
+          config.instanceId,
+        ).current();
+        const { payload, ...message } = hello();
+        replay = signedBy(
+          enrolled,
+          enrolled,
+          { now: () => Temporal.Now.instant().epochMilliseconds },
+          "/v1/hello",
+          {
+            ...message,
+            payload: {
+              ...payload,
+              packageDigest: `sha256:${config.compatiblePackageDigests[0]}`,
+            },
+          },
+        );
+        expect(await replay()).toMatchObject({ status: 200 });
+        expect(await replay()).toMatchObject({
+          payload: { code: "nonce-reused" },
+        });
+        // A second start of the same configuration is refused, and the Hub
+        // that serves keeps its fence.
+        const fence = await readFenceToken(owner);
+        run("start", {}, "listener-bind-failed");
+        // Neither does one that finds free ports but not the recovery log.
+        const unreachable = join(dirname(databasePath), "unreachable");
+        writeFileSync(unreachable, "postgres://hub_writer@127.0.0.1:1/none", {
+          mode: 0o600,
+        });
+        const free = { hostname: "127.0.0.1", port: 0 };
+        const elsewhere = {
+          recoveryUrlFile: unreachable,
+          listeners: { webhooks: free, host: free, feed: free, auth: free },
+        };
+        for (const command of ["start", "restore"])
+          run(command, elsewhere, "recovery-unavailable");
+        run("provision");
+        expect(await readFenceToken(owner)).toBe(fence);
+        const ready = await sendRequest(new URL(feed), {
+          path: "/ready",
+          method: "GET",
+        });
+        expect(ready.status).toBe(200);
+        // The Hub stops while a backup is still reading.
+        reader.run("BEGIN");
+        reader.query("SELECT * FROM partition_head").all();
+      });
+      await serve(async ({ host }) => {
+        expect(await currentEpoch(host)).toMatchObject({ recoveryEpoch: 0 });
+      });
+      reader.close();
+
+      // A copy that misses no decision.
+      copyFileSync(backup, databasePath);
+      const before = await readCoordinator(owner);
+      expect(run("start", {}, "restore-required")).toContain("main.js restore");
+      expect(await readCoordinator(owner)).toEqual(before);
+      run("restore");
+      expect(await readCoordinator(owner)).toEqual({
+        fence: before.fence + 1,
+        epoch: 1,
+      });
+      await serve(async ({ host }) => {
+        // Only the new epoch refuses the request that the copy forgot. The
+        // host itself learns that epoch and signs again.
+        expect(await replay?.()).toMatchObject({
+          payload: { code: "stale-recovery-epoch" },
+        });
+        await enrollment(host).host("status");
+      });
+
+      // Record one decision, then put back a backup that misses it.
+      rmSync(backup);
+      run("backup", {}, undefined, [backup]);
+      {
+        const log = openPostgresRecoveryLog(anchor.writer);
+        const coordinator = openPostgresRecoveryCoordinator(anchor.operator);
+        const { fence, epoch } = await readCoordinator(owner);
+        const opened = await recoverHubStorage(
+          {
+            databasePath,
+            instance: {
+              instanceId: config.instanceId,
+              generation: config.generation,
+              manifestDigest: config.expectedManifestDigest,
+            },
+          },
+          {
+            log,
+            coordinator,
+            expectedFence: {
+              instanceId: config.instanceId,
+              coordinatorFenceToken: fence,
+              recoveryEpoch: epoch,
+            },
+            reason: "reconcile",
+          },
+        );
+        if (!opened.ok) throw new Error(opened.code);
+        using hub = opened.value;
+        expect(
+          await hub.recordDirectoryGrant({ ...grant, destinations: ["work"] }),
+        ).toEqual({ ok: true, changed: true });
+        await log.close();
+        await coordinator.close();
+      }
+      for (const suffix of ["", "-wal", "-shm"])
+        rmSync(databasePath + suffix, { force: true });
+      copyFileSync(backup, databasePath);
+      const stale = await readCoordinator(owner);
+      run("start", {}, "restore-required");
+      expect(await readCoordinator(owner)).toEqual(stale);
+
+      run("restore");
+      await serve(async ({ host }) => {
+        const epoch = await currentEpoch(host);
+        expect(epoch).toMatchObject({
+          recoveryEpoch: 2,
+          quarantineActive: true,
+        });
+        expect(epoch.quarantineEndsAtMs).toBeGreaterThan(
+          Temporal.Now.instant().epochMilliseconds + 300_000,
+        );
+      });
+
+      // The log loses an old entry. Every command checks the whole log.
+      {
+        await using sql = new SQL(owner);
+        const lost = await sql`DELETE FROM public.recovery_entry
+          WHERE instance_id=${config.instanceId} AND p='directory' AND seq=1`;
+        expect(lost.count).toBe(1);
+      }
+      const damaged = await readCoordinator(owner);
+      rmSync(backup);
+      run("backup", {}, "recovery-unsafe", [backup]);
+      expect(existsSync(backup)).toBe(false);
+      for (const command of ["start", "restore"])
+        expect(run(command, {}, "recovery-unsafe")).toContain(
+          "main.js restore",
+        );
+      expect(await readCoordinator(owner)).toEqual(damaged);
     });
   },
   90000,

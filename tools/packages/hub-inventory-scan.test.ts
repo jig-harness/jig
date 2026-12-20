@@ -326,6 +326,7 @@ describe("a whole scan", () => {
     expect(await reads.scanner.scan(SCAN)).toEqual({
       kind: "interrupted",
       reason: "quota-wait",
+      holdUntilAtMs: expect.any(Number),
       deleted: [],
     });
     expect(direct(reads)).toHaveLength(known + 1);

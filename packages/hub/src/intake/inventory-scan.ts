@@ -54,6 +54,8 @@ export type ScanResult =
   | {
       readonly kind: "interrupted";
       readonly reason: CoverageGapReason;
+      /** When the source can answer again, if the failure named it. */
+      readonly holdUntilAtMs?: number;
       readonly deleted?: readonly string[];
     }
   | {
@@ -99,7 +101,11 @@ export function createInventoryScanner(options: InventoryScanOptions) {
       observedAtMs: nowMs(),
     });
     return decision.ok
-      ? { kind: "interrupted", reason }
+      ? {
+          kind: "interrupted",
+          reason,
+          ...(holdUntilAtMs === null ? {} : { holdUntilAtMs }),
+        }
       : { kind: "refused", code: decision.code };
   }
 
