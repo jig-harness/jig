@@ -1,4 +1,4 @@
-import { createPrivateKey } from "node:crypto";
+import { createPrivateKey, type KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { parseRecoveryConnection } from "../recovery-log/postgres.ts";
@@ -9,6 +9,7 @@ import {
   isOrigin,
 } from "../server/startup.ts";
 import type { HubListener } from "../server/types.ts";
+import { readSecretFile } from "./secret-file.ts";
 
 class ConfigurationError extends Error {}
 
@@ -50,15 +51,27 @@ function address(value: unknown, listener: HubListener) {
 }
 
 /** Long enough that nobody who reaches the feed address can guess it. */
-function secret(value: unknown): string {
-  const content = readFileSync(path(value), "utf8").trim();
-  if (content.length < 32 || !/^[\x21-\x7e]+$/.test(content))
+function readFrontSecret(file: string): string {
+  const secret = readSecretFile(file).trim();
+  if (secret.length < 32 || !/^[\x21-\x7e]+$/.test(secret))
     throw new ConfigurationError("Invalid front secret");
-  return content;
+  return secret;
 }
 
-export function readConfig(file: string) {
+export function readConfig(file: string, command: "provision"): ProvisionConfig;
+export function readConfig(file: string, command: "start"): Config;
+export function readConfig(
+  file: string,
+  command: "start" | "provision",
+): ProvisionConfig | Config {
   const input: unknown = JSON.parse(readFileSync(file, "utf8"));
+  const config = readBase(input);
+  // Provisioning only touches the database, so it reads no secret.
+  if (command === "provision") return config;
+  return readSecrets(input as Record<string, unknown>, config);
+}
+
+function readBase(input: unknown) {
   // Only a Hub that trusts a front needs the secret that proves it.
   const trustsFront =
     !!input &&
@@ -124,7 +137,6 @@ export function readConfig(file: string) {
     compatiblePackageDigests: digests(input.compatiblePackageDigests),
     expectedRelayDigest: digest(input.expectedRelayDigest),
     relayPath: path(input.relayPath),
-    ...(trustsFront ? { frontSecret: secret(input.frontSecretFile) } : {}),
     shutdownMs,
     server: {
       instanceId,
@@ -140,20 +152,53 @@ export function readConfig(file: string) {
       },
     },
   } as const;
-  const recoveryUrlFile = path(input.recoveryUrlFile);
-  const signingKeyFile = path(input.signingKeyFile);
-  const signingKey = createPrivateKey(readFileSync(signingKeyFile));
-  if (signingKey.asymmetricKeyType !== "ed25519")
-    throw new ConfigurationError("Invalid signing key");
-  const recoveryUrl = readFileSync(recoveryUrlFile, "utf8").trim();
-  parseRecoveryConnection(recoveryUrl);
-  // The operator role only advances the fence at start, then is closed.
-  const recoveryOperatorUrl = readFileSync(
-    path(input.recoveryOperatorUrlFile),
-    "utf8",
-  ).trim();
-  parseRecoveryConnection(recoveryOperatorUrl);
-  return { ...config, signingKey, recoveryUrl, recoveryOperatorUrl };
+  // Only start opens these; both commands require a well-formed path.
+  for (const field of [
+    "signingKeyFile",
+    "recoveryUrlFile",
+    "recoveryOperatorUrlFile",
+    ...(trustsFront ? ["frontSecretFile"] : []),
+  ])
+    path(input[field]);
+  return config;
 }
 
-export type Config = ReturnType<typeof readConfig>;
+function readSecrets(
+  input: Record<string, unknown>,
+  config: ProvisionConfig,
+): Config {
+  const recoveryUrlFile = path(input.recoveryUrlFile);
+  const signingKeyFile = path(input.signingKeyFile);
+  const recoveryOperatorUrlFile = path(input.recoveryOperatorUrlFile);
+  // The operator role only advances the fence at start. Its connection string
+  // is read where it is used and not kept in the configuration.
+  const readOperatorUrl = () => {
+    const url = readSecretFile(recoveryOperatorUrlFile).trim();
+    parseRecoveryConnection(url);
+    return url;
+  };
+  const signingKey = createPrivateKey(readSecretFile(signingKeyFile));
+  if (signingKey.asymmetricKeyType !== "ed25519")
+    throw new ConfigurationError("Invalid signing key");
+  const recoveryUrl = readSecretFile(recoveryUrlFile).trim();
+  parseRecoveryConnection(recoveryUrl);
+  readOperatorUrl();
+  const { authMode } = config.server;
+  return {
+    ...config,
+    signingKey,
+    recoveryUrl,
+    readOperatorUrl,
+    ...(authMode === "hub"
+      ? {}
+      : { frontSecret: readFrontSecret(path(input.frontSecretFile)) }),
+  };
+}
+
+type ProvisionConfig = ReturnType<typeof readBase>;
+export interface Config extends ProvisionConfig {
+  readonly signingKey: KeyObject;
+  readonly frontSecret?: string;
+  readonly recoveryUrl: string;
+  readonly readOperatorUrl: () => string;
+}

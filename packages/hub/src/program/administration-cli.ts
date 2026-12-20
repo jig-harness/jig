@@ -143,7 +143,7 @@ export async function administer(command: Command, args: string[]) {
     const [file, ...rest] = args;
     if (!file) throw new Refusal("invalid-configuration");
     const { storage } = checked("invalid-configuration", () =>
-      readConfig(file),
+      readConfig(file, "provision"),
     );
     const message = checked("invalid-configuration", () =>
       commandMessage(command, rest),

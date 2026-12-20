@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { once } from "node:events";
 import {
+  fenceAnchor,
   provisionAnchor,
   readFenceToken,
   withProgram,
@@ -15,7 +16,7 @@ test("the installed Hub checks the entire configuration before opening storage",
   await withProgram(async ({ config, run }) => {
     const front = (name: string, secret: string) => {
       const frontSecretFile = `${config.databasePath}.${name}`;
-      writeFileSync(frontSecretFile, secret);
+      writeFileSync(frontSecretFile, secret, { mode: 0o600 });
       return { authMode: "both", frontSecretFile };
     };
     const trusted = front("front", "f".repeat(32));
@@ -23,13 +24,18 @@ test("the installed Hub checks the entire configuration before opening storage",
       { authMode: undefined },
       { authMode: "both" },
       { ...trusted, authMode: "hub" },
-      front("short", "f".repeat(31)),
+      { ...trusted, frontSecretFile: "front" },
       { unexpected: true },
       { listeners: { ...config.listeners, extra: {} } },
     ]) {
       run("start", override, "invalid-configuration");
       run("provision", override, "invalid-configuration");
     }
+    const short = front("short", "f".repeat(31));
+    run("start", short, "invalid-configuration");
+    chmodSync(trusted.frontSecretFile, 0o640);
+    run("start", trusted, "insecure-secret-file");
+    chmodSync(trusted.frontSecretFile, 0o600);
     run("start", {}, "unprovisioned-database");
     run("start", trusted, "unprovisioned-database");
     run(
@@ -96,6 +102,24 @@ test("a stop that outlives its limit is ended, and a finished stop is left alone
   expect(late).toBe(false);
 });
 
+test("secret files that others can read or write are refused at start, and provisioning reads none", async () => {
+  await withProgram(async ({ config, run }) => {
+    // Provisioning touches only the database, so it needs no secret file.
+    run("provision", { recoveryUrlFile: `${config.databasePath}.none` });
+    for (const file of [
+      config.signingKeyFile,
+      config.recoveryUrlFile,
+      config.recoveryOperatorUrlFile,
+    ])
+      for (const mode of [0o640, 0o604, 0o620, 0o602, 0o666]) {
+        chmodSync(file, mode);
+        run("start", {}, "insecure-secret-file");
+        chmodSync(file, 0o600);
+      }
+    run("start", {}, "recovery-unavailable");
+  });
+}, 30000);
+
 test("the installed Hub refuses an unreachable anchor", async () => {
   await withProgram(async ({ run }) => {
     run("provision");
@@ -135,6 +159,12 @@ test.skipIf(!postgres)(
       try {
         await serve(async ({ auth, feed }) => {
           await ready(feed);
+          // A second start on the same ports and database refuses before it
+          // moves the fence, so the running hub still signs and reports ready.
+          const fence = await readFenceToken(postgres ?? "");
+          run("start", {}, "listener-bind-failed");
+          expect(await readFenceToken(postgres ?? "")).toBe(fence);
+          await ready(feed);
           const foreign = await sendRequest(new URL(auth), {
             method: "GET",
             path: "/",
@@ -152,6 +182,32 @@ test.skipIf(!postgres)(
             });
             expect(asset.status).toBe(200);
             expect(asset.bytes.toString()).toContain(text);
+            // The browser applies this header and the page's own policy, so
+            // the header has to allow what the app calls: GitHub, nothing else.
+            const policy = asset.headers[
+              asset.headers.findIndex(
+                (name, i) =>
+                  i % 2 === 0 &&
+                  name.toLowerCase() === "content-security-policy",
+              ) + 1
+            ] as string;
+            expect(policy).toContain(
+              "connect-src 'self' https://api.github.com;",
+            );
+            expect(policy.match(/https?:\/\/[^\s;]+/g)).toEqual([
+              "https://api.github.com",
+            ]);
+            if (path === "/")
+              expect(
+                asset.bytes
+                  .toString()
+                  .match(
+                    /Content-Security-Policy"[^>]*connect-src ([^;]*);/,
+                  )?.[1],
+              ).toBe(policy.match(/connect-src ([^;]*);/)?.[1]);
+            expect(policy).toContain("frame-ancestors 'none'");
+            expect(policy).toContain("base-uri 'none'");
+            expect(policy).toContain("object-src 'none'");
           }
           // Every answer on the viewer origin refuses framing, errors included.
           for (const path of ["/", "/nope", "/auth/login"] as const) {
@@ -240,6 +296,19 @@ test.skipIf(!postgres)(
         });
       });
       expect(await readFenceToken(postgres ?? "")).toBe(4);
+      // Another hub's start moves the fence: this one can no longer decide,
+      // so it must stop answering as ready before any request finds out.
+      await serve(async ({ feed }) => {
+        await ready(feed);
+        await fenceAnchor(postgres ?? "");
+        const reply = await sendRequest(new URL(feed), {
+          path: "/ready",
+          method: "GET",
+        });
+        expect(reply.status).toBe(503);
+        expect(reply.bytes.toString()).toBe("not ready");
+      });
+      expect(await readFenceToken(postgres ?? "")).toBe(6);
       // A local write lock is available again. No acknowledged recovery entry
       // authorizes this checkpoint, so the next start has to refuse it.
       {
