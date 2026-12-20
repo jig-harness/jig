@@ -352,7 +352,13 @@ export async function agentEvent(suite: Suite, event: string): Promise<Fields> {
 
 /** Whether a process still runs, excluding zombies on Linux. */
 export function isAlive(pid: unknown): boolean {
-  const processId = Number(pid);
+  const processId = typeof pid === "string" ? Number(pid) : pid;
+  if (
+    typeof processId !== "number" ||
+    !Number.isSafeInteger(processId) ||
+    processId <= 0
+  )
+    throw new Defect("expected a positive integer PID");
   if (process.platform !== "linux") return processAlive(processId);
   try {
     const stat = readFileSync(`/proc/${processId}/stat`, "utf8");
