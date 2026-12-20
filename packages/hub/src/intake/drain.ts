@@ -7,6 +7,7 @@ import type {
   SourcePosition,
   StorageRefusal,
 } from "../storage/index.ts";
+import { faultKind, type OnDefect } from "./defect.ts";
 import type { StoragePort } from "./storage-port.ts";
 
 export type DrainStorage = StoragePort<
@@ -22,14 +23,17 @@ export interface DrainOptions {
   readonly signal?: AbortSignal;
 }
 
-export interface DrainResult {
+export type DrainResult = {
   /** Obligations this drain confirmed. */
   readonly confirmed: number;
-  /** `drained`: none is left. `stopped`: the limit or the signal ended it.
-   * `refused`: the storage refused a step, named by `code`. */
-  readonly end: "drained" | "stopped" | "refused";
-  readonly code?: StorageRefusal;
-}
+} & (
+  | {
+      /** `drained`: none is left. `stopped`: the limit or the signal ended it. */
+      readonly end: "drained" | "stopped";
+    }
+  /** The storage refused a step. */
+  | { readonly end: "refused"; readonly code: StorageRefusal }
+);
 
 const DRAIN_LIMIT = 200;
 
@@ -82,18 +86,10 @@ export async function drainSourceInvalidations(
   return { confirmed, end: "stopped" };
 }
 
-/** A fault no caller sees, for the supervisor's private diagnostics. */
-export interface IntakeDefect {
-  readonly stage: "drain" | "refresh";
-  readonly partition: string;
-  /** The error a step threw, or the closed code a step was refused with. */
-  readonly cause: unknown;
-}
-
 export interface WorkNotice {
   readonly storage: DrainStorage;
   readonly nowMs: () => number;
-  readonly onDefect?: (defect: IntakeDefect) => void;
+  readonly onDefect?: OnDefect;
 }
 
 /** Drain after a change that is already durable: a failure here undoes nothing,
@@ -103,7 +99,7 @@ export async function notifyWork(
   partition: string,
   signal?: AbortSignal,
 ): Promise<void> {
-  const report = (cause: unknown) =>
+  const report = (cause: string) =>
     onDefect?.({ stage: "drain", partition, cause });
   try {
     const drained = await drainSourceInvalidations(storage, partition, {
@@ -112,6 +108,6 @@ export async function notifyWork(
     });
     if (drained.end === "refused") report(drained.code);
   } catch (error) {
-    report(error);
+    report(faultKind(error));
   }
 }

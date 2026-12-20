@@ -4,6 +4,7 @@
 import type { ForgeObservation } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import type { Queries } from "./connection.ts";
+import { canonicalJson } from "./records.ts";
 import { decidingRevision, latestEvent } from "./source-events.ts";
 import {
   APPROVAL_FAMILY,
@@ -39,6 +40,18 @@ interface Decided {
   readonly trust: SourceTrust;
   readonly revision: number;
 }
+
+/** The fact families a judgment about merging a pull rests on. */
+const READINESS_FAMILIES = [
+  "comparison",
+  "state",
+  "isDraft",
+  "unresolvedThreadCount",
+  "mergeableState",
+  "pullLabels",
+  CHECKS_FAMILY,
+  APPROVAL_FAMILY,
+];
 
 /** A change to any of these can change whether a pull may merge. */
 const READINESS_COLUMNS = [
@@ -124,7 +137,8 @@ function replaceFacet(
       VALUES (${partition},${item},${name},${value}) ON CONFLICT DO NOTHING`);
 }
 
-/** Facets and edges of the families this observation decided. */
+/** Facets and edges of the families this observation decided. A list it states
+ * is whole, whatever else the read missed; one it leaves out is not decided. */
 function writeMembers(
   tx: Queries,
   row: ItemRow,
@@ -225,9 +239,34 @@ function mergeChecks(tx: Queries, row: ItemRow): boolean {
   return true;
 }
 
-function clearMovedReadiness(before: FactColumns, row: ItemRow) {
-  if (READINESS_COLUMNS.some((name) => before[name] !== row.columns[name]))
-    row.columns.readiness_expires = null;
+/** What a cached judgment rests on: the facts, and how far each is confirmed. */
+function readinessBasis({ columns, families }: ItemRow): string {
+  return canonicalJson([
+    ...READINESS_COLUMNS.map((name) => columns[name]),
+    ...READINESS_FAMILIES.map((name) => {
+      const family = families[name];
+      return family ? [family.trust, family.coverage] : null;
+    }),
+  ]);
+}
+
+/** Whether the decided label set is another one than the row keeps. */
+function labelsMoved(
+  tx: Queries,
+  { partition, item }: SourceItemRef,
+  decided: readonly FactFamily[],
+): boolean {
+  const labels = decided.find(({ facet }) => facet?.name === "pull-label");
+  if (!labels?.facet) return false;
+  const next = new Set(labels.facet.values);
+  const kept = tx.all<{ value_text: string }>(
+    sql`SELECT value_text FROM item_facet
+      WHERE p=${partition} AND item=${item} AND facet='pull-label'`,
+  );
+  return (
+    kept.length !== next.size ||
+    kept.some(({ value_text }) => !next.has(value_text))
+  );
 }
 
 /** An unconfirmed claim observed no later than a confirmed deletion cannot
@@ -295,6 +334,20 @@ function bindRepository(row: ItemRow, next: Decided, binding: ReadBinding) {
   else row.families[REPOSITORY_FAMILY] = { ...next, coverage: "complete" };
 }
 
+/** Fold an observation, and end the cached judgment if its basis moved. */
+function foldItem(
+  tx: Queries,
+  row: ItemRow,
+  recorded: RecordedObservation,
+  binding: ReadBinding | undefined,
+): readonly FactFamily[] {
+  const basis = readinessBasis(row);
+  const decided = mergeObservation(tx, row, recorded, binding);
+  if (basis !== readinessBasis(row) || labelsMoved(tx, row, decided))
+    row.columns.readiness_expires = null;
+  return decided;
+}
+
 function projectItem(
   tx: Queries,
   recorded: RecordedObservation,
@@ -306,8 +359,7 @@ function projectItem(
   if (!stored && !binding && claimsDeletedItem(tx, recorded)) return;
   const row = stored ?? fresh();
   const before = { ...row.columns };
-  const decided = mergeObservation(tx, row, recorded, binding);
-  clearMovedReadiness(before, row);
+  const decided = foldItem(tx, row, recorded, binding);
   // Only a trusted read settles that an item a scan missed still exists.
   const trusted = input.trust === "trusted";
   if (trusted) row.unverified = false;
@@ -325,9 +377,9 @@ export function projectChecks(tx: Queries, partition: string, headSha: string) {
   for (const { item } of pulls) {
     const row = readRow(tx, partition, item);
     if (!row) continue;
-    const before = { ...row.columns };
+    const basis = readinessBasis(row);
     if (!mergeChecks(tx, row)) continue;
-    clearMovedReadiness(before, row);
+    if (basis !== readinessBasis(row)) row.columns.readiness_expires = null;
     writeRow(tx, row, decidingRevision(tx, partition));
   }
 }

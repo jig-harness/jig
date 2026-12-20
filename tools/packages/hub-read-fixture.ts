@@ -112,6 +112,7 @@ export async function openReads(
       scope,
       refresher,
       nowMs,
+      onDefect: (defect) => defects.push(defect),
     }),
     /** Wait out an open breaker's hold and let its recovery check pass. */
     async recover() {
@@ -235,6 +236,10 @@ export const hiddenRepository = success(
 export const forbiddenPull = success(
   repositoryData({ pullRequest: null }),
   forbidden("repository", "pullRequest"),
+);
+/** A page that ends the list and does not hold what is on it. */
+export const pagelessPulls = success(
+  repositoryData({ pullRequests: { ...list([]), nodes: null } }),
 );
 const listing =
   (field: "pullRequests" | "issues") =>

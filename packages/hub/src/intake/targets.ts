@@ -1,6 +1,12 @@
 // Scope: the partition and target strings the intake and the storage share. A
 // target names one item or commit the way its observations resolve to it.
-import { canonicalJson, parseStoredJson } from "../storage/records.ts";
+import type { SourceSubject } from "../core/source-bindings/subjects.ts";
+import {
+  canonicalJson,
+  parseStoredJson,
+  repoPartition,
+  trackerPartition,
+} from "../storage/records.ts";
 import { issueItem, pullItem } from "../storage/source-facts.ts";
 import type { InventoryScope, SourceTarget } from "../storage/source-model.ts";
 
@@ -8,6 +14,13 @@ export { issueItem as issueTarget, pullItem as pullTarget };
 
 export function commitTarget(headSha: string): string {
   return canonicalJson(["commit", headSha]);
+}
+
+/** The partition a source's own items are in. */
+export function subjectPartition(subject: SourceSubject): string {
+  return subject.kind === "repository"
+    ? repoPartition(subject.forgeId, subject.repoId)
+    : trackerPartition(subject.trackerInstanceId);
 }
 
 export type ParsedTarget =

@@ -13,15 +13,19 @@ import type {
 } from "../server/types.ts";
 import { object } from "../server/wire.ts";
 import type { StorageRefusal } from "../storage/index.ts";
+import { faultKind } from "./defect.ts";
 import type { DeliveredItem, DeliveryMapping } from "./delivery.ts";
 import { type DrainStorage, notifyWork, type WorkNotice } from "./drain.ts";
 import { mapGithubDelivery } from "./github-delivery.ts";
 import { mapLinearDelivery } from "./linear-delivery.ts";
 import type { SourceScope } from "./scope.ts";
 import type { StoragePort } from "./storage-port.ts";
+import { subjectPartition } from "./targets.ts";
 import type { Json } from "./values.ts";
 
-export type WebhookStorage = StoragePort<"recordWebhookDelivery"> &
+export type WebhookStorage = StoragePort<
+  "recordWebhookDelivery" | "issueNamespaces"
+> &
   DrainStorage;
 
 export interface WebhookHandlerOptions extends WorkNotice {
@@ -42,15 +46,18 @@ const REPLY = {
 /** Keep what this Hub serves of the sources an event concerns. An event of
  * none of them is refused, so a replay elsewhere writes nothing. */
 async function served<Concern extends { readonly subject: SourceSubject }>(
-  scope: SourceScope,
+  { scope, onDefect }: WebhookHandlerOptions,
   concerns: readonly Concern[],
 ): Promise<readonly Concern[]> {
   const kept: Concern[] = [];
   for (const concern of concerns) {
     const answer = await scope.check(concern.subject);
     // Nothing was proved, so the source must send the delivery again.
-    if (answer.kind === "unavailable")
+    if (answer.kind === "unavailable") {
+      const partition = subjectPartition(concern.subject);
+      onDefect?.({ stage: "scope", partition, cause: answer.cause });
       throw new RequestRefusal("recovery-paused", RETRY_MS);
+    }
     if (answer.kind === "served") kept.push(concern);
   }
   if (kept.length === 0) throw new RequestRefusal("unauthorized");
@@ -69,6 +76,28 @@ function storageRefusal(code: StorageRefusal): RequestRefusal {
   }
 }
 
+type WebhookDelivery = Parameters<WebhookStorage["recordWebhookDelivery"]>[0];
+
+/** Make one delivery durable. The source learns a closed code at most, so the
+ * supervisor is told what stood in the way. */
+async function keep(
+  { storage, onDefect }: WebhookHandlerOptions,
+  delivery: WebhookDelivery,
+): Promise<boolean> {
+  const { partition } = delivery;
+  const report = (cause: string) =>
+    onDefect?.({ stage: "delivery", partition, cause });
+  try {
+    const decision = await storage.recordWebhookDelivery(delivery);
+    if (decision.ok) return decision.changed;
+    report(decision.code);
+    throw storageRefusal(decision.code);
+  } catch (error) {
+    if (!(error instanceof RequestRefusal)) report(faultKind(error));
+    throw error;
+  }
+}
+
 /** Keep one obligation, then tell the work partition. Whether it is new. */
 async function record(
   options: WebhookHandlerOptions,
@@ -76,16 +105,27 @@ async function record(
   bodyDigest: string,
   { deliveryHint, signal }: HubRequest,
 ): Promise<boolean> {
-  const decision = await options.storage.recordWebhookDelivery({
+  const changed = await keep(options, {
     ...target,
     authenticatedIdentity: identity,
     bodyDigest,
     ...(deliveryHint === undefined ? {} : { providerDeliveryId: deliveryHint }),
     receivedAtMs: options.nowMs(),
   });
-  if (!decision.ok) throw storageRefusal(decision.code);
   await notifyWork(options, target.partition, signal);
-  return decision.changed;
+  return changed;
+}
+
+/** The items an event concerns: those it names, or its issue in every place the
+ * Hub keeps a row of it. */
+async function itemsOf(
+  { storage }: WebhookHandlerOptions,
+  mapped: Extract<DeliveryMapping, { kind: "tracked" | "unplaced" }>,
+): Promise<readonly DeliveredItem[]> {
+  if (mapped.kind === "tracked") return mapped.items;
+  const { partition, issueId, itemIn } = mapped;
+  const places = await storage.issueNamespaces(partition, issueId);
+  return places.flatMap((place) => (place === null ? [] : [itemIn(place)]));
 }
 
 type DeliveryMapper = (payload: Json, bodyDigest: string) => DeliveryMapping;
@@ -120,11 +160,13 @@ async function intake(
   if (mapped.kind === "invalid") throw new RequestRefusal("invalid-request");
   if (mapped.kind === "unscoped") return REPLY.ignored;
   if (mapped.kind === "untracked") {
-    await served(options.scope, [mapped]);
+    await served(options, [mapped]);
     return REPLY.ignored;
   }
+  const items = await itemsOf(options, mapped);
+  if (items.length === 0) return REPLY.ignored;
   let recorded = false;
-  for (const item of await served(options.scope, mapped.items))
+  for (const item of await served(options, items))
     recorded = (await record(options, item, bodyDigest, request)) || recorded;
   return recorded ? REPLY.recorded : REPLY.duplicate;
 }

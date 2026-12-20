@@ -160,8 +160,8 @@ export const EVENT_FAMILIES = {
     entity:
       "Source target, or the whole scope of a scan, in its source partition",
     binding: "The target",
-    body: "Whether the gap is open, why nobody could read the target and the earliest retry time",
-    bodyFields: ["status", "reason", "holdUntilAtMs"],
+    body: "Whether the gap is open, why nobody could read the target, the earliest retry time and the target's watermark when the gap was written",
+    bodyFields: ["status", "reason", "holdUntilAtMs", "watermark"],
     writers: ["OP-SRC-03", "OP-SRC-04", "OP-SRC-08"],
     readers: ["OP-SRC-03", "OP-SRC-04"],
   },

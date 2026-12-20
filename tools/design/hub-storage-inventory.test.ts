@@ -157,8 +157,20 @@ test("a complete scan deletes only the rows a direct read confirmed absent", () 
     [key("d"), "stale-unverified"],
     ['[null,"a"]', "current"],
   ]);
+  // Earlier reads of both candidates failed. Only the settled one is closed.
+  const unread = (itemId: string) =>
+    ({
+      partition: start.partition,
+      target: key(itemId),
+      reason: "quota-wait",
+      holdUntilAtMs: null,
+      observedAtMs: 11_500,
+    }) as const;
+  for (const itemId of ["c", "d"])
+    expect(store.recordCoverageGap(unread(itemId))).toEqual(accepted);
   const confirm = deletion(store, "c");
   expect(store.confirmInventoryDeletion(confirm)).toEqual(accepted);
+  expect(store.openCoverageGaps(start.partition, 10)).toEqual([unread("d")]);
   expect(store.confirmInventoryDeletion(confirm)).toEqual(unchanged);
   // The candidate nobody confirmed stays, marked.
   expect(candidates(store)).toEqual(["d"]);
@@ -171,7 +183,7 @@ test("a complete scan deletes only the rows a direct read confirmed absent", () 
   expect(store.captureSourceTarget(confirm.captured).watermark).toBe(
     confirm.captured.watermark + 1,
   );
-  expect(store.pendingSourceRefreshes(start.partition, 10)).toEqual([]);
+  expect(store.pendingSourceRefreshes(start.partition, 10, 20_000)).toEqual([]);
   const marker = f.db
     .query<{ entity: string; body: string }, []>(
       "SELECT entity,body FROM event_record WHERE family='inventory-deletion'",
@@ -212,7 +224,7 @@ test("a scan that fails is a gap of its scope until one completes", () => {
   expect(store.recordCoverageGap(gap)).toEqual(accepted);
   expect(store.recordCoverageGap(other)).toEqual(accepted);
   // A scope is no target a single read could answer.
-  expect(store.pendingSourceRefreshes(start.partition, 10)).toEqual([]);
+  expect(store.pendingSourceRefreshes(start.partition, 10, 20_000)).toEqual([]);
   expect(store.startInventoryScan(start)).toEqual(accepted);
   expect(store.recordInventoryPage(page(1, []))).toEqual(accepted);
   expect(gaps()).toEqual([gap, other]);

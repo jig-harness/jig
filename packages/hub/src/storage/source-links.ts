@@ -40,6 +40,8 @@ interface AssertionSet {
 interface LinkOrigin extends SourceItemRef {
   readonly sourceRevision: number;
   readonly observedAtMs: number;
+  /** The source's answer had gaps, so a link it does not name may still hold. */
+  readonly partial?: boolean;
 }
 
 /** One producer can assert several relations in a family; together they are its
@@ -100,7 +102,8 @@ function replaceSet(
         },
       ]),
   );
-  const retracted = [...stored].filter(([key]) => !set.edges.has(key));
+  const kept = origin.partial ? new Map([...stored, ...set.edges]) : set.edges;
+  const retracted = [...stored].filter(([key]) => !kept.has(key));
   for (const [, edge] of retracted)
     tx.run(sql`DELETE FROM item_edge WHERE p=${partition} AND item=${item}
       AND relation=${edge.relation} AND peer_p=${edge.partition} AND peer=${edge.item}
@@ -109,7 +112,7 @@ function replaceSet(
     tx.run(sql`INSERT INTO item_edge (p,item,relation,peer_p,peer,assertion_source,source_rev)
       VALUES (${partition},${item},${edge.relation},${edge.partition},${edge.item},${source},${String(sourceRevision)})
       ON CONFLICT(p,item,relation,peer_p,peer,assertion_source) DO UPDATE SET source_rev=excluded.source_rev`);
-  const unchanged = retracted.length === 0 && stored.size === set.edges.size;
+  const unchanged = retracted.length === 0 && stored.size === kept.size;
   if (unchanged) return;
   const { producer, scope, factFamily } = set;
   appendEvent(tx, {
@@ -123,7 +126,7 @@ function replaceSet(
       scope,
       factFamily,
       sourceRevision,
-      asserted: [...set.edges.values()].map((edge) => ({ ...edge })),
+      asserted: [...kept.values()].map((edge) => ({ ...edge })),
       retracted: retracted.map(([, edge]) => ({ ...edge })),
     },
   });

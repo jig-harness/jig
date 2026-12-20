@@ -1,60 +1,20 @@
 import { expect, test } from "bun:test";
-import {
-  type HubStorage,
-  type LinkAssertion,
-  openHubStorage,
-  type SourceItemView,
-  type SourceObservation,
-} from "../../packages/hub/src/storage/index.ts";
+import { openHubStorage } from "../../packages/hub/src/storage/index.ts";
 import { accepted, fixture } from "./hub-storage-fixture.ts";
 import {
   approvedBy,
   checkRead,
   delivery,
   issue,
+  issueHint,
   issueRead,
+  item,
   pull,
+  pullHint,
   pullRead,
   readNow,
   sha,
 } from "./hub-storage-read-fixture.ts";
-
-function item(
-  store: HubStorage,
-  { partition, target }: typeof pull,
-): SourceItemView {
-  const view = store.sourceItem(partition, target);
-  if (!view) throw new TypeError(`expected ${target}`);
-  return view;
-}
-
-type Tracker = Extract<SourceObservation, { kind: "tracker" }>;
-type Forge = Extract<SourceObservation, { kind: "forge" }>;
-
-function issueHint(
-  facts: Partial<Tracker["observation"]>,
-  sourceRevision: number,
-): SourceObservation {
-  return {
-    kind: "tracker",
-    trust: "connector",
-    coverage: "complete",
-    observation: { ...issueRead().observation, sourceRevision, ...facts },
-  };
-}
-
-function pullHint(
-  facts: Partial<Forge["observation"]>,
-  sourceRevision: number,
-): SourceObservation {
-  return {
-    kind: "forge",
-    trust: "connector",
-    coverage: "complete",
-    repositoryId: "repository",
-    observation: { ...pullRead().observation, sourceRevision, ...facts },
-  };
-}
 
 test("keeps absent, null and empty facts apart and leaves the binding unset", () => {
   using f = fixture();
@@ -172,12 +132,110 @@ test("a connector value never replaces a trusted one", () => {
     },
   });
   // The claim still asks for a fresh read.
-  expect(store.pendingSourceRefreshes(issue.partition, 5)).toHaveLength(1);
+  expect(store.pendingSourceRefreshes(issue.partition, 5, 0)).toHaveLength(1);
   // An older connector revision changes nothing.
   expect(
     store.recordSourceObservation(issueHint({ priority: 4 }, 8_000_000)),
   ).toEqual({ ok: true, changed: false });
   expect(item(store, issue).priority).toBe(1);
+});
+
+test("a confirmed fact never vouches for a detail only a connector claimed", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  expect(
+    store.recordSourceObservation(
+      issueHint({ workflowState: "in-progress" }, 5),
+    ),
+  ).toEqual(accepted);
+  expect(item(store, issue)).toMatchObject({
+    state: "Todo",
+    workflow: "in-progress",
+  });
+  // The same state, confirmed by a read that says nothing of the workflow.
+  readNow(store, issue, [issueRead()]);
+  expect(item(store, issue)).toMatchObject({
+    state: "Todo",
+    workflow: null,
+    presence: { state: "value", workflowState: "absent" },
+    families: { state: { trust: "trusted" } },
+  });
+});
+
+test("a list a read leaves out stays known, or stays unknown", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const blockedBy = [
+    {
+      trackerInstanceId: "tracker",
+      namespace: "team",
+      issueId: "blocker",
+      issueKey: "TEAM-1",
+    },
+  ];
+  const links = () => store.sourceLinks(issue.partition, issue.target);
+  // Nobody has said yet whether the issue is blocked, so it is not unblocked.
+  readNow(store, issue, [issueRead()], { coverage: "partial" });
+  expect(item(store, issue).presence).toMatchObject({
+    blockedBy: "absent",
+    issueLabels: "absent",
+  });
+  expect(Object.keys(item(store, issue).families)).toEqual(["state"]);
+  expect(links()).toEqual([]);
+  readNow(store, issue, [issueRead({ blockedBy, issueLabels: ["kept"] })]);
+  const known = item(store, issue);
+  expect(known.presence).toMatchObject({
+    blockedBy: "value",
+    issueLabels: "value",
+  });
+  for (const coverage of ["partial", "complete"] as const) {
+    readNow(store, issue, [issueRead({ title: coverage })], { coverage });
+    const view = item(store, issue);
+    expect(view.title).toBe(coverage);
+    expect(view.labels).toEqual(["kept"]);
+    expect(view.presence).toEqual({ ...known.presence, title: "value" });
+    expect(view.families.blockedBy).toEqual(
+      known.families.blockedBy as NonNullable<typeof known.families.blockedBy>,
+    );
+    expect(links()).toMatchObject([
+      { relation: "blocked-by", peer: { item: '["team","blocker"]' } },
+    ]);
+  }
+  readNow(store, pull, [
+    pullRead({ pullLabels: ["kept"], requestedReviewers: ["someone"] }),
+  ]);
+  readNow(store, pull, [pullRead()], { coverage: "partial" });
+  expect(item(store, pull)).toMatchObject({
+    labels: ["kept"],
+    requestedReviewers: ["someone"],
+    presence: { pullLabels: "value", requestedReviewers: "value" },
+  });
+});
+
+test("finds every namespace that keeps a row of an issue", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const { namespace: _, ...unscoped } = issueRead().observation;
+  for (const namespace of ["team", "platform"])
+    readNow(store, { ...issue, target: JSON.stringify([namespace, "item"]) }, [
+      issueRead({ namespace }),
+    ]);
+  readNow(store, { ...issue, target: '[null,"item"]' }, [
+    { kind: "tracker", observation: unscoped },
+  ]);
+  readNow(store, { ...issue, target: '["elsewhere","item-2"]' }, [
+    issueRead({ namespace: "elsewhere", itemId: "item-2" }),
+  ]);
+  expect(store.issueNamespaces(issue.partition, "item")).toEqual([
+    "platform",
+    "team",
+    null,
+  ]);
+  expect(store.issueNamespaces(issue.partition, "item-2")).toEqual([
+    "elsewhere",
+  ]);
+  expect(store.issueNamespaces(issue.partition, "missing")).toEqual([]);
+  expect(store.issueNamespaces(pull.partition, "item")).toEqual([]);
 });
 
 test("only a verified binding on a trusted read puts an issue in a list", () => {
@@ -454,6 +512,59 @@ test("any change to the approval evidence ends cached readiness", () => {
   }
 });
 
+test("readiness ends when what it rests on is changed or less certain", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const commit = { ...pull, target: `["commit","${sha("a")}"]` };
+  const facts = { pullLabels: ["ready"], title: "Change" };
+  const checks = [checkRead("build", "failed")];
+  const readiness = () => item(store, pull).readinessExpiresAtMs;
+  const settle = () => {
+    readNow(store, pull, [pullRead(facts)]);
+    readNow(store, commit, checks);
+    f.db.run("UPDATE source_item SET readiness_expires=9999999 WHERE p=?", [
+      pull.partition,
+    ]);
+  };
+  // The same answers again, or a change no merge depends on, end nothing.
+  settle();
+  readNow(store, pull, [pullRead({ ...facts, title: "Renamed" })]);
+  readNow(store, commit, checks);
+  expect(readiness()).toBe(9_999_999);
+  const changes: [string, () => void][] = [
+    [
+      "a label added",
+      () =>
+        readNow(store, pull, [
+          pullRead({ ...facts, pullLabels: ["ready", "hold"] }),
+        ]),
+    ],
+    [
+      "a label swapped",
+      () =>
+        readNow(store, pull, [pullRead({ ...facts, pullLabels: ["hold"] })]),
+    ],
+    [
+      "a pull read with gaps",
+      () => readNow(store, pull, [pullRead(facts)], { coverage: "partial" }),
+    ],
+    [
+      "another check result",
+      () => readNow(store, commit, [checkRead("build", "passed")]),
+    ],
+    [
+      "the same check result, with gaps",
+      () => readNow(store, commit, checks, { coverage: "partial" }),
+    ],
+  ];
+  for (const [name, change] of changes) {
+    settle();
+    expect(readiness(), name).toBe(9_999_999);
+    change();
+    expect(readiness(), name).toBeNull();
+  }
+});
+
 test("history is complete only through the revision that carried it", () => {
   using f = fixture();
   using store = openHubStorage(f.config);
@@ -559,127 +670,6 @@ test("only the latest attempt a connector reported counts", () => {
     ciStatus: "passed",
     families: { checks: { trust: "connector", coverage: "complete" } },
   });
-});
-
-const closes = (producer: string, items: readonly string[]): LinkAssertion => ({
-  producer,
-  scope: "repository",
-  factFamily: "closing-references",
-  relation: "closes",
-  peers: items.map((id) => ({ partition: issue.partition, item: id })),
-});
-
-test("a retraction removes only its producer's edge", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
-  const links = () =>
-    store.sourceLinks(pull.partition, pull.target).map((link) => ({
-      ...link,
-      producers: link.producers.map(({ producer }) => producer),
-    }));
-  const link = (id: string, producers: string[]) =>
-    ({
-      relation: "closes",
-      direction: "outgoing",
-      peer: { partition: issue.partition, item: id },
-      producers,
-    }) as const;
-  const second = '["team","second"]';
-  readNow(store, pull, [pullRead()], {
-    links: [
-      closes("forge", [issue.target, second]),
-      closes("body", [issue.target]),
-    ],
-  });
-  expect(links()).toEqual([
-    link(issue.target, ["body", "forge"]),
-    link(second, ["forge"]),
-  ]);
-  readNow(store, pull, [pullRead()]);
-  expect(links()).toHaveLength(2);
-  readNow(store, pull, [pullRead()], { links: [closes("forge", [second])] });
-  expect(links()).toEqual([
-    link(issue.target, ["body"]),
-    link(second, ["forge"]),
-  ]);
-  readNow(store, pull, [pullRead()], { links: [closes("forge", [])] });
-  expect(links()).toEqual([link(issue.target, ["body"])]);
-  expect(store.sourceLinks(issue.partition, issue.target)).toMatchObject([
-    {
-      relation: "closes",
-      direction: "incoming",
-      peer: { partition: pull.partition, item: pull.target },
-      producers: [{ producer: "body", scope: "repository" }],
-    },
-  ]);
-  const history = f.db
-    .query<{ body: string }, []>(
-      "SELECT body FROM event_record WHERE family='link' ORDER BY entity,revision",
-    )
-    .all()
-    .map(({ body }) => JSON.parse(body))
-    .filter(({ producer }) => producer === "forge")
-    .map(({ asserted, retracted }) => [asserted.length, retracted.length]);
-  expect(history).toEqual([
-    [2, 0],
-    [1, 1],
-    [0, 1],
-  ]);
-});
-
-test("blockers follow the trust of their observation and links collapse", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
-  const blocker = (issueId: string) => ({
-    trackerInstanceId: "tracker",
-    namespace: "team",
-    issueId,
-    issueKey: issueId,
-  });
-  const links = () =>
-    store
-      .sourceLinks(issue.partition, issue.target)
-      .map(({ relation, direction, peer }) => [relation, direction, peer.item]);
-  expect(
-    store.recordSourceObservation(
-      issueHint({ blockedBy: [blocker("claimed")] }, 1),
-    ),
-  ).toEqual(accepted);
-  expect(links()).toEqual([["blocked-by", "outgoing", '["team","claimed"]']]);
-  readNow(store, issue, [issueRead({ blockedBy: [blocker("confirmed")] })]);
-  const confirmed = ["blocked-by", "outgoing", '["team","confirmed"]'];
-  expect(links()).toEqual([confirmed]);
-  expect(
-    store.recordSourceObservation(issueHint({ blockedBy: [] }, 2)),
-  ).toEqual(accepted);
-  expect(links()).toEqual([confirmed]);
-  const attachment = (
-    from: typeof pull,
-    to: typeof pull,
-    producer: string,
-  ): LinkAssertion => ({
-    producer,
-    scope: from.partition,
-    factFamily: "attachments",
-    relation: "links",
-    peers: [{ partition: to.partition, item: to.target }],
-  });
-  readNow(store, issue, [issueRead()], {
-    links: [attachment(issue, pull, "tracker-attachment")],
-  });
-  readNow(store, pull, [pullRead()], {
-    links: [attachment(pull, issue, "pull-body")],
-  });
-  expect(links()).toEqual([confirmed, ["links", "both", pull.target]]);
-  expect(
-    store
-      .sourceLinks(issue.partition, issue.target)
-      .at(-1)
-      ?.producers.map(({ producer }) => producer),
-  ).toEqual(["pull-body", "tracker-attachment"]);
-  readNow(store, issue, [issueRead({ blockedBy: [] })]);
-  expect(links()).toEqual([["links", "both", pull.target]]);
-  expect(item(store, issue).presence.blockedBy).toBe("empty");
 });
 
 test("refuses a damaged projection instead of guessing", () => {

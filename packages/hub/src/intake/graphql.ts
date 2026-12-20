@@ -64,7 +64,8 @@ export type Members<Value> =
 
 /**
  * The members of a connection that `read` can carry, at most `limit`. A hidden
- * or unreadable member, one over the limit or another page makes it partial.
+ * or unreadable member, one over the limit or another page makes it partial. A
+ * partial list that shows no member has no values, because it is not empty.
  */
 export function members<Value>(
   connection: unknown,
@@ -79,13 +80,21 @@ export function members<Value>(
     const value = fields && read(fields);
     if (value !== undefined) values.push(value);
   }
-  return {
-    values: values.slice(0, limit),
-    complete:
-      object(list.pageInfo)?.hasNextPage === false &&
-      values.length === list.nodes.length &&
-      values.length <= limit,
-  };
+  const complete =
+    object(list.pageInfo)?.hasNextPage === false &&
+    values.length === list.nodes.length &&
+    values.length <= limit;
+  return complete || values.length > 0
+    ? { values: values.slice(0, limit), complete }
+    : { complete };
+}
+
+/** The values of a list that is whole. A shorter one would take back what it
+ * leaves out. */
+export function wholeList<Value>(
+  list: Members<Value>,
+): readonly Value[] | undefined {
+  return list.complete ? list.values : undefined;
 }
 
 /** The cursor of the next page: null after the last one, undefined when the

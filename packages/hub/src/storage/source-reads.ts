@@ -36,10 +36,12 @@ import {
   type LinkAssertion,
   type PendingSourceRefresh,
   type SourceTarget,
+  type TrustedAbsence,
   type TrustedRead,
   type TrustedReadCommit,
 } from "./source-model.ts";
 import { projectChecks, projectObservation } from "./source-projection.ts";
+import { readRow } from "./source-row.ts";
 import {
   addInvalidation,
   checkSourcePartition,
@@ -307,7 +309,13 @@ function commitRead(
     }
   replaceAssertions(
     tx,
-    { partition, item: target, sourceRevision, observedAtMs },
+    {
+      partition,
+      item: target,
+      sourceRevision,
+      observedAtMs,
+      partial: coverage !== "complete",
+    },
     links,
   );
   closeGap(tx, captured, observedAtMs);
@@ -322,10 +330,12 @@ interface GapBody {
   readonly open: boolean;
   readonly reason: CoverageGapReason;
   readonly holdUntilAtMs: number | null;
+  /** The target's fence when the gap was written: the changes it covers. */
+  readonly watermark: number;
 }
 
 function gapBody(body: Readonly<Record<string, unknown>>): GapBody {
-  const { status, reason, holdUntilAtMs } = body;
+  const { status, reason, holdUntilAtMs, watermark } = body;
   if ((status !== "open" && status !== "closed") || !isGapReason(reason))
     throw new HubStorageError("invalid-database", "invalid stored Hub gap");
   return {
@@ -335,6 +345,7 @@ function gapBody(body: Readonly<Record<string, unknown>>): GapBody {
       holdUntilAtMs === null
         ? null
         : storedInteger(holdUntilAtMs, "coverage gap hold"),
+    watermark: storedInteger(watermark, "coverage gap watermark"),
   };
 }
 
@@ -346,7 +357,7 @@ function latestGap(db: Queries, { partition, target }: SourceTarget) {
 function appendGap(
   tx: Queries,
   { partition, target }: SourceTarget,
-  { open, reason, holdUntilAtMs }: GapBody,
+  { open, reason, holdUntilAtMs }: Omit<GapBody, "watermark">,
   occurredAtMs: number,
 ) {
   appendEvent(tx, {
@@ -355,7 +366,12 @@ function appendGap(
     entity: target,
     binding: target,
     occurredAtMs,
-    body: { status: open ? "open" : "closed", reason, holdUntilAtMs },
+    body: {
+      status: open ? "open" : "closed",
+      reason,
+      holdUntilAtMs,
+      watermark: latestWatermark(tx, { partition, target }),
+    },
   });
 }
 
@@ -372,6 +388,27 @@ export function closeGap(
       { open: false, reason: gap.reason, holdUntilAtMs: null },
       observedAtMs,
     );
+}
+
+/** Settle that the item is gone: its gap closes and the work partition is
+ * told. The invalidation is trusted, so nothing is left to refresh. */
+export function settleAbsence(
+  tx: Queries,
+  { captured, verifiedAtMs }: TrustedAbsence,
+) {
+  const { partition, target } = captured;
+  closeGap(tx, captured, verifiedAtMs);
+  addInvalidation(
+    tx,
+    partition,
+    target,
+    canonicalJson({
+      version: 1,
+      kind: "deletion",
+      entity: target,
+      trust: "trusted",
+    }),
+  );
 }
 
 /** When the newest confirmed answer about a target was observed. */
@@ -423,33 +460,61 @@ export function sourceReadOperations<Result>(
       });
     },
 
-    /** Targets whose newest change no trusted read has confirmed. Those nobody
-     * tried since then come first, oldest change first; the rest follow by
-     * their last attempt, so a held target never starves another. */
+    /** Commit that a direct read proved an item absent of which no row is kept,
+     * so a change to it does not wait for a read for ever. Only a scan removes
+     * a row, so a kept one refuses as `revision-conflict`. */
+    recordTrustedAbsence(input: TrustedAbsence): Result {
+      const captured = checkedCapture(input.captured);
+      const verifiedAtMs = safeInteger(input.verifiedAtMs, "verification time");
+      const { partition, target } = captured;
+      return mutate(partition, [], (tx) => {
+        if (latestWatermark(tx, captured) !== captured.watermark)
+          return refuse("stale-evidence");
+        if (readRow(tx, partition, target)) return refuse("revision-conflict");
+        settleAbsence(tx, { captured, verifiedAtMs });
+        return changed;
+      });
+    },
+
+    /** Targets whose newest change no trusted read has confirmed and whose read
+     * is due. Those nobody tried since their newest change come first, oldest
+     * untried change first; the rest follow by their last attempt. A target is
+     * left out while the hold of its last attempt lasts, so that it never
+     * takes the place of one that can be read. */
     pendingSourceRefreshes(
       partition: string,
       limit: number,
+      nowMs: number,
     ): readonly PendingSourceRefresh[] {
       const p = checkSourcePartition(partition);
       const size = pageLimit(limit);
+      const now = safeInteger(nowMs, "nowMs");
       // The cross join keeps SQLite on one fence per target, instead of every
       // invalidation the partition ever wrote.
       return readQuery(() =>
         db
           .all<{ target: string; gap: string | null }>(
             sql`WITH stale AS (
-                SELECT f.target,COALESCE((SELECT t.watermark FROM invalidation AS t
+                SELECT f.target,f.latest,COALESCE((SELECT t.watermark FROM invalidation AS t
                     WHERE t.p=f.p AND t.target=f.target AND ${trustedDelta("t")}='trusted'
                     ORDER BY t.watermark DESC LIMIT 1),0) AS confirmed
                 FROM source_fence AS f CROSS JOIN invalidation AS n
                   ON n.p=f.p AND n.target=f.target AND n.watermark=f.latest
-                WHERE f.p=${p} AND ${trustedDelta("n")} IS NOT 'trusted')
-              SELECT s.target,e.body AS gap FROM stale AS s
-              JOIN invalidation AS since
-                ON since.p=${p} AND since.target=s.target AND since.watermark=s.confirmed+1
-              LEFT JOIN event_record AS e
-                ON e.p=${p} AND e.entity=s.target AND ${openGap("e")}
-              ORDER BY e.occurred_ms IS NOT NULL,e.occurred_ms,since.rowid LIMIT ${size}`,
+                WHERE f.p=${p} AND ${trustedDelta("n")} IS NOT 'trusted'),
+              attempted AS (
+                SELECT s.target,s.latest,e.body AS gap,e.occurred_ms AS attempted_ms,
+                  MAX(s.confirmed,COALESCE(json_extract(e.body,'$.watermark'),0)) AS seen
+                FROM stale AS s LEFT JOIN event_record AS e
+                  ON e.p=${p} AND e.entity=s.target AND ${openGap("e")}),
+              due AS (
+                SELECT target,seen,CASE WHEN seen<latest THEN NULL ELSE gap END AS gap,
+                  CASE WHEN seen<latest THEN NULL ELSE attempted_ms END AS attempted_ms
+                FROM attempted)
+              SELECT d.target,d.gap FROM due AS d LEFT JOIN invalidation AS untried
+                ON untried.p=${p} AND untried.target=d.target AND untried.watermark=d.seen+1
+              WHERE COALESCE(json_extract(d.gap,'$.holdUntilAtMs'),0)<=${now}
+              ORDER BY d.attempted_ms NULLS FIRST,untried.rowid,d.target
+              LIMIT ${size}`,
           )
           .map(({ target, gap }) => ({
             partition: p,

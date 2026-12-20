@@ -8,6 +8,7 @@ import type {
   SourceTarget,
   StorageRefusal,
 } from "../storage/index.ts";
+import { faultKind } from "./defect.ts";
 import { type DrainStorage, notifyWork, type WorkNotice } from "./drain.ts";
 import type { ReadOutcome, SourceReader, TargetAnswer } from "./read.ts";
 import type { StoragePort } from "./storage-port.ts";
@@ -16,6 +17,7 @@ import { targetNamespace } from "./targets.ts";
 export type RefreshStorage = StoragePort<
   | "captureSourceTarget"
   | "recordTrustedRead"
+  | "recordTrustedAbsence"
   | "pendingSourceRefreshes"
   | "recordCoverageGap"
 > &
@@ -30,6 +32,8 @@ export interface RefreshOptions extends WorkNotice {
 
 export type RefreshResult =
   | { readonly kind: "refreshed" }
+  /** The source does not have the item and the Hub keeps no row of it. */
+  | { readonly kind: "absent" }
   /** No facts changed. A coverage gap names the reason. */
   | {
       readonly kind: "unread";
@@ -39,14 +43,9 @@ export type RefreshResult =
   /** The storage could not take the answer, nor a gap. */
   | { readonly kind: "refused"; readonly code: StorageRefusal };
 
-export interface RefreshPass {
-  readonly results: readonly (SourceTarget & {
-    readonly result: RefreshResult;
-  })[];
-  /** Targets left alone: their hold has not ended, or nothing changed since a
-   * read that would only repeat. */
-  readonly held: number;
-}
+export type RefreshPass = readonly (SourceTarget & {
+  readonly result: RefreshResult;
+})[];
 
 export interface SourceRefresher {
   /** Read one target again. Calls during a read share its result. */
@@ -57,7 +56,8 @@ export interface SourceRefresher {
     captured: CapturedTarget,
     answer: ReadOutcome<TargetAnswer>,
   ): Promise<RefreshResult | undefined>;
-  /** One pass over the targets that wait for a read, oldest first. */
+  /** One pass over the targets whose read is due. The storage leaves out those
+   * whose hold has not ended. A spent quota ends the pass. */
   refreshPending(
     partition: string,
     options: { readonly limit: number; readonly signal?: AbortSignal },
@@ -66,19 +66,31 @@ export interface SourceRefresher {
 
 const MAX_READS = 3;
 const MAX_PENDING = 500;
+/** The longest a target waits before it is read again, whatever was named. */
+const MAX_HOLD_MS = 3_600_000;
 
-/** Reasons that another read of an unchanged target would only meet again. */
-const REPEATING: ReadonlySet<CoverageGapReason> = new Set([
-  "access-missing",
-  "defect",
-  "incomplete-read",
-  "invalid-reply",
-  "key-unregistered",
-  "not-visible",
-  "outside-scope",
-]);
-/** How long such a target rests when no new delivery names it. */
-const REST_MS = 3_600_000;
+/** How long a target waits when the failure names no time. Another read of it
+ * would only meet the same answer. A newer delivery ends the wait. */
+const HOLD_MS: Partial<Record<CoverageGapReason, number>> = {
+  "access-missing": MAX_HOLD_MS,
+  defect: MAX_HOLD_MS,
+  "incomplete-read": MAX_HOLD_MS,
+  "invalid-reply": MAX_HOLD_MS,
+  "key-unregistered": MAX_HOLD_MS,
+  "not-visible": MAX_HOLD_MS,
+  "outside-scope": MAX_HOLD_MS,
+  "quota-wait": 300_000,
+};
+
+function holdFor(
+  reason: CoverageGapReason,
+  named: number | null,
+  nowMs: number,
+): number | null {
+  if (named !== null) return Math.min(named, nowMs + MAX_HOLD_MS);
+  const wait = HOLD_MS[reason];
+  return wait === undefined ? null : nowMs + wait;
+}
 
 const keyOf = ({ partition, target }: SourceTarget) =>
   JSON.stringify([partition, target]);
@@ -89,22 +101,39 @@ export function createSourceRefresher(
   const { storage, readers, nowMs } = options;
   const maxReads = options.maxReads ?? MAX_READS;
   const inFlight = new Map<string, Promise<RefreshResult>>();
-  const resting = new Map<string, { watermark: number; untilMs: number }>();
 
   async function leaveGap(
     { partition, target }: SourceTarget,
     reason: CoverageGapReason,
-    holdUntilAtMs: number | null,
+    named: number | null,
   ): Promise<RefreshResult> {
+    const observedAtMs = nowMs();
+    const holdUntilAtMs = holdFor(reason, named, observedAtMs);
     const decision = await storage.recordCoverageGap({
       partition,
       target,
       reason,
       holdUntilAtMs,
-      observedAtMs: nowMs(),
+      observedAtMs,
     });
     return decision.ok
       ? { kind: "unread", reason, holdUntilAtMs }
+      : { kind: "refused", code: decision.code };
+  }
+
+  /** An item without a row is settled by its absence. Only a completed scan may
+   * remove a row, so absence is a gap where one is kept. */
+  async function settleAbsence(
+    captured: CapturedTarget,
+  ): Promise<RefreshResult | undefined> {
+    const decision = await storage.recordTrustedAbsence({
+      captured,
+      verifiedAtMs: nowMs(),
+    });
+    if (decision.ok) return { kind: "absent" };
+    if (decision.code === "stale-evidence") return undefined;
+    return decision.code === "revision-conflict"
+      ? await leaveGap(captured, "not-visible", null)
       : { kind: "refused", code: decision.code };
   }
 
@@ -112,15 +141,18 @@ export function createSourceRefresher(
     captured: CapturedTarget,
     answer: ReadOutcome<TargetAnswer>,
   ): Promise<RefreshResult | undefined> {
-    if (!answer.ok)
-      return await leaveGap(
-        captured,
-        answer.failure.code,
-        answer.failure.holdUntilAtMs,
-      );
-    // Only a completed scan may remove a row, so absence is a gap here.
-    if (answer.value.kind === "absent")
-      return await leaveGap(captured, "not-visible", null);
+    if (!answer.ok) {
+      const { partition, watermark } = captured;
+      const { code, holdUntilAtMs, cause } = answer.failure;
+      if (cause !== undefined)
+        options.onDefect?.({ stage: "read", partition, cause });
+      // A gap also answers for the newest delivery, which this read may miss.
+      const latest = await storage.captureSourceTarget(captured);
+      return latest.watermark === watermark
+        ? await leaveGap(captured, code, holdUntilAtMs)
+        : undefined;
+    }
+    if (answer.value.kind === "absent") return await settleAbsence(captured);
     const { sourceUpdatedAtMs, coverage, reads, links } = answer.value;
     const decision = await storage.recordTrustedRead({
       captured,
@@ -171,32 +203,14 @@ export function createSourceRefresher(
     const { partition } = target;
     try {
       const result = await readAndSettle(target, signal);
-      if (result.kind === "refreshed") await notifyWork(options, partition);
+      if (result.kind === "refreshed" || result.kind === "absent")
+        await notifyWork(options, partition);
       return result;
     } catch (error) {
-      options.onDefect?.({ stage: "refresh", partition, cause: error });
+      const cause = faultKind(error);
+      options.onDefect?.({ stage: "refresh", partition, cause });
       return await leaveGap(target, "defect", null);
     }
-  }
-
-  async function run(
-    target: SourceTarget,
-    signal: AbortSignal | undefined,
-  ): Promise<RefreshResult> {
-    const { watermark } = await storage.captureSourceTarget(target);
-    const result = await attempt(target, signal);
-    if (result.kind === "unread" && REPEATING.has(result.reason))
-      resting.set(keyOf(target), { watermark, untilMs: nowMs() + REST_MS });
-    else resting.delete(keyOf(target));
-    return result;
-  }
-
-  /** Whether a read of this target would only repeat the last one. */
-  async function rests(target: SourceTarget, now: number): Promise<boolean> {
-    const last = resting.get(keyOf(target));
-    if (last === undefined || now >= last.untilMs) return false;
-    const { watermark } = await storage.captureSourceTarget(target);
-    return watermark === last.watermark;
   }
 
   function refresh(
@@ -206,7 +220,7 @@ export function createSourceRefresher(
     const key = keyOf(target);
     const running = inFlight.get(key);
     if (running !== undefined) return running;
-    const started = run(target, signal).finally(() => inFlight.delete(key));
+    const started = attempt(target, signal).finally(() => inFlight.delete(key));
     inFlight.set(key, started);
     return started;
   }
@@ -215,25 +229,21 @@ export function createSourceRefresher(
     refresh,
     settle,
     async refreshPending(partition, { limit, signal }) {
-      const now = nowMs();
-      // Resting targets must not fill the page and hide the ones behind them.
-      const page = Math.min(limit + resting.size, MAX_PENDING);
-      const results: RefreshPass["results"][number][] = [];
-      let held = 0;
-      for (const {
-        target,
-        holdUntilAtMs,
-      } of await storage.pendingSourceRefreshes(partition, page)) {
-        if (signal?.aborted || results.length === limit) break;
+      const results: RefreshPass[number][] = [];
+      const due = await storage.pendingSourceRefreshes(
+        partition,
+        Math.min(limit, MAX_PENDING),
+        nowMs(),
+      );
+      for (const { target } of due) {
+        if (signal?.aborted) break;
         const pending = { partition, target };
-        if ((holdUntilAtMs ?? 0) > now || (await rests(pending, now))) {
-          held += 1;
-          continue;
-        }
         const result = await refresh(pending, signal);
         results.push({ ...pending, result });
+        // The targets behind it would only meet the same spent quota.
+        if (result.kind === "unread" && result.reason === "quota-wait") break;
       }
-      return { results, held };
+      return results;
     },
   };
 }

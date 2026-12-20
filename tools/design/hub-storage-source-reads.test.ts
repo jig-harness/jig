@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
-import { openHubStorage } from "../../packages/hub/src/storage/index.ts";
+import {
+  type HubStorage,
+  openHubStorage,
+} from "../../packages/hub/src/storage/index.ts";
 import {
   accepted,
+  branch,
+  claimInput,
   fixture,
   grant,
   offer,
@@ -22,6 +27,18 @@ import {
 } from "./hub-storage-read-fixture.ts";
 
 const stale = { ok: false, code: "stale-evidence" } as const;
+
+/** Tell the work partition every change recorded so far. */
+function applyAll(store: HubStorage) {
+  for (
+    let next = store.nextSourceInvalidation(pull.partition);
+    next;
+    next = store.nextSourceInvalidation(pull.partition)
+  ) {
+    expect(store.applySourceInvalidation(next)).toEqual(accepted);
+    expect(store.confirmSourceInvalidation(next, 1_100)).toEqual(accepted);
+  }
+}
 
 test("a delivery landing between capture and write refuses the read", () => {
   using f = fixture();
@@ -92,6 +109,15 @@ test("the Hub allocates rising revisions, so reviews sharing a timestamp survive
       store.recordWebhookDelivery(delivery(pull, `review-${review}`)),
     ).toEqual(accepted);
   expect(store.captureSourceTarget(pull).watermark).toBe(2);
+  // A connector's clock can run ahead. It is no revision of a trusted read.
+  expect(
+    store.recordSourceObservation({
+      ...pullRead(),
+      trust: "connector",
+      coverage: "complete",
+      observation: { ...pullRead().observation, sourceRevision: 9_000_000 },
+    }),
+  ).toEqual(accepted);
   const reviews = (ids: string[]) => [
     pullRead({ approvalEvidence: approvedBy(ids) }),
   ];
@@ -193,7 +219,7 @@ test("duplicate, reordered and interrupted deliveries converge on one state", ()
     const state = {
       item: store.sourceItem(pull.partition, pull.target),
       fence: store.captureSourceTarget(pull).watermark,
-      pending: store.pendingSourceRefreshes(pull.partition, 10),
+      pending: store.pendingSourceRefreshes(pull.partition, 10, 2_000),
       work: f.db
         .query("SELECT source_p,target,applied,value_body FROM work_input")
         .all(),
@@ -217,7 +243,7 @@ test("queues targets whose newest invalidation is not a trusted read", () => {
   using store = openHubStorage(f.config);
   const second = { ...pull, target: '["pull",8]' };
   const queue = (limit = 10) =>
-    store.pendingSourceRefreshes(pull.partition, limit);
+    store.pendingSourceRefreshes(pull.partition, limit, 2_000);
   expect(store.recordWebhookDelivery(delivery(second, "b"))).toEqual(accepted);
   expect(store.recordWebhookDelivery(delivery(pull, "a"))).toEqual(accepted);
   expect(
@@ -268,11 +294,13 @@ test("a failed read is a coverage gap that a later trusted read closes", () => {
   expect(store.openCoverageGaps(pull.partition, 10)).toEqual([gap]);
   expect(store.sourceItem(pull.partition, pull.target)).toBeUndefined();
   expect(store.captureSourceTarget(pull).watermark).toBe(1);
-  // A held target waits behind the ones nobody tried yet.
-  expect(store.pendingSourceRefreshes(pull.partition, 10)).toEqual([
-    { ...other, holdUntilAtMs: null },
-    { ...pull, holdUntilAtMs: 5_000 },
-  ]);
+  // A held target is left out, and then waits behind the ones nobody tried.
+  const queue = (nowMs: number, limit = 10) =>
+    store.pendingSourceRefreshes(pull.partition, limit, nowMs);
+  const untried = { ...other, holdUntilAtMs: null };
+  expect(queue(4_999)).toEqual([untried]);
+  expect(queue(5_000)).toEqual([untried, { ...pull, holdUntilAtMs: 5_000 }]);
+  expect(queue(5_000, 1)).toEqual([untried]);
   const later = {
     ...gap,
     reason: "breaker-open",
@@ -303,6 +331,142 @@ test("a failed read is a coverage gap that a later trusted read closes", () => {
   expect(() =>
     store.recordCoverageGap({ ...gap, reason: "token abc" as never }),
   ).toThrow(expect.objectContaining({ code: "invalid-input" }));
+});
+
+test("a change after a failed read is due at once, in the order of the changes", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const [seven, eight, nine] = [7, 8, 9].map((prNumber) => ({
+    ...pull,
+    target: `["pull",${prNumber}]`,
+  })) as [typeof pull, typeof pull, typeof pull];
+  const change = (target: typeof pull, identity: string) =>
+    expect(store.recordWebhookDelivery(delivery(target, identity))).toEqual(
+      accepted,
+    );
+  const fail = (target: typeof pull, observedAtMs: number) =>
+    expect(
+      store.recordCoverageGap({
+        ...target,
+        reason: "quota-wait",
+        holdUntilAtMs: 50_000,
+        observedAtMs,
+      }),
+    ).toEqual(accepted);
+  const queue = (nowMs = 2_000, limit = 10) =>
+    store.pendingSourceRefreshes(pull.partition, limit, nowMs);
+  const due = (...targets: (typeof pull)[]) =>
+    targets.map((target) => ({ ...target, holdUntilAtMs: null }));
+  change(seven, "a");
+  fail(seven, 1_000);
+  change(eight, "b");
+  fail(eight, 1_100);
+  change(nine, "c");
+  // However many targets are held, the one that can be read is found.
+  expect(queue(2_000, 1)).toEqual(due(nine));
+  // A new change ends the wait and takes its own place, not the first one's.
+  change(seven, "d");
+  expect(queue()).toEqual(due(nine, seven));
+  change(eight, "e");
+  change(seven, "f");
+  expect(queue()).toEqual(due(nine, seven, eight));
+  // The next failed attempt covers every change before it.
+  fail(seven, 1_200);
+  expect(queue()).toEqual(due(nine, eight));
+  expect(queue(50_000)).toEqual([
+    ...due(nine, eight),
+    { ...seven, holdUntilAtMs: 50_000 },
+  ]);
+  // A trusted read ends the hold too, so the next change is due at once.
+  readNow(store, seven, [pullRead()]);
+  change(seven, "g");
+  expect(queue()).toEqual(due(nine, eight, seven));
+});
+
+test("a proved absence settles a change to an item no row is kept of", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
+  propagate(store, "work");
+  const pending = () => store.pendingSourceRefreshes(pull.partition, 10, 9_000);
+  const gap = {
+    ...pull,
+    reason: "not-visible",
+    holdUntilAtMs: null,
+    observedAtMs: 1_000,
+  } as const;
+  expect(store.recordWebhookDelivery(delivery(pull, "opened"))).toEqual(
+    accepted,
+  );
+  expect(store.recordCoverageGap(gap)).toEqual(accepted);
+  const overtaken = {
+    captured: store.captureSourceTarget(pull),
+    verifiedAtMs: 1_900,
+  };
+  expect(store.recordWebhookDelivery(delivery(pull, "edited"))).toEqual(
+    accepted,
+  );
+  expect(store.recordTrustedAbsence(overtaken)).toEqual(stale);
+  expect(pending()).toHaveLength(1);
+  const absence = {
+    captured: store.captureSourceTarget(pull),
+    verifiedAtMs: 2_000,
+  };
+  expect(store.recordTrustedAbsence(absence)).toEqual(accepted);
+  expect(pending()).toEqual([]);
+  expect(store.openCoverageGaps(pull.partition, 10)).toEqual([]);
+  // A failure observed before it cannot open the gap again.
+  expect(store.recordCoverageGap({ ...gap, observedAtMs: 1_950 })).toEqual(
+    unchanged,
+  );
+  expect(store.recordTrustedAbsence(absence)).toEqual(stale);
+  expect(store.sourceItem(pull.partition, pull.target)).toBeUndefined();
+  // Work is told, and nothing can be offered on an item that is gone.
+  applyAll(store);
+  expect(offer(store, "gone", store.captureSourceTarget(pull), branch)).toEqual(
+    stale,
+  );
+  // It can come back, and from then on only a scan removes its row.
+  expect(store.recordWebhookDelivery(delivery(pull, "restored"))).toEqual(
+    accepted,
+  );
+  expect(pending()).toHaveLength(1);
+  readNow(store, pull, [pullRead()]);
+  expect(
+    store.recordTrustedAbsence({
+      captured: store.captureSourceTarget(pull),
+      verifiedAtMs: 3_000,
+    }),
+  ).toEqual({ ok: false, code: "revision-conflict" });
+  expect(store.sourceItem(pull.partition, pull.target)).toBeDefined();
+});
+
+test("trusted evidence stops counting as soon as a newer change is recorded", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
+  propagate(store, "work");
+  const other = { ...pull, target: '["pull",8]' };
+  for (const target of [pull, other])
+    readNow(store, target, [pullRead({ prNumber: target === pull ? 7 : 8 })]);
+  applyAll(store);
+  const evidence = store.captureSourceTarget(pull);
+  const second = { ...branch, ref: "refs/heads/second" };
+  expect(offer(store, "first", evidence, branch)).toEqual(accepted);
+  // Recorded, and not yet told to the work partition.
+  expect(store.recordWebhookDelivery(delivery(pull, "pushed"))).toEqual(
+    accepted,
+  );
+  expect(store.claimWork(claimInput("first"))).toEqual(stale);
+  expect(offer(store, "second", evidence, second)).toEqual(stale);
+  expect(
+    offer(store, "second", store.captureSourceTarget(pull), second),
+  ).toEqual(stale);
+  // Another target's evidence is untouched.
+  expect(
+    offer(store, "other", store.captureSourceTarget(other), second),
+  ).toEqual(accepted);
+  expect(store.claimWork(claimInput("other"))).toMatchObject({ ok: true });
 });
 
 test("a commit without checks is a confirmed answer, and evidence for nothing", () => {
@@ -341,7 +505,7 @@ test("a commit without checks is a confirmed answer, and evidence for nothing", 
   expect(shown()).toEqual(["passed", "value", decided(900)]);
   readNow(store, commit, [], { sourceUpdatedAtMs: 2_000 });
   expect(shown()).toEqual([null, "empty", decided(2_000)]);
-  expect(store.pendingSourceRefreshes(pull.partition, 10)).toEqual([]);
+  expect(store.pendingSourceRefreshes(pull.partition, 10, 2_000)).toEqual([]);
   expect(store.openCoverageGaps(pull.partition, 10)).toEqual([]);
   // A failure observed before the empty answer cannot open a gap again.
   expect(

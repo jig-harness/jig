@@ -36,7 +36,12 @@ import type {
   InventoryScanStart,
   InventoryScope,
 } from "./source-model.ts";
-import { checkedCapture, closeGap, latestWatermark } from "./source-reads.ts";
+import {
+  checkedCapture,
+  closeGap,
+  latestWatermark,
+  settleAbsence,
+} from "./source-reads.ts";
 import {
   decodeRow,
   type ItemRow,
@@ -45,7 +50,7 @@ import {
   UNVERIFIED_KEY,
   writeRow,
 } from "./source-row.ts";
-import { addInvalidation, checkSourcePartition } from "./source.ts";
+import { checkSourcePartition } from "./source.ts";
 
 /** A boundary lives 15 minutes from its issue. Nothing extends it. */
 const BOUNDARY_LIFETIME_MS = 15 * 60_000;
@@ -369,18 +374,7 @@ function removeItem(tx: Queries, row: ItemRow, input: InventoryDeletion) {
       ),
     },
   });
-  closeGap(tx, input.captured, verifiedAtMs);
-  addInvalidation(
-    tx,
-    partition,
-    item,
-    canonicalJson({
-      version: 1,
-      kind: "deletion",
-      entity: item,
-      trust: "trusted",
-    }),
-  );
+  settleAbsence(tx, input);
 }
 
 function checkedDeletion(input: InventoryDeletion): InventoryDeletion {

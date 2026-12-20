@@ -21,7 +21,15 @@ export type DeliveryMapping =
   | { readonly kind: "unscoped" }
   /** The event names a source but no item whose facts the Hub keeps. */
   | { readonly kind: "untracked"; readonly subject: SourceSubject }
-  | { readonly kind: "tracked"; readonly items: readonly DeliveredItem[] };
+  | { readonly kind: "tracked"; readonly items: readonly DeliveredItem[] }
+  /** The event names an issue and not where it is. Only the rows the Hub keeps
+   * can tell, and an issue without a row is nothing the Hub tracks. */
+  | {
+      readonly kind: "unplaced";
+      readonly partition: string;
+      readonly issueId: string;
+      readonly itemIn: (namespace: string) => DeliveredItem;
+    };
 
 export const INVALID = {
   kind: "invalid",

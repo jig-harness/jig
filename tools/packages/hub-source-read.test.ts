@@ -28,6 +28,8 @@ import {
 } from "./hub-read-fixture.ts";
 
 const NEW_HEAD = "c".repeat(40);
+const HOUR_MS = 3_600_000;
+const QUOTA_WAIT_MS = 300_000;
 const gaps = ({ storage }: Reads) =>
   storage.openCoverageGaps(REPO_PARTITION, 10);
 
@@ -58,11 +60,11 @@ describe("a read that gives no facts", () => {
     // The worker waits for the hold, then one good read closes the gap.
     expect(
       await reads.refresher.refreshPending(REPO_PARTITION, { limit: 10 }),
-    ).toEqual({ results: [], held: 1 });
+    ).toEqual([]);
     await reads.clock.advance(45_000);
     expect(
       await reads.refresher.refreshPending(REPO_PARTITION, { limit: 10 }),
-    ).toMatchObject({ results: [{ result: REFRESHED }], held: 0 });
+    ).toMatchObject([{ result: REFRESHED }]);
     expect(gaps(reads)).toEqual([]);
   });
 
@@ -87,7 +89,7 @@ describe("a read that gives no facts", () => {
     await reads.recover();
     expect(
       await reads.refresher.refreshPending(REPO_PARTITION, { limit: 10 }),
-    ).toMatchObject({ results: [{ result: REFRESHED }], held: 0 });
+    ).toMatchObject([{ result: REFRESHED }]);
     expect(gaps(reads)).toEqual([]);
   });
 
@@ -118,6 +120,16 @@ describe("a read that gives no facts", () => {
       "invalid-reply",
     ],
     [
+      "a thread list without its nodes",
+      pullAnswer({ reviewThreads: { ...list([]), nodes: null } }),
+      "incomplete-read",
+    ],
+    [
+      "a timeline without its nodes",
+      pullAnswer({ timelineItems: { ...list([]), nodes: null } }),
+      "incomplete-read",
+    ],
+    [
       "a thread list without an end",
       pullAnswer({ reviewThreads: { nodes: [] } }),
       "incomplete-read",
@@ -126,10 +138,12 @@ describe("a read that gives no facts", () => {
     const { reads, before } = await stalePull();
     using _reads = reads;
     reads.answer("JigPull", () => reply);
+    // Nothing names a time, and another read would only meet this again.
+    const waitMs = reason === "quota-wait" ? QUOTA_WAIT_MS : HOUR_MS;
     expect(await reads.refresher.refresh(PULL)).toEqual({
       kind: "unread",
       reason,
-      holdUntilAtMs: null,
+      holdUntilAtMs: reads.clock.wallMs() + waitMs,
     });
     expect(gaps(reads)).toMatchObject([{ ...PULL, reason }]);
     expect(pullRow(reads)).toEqual(before);
@@ -139,14 +153,37 @@ describe("a read that gives no facts", () => {
     const { reads, before } = await stalePull();
     using _ = reads;
     reads.answer("JigPull", () => {
-      throw new HubFixtureError("the transport broke");
+      throw Object.assign(new HubFixtureError("sent with token-1234"), {
+        code: "ECONNRESET",
+      });
     });
     expect(await reads.refresher.refresh(PULL)).toMatchObject({
       kind: "unread",
+      reason: "defect",
     });
     expect(gaps(reads)).toHaveLength(1);
-    expect(JSON.stringify(gaps(reads))).not.toContain("transport broke");
     expect(pullRow(reads)).toEqual(before);
+    // The supervisor learns what broke, and never the message.
+    expect(reads.defects).toEqual([
+      {
+        stage: "read",
+        partition: REPO_PARTITION,
+        cause: "HubFixtureError ECONNRESET",
+      },
+    ]);
+    expect(JSON.stringify(gaps(reads))).not.toContain("token-1234");
+  });
+
+  test("asks again when a delivery landed before it failed", async () => {
+    const { reads, sent } = await stalePull();
+    using _ = reads;
+    reads.answer("JigPull", () => {
+      const first = reads.requests.length === sent + 1;
+      if (first) deliver(reads.storage);
+      return first ? forbiddenPull : pullAnswer();
+    });
+    expect(await reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+    expect(reads.requests).toHaveLength(sent + 2);
   });
 
   test("for a source nothing reads is out of scope", async () => {
@@ -262,7 +299,9 @@ test("a delivery that lands during a read forces another read", async () => {
   expect(await reads.refresher.refresh(PULL)).toEqual(REFRESHED);
   expect(asked).toBe(2);
   expect(pullRow(reads)?.headSha).toBe(NEW_HEAD);
-  expect(reads.storage.pendingSourceRefreshes(REPO_PARTITION, 10)).toEqual([]);
+  expect(
+    reads.storage.pendingSourceRefreshes(REPO_PARTITION, 10, CLOCK_MS),
+  ).toEqual([]);
 });
 
 test("a source that never rests leaves a gap after three reads", async () => {
@@ -278,7 +317,7 @@ test("a source that never rests leaves a gap after three reads", async () => {
   expect(reads.requests).toHaveLength(3);
   expect(pullRow(reads)).toBe(undefined);
   expect(
-    reads.storage.pendingSourceRefreshes(REPO_PARTITION, 10),
+    reads.storage.pendingSourceRefreshes(REPO_PARTITION, 10, CLOCK_MS),
   ).toMatchObject([PULL]);
 });
 
@@ -288,34 +327,89 @@ describe("a pass over the waiting targets", () => {
 
   test("asks again about an unreadable item only after a change or an hour", async () => {
     using reads = await openReads();
-    reads.answer("JigPull", () => absentPull);
+    reads.answer("JigPull", () => forbiddenPull);
     deliver(reads.storage);
-    const unread = { kind: "unread", reason: "not-visible" };
-    expect(await pass(reads)).toMatchObject({ results: [{ result: unread }] });
-    expect(await pass(reads)).toEqual({ results: [], held: 1 });
+    const unread = [{ result: { kind: "unread", reason: "not-visible" } }];
+    expect(await pass(reads)).toMatchObject(unread);
+    expect(await pass(reads)).toEqual([]);
     expect(reads.requests).toHaveLength(1);
+    await reads.clock.advance(1_000);
     deliver(reads.storage);
-    expect(await pass(reads)).toMatchObject({ results: [{ result: unread }] });
-    expect(await pass(reads)).toEqual({ results: [], held: 1 });
-    await reads.clock.advance(3_600_000);
-    expect(await pass(reads)).toMatchObject({ results: [{ result: unread }] });
+    expect(await pass(reads)).toMatchObject(unread);
+    expect(await pass(reads)).toEqual([]);
+    await reads.clock.advance(HOUR_MS);
+    expect(await pass(reads)).toMatchObject(unread);
     expect(reads.requests).toHaveLength(3);
   });
 
-  test("reaches the targets behind those it leaves alone", async () => {
+  test("settles an absent item of which nothing is kept", async () => {
     using reads = await openReads();
-    reads.answer("JigPull", ({ variables }) =>
-      variables.number === 8 ? refused("quota-wait") : absentPull,
+    reads.answer("JigPull", () => absentPull);
+    deliver(reads.storage);
+    expect(await pass(reads)).toMatchObject([{ result: { kind: "absent" } }]);
+    expect(gaps(reads)).toEqual([]);
+    await reads.clock.advance(HOUR_MS);
+    expect(await pass(reads)).toEqual([]);
+    // The work partition knows as well.
+    expect(reads.storage.nextSourceInvalidation(REPO_PARTITION)).toBe(
+      undefined,
     );
-    for (const number of [7, 8])
+  });
+
+  test("leaves the removal of a kept row to a scan", async () => {
+    using reads = await openReads();
+    reads.answer("JigPull", () => pullAnswer());
+    await reads.refresher.refresh(PULL);
+    deliver(reads.storage);
+    reads.answer("JigPull", () => absentPull);
+    expect(await pass(reads)).toMatchObject([
+      { result: { kind: "unread", reason: "not-visible" } },
+    ]);
+    expect(pullRow(reads)).toBeDefined();
+  });
+
+  const several = (reads: Reads, numbers: readonly number[]) => {
+    for (const number of numbers)
       deliver(reads.storage, {
         partition: REPO_PARTITION,
         target: pullTarget(number),
       });
-    for (const number of [7, 8, 8])
-      expect(await pass(reads, 1)).toMatchObject({
-        results: [{ target: pullTarget(number) }],
-      });
+  };
+
+  test("reaches the targets behind those that must wait", async () => {
+    using reads = await openReads();
+    reads.answer("JigPull", () => forbiddenPull);
+    several(reads, [7, 8, 9]);
+    for (const number of [7, 8, 9])
+      expect(await pass(reads, 1)).toMatchObject([
+        { target: pullTarget(number) },
+      ]);
+    expect(await pass(reads, 1)).toEqual([]);
+  });
+
+  test("stops at a spent quota and waits before it asks again", async () => {
+    using reads = await openReads();
+    reads.answer("JigPull", () => refused("quota-wait"));
+    several(reads, [7, 8, 9]);
+    const spent = { kind: "unread", reason: "quota-wait" };
+    expect(await pass(reads)).toMatchObject([{ result: spent }]);
+    expect(reads.requests).toHaveLength(1);
+    // A quota whose reset the source names ends then, but within the hour.
+    const now = reads.clock.wallMs();
+    for (const [resetAtMs, holdUntilAtMs] of [
+      [now + 90_000, now + 90_000],
+      [now + 24 * HOUR_MS, now + HOUR_MS],
+    ] as const) {
+      reads.answer("JigPull", () => ({
+        kind: "refused",
+        code: "quota-wait",
+        resetAtMs,
+      }));
+      expect(await reads.refresher.refresh(PULL)).toEqual({
+        ...spent,
+        holdUntilAtMs,
+      } as never);
+    }
   });
 });
 

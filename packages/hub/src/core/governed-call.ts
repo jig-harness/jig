@@ -46,6 +46,10 @@ export interface GovernedDependencies {
   readonly trust: TimeTrust;
 }
 
+function waitUntil(clock: HubClock, atMs: number | null): number | null {
+  return atMs === null ? null : Math.max(0, atMs - clock.wallMs());
+}
+
 function momentOf(clock: HubClock): Moment {
   return { nowMs: clock.wallMs(), sample: () => clock.sample() };
 }
@@ -69,6 +73,8 @@ export type SendResult<Value> =
         | "access-missing"
         | "invalid-reply"
         | "cancelled";
+      /** When a spent quota returns, if the dependency says so. */
+      readonly resetAtMs?: number;
     };
 
 type CallFailureCode =
@@ -106,7 +112,8 @@ interface CallEvidence {
   readonly requests: 0 | 1;
   /** Whether the hold, not the dependency, refused the call. */
   readonly held: boolean;
-  /** The wait in milliseconds when the hold or the spent budget names one. */
+  /** The wait in milliseconds when the hold, the spent budget or the
+   * dependency's own quota names one. */
   readonly waitMs: number | null;
   /** A settlement that did not complete; the charge stays until reconciled. */
   readonly reconciliation?: UnsettledBudget;
@@ -360,7 +367,11 @@ async function interpret<Value>(
   if (request.deadline.expired()) return failed("deadline-passed", SENT);
   if (result === "thrown") return failed("defect", SENT);
   if (result.kind === "success") return ok(result.value);
-  if (result.kind === "refused") return failed(result.code, SENT);
+  if (result.kind === "refused")
+    return failed(result.code, {
+      ...SENT,
+      waitMs: waitUntil(deps.clock, result.resetAtMs ?? null),
+    });
   if (!result.exhausted) return failed(result.cause, SENT);
   return openHold(deps, request, admitted, result);
 }
@@ -464,9 +475,7 @@ async function reserveCall(
     request.deadline,
   );
   if (reserved.ok) return ok(reserved.reservation);
-  const { resetAtMs } = reserved;
-  const waitMs =
-    resetAtMs === null ? null : Math.max(0, resetAtMs - deps.clock.wallMs());
+  const waitMs = waitUntil(deps.clock, reserved.resetAtMs);
   return failed(
     reserved.code,
     withReconciliation({ ...UNSENT, waitMs }, reserved.reconciliation),

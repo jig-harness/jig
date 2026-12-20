@@ -1,9 +1,12 @@
 // Scope: governed-read inputs the source storage tests share.
+import { strict as assert } from "node:assert";
 import { expect } from "bun:test";
 import {
   type CapturedTarget,
   type HubStorage,
   repoPartition,
+  type SourceItemView,
+  type SourceObservation,
   trackerPartition,
   type TrustedRead,
   type TrustedReadCommit,
@@ -151,4 +154,44 @@ export function approvedBy(reviews: readonly string[]) {
   } as const satisfies NonNullable<
     ForgeRead["observation"]["approvalEvidence"]
   >;
+}
+
+/** The projected item, which the test expects to exist. */
+export function item(
+  store: HubStorage,
+  { partition, target }: typeof pull,
+): SourceItemView {
+  const view = store.sourceItem(partition, target);
+  assert(view, `expected ${target}`);
+  return view;
+}
+
+type Tracker = Extract<SourceObservation, { kind: "tracker" }>;
+type Forge = Extract<SourceObservation, { kind: "forge" }>;
+
+/** What a connector says of the issue, at its own source revision. */
+export function issueHint(
+  facts: Partial<Tracker["observation"]>,
+  sourceRevision: number,
+): SourceObservation {
+  return {
+    kind: "tracker",
+    trust: "connector",
+    coverage: "complete",
+    observation: { ...issueRead().observation, sourceRevision, ...facts },
+  };
+}
+
+/** What a connector says of the pull, at its own source revision. */
+export function pullHint(
+  facts: Partial<Forge["observation"]>,
+  sourceRevision: number,
+): SourceObservation {
+  return {
+    kind: "forge",
+    trust: "connector",
+    coverage: "complete",
+    repositoryId: "repository",
+    observation: { ...pullRead().observation, sourceRevision, ...facts },
+  };
 }

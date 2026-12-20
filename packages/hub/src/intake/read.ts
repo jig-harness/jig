@@ -18,6 +18,7 @@ import type {
   SourceTarget,
   TrustedRead,
 } from "../storage/source-model.ts";
+import { faultKind } from "./defect.ts";
 import type { SourceScope } from "./scope.ts";
 
 /** One GraphQL request. The transport adds the credential and the HTTP layer. */
@@ -45,7 +46,8 @@ export interface SourcePage extends SourceAnswer {
  * an answer a success, and the reader decides what they mean. A failure of the
  * whole request is the transport's to name, even where the source sends it as
  * an error in an HTTP success: a spent rate limit is `quota-wait`, and an
- * unavailable service a `remote-failure`. */
+ * unavailable service a `remote-failure`. Give a spent quota its `resetAtMs`
+ * when the source states it. */
 export type SourceTransport = (
   request: SourceRequest,
 ) => Promise<SendResult<SourceAnswer>>;
@@ -67,6 +69,8 @@ export interface GovernedSource {
 /** Why a read gave no facts, and when it may be tried again, if known. */
 export interface ReadHold {
   readonly holdUntilAtMs: number | null;
+  /** What broke, for the supervisor, when the reason alone does not say it. */
+  readonly cause?: string;
 }
 export type ReadOutcome<Value> = Outcome<Value, CoverageGapReason, ReadHold>;
 
@@ -116,8 +120,12 @@ const READ_TIMEOUT_MS = 10_000;
 export function unread(
   reason: CoverageGapReason,
   holdUntilAtMs: number | null = null,
+  cause?: string,
 ): { ok: false; failure: { code: CoverageGapReason } & ReadHold } {
-  return failed(reason, { holdUntilAtMs });
+  return failed(reason, {
+    holdUntilAtMs,
+    ...(cause === undefined ? {} : { cause }),
+  });
 }
 
 export interface PageRequest {
@@ -152,7 +160,8 @@ export function startRead(
   /** The generation the source is served at, which no page may change. */
   async function verified(): Promise<ReadOutcome<number>> {
     const answer = await source.scope.check(subject);
-    if (answer.kind === "unavailable") return unread("scope-unverified");
+    if (answer.kind === "unavailable")
+      return unread("scope-unverified", null, answer.cause);
     if (answer.kind === "outside") return unread("outside-scope");
     generation ??= answer.authorityGeneration;
     return generation === answer.authorityGeneration
@@ -165,13 +174,25 @@ export function startRead(
     async page(request) {
       const served = await verified();
       if (!served.ok) return served;
+      let thrown: string | undefined;
       const call: CallRequest<SourceAnswer> = {
         key: source.key,
         cost: source.pageCost ?? 1,
         deadline,
         requestId: source.requestId(),
-        send: ({ destination, deadline }) =>
-          source.transport({ ...request, destination, deadline }),
+        async send({ destination, deadline }) {
+          try {
+            return await source.transport({
+              ...request,
+              destination,
+              deadline,
+            });
+          } catch (error) {
+            // The governed call answers only that something was thrown.
+            thrown = faultKind(error);
+            throw error;
+          }
+        },
       };
       const outcome = await governedCall(source.governed, call);
       if (outcome.ok)
@@ -180,6 +201,7 @@ export function startRead(
       return unread(
         held ? "breaker-open" : code,
         waitMs === null ? null : clock.wallMs() + waitMs,
+        thrown,
       );
     },
   };

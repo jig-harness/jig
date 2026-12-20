@@ -30,6 +30,7 @@ import {
   linearListAnswer,
   openReads,
   outage,
+  pagelessPulls,
   pullAnswer,
   pullsAnswer,
   REFRESHED,
@@ -82,6 +83,7 @@ describe("a scan that does not see the whole scope", () => {
     ["a refused read", refused("access-missing"), "access-missing"],
     ["a hidden repository", hiddenRepository, "not-visible"],
     ["a spent quota", refused("quota-wait"), "quota-wait"],
+    ["a page without its nodes", pagelessPulls, "incomplete-read"],
   ] as const)("on %s deletes and marks nothing", async (_, reply, reason) => {
     using reads = await openReads();
     await withPulls(reads, [1, 2, 3]);
@@ -269,6 +271,84 @@ describe("a whole scan", () => {
     ]);
   });
 
+  test("says so when its boundary ends between two direct reads", async () => {
+    let nowMs = CLOCK_MS;
+    using reads = await openReads({ nowMs: () => nowMs });
+    await withPulls(reads, [1, 2, 3]);
+    const known = direct(reads).length;
+    reads.answer("JigPulls", () => pullsAnswer([]));
+    reads.answer("JigPull", ({ variables }) => {
+      if (variables.number === 2) nowMs += BOUNDARY_MS;
+      return absentPull;
+    });
+    expect(await reads.scanner.scan(SCAN)).toEqual({
+      kind: "interrupted",
+      reason: "deadline-passed",
+      deleted: [pullTarget(1)],
+    });
+    expect(direct(reads)).toHaveLength(known + 2);
+    expect(rows(reads)).toEqual({
+      2: "stale-unverified",
+      3: "stale-unverified",
+    });
+    expect(gap(reads, PULLS, REPO_PARTITION)).toMatchObject({
+      reason: "deadline-passed",
+    });
+  });
+
+  test.each(["recordTrustedRead", "recordCoverageGap"])(
+    "says so when the storage refuses %s",
+    async (operation) => {
+      using reads = await openReads();
+      await withPulls(reads, [1, 2]);
+      const known = direct(reads).length;
+      reads.answer("JigPulls", () => pullsAnswer([]));
+      if (operation === "recordCoverageGap")
+        reads.answer("JigPull", () => forbiddenPull);
+      Object.assign(reads.storage, {
+        [operation]: () => ({ ok: false, code: "busy" }),
+      });
+      expect(await reads.scanner.scan(SCAN)).toEqual({
+        kind: "refused",
+        code: "busy",
+        deleted: [],
+      });
+      expect(direct(reads)).toHaveLength(known + 1);
+    },
+  );
+
+  test("stops its direct reads at a spent quota", async () => {
+    using reads = await openReads();
+    await withPulls(reads, [1, 2, 3]);
+    const known = direct(reads).length;
+    reads.answer("JigPulls", () => pullsAnswer([]));
+    reads.answer("JigPull", () => refused("quota-wait"));
+    expect(await reads.scanner.scan(SCAN)).toEqual({
+      kind: "interrupted",
+      reason: "quota-wait",
+      deleted: [],
+    });
+    expect(direct(reads)).toHaveLength(known + 1);
+    expect(gap(reads, PULLS, REPO_PARTITION)).toMatchObject({
+      reason: "quota-wait",
+      holdUntilAtMs: expect.any(Number),
+    });
+  });
+
+  test("reports what broke a page", async () => {
+    using reads = await openReads();
+    reads.answer("JigPulls", () => {
+      throw new TypeError("sent with token-1234");
+    });
+    expect(await reads.scanner.scan(SCAN)).toEqual({
+      kind: "interrupted",
+      reason: "defect",
+    });
+    expect(reads.defects).toEqual([
+      { stage: "read", partition: REPO_PARTITION, cause: "TypeError" },
+    ]);
+  });
+
   test("that is cancelled asks about no further row", async () => {
     using reads = await openReads();
     await withPulls(reads, [1, 2, 3]);
@@ -279,16 +359,21 @@ describe("a whole scan", () => {
       stop.abort();
       return absentPull;
     });
-    expect(
-      await reads.scanner.scan({ ...SCAN, signal: stop.signal }),
-    ).toMatchObject({ deleted: [], kept: [1, 2, 3].map(pullTarget) });
+    expect(await reads.scanner.scan({ ...SCAN, signal: stop.signal })).toEqual({
+      kind: "interrupted",
+      reason: "cancelled",
+      deleted: [],
+    });
     expect(direct(reads)).toHaveLength(known + 1);
-    // Only the row it was asking about has a reason on record.
+    // Beside the scan, only the row it was asking about has a reason.
     expect(
       reads.storage
         .openCoverageGaps(REPO_PARTITION, 50)
         .map(({ target, reason }) => [target, reason]),
-    ).toEqual([[pullTarget(1), "cancelled"]]);
+    ).toEqual([
+      [inventoryTarget(PULLS), "cancelled"],
+      [pullTarget(1), "cancelled"],
+    ]);
   });
 
   test("of a repository's issues leaves other repositories alone", async () => {

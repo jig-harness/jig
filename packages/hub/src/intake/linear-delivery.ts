@@ -39,18 +39,18 @@ export function mapLinearDelivery(
   if (organizationId === undefined) return INVALID;
   const data = object(payload.data) ?? {};
   const { issueId, teamId } = issueOf(payload.type, data);
-  // A source binding covers a team, so an event without one proves no scope.
-  if (teamId === undefined)
-    return payload.type === "Issue" ? INVALID : UNSCOPED;
+  if (payload.type === "Issue" && (issueId === undefined || !teamId))
+    return INVALID;
   const subjectOf = (trackerNamespace: string) =>
     ({
       kind: "tracker",
       trackerInstanceId: organizationId,
       trackerNamespace,
     }) as const;
+  // A source binding covers a team, so an event without one proves no scope.
   if (issueId === undefined)
-    return payload.type === "Issue"
-      ? INVALID
+    return teamId === undefined
+      ? UNSCOPED
       : { kind: "untracked", subject: subjectOf(teamId) };
   const occurrence = {
     source: "linear",
@@ -59,8 +59,8 @@ export function mapLinearDelivery(
     part: data.id,
     changedAt: data.updatedAt ?? payload.createdAt,
   } as const;
+  const partition = trackerPartition(organizationId);
   const itemIn = (namespace: string) => {
-    const partition = trackerPartition(organizationId);
     const target = { partition, target: issueTarget(namespace, issueId) };
     return {
       subject: subjectOf(namespace),
@@ -68,6 +68,9 @@ export function mapLinearDelivery(
       identity: deliveryIdentity(target, occurrence, context.bodyDigest),
     };
   };
+  // An attachment names its issue and no team.
+  if (teamId === undefined)
+    return { kind: "unplaced", partition, issueId, itemIn };
   const former = formerTeam(payload, teamId);
   return {
     kind: "tracked",

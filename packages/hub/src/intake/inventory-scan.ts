@@ -3,6 +3,7 @@
 // nominate rows, and only a direct read of each one may remove it.
 import { randomBytes } from "node:crypto";
 import type {
+  CapturedTarget,
   CoverageGapReason,
   InventoryCandidate,
   InventoryScope,
@@ -10,7 +11,7 @@ import type {
 } from "../storage/index.ts";
 import { inventoryTarget } from "../storage/index.ts";
 import { notifyWork, type WorkNotice } from "./drain.ts";
-import type { SourceReader } from "./read.ts";
+import type { ReadOutcome, SourceReader, TargetAnswer } from "./read.ts";
 import type { RefreshStorage, SourceRefresher } from "./refresh.ts";
 import type { SourceScope } from "./scope.ts";
 import type { StoragePort } from "./storage-port.ts";
@@ -47,9 +48,28 @@ export type ScanResult =
       /** Candidates whose row stays, because nothing proved them gone. */
       readonly kept: readonly string[];
     }
-  /** The enumeration did not finish, so no row was touched. */
-  | { readonly kind: "interrupted"; readonly reason: CoverageGapReason }
-  | { readonly kind: "refused"; readonly code: StorageRefusal };
+  /** The scan stopped early. Without `deleted` it never saw the whole scope and
+   * touched no row. With it, every missing row was marked and these were
+   * removed, each after its own direct read. */
+  | {
+      readonly kind: "interrupted";
+      readonly reason: CoverageGapReason;
+      readonly deleted?: readonly string[];
+    }
+  | {
+      readonly kind: "refused";
+      readonly code: StorageRefusal;
+      readonly deleted?: readonly string[];
+    };
+
+/** A scan whose last page is recorded. */
+interface Enumerated {
+  readonly scanBoundaryId: string;
+  readonly pages: number;
+}
+
+/** A scan that stopped before its end. */
+type Stopped = Exclude<ScanResult, { readonly kind: "completed" }>;
 
 const MAX_PAGES = 1_000;
 const CANDIDATE_PAGE = 100;
@@ -70,7 +90,7 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     { partition, scope }: ScanRequest,
     reason: CoverageGapReason,
     holdUntilAtMs: number | null = null,
-  ): Promise<ScanResult> {
+  ): Promise<Stopped> {
     const decision = await storage.recordCoverageGap({
       partition,
       target: inventoryTarget(scope),
@@ -86,7 +106,7 @@ export function createInventoryScanner(options: InventoryScanOptions) {
   async function ended(
     request: ScanRequest,
     code: StorageRefusal,
-  ): Promise<ScanResult> {
+  ): Promise<Stopped> {
     const reason = ENDED[code];
     return reason === undefined
       ? { kind: "refused", code }
@@ -99,13 +119,15 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     request: ScanRequest,
     reader: SourceReader,
     scanBoundaryId: string,
-  ): Promise<number | ScanResult> {
+  ): Promise<number | Stopped> {
     const { partition, scope, signal } = request;
     let cursor: string | null = null;
     for (let pageSeq = 1; pageSeq <= MAX_PAGES; pageSeq += 1) {
       const page = await reader.list(partition, scope, cursor, signal);
       if (!page.ok) {
-        const { code, holdUntilAtMs } = page.failure;
+        const { code, holdUntilAtMs, cause } = page.failure;
+        if (cause !== undefined)
+          options.onDefect?.({ stage: "read", partition, cause });
         return await interrupted(request, code, holdUntilAtMs);
       }
       const { authorityGeneration, presentIds, next } = page.value;
@@ -126,20 +148,35 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     return await interrupted(request, "incomplete-read");
   }
 
+  /** The row stays. Commit what its direct read found, or the gap that read
+   * leaves, and answer why the scan cannot go on, if it cannot. */
+  async function keepRow(
+    request: ScanRequest,
+    captured: CapturedTarget,
+    answer: ReadOutcome<TargetAnswer>,
+  ): Promise<false | Stopped> {
+    const settled = await refresher.settle(captured, answer);
+    if (settled?.kind === "refused") return await ended(request, settled.code);
+    // The next read would only meet the same spent quota.
+    return settled?.kind === "unread" && settled.reason === "quota-wait"
+      ? await interrupted(request, settled.reason, settled.holdUntilAtMs)
+      : false;
+  }
+
   /** Read one candidate directly. Only an answer that shows its repository or
-   * team without the item removes the row; any other keeps it. */
+   * team without the item removes the row; any other keeps it. Answers whether
+   * the row is gone, or why no other candidate can be decided either. */
   async function confirm(
-    { partition, signal }: ScanRequest,
+    request: ScanRequest,
     reader: SourceReader,
     scanBoundaryId: string,
     { item, target }: InventoryCandidate,
-  ): Promise<boolean> {
+  ): Promise<boolean | Stopped> {
+    const { partition, signal } = request;
     const captured = await storage.captureSourceTarget({ partition, target });
     const answer = await reader.read({ partition, target }, signal);
-    if (!answer.ok || answer.value.kind === "found") {
-      await refresher.settle(captured, answer);
-      return false;
-    }
+    if (!answer.ok || answer.value.kind === "found")
+      return await keepRow(request, captured, answer);
     const decision = await storage.confirmInventoryDeletion({
       partition,
       item,
@@ -149,14 +186,18 @@ export function createInventoryScanner(options: InventoryScanOptions) {
       verifiedAtMs: nowMs(),
       nowMs: nowMs(),
     });
-    return decision.ok;
+    // A newer delivery or row keeps the item, and says nothing about others.
+    if (decision.ok || decision.code === "stale-evidence") return decision.ok;
+    return await ended(request, decision.code);
   }
 
+  /** Ask about every row the whole enumeration missed. A refusal, a spent quota
+   * or a cancelled signal ends that early, and then the result says so. */
   async function removeConfirmed(
     request: ScanRequest,
     reader: SourceReader,
-    scanBoundaryId: string,
-  ) {
+    { scanBoundaryId, pages }: Enumerated,
+  ): Promise<ScanResult> {
     const deleted: string[] = [];
     const kept: string[] = [];
     let after: string | undefined;
@@ -168,13 +209,14 @@ export function createInventoryScanner(options: InventoryScanOptions) {
         after,
       );
       for (const candidate of candidates) {
-        // A cancelled scan asks nothing more, so the rest of the rows stay.
-        const gone =
-          !request.signal?.aborted &&
-          (await confirm(request, reader, scanBoundaryId, candidate));
+        if (request.signal?.aborted)
+          return { ...(await interrupted(request, "cancelled")), deleted };
+        const gone = await confirm(request, reader, scanBoundaryId, candidate);
+        if (typeof gone !== "boolean") return { ...gone, deleted };
         (gone ? deleted : kept).push(candidate.item);
       }
-      if (candidates.length < CANDIDATE_PAGE) return { deleted, kept };
+      if (candidates.length < CANDIDATE_PAGE)
+        return { kind: "completed", scanBoundaryId, pages, deleted, kept };
       after = candidates.at(-1)?.item;
     }
   }
@@ -207,9 +249,10 @@ export function createInventoryScanner(options: InventoryScanOptions) {
       if (!started.ok) return await ended(request, started.code);
       const pages = await enumerate(request, reader, scanBoundaryId);
       if (typeof pages !== "number") return pages;
-      const outcome = await removeConfirmed(request, reader, scanBoundaryId);
+      const enumerated = { scanBoundaryId, pages };
+      const result = await removeConfirmed(request, reader, enumerated);
       await notifyWork(options, partition);
-      return { kind: "completed", scanBoundaryId, pages, ...outcome };
+      return result;
     },
   };
 }

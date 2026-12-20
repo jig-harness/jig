@@ -420,9 +420,10 @@ export function sourceOperations<Result>(
       });
     },
 
-    // A connector hint or webhook delivery keeps work ineligible until the
-    // source integration records a trusted read bound to the current
-    // watermark. Capturing and binding that read belong to that integration.
+    // A connector hint or webhook delivery keeps work ineligible until a
+    // trusted read bound to the current watermark is committed.
+    // `captureSourceTarget` takes that watermark and `recordTrustedRead`
+    // refuses the read once it moved; this write alone checks no watermark.
     recordSourceObservation(input: SourceObservation) {
       const { partition, target, entity } = sourceKeys(input);
       const trust = sourceTrust(input.trust);

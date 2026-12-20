@@ -13,8 +13,8 @@ export {
   type DrainResult,
   type DrainStorage,
   drainSourceInvalidations,
-  type IntakeDefect,
 } from "./drain.ts";
+export type { IntakeDefect } from "./defect.ts";
 export {
   type BindingScopeOptions,
   createBindingScope,

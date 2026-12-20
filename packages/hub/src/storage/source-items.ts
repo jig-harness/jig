@@ -261,6 +261,25 @@ export function sourceItemOperations(db: Queries) {
       });
     },
 
+    /** The namespaces a tracker keeps a row of this item ID under. An item
+     * that moved has one for each place until a scan removes the old row. */
+    issueNamespaces(
+      partition: string,
+      itemId: string,
+    ): readonly (string | null)[] {
+      const p = checkSourcePartition(partition);
+      const id = identifier(itemId);
+      return readQuery(() =>
+        db
+          .all<{ namespace: string | null }>(
+            sql`SELECT json_extract(item,'$[0]') AS namespace FROM source_item
+              WHERE p=${p} AND source_kind='issue' AND json_extract(item,'$[1]')=${id}
+              ORDER BY item`,
+          )
+          .map(({ namespace }) => namespace),
+      );
+    },
+
     sourceLinks(partition: string, item: string): readonly SourceLink[] {
       const p = checkSourcePartition(partition);
       const key = identifier(item);

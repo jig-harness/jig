@@ -3,6 +3,7 @@
 import { isRefusal } from "../core/source-bindings/refusals.ts";
 import type { SourceBindings } from "../core/source-bindings/service.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
+import { refusalCause } from "./defect.ts";
 
 export type ScopeAnswer =
   /** This instance holds the source at this authority generation. */
@@ -10,14 +11,16 @@ export type ScopeAnswer =
   /** A verified answer says it does not. */
   | { readonly kind: "outside" }
   /** The binding could not be verified now, so nothing may be concluded. */
-  | { readonly kind: "unavailable" };
+  | { readonly kind: "unavailable"; readonly cause: string };
 
 export interface SourceScope {
   check(subject: SourceSubject): Promise<ScopeAnswer>;
 }
 
 const OUTSIDE = { kind: "outside" } as const satisfies ScopeAnswer;
-const UNAVAILABLE = { kind: "unavailable" } as const satisfies ScopeAnswer;
+
+const unavailable = (cause: string) =>
+  ({ kind: "unavailable", cause }) as const satisfies ScopeAnswer;
 
 export interface BindingScopeOptions {
   readonly registries: readonly SourceBindings[];
@@ -38,9 +41,10 @@ async function verify(
     candidate.covers(subject),
   );
   if (registry === undefined) return OUTSIDE;
-  if (others.length > 0) return UNAVAILABLE;
+  if (others.length > 0) return unavailable("several-registries");
   const binding = await registry.verify(subject);
-  if (isRefusal(binding)) return UNAVAILABLE;
+  if (isRefusal(binding))
+    return unavailable(refusalCause(binding.code, binding.reason));
   return binding.mode === "managed" && binding.pinnedInstanceId === instanceId
     ? { kind: "served", authorityGeneration: binding.authorityGeneration }
     : OUTSIDE;

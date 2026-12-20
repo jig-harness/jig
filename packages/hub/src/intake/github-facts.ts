@@ -14,7 +14,7 @@ import { object } from "../server/wire.ts";
 import { trackerPartition } from "../storage/records.ts";
 import type { LinkAssertion, TrustedRead } from "../storage/source-model.ts";
 import { approvalEvidence } from "./github-approval.ts";
-import { members, named } from "./graphql.ts";
+import { members, named, wholeList } from "./graphql.ts";
 import type { TargetAnswer } from "./read.ts";
 import { issueTarget } from "./targets.ts";
 import {
@@ -271,7 +271,7 @@ export function issueFacts(
     observedAtMs,
     state: named(ISSUE_STATE, issue.state),
     ...stated("issueLabels", labels.values),
-    ...stated("blockedBy", blockers.values),
+    ...stated("blockedBy", wholeList(blockers)),
     ...assignee,
     ...parent,
     ...stated("title", text(issue.title, 256)),

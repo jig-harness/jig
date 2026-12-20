@@ -5,7 +5,7 @@ import { repoPartition } from "../storage/records.ts";
 import type { LinkAssertion, SourceItemRef } from "../storage/source-model.ts";
 import type { GithubRepository } from "./github-reader.ts";
 import { isTracker } from "./github-facts.ts";
-import { members, named } from "./graphql.ts";
+import { members, named, wholeList } from "./graphql.ts";
 import type { TargetAnswer } from "./read.ts";
 import { pullTarget } from "./targets.ts";
 import {
@@ -46,15 +46,16 @@ const WORKFLOW = {
   duplicate: "cancelled",
 } as const;
 
-/** The part of a connection whose nodes pass `keep`. */
+/** The part of a connection whose nodes pass `keep`. A hidden node stays in,
+ * because it may be one of them. */
 function only(connection: unknown, keep: (node: Json) => boolean) {
   const list = object(connection);
-  return list && Array.isArray(list.nodes)
-    ? {
-        ...list,
-        nodes: list.nodes.filter((node) => keep(object(node) ?? {})),
-      }
-    : undefined;
+  if (!list || !Array.isArray(list.nodes)) return undefined;
+  const nodes = list.nodes.filter((node) => {
+    const fields = object(node);
+    return !fields || keep(fields);
+  });
+  return { ...list, nodes };
 }
 
 function blockers(issue: Json, organizationId: string) {
@@ -91,9 +92,9 @@ interface PullLinks {
 }
 
 /**
- * The pulls an issue links to. The assertion is the producer's whole set, so a
- * list that was cut asserts nothing. A pull of a repository without a known
- * stable ID cannot be named: it is left out and makes the read partial.
+ * The pulls an issue links to. The assertion is the producer's whole set, so it
+ * is made only when every linked pull can be named. A list that was cut, or a
+ * pull of a repository without a known stable ID, makes the read partial.
  */
 function pullLinks(issue: Json, context: LinearContext): PullLinks {
   const { forge, organizationId, teamId } = context;
@@ -116,13 +117,9 @@ function pullLinks(issue: Json, context: LinearContext): PullLinks {
     ]),
   );
   const peers = new Map<string, SourceItemRef>();
-  let complete = true;
   for (const { repo, prNumber } of addresses.values) {
     const repositoryId = known.get(repo);
-    if (repositoryId === undefined) {
-      complete = false;
-      continue;
-    }
+    if (repositoryId === undefined) return { links: [], complete: false };
     const partition = repoPartition(forgeId, repositoryId);
     peers.set(`${partition} ${prNumber}`, {
       partition,
@@ -138,7 +135,7 @@ function pullLinks(issue: Json, context: LinearContext): PullLinks {
       peers: [...peers.values()],
     } as const,
   ];
-  return { links, complete };
+  return { links, complete: true };
 }
 
 /** The state, where it sits in the workflow and when it closed. An open issue
@@ -212,7 +209,7 @@ export function linearFacts(
       nullable(issue.parent, ({ id }) => stableId(id)),
     ),
     ...stated("issueLabels", labels.values),
-    ...stated("blockedBy", blockedBy.values),
+    ...stated("blockedBy", wholeList(blockedBy)),
     ...stated("actorAttribution", attribution(issue.creator)),
   };
   if (sourceUpdatedAtMs === undefined || !isTracker(observation))

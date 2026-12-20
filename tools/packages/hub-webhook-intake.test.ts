@@ -180,6 +180,27 @@ describe("a delivery whose bytes prove nothing reaches no handler and writes not
     expect(written(hub.db)).toEqual(before);
     expect(hub.serverDefects).toEqual([]);
   });
+
+  test("a signed body that declares no length, once it passes 25 MiB", async () => {
+    await using hub = await openIntake();
+    const before = written(hub.db);
+    const sized = (bytes: number): Delivery => {
+      const padded = (length: number) =>
+        pullEvent({ padding: "x".repeat(length) });
+      const rest = JSON.stringify(padded(0)).length;
+      const { body, headers } = githubDelivery(padded(bytes - rest));
+      return { body, headers: [...headers, ["Transfer-Encoding", "chunked"]] };
+    };
+    const largest = 25 * 1024 * 1024;
+    expect(replied(await hub.send("github", sized(largest + 1)))).toEqual({
+      status: 413,
+      result: "payload-too-large",
+    });
+    expect(hub.handled).toEqual([]);
+    expect(written(hub.db)).toEqual(before);
+    // One byte less is taken, so nothing but the bound refused it.
+    expect(replied(await hub.send("github", sized(largest))).status).toBe(202);
+  });
 });
 
 test("a tracker delivery is taken at both edges of the skew window", async () => {
@@ -563,6 +584,67 @@ describe("scope", () => {
     expect(asked(hub.db)).toEqual([issueTarget(TEAM, "issue-42")]);
   });
 
+  /** An event that names its issue and no team. */
+  const attachment = linearDelivery(
+    issueEvent({
+      type: "Attachment",
+      data: { id: "attachment-1", issueId: "issue-42" },
+    }),
+  );
+  const waiting = ({ storage }: { storage: HubStorage }) =>
+    storage
+      .pendingSourceRefreshes(LINEAR_PARTITION, 10, CLOCK_MS)
+      .map(({ target }) => target);
+  /** Keep a row of the issue under one team. */
+  function know(storage: HubStorage, namespace: string) {
+    const decision = storage.recordTrustedRead({
+      captured: storage.captureSourceTarget({
+        partition: LINEAR_PARTITION,
+        target: issueTarget(namespace, "issue-42"),
+      }),
+      sourceUpdatedAtMs: CLOCK_MS,
+      coverage: "complete",
+      reads: [
+        {
+          kind: "tracker",
+          observation: {
+            sourceInstanceId: WORKSPACE,
+            namespace,
+            itemId: "issue-42",
+            issueKey: "ENG-42",
+            state: "Todo",
+            observedAtMs: CLOCK_MS,
+          },
+        },
+      ],
+    });
+    expect(decision.ok).toBe(true);
+  }
+
+  test("a tracker event without a team is about the issue the Hub keeps", async () => {
+    await using hub = await openIntake();
+    const before = written(hub.db);
+    expect(replied(await hub.send("linear", attachment))).toEqual({
+      status: 200,
+      result: "ignored",
+    });
+    expect(written(hub.db)).toEqual(before);
+    know(hub.storage, TEAM);
+    expect(waiting(hub)).toEqual([]);
+    expect(replied(await hub.send("linear", attachment)).status).toBe(202);
+    expect(waiting(hub)).toEqual([issueTarget(TEAM, "issue-42")]);
+  });
+
+  test("a tracker event without a team is refused outside the served teams", async () => {
+    await using hub = await openIntake();
+    know(hub.storage, "team-2");
+    expect(replied(await hub.send("linear", attachment))).toEqual({
+      status: 401,
+      result: "unauthorized",
+    });
+    expect(waiting(hub)).toEqual([]);
+  });
+
   test("a binding outage asks the source to send the delivery again", async () => {
     await using hub = await openIntake();
     const delivery = githubDelivery(pullEvent());
@@ -574,6 +656,14 @@ describe("scope", () => {
       result: "recovery-paused",
     });
     expect(written(hub.db)).toEqual(before);
+    // The supervisor learns which source, and why.
+    expect(hub.defects).toEqual([
+      {
+        stage: "scope",
+        partition: REPO_PARTITION,
+        cause: expect.stringContaining("authority-unverified"),
+      },
+    ]);
     hub.registry.failNextReads(0);
     expect(replied(await hub.send("github", delivery)).status).toBe(202);
   });
@@ -588,7 +678,10 @@ test("a verified answer about a source is reused only as long as allowed", async
     reuse: { forMs: 30_000, nowMs: () => nowMs },
   });
   const served = { kind: "served", authorityGeneration: 1 } as const;
-  const unavailable = { kind: "unavailable" } as const;
+  const unavailable = {
+    kind: "unavailable" as const,
+    cause: expect.stringContaining("authority-unverified"),
+  };
   expect(await scope.check(TEAM_SUBJECT)).toEqual(served);
   registry.failNextReads(50);
   nowMs += 29_999;
@@ -657,6 +750,30 @@ test("a storage that cannot decide makes the source retry", async () => {
     expect(
       replied(await hub.send("github", githubDelivery(pullEvent()))),
     ).toEqual({ status, result });
-    expect(hub.defects).toEqual([]);
+    expect(hub.defects).toEqual([
+      { stage: "delivery", partition: REPO_PARTITION, cause: code },
+    ]);
   }
+});
+
+test("a storage that breaks is reported without its message", async () => {
+  await using hub = await openIntake({
+    storage: (storage) => ({
+      ...storage,
+      recordWebhookDelivery: () => {
+        throw Object.assign(new TypeError("value token-1234 is no string"), {
+          code: "ERR_STORAGE",
+        });
+      },
+    }),
+  });
+  const refused = await hub.send("github", githubDelivery(pullEvent()));
+  expect(replied(refused).status).toBe(500);
+  expect(hub.defects).toEqual([
+    {
+      stage: "delivery",
+      partition: REPO_PARTITION,
+      cause: "TypeError ERR_STORAGE",
+    },
+  ]);
 });

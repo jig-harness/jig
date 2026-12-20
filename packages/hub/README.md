@@ -92,9 +92,10 @@ the source has switched.
 `startHub`'s `handlers.webhooks`. A handler derives the item and the event's
 identity from the signed bytes alone. The delivery ID in the headers is
 unsigned, so it is kept only as a hint for diagnosis. Linear signs a new send
-time when it sends an event again, so the identity leaves that time out. When an issue changes
-teams, the Hub reads it again in the team it left as well. The reply says what
-happened:
+time when it sends an event again, so the identity leaves that time out. When
+an issue changes teams, the Hub reads it again in the team it left as well. An
+event that names an issue and no team, such as a Linear attachment, is looked
+up among the issues the Hub already keeps. The reply says what happened:
 
 | Reply | Meaning |
 | --- | --- |
@@ -122,12 +123,13 @@ the reason and, when it is known, the earliest time to try again.
 
 An answer is kept as the source gave it. A value the source left out or
 failed to give stays absent, which differs from an empty list and from a
-confirmed "none". A list that was cut short or partly hidden is marked partial
-and retracts no link. The forge's review decision is recorded beside the
+confirmed "none". A list that was cut short or partly hidden makes the read
+partial. It never takes back a known blocker or link, and one that shows no
+member at all is left out. The forge's review decision is recorded beside the
 reviews, never computed from them, and it holds for ten minutes after the read.
 Linear links a pull request by its web address, so give `createLinearReader`
-the forge and the stable IDs of its repositories. Without them it records no
-such link.
+the forge and the stable IDs of its repositories. If it cannot name every pull
+request an issue links to, it records none of these links.
 
 ### Finding deleted items
 
@@ -137,7 +139,8 @@ request of a repository, or every issue of a repository or team. Once all
 pages have arrived it reads each missing item directly, and removes the row
 only if the answer shows the repository or team without the item. A refused,
 hidden, moved or failed read keeps the row and marks it unverified. A scan
-that stops early changes no row.
+that stops before its last page changes no row. One that stops later reports
+why, with the rows it had removed.
 
 ### What the supervisor schedules
 
@@ -146,8 +149,9 @@ Nothing in the intake starts by itself. For each source partition:
 - Call `drainSourceInvalidations` when the Hub starts. It finishes the
   notices that a crash left between the source and the work that depends on it.
 - Call the refresher's `refreshPending` after deliveries and at an interval.
-  It skips an item until its hold ends. An item whose read would only repeat,
-  such as a deleted one, rests for an hour unless a new delivery names it.
+  It leaves out an item until its hold ends. A failure that names no time holds
+  its item for an hour, or for five minutes when the source's quota is spent. A
+  new delivery for the item ends the hold. A spent quota also ends the pass.
 - Call its `refresh` for an item the Hub has never read, such as the open
   pull requests of a newly bound repository. Call it as well for a pull request
   whose approval has expired and is still needed, because an expired approval
@@ -158,8 +162,27 @@ A reader never repeats a failed request. Give the transport one retry for a
 transient failure, and have it report whether its attempts are exhausted. A
 source may send a spent rate limit or an unavailable service as an error in an
 HTTP success. The transport must report those as failures, so that the budget
-and the breaker learn of them. Supply `onDefect` to receive faults that no
-caller sees.
+and the breaker learn of them. Supply `onDefect` to learn why a delivery, a
+binding check, a read or a drain failed. An error message could quote a
+credential, so only the kind of the error is reported.
+
+### Limits
+
+- The started Hub program does not use the intake. A supervisor has to connect
+  it first.
+- The queries have run against scripted answers only, never against GitHub or
+  Linear themselves.
+- A lost delivery is not repaired by itself. Nothing asks GitHub to send a
+  failed delivery again, nothing compares the Hub with its sources every hour,
+  and a scan does not queue the items it lists for a read.
+- More than 100 checks on a commit, or one check of an unknown state, hide the
+  commit's whole CI state. The Hub records no part of such a set and reads it
+  again every hour.
+- An issue that moves to another visible team leaves a `stale-unverified` row
+  in the old team. The Hub reads it again every hour, and only a scan that finds
+  the issue in no visible team removes it.
+- The last page of a scan marks every row it missed in one transaction, however
+  many there are.
 
 The [webhook suite](../../tools/packages/hub-webhook-intake.test.ts) sends raw
 HTTP to a running Hub over real storage. The

@@ -3,9 +3,12 @@ import {
   issueTarget,
   pullTarget,
 } from "../../packages/hub/src/intake/targets.ts";
+import { linearFacts } from "../../packages/hub/src/intake/linear-facts.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
+import { CLOCK_MS } from "./hub-server-data.ts";
 import {
   BASE,
+  FORGE,
   HEAD,
   ISSUE_PARTITION,
   LINEAR_PARTITION,
@@ -63,7 +66,7 @@ describe("a refreshed pull request", () => {
     deliver(reads.storage);
     expect(
       await reads.refresher.refreshPending(REPO_PARTITION, { limit: 10 }),
-    ).toEqual({ results: [{ ...PULL, result: REFRESHED }], held: 0 });
+    ).toEqual([{ ...PULL, result: REFRESHED }]);
     // The registered destination answered, about the configured repository.
     expect(reads.requests).toMatchObject([
       {
@@ -91,9 +94,9 @@ describe("a refreshed pull request", () => {
       historyCoverage: "complete",
       verification: "current",
     });
-    expect(reads.storage.pendingSourceRefreshes(REPO_PARTITION, 10)).toEqual(
-      [],
-    );
+    expect(
+      reads.storage.pendingSourceRefreshes(REPO_PARTITION, 10, CLOCK_MS),
+    ).toEqual([]);
     // The answer also reached the work partition.
     expect(reads.storage.nextSourceInvalidation(REPO_PARTITION)).toBe(
       undefined,
@@ -511,5 +514,133 @@ describe("issues", () => {
       reads.storage.sourceItem(LINEAR.partition, LINEAR.target)?.families.state
         ?.coverage,
     ).toBe("partial");
+  });
+});
+
+/** Lists that name some of their members, and lists that name none. */
+const shortened = (member: unknown): [string, unknown][] => [
+  ["cut", list([member], "next")],
+  ["partly hidden", list([member, null])],
+];
+const UNNAMED: [string, unknown][] = [
+  ["cut before its first member", list([], "next")],
+  ["wholly hidden", list([null])],
+  ["without its nodes", { ...list([]), nodes: null }],
+  ["missing", null],
+];
+
+describe("a list that is not whole", () => {
+  const blockersOf = (
+    { storage }: Reads,
+    { partition, target }: typeof ISSUE,
+  ) =>
+    storage
+      .sourceLinks(partition, target)
+      .flatMap(({ relation, peer }) =>
+        relation === "blocked-by" ? [peer.item] : [],
+      )
+      .sort();
+  const blocking = (number: number) => ({
+    number,
+    repository: { databaseId: REPO_ID },
+  });
+  const relation = (id: string) => ({
+    type: "blocks",
+    issue: { id, identifier: id.toUpperCase(), team: { id: TEAM } },
+  });
+
+  test.each([...shortened(blocking(3)), ...UNNAMED])(
+    "and is %s keeps every known blocker of a GitHub issue",
+    async (_, blockedBy) => {
+      using reads = await openReads();
+      reads.answer("JigIssue", () =>
+        issueAnswer({ blockedBy: list([blocking(3), blocking(4)]) }),
+      );
+      await reads.refresher.refresh(ISSUE);
+      reads.answer("JigIssue", () => issueAnswer({ blockedBy }));
+      expect(await reads.refresher.refresh(ISSUE)).toEqual(REFRESHED);
+      expect(blockersOf(reads, ISSUE)).toEqual(
+        ["3", "4"].map((number) => issueTarget(String(REPO_ID), number)),
+      );
+      const item = reads.storage.sourceItem(ISSUE.partition, ISSUE.target);
+      expect(item?.families.state?.coverage).toBe("partial");
+    },
+  );
+
+  test.each([...shortened(relation("eng-1")), ...UNNAMED])(
+    "and is %s keeps every known blocker of a Linear issue",
+    async (_, inverseRelations) => {
+      using reads = await openReads();
+      const answer = (fields: Record<string, unknown>) =>
+        reads.answer("JigLinearIssue", () => linearAnswer(linearIssue(fields)));
+      answer({ inverseRelations: list(["eng-1", "eng-2"].map(relation)) });
+      await reads.refresher.refresh(LINEAR);
+      answer({ inverseRelations });
+      expect(await reads.refresher.refresh(LINEAR)).toEqual(REFRESHED);
+      expect(blockersOf(reads, LINEAR)).toEqual(
+        ["eng-1", "eng-2"].map((id) => issueTarget(TEAM, id)),
+      );
+      const item = reads.storage.sourceItem(LINEAR.partition, LINEAR.target);
+      expect(item?.families.state?.coverage).toBe("partial");
+    },
+  );
+
+  test.each(UNNAMED)(
+    "and is %s never empties labels or reviewers",
+    async (_, hidden) => {
+      using reads = await openReads();
+      const labels = list([{ name: "ready" }]);
+      const reviewRequests = list([{ requestedReviewer: person(601) }]);
+      for (const fields of [
+        { labels, reviewRequests },
+        { labels: hidden, reviewRequests: hidden },
+      ]) {
+        reads.answer("JigPull", () => pullAnswer(fields));
+        reads.answer("JigIssue", () => issueAnswer({ labels: fields.labels }));
+        reads.answer("JigLinearIssue", () =>
+          linearAnswer(linearIssue({ labels: fields.labels })),
+        );
+        for (const target of [PULL, ISSUE, LINEAR])
+          expect(await reads.refresher.refresh(target)).toEqual(REFRESHED);
+      }
+      expect(pullRow(reads)).toMatchObject({
+        labels: ["ready"],
+        requestedReviewers: ["person-601"],
+      });
+      for (const { partition, target } of [ISSUE, LINEAR])
+        expect(reads.storage.sourceItem(partition, target)?.labels).toEqual([
+          "ready",
+        ]);
+    },
+  );
+
+  test("states no link when one linked pull cannot be named", () => {
+    const at = (path: string) => ({ url: `https://forge.example/${path}` });
+    const linked = (...urls: object[]) =>
+      linearFacts(linearIssue({ attachments: list(urls) }), {
+        organizationId: WORKSPACE,
+        teamId: TEAM,
+        observedAtMs: CLOCK_MS,
+        forge: {
+          forgeId: FORGE,
+          webOrigin: "https://forge.example",
+          repositories: [
+            {
+              repositoryId: String(REPO_ID),
+              ownerId: "1",
+              owner: "example-owner",
+              name: "sample",
+            },
+          ],
+        },
+      });
+    const known = at("example-owner/sample/pull/7");
+    expect(linked(known)?.links).toMatchObject([
+      { peers: [{ partition: REPO_PARTITION, item: pullTarget(7) }] },
+    ]);
+    expect(linked(known, at("example-owner/other/pull/1"))).toMatchObject({
+      coverage: "partial",
+      links: [],
+    });
   });
 });

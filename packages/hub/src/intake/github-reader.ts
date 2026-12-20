@@ -133,10 +133,10 @@ function comparison(pull: Json): string {
   ]);
 }
 
-/** The nodes of a connection the read gathers over its pages. */
-function nodesOf(connection: unknown): readonly unknown[] {
+/** The nodes of one page, or undefined when the answer does not hold them. */
+function nodesOf(connection: unknown): readonly unknown[] | undefined {
   const nodes = object(connection)?.nodes;
-  return Array.isArray(nodes) ? nodes : [];
+  return Array.isArray(nodes) ? nodes : undefined;
 }
 
 /** One read in progress: its pages, and the repository it asks about. */
@@ -179,13 +179,15 @@ class Gathered {
   cursor: string | null = null;
   done = false;
 
-  /** Take the list's part of one page. False when the page does not say
-   * whether the list goes on. A finished list ignores later pages. */
+  /** Take the list's part of one page. False when the page does not hold its
+   * nodes, or does not say whether the list goes on. A finished list ignores
+   * later pages. */
   add(connection: unknown): boolean {
     if (this.done) return true;
-    this.nodes.push(...nodesOf(connection));
+    const nodes = nodesOf(connection);
     const next = nextCursor(connection);
-    if (next === undefined) return false;
+    if (!nodes || next === undefined) return false;
+    this.nodes.push(...nodes);
     this.done = next === null;
     this.cursor = next ?? this.cursor;
     return true;
@@ -330,12 +332,14 @@ async function listItems(
   if (!enclosing) return unread("not-visible");
   const list = enclosing[field];
   const next = nextCursor(list);
-  const numbers = nodesOf(list).map((node) => itemNumber(object(node)?.number));
+  const numbers = nodesOf(list)?.map((node) =>
+    itemNumber(object(node)?.number),
+  );
   // A member this answer hides could be any item, so the page is not whole.
   const whole =
-    answerErrors(answer.value).length === 0 && !numbers.includes(undefined);
+    answerErrors(answer.value).length === 0 && !numbers?.includes(undefined);
   const { authorityGeneration } = answer.value;
-  return whole && next !== undefined
+  return whole && numbers && next !== undefined
     ? ok({ authorityGeneration, presentIds: numbers.map(String), next })
     : unread("incomplete-read");
 }

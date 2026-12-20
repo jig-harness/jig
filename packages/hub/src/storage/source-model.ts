@@ -31,7 +31,8 @@ export type LinkRelation = "closes" | "links" | "blocked-by";
 
 /** The links one producer asserts from the observed item to its peers. `peers`
  * is the producer's complete set for this scope and fact family: an assertion
- * it no longer makes is retracted, and nobody else's is touched. */
+ * it no longer makes is retracted, and nobody else's is touched. A read whose
+ * coverage is not complete, or that leaves the set out, retracts nothing. */
 export interface LinkAssertion {
   readonly producer: string;
   readonly scope: string;
@@ -74,9 +75,18 @@ export interface TrustedReadCommit {
   readonly links?: readonly LinkAssertion[];
 }
 
-/** A target that still needs a trusted read. */
+/** A direct read that proved an item absent of which no row is kept. */
+export interface TrustedAbsence {
+  /** Captured before that read. */
+  readonly captured: CapturedTarget;
+  /** When the read confirmed the absence. */
+  readonly verifiedAtMs: number;
+}
+
+/** A target whose trusted read is due. */
 export interface PendingSourceRefresh extends SourceTarget {
-  /** The earliest retry time its open coverage gap names, or null. */
+  /** The hold its last failed attempt named, which has ended. Null when that
+   * attempt named none, or when nobody tried since the newest change. */
   readonly holdUntilAtMs: number | null;
 }
 

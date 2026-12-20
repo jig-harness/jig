@@ -99,7 +99,7 @@ table leaves out.
 | `audit` | Directory subject or operation, in the directory partition | The operation's identity | The `actor`, `action`, `target`, `decision`, `recordedAtMs` and `revision` | `OP-ID-03`, `OP-ID-08`, `OP-ID-09`, `OP-ID-13` | `OP-ID-09`, `OP-ID-13` |
 | `connector-hint` | Source target, in its source partition | The target | What one connector report stated without confirmation: its `kind`, `sourceRevision`, `coverage`, `factFamilies` and the `evidenceRevision` that recorded it | `OP-SRC-05`, `OP-SRC-06`, `OP-SRC-07` | The hub, to say where an unconfirmed fact came from, and [restore and transfer](#restore-and-transfer) |
 | `trusted-confirmation` | Source target, in its source partition | The target | What one governed read confirmed: its `kind`, the `sourceRevision` the hub allocated, `coverage`, `factFamilies`, the `evidenceRevision` that recorded it, the source's own `sourceUpdatedAtMs` and the `capturedWatermark` the read started from | `OP-SRC-03`, `OP-SRC-04` | `OP-SRC-03`, `OP-SRC-04`, to allocate the next revision and to date a gap, and the hub for the check state of a commit |
-| `coverage-gap` | Source target, or the whole scope of a scan, in its source partition | The target | The `status` (`open` or `closed`), the closed-list `reason` nobody could read it and, when known, `holdUntilAtMs` for the earliest retry | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-08` | `OP-SRC-03`, `OP-SRC-04`, through the refresh queue |
+| `coverage-gap` | Source target, or the whole scope of a scan, in its source partition | The target | The `status` (`open` or `closed`), the closed-list `reason` nobody could read it, `holdUntilAtMs` for the earliest retry when known, and the `watermark` the target had when the gap was written | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-08` | `OP-SRC-03`, `OP-SRC-04`, through the refresh queue |
 | `link` | Item, producer, source scope and fact family, in the item's partition | The item | One change to a producer's set of links: `producer`, `scope`, `factFamily`, `sourceRevision`, the whole set now `asserted` and the links `retracted` | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-05`, `OP-SRC-08` | The hub, for the history behind `item_edge` |
 | `inventory-scan` | Scan boundary ID, in the source partition | The canonical scope | The `scope`, `grantRevision`, `baselineEvidenceRevision`, `issuedAtMs`, `expiresAtMs` and, in the revision that closes the enumeration, `completedAtMs` | `OP-SRC-08` | `OP-SRC-08` |
 | `inventory-page` | Scan boundary ID, in the source partition, with the page sequence as revision | The canonical scope | The `presentIds` one page named, the `totalPages` it declared and whether it makes the enumeration `complete` | `OP-SRC-08` | `OP-SRC-08` |
@@ -363,10 +363,17 @@ approval no deadline until a read accounts for every kept event. See
 
 Refresh every target whose newest invalidation is not a trusted read, oldest
 change first. Record a read that was refused or failed as a
-[coverage gap](../../GLOSSARY.md#coverage-gap) and change no fact. Targets
-nobody has tried since they changed come before those with an open gap, so a
-held target never starves another. The next trusted read closes the gap, and
-a failure observed before that read cannot open it again.
+[coverage gap](../../GLOSSARY.md#coverage-gap) and change no fact. The gap
+keeps the watermark it covers. While its hold lasts, leave the target out of
+the queue, so it never takes the place of one that can be read. After that it
+comes back behind the targets nobody has tried. A change newer than the gap
+ends the wait at once. The next trusted read closes the gap, and a failure
+observed before that read cannot open it again.
+
+A direct read can prove an item absent of which no row is kept. Commit that
+absence too, as a trusted invalidation that closes the gap, or the change that
+named the item would wait for a read for ever. Refuse it while a row exists:
+only an inventory scan removes one.
 
 ## Inventory and scoped reads
 
@@ -384,7 +391,11 @@ absent, known empty and explicit null fields. A host overlay cannot
 resurrect closed work. Use an `item_edge` row per assertion. Retain the producer,
 source scope and fact family in `assertion_source`, with its revision
 and retraction history in link events. Retract only that producer’s
-covered assertion. Collapse authorized surviving assertions by endpoint
+covered assertion. A set of links stated beside an observation retracts only
+in a complete read, because one with gaps can miss a link that still holds.
+A list inside an observation, such as `blockedBy[]`, is whole whenever it is
+present. Left out, it retracts nothing: it stays as last known, or `absent`
+when nobody has stated it. Collapse authorized surviving assertions by endpoint
 pair and relationship. Traverse both indexes for `linkedIssues[]` and `linkedPulls[]` and deduplicate
 independent assertions. Use `epicId`, parent and directed `blockedBy[]`
 edges. Flag cycles or incomplete visibility as unknown eligibility.
@@ -408,8 +419,9 @@ fills only a family no trusted read has settled. A member that a later
 report leaves out keeps its value only when the same trust decided it and
 the fact it depends on has not changed. `presence` is keyed by the
 observation's own field names. A changed head or base clears the readiness
-deadline and forgets the approval of the earlier comparison. Any change to
-the confirmed approval evidence clears readiness at the same head too. A
+deadline and forgets the approval of the earlier comparison. At the same head,
+readiness is also cleared by any change to the confirmed approval evidence, to
+the pull's labels, or to the trust or coverage of a fact it rests on. A
 signed delivery about a pull clears both its deadlines, one about a commit
 the readiness of the pulls it heads, and both leave the facts for the reread.
 
@@ -418,7 +430,10 @@ item of its scope, open and closed. Its boundary lives 15 minutes and nothing
 extends it. Its baseline is the sequence of the write that started it. An
 incomplete enumeration changes no row. A complete one only marks the rows it
 missed: `presence` then holds `stale-unverified` under the key `item` until a
-trusted read settles whether the item exists. Delete a marked row only while
+trusted read settles whether the item exists. All marks are one write and so
+one recovery entry, which grows with the number of rows missed and has to fit
+the byte budget for reading the recovery log's tail. Marking them in bounded
+batches is not supported yet. Delete a marked row only while
 the boundary and its grant are live, the row is no newer than the baseline,
 and a direct read begun after the enumeration found the item absent with no
 delivery in between. The deletion removes the row, its facets and the links

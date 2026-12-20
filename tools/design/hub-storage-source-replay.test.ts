@@ -83,6 +83,21 @@ const closes = (peers: readonly SourceTarget[]) => ({
   ],
 });
 
+/** A change to a pull that turns out not to exist. */
+async function driveAbsence(hub: RecoveredHubStorage) {
+  const unseen = { ...pull, target: '["pull",404]' };
+  expect(await hub.recordWebhookDelivery(delivery(unseen, "unseen"))).toEqual(
+    accepted,
+  );
+  expect(
+    await hub.recordTrustedAbsence({
+      captured: hub.captureSourceTarget(unseen),
+      verifiedAtMs: 600,
+    }),
+  ).toEqual(accepted);
+  expect(hub.pendingSourceRefreshes(pull.partition, 5, 600)).toEqual([]);
+}
+
 /** A delivery, a failed read, a claim and reads that add and remove facts. */
 async function drivePull(hub: RecoveredHubStorage) {
   expect(await hub.recordWebhookDelivery(delivery(pull, "opened"))).toEqual(
@@ -192,6 +207,7 @@ async function driveScans(hub: RecoveredHubStorage) {
 
 /** Touch every operation, including each kind of removal. */
 async function drive(hub: RecoveredHubStorage) {
+  await driveAbsence(hub);
   await drivePull(hub);
   await driveIssues(hub);
   await driveScans(hub);
@@ -242,6 +258,7 @@ test("replay through the recovery log reproduces every source row", async () => 
   expect(
     recovered.inventoryDeletionCandidates(issue.partition, "first", 5),
   ).toMatchObject([{ sourceId: "item" }]);
+  expect(recovered.issueNamespaces(issue.partition, "item")).toEqual(["team"]);
 });
 
 test("every source event is registered, with exactly its registered fields", async () => {
