@@ -72,6 +72,7 @@ import {
 } from "./recover.ts";
 import { offerOperations } from "./offers.ts";
 import { outboundOperations } from "./outbound.ts";
+import { roundOfferOperations } from "./round-offers.ts";
 import { pickupOperations } from "./pickups.ts";
 import { operatorOperations } from "./operator-resolution.ts";
 import { resultOperations } from "./result.ts";
@@ -478,6 +479,7 @@ export async function recoverHubStorage(
       resultOperations(writer.mutate, now),
       Object.assign(
         pickupOperations(writer.mutate, read, now),
+        roundOfferOperations(writer.mutate, read, now),
         leaseOperations(writer.mutate, now),
       ),
     ),

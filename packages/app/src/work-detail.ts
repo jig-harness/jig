@@ -21,10 +21,18 @@ import {
   type MergeStatus,
   mergeStatus,
 } from "./merge-evidence.ts";
+import {
+  mergeIdentity,
+  mergeImpact,
+  mergeProof,
+  mergeStanding,
+} from "./merge-detail.ts";
+import { othersReady } from "./merge-order.ts";
 import { diagnostic } from "./protocol.ts";
 import { displayHost, visibleHosts } from "./query.ts";
 import {
   approvalSummary,
+  approvedByForge,
   approvalTimeline,
   linkedRecords,
   progress,
@@ -178,10 +186,17 @@ function recordFacts(
   );
 }
 
+/** What a change adds and removes. The areas it touches, and their risk, join
+ * it once the Hub reports them. */
 function sizeOf({ additions, deletions }: ViewerRowUpdate) {
   return additions === undefined && deletions === undefined
     ? undefined
-    : h("code", "", `+${additions ?? "?"} −${deletions ?? "?"}`);
+    : h(
+        "p",
+        "detail-lines",
+        "Changed lines ",
+        h("code", "", `+${additions ?? "?"} −${deletions ?? "?"}`),
+      );
 }
 
 export class WorkDetail {
@@ -199,6 +214,7 @@ export class WorkDetail {
   readonly #opened = new Set<string>();
   #state: LiveState;
   #route: Route = { section: "work" };
+  #pick = "";
   #id: string | undefined;
   #key = "";
 
@@ -213,7 +229,13 @@ export class WorkDetail {
     this.root.hidden = true;
   }
 
-  update(state: LiveState, route: Route, defaultId?: string): void {
+  /** `pick` is what Merge calls the item in its order. */
+  update(
+    state: LiveState,
+    route: Route,
+    defaultId?: string,
+    pick = "Pull request",
+  ): void {
     const id = route.workId ?? defaultId;
     const changed =
       id !== this.#id ||
@@ -228,6 +250,7 @@ export class WorkDetail {
     }
     this.#state = state;
     this.#route = route;
+    this.#pick = pick;
     this.#id = id;
     if (changed || (state.phase !== "live" && this.#showSignal))
       this.#cancelReads();
@@ -369,7 +392,7 @@ export class WorkDetail {
     return area;
   }
 
-  #mergeCommand(row: ViewerRowUpdate, command: string): HTMLElement {
+  #mergeCommand(command: string, row: ViewerRowUpdate): HTMLElement {
     const preview = h("code", "command-text", command);
     const copy = button("Copy command", "button primary");
     copy.dataset.focus = "copy-merge";
@@ -406,17 +429,10 @@ export class WorkDetail {
         feedback.textContent = this.#copyStatus;
       }, selected);
     });
-    const target = row.mergeTarget;
     return h(
       "section",
-      "detail-section desktop-command",
-      h("h3", "", "Merge command"),
-      target &&
-        h(
-          "p",
-          "muted",
-          `Head ${target.headSha.slice(0, 12)} · ${target.baseRef} at ${target.baseSha.slice(0, 12)}`,
-        ),
+      "desktop-command",
+      h("h3", "eyebrow", "Merge command"),
       preview,
       copy,
       feedback,
@@ -425,23 +441,22 @@ export class WorkDetail {
 
   #heading(): HTMLElement {
     const { section, workId, epicId } = this.#route;
-    // Work always has an item open beside its list, and nothing to close.
+    // These have an item open beside their list, and nothing to close.
     const back =
-      section === "work"
-        ? link("← All work", relayHref("work"), "detail-back")
+      section === "work" || section === "merge"
+        ? link(
+            section === "work" ? "← All work" : "← All pull requests",
+            relayHref(section),
+            "detail-back",
+          )
         : link("Close", relayHref(section, undefined, epicId), "button subtle");
     back.dataset.focus = "close-detail";
     return h("div", "detail-top", workId && back);
   }
 
   /** A fact under its name, open once a person asks for it. */
-  #fold(
-    name: string,
-    value: string,
-    note: string,
-    beside?: HTMLElement,
-  ): HTMLElement {
-    const summary = h("summary", "", `${name} · ${value}`, beside);
+  #fold(name: string, value: string, note: string): HTMLElement {
+    const summary = h("summary", "", `${name} · ${value}`);
     summary.dataset.focus = `fold-${name}`;
     const fold = h("details", "detail-fold", summary, h("p", "muted", note));
     fold.open = this.#opened.has(name);
@@ -455,16 +470,6 @@ export class WorkDetail {
   /** What the design has a place for and no Hub reports yet. */
   #unreported(row: ViewerRowUpdate): HTMLElement[] {
     return [
-      ...(row.prNumber === undefined
-        ? []
-        : [
-            this.#fold(
-              "Change areas",
-              "Unknown",
-              "The Hub does not report change areas or their risk yet.",
-              sizeOf(row),
-            ),
-          ]),
       ...(row.hostId
         ? [
             this.#fold(
@@ -475,6 +480,50 @@ export class WorkDetail {
           ]
         : []),
     ];
+  }
+
+  /** A pull request as Merge shows it. Its history is a step away in Work. */
+  #renderPull(
+    row: ViewerRowUpdate,
+    status: MergeStatus,
+    command: string | undefined,
+    committed: boolean,
+  ): void {
+    const state = this.#state;
+    const ready = status === "ready";
+    const approval = approvalSummary(row, state, committed);
+    const approved = approval?.textContent === approvedByForge;
+    replaceWithFocus(
+      this.#body,
+      ...[
+        this.#heading(),
+        h(
+          "div",
+          "detail-identity merge-pick eyebrow",
+          h("span", "", this.#pick),
+          h(
+            "span",
+            "",
+            [hostText(row, state), row.repoId].filter(Boolean).join(" · "),
+          ),
+        ),
+        h("h2", "", row.title ?? recordId(row)),
+        mergeIdentity(row),
+        mergeStanding(
+          row,
+          status,
+          approved,
+          command ? this.#mergeCommand(command, row) : undefined,
+        ),
+        ready ? mergeProof(row, approved) : undefined,
+        ready && approved ? undefined : approval,
+        sizeOf(row),
+        elsewhere(row, this.#route, status, state),
+        ...(ready
+          ? mergeImpact(row, state.view?.rows ?? new Map(), state.now)
+          : []),
+      ].filter((part) => part !== undefined),
+    );
   }
 
   #renderRecord(
@@ -493,20 +542,33 @@ export class WorkDetail {
       );
       return;
     }
+    if (this.#route.section === "merge") {
+      this.#renderPull(row, status, command, committed);
+      return;
+    }
     const detail = this.#show;
     const content = [
       heading,
       recordIntroduction(row, this.#route, status, this.#state),
       recordFacts(row, this.#state, committed, detail),
+      ...[sizeOf(row)].filter((line) => line !== undefined),
       ...this.#unreported(row),
       linkedRecords(row),
     ];
-    if (command) content.push(this.#mergeCommand(row, command));
     if (detail?.approvalHistory)
       content.push(approvalTimeline(row, detail.approvalHistory));
     if (detail) content.push(this.#more(row.workId, detail));
     if (this.#message) content.push(notice(this.#message));
     replaceWithFocus(this.#body, ...content);
+  }
+
+  /** What merging this would touch, which changes as others' evidence ages. */
+  #affected(row: ViewerRowUpdate | undefined): string[] {
+    const { view, now } = this.#state;
+    if (this.#route.section !== "merge" || !row || !view) return [];
+    return Object.values(othersReady(row, view.rows, now))
+      .flat()
+      .map(({ workId }) => workId);
   }
 
   #render(): void {
@@ -532,7 +594,9 @@ export class WorkDetail {
       state.scopeEpoch,
       state.phase,
       this.#route,
+      this.#pick,
       status,
+      this.#affected(row),
       command,
       (approval?.expiresAtMs ?? 0) > state.now,
       this.#show,
