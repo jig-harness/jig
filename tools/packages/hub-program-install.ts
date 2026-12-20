@@ -71,6 +71,16 @@ export async function fenceAnchor(ownerUrl: string) {
   }
 }
 
+/** Takes the writer's routines away, so the running Hub's next append fails. */
+export async function refuseAppends(ownerUrl: string) {
+  const owner = new SQL(ownerUrl, { max: 1 });
+  try {
+    await owner`REVOKE EXECUTE ON FUNCTION public.recovery_append FROM hub_writer`;
+  } finally {
+    await owner.close();
+  }
+}
+
 /** The anchor's coordinator fence token, read through the owner's URL. */
 export async function readFenceToken(ownerUrl: string) {
   const owner = new SQL(ownerUrl, { max: 1 });

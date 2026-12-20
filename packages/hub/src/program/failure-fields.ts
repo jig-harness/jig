@@ -1,5 +1,6 @@
 import { addedPartitionKind } from "../recovery-log/integrity.ts";
 import type { RecoveryFailureCode } from "../recovery-log/port.ts";
+import type { HubStorageErrorCode } from "../storage/connection.ts";
 import type { FailureContext } from "../storage/recover.ts";
 
 /** Everything the coordinator can report as a pause or stop, as a closed set.
@@ -24,13 +25,14 @@ export const FAILURE_CODES = [
   "unavailable",
   "unverified-append",
   "recovery-paused",
+  "invalid-database",
   "storage-error",
   "unknown",
 ] as const satisfies readonly (
   | RecoveryFailureCode
   | "unverified-append"
   | "recovery-paused"
-  | "storage-error"
+  | HubStorageErrorCode
   | "unknown"
 )[];
 
@@ -38,7 +40,7 @@ const known: ReadonlySet<string> = new Set(FAILURE_CODES);
 
 /** The partition kinds the log may name. A host, repository or tracker
  * partition's own name embeds identifiers, so only its kind is logged. */
-export const PARTITION_KINDS = [
+const PARTITION_KINDS = [
   "directory",
   "work",
   "host",
@@ -46,6 +48,13 @@ export const PARTITION_KINDS = [
   "tracker",
   "other",
 ] as const;
+
+/** The log fields of a pause or a stopped recovery. */
+export const FAILURE_EVENT = {
+  code: { codes: [...FAILURE_CODES] },
+  partition: { codes: [...PARTITION_KINDS] },
+  seq: "finite",
+} as const;
 
 function partitionKind(partition: string): (typeof PARTITION_KINDS)[number] {
   if (partition === "directory" || partition === "work") return partition;
@@ -55,14 +64,14 @@ function partitionKind(partition: string): (typeof PARTITION_KINDS)[number] {
     : "other";
 }
 
-/** The code of a failure and the partition and entry it concerns. An error
- * object carries its code only when that code is in the closed set; its
- * message is never read. */
+/** The code of a failure and the partition and entry it concerns. An error or
+ * a refusal carries its code only when that code is in the closed set; nothing
+ * else of it is read. */
 export function failureFields(error: unknown, context?: FailureContext) {
   const named =
     typeof error === "string"
       ? error
-      : error instanceof Error && "code" in error
+      : typeof error === "object" && error !== null && "code" in error
         ? error.code
         : undefined;
   const code =

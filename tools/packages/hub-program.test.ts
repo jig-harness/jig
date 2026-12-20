@@ -7,6 +7,7 @@ import {
   fenceAnchor,
   provisionAnchor,
   readFenceToken,
+  refuseAppends,
   withProgram,
 } from "./hub-program-install.ts";
 import { armShutdownDeadline } from "../../packages/hub/src/program/shutdown.ts";
@@ -311,14 +312,32 @@ test.skipIf(!postgres)(
         expect(reply.bytes.toString()).toBe("not ready");
       });
       expect(await readFenceToken(postgres ?? "")).toBe(6);
-      // The pause reaches the Hub's log with its code and nothing else.
-      const failure = fencedLogs.find(
-        (line) => line.event === "hub.recovery-failure",
-      );
-      expect(failure?.fields).toEqual({ code: "stale-fence" });
-      expect(JSON.stringify(fencedLogs)).not.toMatch(
-        /postgres:|hub_writer|private/,
-      );
+      // A pause reaches the Hub's log once, with its code and the partition and
+      // entry it concerns, and with nothing a person or a secret file supplied.
+      const pauses = (logs: typeof fencedLogs) => {
+        expect(JSON.stringify(logs)).not.toMatch(
+          /postgres:|hub_writer|private|runner|sample\/widgets/,
+        );
+        return logs
+          .filter((line) => line.event === "hub.recovery-failure")
+          .map((line) => line.fields);
+      };
+      const entry = {
+        partition: expect.stringMatching(/^(?:directory|work|host)$/),
+        seq: expect.any(Number),
+      };
+      expect(pauses(fencedLogs)).toEqual([{ code: "stale-fence", ...entry }]);
+      const appendLogs = await serve(async ({ feed, host }) => {
+        await ready(feed);
+        await refuseAppends(postgres ?? "");
+        expect(await enrollment(host).host("restart", [], 1)).not.toBe("");
+        const reply = await sendRequest(new URL(feed), {
+          path: "/ready",
+          method: "GET",
+        });
+        expect(reply.status).toBe(503);
+      });
+      expect(pauses(appendLogs)).toEqual([{ code: "unavailable", ...entry }]);
       // A local write lock is available again. No acknowledged recovery entry
       // authorizes this checkpoint, so the next start has to refuse it.
       {

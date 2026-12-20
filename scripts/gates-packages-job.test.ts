@@ -372,6 +372,36 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
   expect(String(steps[walkthrough]?.run)).toContain(
     "(pass) open Relay, try login and work, stop during a held request and restart",
   );
+  const checkpoint = steps.findIndex((step) =>
+    String(step.run ?? "").includes(
+      "./tools/packages/recovery-log/postgres-checkpoint.test.ts",
+    ),
+  );
+  expect(checkpoint).toBeGreaterThan(walkthrough);
+  // A failed walkthrough must not skip the start from a checkpoint.
+  expect(steps[checkpoint]?.["continue-on-error"]).toBeUndefined();
+  expect(steps[checkpoint]?.if).toBe(steps[walkthrough]?.if);
+  const checkpointEnv = steps[checkpoint]?.env as Record<string, string>;
+  expect(checkpointEnv.JIG_HUB_POSTGRES_TEST_URL).toBe(
+    "$" + "{{ steps.hub-postgres.outputs.url }}",
+  );
+  expect(String(steps[checkpoint]?.run)).toContain(
+    '"${JIG_HUB_POSTGRES_TEST_URL:?',
+  );
+  expect(String(steps[checkpoint]?.run)).toContain("pipefail");
+  expect(String(steps[checkpoint]?.run)).toContain(
+    "./tools/packages/recovery-log/hub-start.test.ts",
+  );
+  expect(String(steps[checkpoint]?.run)).toContain('grep -qF "(pass) $case"');
+  for (const name of [
+    "a start reads from its checkpoint",
+    "a start refuses a log that lost or changed anything below its checkpoint",
+    "a start verifies a log of 400,000 entries",
+  ])
+    expect(String(steps[checkpoint]?.run)).toContain(`"${name}"`);
+  expect(String(steps[walkthrough]?.run)).not.toContain(
+    "postgres-checkpoint.test.ts",
+  );
   // The image is pinned by digest, as the actions are by commit.
   const image = (steps[setup]?.env as Record<string, string> | undefined)
     ?.HUB_POSTGRES_VERSION;

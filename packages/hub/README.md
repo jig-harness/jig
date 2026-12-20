@@ -70,12 +70,16 @@ to the listeners, which sign host replies under that fence. A new Hub's first
 start also records a six-minute [quarantine](#opening-recovered-storage) from
 the Hub's clock, and a later start keeps that end time. It checks each
 local partition against the independent log before serving, reading each
-partition once and only from its local checkpoint: the entry at the
-checkpoint must carry the checkpoint's digest and every later entry must chain
-to the independent head, or the start refuses. Each page of the read has its
-own time limit, so a long log does not outlast one limit. A pause or a stopped
-recovery logs `hub.recovery-failure` with a closed code and the kind of
-partition and the entry it concerns, never a message or a connection string. A database that
+partition once. PostgreSQL itself [verifies every entry and
+payload](#independent-hub-recovery-log) up to the local checkpoint, and the
+start reads only the entries from there to the independent head. An entry or a
+payload that was lost or changed on either side of the checkpoint refuses the
+start. A pause or a stopped recovery logs `hub.recovery-failure` once, with a
+closed code, the kind of partition and the entry it concerns, and never a
+message or a connection string. A cause that concerns no single entry, such as
+a fence that another start moved, names the last decision this Hub recorded.
+The two are left out when recovery stops before it can tell, as when the
+coordinator cannot be read. A database that
 needs a restore, or that disagrees with the log, is refused. A start whose
 listeners cannot bind refuses before it fences the log, so it never stops a
 running Hub; `/ready` answers 503 once another start has fenced the log. An
@@ -394,7 +398,11 @@ for the operator, each with its own connection credentials.
   epoch when it is exchanged with enrolled clients.
 - `readTail` takes the active fence and a local checkpoint. It verifies the
   retained chain, its payloads and the latest head in one database snapshot,
-  returning the entries after the local checkpoint once all checks pass.
+  returning the entries after the local checkpoint once all checks pass. The
+  part up to the checkpoint is verified by queries inside PostgreSQL, which
+  recompute each entry digest and, because that covers only the payload's
+  digest, hash each payload as well. Only the rest crosses the network. A
+  failure names the missing or damaged entry.
   A newer [authority generation](../../GLOSSARY.md#authority-generation)
   cannot substitute for a verified chain.
 
@@ -410,8 +418,15 @@ login role.
 An optional `onDiagnostic` callback receives deadline and database error
 events with a driver or server code when available.
 
-Tail verification fetches history in pages. The returned tail and each
-individual entry are subject to the adapter's configurable `maxTailBytes`
+Both parts go through history in pages, and the client timeout starts again for
+each page, so the log's length does not decide whether a read finishes. A page
+of the part inside PostgreSQL covers at most 10,000 entries or 64 MiB of
+payloads and takes about 0.1 seconds. With entries of 1,200 bytes that part takes
+0.3 seconds for 40,000 entries and 3 seconds for 400,000, plus one round trip
+for each page. A query that fails or outlasts its limit returns `unavailable`,
+and the start refuses.
+
+The returned tail and each entry that crosses the network are subject to the adapter's configurable `maxTailBytes`
 budget, 64 MiB by default. A read that exceeds it returns
 `tail-limit-exceeded`. Increase the budget for larger recoveries.
 

@@ -1,217 +1,197 @@
 import { expect, test } from "bun:test";
-import { SQL, type Socket } from "bun";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../../packages/hub/src/recovery-log/port.ts";
 import type { RecoveryCheckpoint } from "../../../packages/hub/src/recovery-log/port.ts";
 import { openPostgresRecoveryLog } from "../../../packages/hub/src/recovery-log/postgres.ts";
 import { digestBytes } from "../../../packages/hub/src/recovery-log/integrity.ts";
 import { decision, initialFence } from "./fixture.ts";
+import { postgresAddress, recoveryDatabase } from "./postgres-fixture.ts";
 
-const address = process.env.JIG_HUB_POSTGRES_TEST_URL;
-const sqlFiles = [
-  "../../../design/hub-storage/anchor.sql",
-  "../../../packages/hub/src/recovery-log/payload.sql",
-  "../../../packages/hub/src/recovery-log/postgres.sql",
-];
 const entries = 400;
+const wrong = `sha256:${"0".repeat(64)}`;
+const request = (localHead: RecoveryCheckpoint) => ({
+  ...initialFence,
+  partition: "work",
+  localHead,
+});
 
-/** A TCP relay that holds each chunk for `delayMs` in each direction, and
- * counts the chunks that the client sent: its round trips. */
-function delayedRelay(upstreamPort: number, delayMs: number) {
-  let sent = 0;
-  interface Link {
-    up?: Socket;
-    queue: Uint8Array[];
+/** A log of `length` entries, written by the Hub's own adapter. */
+async function chainedLog(length: number) {
+  const database = await recoveryDatabase("hub", ["work"]);
+  const direct = database.use(
+    openPostgresRecoveryLog(database.login("writer")),
+  );
+  const chain = [EMPTY_RECOVERY_CHECKPOINT];
+  for (let i = 1; i <= length; i++) {
+    const base = decision(`op-\u00e9-${i}`, chain[i - 1]);
+    const payload = new Uint8Array(1024).fill(i % 251);
+    const appended = await direct.append({
+      ...base,
+      retryKey: i % 2 === 0 ? `retry-\u20ac-${i}` : null,
+      payload,
+      payloadDigest: digestBytes(payload),
+    });
+    if (!appended.ok) throw new Error(appended.code);
+    chain.push(appended.value);
   }
-  const server = Bun.listen<Link>({
-    hostname: "127.0.0.1",
-    port: 0,
-    socket: {
-      open(client) {
-        client.data = { queue: [] };
-        void Bun.connect({
-          hostname: "127.0.0.1",
-          port: upstreamPort,
-          socket: {
-            open(up) {
-              client.data.up = up;
-              for (const chunk of client.data.queue) up.write(chunk);
-              client.data.queue = [];
-            },
-            data(_up, chunk) {
-              const copy = chunk.slice();
-              setTimeout(() => client.write(copy), delayMs);
-            },
-            close() {
-              client.end();
-            },
-            error() {
-              client.end();
-            },
-          },
-        });
-      },
-      data(client, chunk) {
-        sent += 1;
-        const copy = chunk.slice();
-        setTimeout(() => {
-          if (client.data.up) client.data.up.write(copy);
-          else client.data.queue.push(copy);
-        }, delayMs);
-      },
-      close(client) {
-        client.data.up?.end();
-      },
-    },
-  });
-  return {
-    port: server.port,
-    sent: () => sent,
-    stop: () => server.stop(true),
+  const at = (seq: number) => {
+    const position = chain[seq];
+    if (!position) throw new Error(`no entry ${seq}`);
+    return position;
   };
+  const read = async (
+    localHead: RecoveryCheckpoint,
+    log = direct,
+  ): Promise<unknown> => {
+    const result = await log.readTail(request(localHead));
+    return result.ok ? "ok" : { code: result.code, seq: result.seq };
+  };
+  return Object.assign(database, { direct, at, read });
 }
 
-test.skipIf(!address)(
+test.skipIf(!postgresAddress)(
   "a start reads from its checkpoint, pages a long log by page, and refuses a log that does not reach it",
   async () => {
-    const admin = new URL(address ?? "");
-    if (admin.hostname !== "127.0.0.1" || admin.pathname !== "/jig_hub_test")
-      throw new Error(
-        "The test requires the disposable local jig_hub_test database's server",
-      );
-    // Its own database, so it can run beside the installed walkthrough.
-    const url = new URL(admin);
-    // A name nobody else holds, and only this run's database is removed.
-    const database = `jig_checkpoint_${crypto.randomUUID().replaceAll("-", "")}`;
-    url.pathname = `/${database}`;
-    const creator = new SQL(admin, { max: 1 });
-    await creator.unsafe(`CREATE DATABASE ${database}`).simple();
-    const owner = new SQL(url, { max: 1 });
-    const login = (role: string, port = Number(url.port)) => {
-      const next = new URL(url);
-      next.username = role;
-      next.password = "";
-      next.port = String(port);
-      return next;
-    };
-    const relays: ReturnType<typeof delayedRelay>[] = [];
-    const logs: ReturnType<typeof openPostgresRecoveryLog>[] = [];
-    try {
-      await owner`SET search_path TO public`;
-      for (const file of sqlFiles)
-        await owner
-          .unsafe(await Bun.file(new URL(file, import.meta.url)).text())
-          .simple();
-      const readme = await Bun.file(
-        new URL("../../../packages/hub/README.md", import.meta.url),
-      ).text();
-      const grants = (readme.match(/```sql\n([\s\S]*?)\n```/)?.[1] ?? "")
-        .replaceAll("hub_writer", "ckpt_writer")
-        .replaceAll("recovery_operator", "ckpt_operator");
-      // The cluster's roles are shared with the other recovery tests.
-      for (const role of ["ckpt_writer", "ckpt_operator"])
-        await owner
-          .unsafe(`CREATE ROLE ${role} LOGIN`)
-          .simple()
-          .catch(() => undefined);
-      await owner.unsafe(grants).simple();
-      await owner`INSERT INTO public.coordinator VALUES ('hub', 1, 0)`;
-      await owner`INSERT INTO public.anchor_head VALUES ('hub', 'work', 0, ${EMPTY_RECOVERY_CHECKPOINT.digest})`;
+    await using log = await chainedLog(entries);
+    const { at, read, owner } = log;
 
-      const direct = openPostgresRecoveryLog(login("ckpt_writer"));
-      logs.push(direct);
-      const chain: RecoveryCheckpoint[] = [EMPTY_RECOVERY_CHECKPOINT];
-      const at = (seq: number) => {
-        const position = chain[seq];
-        if (!position) throw new Error(`no entry ${seq}`);
-        return position;
-      };
-      for (let i = 1; i <= entries; i++) {
-        const base = decision(`op-${i}`, at(i - 1));
-        const payload = new Uint8Array(1024).fill(i % 251);
-        const appended = await direct.append({
-          ...base,
-          payload,
-          payloadDigest: digestBytes(payload),
-        });
-        if (!appended.ok) throw new Error(appended.code);
-        chain.push(appended.value);
-      }
-      const request = (localHead: RecoveryCheckpoint) => ({
-        ...initialFence,
-        partition: "work",
-        localHead,
-      });
+    // From its checkpoint a start reads the few entries after it, and asks
+    // the database far less than a read of the whole log does.
+    const relay = log.relay(5);
+    const delayed = log.use(
+      openPostgresRecoveryLog(log.login("writer", relay.port)),
+    );
+    // The first call pays for connecting; the counts below do not.
+    await delayed.readTail(request(at(entries)));
+    const before = relay.sent();
+    const tail = await delayed.readTail({
+      ...request(at(entries - 5)),
+      includeLocalEntry: true,
+    });
+    const tailTrips = relay.sent() - before;
+    if (!tail.ok) throw new Error(tail.code);
+    expect(tail.value.entries.map((entry) => entry.seq)).toEqual([
+      entries - 4,
+      entries - 3,
+      entries - 2,
+      entries - 1,
+      entries,
+    ]);
+    expect(tail.value.localEntry?.opId).toBe(`op-\u00e9-${entries - 5}`);
+    const whole = relay.sent();
+    expect(await read(EMPTY_RECOVERY_CHECKPOINT, delayed)).toBe("ok");
+    const wholeTrips = relay.sent() - whole;
+    // The whole log is a dozen pages of 32 entries; the tail is one page, and
+    // one statement verifies everything below the checkpoint.
+    expect(wholeTrips - tailTrips).toBeGreaterThanOrEqual(9);
 
-      // From its checkpoint a start reads the few entries after it, and asks
-      // the database far less than a read of the whole log does.
-      const relay = delayedRelay(Number(url.port), 5);
-      relays.push(relay);
-      const delayed = openPostgresRecoveryLog(login("ckpt_writer", relay.port));
-      logs.push(delayed);
-      // The first call pays for connecting; the counts below do not.
-      await delayed.readTail(request(at(entries)));
-      const before = relay.sent();
-      const tail = await delayed.readTail({
-        ...request(at(entries - 5)),
-        includeLocalEntry: true,
-      });
-      const tailTrips = relay.sent() - before;
-      expect(tail.ok).toBe(true);
-      if (!tail.ok) return;
-      expect(tail.value.entries.map((entry) => entry.seq)).toEqual([
-        entries - 4,
-        entries - 3,
-        entries - 2,
-        entries - 1,
-        entries,
-      ]);
-      expect(tail.value.localEntry?.opId).toBe(`op-${entries - 5}`);
-      const whole = relay.sent();
-      expect(
-        (await delayed.readTail(request(EMPTY_RECOVERY_CHECKPOINT))).ok,
-      ).toBe(true);
-      const wholeTrips = relay.sent() - whole;
-      // The whole log is a dozen pages of 32 entries; the tail is one page.
-      expect(wholeTrips - tailTrips).toBeGreaterThanOrEqual(10);
-
-      // A first start with no checkpoint verifies the whole log. Each page has
-      // its own limit, so a log whose total read outlasts one limit still starts.
-      const slow = delayedRelay(Number(url.port), 40);
-      relays.push(slow);
-      const paged = openPostgresRecoveryLog(login("ckpt_writer", slow.port), {
+    // A first start with no checkpoint verifies the whole log. Each page has
+    // its own limit, so a log whose total read outlasts one limit still starts.
+    const slow = log.use(
+      openPostgresRecoveryLog(log.login("writer", log.relay(40).port), {
         timeoutMs: 900,
-      });
-      logs.push(paged);
-      const started = Date.now();
-      const full = await paged.readTail(request(EMPTY_RECOVERY_CHECKPOINT));
-      expect(Date.now() - started).toBeGreaterThan(900);
-      expect(full.ok).toBe(true);
+      }),
+    );
+    const started = Date.now();
+    expect(await read(EMPTY_RECOVERY_CHECKPOINT, slow)).toBe("ok");
+    expect(Date.now() - started).toBeGreaterThan(900);
 
-      // A checkpoint the log does not reach is refused, not skipped.
-      const refused = async (localHead: RecoveryCheckpoint) => {
-        const result = await direct.readTail(request(localHead));
-        return result.ok ? "ok" : result.code;
-      };
-      const wrong = { seq: 200, digest: `sha256:${"0".repeat(64)}` };
-      expect(await refused(wrong)).toBe("checkpoint-mismatch");
-      expect(await refused({ seq: entries + 1, digest: wrong.digest })).toBe(
-        "local-ahead",
-      );
-      // Even when the checkpoint's own entry is intact, a gap after it is refused.
-      await owner`SET session_replication_role = replica`;
-      await owner`DELETE FROM public.recovery_entry WHERE instance_id = 'hub' AND p = 'work' AND seq = 250`;
-      expect(await refused(at(200))).toBe("history-gap");
-      expect(await refused(at(300))).toBe("ok");
-      // A log replaced after the checkpoint no longer chains from it.
-      await owner`UPDATE public.recovery_entry SET prev_digest = ${wrong.digest} WHERE instance_id = 'hub' AND p = 'work' AND seq = 201`;
-      expect(await refused(at(200))).toBe("entry-digest-mismatch");
-    } finally {
-      for (const log of logs) await log.close();
-      for (const relay of relays) relay.stop();
-      await owner.close();
-      await creator.unsafe(`DROP DATABASE ${database} WITH (FORCE)`).simple();
-      await creator.close();
-    }
+    // A checkpoint the log does not reach is refused, not skipped.
+    expect(await read({ seq: 200, digest: wrong })).toEqual({
+      code: "checkpoint-mismatch",
+      seq: 200,
+    });
+    expect(await read({ seq: entries + 1, digest: wrong })).toEqual({
+      code: "local-ahead",
+      seq: entries + 1,
+    });
+    // A gap is refused on either side of the checkpoint.
+    await log.tamper();
+    await owner`DELETE FROM public.recovery_entry WHERE seq = 250`;
+    const gap = { code: "history-gap", seq: 250 };
+    expect(await read(at(200))).toEqual(gap);
+    expect(await read(at(300))).toEqual(gap);
+    expect(await read(at(250))).toEqual(gap);
+    // A log replaced after the checkpoint no longer chains from it.
+    await owner`UPDATE public.recovery_entry SET prev_digest = ${wrong} WHERE seq = 201`;
+    const replaced = { code: "entry-digest-mismatch", seq: 201 };
+    expect(await read(at(200))).toEqual(replaced);
+    expect(await read(at(300))).toEqual(replaced);
   },
-  120000,
+  120_000,
+);
+
+test.skipIf(!postgresAddress)(
+  "the chain below a checkpoint is refused for any column, payload or link that changed",
+  async () => {
+    await using log = await chainedLog(12);
+    const { at, read, owner } = log;
+    expect(await read(at(12))).toBe("ok");
+    await log.tamper();
+    // The schema's own check would refuse some of these changes first.
+    await owner`ALTER TABLE public.recovery_entry DROP CONSTRAINT recovery_entry_check`;
+    const other = digestBytes(new Uint8Array([1]));
+    for (const [change, code] of [
+      ["prev_seq = 3", "history-gap"],
+      ["seq = -1", "history-gap"],
+      ["version = 2", "unsupported-version"],
+      [`payload_digest = '${other}'`, "payload-missing"],
+      ["coordinator_fence_token = 2", "entry-digest-mismatch"],
+      [`prev_digest = '${other}'`, "entry-digest-mismatch"],
+      [`entry_digest = '${other}'`, "entry-digest-mismatch"],
+      ["op_id = 'x'", "entry-digest-mismatch"],
+      ["retry_key = 'x'", "entry-digest-mismatch"],
+      ["retry_key = NULL", "entry-digest-mismatch"],
+      ["decided_transition = 'x'", "entry-digest-mismatch"],
+    ] as const) {
+      await owner`CREATE TEMP TABLE kept AS SELECT * FROM public.recovery_entry WHERE seq = 6`;
+      await owner
+        .unsafe(`UPDATE public.recovery_entry SET ${change} WHERE seq = 6`)
+        .simple();
+      const found = await read(at(12));
+      // An entry below the first one is found where the chain should begin.
+      const seq = change === "seq = -1" ? 1 : 6;
+      expect({ change, found }).toEqual({ change, found: { code, seq } });
+      await owner`DELETE FROM public.recovery_entry WHERE seq IN (6, -1)`;
+      await owner`INSERT INTO public.recovery_entry SELECT * FROM kept`;
+      await owner`DROP TABLE kept`;
+    }
+    expect(await read(at(12))).toBe("ok");
+    // The entry digest covers the payload's digest only, so its bytes are
+    // checked as well.
+    await owner`UPDATE public.recovery_payload SET bytes = '\\x00' WHERE digest =
+      (SELECT payload_digest FROM public.recovery_entry WHERE seq = 6)`;
+    expect(await read(at(12))).toEqual({
+      code: "payload-digest-mismatch",
+      seq: 6,
+    });
+  },
+  60_000,
+);
+
+test.skipIf(!postgresAddress)(
+  "a chain check that cannot finish refuses the start",
+  async () => {
+    await using log = await chainedLog(4);
+    const { at, read, owner } = log;
+    const unavailable = { code: "unavailable", seq: undefined };
+    const missing = await log.direct.readTail({
+      ...request(at(4)),
+      partition: "host:absent",
+    });
+    expect(missing).toEqual({ ok: false, code: "unknown-head" });
+    // A query that outlasts its limit: the payloads are locked away.
+    const hurried = log.use(
+      openPostgresRecoveryLog(log.login("writer"), { timeoutMs: 1_000 }),
+    );
+    expect(await read(at(4), hurried)).toBe("ok");
+    await owner.begin(async (held) => {
+      await held`LOCK TABLE public.recovery_payload IN ACCESS EXCLUSIVE MODE`;
+      expect(await read(at(4), hurried)).toEqual(unavailable);
+    });
+    expect(await read(at(4))).toBe("ok");
+    // A query that fails.
+    await owner`REVOKE SELECT ON public.recovery_payload FROM ckpt_writer`;
+    expect(await read(at(4))).toEqual(unavailable);
+  },
+  60_000,
 );

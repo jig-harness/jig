@@ -637,10 +637,24 @@ jobs:
           # were skipped or renamed away.
           grep -q "^(pass) open Relay, try login and work, stop during a held request and restart" "$RUNNER_TEMP/hub-program.out" \
             || { echo "::error::the PostgreSQL walkthrough case did not run and pass"; exit 1; }
-          # The checkpoint reads run against the same server, in their own database.
-          bun run test ./tools/packages/recovery-log/postgres-checkpoint.test.ts 2>&1 | tee "$RUNNER_TEMP/hub-checkpoint.out"
-          grep -q "^(pass) a start reads from its checkpoint" "$RUNNER_TEMP/hub-checkpoint.out" \
-            || { echo "::error::the PostgreSQL checkpoint case did not run and pass"; exit 1; }
+      # Its own step, so a failed walkthrough does not skip it. These cases run
+      # against the same server, each in a database of its own.
+      - name: Run the Hub's start from its checkpoint on PostgreSQL
+        if: ${{ !cancelled() && steps.hub-postgres.outcome == 'success' }}
+        env:
+          JIG_HUB_POSTGRES_TEST_URL: ${{ steps.hub-postgres.outputs.url }}
+          JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
+          JIG_SELECTION_AUDIT_PRODUCER: packages (linux)
+        run: |
+          # An empty URL would skip every case and pass.
+          : "${JIG_HUB_POSTGRES_TEST_URL:?the PostgreSQL setup step gave no URL}"
+          set -o pipefail
+          bun run test ./tools/packages/recovery-log/postgres-checkpoint.test.ts ./tools/packages/recovery-log/hub-start.test.ts 2>&1 | tee "$RUNNER_TEMP/hub-checkpoint.out"
+          # A case that was skipped or renamed away would not fail the run.
+          for case in "a start reads from its checkpoint" "a start refuses a log that lost or changed anything below its checkpoint" "a start verifies a log of 400,000 entries"; do
+            grep -qF "(pass) $case" "$RUNNER_TEMP/hub-checkpoint.out" \
+              || { echo "::error::the PostgreSQL case '$case' did not run and pass"; exit 1; }
+          done
       - name: Upload selection-audit failure records
         if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

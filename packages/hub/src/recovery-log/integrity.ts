@@ -14,11 +14,11 @@ import {
   type RecoveryTail,
 } from "./port.ts";
 
-export function failure(code: RecoveryFailureCode): {
-  ok: false;
-  code: RecoveryFailureCode;
-} {
-  return { ok: false, code };
+export function failure(
+  code: RecoveryFailureCode,
+  seq?: number,
+): { ok: false; code: RecoveryFailureCode; seq?: number } {
+  return { ok: false, code, ...(seq === undefined ? {} : { seq }) };
 }
 
 export function success<T>(value: T): { ok: true; value: T } {
@@ -238,17 +238,15 @@ function verifyEntry(
 ): RecoveryResult<RecoveryEntry> {
   const seq = storedCounter(row.seq);
   const expectedPrevSeq = storedCounter(row.prev_seq);
-  if (
-    seq !== previous.seq + 1 ||
-    seq > head.seq ||
-    expectedPrevSeq !== previous.seq
-  ) {
-    return failure("history-gap");
+  const due = previous.seq + 1;
+  if (seq !== due || seq > head.seq || expectedPrevSeq !== previous.seq) {
+    return failure("history-gap", due);
   }
-  if (row.version !== 1) return failure("unsupported-version");
-  if (!(row.bytes instanceof Uint8Array)) return failure("payload-missing");
+  if (row.version !== 1) return failure("unsupported-version", seq);
+  if (!(row.bytes instanceof Uint8Array))
+    return failure("payload-missing", seq);
   if (digestBytes(row.bytes) !== row.payload_digest)
-    return failure("payload-digest-mismatch");
+    return failure("payload-digest-mismatch", seq);
   const entry: RecoveryEntry = {
     instanceId: request.instanceId,
     partition: request.partition,
@@ -265,7 +263,7 @@ function verifyEntry(
     decidedTransition: row.decided_transition,
   };
   if (!matchesEntry(request, previous, entry)) {
-    return failure("entry-digest-mismatch");
+    return failure("entry-digest-mismatch", seq);
   }
   return success(entry);
 }
@@ -284,9 +282,9 @@ function matchesEntry(
 }
 
 /** With `fromCheckpoint`, the rows start at the caller's checkpoint entry
- * instead of the first entry. That entry's own digest must be the checkpoint's
- * (checked at the end), and every later entry must chain from it to the head,
- * so a log that does not reach the checkpoint is refused, not skipped. */
+ * instead of the first entry, and the caller has verified the chain up to that
+ * entry in the same snapshot. The entry's own digest must be the checkpoint's
+ * (checked at the end), and every later entry must chain from it to the head. */
 export function tailVerifier(
   request: ReadRecoveryTail,
   head: RecoveryCheckpoint,
@@ -302,7 +300,7 @@ export function tailVerifier(
       if (first) {
         first = false;
         if (storedCounter(row.seq) !== request.localHead.seq)
-          return failure("checkpoint-mismatch");
+          return failure("checkpoint-mismatch", request.localHead.seq);
         previous = {
           seq: storedCounter(row.prev_seq),
           digest: row.prev_digest,
@@ -324,11 +322,12 @@ export function tailVerifier(
       return checked;
     },
     finish(): RecoveryResult<RecoveryTail> {
-      if (previous.seq !== head.seq) return failure("history-gap");
+      if (previous.seq !== head.seq)
+        return failure("history-gap", previous.seq + 1);
       if (previous.digest !== head.digest)
-        return failure("entry-digest-mismatch");
+        return failure("entry-digest-mismatch", head.seq);
       if (request.localHead.digest !== localDigest)
-        return failure("checkpoint-mismatch");
+        return failure("checkpoint-mismatch", request.localHead.seq);
       return success({ head, entries, ...(localEntry ? { localEntry } : {}) });
     },
   };
@@ -339,7 +338,8 @@ export function verifyTail(
   head: RecoveryCheckpoint,
   rows: readonly EntryRow[],
 ): RecoveryResult<RecoveryTail> {
-  if (request.localHead.seq > head.seq) return failure("local-ahead");
+  if (request.localHead.seq > head.seq)
+    return failure("local-ahead", request.localHead.seq);
   const verifier = tailVerifier(request, head);
   for (const row of rows) {
     const checked = verifier.add(row);

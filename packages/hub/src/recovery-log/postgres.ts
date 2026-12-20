@@ -20,6 +20,7 @@ import {
   validText,
   tailVerifier,
 } from "./integrity.ts";
+import { verifyRetainedChain } from "./postgres-chain.ts";
 import type {
   HostedRecoveryLog,
   RecoveryCoordinatorPort,
@@ -350,6 +351,15 @@ async function readVerifiedTail(
   maxTailBytes: number,
   nextPage: () => void,
 ) {
+  // The entries up to the checkpoint are verified inside PostgreSQL, and those
+  // from the checkpoint on, which replay needs, as they arrive.
+  const retained = await verifyRetainedChain(
+    query,
+    deadline,
+    request,
+    nextPage,
+  );
+  if (!retained.ok) return retained;
   const verifier = tailVerifier(request, head, true);
   let tailBytes = 0;
   for await (const row of tailRows(
@@ -360,11 +370,13 @@ async function readVerifiedTail(
     nextPage,
   )) {
     const size = Number(row.size);
-    if (size > maxTailBytes) return failure("tail-limit-exceeded");
+    if (size > maxTailBytes)
+      return failure("tail-limit-exceeded", Number(row.seq));
     const checked = verifier.add(row);
     if (!checked.ok) return checked;
     if (checked.value.seq > request.localHead.seq) tailBytes += size;
-    if (tailBytes > maxTailBytes) return failure("tail-limit-exceeded");
+    if (tailBytes > maxTailBytes)
+      return failure("tail-limit-exceeded", checked.value.seq);
   }
   return deadline.aborted ? failure("unavailable") : verifier.finish();
 }
@@ -479,7 +491,8 @@ export function openPostgresRecoveryLog(
             const head = decodeHead(row);
             if (!row) return failure("unknown-head");
             if (!head) return failure("invalid-anchor-evidence");
-            if (request.localHead.seq > head.seq) return failure("local-ahead");
+            if (request.localHead.seq > head.seq)
+              return failure("local-ahead", request.localHead.seq);
             return readVerifiedTail(
               query,
               deadline,

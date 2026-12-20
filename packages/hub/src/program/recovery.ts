@@ -1,5 +1,6 @@
 import {
   EMPTY_RECOVERY_CHECKPOINT,
+  type RecoveryFailureCode,
   type RecoveryResult,
 } from "../recovery-log/port.ts";
 import {
@@ -40,7 +41,16 @@ function pinEvidence(
   recovered: RecoveredHubStorage,
   partitions: Partitions,
   quarantineEndsAtMs: number,
+  report: (code: RecoveryFailureCode, context: FailureContext) => void,
 ): HubStartupEvidence["recovery"] {
+  const refused = (
+    code: RecoveryFailureCode,
+    partition: string,
+    seq: number,
+  ) => {
+    report(code, { partition, seq });
+    return new Refusal("recovery-unsafe");
+  };
   let evidence: HubStartupEvidence["recovery"] | undefined;
   for (const { p, applied_seq, entry_digest } of partitions) {
     const local = {
@@ -51,10 +61,14 @@ function pinEvidence(
       (local.seq === 0) !==
       (local.digest === EMPTY_RECOVERY_CHECKPOINT.digest)
     )
-      throw new Refusal("recovery-unsafe");
+      throw refused("checkpoint-mismatch", p, local.seq);
     const head = recovered.anchorHeads.get(p);
     if (!head || head.seq !== local.seq || head.digest !== local.digest)
-      throw new Refusal("recovery-unsafe");
+      throw refused(
+        head ? "checkpoint-mismatch" : "unknown-head",
+        p,
+        local.seq,
+      );
     if (p === "directory")
       evidence = {
         local,
@@ -63,8 +77,9 @@ function pinEvidence(
         quarantineEndsAtMs,
       };
   }
-  if (!evidence || !partitions.some(({ p }) => p === "work"))
-    throw new Refusal("recovery-unsafe");
+  if (!evidence) throw refused("unknown-head", "directory", 0);
+  if (!partitions.some(({ p }) => p === "work"))
+    throw refused("unknown-head", "work", 0);
   return evidence;
 }
 
@@ -121,7 +136,12 @@ export async function connectRecovery(
         return reader.startupSnapshot();
       },
     );
-    const evidence = pinEvidence(recovered, partitions, quarantineEndsAtMs);
+    const evidence = pinEvidence(
+      recovered,
+      partitions,
+      quarantineEndsAtMs,
+      report,
+    );
     const authority = recovered;
     return {
       schemaVersion,
