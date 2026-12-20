@@ -153,9 +153,15 @@ alone cannot establish that an agent is still running.
   where the prior state can be restored.
 - **Authority.** Recheck the actor, permission, commit and target before
   a live merge. Invalidate confirmation when the target changes. A hold
-  release only clears that obstacle. Phone A and Phone B simulate competing
-  policies. The hosted [Stage 3 requirements](stage-3-review.md) exclude
-  phone merge commands. Screen width and a simulated unlock grant no rights.
+  release only clears that obstacle.
+- **One merge flow.** Keep confirmation, evidence and actions consistent
+  in the phone detail screen and desktop pane. Explain that the Hub routes
+  a request and the dispatcher agent checks the target before merging.
+  A receipt means the request was recorded. Reserve **Merged** for a
+  result verified by the forge. This proposal supersedes the phone
+  restriction in the historical [Stage 3 review](stage-3-review.md).
+  The [implementation guide](IMPLEMENTATION.md) explains the missing
+  viewer operation and when to withhold live controls.
 
 ## Review a change
 

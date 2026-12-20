@@ -31,7 +31,7 @@ import { labels } from "./flow";
 import { head, MergeControl } from "./MergeControl";
 function RecordEvidence({ page, row }: { page: string; row: WorkItem }) {
   const { board, scene } = useDemo();
-  const entry = row.pr && board[row.issue];
+  const entry = row.pr ? board[row.issue] : undefined;
   return (
     <>
       {" "}
@@ -62,7 +62,7 @@ function RecordEvidence({ page, row }: { page: string; row: WorkItem }) {
 }
 function RecordDetails({ page, row }: { page: string; row: WorkItem }) {
   const { board, scene } = useDemo();
-  const entry = row.pr && board[row.issue];
+  const entry = row.pr ? board[row.issue] : undefined;
   return (
     <>
       <div>

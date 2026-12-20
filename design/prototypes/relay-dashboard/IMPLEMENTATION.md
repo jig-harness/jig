@@ -3,7 +3,7 @@
 A person moving from Work to Merge should see the same change, the same
 revision and the same permission to act. Build that shared read path first.
 The [kit](README.md) defines the interactions. The
-[Stage 3 review](stage-3-review.md) gives the hosted acceptance cases.
+[Stage 3 review](stage-3-review.md) records earlier hosted acceptance cases. The merge request flow below supersedes its desktop-only interaction.
 For fields and allowed operations use the
 [viewer schema](https://github.com/jig-harness/jig/blob/main/design/hub-protocol/schemas/viewer.schema.json)
 and [operation catalog](https://github.com/jig-harness/jig/blob/main/design/hub-protocol/catalog-identity-and-sources.md).
@@ -105,21 +105,32 @@ showing an enabled command. Keep credentials and proofs out of diagnostics.
   token and a stable `idempotencyKey` for each intent. Bind the required
   evidence revision or stop scope. Follow `request.recorded` with
   `request.show`. Only a human can lift a human stop.
-- **Merge.** [MergeControl](src/MergeControl.tsx) renders one selected
-  target. Replace the simulated [Board and Entry transitions](src/flow.ts)
-  with current evidence. Bind `viewerMergeTarget` to the forge, repository,
-  PR, head, base and evidence revision. A changed target or expired evidence
-  invalidates the command, confirmation, [ranking](src/mergeData.ts) and
-  preview together. While checking, withhold the action. Require a separate
-  desktop confirmation and current permission. After an uncertain send,
-  wait for forge confirmation. Never infer success from a disappearing row.
-  Auto-merge, branch ordering and simulated unlocks require separate support.
-  Relay cannot invoke the trusted publisher’s delegated merge.
-- **Phone.** Omit merge commands from the hosted phone interface, including
-  deep links, shortcuts and the palette. Require a credential without merge
-  rights. The offline A scenario blocks new requests but lets a person
-  simulate cancelling a check or switching off auto-merge. B simulates
-  unlocking a request. Neither scenario grants production permission.
+### Request a merge from a phone or desktop
+
+[MergeControl](src/MergeControl.tsx) demonstrates the same proposed request
+on both devices. The current viewer contract provides no operation for
+submitting this merge request. Keep live submission unavailable until
+the deployment supports an authorized operation. Never use a generic
+request or the trusted publisher’s delegated merge as a substitute.
+
+1. Show the requester the repository, pull request, source commit, target
+   branch, protected files and check results. Bind confirmation to that
+   evidence revision. A changed target or expired evidence invalidates
+   confirmation, [ranking](src/mergeData.ts) and preview together.
+2. The Hub would authenticate the viewer, check the grant for this exact
+   action and target, and route the request to the responsible dispatcher.
+   Record who asked and a stable request identity to prevent duplicates.
+   The viewer needs no direct forge merge credential.
+3. The dispatcher agent would recheck authority, head, base, dependencies,
+   holds and required checks immediately before merging. Refuse a stale
+   or unauthorized request. Only the dispatcher uses its existing merge
+   authority, and only after the checks pass.
+4. Track the result separately from the Hub receipt. After an uncertain
+   send, reconcile with the forge before offering any retry. Show **Merged**
+   only on verified evidence for this pull request and revision. A missing
+   row cannot establish success. The [demo transitions](src/flow.ts) use
+   fictional replies. Automatic merging and branch ordering also require
+   explicit support.
 
 ## 5. Verify the boundaries
 

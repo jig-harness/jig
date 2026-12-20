@@ -281,6 +281,10 @@ function MergeList({
         aria-current={row.issue === r.issue ? "true" : undefined}
       >
         {r.title}
+        <span className="open-merge">
+          {canRequest(board[r.issue].phase) ? "Review merge" : "View details"}{" "}
+          <ChevronRight size={14} />
+        </span>
       </a>
       <div>
         <RepoIcon repo={r.repo} />
@@ -469,12 +473,12 @@ function Selection({
             <p className="mg-simulation" role="status">
               Preview only. Nothing will be sent.
             </p>
-          ) : (
+          ) : entry.phase === "ready" ? (
             <div className="mg-check">
               <ShieldCheck size={17} /> {pick.tests} checks passed{" "}
               <Check size={15} /> Reviewed <Check size={15} /> Clear
             </div>
-          )}
+          ) : null}
           <Risk pick={pick} />
           {!offline && (
             <div className="mg-actions">
@@ -585,7 +589,7 @@ export default function Merge({
             Ready to merge <span>{verified.length}</span>
           </h1>
           <p className="mg-lead">
-            Choose a pull request to see what would change.
+            Open a pull request to review the commit and request a merge.
           </p>
         </div>
       </div>

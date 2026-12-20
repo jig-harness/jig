@@ -1,13 +1,13 @@
-import { test, expect } from "bun:test";
+import { expect, test } from "bun:test";
+import { automatic, type Board, change, line, start } from "./flow";
 import { route } from "./model";
-import { automatic, start, change, line, type Board } from "./flow";
 
 test("the state query preserves Relay's issue selection", () => {
   expect(route("#merge/83?state=checking").selected).toBe(83);
 });
 test("a check can stop, fail or send, and only GitHub can confirm", () => {
   const begin = start("unchecked");
-  const checking = change(begin, 83, "request");
+  const checking = handoff(change(begin, 83, "request"), 83);
   expect(checking[83].phase).toBe("checking");
   const stopped = change(checking, 83, "cancel");
   expect(change(stopped, 83, "pass")).toEqual(stopped);
@@ -23,9 +23,7 @@ test("protected files need a separate acknowledgement and holds block requests",
     expect(change(board, 83, "request")).toEqual(board);
     expect(change(board, 83, "enable")).toEqual(board);
   }
-  expect(change(start("protected"), 83, "acknowledge")[83].phase).toBe(
-    "unknown",
-  );
+  expect(change(start("protected"), 83, "acknowledge")[83].phase).toBe("hub");
 });
 test("an uncertain answer blocks its branch until confirmation", () => {
   let b: Board = start("queue");
@@ -34,10 +32,10 @@ test("an uncertain answer blocks its branch until confirmation", () => {
   expect(change(b, 88, "pass")).toEqual(b);
   b = change(b, 83, "github");
   expect(line(b, 88)).toEqual([88, 42]);
-  expect(b[88].phase).toBe("checking");
+  expect(b[88].phase).toBe("hub");
   const cancelled = change(b, 88, "cancel");
   expect(cancelled[88]).toMatchObject({ phase: "protected", protected: true });
-  expect(cancelled[42].phase).toBe("checking");
+  expect(cancelled[42].phase).toBe("hub");
 });
 test("auto-merge stays visible until sending, including while checking", () => {
   const b = start("queue");
@@ -49,10 +47,10 @@ test("auto-merge stays visible until sending, including while checking", () => {
 test("the dependency must merge before the switch can start its check", () => {
   let b = change(start("waiting"), 83, "enable");
   expect(change(b, 83, "clear")).toEqual(b);
-  b = change(b, 90, "clear");
+  b = handoff(change(b, 90, "clear"), 90);
   b = change(b, 90, "pass");
   b = change(b, 90, "github");
-  expect(change(b, 83, "clear")[83].phase).toBe("checking");
+  expect(handoff(change(b, 83, "clear"), 83)[83].phase).toBe("checking");
 });
 test("a new commit invalidates confirmation even for protected files", () => {
   const moved = change(start("protected"), 83, "move");
@@ -69,4 +67,46 @@ test("rechecks restore each sibling's prior protection state", () => {
     phase: "ready",
     protected: false,
   });
+});
+
+function handoff(board: Board, id: number) {
+  expect(board[id].phase).toBe("hub");
+  expect(change(board, id, "pass")).toBe(board);
+  const assigned = change(board, id, "dispatch");
+  expect(assigned[id].phase).toBe("dispatch");
+  expect(change(assigned, id, "github")).toBe(assigned);
+  return change(assigned, id, "check");
+}
+test("every accepted merge goes through Hub, dispatcher, agent and forge", () => {
+  for (const scene of [
+    "ready",
+    "unchecked",
+    "protected",
+    "restricted",
+  ] as const) {
+    const startBoard = start(scene);
+    const accepted = change(
+      startBoard,
+      83,
+      startBoard[83].protected ? "acknowledge" : "request",
+    );
+    const checking = handoff(accepted, 83);
+    expect(checking[83].phase).toBe("checking");
+    const sent = change(checking, 83, "pass");
+    expect(sent[83].phase).toBe("unknown");
+    expect(change(sent, 83, "github")[83].phase).toBe("merged");
+  }
+});
+test("cancelling during handoff blocks late replies and advances the next request", () => {
+  const accepted = change(start("protected"), 83, "acknowledge");
+  const queued = change(accepted, 42, "request");
+  expect(queued[42].phase).toBe("queued");
+  for (const pending of [queued, change(queued, 83, "dispatch")]) {
+    expect(automatic(pending[83])).toBe(true);
+    const stopped = change(pending, 83, "cancel");
+    expect(stopped[83]).toMatchObject({ phase: "protected", protected: true });
+    expect(stopped[42].phase).toBe("hub");
+    for (const event of ["dispatch", "check", "pass", "github"] as const)
+      expect(change(stopped, 83, event)).toBe(stopped);
+  }
 });

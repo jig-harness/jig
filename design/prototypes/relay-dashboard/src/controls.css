@@ -354,3 +354,17 @@ html:has(dialog[open]) {
 		min-height: 115px;
 	}
 }
+.open-merge {display:none}
+.relay-path {margin:14px 0;padding:12px;background:var(--panel2);border-radius:10px}
+.relay-path > div {display:flex;align-items:center;gap:6px;color:var(--mint);font-size:13px;font-weight:650}
+.merge-dialog .relay-path p {font-size:13px;margin:6px 0 0;color:var(--text)}
+.merge-dialog {max-height:calc(100dvh - 32px)}
+.merge-dialog .confirm-body {overflow:auto;overflow-wrap:anywhere;min-height:0}
+.merge-dialog footer {flex:none}
+@media (max-width:965px) {
+  .mg-target .open-merge {display:flex;gap:4px;align-items:center;font-size:13px;color:var(--mint);margin-top:5px}
+  .merge-control > .btn.primary {width:100%}
+}
+@media (max-width:360px) {
+  .merge-dialog footer .btn {padding:8px 10px;font-size:13px}
+}

@@ -1,12 +1,14 @@
-import { name as you } from "./Profile";
-import { items } from "./model";
 import { candidates } from "./mergeData";
+import { items } from "./model";
+import { name as you } from "./Profile";
 
 export const scenes = {
   overview: "Overview",
   ready: "Ready",
   unchecked: "Needs a check",
-  checking: "Checking",
+  hub: "Hub received request",
+  dispatch: "Dispatcher assigned",
+  checking: "Agent checking",
   findings: "Two findings",
   waiting: "Switch off",
   enabled: "Switch on",
@@ -30,7 +32,9 @@ export type Phase =
 export const labels: Record<Phase, string> = {
   ready: "Ready",
   unchecked: "Needs a check",
-  checking: "Checking",
+  hub: "Hub received request",
+  dispatch: "Dispatcher assigned",
+  checking: "Agent checking",
   findings: "Problems found",
   waiting: "Waiting",
   enabled: "Auto-merge on",
@@ -64,7 +68,8 @@ export const canRequest = (p: Phase) =>
   ["ready", "unchecked", "protected", "restricted"].includes(p);
 export const canEnable = (p: Phase) =>
   ["waiting", "pushed", "changed", "recheck"].includes(p);
-const active = (p: Phase) => ["checking", "unknown", "queued"].includes(p);
+const active = (p: Phase) =>
+  ["hub", "dispatch", "checking", "unknown", "queued"].includes(p);
 const peer = "Kit";
 function initialPhase(item: (typeof pulls)[number]): Phase {
   if (item.host === "Pine") return "stale";
@@ -104,7 +109,14 @@ function sampleEntry(phase: Phase): Entry {
     dependency: phase === "waiting" || phase === "enabled",
     moved: phase === "changed" || phase === "pushed",
     auto: phase === "enabled",
-    by: ["enabled", "checking", "unknown", "merged"].includes(phase)
+    by: [
+      "enabled",
+      "hub",
+      "dispatch",
+      "checking",
+      "unknown",
+      "merged",
+    ].includes(phase)
       ? peer
       : undefined,
   };
@@ -141,6 +153,8 @@ export type Signal =
   | "acknowledge"
   | "enable"
   | "cancel"
+  | "dispatch"
+  | "check"
   | "pass"
   | "fail"
   | "github"
@@ -152,11 +166,7 @@ function request(board: Board, id: number, acknowledged: boolean): Entry {
   const e = board[id];
   if (!canRequest(e.phase) || !!e.protected !== acknowledged) return e;
   const busy = line(board, id).length > 0;
-  const phase = busy
-    ? "queued"
-    : e.phase === "unchecked"
-      ? "checking"
-      : "unknown";
+  const phase = busy ? "queued" : "hub";
   return {
     ...e,
     beforeRequest: e.phase,
@@ -231,6 +241,10 @@ function result(board: Board, id: number, event: Signal): Entry {
 function transition(board: Board, id: number, event: Signal): Entry {
   const e = board[id];
   switch (event) {
+    case "dispatch":
+      return e.phase === "hub" ? { ...e, phase: "dispatch" } : e;
+    case "check":
+      return e.phase === "dispatch" ? { ...e, phase: "checking" } : e;
     case "move":
       return canRequest(e.phase) ? { ...e, phase: "changed", moved: true } : e;
     case "acknowledge":
@@ -257,9 +271,9 @@ export function change(board: Board, id: number, event: Signal): Board {
   if (next.phase === "merged") recheck(b, id);
   const first = line(b, id)[0];
   if (first && b[first].phase === "queued")
-    b[first] = { ...b[first], phase: "checking", running: true };
+    b[first] = { ...b[first], phase: "hub", running: true };
   return b;
 }
 export function automatic(e: Entry) {
-  return ["enabled", "queued", "checking"].includes(e.phase);
+  return ["enabled", "queued", "hub", "dispatch", "checking"].includes(e.phase);
 }

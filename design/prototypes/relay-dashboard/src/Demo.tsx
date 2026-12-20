@@ -1,23 +1,24 @@
-import Select from "./Picker";
-import {
-  createContext,
-  useContext,
-  useState,
-  useEffect,
-  useRef,
-  type ReactNode,
-} from "react";
 import { FlaskConical } from "lucide-react";
 import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import {
   change,
-  labels,
-  pulls,
-  scenes,
-  start,
   type Entry,
+  labels,
+  type Phase,
+  pulls,
   type Scene,
   type Signal,
+  scenes,
+  start,
 } from "./flow";
+import Select from "./Picker";
 
 function params() {
   return new URLSearchParams(location.hash.split("?")[1]);
@@ -27,36 +28,29 @@ function sample() {
   return raw && Object.hasOwn(scenes, raw) ? (raw as Scene) : "overview";
 }
 const Context = createContext({
-  version: "A",
-  choose: (_v: string): void => undefined,
   board: start("overview"),
   scene: "overview" as Scene,
-  phone: false,
-  locked: false,
   send: (_id: number, _event: Signal): void => undefined,
   reset: (): void => undefined,
 });
 
 export const useDemo = () => useContext(Context);
+const steps: Partial<Record<Phase, [Signal, number]>> = {
+  hub: ["dispatch", 2200],
+  dispatch: ["check", 2400],
+  checking: ["pass", 5500],
+  unknown: ["github", 3500],
+  enabled: ["clear", 7000],
+  recheck: ["pass", 7000],
+};
 function Clock({ entry, id }: { entry: Entry; id: number }) {
   const { send } = useDemo();
   useEffect(() => {
     if (!entry.running || entry.dependency) return;
-    const signal =
-      entry.phase === "checking"
-        ? "pass"
-        : entry.phase === "unknown"
-          ? "github"
-          : entry.phase === "enabled"
-            ? "clear"
-            : entry.phase === "recheck"
-              ? "pass"
-              : undefined;
-    if (!signal) return;
-    const timer = setTimeout(
-      () => send(id, signal),
-      signal === "github" ? 3500 : 7000,
-    );
+    const step = steps[entry.phase];
+    if (!step) return;
+    const [signal, delay] = step;
+    const timer = setTimeout(() => send(id, signal), delay);
     return () => clearTimeout(timer);
   }, [entry, id]);
   return null;
@@ -64,32 +58,18 @@ function Clock({ entry, id }: { entry: Entry; id: number }) {
 export function Demo({ children }: { children: ReactNode }) {
   const [scene, setScene] = useState(sample);
   const [board, set] = useState(() => start(scene));
-  const [version, choose] = useState(() =>
-    params().get("phone") === "B" ? "B" : "A",
-  );
-  const [phone, resize] = useState(
-    () => matchMedia("(max-width: 800px)").matches,
-  );
   const prior = useRef(board);
   const currentScene = useRef(scene);
   const [message, announce] = useState("");
-  const locked = phone && version === "A";
   function reset() {
     set(start(scene));
     announce(scenes[scene]);
   }
   function send(id: number, event: Signal) {
-    if (
-      scene === "offline" ||
-      scene === "empty" ||
-      (locked && ["request", "acknowledge", "enable", "lift"].includes(event))
-    )
-      return;
+    if (scene === "offline" || scene === "empty") return;
     set((b) => change(b, id, event));
   }
   useEffect(() => {
-    const media = matchMedia("(max-width: 800px)");
-    const update = () => resize(media.matches);
     function load() {
       if (!params().has("state")) return;
       const s = sample();
@@ -97,14 +77,10 @@ export function Demo({ children }: { children: ReactNode }) {
       currentScene.current = s;
       setScene(s);
       set(start(s));
-      if (params().has("phone"))
-        choose(params().get("phone") === "B" ? "B" : "A");
       announce(scenes[s]);
     }
-    media.addEventListener("change", update);
     window.addEventListener("hashchange", load);
     return () => {
-      media.removeEventListener("change", update);
       window.removeEventListener("hashchange", load);
     };
   }, []);
@@ -122,9 +98,7 @@ export function Demo({ children }: { children: ReactNode }) {
   }, [board]);
   const offline = scene === "offline";
   return (
-    <Context.Provider
-      value={{ board, scene, send, phone, locked, version, choose, reset }}
-    >
+    <Context.Provider value={{ board, scene, send, reset }}>
       <div className="sr-only" role="status">
         {message}
       </div>
@@ -142,12 +116,14 @@ export function Demo({ children }: { children: ReactNode }) {
   );
 }
 export function Picker() {
-  const { scene, version, choose, phone, send, board, reset } = useDemo();
+  const { scene, send, board, reset } = useDemo();
   const checking = board[83].phase === "checking";
   const dependency =
     scene !== "offline" && board[90].phase === "enabled" && !board[90].running;
   const phase = board[83].phase;
-  const paused = !board[83].running && ["checking", "unknown"].includes(phase);
+  const paused =
+    !board[83].running &&
+    ["hub", "dispatch", "checking", "unknown"].includes(phase);
   return (
     <div className="merge-demo">
       <div className="merge-scenario">
@@ -164,13 +140,10 @@ export function Picker() {
               reset();
               return;
             }
-            location.hash =
-              (["overview", "offline", "empty"].includes(s)
-                ? "merge"
-                : "merge/83") +
-              "?state=" +
-              s +
-              (phone ? `&phone=${version}` : "");
+            const page = ["overview", "offline", "empty"].includes(s)
+              ? "merge"
+              : "merge/83";
+            location.hash = `${page}?state=${s}`;
           }}
         >
           {paused && <option value="run">Run demo</option>}
@@ -183,23 +156,6 @@ export function Picker() {
           ))}
         </Select>
       </div>
-      {phone && (
-        <Select
-          aria-label="Demo only · Phone version"
-          value={version}
-          onChange={(e) => {
-            choose(e.target.value);
-            const u = new URL(location.href);
-            const q = params();
-            q.set("phone", e.target.value);
-            u.hash = `${location.hash.split("?")[0]}?${q}`;
-            history.replaceState(null, "", u);
-          }}
-        >
-          <option value="A">Phone A</option>
-          <option value="B">Phone B</option>
-        </Select>
-      )}
     </div>
   );
 }
