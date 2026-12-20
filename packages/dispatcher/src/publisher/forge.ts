@@ -1,6 +1,6 @@
-// Scope: the three requests the publisher makes of GitHub's REST API: which
-// repository this is, whether a branch has a pull request, and opening one as
-// a draft. A redirect is never followed, so a renamed repository is refused.
+// Scope: how the publisher asks GitHub's REST API, and three of its requests:
+// which repository this is, whether a branch has a pull request, and opening
+// one as a draft. A redirect is never followed, so a renamed repository is refused.
 import { PublicationProblem, Unanswered } from "./problem.ts";
 
 const ANSWER_BYTES = 4 << 20;
@@ -8,7 +8,7 @@ const DEADLINE_MS = 20_000;
 
 type Json = Readonly<Record<string, unknown>>;
 
-const object = (value: unknown): Json =>
+export const object = (value: unknown): Json =>
   typeof value === "object" && value !== null ? (value as Json) : {};
 
 interface Answer {
@@ -62,13 +62,18 @@ function shownPull(value: unknown): ShownPull | undefined {
     : undefined;
 }
 
-export function githubForge(api: string, repo: string, token: () => string) {
-  async function ask(path: string, body?: object): Promise<Answer> {
+/** GitHub's REST API for one repository. */
+export function githubApi(api: string, repo: string, token: () => string) {
+  async function ask(
+    path: string,
+    body?: object,
+    method = body ? "POST" : "GET",
+  ): Promise<Answer> {
     // A token that cannot be read is the owner's to mend, not a lost answer.
     const bearer = `Bearer ${token()}`;
     try {
       const response = await fetch(`${api}/repos/${repo}${path}`, {
-        method: body ? "POST" : "GET",
+        method,
         headers: {
           Accept: "application/vnd.github+json",
           Authorization: bearer,
@@ -108,6 +113,12 @@ export function githubForge(api: string, repo: string, token: () => string) {
         : `GitHub does not show ${repo} to this host's token (status ${status})`,
     );
   }
+
+  return { ask, readable };
+}
+
+export function githubForge(api: string, repo: string, token: () => string) {
+  const { ask, readable } = githubApi(api, repo, token);
 
   async function find({ branch, baseBranch }: PullRequest) {
     const query = new URLSearchParams({

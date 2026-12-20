@@ -573,9 +573,9 @@ ends with exit code 3 and is not started again by itself.
 
 A host refuses an offer, and logs why, when the installed harness is not the
 one the file names or does not verify for managed work, when the repository has
-no clone here or is not in the publisher's settings, or when the work is neither
-a pickup nor [a repair round](#repair-the-pull-request) or needs context bundles
-or connectors.
+no clone here or is not in the publisher's settings, or when the work is none of
+a pickup, [a repair round](#repair-the-pull-request) and
+[a follow-up](#after-the-merge), or needs context bundles or connectors.
 
 ### Several agents at once
 
@@ -709,8 +709,8 @@ file (`chmod 600`), `publisher.json` in the dispatcher's directory:
 ```
 
 `tokenFile` is a private file that holds one GitHub token. Give the token write
-access to the contents and pull requests of these repositories and nothing
-else. `server`, such as `https://github.example.com`, names a GitHub Enterprise
+access to the contents, pull requests and issues of these repositories and
+nothing else. The issues are for [the follow-up of a merge](#after-the-merge). `server`, such as `https://github.example.com`, names a GitHub Enterprise
 server.
 
 Unless the settings say `"approval": false`, the publisher waits for the
@@ -758,7 +758,7 @@ While an attempt waits, the host keeps its lease, and the attempt counts toward
 | `approval` | You approve in Work or run `approve` on the host, or stop the work. |
 | `release` | Someone releases the hold on the work. |
 | `hub`, `forge` | The Hub or GitHub answers again. A token that GitHub refuses, or that the host cannot read, shows here too. The pauses between two tries grow to five minutes. |
-| `decision` | The owner settles a push or a pull request that may have happened. |
+| `decision` | The owner settles a push, a pull request or a write to an issue that may have happened. |
 | `evidence` | The Hub has read a new delivery about the issue. After two minutes the attempt ends as `refused`. |
 
 The host reports the proposal, the tokens used and the end of the attempt to
@@ -836,6 +836,55 @@ the attempt ends as `failed` and keeps what the agent proposed, as above.
 The host carries out rounds only for a branch that the publisher named, and the
 Hub offers them only while exactly one host is enrolled. It does not repair a
 conflict with the base branch.
+## After the merge
+
+Jig never merges. The Hub reads each pull request that one of its attempts
+opened, also after it was down, and records once how it ended:
+
+- **Merged.** The issue is settled with the merge commit and is never offered
+  again for that work. A later revert does not change that.
+- **Closed without a merge.** Nothing more happens by itself. A person may grant
+  another attempt with `jig hub work retry`, and then dispatch the issue again.
+
+The issue and the pull request say so in Work and Merge, and where the follow-up
+stands.
+
+A merge is owed one follow-up. The Hub offers it under the pull request's ID as
+`followup.execute`, when it has exactly one enrolled host. It is an attempt like
+the others: the host claims it, the agent reads the merged code, the issue and
+its latest comments in isolation, and the owner of the host approves its result
+with `approve <id>`. `proposals` lists each text under `followup.writes`. The
+publisher then makes these writes, in this order:
+
+1. It files one issue for everything that the change left for later.
+2. It comments on the issue.
+3. It closes the issue, when the agent found its criteria met and nothing about
+   the issue blocked. It leaves the issue open when the pull request says only
+   `Part of` it, or was merged into another branch than the default one.
+
+For this the token also needs write access to the issues of the repositories.
+
+`followup.leftOut` names what the agent asked for and the publisher does not do:
+changing an assignee or labels, reopening an issue, or writing to any other
+issue. It also says what the agent did not settle. The labels of a filed issue are only suggested in its text, because one
+of them could start work on it. Epics, a release and checks on the running
+product are not part of a follow-up, and stay with a person.
+
+When the branch that took the merge also holds its revert, the issue stays open
+and the comment says why. The publisher looks again just before it closes. A
+revert that comes after the comment shows in the result of the attempt.
+
+A hold or a stop on the pull request or on its issue, or the issue's label
+`jig:hold`, keeps the follow-up from starting or writing. When an attempt fails or its host ends, the Hub offers
+another one, three in all. Then a person takes over, or asks for one more with
+`jig hub work retry pull:<forge>:<repository ID>:<number> --expected-revision <revision> --key <key>`.
+Every comment and filed issue carries a hidden mark of its merge, so another
+attempt does not write it again. The marks need `publisher/mark-secret` in the
+dispatcher's directory. Keep that file when you move the host.
+
+The [installed walkthrough](../../tools/packages/after-merge.test.ts) covers a
+squashed merge while the Hub is down, a merge that is seen again, a host that
+dies, a stop, a revert and a pull request closed without a merge.
 
 ## Let a viewer in
 
@@ -1802,8 +1851,10 @@ push and then open its pull request. A reservation that expires unconsumed
 frees them too. Each first attempt gets one launch and one opened pull request,
 and the same applied effect is never reserved again. A repair round gets one
 launch, one push to the branch of its pull request and one reply to each thread
-it was offered, which it may also resolve after the reply. The Hub refuses
-every other kind of effect. A pull request needs a settled push of its
+it was offered, which it may also resolve after the reply. The follow-up of a
+merge gets one launch, and pushes nothing. With a recorded proposal it may write
+to the issue of that merge: comment once, close it once, and file one issue for
+each title. The Hub refuses every other kind of effect. A pull request needs a settled push of its
 branch. Its proof names the repository, both branches and the head commit, and
 the Hub compares them with the reservation and that push. An attempt pushes to, and opens a pull request
 from, only a branch that it claimed. The Hub does not yet store the repository
@@ -1850,6 +1901,10 @@ record what you verified of a push or a pull request in one of two ways:
 | --- | --- |
 | `--applied <result> --checked <text>` | The write happened. The result is the reserved commit of a push, or the number of a pull request. The Hub reads the branch or the pull request on GitHub, shows it, and refuses the result when it is not the one that was reserved. |
 | `--not-applied --checked <text> --sender <text> --destination <text>` | The write did not happen and no longer can. Say what you looked at, why nothing can still send it, and why it can no longer arrive. |
+
+A comment, a filed issue or a closed issue can only be recorded as not applied.
+The host looks for its mark again before it repeats the write, so nothing is
+written twice if you were wrong.
 
 The command never makes the effect. It frees the targets. After `--not-applied`
 the same attempt may make the identical write again and no other one of its

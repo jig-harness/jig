@@ -30,7 +30,12 @@ import {
   mayAnswerLater,
   type ReleaseReason,
 } from "./hub.ts";
-import { readIssue } from "./issue.ts";
+import {
+  FOLLOWUP_PROCEDURE,
+  type FollowupTarget,
+  readMerge,
+} from "./followup.ts";
+import { readOpenIssue } from "./issue.ts";
 import { keepLease, type KeptLease, pause } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed } from "./process.ts";
 import { PROCEDURES, roundOf, roundReader } from "./round.ts";
@@ -50,6 +55,14 @@ const READ_MS = 20_000;
 const REFRESH_MS = 4_000;
 const RETRY_MS = 5_000;
 const READ_TRIES = 3;
+
+const WORKFLOWS: Readonly<
+  Record<Offer["target"]["targetKind"], Workflow | undefined>
+> = {
+  pickup: "pickup",
+  followup: "followup.execute",
+  "pr-branch": undefined,
+};
 
 type Reserve = EffectReserveRequest["payload"];
 type Launch = Pick<
@@ -195,8 +208,7 @@ export function hostAttempts(
   /** Why this host does not take an offer, or undefined. */
   async function obstacle(offer: Offer): Promise<string | undefined> {
     if (!ports.ledger) return "This build cannot reserve a launch";
-    const workflow =
-      offer.target.targetKind === "pickup" ? "pickup" : roundOf(offer)?.kind;
+    const workflow = WORKFLOWS[offer.target.targetKind] ?? roundOf(offer)?.kind;
     if (!workflow) return `This host does not take ${offer.actionKind} work`;
     if (offer.contextBundles?.length || offer.requiredConnectors?.length)
       return "This host has no context bundles or connectors";
@@ -316,7 +328,7 @@ export function hostAttempts(
       async read(signal, timeoutMs) {
         const limits = { signal, timeoutMs };
         return {
-          tracker: await readIssue(config.gh, offer.repo, itemId, limits),
+          tracker: await readOpenIssue(config.gh, offer.repo, itemId, limits),
         };
       },
       order: ({ delivery }, runner) => ({
@@ -330,6 +342,40 @@ export function hostAttempts(
           baseSha,
           snapshot: delivery,
           execution: execution(runner, runner.procedure),
+          publicationMode: "proposal-only",
+        },
+      }),
+    };
+  }
+
+  function followup(
+    offer: Offer,
+    grant: Grant,
+    target: FollowupTarget,
+  ): Assignment {
+    const { workId, attempt, authorityGeneration } = grant;
+    const { prNumber, mergeSha, owedArms } = target;
+    return {
+      workflow: "followup.execute",
+      commit: mergeSha,
+      // The base branch has it already.
+      base: mergeSha,
+      async read(signal, timeoutMs) {
+        const limits = { signal, timeoutMs };
+        return await readMerge(config, offer.repo, target, limits);
+      },
+      order: ({ delivery }, runner) => ({
+        kind: "followup.execute",
+        payload: {
+          workId,
+          attempt,
+          authorityGeneration,
+          repo: offer.repo,
+          prNumber,
+          mergeSha,
+          owedArms,
+          snapshot: delivery,
+          execution: execution(runner, FOLLOWUP_PROCEDURE),
           publicationMode: "proposal-only",
         },
       }),
@@ -391,6 +437,8 @@ export function hostAttempts(
       target.targetKind === offer.target.targetKind
     ) {
       if (target.targetKind === "pickup") return pickup(offer, grant, target);
+      if (target.targetKind === "followup")
+        return followup(offer, grant, target);
       const round = roundOf({ ...offer, target });
       if (round) return repair(offer, grant, round);
     }

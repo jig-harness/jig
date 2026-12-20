@@ -24,7 +24,7 @@ import {
   type Runner,
 } from "../../packages/dispatcher/src/host/config.ts";
 import type { Grant, Renewal } from "../../packages/dispatcher/src/host/hub.ts";
-import { readIssue } from "../../packages/dispatcher/src/host/issue.ts";
+import { readOpenIssue } from "../../packages/dispatcher/src/host/issue.ts";
 import { keepLease } from "../../packages/dispatcher/src/host/lease.ts";
 import {
   endLeftover,
@@ -321,7 +321,7 @@ describe("an issue", () => {
     writeFileSync(file, JSON.stringify({ ...issue, ...edit }));
     const gh = script("gh", `exec cat '${file}'`);
     const signal = new AbortController().signal;
-    return readIssue(gh, "acme/app", itemId, { signal, timeoutMs: 5_000 });
+    return readOpenIssue(gh, "acme/app", itemId, { signal, timeoutMs: 5_000 });
   };
 
   test("is read with its labels in order and its end marked where it is cut", async () => {

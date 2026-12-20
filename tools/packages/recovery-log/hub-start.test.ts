@@ -221,7 +221,8 @@ test.skipIf(!postgresAddress)(
     }
     // Another start moves the fence just after this one's replay committed.
     await world.log.owner
-      .unsafe(`
+      .unsafe(
+        `
         ALTER FUNCTION public.recovery_hold_fence(text, bigint, bigint) RENAME TO held_fence;
         CREATE SEQUENCE holds;
         CREATE FUNCTION public.recovery_hold_fence(i text, t bigint, e bigint) RETURNS text
@@ -232,7 +233,8 @@ test.skipIf(!postgresAddress)(
             UPDATE coordinator SET coordinator_fence_token = coordinator_fence_token + 1;
           END IF;
           RETURN result;
-        END $$`)
+        END $$`,
+      )
       .simple();
     await expect(world.start()).rejects.toMatchObject({
       code: "recovery-unsafe",
@@ -436,54 +438,57 @@ test.skipIf(!postgresAddress)(
 const newest = "p = 'directory' AND seq = 7";
 const newestPayload = `digest = (SELECT payload_digest FROM public.recovery_entry WHERE ${newest})`;
 
-test.skipIf(!postgresAddress).each([
-  [
-    "entry is lost",
-    "history-gap",
-    `DELETE FROM public.recovery_entry WHERE ${newest}`,
-  ],
-  [
-    "entry changed",
-    "history-gap",
-    `UPDATE public.recovery_entry SET decided_transition = 'x' WHERE ${newest}`,
-  ],
-  [
-    "payload is lost",
-    "payload-missing",
-    `DELETE FROM public.recovery_payload WHERE ${newestPayload}`,
-  ],
-  [
-    "payload changed",
-    "payload-digest-mismatch",
-    `UPDATE public.recovery_payload SET bytes = '\\x00' WHERE ${newestPayload}`,
-  ],
-])(
-  "a Hub that serves decides nothing more once its newest %s",
-  async (_damage, code, statement) => {
-    await using world = await hub();
-    const { owner, tamper } = world.log;
-    await using started = await world.start();
-    const grants = async (...names: string[]) => {
-      const answers = [];
-      for (const name of names)
-        answers.push(
-          await started.authority.recordDirectoryGrant(subject(name)),
-        );
-      return answers;
-    };
-    const head = () =>
-      owner`SELECT seq, digest FROM public.anchor_head WHERE p = 'directory'`;
-    for (const answer of await grants("a", "b", "c", "d", "e", "f", "g"))
-      expect(answer).toMatchObject({ ok: true });
-    const [before] = await head();
-    expect(Number(before?.seq)).toBe(7);
-    await tamper();
-    expect((await owner.unsafe(statement)).count).toBe(1);
+test.skipIf(!postgresAddress)(
+  "a Hub that serves decides nothing more once its newest entry or payload is lost or changed",
+  async () => {
+    for (const [damage, code, statement] of [
+      [
+        "entry is lost",
+        "history-gap",
+        `DELETE FROM public.recovery_entry WHERE ${newest}`,
+      ],
+      [
+        "entry changed",
+        "history-gap",
+        `UPDATE public.recovery_entry SET decided_transition = 'x' WHERE ${newest}`,
+      ],
+      [
+        "payload is lost",
+        "payload-missing",
+        `DELETE FROM public.recovery_payload WHERE ${newestPayload}`,
+      ],
+      [
+        "payload changed",
+        "payload-digest-mismatch",
+        `UPDATE public.recovery_payload SET bytes = '\\x00' WHERE ${newestPayload}`,
+      ],
+    ] as const) {
+      await using world = await hub();
+      const { owner, tamper } = world.log;
+      await using started = await world.start();
+      const grants = async (...names: string[]) => {
+        const answers = [];
+        for (const name of names)
+          answers.push(
+            await started.authority.recordDirectoryGrant(subject(name)),
+          );
+        return answers;
+      };
+      const head = () =>
+        owner`SELECT seq, digest FROM public.anchor_head WHERE p = 'directory'`;
+      for (const answer of await grants("a", "b", "c", "d", "e", "f", "g"))
+        expect(answer).toMatchObject({ ok: true });
+      const [before] = await head();
+      expect(Number(before?.seq)).toBe(7);
+      await tamper();
+      expect((await owner.unsafe(statement)).count).toBe(1);
 
-    const paused = { ok: false, code: "recovery-paused" };
-    expect(await grants("h", "i")).toMatchObject([paused, paused]);
-    const [after] = await head();
-    expect(after).toEqual(before);
-    expect(await world.failures()).toMatchObject([{ code }]);
+      const paused = { ok: false, code: "recovery-paused" };
+      expect(await grants("h", "i")).toMatchObject([paused, paused]);
+      const [after] = await head();
+      expect({ damage, after }).toEqual({ damage, after: before });
+      expect(await world.failures()).toMatchObject([{ code }]);
+    }
   },
+  60_000,
 );
