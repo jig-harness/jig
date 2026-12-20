@@ -373,6 +373,9 @@ authorization layer has no isolation predicate to prove. The
 | [`mappings.md`](mappings.md) | Per language and test runner: tier wiring, clock lint rules, polling helpers, builders, type-checked tests, coverage tools, report flags for the skip tripwire, the shape of a behaviour pin, the next-release channel per runtime |
 | [maturity criteria](../../plugin/skills/audit/criteria/M14-testing-strategy.yaml) | The criteria the [audit skill](../../plugin/skills/audit/README.md) scores |
 
+Run the probe with `jig skill fix-ci probe-base` from the installed
+[standalone harness](../../plugin/README.md#the-standalone-harness).
+
 Each reference piece is a Bun/TypeScript script with a self-test.
 
 ### Left out by design

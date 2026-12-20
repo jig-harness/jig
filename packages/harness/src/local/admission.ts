@@ -107,8 +107,14 @@ export const LAUNCH_PROOF = "JIG_LOCAL_RUN_PROOF";
 export const identityOf = ({ ownerId, owner, name, registry }: Proof): string =>
   [ownerId, owner, name, registry].join(" ").toLowerCase();
 
+/** Keys pin both the repository ID and its canonical address. */
+export const proofEntries = (proof: Proof): [string, string][] => [
+  [String(proof.id), identityOf(proof)],
+  [`${proof.owner}/${proof.name}`.toLowerCase(), String(proof.id)],
+];
+
 export const writtenProof = (proof: readonly Proof[]): string =>
-  JSON.stringify(proof.map((each) => [String(each.id), identityOf(each)]));
+  JSON.stringify(proof.flatMap(proofEntries));
 
 /** The identities a launch wrote, by repository ID; none when no run started this, undefined when they cannot be read. */
 export function launchProof(

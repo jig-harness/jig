@@ -16,6 +16,7 @@
 import { failed, type Failure } from "../outcome.ts";
 import { currentMs } from "../time.ts";
 import { apiRoute } from "./gh-route.ts";
+import { githubMutationTargets } from "./github-mutation-targets.ts";
 import { writesOrStreams } from "./graphql-document.ts";
 
 /** What is about to be published, as far as the request itself says. */
@@ -157,28 +158,6 @@ function fieldsOf(args: readonly string[]): [string, string][] {
   return found;
 }
 
-/** A name that holds a node ID, and one whose ID is an organization's vocabulary or the caller's own word, not a thing written to. */
-const ID_NAME = /ids?(?:\[\])?$/i;
-const NO_TARGET = /(?:option|field|type|clientMutation)ids?(?:\[\])?$/i;
-const namesNode = (name: string): boolean =>
-  ID_NAME.test(name) && !NO_TARGET.test(name);
-
-/** The node IDs in a mutation's variables: every string under a name that ends in `id` or `ids`. */
-function nodesIn(value: unknown, name = ""): string[] {
-  if (typeof value === "string")
-    return namesNode(name) && value !== "" ? [value] : [];
-  if (Array.isArray(value)) return value.flatMap((item) => nodesIn(item, name));
-  return typeof value === "object" && value !== null
-    ? Object.entries(value).flatMap(([key, held]) => nodesIn(held, key))
-    : [];
-}
-
-/** The string values written inside a document in place of a variable: `threadId: "PRRT_1"`. */
-const inlineNodes = (document: string): string[] =>
-  [...document.matchAll(/\b(\w*ids?)\s*:\s*\[?\s*"([^"\\\n]+)"/gi)].flatMap(
-    ([, name = "", id = ""]) => (namesNode(name) ? [id] : []),
-  );
-
 /** What a GraphQL request publishes: nothing for a query. */
 export function graphqlPublication(
   document: string,
@@ -186,12 +165,12 @@ export function graphqlPublication(
   about: Pick<Publication, "system" | "act" | "repositories">,
 ): Publication | null {
   if (!writesOrStreams(document)) return null;
-  const nodes = [...nodesIn(variables), ...inlineNodes(document)];
+  const nodes = githubMutationTargets(document, variables);
   return {
     ...about,
-    nodes,
-    ...(nodes.length + about.repositories.length === 0
-      ? { unreadable: "nothing in it says what it writes to" }
+    nodes: nodes ?? [],
+    ...(nodes === undefined
+      ? { unreadable: "its mutation targets cannot all be established" }
       : {}),
   };
 }
@@ -230,6 +209,8 @@ function ghGraphql(
       : unreadable("its input holds no document");
   }
   const fields = fieldsOf(args);
+  if (new Set(fields.map(([name]) => name)).size !== fields.length)
+    return unreadable("it repeats a document field");
   const query = fields.find(([name]) => name === "query")?.[1];
   if (query === undefined) return unreadable("it names no document");
   if (query.startsWith("@")) return unreadable("its document is in a file");

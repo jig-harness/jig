@@ -22,10 +22,10 @@ import { ok, type Outcome, type Refusal, refuse } from "../refusal.ts";
 import { now } from "../time.ts";
 import {
   type Admission,
-  identityOf,
   LAUNCH_PROOF,
   launchProof,
   type Proof,
+  proofEntries,
   provenTargets,
   type VerifierMemory,
 } from "./admission.ts";
@@ -128,6 +128,10 @@ class Publisher {
       return unverified(
         `nothing ties a ${act.system === "jira" ? "Jira" : "Linear"} namespace to a registry yet, so it cannot be proven unmanaged`,
       );
+    if (act.system === "notion" || act.system === "store")
+      return unverified(
+        "no authority binds the reflection store to this repository",
+      );
     this.#installed ??= this.#at.installed();
     if (!this.#installed.ok) return this.#installed;
     return this.#proven(act, this.#installed.value);
@@ -189,15 +193,17 @@ class Publisher {
     if (this.#known === undefined)
       return unverified(`${LAUNCH_PROOF} cannot be read`);
     for (const proof of proofs) {
-      const id = String(proof.id);
-      const before = this.#known.get(id);
-      const current = identityOf(proof);
-      if (before !== undefined && before !== current)
+      const changed = proofEntries(proof).some(([key, value]) => {
+        const before = this.#known?.get(key);
+        return before !== undefined && before !== value;
+      });
+      if (changed)
         return unverified(
-          `${proof.owner}/${proof.name} is not what it was when the run started (its owner, its name or its registry changed); start the run again`,
+          `${proof.owner}/${proof.name} is not what it was when the run started (its identity or registry changed); start the run again`,
         );
-      this.#known.set(id, current);
     }
+    for (const [key, value] of proofs.flatMap(proofEntries))
+      this.#known.set(key, value);
     return undefined;
   }
 }

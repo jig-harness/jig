@@ -226,8 +226,11 @@ with releases of its own. It takes over the local work of the plugin's scripts,
 so that the copy each agent tool keeps of the plugin can stay small. These
 skills need it, because their scripts are in it: `resolve-review-comments`,
 `resolve-conflicts`, `review`, `fix-ci`, `change-areas`, `changelog`,
-`reflect` and `review-reflections`. No release of it is published yet. The
-plugin carries the launcher that starts it:
+`reflect` and `review-reflections`. Keep using the earlier plugin release until
+a compatible signed harness release is available. The release manifest
+identifies the plugin trees tested with that harness. Install that set before
+switching the plugin and run `jig doctor` to verify it. The plugin carries
+the launcher that starts the harness:
 
 ```sh
 bun --no-env-file --config=<plugin>/runtime/bunfig.toml \

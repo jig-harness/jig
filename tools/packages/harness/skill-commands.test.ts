@@ -3,6 +3,7 @@
 // release: every script of each skill is there and refuses as it did, each
 // skill's local work gives the same result in an equal repository, the skill
 // itself reads the same, and the plugin holds no script of any of them.
+import movedReviewDeliveryPaths from "../../../plugin/skills/audit/scripts/lib/moved-review-delivery-paths.json";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   existsSync,
@@ -463,6 +464,19 @@ profiles:
     }));
     expect(after).toEqual(placed);
     expect(after[0]?.stdout).toContain("jig.swallowed-failure");
+  });
+
+  test("the audit's legacy script inventory matches the captured release", () => {
+    const paths = SKILLS.flatMap((skill) =>
+      [
+        ...new Bun.Glob("**/*.ts").scanSync(
+          join(frozen, "plugin", "skills", skill, "scripts"),
+        ),
+      ]
+        .filter((path) => !path.split("/").includes("__tests__"))
+        .map((path) => `skills/${skill}/scripts/${path}`),
+    );
+    expect(movedReviewDeliveryPaths).toEqual(paths.sort());
   });
 
   test("the plugin holds no script of these skills", () => {

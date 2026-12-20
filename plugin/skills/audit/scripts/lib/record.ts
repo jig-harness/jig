@@ -25,6 +25,7 @@
  * may be `not-examined`; once the record declares a profile, every criterion
  * within its target (and the heading-to profile's) must be scored.
  */
+import movedReviewDeliveryPaths from "./moved-review-delivery-paths.json";
 import { isMapping as isRecord } from "../../../../shared/config-layers.ts";
 import { beyondTarget, examinedTargets, type Profiles } from "./profiles.ts";
 import { load } from "../../../../shared/yaml.ts";
@@ -1591,17 +1592,13 @@ function pluginFiles(): ReadonlySet<string> {
   return pluginList;
 }
 
-/** A script of a skill whose scripts the standalone harness holds, by its plugin path. */
-const HARNESS_SCRIPT =
-  /^(?:skills\/(?:change-areas|changelog|fix-ci|reflect|resolve-conflicts|resolve-review-comments|review|review-reflections)\/)?scripts\/[\w./-]+\.ts$/;
+/** Legacy paths from the captured v0.442.5 release for the skills moved to the harness. */
+const harnessScriptPaths = new Set(movedReviewDeliveryPaths);
 
-/**
- * Whether the plugin owns a path the evidence says is its own: one of its
- * files, or a script of a skill whose scripts the standalone harness holds,
- * which nothing in the plugin lists.
- */
+/** A path in the plugin or a recorded citation to a moved script. */
 const isPlugins = (path: string): boolean =>
-  resolvePath(path, pluginFiles()) !== undefined || HARNESS_SCRIPT.test(path);
+  resolvePath(path, pluginFiles()) !== undefined ||
+  resolvePath(path, harnessScriptPaths) !== undefined;
 
 /** What is wrong with one cited path at the commit, or null. */
 function pathWarning(p: EvidencePath, tree: CommitTree): string | null {

@@ -22,7 +22,7 @@ import {
 } from "../../../packages/harness/src/local/admission.ts";
 import { unmanagedGuard } from "../../../packages/harness/src/local/publication.ts";
 import { git } from "../../plugin/artifact.ts";
-import { hostingFor } from "../../../plugin/shared/changelog/hosting.ts";
+import { github } from "../../../plugin/shared/changelog/hosting.ts";
 import { githubFetchTransport } from "../../../plugin/shared/outbound/github-fetch.ts";
 import {
   commandPublication,
@@ -228,24 +228,23 @@ const STEPS: Record<string, () => Promise<boolean>> = {
       sent.push(args);
       return "";
     };
-    await hostingFor(dir, gh)?.rerun(7);
+    const reason = await github(dir, gh, undefined, () => ({
+      PATH: process.env.PATH,
+      HOME: join(dir, "home"),
+      JIG_HOME: join(dir, "person"),
+    })).rerun(7);
+    if (said.length === 0) expect(reason).toBeNull();
     return sent.length > 0;
   },
-  "a write to a store that is no repository": async () =>
-    (await publicationRefusal({
-      system: "notion",
-      act: "Notion PATCH",
-      repositories: [],
-      nodes: [],
-    })) === null,
 };
 
 describe("a publication is proven again when it is made", () => {
   for (const [name, step] of Object.entries(STEPS))
     test(`${name} is sent while the target is unmanaged, and refused once it is managed`, async () => {
       install();
-      expect(await step()).toBe(true);
+      const sent = await step();
       expect(said).toEqual([]);
+      expect(sent).toBe(true);
       becomesManaged();
       expect(await step()).toBe(false);
       expect(said).toHaveLength(1);
@@ -312,6 +311,18 @@ describe("what the publication writes to is proven, not only the checkout", () =
         "id=PRRT_9",
       ]),
     ).toMatch(REFUSED);
+  });
+
+  test("a literal push URL rewritten to another repository", async () => {
+    await other();
+    install();
+    const literal = "https://github.com/acme/alias.git";
+    git(dir, [
+      "config",
+      "url.https://github.com/acme/other.git.insteadOf",
+      literal,
+    ]);
+    expect(await runs(["git", "push", literal, "HEAD"])).toMatch(REFUSED);
   });
 
   test("a repository named by an option, a variable, a route or an address", async () => {
@@ -425,6 +436,30 @@ describe("the guard and the run it lets through", () => {
 describe("what cannot be told is refused", () => {
   const REFUSED = /^authority-unverified: /;
 
+  test("refuses a GraphQL write whose complete targets cannot be read", async () => {
+    install();
+    const query =
+      'mutation { resolveReviewThread(input: {threadId: "T_1"}) { clientMutationId } second: resolveReviewThread(input: {threadId: "T_2"}) { clientMutationId } }';
+    expect(
+      await runs(["gh", "api", "graphql", "-f", `query=${query}`]),
+    ).toMatch(REFUSED);
+  });
+
+  test.each(["notion", "store"] as const)(
+    "refuses an unbound %s write",
+    async (system) => {
+      install();
+      expect(
+        await publicationRefusal({
+          system,
+          act: "append",
+          repositories: [],
+          nodes: [],
+        }),
+      ).toMatchObject({ code: "authority-unverified" });
+    },
+  );
+
   test("a command that cannot be read", async () => {
     install();
     for (const argv of [
@@ -440,7 +475,7 @@ describe("what cannot be told is refused", () => {
         "-f",
         `query=${MUTATION.replaceAll("$id", "$t")}`,
         "-f",
-        "t=PRRT_9",
+        "unrelatedId=PRRT_9",
       ],
     ])
       expect(await runs(argv)).toMatch(REFUSED);
@@ -501,6 +536,14 @@ describe("a run that jig run started", () => {
     expect(await runs(["git", "push"])).toBe("sent");
   });
 
+  test("refuses a replacement repository at the same address", async () => {
+    const original = await launched();
+    const replaced = original.replaceAll('"1001"', '"9999"');
+    expect(replaced).not.toBe(original);
+    install({ [LAUNCH_PROOF]: replaced });
+    expect(await runs(["git", "push"])).toContain("is not what it was");
+  });
+
   test("is refused when that repository is another one by now", async () => {
     const proof = (await launched())
       .replace(".jig-hub", "x")
@@ -539,22 +582,23 @@ describe("which commands publish", () => {
       ]);
   });
 
-  test("an ID that is no thing written to is left out", () => {
+  test("resolves variables used by the mutation, including every label", () => {
     const document =
-      'mutation($i: X!) { set(input: $i, labelId: "LA_1", clientMutationId: "c") { x } }';
+      "mutation($i: AddLabelsToLabelableInput!) { addLabelsToLabelable(input: $i) { clientMutationId } }";
     expect(
       commandPublication(["gh", "api", "graphql", "--input", "-"], {
         stdin: JSON.stringify({
           query: document,
           variables: {
+            unusedId: "I_unused",
             i: {
-              issueId: "I_1",
-              labelIds: ["LA_2"],
-              fields: [{ fieldId: "F_1", singleSelectOptionId: "O_1" }],
+              labelableId: "I_1",
+              labelIds: ["LA_1", "LA_2"],
+              clientMutationId: "not-a-node",
             },
           },
         }),
       })?.nodes,
-    ).toEqual(["I_1", "LA_2", "LA_1"]);
+    ).toEqual(["I_1", "LA_1", "LA_2"]);
   });
 });

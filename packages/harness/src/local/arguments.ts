@@ -48,7 +48,7 @@ function checkoutRepository(own: readonly Remote[]): Outcome<Remote> {
     ? ok({ host: only.host, owner: only.owner, name: only.name })
     : refuse(
         "invalid-request",
-        "a number alone is about the checkout's repository, and this checkout has more than one; name it as owner/repo#N",
+        "a number alone is about the checkout's repository, and this workflow needs one repository, and this checkout has more than one",
       );
 }
 
@@ -90,6 +90,10 @@ function pullTarget(
       `${JSON.stringify(unknown)} is not an option of ${workflow}`,
     );
   const [text, ...extra] = args.filter((argument) => !argument.startsWith("-"));
+  if (pullAs === "number") {
+    const only = checkoutRepository(own);
+    if (!only.ok) return only;
+  }
   // The checkout's repositories are proven for every run; which of their pull requests it is, the skill finds.
   if (text === undefined && least === 0) return ok({ args, targets: [] });
   if (text === undefined || extra.length > 0)
@@ -158,14 +162,27 @@ function checkoutArguments(
 ): Outcome<Named> {
   const named = argumentTargets(args, hosts, [GITHUB], "paths");
   if (!named.ok) return named;
+  const qualified = args.flatMap((argument) => {
+    const match = SHORT.exec(argument) ?? ADDRESS.exec(argument);
+    if (match === null) return [];
+    return [
+      {
+        host: GITHUB,
+        owner: match[1] ?? "",
+        name: match[2] ?? "",
+        pull: Number(match[3]),
+      },
+    ];
+  });
+  const targets = [...named.value, ...qualified];
   const pulls = pullsIn(args);
-  if (pulls.length === 0) return ok({ args, targets: named.value });
+  if (pulls.length === 0) return ok({ args, targets });
   const repository = checkoutRepository(own);
   return repository.ok
     ? ok({
         args,
         targets: [
-          ...named.value,
+          ...targets,
           ...pulls.map((pull) => ({ ...repository.value, pull })),
         ],
       })
