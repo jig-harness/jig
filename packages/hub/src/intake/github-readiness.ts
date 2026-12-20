@@ -114,15 +114,8 @@ function dashboardMerge(root: Json): Pick<MergePolicy, "dashboardMerge"> {
     return {};
   const paths =
     merge?.protected_paths === undefined ? [] : strings(merge.protected_paths);
-  const check = merge?.check ?? "always";
-  if (!paths || paths.length > 200 || (check !== "always" && check !== "none"))
-    return {};
-  return {
-    dashboardMerge: {
-      protectedGlobs: paths,
-      checkRequired: check === "always",
-    },
-  };
+  if (!paths || paths.length > 200) return {};
+  return { dashboardMerge: { protectedGlobs: paths, checkRequired: true } };
 }
 
 function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {

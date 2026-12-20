@@ -918,7 +918,7 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
 - **Hub instance / Subject:** Listener-bound `instanceId` · the `requestId` of one merge wish
 - **Permission:** `work.merge` or `work.operate` on the repository, `principalKind: human`; anyone who may stop the work may withdraw another person's wish
-- **Preconditions:** Same-origin session with exact `Origin` and `X-Jig-Csrf`. No expected revision, so a moving pull request never blocks a withdrawal
+- **Preconditions:** Same-origin dashboard session with exact `Origin` and `X-Jig-Csrf`, using the same front or browser proof as `merge.wish`. No expected revision, so a moving pull request never blocks a withdrawal
 - **State transition / Durable decision point:** Ends the wish with the reason `withdrawn` and returns `request.recorded`. Withdrawal and `effect.consume` commit in the same partition, so one of them comes first: once the merge effect is consumed the answer is `409 already-consumed`. A wish that has already ended returns `request.recorded` again
 - **Allowed effects:** Cancels a running merge check through `OP-WORK-10` and abandons an unconsumed reservation through `OP-EFF-08`
 - **Transport / Route & Proof:** `POST /feed/merge/withdraw` (`feed`/`auth`)
