@@ -345,7 +345,7 @@ test("a newer report of another history releases the superseded pages", () => {
   });
 });
 
-test("an abandoned snapshot is released a day after its last page", () => {
+test("an abandoned page is released a day after the Hub received it", () => {
   withStore(({ save, retained }) => {
     const [first] = historyPages(11);
     expect(save([first]).ok).toBe(true);
@@ -400,6 +400,42 @@ test.each([
     });
   },
 );
+
+test("pages of another split do not keep a leftover page past its day", () => {
+  withStore(({ save, events }) => {
+    const HOUR_MS = 3_600_000;
+    const split = (revision: number, pages: Events[]) =>
+      pages.map((body, page) =>
+        report(revision + page, body, {
+          digest: historyDigest(),
+          page,
+          totalPages: pages.length,
+        }),
+      );
+    const original = split(11, [[approval], [dismissal], []]);
+    for (const page of [...original, ...original.slice(1, 2)])
+      expect(save([page]).ok).toBe(true);
+    // Each report sends its pages apart, so its first page is recorded alone.
+    const complete = [6, 12, 18, 24, 30].map((hours) =>
+      split(20 + hours, [[approval, dismissal], [], []])
+        .map((page) => save([page], "reader", NOW_MS + hours * HOUR_MS).ok)
+        .every(Boolean),
+    );
+    expect(complete).toEqual([false, false, false, false, true]);
+    expect(events()).toEqual([[10], [12]]);
+  });
+});
+
+test("a history completed by its earliest observed page keeps later events", () => {
+  withStore(({ save, events }) => {
+    const [first, last] = historyPages(11);
+    expect(save([{ ...last, observedAtMs: 12 }]).ok).toBe(true);
+    expect(save([{ ...first, observedAtMs: 11, sourceRevision: 13 }]).ok).toBe(
+      true,
+    );
+    expect(events()).toEqual([[10], [12]]);
+  });
+});
 
 test("pages newer than the superseding report wait for a fresh copy of the others", () => {
   withStore(({ save, retained, events }) => {

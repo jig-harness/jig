@@ -290,23 +290,25 @@ most:
 | One source partition | 4,096 | 32 MiB |
 
 Past a bound, keep the snapshots that received a page most recently and fit,
-and drop the others whole. Dropping is chosen over refusing the batch because a refused
-page would stop the connector's other reports. A dropped snapshot, or one
-larger than the bound, never yields an assembled history until all its pages
-arrive again within the bound. The observations that carried its pages stand
-with their `partial` coverage.
+and drop the others whole. Dropping is chosen over refusing the batch because a
+refused page would stop the connector's other reports. A dropped snapshot, or
+one larger than the bound, never yields an assembled history until all its
+pages arrive again within the bound. The observations that carried its pages
+stand with their `partial` coverage.
 
 Release the pages of a snapshot when:
 
-- it completes and its events are recorded;
+- it completes and its events are recorded; or
 - a newer connector observation of the pull that does not belong to the same
   snapshot supersedes it. A page that arrives after that observation is
   held within the same bounds, and is released when its snapshot turns out
-  to be complete but superseded; or
-- it is abandoned: the Hub recorded its latest page more than 24 hours before
-  a later batch that it records for the partition. Release it before retaining
-  that batch's pages, so that a leftover page cannot refuse its history's
-  reports for longer than that.
+  to be complete but superseded.
+
+Release each page that the Hub received more than 24 hours before a later batch
+that it records for the partition, whatever the age of its snapshot's other
+pages. Release it before retaining that batch's pages, so that a leftover page
+cannot refuse its history's reports for longer than that. An incomplete
+snapshot delivered over a longer time needs a fresh copy of its released pages.
 
 Of a snapshot only partly older than the superseding observation, release the
 older pages and keep the newer ones, which a fresh copy of the others can

@@ -29,7 +29,7 @@ export interface BatchReporter {
 /** What one credential may hold of histories the Hub cannot use yet. */
 const PULL_BOUND = { pages: 1024, bytes: 8 * MEBIBYTE };
 const PARTITION_BOUND = { pages: 4096, bytes: 32 * MEBIBYTE };
-/** A snapshot that received no page for this long is abandoned. */
+/** A page whose snapshot did not complete in this time is abandoned. */
 const ABANDONED_AFTER_MS = 86_400_000;
 
 function invalid(): never {
@@ -191,10 +191,11 @@ export function releaseSupersededPages(
 }
 
 /**
- * Release every snapshot abandoned by `recordedAtMs`. Run this before retaining
- * a batch's pages: a leftover page could otherwise refuse each later report of
- * its history. Ages count from the Hub's receipt of a page, since a connector
- * may deliver a page long after it observed it.
+ * Release every page abandoned by `recordedAtMs`. Run this before retaining a
+ * batch's pages: a leftover page could otherwise refuse each later report of
+ * its history. Each page ages by itself, so that newer pages of its snapshot do
+ * not keep it, and from the Hub's receipt of it, since a connector may deliver
+ * a page long after it observed it.
  */
 export function releaseAbandonedPages(
   tx: Queries,
@@ -202,9 +203,8 @@ export function releaseAbandonedPages(
   recordedAtMs: number,
 ) {
   tx.run(sql`DELETE FROM event_record
-  WHERE p=${partition} AND family='connector-slice' AND entity IN (
-    SELECT entity FROM event_record WHERE p=${partition} AND family='connector-slice'
-    GROUP BY entity HAVING MAX(occurred_ms)<${recordedAtMs - ABANDONED_AFTER_MS})`);
+  WHERE p=${partition} AND family='connector-slice'
+  AND occurred_ms<${recordedAtMs - ABANDONED_AFTER_MS}`);
 }
 
 function fits(
