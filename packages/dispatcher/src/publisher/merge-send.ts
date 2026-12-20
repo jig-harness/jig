@@ -55,7 +55,7 @@ export function publisherMergeCycle(
       const repo = payload.step === "poll" ? payload.forRepository : undefined;
       if (repo) {
         const next =
-          reply.step === "prepare"
+          reply.step === "prepare" || reply.step === "verify"
             ? reply.target.requestId
             : reply.step === "idle"
               ? reply.nextRequestId

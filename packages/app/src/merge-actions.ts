@@ -3,6 +3,7 @@
 import type { MergeControl, MergeWishRequest } from "@jig/protocol/contract";
 import { h, replaceWithFocus, sourceLink } from "./dom.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
+import { mergeBranchQueue } from "./merge-branch-queue.ts";
 import {
   type Confirmation,
   confirmation,
@@ -563,6 +564,7 @@ export class MergeActions {
       h("p", "", this.#note || message),
       ...(item ? this.#actions(item) : []),
       ...this.#retryButton(),
+      ...mergeBranchQueue(item),
     );
   }
 }

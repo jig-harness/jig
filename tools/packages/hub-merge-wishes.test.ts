@@ -1102,3 +1102,103 @@ test("a later ready switch gets the next bounded publisher page", async () => {
     payload: { step: "prepare", target: { prNumber: 58 } },
   });
 });
+
+test("an uncertain merge blocks only its base and the next press needs the new comparison", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers, signed } = await configuredPublisher(scratch, hub);
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), { paths: ["widget.ts"], behind: true });
+  await newWish(hub, headers, "oldest-switch", "when-ready");
+  const add = async (prNumber: number, ref: string) => {
+    scratch.advance(1);
+    await keep(hub, scratch.clock.now(), {
+      prNumber,
+      ref,
+      paths: ["widget.ts"],
+    });
+    const workId = `pull:github.com:1001:${prNumber}`;
+    const [control] = (await show(hub, headers, [workId])).items;
+    assert(control);
+    const added = await browserPost(
+      hub,
+      headers,
+      "wish",
+      wish(control.evidenceRevision, {
+        workId,
+        prNumber,
+        expectedBaseRef: ref,
+        idempotencyKey: `press-${prNumber}`,
+      }),
+    );
+    expect(added.status).toBe(200);
+    const [current] = (await show(hub, headers, [workId])).items;
+    assert(current?.wish);
+    return current.wish.requestId;
+  };
+  const main = await add(8, "main");
+  const next = await add(9, "main");
+  const release = await add(10, "release");
+  const reserve = (requestId: string) =>
+    signed({ step: "reserve", requestId, evidence: EVIDENCE });
+  expect(await signed(publisherPoll)).toMatchObject({
+    payload: { step: "prepare", target: { requestId: main } },
+  });
+  const held = await reserve(main);
+  expect(held).toMatchObject({ status: 200, payload: { step: "reserved" } });
+  const { reservation } = held.payload as { reservation: string };
+  expect((await reserve(next)).status).not.toBe(200);
+
+  expect(
+    await signed({
+      step: "consume",
+      requestId: main,
+      evidence: EVIDENCE,
+      reservation,
+    }),
+  ).toMatchObject({ status: 200, payload: { step: "admitted" } });
+  expect(await signed(publisherPoll)).toMatchObject({
+    payload: { step: "verify", target: { requestId: main } },
+  });
+  expect(
+    await signed({ ...publisherPoll, afterRequestId: main }),
+  ).toMatchObject({
+    payload: { step: "prepare", target: { requestId: release } },
+  });
+  const differentBase = await reserve(release);
+  expect(differentBase).toMatchObject({
+    status: 200,
+    payload: { step: "reserved" },
+  });
+  expect((await reserve(next)).status).not.toBe(200);
+
+  expect(
+    (await firstControl(hub, headers)).baseQueue?.entries.map(
+      ({ prNumber }) => prNumber,
+    ),
+  ).toEqual([8, 9, 7]);
+
+  const newBase = "d".repeat(40);
+  expect(
+    await signed({
+      step: "settle",
+      requestId: main,
+      reservation,
+      outcome: { kind: "merged", mergeCommitSha: newBase },
+    }),
+  ).toMatchObject({ status: 200 });
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), {
+    prNumber: 9,
+    base: newBase,
+    paths: ["widget.ts"],
+  });
+  expect((await reserve(next)).status).not.toBe(200);
+  const [changed] = (await show(hub, headers, ["pull:github.com:1001:9"]))
+    .items;
+  expect(changed?.wish).toMatchObject({
+    stage: "ended",
+    endReason: "base-changed",
+  });
+  expect(changed?.button).toBe("merge");
+});

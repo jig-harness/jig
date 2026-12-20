@@ -8,6 +8,7 @@ import {
   readEnrollments,
   type StoredEnrollment,
 } from "./enrollment-records.ts";
+import { branchWishes } from "./merge-branch.ts";
 import {
   currentMergeWish,
   readMergeWish,
@@ -286,6 +287,35 @@ function fullMergeDetails(
   };
 }
 
+function baseQueue(
+  db: Queries,
+  target: Pull,
+  scope: MergeDecisionScope,
+): MergeControl["baseQueue"] {
+  const { item } = target.pull;
+  const { nowMs, epoch } = scope;
+  const baseRef = item.approval?.baseRef;
+  if (!baseRef || !scope.access.capabilities.includes("work.merge"))
+    return undefined;
+  const records = branchWishes(db, target.repoId, baseRef, nowMs, epoch);
+  const items = workItemOperations(db, () => nowMs);
+  const entries = records.slice(0, 20).flatMap((record) => {
+    const peer = items.workItem(record.pullId, [item.repositoryId])?.item;
+    if (!peer?.prNumber) return [];
+    const { stage } = liveMergeWish(db, record, peer, scope);
+    if (stage === "ended" || stage === "merged") return [];
+    return [
+      {
+        workId: record.pullId,
+        prNumber: peer.prNumber,
+        stage,
+        ...(peer.title ? { title: peer.title } : {}),
+      },
+    ];
+  });
+  return { entries, more: records.length > 20 };
+}
+
 export function describeMergePull(
   db: Queries,
   target: Pull,
@@ -306,6 +336,7 @@ export function describeMergePull(
   const stored = readMergeWish(db, pull.workId);
   const wish = stored && liveMergeWish(db, stored, item, scope);
   const controls = controlsFor(db, target, scope, readiness, check, full);
+  const queue = full ? baseQueue(db, target, scope) : undefined;
   const active =
     wish &&
     controls.unavailable !== "not-permitted" &&
@@ -314,6 +345,7 @@ export function describeMergePull(
   return {
     ...identity,
     ...(full ? fullMergeDetails(target, scope) : {}),
+    ...(queue ? { baseQueue: queue } : {}),
     workId: work.workId,
     evidenceRevision,
     ...(approval ? { baseRef: approval.baseRef } : {}),

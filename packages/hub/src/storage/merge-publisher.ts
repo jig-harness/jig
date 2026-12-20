@@ -12,6 +12,12 @@ import {
   unchanged,
 } from "./connection.ts";
 import {
+  flightIn,
+  flightRank,
+  mergePriority,
+  unresolvedMerge,
+} from "./merge-branch.ts";
+import {
   canSendWish,
   type MergeDecisionScope,
   type MergeRepository,
@@ -183,14 +189,12 @@ function candidates(
   return db.all<{ body: string; request_id: string }>(sql`
     WITH ordered AS (
       SELECT body, request_id, pull_id,
-        CASE json_extract(body,'$.wish.stage') WHEN 'verifying' THEN 0 WHEN 'needs-person' THEN 0 ELSE 1 END AS flight,
-        CASE json_extract(body,'$.wish.mode') WHEN 'when-ready' THEN 1 ELSE 0 END AS priority,
+        ${flightRank(nowMs, epoch)} AS flight,
+        ${mergePriority} AS priority,
         CAST(json_extract(body,'$.wish.askedAtMs') AS INTEGER) AS asked
       FROM merge_wish WHERE p='work'
       AND json_extract(body,'$.repoId') IN (SELECT value FROM json_each(${canonicalJson(repositories)}))
-      AND ((json_extract(body,'$.wish.stage')='verifying' OR
-        (json_extract(body,'$.wish.stage')='needs-person' AND json_extract(body,'$.send.acknowledged') IS NULL))
-        OR (json_extract(body,'$.wish.stage') IN ('waiting','sending')
+      AND (${unresolvedMerge} OR (json_extract(body,'$.wish.stage') IN ('waiting','sending')
           AND CAST(json_extract(body,'$.epoch') AS INTEGER)=${epoch}
           AND CAST(json_extract(body,'$.wish.endsAtMs') AS INTEGER)>${nowMs}
           AND COALESCE(CAST(json_extract(body,'$.send.retryAfter') AS INTEGER),0)<=${nowMs}))
@@ -198,28 +202,9 @@ function candidates(
       SELECT flight, priority, asked, pull_id FROM ordered WHERE request_id=${afterRequestId ?? null}
     )
     SELECT body, request_id FROM ordered
-      WHERE flight=0 OR NOT EXISTS (SELECT 1 FROM marker)
+      WHERE NOT EXISTS (SELECT 1 FROM marker)
         OR (flight, priority, asked, pull_id) > (SELECT flight, priority, asked, pull_id FROM marker)
       ORDER BY flight, priority, asked, pull_id LIMIT ${PAGE_SIZE + 1}`);
-}
-
-function flightIn(
-  db: Queries,
-  record: StoredMergeWish,
-  nowMs: number,
-  epoch: number,
-) {
-  return (
-    db.all(sql`SELECT 1 FROM merge_wish WHERE p='work' AND pull_id<>${record.pullId}
-    AND json_extract(body,'$.repoId')=${record.repoId}
-    AND ((json_extract(body,'$.wish.stage')='verifying' OR
-      (json_extract(body,'$.wish.stage')='needs-person' AND json_extract(body,'$.send.acknowledged') IS NULL))
-      OR (json_extract(body,'$.wish.stage')='sending'
-        AND CAST(json_extract(body,'$.epoch') AS INTEGER)=${epoch}
-        AND CAST(json_extract(body,'$.wish.endsAtMs') AS INTEGER)>${nowMs}
-        AND CAST(json_extract(body,'$.send.until') AS INTEGER)>${nowMs})) LIMIT 1`)
-      .length > 0
-  );
 }
 
 function poll(
@@ -285,9 +270,9 @@ function offerWish(
   if (!access) return endAccess(db, record, nowMs);
   if (!enabled || (stage === "sending" && (record.send?.until ?? 0) > nowMs))
     return undefined;
-  const blocked =
-    flights.get(record.repoId) ?? flightIn(db, record, nowMs, epoch);
-  flights.set(record.repoId, blocked);
+  const branch = JSON.stringify([record.repoId, record.baseRef]);
+  const blocked = flights.get(branch) ?? flightIn(db, record, nowMs, epoch);
+  flights.set(branch, blocked);
   if (!blocked && liveEvidence(db, record, context, access))
     return { ...unchanged, payload: { step: "prepare", target } };
   return undefined;

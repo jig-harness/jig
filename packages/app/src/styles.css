@@ -782,3 +782,14 @@ pre.command-text { margin: 0; max-height: 320px; overflow: auto; overflow-wrap: 
   gap: .5rem;
   margin-top: 1rem;
 }
+
+.merge-branch-queue {
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.merge-branch-queue :is(h3, p) { margin: 0; }
+.merge-branch-queue ol { margin: 8px 0 0; padding-inline-start: 22px; }
+.merge-branch-queue li { padding-block: 4px; }

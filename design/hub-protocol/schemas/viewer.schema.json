@@ -3177,6 +3177,50 @@
           },
           "additionalProperties": false
         },
+        "baseQueue": {
+          "type": "object",
+          "required": ["more", "entries"],
+          "properties": {
+            "more": {
+              "type": "boolean"
+            },
+            "entries": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["workId", "prNumber", "stage"],
+                "properties": {
+                  "workId": {
+                    "$ref": "common.schema.json#/$defs/subjectId"
+                  },
+                  "prNumber": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 99999999
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "stage": {
+                    "enum": [
+                      "waiting",
+                      "checking",
+                      "sending",
+                      "verifying",
+                      "needs-person"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "maxItems": 20
+            }
+          },
+          "additionalProperties": false
+        },
         "releases": {
           "type": "array",
           "items": {
