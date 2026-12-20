@@ -12,6 +12,7 @@ import {
   unchanged,
 } from "./connection.ts";
 import {
+  baseAdvanced,
   flightIn,
   flightRank,
   mergePriority,
@@ -273,7 +274,11 @@ function offerWish(
   const branch = JSON.stringify([record.repoId, record.baseRef]);
   const blocked = flights.get(branch) ?? flightIn(db, record, nowMs, epoch);
   flights.set(branch, blocked);
-  if (!blocked && liveEvidence(db, record, context, access))
+  if (
+    !blocked &&
+    !baseAdvanced(db, record) &&
+    liveEvidence(db, record, context, access)
+  )
     return { ...unchanged, payload: { step: "prepare", target } };
   return undefined;
 }
@@ -303,7 +308,8 @@ function decideSend(
   if (
     !evidence ||
     evidence.fingerprint !== request.evidence ||
-    flightIn(db, stored, nowMs, epoch)
+    flightIn(db, stored, nowMs, epoch) ||
+    baseAdvanced(db, stored)
   )
     return refuse("stale-revision");
   if (request.step === "consume")

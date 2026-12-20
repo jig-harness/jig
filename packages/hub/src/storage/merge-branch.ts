@@ -41,6 +41,18 @@ export function flightIn(
   );
 }
 
+/** Once GitHub confirms our merge, a cached comparison to its former base
+ * cannot admit another write, even if a forge read is also briefly stale. */
+export function baseAdvanced(db: Queries, record: StoredMergeWish): boolean {
+  return (
+    db.all(sql`SELECT 1 FROM merge_wish
+    WHERE ${branch(record.repoId, record.baseRef)} AND pull_id<>${record.pullId}
+    AND json_extract(body,'$.wish.stage')='merged'
+    AND CAST(json_extract(body,'$.wish.settledAtMs') AS INTEGER)>=${record.wish.askedAtMs}
+    AND json_extract(body,'$.baseSha')=${record.baseSha} LIMIT 1`).length > 0
+  );
+}
+
 /** The projection and the publisher rank the same records the same way. */
 export function branchWishes(
   db: Queries,

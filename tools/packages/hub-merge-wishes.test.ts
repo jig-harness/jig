@@ -1110,11 +1110,14 @@ test("an uncertain merge blocks only its base and the next press needs the new c
   scratch.advance(1);
   await keep(hub, scratch.clock.now(), { paths: ["widget.ts"], behind: true });
   await newWish(hub, headers, "oldest-switch", "when-ready");
-  const add = async (prNumber: number, ref: string) => {
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), { paths: ["widget.ts"] });
+  const add = async (prNumber: number, ref: string, base = BASE) => {
     scratch.advance(1);
     await keep(hub, scratch.clock.now(), {
       prNumber,
       ref,
+      base,
       paths: ["widget.ts"],
     });
     const workId = `pull:github.com:1001:${prNumber}`;
@@ -1128,7 +1131,7 @@ test("an uncertain merge blocks only its base and the next press needs the new c
         workId,
         prNumber,
         expectedBaseRef: ref,
-        idempotencyKey: `press-${prNumber}`,
+        idempotencyKey: `press-${prNumber}-${base[0]}`,
       }),
     );
     expect(added.status).toBe(200);
@@ -1170,6 +1173,16 @@ test("an uncertain merge blocks only its base and the next press needs the new c
     status: 200,
     payload: { step: "reserved" },
   });
+  const releaseReservation = (differentBase.payload as { reservation: string })
+    .reservation;
+  expect(
+    await signed({
+      step: "consume",
+      requestId: release,
+      evidence: EVIDENCE,
+      reservation: releaseReservation,
+    }),
+  ).toMatchObject({ status: 200, payload: { step: "admitted" } });
   expect((await reserve(next)).status).not.toBe(200);
 
   expect(
@@ -1187,6 +1200,8 @@ test("an uncertain merge blocks only its base and the next press needs the new c
       outcome: { kind: "merged", mergeCommitSha: newBase },
     }),
   ).toMatchObject({ status: 200 });
+  // The PR snapshot can still look ready immediately after GitHub settles.
+  expect((await reserve(next)).status).not.toBe(200);
   scratch.advance(1);
   await keep(hub, scratch.clock.now(), {
     prNumber: 9,
@@ -1201,4 +1216,6 @@ test("an uncertain merge blocks only its base and the next press needs the new c
     endReason: "base-changed",
   });
   expect(changed?.button).toBe("merge");
+  const reconfirmed = await add(9, "main", newBase);
+  expect(await reserve(reconfirmed)).toMatchObject({ status: 200 });
 });
