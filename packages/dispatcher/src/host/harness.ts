@@ -128,25 +128,33 @@ export async function startHarness(release: HarnessRelease, cwd: string) {
     return id;
   }
 
-  /** Answer what the harness asks until it answers the order. */
-  async function answer(
+  /** Answer the harness's question for what the snapshot says now. */
+  async function refreshed(
     { workId, attempt }: Order,
     refresh: () => Promise<Delivery>,
+    asked: string,
+  ) {
+    try {
+      const snapshot = await refresh();
+      send("worker.evidence.updated", { workId, attempt, snapshot }, asked);
+    } catch (error) {
+      const said = error instanceof Error ? error.message : "unknown";
+      const reason = said.slice(0, 256);
+      send("error", { code: "dependency-unavailable", reason }, asked);
+    }
+  }
+
+  /** Answer what the harness asks until it answers the order. */
+  async function answer(
+    order: Order,
+    refresh: () => Promise<Delivery>,
   ): Promise<Answer> {
+    const { workId, attempt } = order;
     for (;;) {
       const frame = await next();
       if (frame === undefined) return { kind: "ended" };
       if (isWorkerEvidenceRefreshRequest(frame)) {
-        try {
-          const snapshot = await refresh();
-          const updated = { workId, attempt, snapshot };
-          send("worker.evidence.updated", updated, frame.id);
-        } catch (error) {
-          const said = error instanceof Error ? error.message : "unknown";
-          const reason = said.slice(0, 256);
-          const failure = { code: "dependency-unavailable", reason };
-          send("error", failure, frame.id);
-        }
+        await refreshed(order, refresh, frame.id);
       } else if (isPickupProposedReply(frame)) {
         const { payload } = frame;
         if (payload.workId === workId && payload.attempt === attempt)

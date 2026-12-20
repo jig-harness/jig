@@ -45,17 +45,30 @@ export function keepLease(
 ) {
   const over = new AbortController();
   let wake = new AbortController();
-  let { endsAtMs } = grant;
+  let cutoff: ReturnType<typeof setTimeout> | undefined;
+
+  /** End the work in time for its cleanup, also while the hub is being asked. */
+  function runsUntil(endsAtMs: number) {
+    clearTimeout(cutoff);
+    cutoff = setTimeout(
+      () => {
+        over.abort();
+        stop("lease-expired");
+      },
+      Math.max(0, endsAtMs - MARGIN_MS - clock.now()),
+    );
+  }
 
   /** How long until the next renewal, or undefined when the work must stop. */
   async function renew(): Promise<number | undefined> {
     try {
       const renewal = await hub.renew(grant);
+      if (over.signal.aborted) return undefined;
       if (renewal.status !== "renewed") {
         stop(CANCELS[renewal.status]);
         return undefined;
       }
-      endsAtMs = renewal.endsAtMs;
+      runsUntil(renewal.endsAtMs);
       return RENEW_MS;
     } catch (error) {
       if (mayAnswerLater(error)) return RETRY_MS;
@@ -66,25 +79,24 @@ export function keepLease(
 
   async function keep() {
     let waitMs: number | undefined = RENEW_MS;
-    while (waitMs !== undefined && !over.signal.aborted) {
-      const leftMs = endsAtMs - MARGIN_MS - clock.now();
-      if (leftMs <= 0) return stop("lease-expired");
+    while (waitMs !== undefined) {
+      await pause(waitMs, AbortSignal.any([over.signal, wake.signal]));
+      if (over.signal.aborted) return;
+      // Replaced before the hub is asked: its answer may be older than a wish
+      // that comes meanwhile.
       wake = new AbortController();
-      await pause(
-        Math.min(waitMs, leftMs),
-        AbortSignal.any([over.signal, wake.signal]),
-      );
-      if (!over.signal.aborted && clock.now() < endsAtMs - MARGIN_MS)
-        waitMs = await renew();
+      waitMs = await renew();
     }
   }
 
+  runsUntil(grant.endsAtMs);
   const ended = keep();
   return {
     /** Ask the hub now whether the work may go on. */
     renewNow: () => wake.abort(),
     async [Symbol.asyncDispose]() {
       over.abort();
+      clearTimeout(cutoff);
       await ended;
     },
   };

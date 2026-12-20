@@ -273,6 +273,11 @@ lease each minute while the order runs. When the Hub says stop, when the lease
 cannot be renewed in time, or when the dispatcher is asked to end, it cancels
 the order, waits until nothing of it runs, and gives the lease back.
 
+**This build claims nothing yet.** A launch must first be reserved with the Hub,
+and the dispatcher has no part that does so. It follows the feed and logs that
+reason for each offer. The rest of this section describes what it does once it
+can reserve.
+
 This runs on Linux. Describe the host in a file, with every program by its
 absolute path:
 
@@ -324,7 +329,7 @@ The unit is the last guard against an agent that cannot be stopped. `systemctl
 or after a minute, systemd kills every process that is left in the unit,
 whatever group or session it moved to. The same happens when the dispatcher is
 killed or stops because it could not account for a process, and only then does
-systemd start it again. Started outside the unit, the loop has no such guard.
+systemd start it again. Without that guard `run` refuses to start.
 
 Each step is on disk before it is taken, so a new dispatcher knows what the
 last one may have done. It never continues an attempt: it ends what is left,

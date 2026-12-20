@@ -111,9 +111,9 @@ export const EXTRA_MODULES: ReadonlyMap<string, ExtraModules> = new Map([
   [
     "@jig/dispatcher",
     {
-      modules: ["child_process"],
+      modules: ["child_process", "bun:sqlite"],
       reason:
-        "the dispatcher starts the installed harness, and the git and gh that its configuration names by absolute path",
+        "the dispatcher starts the installed harness, and the git and gh that its configuration names by absolute path; a locked database file (bun:sqlite) keeps a second one out",
     },
   ],
   [

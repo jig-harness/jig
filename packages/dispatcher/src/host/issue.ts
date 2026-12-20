@@ -71,7 +71,7 @@ export async function readIssue(
     state: issue.state,
     labels: labels
       .map((name) => clip(name as string, LABEL_LIMIT))
-      .sort()
+      .sort((one, other) => (one < other ? -1 : 1))
       .slice(0, 64),
     title: clip(issue.title, TITLE_LIMIT) || "(no title)",
     body: clip(issue.body ?? "", BODY_LIMIT, CUT),

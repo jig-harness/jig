@@ -35,7 +35,6 @@ const REPO = "acme/app";
 const ITEM = 12;
 const WAIT_MS = 30_000;
 
-type Event = Record<string, unknown> & { event: string };
 export type Call = Record<string, unknown> & { call: string };
 
 /** The feed a test writes: each event once after the cursor, in held polls. */
@@ -119,12 +118,21 @@ function createClone(at: string) {
   return baseSha;
 }
 
-const readLines = <T>(file: string): T[] =>
+/** Whether a line names itself by a string under `key`. */
+const names =
+  <Key extends string>(key: Key) =>
+  (line: unknown): line is Record<string, unknown> & Record<Key, string> =>
+    typeof line === "object" &&
+    line !== null &&
+    typeof Reflect.get(line, key) === "string";
+
+const readLines = <T>(file: string, isLine: (line: unknown) => line is T) =>
   existsSync(file)
     ? readFileSync(file, "utf8")
         .split("\n")
         .filter(Boolean)
-        .map((line) => JSON.parse(line) as T)
+        .map((line): unknown => JSON.parse(line))
+        .filter(isLine)
     : [];
 
 const userManager = (...args: string[]) =>
@@ -240,7 +248,7 @@ export async function openExecutionHost(suite: Suite, name: string) {
   ];
   const eventIn = (output: string) => (event: string) =>
     eventually(`the event ${event}`, () =>
-      readLines<Event>(output).find((each) => each.event === event),
+      readLines(output, names("event")).find((each) => each.event === event),
     );
 
   /** Start the dispatcher as its unit does, under a name of this test's own. */
@@ -311,7 +319,7 @@ export async function openExecutionHost(suite: Suite, name: string) {
       newSha: baseSha,
       observedAtMs: scratch.clock.now(),
     }),
-    calls: () => readLines<Call>(callsFile),
+    calls: () => readLines<Call>(callsFile, names("call")),
     /** The attempt directories and worktrees that are left. */
     leftovers: () => [
       ...(existsSync(join(state, "attempts"))

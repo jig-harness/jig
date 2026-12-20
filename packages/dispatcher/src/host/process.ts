@@ -1,10 +1,10 @@
 // Scope: the programs the loop starts: git and gh, run to their end, and the
 // harness, named so that a later process can tell whether it still runs.
 import { execFile } from "node:child_process";
+import { Database, SQLiteError } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HostClock } from "../enrollment/hub-client.ts";
-import { readPrivate, writePrivate } from "../private-file.ts";
 
 const OUTPUT_LIMIT = 4 << 20;
 
@@ -47,13 +47,14 @@ const runs = ({ pid, start }: ProcessName) => startOf(pid) === start;
 
 /** Set by the unit, whose process list then holds this host's work alone. */
 export const IN_UNIT = "JIG_DISPATCHER_UNIT";
+export const isInUnit = () => process.env[IN_UNIT] !== undefined;
 const LEAVING_MS = 5_000;
 
 /** Make sure that nothing else is left in the unit. The harness cannot find a
  * process that left its group and emptied its environment, but it cannot leave
- * the unit. Outside a unit nobody can tell. */
+ * the unit. Outside one nobody can tell, so `run` starts only in its unit. */
 export async function aloneInUnit(clock: HostClock): Promise<void> {
-  if (process.env[IN_UNIT] === undefined) return;
+  if (!isInUnit()) return;
   const [, group = ""] = readFileSync("/proc/self/cgroup", "utf8")
     .trim()
     .split("::");
@@ -68,12 +69,19 @@ export async function aloneInUnit(clock: HostClock): Promise<void> {
   }
 }
 
-/** Keep a second dispatcher off this host's files while the first one runs. */
-export function holdAlone(path: string) {
-  const held = readPrivate(path);
-  if (held !== undefined && runs(JSON.parse(held)))
-    throw new StillRunning("The dispatcher of this hub already runs");
-  writePrivate(path, JSON.stringify(nameProcess(process.pid)));
+/** Keep a second dispatcher off this host's files until this is disposed. The
+ * file stays empty: what counts is its lock, which ends with the process. */
+export function holdAlone(path: string): Disposable {
+  const lock = new Database(path, { create: true });
+  try {
+    lock.run("BEGIN EXCLUSIVE");
+  } catch (error) {
+    lock.close();
+    if (error instanceof SQLiteError && error.code === "SQLITE_BUSY")
+      throw new StillRunning("The dispatcher of this hub already runs");
+    throw error;
+  }
+  return { [Symbol.dispose]: () => lock.close() };
 }
 
 async function isGone(name: ProcessName, withinMs: number, clock: HostClock) {

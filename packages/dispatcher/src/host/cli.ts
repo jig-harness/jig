@@ -14,7 +14,7 @@ import type { HostPorts } from "./attempt.ts";
 import { type HostConfig, readHostConfig } from "./config.ts";
 import { hostHub } from "./hub.ts";
 import { runHost } from "./loop.ts";
-import { holdAlone, StillRunning } from "./process.ts";
+import { holdAlone, isInUnit, StillRunning } from "./process.ts";
 import { openSlot } from "./slot.ts";
 import { hostUnit, REPLACED } from "./unit.ts";
 
@@ -40,7 +40,7 @@ export async function follow(
 ): Promise<void> {
   const state = openEnrollmentState(config.state, config.instance);
   const digest = measureProgram(import.meta.dir);
-  holdAlone(join(config.state, `${config.instance}.process.json`));
+  using _alone = holdAlone(join(config.state, `${config.instance}.lock`));
   const hub = hostHub(state, clock);
   const shutdown = new AbortController();
   for (const signal of ["SIGTERM", "SIGINT"] as const)
@@ -67,6 +67,11 @@ function perform(command: Command, file: string): Promise<void> | void {
   const config = readHostConfig(file);
   switch (command) {
     case "run":
+      if (!isInUnit())
+        throw new EnrollmentFailure(
+          "invalid-arguments",
+          "Only the unit starts the loop, because it ends what the loop cannot",
+        );
       return follow(config, { finish: () => Promise.resolve() });
     case "pause":
       writePrivate(config.pauseFile, "");

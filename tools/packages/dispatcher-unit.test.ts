@@ -25,6 +25,8 @@ import { readIssue } from "../../packages/dispatcher/src/host/issue.ts";
 import { keepLease } from "../../packages/dispatcher/src/host/lease.ts";
 import {
   endLeftover,
+  holdAlone,
+  IN_UNIT,
   nameProcess,
   ProgramFailed,
   StillRunning,
@@ -113,6 +115,16 @@ describe("the unit", () => {
   );
 });
 
+describe("the one dispatcher of a hub", () => {
+  test("keeps every other one out until it ends", () => {
+    const path = join(scratch, "hub.lock");
+    const first = holdAlone(path);
+    expect(() => holdAlone(path)).toThrow(StillRunning);
+    first[Symbol.dispose]();
+    holdAlone(path)[Symbol.dispose]();
+  });
+});
+
 describe("a harness an earlier dispatcher left", () => {
   const clock = { now: () => 0, sleep: (ms: number) => Bun.sleep(ms) };
   const start = async (ignores: string) => {
@@ -167,6 +179,37 @@ describe("a lease", () => {
       Promise.reject(new EnrollmentFailure("hub-unreachable", "No answer"));
     expect(await stopOf(silent)).toBe("lease-expired");
     expect(await stopOf(silent, true)).toBe("lease-expired");
+  });
+
+  test("that runs out while the hub is asked ends the work first", async () => {
+    const late = async (): Promise<Renewal> => {
+      await Bun.sleep(300);
+      return {
+        leaseId: "l",
+        status: "renewed",
+        endsAtMs: clock.now() + 90_000,
+      };
+    };
+    expect(await stopOf(late, true)).toBe("lease-expired");
+  });
+
+  test("is asked for again when a stop comes during a renewal", async () => {
+    const { promise: stopped, resolve } = Promise.withResolvers<string>();
+    const asked = Promise.withResolvers<void>();
+    let asks = 0;
+    const renew = async (): Promise<Renewal> => {
+      asks += 1;
+      const endsAtMs = clock.now() + 90_000;
+      if (asks > 1) return { leaseId: "l", status: "work-stopped", endsAtMs };
+      asked.resolve();
+      await Bun.sleep(20);
+      return { leaseId: "l", status: "renewed", endsAtMs };
+    };
+    await using lease = keepLease({ renew }, clock, grant(), resolve);
+    lease.renewNow();
+    await asked.promise;
+    lease.renewNow();
+    expect(await stopped).toBe("work-stopped");
   });
 
   test("of a host the hub revoked ends the work at once", async () => {
@@ -250,5 +293,18 @@ describe("a configuration", () => {
     expect(() => parseHostConfig({ ...config, ...edit })).toThrow(
       EnrollmentFailure,
     );
+  });
+
+  test("starts the loop only in the unit", () => {
+    const file = join(scratch, "host.json");
+    writeFileSync(file, JSON.stringify({ ...config, state: scratch }));
+    const main = join(import.meta.dir, "../../packages/dispatcher/src/main.ts");
+    const start = (...env: string[]) =>
+      run("env", ...env, process.execPath, main, "run", "--config", file);
+    const outside = start("-u", IN_UNIT);
+    expectSpawnExit(outside, 1, "run outside the unit");
+    const refusal = "Only the unit starts the loop";
+    expect(outside.stderr).toContain(refusal);
+    expect(start(`${IN_UNIT}=1`).stderr).not.toContain(refusal);
   });
 });
