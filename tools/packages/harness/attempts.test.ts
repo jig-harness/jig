@@ -208,6 +208,7 @@ describe.skipIf(process.platform !== "linux")("settling an attempt", () => {
     );
     expect(await settle()).toBeUndefined();
     expect(isAlive(child)).toBe(false);
+    expect(endedOf(id)).toMatchObject({ pids: [child] });
   });
 
   test.each<[string, (startTicks: number) => Partial<ProcessIdentity>]>([

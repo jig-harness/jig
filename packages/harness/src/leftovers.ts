@@ -24,6 +24,7 @@ import {
 } from "./attempts.ts";
 import { endMarked, MARK_ID, markOf } from "./marked.ts";
 import {
+  groupMembers,
   groupSurvives,
   ifThere,
   processIdentity,
@@ -238,7 +239,10 @@ function endingAgentGroup(
   if (leader === undefined || !groupSurvives(leader)) return { dying };
   // A guard may have already ended the leader while a child in its group
   // survives. The record owns that group until its settlement removes it.
-  const ended = [...dying, leader.pid];
+  // SIGKILL only starts the group's teardown. Keep every member in the
+  // witness set so clearSettled cannot remove the attempt while an unmarked
+  // child is still alive.
+  const ended = [...new Set([...dying, ...groupMembers(leader.pid)])];
   try {
     process.kill(-leader.pid, "SIGKILL");
   } catch (error) {

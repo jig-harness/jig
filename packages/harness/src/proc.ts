@@ -39,11 +39,16 @@ const statOf = (pid: number) => ifThere(() => readStat(pid));
 export const startOf = (pid: number): number | undefined =>
   statOf(pid)?.startTicks;
 
-/** Whether a process group still has a member after its leader has ended. */
-export const groupExists = (group: number): boolean =>
+/** The members of a process group that `/proc` can still see. */
+export const groupMembers = (group: number): number[] =>
   readdirSync("/proc")
     .filter((entry) => /^\d+$/.test(entry))
-    .some((entry) => statOf(Number(entry))?.group === group);
+    .map(Number)
+    .filter((pid) => statOf(pid)?.group === group);
+
+/** Whether a process group still has a member after its leader has ended. */
+export const groupExists = (group: number): boolean =>
+  groupMembers(group).length > 0;
 
 /**
  * Whether the group the recorded leader `identity` led still belongs to the
