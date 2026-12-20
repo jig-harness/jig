@@ -129,16 +129,6 @@ class ApprovalEnded extends Error {
   override name = "ApprovalEnded";
 }
 
-function approvalEnded(effect: PublishEffect, outcome: EffectOutcome): boolean {
-  return (
-    effect.effectKind === "git.push" &&
-    !!effect.target.publicationDecisionId &&
-    outcome.state === "not-started" &&
-    outcome.reported &&
-    outcome.code === "proposal-mismatch"
-  );
-}
-
 const codeOf = (error: unknown) =>
   error instanceof Error && "code" in error ? String(error.code) : "";
 
@@ -161,9 +151,17 @@ const person = (reason: string) => new PublicationProblem("person", reason);
 
 /** What an effect waits for that the hub did not admit. */
 function waitsToStart(
+  effect: PublishEffect,
   { code, reported }: { readonly code: string; readonly reported: boolean },
   what: string,
 ): Cause {
+  if (
+    code === "proposal-mismatch" &&
+    reported &&
+    effect.effectKind === "git.push" &&
+    effect.target.publicationDecisionId
+  )
+    throw new ApprovalEnded();
   if (OVER.has(code)) throw new Stopped(code);
   if (MOVED.has(code)) return { for: "evidence", reason: code };
   if (PASSING.has(code)) return { for: "hub", reason: code };
@@ -176,7 +174,11 @@ function waitsToStart(
 
 /** What an effect that is not done waits for before it is asked for again.
  * Throws when it has ended and did not happen. */
-function waitsOn(outcome: EffectOutcome, what: string): Cause {
+function waitsOn(
+  effect: PublishEffect,
+  outcome: EffectOutcome,
+  what: string,
+): Cause {
   switch (outcome.state) {
     case "applied":
     case "running":
@@ -196,7 +198,7 @@ function waitsOn(outcome: EffectOutcome, what: string): Cause {
     case "waiting-for-person":
       throw person(`${what} did not succeed`);
     case "not-started":
-      return waitsToStart(outcome, what);
+      return waitsToStart(effect, outcome, what);
   }
 }
 
@@ -400,8 +402,7 @@ export function createPublisher(options: PublisherOptions) {
         pause.goOn();
         return outcome.proof;
       }
-      if (approvalEnded(effect, outcome)) throw new ApprovalEnded();
-      const cause = waitsOn(outcome, what);
+      const cause = waitsOn(effect, outcome, what);
       const isMoved = cause.for === "evidence";
       if (isMoved) {
         moved += 1;
