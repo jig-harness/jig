@@ -43,6 +43,8 @@ const notes: Record<Verb, string> = {
   release: "Lets the Hub consider this work again. It may not start at once.",
   retry: "Asks the Hub to check this work again. It may not start at once.",
 };
+const reasonUse =
+  "The Hub keeps the reason to explain this request later. Its administrator can remove the text. Leave out passwords and personal details.";
 const scopes: Record<StopScope, string> = {
   drive: "This drive",
   attempt: "The current attempt",
@@ -91,6 +93,9 @@ export class HubActions {
     for (const [scope, label] of Object.entries(scopes))
       this.#scope.append(choice(scope, label));
     this.#reason.type = "text";
+    const reasonNote = h("p", "muted", reasonUse);
+    reasonNote.id = "hub-reason-note";
+    this.#reason.setAttribute("aria-describedby", reasonNote.id);
     this.#scopeField = h("label", "facet-field", "Stop", this.#scope);
     this.#status.setAttribute("role", "status");
     this.#status.tabIndex = -1;
@@ -100,6 +105,7 @@ export class HubActions {
       h("label", "facet-field", "Action", this.#verb),
       this.#scopeField,
       h("label", "facet-field", "Reason", this.#reason),
+      reasonNote,
       this.#note,
       this.#submit,
     );

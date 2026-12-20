@@ -12,6 +12,7 @@ import {
   refuse,
   succeed,
   type ViewerAccess,
+  type ViewerFailure,
   type ViewerResult,
 } from "./ports.ts";
 
@@ -111,6 +112,32 @@ const canonicalWorkArguments = (payload: WorkRequest["payload"]): string =>
       .sort(compareStrings),
   );
 
+/** In code points, as the protocol contract counts them. */
+const reasonLimits: Readonly<Record<string, number>> = {
+  "work.retry": 256,
+  "work.hold": 512,
+  "work.release": 512,
+  "work.stop": 256,
+} satisfies Record<WorkRequest["kind"], number>;
+
+/** Refuse a reason over its request's limit, without repeating the text. */
+export function overlongReason(
+  kind: string,
+  reason: unknown,
+): ViewerFailure | undefined {
+  const limit = Object.hasOwn(reasonLimits, kind)
+    ? reasonLimits[kind]
+    : undefined;
+  return limit !== undefined &&
+    typeof reason === "string" &&
+    [...reason].length > limit
+    ? refuse(
+        "invalid-request",
+        `The reason is too long. It can have at most ${limit} characters.`,
+      )
+    : undefined;
+}
+
 function precondition(request: WorkRequest, work: ScopedWork, now: number) {
   if (
     "expectedEvidenceRevision" in request.payload &&
@@ -177,6 +204,8 @@ export function createWorkRequests(store: ViewerWorkStore) {
           "invalid-request",
           "The request arguments must contain well-formed Unicode.",
         );
+      const tooLong = overlongReason(request.kind, payload.reason);
+      if (tooLong !== undefined) return tooLong;
       const key: RequestKey = {
         instanceId: access.instanceId,
         principalId: access.principalId,

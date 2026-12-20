@@ -2,12 +2,12 @@ import { sql } from "drizzle-orm/sql";
 import { digestBytes, failure, success } from "../recovery-log/integrity.ts";
 import type {
   HostedRecoveryLog,
+  RecoveryEvidence,
   RecoveryFence,
-  RecoveryPurgeMarker,
+  RecoveryResult,
 } from "../recovery-log/port.ts";
 import {
   changed,
-  type Decision,
   first,
   HubStorageError,
   identifier,
@@ -18,7 +18,7 @@ import {
   unchanged,
 } from "./connection.ts";
 import { storedEffect } from "./effects.ts";
-import type { RecoveryMutation } from "./recovered.ts";
+import type { RecoveryMutation, RecoveryPurge } from "./recovered.ts";
 
 export interface EffectEvidence {
   readonly reservationId: string;
@@ -39,15 +39,37 @@ export function purgedThrough(tx: Queries, objectId: string) {
   );
 }
 
+/** The bytes a stored digest names, or undefined when they are purged or absent. */
+export async function readVerifiedEvidence(
+  db: Queries,
+  log: HostedRecoveryLog,
+  fence: RecoveryFence,
+  serving: () => boolean,
+  reference: Omit<RecoveryEvidence, "bytes">,
+): Promise<RecoveryResult<Uint8Array | undefined>> {
+  const { objectId, revision, digest } = reference;
+  const purged = () => readQuery(() => purgedThrough(db, objectId)) >= revision;
+  if (purged()) return success(undefined);
+  const read = await log.readEvidence(fence, { objectId, revision });
+  if (!read.ok) return read;
+  if (!serving()) return failure("unavailable");
+  if (purged() || !read.value) return success(undefined);
+  if (
+    read.value.objectId !== objectId ||
+    read.value.revision !== revision ||
+    read.value.digest !== digest ||
+    digestBytes(read.value.bytes) !== digest
+  )
+    return failure("payload-digest-mismatch");
+  return success(read.value.bytes);
+}
+
 export function evidenceOperations(
   mutate: RecoveryMutation,
   db: Queries,
   log: HostedRecoveryLog,
   fence: RecoveryFence,
-  purge: (
-    reservationId: string,
-    marker: RecoveryPurgeMarker,
-  ) => Promise<Decision>,
+  purge: RecoveryPurge,
   serving: () => boolean,
 ) {
   return {
@@ -89,16 +111,13 @@ export function evidenceOperations(
           );
           return changed;
         },
-        { evidence: { objectId, revision, digest, bytes } },
+        { evidence: () => ({ objectId, revision, digest, bytes }) },
       );
     },
     async readEffectEvidence(reservationId: string, revision: number) {
       const objectId = evidenceObject(reservationId);
       safeInteger(revision, "effect evidence revision", 1);
       if (!serving()) return failure("unavailable");
-      const purged = () =>
-        readQuery(() => purgedThrough(db, objectId)) >= revision;
-      if (purged()) return success(undefined);
       const reference = readQuery(() =>
         first<{ digest: string }>(
           db,
@@ -107,25 +126,19 @@ export function evidenceOperations(
         ),
       );
       if (!reference) return success(undefined);
-      const read = await log.readEvidence(fence, { objectId, revision });
-      if (!read.ok) return read;
-      if (!serving()) return failure("unavailable");
-      if (purged() || !read.value) return success(undefined);
-      if (
-        read.value.objectId !== objectId ||
-        read.value.revision !== revision ||
-        read.value.digest !== reference.digest ||
-        digestBytes(read.value.bytes) !== reference.digest
-      )
-        return failure("payload-digest-mismatch");
-      return success(read.value.bytes);
+      return readVerifiedEvidence(db, log, fence, serving, {
+        objectId,
+        revision,
+        digest: reference.digest,
+      });
     },
     purgeEffectEvidence(reservationId: string, throughRevision: number) {
       safeInteger(throughRevision, "purge revision", 1);
-      return purge(reservationId, {
-        objectId: evidenceObject(reservationId),
-        throughRevision,
-      });
+      return purge(
+        { objectId: evidenceObject(reservationId), throughRevision },
+        (tx) =>
+          storedEffect(tx, reservationId) ? undefined : refuse("not-found"),
+      );
     },
   };
 }

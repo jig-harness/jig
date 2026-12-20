@@ -66,7 +66,9 @@ manifest. Startup requires an existing matching database. An empty file, or one
 whose provisioning stopped before its instance row, is refused as unprovisioned;
 run `provision` again to finish it. Startup then fences the independent log,
 replays the decisions this database missed and passes the recovered authority
-to the listeners, which sign host replies under that fence. It checks each
+to the listeners, which sign host replies under that fence. A new Hub's first
+start also records a six-minute [quarantine](#opening-recovered-storage) from
+the Hub's clock, and a later start keeps that end time. It checks each
 local partition against the independent log before serving. A database that
 needs a restore, or that disagrees with the log, is refused. A start whose
 listeners cannot bind refuses before it fences the log, so it never stops a
@@ -78,6 +80,12 @@ on the loopback feed socket. This local startup probe is separate from the
 protocol health route. Only a 200 response means ready. Exclude
 this path from reverse proxy routes, since a local proxy also connects
 from loopback.
+
+A quarantined Hub serves, so `/ready` still answers 200. Its body adds a line:
+`quarantine-active until <time>`, or, when only a restored effect holds
+admissions, that it waits for restored effects to be settled or escalated.
+Until then the Hub refuses admissions with `quarantine-active`, including a
+host's join, so enroll hosts after it ends.
 
 ### Walk through Relay
 
@@ -372,8 +380,9 @@ for the operator, each with its own connection credentials.
 
 - `append` commits the immutable payload by digest before it references the
   payload. It then locks the coordinator and partition head, verifies the
-  expected fence, epoch, sequence and digest, and commits the decision and new
-  head together.
+  expected fence, epoch, sequence and digest, and commits the decision, its
+  sensitive evidence and the new head together. A refused append keeps none of
+  them, so no evidence stays that no decision names.
 - `advanceFence` compares the current coordinator state and advances its fence.
   A restore also increments the [recovery epoch](../../GLOSSARY.md#recovery-epoch).
   This value is an unsigned integer at rest. The Hub protocol signs the
@@ -408,7 +417,9 @@ path, the pinned instance identity, the independent log and the operator's
 expected fence. Opening advances the fence before inspecting the log. It
 checks the local operation and digest against every retained partition head,
 then replays missing decisions in their original order under one SQLite writer
-lock. A restore also advances the epoch and records the quarantine deadline.
+lock. A restore also advances the epoch and records the quarantine deadline,
+six minutes ahead. The first recovery of a newly provisioned database records
+the same deadline.
 The supervisor completes the [restore sequence](../../design/hub-protocol/ordering-and-recovery.md#restore-fence-recovery-epoch-and-reopening-predicate)
 before reopening admissions.
 
@@ -500,7 +511,12 @@ SQLite and the replay log retain a digest and the minimum settlement records.
 `purgeEffectEvidence` commits a monotonic deletion marker with the removal of
 covered bytes. Recovery loads those markers before serving and preserves
 unresolved reservations and their locks. Retain the independent markers
-through the lifetime of every recoverable copy.
+through the lifetime of every recoverable copy. If the independent store is
+itself restored from a copy older than a purge, recovery repeats each purge
+that the Hub database remembers and the store does not. Recovery stops when
+that fails. It also stops with `local-ahead` when the store's copy lacks later
+decisions too. A purge that neither copy remembers is lost, so never restore
+both from before it.
 
 ### Adding a partition
 
@@ -642,6 +658,44 @@ on the work together. A lost or ambiguous append closes the storage in the same
 turn, so the next decision, signature or request lookup is refused until
 fenced recovery. Recovery replays these requests like any other decision, and
 the receipt and `request.show` answer the same before and after.
+
+The recovery log is permanent, so it does not hold the free text a person
+gives as a request's reason. The log entry and the Hub database keep the
+request's kind, its scope and other arguments, who made it, when, and a SHA-256
+digest of the reason. The text is sensitive evidence in the independent store,
+outside the Hub backup set. The recovered storage reaches it by request ID:
+
+- `readRequestReason` returns the text as `recorded`, or `removed` after a
+  purge. It returns `undefined` when there is no such request or it had no
+  reason. A missing text is `payload-missing` and an altered one is
+  `payload-digest-mismatch`. Storage that is not serving, or a log that cannot
+  be reached, is `unavailable`. Any other refusal of the log, such as
+  `stale-fence`, is returned as it is. None of these affects the request: its
+  hold or stop still blocks, and recovery does not read the text.
+- `purgeRequestReason` deletes the text from the independent store and answers
+  `not-found` for an unknown request. It changes nothing when there was no
+  reason or it is already removed. The log entry, the digest and the request's
+  effect stay.
+
+These operations do not check access, so the caller must decide who may read or
+remove a reason. No viewer route serves them and no administrator command calls
+them yet, so a removal needs a program that opens the recovered storage. The
+PostgreSQL server can keep deleted bytes in its own write-ahead archives and
+base backups until they expire. Bound how long it retains them.
+
+A digest is not the text, but it can confirm a guess. Someone who holds the log
+or the Hub database can hash a likely short reason and compare. The payload
+digest that detects a reused request key also covers the reason. Both remain
+after a purge.
+
+The Hub refuses a stored viewer request that has no `reasonDigest` field or
+that holds its reason among its arguments. Recreate a Hub database that holds
+such requests, together with its recovery database. They count as test data, so
+there is no migration for them.
+
+A reason has at most 256 characters on a retry or stop and 512 on a hold or
+release. A longer one is refused as `invalid-request` with a message that names
+the limit.
 
 A hold or stop blocks new claims and offers for the work and invalidates its
 pending offers. A hold with `holdUntilAtMs` stops blocking once the Hub clock

@@ -1,11 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { TURBO_JSON } from "./boundaries.ts";
 import {
   bundledSourceProblems,
   cachePolicyProblems,
   isCacheDir,
+  isRealDirectory,
   packageTurboProblems,
   rootWorkspaceProblems,
 } from "./cache-policy.ts";
@@ -255,5 +263,20 @@ describe("bundled sources", () => {
         globalDependencies: ["packages/other/**"],
       }),
     ).toEqual(["bundled-source-in-packages"]);
+  });
+});
+
+describe("a bundled folder that is real", () => {
+  const base = mkdtempSync(join(tmpdir(), "bundled-"));
+  mkdirSync(join(base, "real", "inner"), { recursive: true });
+  writeFileSync(join(base, "real", "file"), "x");
+  symlinkSync(join(base, "real"), join(base, "link"));
+
+  test("is a directory with no symbolic link on the way", () => {
+    expect(isRealDirectory(base, "real/inner")).toBe(true);
+    expect(isRealDirectory(base, "real/file")).toBe(false);
+    expect(isRealDirectory(base, "link")).toBe(false);
+    expect(isRealDirectory(base, "link/inner")).toBe(false);
+    expect(isRealDirectory(base, "missing")).toBe(false);
   });
 });

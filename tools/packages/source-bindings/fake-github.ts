@@ -318,6 +318,7 @@ function repositoryRoute({ repository, caller }: Route): Response {
     full_name: `${owner.login}/${repository.name}`,
     owner: { login: owner.login, id: owner.id, type: owner.type },
     default_branch: repository.defaultBranch,
+    fork: false,
     permissions: {
       admin: caller.role === "admin",
       push: MAY_WRITE.includes(caller.role),
