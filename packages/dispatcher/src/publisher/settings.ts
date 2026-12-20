@@ -170,15 +170,13 @@ function readToken(path: string, forMs = 0): string {
 
 /** How the publisher uses its token file. */
 export const tokenUse = {
-  /** The token, while it has not ended. */
-  now: (path: string) => readToken(path),
+  /** The token while it has not ended, and a check that it lasts long enough
+   * for a write to begin. */
+  of: (path: string) =>
+    Object.assign(() => readToken(path), {
+      lasts: () => void readToken(path, LAST_USE_MS),
+    }),
   /** A token is renewed at any moment, and its file costs no request. */
   pace: (error: unknown): "steady" | "growing" =>
     error instanceof SettingsProblem ? "steady" : "growing",
-  /** Look at the destination, then make sure that the token lasts long
-   * enough for a write to begin. A wait for a new token looks again. */
-  async after(look: () => Promise<unknown>, path: string) {
-    await look();
-    readToken(path, LAST_USE_MS);
-  },
 };

@@ -28,6 +28,7 @@ interface Pull {
   readonly number: number;
   readonly draft: boolean;
   readonly title: string;
+  readonly body: string;
   readonly head: string;
   readonly base: string;
 }
@@ -99,8 +100,14 @@ export function openForge(root: string, repo: string, token: string) {
     isKnown: (given: string) => given === token,
     /** Refuse the publisher's token. */
     refusesToken: false,
+    hidePulls: false,
+    beforePush: (() => undefined) as () =>
+      | boolean
+      | undefined
+      | Promise<boolean | undefined>,
     afterPush: (() => undefined) as Hook,
     afterPull: (() => undefined) as Hook,
+    beforePullRead: (() => undefined) as Hook,
     /** What answers about the review of a pull request. */
     graphql: undefined as ((request: Request) => Promise<Response>) | undefined,
     /** What answers about issues and about one pull request. */
@@ -110,6 +117,8 @@ export function openForge(root: string, repo: string, token: string) {
   };
   const shown = (pull: Pull) => ({
     number: pull.number,
+    body: pull.body,
+    title: pull.title,
     state: "open",
     head: {
       ref: pull.head,
@@ -134,6 +143,8 @@ export function openForge(root: string, repo: string, token: string) {
     if (path !== `/repos/${repo}/pulls`)
       return Response.json({}, { status: 404 });
     if (request.method === "GET") {
+      await state.beforePullRead();
+      if (state.hidePulls) return Response.json([]);
       const head = new URLSearchParams(search).get("head");
       const [owner] = repo.split("/");
       return Response.json(
@@ -174,6 +185,8 @@ export function openForge(root: string, repo: string, token: string) {
         state.losesPush = false;
         return new Response("", { status: 502 });
       }
+      if (isPush && (await state.beforePush()) === false)
+        return new Response("", { status: 502 });
       const answer = await gitBackend(root, request);
       if (isPush) {
         state.pushes += 1;
@@ -239,6 +252,14 @@ export function openForge(root: string, repo: string, token: string) {
       git(clone, "remote", "set-url", "origin", url);
       git(clone, "config", `url.${bare}.insteadOf`, url);
     },
+    replaceBranch: (branch: string, commit?: string) =>
+      git(
+        bare,
+        "update-ref",
+        ...(commit
+          ? [`refs/heads/${branch}`, commit]
+          : ["-d", `refs/heads/${branch}`]),
+      ),
     head: (branch: string) => git(bare, "rev-parse", branch),
     /** Whether GitHub could not merge the branch into `main`. */
     conflicts: (branch: string, base = "main") =>
