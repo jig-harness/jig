@@ -28,7 +28,8 @@ export const HUB_USAGE = `Usage: jig hub <command> [options]
   fleet hosts
   token list | token revoke <tokenId> --key <key>
 
-A hold or stop blocks new work. It does not interrupt work that is already running.
+A hold or stop blocks new work. A stop also ends an agent that is already running, within
+about a minute. A hold lets it finish, and nothing is published until the hold is released.
 The Hub keeps the reason to explain this request later. Its administrator can remove the text.
 Leave out passwords and personal details. A reason has at most 256 characters for retry
 and stop, and 512 for hold and release.

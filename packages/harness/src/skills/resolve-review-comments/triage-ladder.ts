@@ -104,7 +104,7 @@ import {
 } from "../../../../../plugin/shared/proc.ts";
 import { skillArgv } from "../self.ts";
 
-/** The exact tokens `severityOf` (drive-pr/scripts/summary-findings.ts) can
+/** The exact tokens `severityOf` (harness:skills/drive-pr/summary-findings.ts) can
  * produce — a malformed value (`urgent`, a typo) must not silently reach the
  * ladder as if it were a real severity: an unrecognised token abstains rather
  * than going through fail_open.inert_when_unknown's louder inert path, which

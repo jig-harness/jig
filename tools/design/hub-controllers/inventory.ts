@@ -59,8 +59,13 @@ export function expectedFor(s: Signature, ev: Evidence): Expected {
   };
 }
 
+const WATCH_CASE_EXCEPTION =
+  "exception: CLI JSON Lines output; snapshot and changes carry the Hub traffic";
+
 function casesCell(s: Signature, cases: readonly string[]): string {
   if (cases.length > 0) return cases.map((id) => `\`${id}\``).join(", ");
+  if (s.opId === "OP-VIEW-06" && s.status === "cutover")
+    return WATCH_CASE_EXCEPTION;
   return s.boundary === "hub" && s.status === "cutover" ? "owed" : "n/a";
 }
 

@@ -1,0 +1,580 @@
+{
+  "given": {
+    "hosts": {
+      "11111111111111111111111111111111": {
+        "grantRevision": 11,
+        "grantExpiresAtMs": 1765901400000,
+        "repos": ["sandbox/app"],
+        "incarnation": "boot-2"
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "host-ack-cannot-rewind-checkpoint",
+      "title": "Acknowledging a validated older feed position leaves the newer checkpoint in place.",
+      "operation": {
+        "opId": "OP-HOST-02",
+        "kind": "host.ack",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:do-item", "skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-02--hostack-v-1",
+      "catches": ["cursor"],
+      "clockMs": 1765900500000,
+      "given": {
+        "hostCursors": {
+          "feed-position-8": {
+            "hostId": "11111111111111111111111111111111",
+            "incarnation": "boot-2",
+            "streamSeq": 8
+          }
+        },
+        "checkpoints": {
+          "11111111111111111111111111111111": {
+            "streamSeq": 10
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "host.ack",
+          "v": 1,
+          "id": "host-ack-cannot-rewind-checkpoint",
+          "payload": {
+            "streamSeq": 8,
+            "cursor": "feed-position-8"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "host.acked",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "host-ack-cannot-rewind-checkpoint",
+          "payload": {
+            "ackedStreamSeq": 10,
+            "serverTimeMs": 1765900500000
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append"]
+      }
+    },
+    {
+      "id": "host-status-stale-sample-is-atomic",
+      "title": "A stale positive-slot report cannot overwrite a newer sample or schedule work.",
+      "operation": {
+        "opId": "OP-HOST-03",
+        "kind": "host.status",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:do-item", "skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-03--hoststatus-v-1",
+      "catches": ["transaction"],
+      "clockMs": 1765900500000,
+      "given": {
+        "hostSamples": {
+          "11111111111111111111111111111111": {
+            "hostSampleSeq": 9,
+            "sampledAtMs": 1765900500000,
+            "availableSlots": 0,
+            "activeAttempts": 1,
+            "degraded": false
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "host.status",
+          "v": 1,
+          "id": "host-status-stale-sample-is-atomic",
+          "payload": {
+            "hostSampleSeq": 8,
+            "sampledAtMs": 1765900440000,
+            "availableSlots": 1,
+            "activeAttempts": 0,
+            "degraded": false
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "host-status-stale-sample-is-atomic",
+          "payload": {
+            "code": "stale-revision",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "work.offer"]
+      }
+    },
+    {
+      "id": "world-read-cannot-cross-repository",
+      "title": "A worker snapshot request cannot read evidence of work in an ungranted repository.",
+      "operation": {
+        "opId": "OP-HOST-08",
+        "kind": "world.read",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:do-item", "skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-08--worldread-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "world": {
+          "w7": {
+            "repo": "sandbox/private",
+            "evidenceRevision": 80,
+            "snapshotDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tracker": {
+              "title": "Private issue"
+            }
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "world.read",
+          "v": 1,
+          "id": "world-read-cannot-cross-repository",
+          "payload": {
+            "workId": "w7",
+            "include": ["tracker"]
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "world-read-cannot-cross-repository",
+          "payload": {
+            "code": "outside-scope",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["upstream.read"]
+      }
+    },
+    {
+      "id": "owner-lease-rejects-contributor",
+      "title": "An enrolled contributor with the repository in scope cannot acquire its owner lease.",
+      "operation": {
+        "opId": "OP-HOST-09",
+        "kind": "owner.lease.acquire",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["dispatcher:owner-notices-and-duties"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-09--ownerleaseacquire-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "hosts": {
+          "11111111111111111111111111111111": {
+            "grantRevision": 11,
+            "grantExpiresAtMs": 1765901400000,
+            "repos": ["sandbox/app"],
+            "incarnation": "boot-2",
+            "ownerEligible": false
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "owner.lease.acquire",
+          "v": 1,
+          "id": "owner-lease-rejects-contributor",
+          "payload": {
+            "idempotencyKey": "owner-w7",
+            "repo": "sandbox/app",
+            "grantRevision": 11
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "owner-lease-rejects-contributor",
+          "payload": {
+            "code": "owner-ineligible",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "duty.offer"]
+      }
+    },
+    {
+      "id": "gc-candidates-include-only-claimants-own-work",
+      "title": "A host sees advisory prune candidates only for its previously claimed work.",
+      "operation": {
+        "opId": "OP-HOST-17",
+        "kind": "host.gc.candidates",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["cli:gc"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-17--hostgccandidates-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "gcCandidates": {
+          "w7": {
+            "repo": "sandbox/app",
+            "hostId": "11111111111111111111111111111111",
+            "workId": "w7",
+            "branch": "jig/issue-7",
+            "safeToPruneAfterAtMs": 1765900500000
+          },
+          "w8": {
+            "repo": "sandbox/app",
+            "hostId": "22222222222222222222222222222222",
+            "workId": "w8",
+            "branch": "jig/issue-8",
+            "safeToPruneAfterAtMs": 1765900500000
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "gc.candidates",
+          "v": 1,
+          "id": "gc-candidates-include-only-claimants-own-work",
+          "payload": {
+            "repo": "sandbox/app",
+            "maxItems": 10
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "gc.candidates",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "gc-candidates-include-only-claimants-own-work",
+          "payload": {
+            "repo": "sandbox/app",
+            "serverTimeMs": 1765900500000,
+            "candidates": [
+              {
+                "workId": "w7",
+                "branch": "jig/issue-7",
+                "safeToPruneAfterAtMs": 1765900500000
+              }
+            ]
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["workspace.delete"]
+      }
+    },
+    {
+      "id": "host-resync-rejects-old-grant-page",
+      "title": "A page cursor minted before the host grant changed cannot read the rest of that snapshot.",
+      "operation": {
+        "opId": "OP-HOST-19",
+        "kind": "host.resync",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:do-item", "skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-19--hostresync-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "resyncPages": {
+          "resync-page-two": {
+            "hostId": "11111111111111111111111111111111",
+            "grantRevision": 10
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "host.resync",
+          "v": 1,
+          "id": "host-resync-rejects-old-grant-page",
+          "payload": {
+            "pageCursor": "resync-page-two",
+            "limit": 4
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "host-resync-rejects-old-grant-page",
+          "payload": {
+            "code": "grant-changed",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["cursor.commit"]
+      }
+    },
+    {
+      "id": "held-state-keeps-prior-but-excludes-peers",
+      "title": "Recovery includes this host\u2019s fenced incarnation but never another host\u2019s unresolved effect.",
+      "operation": {
+        "opId": "OP-HOST-20",
+        "kind": "host.held-state",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:do-item", "skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-20--hostheld-state-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "uncertainEffects": {
+          "33333333333333333333333333333333": {
+            "reservationId": "33333333333333333333333333333333",
+            "invocationId": "44444444444444444444444444444444",
+            "workId": "w7",
+            "attempt": 1,
+            "effectKind": "launch",
+            "target": {
+              "workflow": "pickup",
+              "model": "claude-test",
+              "workspaceDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "bindingAuthorityGeneration": 3
+            },
+            "incarnation": "boot-1",
+            "state": "possibly-started",
+            "admittedAtMs": 1765900440000,
+            "hostId": "11111111111111111111111111111111"
+          },
+          "55555555555555555555555555555555": {
+            "reservationId": "55555555555555555555555555555555",
+            "invocationId": "44444444444444444444444444444444",
+            "workId": "w7",
+            "attempt": 1,
+            "effectKind": "launch",
+            "target": {
+              "workflow": "pickup",
+              "model": "claude-test",
+              "workspaceDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "bindingAuthorityGeneration": 3
+            },
+            "incarnation": "boot-1",
+            "state": "possibly-started",
+            "admittedAtMs": 1765900440000,
+            "hostId": "22222222222222222222222222222222"
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "host.held-state",
+          "v": 1,
+          "id": "held-state-keeps-prior-but-excludes-peers",
+          "payload": {
+            "includePriorIncarnations": true
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "host.held-state",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "held-state-keeps-prior-but-excludes-peers",
+          "payload": {
+            "hostId": "11111111111111111111111111111111",
+            "activeIncarnation": "boot-2",
+            "serverTimeMs": 1765900500000,
+            "complete": true,
+            "page": {
+              "limit": 50,
+              "nextCursor": null,
+              "hasMore": false,
+              "watermarkRevision": 0,
+              "totalEstimate": 1
+            },
+            "activeLeases": [],
+            "ownerLeases": [],
+            "pendingReservations": [],
+            "uncertainEffects": [
+              {
+                "reservationId": "33333333333333333333333333333333",
+                "invocationId": "44444444444444444444444444444444",
+                "workId": "w7",
+                "attempt": 1,
+                "effectKind": "launch",
+                "target": {
+                  "workflow": "pickup",
+                  "model": "claude-test",
+                  "workspaceDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "bindingAuthorityGeneration": 3
+                },
+                "incarnation": "boot-1",
+                "state": "possibly-started",
+                "admittedAtMs": 1765900440000
+              }
+            ]
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["effect.admit", "launch"]
+      }
+    },
+    {
+      "id": "decline-cannot-withdraw-peer-offer",
+      "title": "One host cannot withdraw the live offer another host received.",
+      "operation": {
+        "opId": "OP-HOST-21",
+        "kind": "work.decline",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:do-item", "skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-21--workdecline-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "offers": {
+          "55555555555555555555555555555555": {
+            "workId": "w7",
+            "hostId": "22222222222222222222222222222222",
+            "incarnation": "boot-2",
+            "state": "live"
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "work.decline",
+          "v": 1,
+          "id": "decline-cannot-withdraw-peer-offer",
+          "payload": {
+            "idempotencyKey": "decline-w7",
+            "offerId": "55555555555555555555555555555555",
+            "workId": "w7",
+            "reason": "no-capacity"
+          }
+        }
+      },
+      "expect": {
+        "status": 404,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "decline-cannot-withdraw-peer-offer",
+          "payload": {
+            "code": "not-found",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "work.offer"]
+      }
+    }
+  ]
+}

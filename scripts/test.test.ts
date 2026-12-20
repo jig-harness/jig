@@ -58,7 +58,7 @@ test("the fixed bun test arguments come first and the caller's follow them", () 
 
 test("Windows runs one worker while preserving the timeout, shard and caller arguments", () => {
   expect(
-    testCommand(["--shard=2/4", "./plugin/skills/drive-pr/"], "bun", "win32"),
+    testCommand(["--shard=2/4", "./tools/drive-pr/"], "bun", "win32"),
   ).toEqual([
     "bun",
     "test",
@@ -66,7 +66,7 @@ test("Windows runs one worker while preserving the timeout, shard and caller arg
     "30000",
     "--parallel=1",
     "--shard=2/4",
-    "./plugin/skills/drive-pr/",
+    "./tools/drive-pr/",
   ]);
 });
 

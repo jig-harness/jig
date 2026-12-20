@@ -1017,7 +1017,7 @@ owes `typecheck`, `build` and `install-test`, and an internal package owes
 entry lifts one. Each package may read only its own
 directory, those of the workspace packages it declares and the repository
 folders its `package.json` lists in `bundledSources` (`harness` bundles
-the plugin’s shared code and manifest, callable `drive-pr` scripts, audit data and review personas; a bundled source must exist, lie outside `packages/`
+the plugin’s shared code and manifest, audit data and review personas; a bundled source must exist, lie outside `packages/`
 and have a `globalDependencies` glob in `turbo.json`): a build or
 typecheck fails on any file it reads outside them (or on a git-ignored file
 the key does not hold, except an output of a package's `generate` task), and a

@@ -608,7 +608,7 @@ test("a held poll answers a visible change at once, and a lease that ran out", a
   ]);
 });
 
-test("a Hub that stops answers its held polls first", async () => {
+test("a Hub that stops refuses held polls instead of confirming old rows", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
   const { cursor } = await snapshot(hub);
@@ -619,10 +619,11 @@ test("a Hub that stops answers its held polls first", async () => {
   expect((await Promise.race(polls)).status).toBe(429);
   hub.feed[Symbol.dispose]();
   const answers = await Promise.all(polls);
-  const held = answers.filter(({ status }) => status === 200);
-  expect(held).toHaveLength(8);
-  for (const { payload } of held)
-    expect(payload).toMatchObject({ updates: [], removals: [] });
+  const held = answers.filter(({ status }) => status !== 429);
+  expect(held.map(({ status }) => status)).toEqual(Array(8).fill(503));
+  for (const answer of held)
+    expect(answer).toEqual(refused(503, "recovery-paused"));
+  expect(await askSnapshot(hub)).toEqual(refused(503, "recovery-paused"));
 });
 
 test("a held poll takes no place that a host's request needs", () => {

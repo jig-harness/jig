@@ -32,7 +32,6 @@
     "plugin/.claude-plugin/**",
     "plugin/shared/**",
     "plugin/skills/audit/**",
-    "plugin/skills/drive-pr/scripts/**",
     "plugin/skills/red-team/references/**"
   ],
   "globalEnv": ["JIG_PACKAGES_PLATFORM"],

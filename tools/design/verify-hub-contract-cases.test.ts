@@ -94,6 +94,18 @@ describe("the independent contract cases", () => {
     ],
     refusal: ["consume-replayed", /status: expected 409, got 200/u],
     transaction: ["claim-stale-revision", /forbidden recovery-log\.append/u],
+    protocol: [
+      "viewer-hello-requires-shared-version",
+      /status: expected 426, got 200/u,
+    ],
+    cursor: [
+      "viewer-intermediate-part-has-no-cursor",
+      /payload\.cursor: expected null/u,
+    ],
+    exclusivity: [
+      "effect-escalate-keeps-uncertain-lock",
+      /exclusivityHeld: expected true, got false/u,
+    ],
   };
   for (const fault of FAULTS) {
     test(`a changed ${fault} fails its matching case`, () => {
@@ -234,6 +246,88 @@ describe("the independent contract cases", () => {
     ).toEqual([]);
   });
 
+  test("a duty case must expect a delivery of its own kind", () => {
+    const notice = caseNamed("notice-duty-excludes-stale-owner-generation");
+    const labels = caseNamed("labels-duty-excludes-stale-owner-generation");
+    expect(
+      mappingIssues({ ...notice, expect: labels.expect }, protocol, ROOT),
+    ).toEqual([
+      "notice-duty-excludes-stale-owner-generation: missing expected deliveries for duty.notice: notice",
+    ]);
+  });
+
+  test("a maintenance case with only a red-base delivery leaves the other duties uncovered", () => {
+    const c = caseNamed("maintenance-delivers-all-duty-kinds");
+    const reply = c.expect.reply as { payload: { events: unknown[] } };
+    expect(
+      mappingIssues(
+        {
+          ...c,
+          expect: {
+            ...c.expect,
+            reply: {
+              ...reply,
+              payload: {
+                ...reply.payload,
+                events: reply.payload.events.slice(0, 1),
+              },
+            },
+          },
+        },
+        protocol,
+        ROOT,
+      ),
+    ).toEqual([
+      "maintenance-delivers-all-duty-kinds: missing expected deliveries for duty.maintenance: followup-settle, progress-review, conflict-rate-refresh, release-tag",
+    ]);
+  });
+
+  test("the escalation ID names an item in an authorized snapshot", () => {
+    const c = caseNamed("effect-escalate-keeps-uncertain-lock");
+    const snapshot = caseNamed("viewer-snapshot-scopes-work-and-inbox");
+    const subject = subjects([]);
+    const recorded = subject.invoke({
+      route: "POST /v1/effect/escalate",
+      audience: "host",
+      clockMs: c.clockMs,
+      state: c.given,
+      caller: c.caller,
+      body: c.request.body,
+    });
+    const read = subject.invoke({
+      route: "POST /feed/snapshot",
+      audience: "feed",
+      clockMs: c.clockMs,
+      state: {
+        ...snapshot.given,
+        ...recorded.state,
+        viewerInbox: {
+          ...snapshot.given.viewerInbox,
+          ...recorded.state.viewerInbox,
+        },
+      },
+      caller: snapshot.caller,
+      body: snapshot.request.body,
+    });
+    const { inboxItemId } = (
+      recorded.reply as { payload: { inboxItemId: string } }
+    ).payload;
+    expect(read).toMatchObject({
+      status: 200,
+      reply: {
+        payload: {
+          inbox: [
+            {
+              inboxId: inboxItemId,
+              workId: "w7",
+              category: "escalated-effect",
+            },
+          ],
+        },
+      },
+    });
+  });
+
   test("an explicit route must name a signature of the operation", () => {
     const c = caseNamed("claim-granted");
     expect(
@@ -279,7 +373,7 @@ describe("the independent contract cases", () => {
       "x: unknown field extra",
     ]);
     expect(parseCase({ ...c, catches: ["timing"] }, "x")).toEqual([
-      "x: catches must list faults from grant, field-type, refusal, transaction",
+      `x: catches must list faults from ${FAULTS.join(", ")}`,
     ]);
   });
 });

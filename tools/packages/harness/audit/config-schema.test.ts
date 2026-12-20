@@ -42,7 +42,7 @@ import {
   PRIORITY_NAMES,
 } from "../../../../plugin/shared/tracker/github/settings.ts";
 import { REVIEWER_EVIDENCE } from "../../../../plugin/shared/reviewer-profiles.ts";
-import { specialCiSettings } from "../../../../plugin/skills/drive-pr/scripts/lib/ci-special-checks.ts";
+import { specialCiSettings } from "../../../../packages/harness/src/skills/drive-pr/lib/ci-special-checks.ts";
 import {
   ARM_DRIVE_MODES,
   DEFAULT_ARM_DRIVE,
@@ -62,19 +62,19 @@ import {
   DEFAULT_MAX_TOTAL_ROUNDS,
   MAX_TOTAL_ROUNDS_BOUND,
   MIN_WALL_CLOCK_HOURS,
-} from "../../../../plugin/skills/drive-pr/scripts/lib/circuit-settings.ts";
+} from "../../../../packages/harness/src/skills/drive-pr/lib/circuit-settings.ts";
 import {
   CODEX_PASS_ARG_PATTERN,
   codexPassArgsProblem,
   DEFAULT_CODEX_PASS_ARGS,
 } from "../../../../plugin/shared/drive/codex-pass-args.ts";
-import { readStatusPolling } from "../../../../plugin/skills/drive-pr/scripts/lib/status/poll-pacing.ts";
-import { CI_REPAIR_ROUNDS_DEFAULT } from "../../../../plugin/skills/drive-pr/scripts/lib/driver/settings.ts";
+import { readStatusPolling } from "../../../../packages/harness/src/skills/drive-pr/lib/status/poll-pacing.ts";
+import { CI_REPAIR_ROUNDS_DEFAULT } from "../../../../packages/harness/src/skills/drive-pr/lib/driver/settings.ts";
 import {
   DEFAULT_CHURN_ROUNDS,
   MAX_CHURN_ROUNDS,
   MIN_CHURN_ROUNDS,
-} from "../../../../plugin/skills/drive-pr/scripts/lib/state/churn.ts";
+} from "../../../../packages/harness/src/skills/drive-pr/lib/state/churn.ts";
 import { DEFAULT_HOTSPOT_MIN_MERGES } from "../../../../plugin/shared/conflicts/classify.ts";
 import { SKILL_NAME_PATTERN } from "../../../../plugin/shared/ci-status.ts";
 import { DEFAULT_REMOTE } from "../../../../plugin/shared/consumer.ts";

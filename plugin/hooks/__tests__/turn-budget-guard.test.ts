@@ -337,7 +337,7 @@ test("crossing the margin warns with the round-trip count, not the line count", 
   const text = fires(call(s), "90 round-trips of 270 assistant lines");
   expect(countOf(text)).toBe(90);
   expect(text).toContain("About 10 agentic turns remain");
-  expect(text).toContain("drive-state.ts' handoff <PR>");
+  expect(text).toContain("'skill' 'drive-pr' 'drive-state' 'handoff' <PR>");
 });
 
 test("the default interval warns twice: at the margin and at half of it", () => {
@@ -621,10 +621,12 @@ test("the handoff command is one shell word per path, spaces included", () => {
     join(plugin, "hooks", "turn-budget-guard.ts"),
   );
   cpSync(join(source, "shared"), join(plugin, "shared"), { recursive: true });
-  const scripts = join(plugin, "skills", "drive-pr", "scripts");
-  mkdirSync(scripts, { recursive: true });
+  mkdirSync(join(plugin, "skills", "drive-pr"), { recursive: true });
+  writeFileSync(join(plugin, "skills", "drive-pr", "SKILL.md"), "");
+  mkdirSync(join(plugin, "runtime"));
+  writeFileSync(join(plugin, "runtime", "bunfig.toml"), "");
   writeFileSync(
-    join(scripts, "drive-state.ts"),
+    join(plugin, "runtime", "standalone-harness.ts"),
     'console.log(process.argv.slice(2).join(","));\n',
   );
   const s = session();
@@ -654,16 +656,14 @@ test("the handoff command is one shell word per path, spaces included", () => {
     "from a path with spaces",
   );
   const command = /that is `([^`]+)`/.exec(text)?.[1] ?? "missing";
-  const shell = Bun.spawnSync(
-    [
-      "sh",
-      "-c",
-      command.replace("<PR>", "7").replace(/^bun /, `"${process.execPath}" `),
-    ],
-    { stdout: "pipe", stderr: "pipe" },
-  );
+  const shell = Bun.spawnSync(["sh", "-c", command.replace("<PR>", "7")], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   expect(shell.stderr.toString()).toBe("");
-  expect(shell.stdout.toString().trim()).toBe("handoff,7");
+  expect(shell.stdout.toString().trim()).toBe(
+    "skill,drive-pr,drive-state,handoff,7",
+  );
   expect(shellWord("a'b")).toBe(`'a'\\''b'`);
 });
 

@@ -184,7 +184,7 @@ test("the separate suites are the own tests of the areas the catalog marks, and 
   expect(separateSuites(edited)).toEqual(["app/**", "app/sub/**", "long/**"]);
   // Jig's own: the drive-pr, procedures and website suites.
   expect(separateSuites(validDocument(root))).toEqual([
-    "plugin/skills/drive-pr/**",
+    "tools/drive-pr/**",
     "tools/procedures/**",
     "website/**",
   ]);
@@ -193,9 +193,7 @@ test("the separate suites are the own tests of the areas the catalog marks, and 
   const narrow = structuredClone(fixture);
   (narrow.areas.long?.validation as Record<string, unknown>).narrowReach = true;
   expect(narrowSuites(narrow)).toEqual(["long/**"]);
-  expect(narrowSuites(validDocument(root))).toEqual([
-    "plugin/skills/drive-pr/**",
-  ]);
+  expect(narrowSuites(validDocument(root))).toEqual(["tools/drive-pr/**"]);
 });
 
 test("a file only an area without own tests holds is untested, and deepens the plan", () => {

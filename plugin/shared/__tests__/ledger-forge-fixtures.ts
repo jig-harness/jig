@@ -49,11 +49,7 @@ import { copyEmptyRepo } from "./scratch-repo-templates.ts";
 /** The drive-pr skill's scripts, which the fake forge's suites run. */
 export const SCRIPTS = join(
   import.meta.dir,
-  "..",
-  "..",
-  "skills",
-  "drive-pr",
-  "scripts",
+  "../../../packages/harness/src/skills/drive-pr",
 );
 
 const FAKE_GH = `#!/usr/bin/env bun
