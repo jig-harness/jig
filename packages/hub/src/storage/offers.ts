@@ -3,6 +3,7 @@
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import type { WorkOfferedEvent } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
+import type { OverlapWait, WaitingItem } from "../core/eligibility/index.ts";
 import {
   type Decision,
   first,
@@ -24,7 +25,7 @@ import {
   quarantined,
 } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import { offerEvidenceMatches } from "./source-reads.ts";
+import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
 import {
   blockingControls,
   decodeOffer,
@@ -38,6 +39,16 @@ import {
 
 /** One `work.offered` event as the feed sends it. */
 export type OfferedWork = WorkOfferedEvent["payload"];
+
+/** What the last evaluation left for the next one, kept as
+ * `work_order.eligibility`. An open offer or attempt has a row of its own. */
+export interface PickupRecord {
+  readonly wait?: OverlapWait;
+  /** The open offer, if the evaluator made it and not a person's command. */
+  readonly offerId?: string;
+  /** Why the issue is not offered. */
+  readonly waiting?: Pick<WaitingItem, "status" | "reasons" | "nextDeadlineMs">;
+}
 
 /** What is offered, to whom and for how long. The decision adds the rest. */
 export interface OfferTerms
@@ -56,6 +67,12 @@ export interface OfferTerms
   };
   /** What the host works on, as the event carries it. */
   readonly offered: OfferedWork["target"];
+  /** Set by the evaluator only: the generation it looked at, which must still
+   * be the newest one, and what it keeps for its next evaluation. */
+  readonly evaluated?: {
+    readonly generation: number;
+    readonly wait?: OverlapWait;
+  };
 }
 
 /** Where a host's feed stands: every event up to `after` was served. */
@@ -66,7 +83,7 @@ export interface OfferPosition extends Omit<CheckedHost, "nowMs"> {
 
 const AUDIENCE = "dispatcher";
 
-interface PendingOffer {
+export interface PendingOffer {
   readonly host_id: string;
   readonly boot: string;
   readonly grant_rev: bigint;
@@ -74,7 +91,11 @@ interface PendingOffer {
 }
 
 /** Whether the host could still claim a pending offer that has not expired. */
-function claimable(tx: Queries, offer: PendingOffer, nowMs: number): boolean {
+export function claimable(
+  tx: Queries,
+  offer: PendingOffer,
+  nowMs: number,
+): boolean {
   const host = {
     hostId: offer.host_id,
     boot: offer.boot,
@@ -148,14 +169,20 @@ function obstacle(
     : unchanged;
 }
 
-function nextEvaluation(tx: Queries, workId: string): number {
+/** The generation of this offer. The evaluator's answer holds only for the
+ * generation it looked at. Every offer starts another one. */
+function nextEvaluation(
+  tx: Queries,
+  { workId, evaluated }: OfferTerms,
+): number | undefined {
   const work = first<{ evaluation: bigint }>(
     tx,
     sql`SELECT evaluation FROM work_order WHERE p='work' AND work_id=${workId}`,
   );
-  return work
-    ? storedInteger(work.evaluation, "work_order.evaluation", 1) + 1
-    : 1;
+  const last = work
+    ? storedInteger(work.evaluation, "work_order.evaluation", 1)
+    : 0;
+  return evaluated && evaluated.generation !== last ? undefined : last + 1;
 }
 
 /** Give the offer the next position of the work partition, the one sequence
@@ -194,14 +221,33 @@ function decide(tx: Queries, terms: OfferTerms, nowMs: number): Decision {
   if (!free.ok) return free;
   if (!terms.inputs.every((input) => offerEvidenceMatches(tx, input, true)))
     return refuse("stale-evidence");
-  const evaluation = nextEvaluation(tx, workId);
+  const evaluation = nextEvaluation(tx, terms);
+  // A dependency can open again after the evaluator looked. A person's command
+  // goes ahead all the same.
+  if (
+    evaluation === undefined ||
+    (terms.evaluated && pickupBlocked(tx, terms.inputs))
+  )
+    return refuse("stale-evidence");
   const expiresAtMs = nowMs + terms.lifetimeMs;
   const stored = insertOffer(
     tx,
     { ...terms, targets, evaluation, expiresAtMs, remaining: 1 },
-    canonicalJson(offerBody({ ...terms, targets })),
+    canonicalJson(
+      offerBody({
+        ...terms,
+        targets,
+        ...(terms.evaluated ? { automatic: true } : {}),
+      }),
+    ),
   );
   if (!stored.ok) return stored;
+  if (terms.evaluated) {
+    const { wait } = terms.evaluated;
+    const record: PickupRecord = { ...(wait ? { wait } : {}), offerId };
+    tx.run(sql`UPDATE work_order SET eligibility=${canonicalJson(record)}
+      WHERE p='work' AND work_id=${workId}`);
+  }
   announce(tx, terms, {
     offerId,
     workId,

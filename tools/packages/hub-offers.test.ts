@@ -4,32 +4,30 @@
 import { expect, spyOn, test } from "bun:test";
 import { createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
-import {
-  createDispatch,
-  type IssueSource,
-} from "../../packages/hub/src/program/dispatch.ts";
-import {
-  openPostgresRecoveryCoordinator,
-  openPostgresRecoveryLog,
-} from "../../packages/hub/src/recovery-log/postgres.ts";
-import {
-  type RecoveredHubStorage,
-  trackerPartition,
-} from "../../packages/hub/src/storage/index.ts";
+import { createIssueLister } from "../../packages/hub/src/intake/index.ts";
+import { createPickups } from "../../packages/hub/src/program/pickups.ts";
+import type { IssueSource } from "../../packages/hub/src/program/issue-offers.ts";
 import { canonicalDigest } from "../../packages/protocol/src/effect-journal.ts";
 import {
-  type HostBatchReply,
-  isHostBatchReply,
-} from "../../packages/protocol/src/contract/entry.ts";
-import {
-  enrollmentScratch,
-  openHost,
-  openHub,
-  request,
-  type Scratch,
-  signedBy,
-  type TestHub,
-} from "./hub-enrollment-fixture.ts";
+  claim,
+  deliver,
+  feedOf,
+  ISSUE,
+  LEASE,
+  OFFER_MS,
+  type Offers,
+  type Served,
+  openOffers,
+  PARTITION,
+  REPO,
+  refusal,
+  SCOPE,
+  stop,
+  TARGET,
+  WORK_ID,
+} from "./hub-offers-fixture.ts";
+import { openHost, request } from "./hub-enrollment-fixture.ts";
+import { BASE, FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import {
   opened,
   openLedger,
@@ -38,187 +36,15 @@ import {
   push,
   pushed,
 } from "./hub-effects-fixture.ts";
-import { BASE, FORGE, REPO_ID } from "./hub-intake-fixture.ts";
+import { INSTANCE_ID } from "./hub-server-data.ts";
 import {
   absentIssue,
   baseAnswer,
   issueAnswer,
   list,
-  openReads,
+  openIssuesAnswer,
   refused,
-  REPOSITORY,
 } from "./hub-read-fixture.ts";
-import { CLOCK_MS, INSTANCE_ID } from "./hub-server-data.ts";
-
-import {
-  postgresAddress,
-  recoveryDatabase,
-} from "./recovery-log/postgres-fixture.ts";
-
-const REPO = "example-owner/sample";
-const ISSUE = { repo: REPO, number: "12" };
-const WORK_ID = `issue:${FORGE}:${REPO_ID}:12`;
-const PARTITION = trackerPartition(FORGE);
-const TARGET = JSON.stringify([String(REPO_ID), "12"]);
-const SCOPE = { repositories: [REPO], queues: ["default"] };
-const OFFER_MS = 600_000;
-const LEASE = "1".repeat(32);
-
-type Served = HostBatchReply["payload"];
-
-/** A host's requests for its feed, from its own enrollment file. */
-function feedOf(
-  host: ReturnType<typeof openHost>,
-  hub: TestHub,
-  scratch: Scratch,
-) {
-  async function ask(cursor: string | null, more: object = {}) {
-    const enrollment = host.state.read();
-    if (!enrollment) throw new Error("the host is not enrolled");
-    const message = {
-      kind: "host.feed",
-      v: 1,
-      id: "poll",
-      payload: { cursor, waitMs: 0, ...more },
-    };
-    return await signedBy(
-      enrollment,
-      hub.pin,
-      scratch.clock,
-      "/v1/feed",
-      message,
-      { "x-jig-recovery-epoch": String(enrollment.recoveryEpoch) },
-    )();
-  }
-  return {
-    ask,
-    async poll(cursor: string | null, more?: object): Promise<Served> {
-      const reply = await ask(cursor, more);
-      const { status, ...message } = reply;
-      expect({ status, reply }).toMatchObject({ status: 200 });
-      expect(isHostBatchReply(message)).toBe(true);
-      return reply.payload as Served;
-    },
-  };
-}
-
-async function openOffers({ partition = true } = {}) {
-  const scratch = enrollmentScratch();
-  const database = postgresAddress
-    ? await recoveryDatabase(INSTANCE_ID, ["directory", "work"])
-    : undefined;
-  const recovery = database && {
-    log: database.use(openPostgresRecoveryLog(database.login("writer"))),
-    coordinator: database.use(
-      openPostgresRecoveryCoordinator(database.login("operator")),
-    ),
-  };
-  const hub = await openHub(scratch, INSTANCE_ID, recovery ? { recovery } : {});
-  if (partition) expect((await hub.hub.addPartition(PARTITION)).ok).toBe(true);
-  const host = openHost(scratch, hub);
-  const asked = { ...request, scope: SCOPE };
-  const reads = await openReads({
-    storage: hub.hub,
-    nowMs: scratch.clock.now,
-  });
-  reads.answer("JigBase", () => baseAnswer());
-  reads.answer("JigIssue", () => issueAnswer());
-  const command = (
-    change: Partial<IssueSource> = {},
-    storage: RecoveredHubStorage = hub.hub,
-  ) =>
-    createDispatch({
-      storage,
-      clock: { wallMs: scratch.clock.now },
-      random: randomBytes,
-      source: {
-        forgeId: FORGE,
-        repositories: [REPOSITORY],
-        scope: reads.scope,
-        refresher: reads.refresher,
-        reader: reads.github,
-        ...change,
-      },
-    });
-  // The Hub has one command, which its callers share.
-  const shared = command();
-  const dispatch = (
-    issue: { repo: string; number: string } = ISSUE,
-    ...own: Parameters<typeof command>
-  ) => (own.length === 0 ? shared : command(...own))(issue);
-  return {
-    scratch,
-    hub,
-    host,
-    reads,
-    dispatch,
-    join: () => host.join(asked),
-    feed: feedOf(host, hub, scratch),
-    async [Symbol.asyncDispose]() {
-      reads[Symbol.dispose]();
-      await hub[Symbol.asyncDispose]();
-      await database?.[Symbol.asyncDispose]();
-      scratch[Symbol.dispose]();
-    },
-  };
-}
-
-type Offers = Awaited<ReturnType<typeof openOffers>>;
-
-const refusal = (code: string) => expect.objectContaining({ code });
-
-/** A webhook delivery for the issue, as the intake records it. */
-let deliveries = 0;
-async function deliver({ hub }: Offers) {
-  deliveries += 1;
-  const delivery = await hub.hub.recordWebhookDelivery({
-    partition: PARTITION,
-    target: TARGET,
-    authenticatedIdentity: `delivery-${deliveries}`,
-    bodyDigest: `sha256:${"d".repeat(64)}`,
-    receivedAtMs: CLOCK_MS,
-  });
-  expect(delivery.ok).toBe(true);
-}
-
-const stop = ({ hub }: Offers, target: string, action: "hold" | "stop") =>
-  hub.hub.recordWorkControl({
-    requestId: `${action}-1`,
-    revision: 1,
-    target,
-    action,
-    actor: "operator",
-  });
-
-/** Claim the served offer as its host would. */
-function claim(
-  { hub, host, scratch }: Offers,
-  served: Served,
-  leaseId = "lease",
-  leaseMs = 60_000,
-) {
-  const [event] = served.events;
-  const enrollment = host.state.read();
-  if (event?.kind !== "work.offered" || !enrollment)
-    throw new Error("nothing was offered");
-  const nowMs = scratch.clock.now();
-  const { offerId, workId, evidenceRevision, evaluationGeneration } =
-    event.payload;
-  return hub.hub.claimWork({
-    id: `claim-${leaseId}`,
-    hostId: enrollment.hostId,
-    boot: enrollment.incarnation,
-    grantRevision: event.payload.grantRevision,
-    authorityGeneration: 1,
-    offerId,
-    workId,
-    expectedEvidenceRevision: evidenceRevision,
-    evaluationGeneration,
-    leaseId,
-    expiresAtMs: nowMs + leaseMs,
-    nowMs,
-  });
-}
 
 test("a dispatched issue reaches its host once, also after the Hub restarts", async () => {
   await using offers = await openOffers();
@@ -431,6 +257,83 @@ async function report(
   });
 }
 
+const PICKUP_LABEL = "pickup";
+
+async function evaluate(offers: Offers) {
+  const { hub, scratch, source, inTurn } = offers;
+  return createPickups({
+    storage: hub.hub,
+    clock: { wallMs: scratch.clock.now, sleep: async () => "elapsed" },
+    source,
+    inTurn,
+    label: PICKUP_LABEL,
+    random: randomBytes,
+  }).evaluate(AbortSignal.timeout(5_000));
+}
+
+/** The regular listing pass sees the update without a webhook. */
+async function listPickup(
+  offers: Offers,
+  labels: readonly string[],
+  updatedAt: string,
+) {
+  const { reads, hub, scratch } = offers;
+  reads.answer("JigOpenIssues", () =>
+    openIssuesAnswer({ 12: updatedAt }, undefined, { 12: labels }),
+  );
+  reads.answer("JigIssue", () =>
+    issueAnswer({ updatedAt, labels: list(labels.map((name) => ({ name }))) }),
+  );
+  const lister = createIssueLister({
+    forgeId: FORGE,
+    storage: hub.hub,
+    reader: reads.github,
+    refresher: reads.refresher,
+    nowMs: scratch.clock.now,
+    onDefect: (defect) => reads.defects.push(defect),
+  });
+  const result = await lister.list(String(REPO_ID), AbortSignal.timeout(5_000));
+  expect(result.read).toBe(1);
+  expect(reads.defects).toEqual([]);
+}
+
+test("a listing preserves an hour-old attempt until its pickup label is withdrawn", async () => {
+  await using offers = await openOffers();
+  const { feed, scratch, host, hub } = offers;
+  await offers.join();
+  await listPickup(offers, [PICKUP_LABEL], "2026-12-16T13:00:00Z");
+  await evaluate(offers);
+  const served = await feed.poll(null);
+  expect(await claim(offers, served, LEASE, 120_000)).toMatchObject({
+    ok: true,
+  });
+  const enrollment = host.state.current();
+  for (let minute = 0; minute < 60; minute += 1) {
+    scratch.advance(60_000);
+    expect(
+      await hub.hub.renewLeases({
+        hostId: enrollment.hostId,
+        boot: enrollment.incarnation,
+        grantRevision: enrollment.grantRevision,
+        authorityGeneration: 1,
+        nowMs: scratch.clock.now(),
+        leases: [{ leaseId: LEASE, workId: WORK_ID, attempt: 1 }],
+      }),
+    ).toMatchObject({ ok: true, value: [{ status: "renewed" }] });
+  }
+  await deliver(offers);
+  await listPickup(offers, [PICKUP_LABEL], "2026-12-16T14:00:00Z");
+  expect(
+    await reserve(offers, served, 1, "git.push", "jig/issue-12-1"),
+  ).toMatchObject({ ok: true });
+  await listPickup(offers, [], "2026-12-16T14:05:00Z");
+  expect(
+    await reserve(offers, served, 1, "forge.write", "jig/issue-12-1"),
+  ).toMatchObject({ code: "stale-evidence" });
+  await evaluate(offers);
+  expect((await feed.poll(null)).events).toEqual([]);
+});
+
 test("completed work and exhausted work are not offered again", async () => {
   for (const [outcome, code] of [
     ["completed", "work-completed"],
@@ -442,6 +345,8 @@ test("completed work and exhausted work are not offered again", async () => {
     const served = await offers.feed.poll(null);
     expect(await claim(offers, served, LEASE)).toMatchObject({ ok: true });
     expect(await report(offers, served, outcome)).toMatchObject({ ok: true });
+    await listPickup(offers, [PICKUP_LABEL], "2026-12-16T13:00:00Z");
+    await evaluate(offers);
     await expect(offers.dispatch()).rejects.toEqual(refusal(code));
     expect((await offers.feed.poll(null)).events).toEqual([]);
   }
@@ -449,7 +354,7 @@ test("completed work and exhausted work are not offered again", async () => {
 
 test("only the claimed branch and repository may publish, and a published attempt is not offered again", async () => {
   await using offers = await openOffers();
-  const { scratch, feed, dispatch, reads } = offers;
+  const { scratch, feed, dispatch } = offers;
   await offers.join();
   await dispatch();
   const served = await feed.poll(null);
@@ -505,12 +410,8 @@ test("only the claimed branch and repository may publish, and a published attemp
     ),
   ).toMatchObject({ state: "applied", reported: true });
   expect(await report(offers, served, "failed")).toMatchObject({ ok: true });
-  expect(
-    await reads.refresher.refresh(
-      { partition: PARTITION, target: TARGET },
-      AbortSignal.timeout(5_000),
-    ),
-  ).toMatchObject({ kind: "refreshed" });
+  await listPickup(offers, [PICKUP_LABEL], "2026-12-16T13:00:00Z");
+  await evaluate(offers);
   await expect(dispatch()).rejects.toEqual(refusal("already-published"));
   expect((await feed.poll(null)).events).toEqual([]);
 });

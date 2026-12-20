@@ -68,6 +68,7 @@ import {
   recoverDatabase,
 } from "./recover.ts";
 import { offerOperations } from "./offers.ts";
+import { pickupOperations } from "./pickups.ts";
 import { operatorOperations } from "./operator-resolution.ts";
 import { resultOperations } from "./result.ts";
 import { settlementOperations } from "./settlement.ts";
@@ -456,7 +457,10 @@ export async function recoverHubStorage(
       claimOperations(writer.mutate, now),
       offerOperations(writer.mutate, read, now),
       resultOperations(writer.mutate, now),
-      leaseOperations(writer.mutate, now),
+      Object.assign(
+        pickupOperations(writer.mutate, read, now),
+        leaseOperations(writer.mutate, now),
+      ),
     ),
     controlOperations(writer.mutate, read, writer.serving, now, (failure) =>
       diagnose(options.onFailure, failure, appliedEntry(read, "work")),

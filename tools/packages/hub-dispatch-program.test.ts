@@ -1,6 +1,6 @@
 // Scope: the way of one issue through the installed programs: an enrolled host,
-// the administrator's `dispatch` command, the governed reads behind it and the
-// host's own feed. The in-process suite covers each rule.
+// the administrator's `dispatch` command or the pickup label, the governed reads
+// behind it and the host's own feed. The in-process suite covers each rule.
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/st
 import { isHostBatchReply } from "../../packages/protocol/src/contract/entry.ts";
 import { signedBy } from "./hub-enrollment-fixture.ts";
 import { provisionAnchor, withProgram } from "./hub-program-install.ts";
+import { list } from "./hub-read-fixture.ts";
 import {
   ISSUE_PARTITION,
   openSources,
@@ -54,6 +55,50 @@ test.skipIf(!postgres)(
           if (!isHostBatchReply(reply))
             throw new Error(`no batch: ${JSON.stringify(reply)}`);
           return reply.payload;
+        }
+
+        async function claimOnce(batch: Awaited<ReturnType<typeof poll>>) {
+          const event = batch.events[0];
+          if (event?.kind !== "work.offered")
+            throw new Error("nothing was offered");
+          const {
+            offerId,
+            workId,
+            evidenceRevision,
+            evaluationGeneration,
+            grantRevision,
+            target,
+          } = event.payload;
+          const claim = (id: string) =>
+            ask("/v1/work/claim", {
+              kind: "work.claim",
+              v: 1,
+              id,
+              payload: {
+                offerId,
+                workId,
+                expectedEvidenceRevision: evidenceRevision,
+                evaluationGeneration,
+                grantRevision,
+                idempotencyKey: id,
+              },
+            });
+          const granted = await claim(`claim-${offerId}`);
+          expect(granted).toMatchObject({
+            status: 200,
+            kind: "work.granted",
+            payload: { attempt: 1, target },
+          });
+          const replay = await claim(`claim-${offerId}`);
+          expect(replay).toMatchObject({
+            status: 200,
+            payload: { attempt: 1, target, replayed: true },
+          });
+          expect(await claim(`duplicate-${offerId}`)).toMatchObject({
+            status: 409,
+            payload: { code: "offer-expired" },
+          });
+          expect((await poll(null)).events).toEqual([]);
         }
 
         // The Hub's first six minutes end at the test's own time.
@@ -104,48 +149,36 @@ test.skipIf(!postgres)(
         await serve(async () => {
           expect((await poll(null)).events).toEqual(served?.events ?? []);
           expect((await poll(served?.cursor ?? null)).events).toEqual([]);
-          const event = served?.events[0];
-          if (event?.kind !== "work.offered")
-            throw new Error("nothing was offered");
-          const {
-            offerId,
-            workId,
-            evidenceRevision,
-            evaluationGeneration,
-            grantRevision,
-            target,
-          } = event.payload;
-          const claim = (id: string) =>
-            ask("/v1/work/claim", {
-              kind: "work.claim",
-              v: 1,
-              id,
-              payload: {
-                offerId,
-                workId,
-                expectedEvidenceRevision: evidenceRevision,
-                evaluationGeneration,
-                grantRevision,
-                idempotencyKey: id,
-              },
-            });
-          const granted = await claim("claim");
-          expect(granted).toMatchObject({
-            status: 200,
-            kind: "work.granted",
-            payload: { attempt: 1, target },
-          });
-          const replay = await claim("claim");
-          expect(replay).toMatchObject({
-            status: 200,
-            payload: { attempt: 1, target, replayed: true },
-          });
-          expect(await claim("another-claim")).toMatchObject({
-            status: 409,
-            payload: { code: "offer-expired" },
-          });
-          expect((await poll(null)).events).toEqual([]);
+          if (!served) throw new Error("nothing was offered");
+          await claimOnce(served);
         }, start);
+
+        // With a pickup label, a marked issue needs no command.
+        const labels = list([{ name: "pickup" }]);
+        apis.open([{}, { number: 13, labels }]);
+        const github = { ...sources.github, pickupLabel: "pickup" };
+        const automatic = {
+          ...apis.start,
+          overrides: { sources: { ...sources, github } },
+        };
+        let labelled: Awaited<ReturnType<typeof poll>> | undefined;
+        await serve(async () => {
+          labelled = await poll(served?.cursor ?? null, 20_000);
+          expect(labelled.events).toMatchObject([
+            {
+              kind: "work.offered",
+              payload: {
+                workId: "issue:github.com:1001:13",
+                target: { itemId: "13" },
+              },
+            },
+          ]);
+        }, automatic);
+        await serve(async () => {
+          const recovered = await poll(null);
+          expect(recovered.events).toEqual(labelled?.events ?? []);
+          await claimOnce(recovered);
+        }, automatic);
         expect(apis.registry.fake.defects).toEqual([]);
       },
     );
