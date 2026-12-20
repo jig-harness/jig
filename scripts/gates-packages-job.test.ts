@@ -425,6 +425,10 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
       "repair a pull request once when the Hub or the dispatcher is killed",
     ],
     [
+      "repair-rounds.test.ts",
+      "end a round when its pull request is merged, and follow the merge up",
+    ],
+    [
       "hub-merge-readiness.test.ts",
       "a Hub restart keeps the comparison and original readiness expiry",
     ],
