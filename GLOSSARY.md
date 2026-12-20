@@ -4568,7 +4568,7 @@ make, use the entry's term instead.
 - **ETag** — a version tag a web service returns with a resource. Sending it back
   on the next request lets the service answer "not modified" at no quota cost,
   which is how Jig's polling loops watch an idle pull request cheaply
-  ([conditional reads](plugin/skills/drive-pr/scripts/lib/gh-conditional.ts)).
+  ([conditional reads](packages/harness/src/skills/drive-pr/lib/gh-conditional.ts)).
 - **Observed read** — a drive pass's read of a pull-request resource that only
   informs what the pass reports, as opposed to a read that authorizes a write,
   which always asks the service afresh. Within one evaluation every part of the

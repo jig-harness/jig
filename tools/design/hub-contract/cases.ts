@@ -14,6 +14,10 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import Ajv2020 from "ajv/dist/2020";
 import { isRecord } from "../../../lib/record.ts";
+import {
+  readSignatures,
+  type Signature,
+} from "../hub-controllers/signatures.ts";
 import { registerSchemas } from "../verify-hub-protocol.ts";
 import { type Expectation, type HubState, matcherIssues } from "./judge.ts";
 
@@ -23,6 +27,9 @@ export const FAULTS = [
   "field-type",
   "refusal",
   "transaction",
+  "protocol",
+  "cursor",
+  "exclusivity",
 ] as const;
 export type Fault = (typeof FAULTS)[number];
 
@@ -260,6 +267,7 @@ export interface RegistryEntry {
 
 export interface Protocol {
   readonly registry: ReadonlyMap<string, RegistryEntry>;
+  readonly signatures: readonly Signature[];
   readonly workflows: ReadonlySet<string>;
   /** The workflows each operation relies on, from its hand-written mapping. */
   readonly operationWorkflows: ReadonlyMap<string, ReadonlySet<string>>;
@@ -338,6 +346,8 @@ export function loadProtocol(root: string): Protocol {
       isRecord(w) && typeof w.id === "string" ? [w.id] : [],
     ),
   );
+  const { signatures, issues: signatureIssues } = readSignatures(root);
+  issues.push(...signatureIssues);
   const mapping = loadMapping(root);
   issues.push(...mapping.issues);
   for (const [opId, relying] of mapping.map) {
@@ -358,6 +368,7 @@ export function loadProtocol(root: string): Protocol {
   };
   return {
     registry,
+    signatures,
     workflows: workflowIds,
     operationWorkflows: mapping.map,
     validate,
@@ -446,19 +457,123 @@ function requestIssues(
   return [];
 }
 
+/** The signature's own schemas and route, including signatures sharing an operation ID. */
+export function registryEntry(
+  c: ContractCase,
+  protocol: Protocol,
+): RegistryEntry | undefined {
+  const parent = protocol.registry.get(c.operation.opId);
+  const route = c.request.route;
+  if (!route || !parent) return parent;
+  const { opId, kind, audience } = c.operation;
+  const onRoute = protocol.signatures.filter((signature) =>
+    signature.endpoints.some(
+      (endpoint) => endpoint.route === route && endpoint.listener === audience,
+    ),
+  );
+  if (parent.route === "retired" && onRoute.length === 0) return parent;
+  const signature = onRoute.find(
+    (s) =>
+      s.opId === opId &&
+      (s.name === kind || (s.suboperation && s.routeName === kind)),
+  );
+  if (!signature) return undefined;
+  return { ...signature, kind, route, audience };
+}
+
+/** The registered request carrying a Hub-to-host delivery, or the case itself. */
+export function wireEntry(
+  c: ContractCase,
+  protocol: Protocol,
+): RegistryEntry | undefined {
+  const entry = registryEntry(c, protocol);
+  const event = protocol.signatures.find(
+    (s) =>
+      s.opId === c.operation.opId &&
+      s.endpoints.some(
+        (e) =>
+          e.route === entry?.route &&
+          e.listener === c.operation.audience &&
+          e.direction === "hub-to-client",
+      ),
+  );
+  if (!event?.requestKind) return entry;
+  const carrier = protocol.signatures.find(
+    (s) =>
+      s.endpoints.some(
+        (e) =>
+          e.route === entry?.route &&
+          e.listener === c.operation.audience &&
+          e.direction === "client-to-hub",
+      ) &&
+      s.events.some(
+        (message) =>
+          message.kind === event.requestKind &&
+          message.schemaRef === event.requestSchemaRef,
+      ),
+  );
+  return carrier && entry
+    ? {
+        ...carrier,
+        route: entry.route,
+        kind: carrier.name,
+        audience: entry.audience,
+      }
+    : entry;
+}
+
+const MAINTENANCE_DUTIES = [
+  "followup-settle",
+  "progress-review",
+  "conflict-rate-refresh",
+  "red-base-check",
+  "release-tag",
+];
+
+export function deliveryIssues(c: ContractCase): string[] {
+  if (!c.operation.kind.startsWith("duty.")) return [];
+  const kind = c.operation.kind.slice("duty.".length);
+  const reply = isRecord(c.expect.reply) ? c.expect.reply.payload : undefined;
+  const events = isRecord(reply) ? reply.events : undefined;
+  const kinds = kind === "maintenance" ? MAINTENANCE_DUTIES : [kind];
+  const delivered = new Set(
+    (Array.isArray(events) ? events : []).flatMap((event) => {
+      const payload =
+        isRecord(event) && event.kind === "duty.offered"
+          ? event.payload
+          : undefined;
+      return isRecord(payload) ? [payload.dutyKind] : [];
+    }),
+  );
+  const missing = kinds.filter((duty) => !delivered.has(duty));
+  return missing.length === 0
+    ? []
+    : [
+        `${c.id}: missing expected deliveries for ${c.operation.kind}: ${missing.join(", ")}`,
+      ];
+}
+
 /** How a case's mapping to the protocol and workflows fails, if it does. */
 export function mappingIssues(
   c: ContractCase,
   protocol: Protocol,
   root: string,
 ): string[] {
-  const entry = protocol.registry.get(c.operation.opId);
-  if (!entry) return [`${c.id}: ${c.operation.opId} is not in the registry`];
+  const entry = registryEntry(c, protocol);
+  if (!entry) {
+    const { opId, audience } = c.operation;
+    return protocol.registry.has(opId)
+      ? [
+          `${c.id}: ${opId} has no matching signature at ${c.request.route} on ${audience}`,
+        ]
+      : [`${c.id}: ${opId} is not in the registry`];
+  }
   return [
     ...identityIssues(c, entry),
     ...workflowIssues(c, protocol),
     ...sourceIssues(c, root),
-    ...requestIssues(c, protocol, entry),
+    ...requestIssues(c, protocol, wireEntry(c, protocol) ?? entry),
+    ...deliveryIssues(c),
   ];
 }
 

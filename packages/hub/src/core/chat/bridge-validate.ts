@@ -49,12 +49,15 @@ export function escapeSlackReply(text: string): string {
     .replaceAll(">", "&gt;");
 }
 
-// The same limit the viewer commands state: the Hub signals no host yet, so a
-// hold or stop must not read as if it interrupted anything.
-const RUNNING = "It does not interrupt work that is already running.";
+// What the viewer commands say too. A host hears of either with its next
+// renewal of the lease.
+const HELD =
+  "An agent that is already running finishes, and nothing is published until the hold is released.";
+const STOPPED =
+  "An agent that is already running is ended within about a minute.";
 const RECORDED_NOTES: Record<SlackWorkAction["kind"], string> = {
-  "work.hold": `The hold blocks new work until someone releases it. ${RUNNING}`,
-  "work.stop": `The stop blocks new work until a person releases it. ${RUNNING}`,
+  "work.hold": `The hold blocks new work until someone releases it. ${HELD}`,
+  "work.stop": `The stop blocks new work until a person releases it. ${STOPPED}`,
   "work.release":
     "The Hub may consider this work again. It may not start at once.",
   "work.retry": "The Hub checks this work again. It may not start at once.",
@@ -68,7 +71,7 @@ export function recordedReply(
   const recorded = `Recorded request ${escapeSlackReply(result.receipt.requestId)} for ${escapeSlackReply(action.workId)}.`;
   if (result.kind !== "work-request") return recorded;
   return action.kind === "work.hold" && action.holdUntilAtMs !== undefined
-    ? `${recorded} The hold blocks new work until its end time, or until someone releases it. ${RUNNING}`
+    ? `${recorded} The hold blocks new work until its end time, or until someone releases it. ${HELD}`
     : `${recorded} ${RECORDED_NOTES[result.requestKind]}`;
 }
 

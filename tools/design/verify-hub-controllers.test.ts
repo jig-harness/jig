@@ -272,7 +272,10 @@ describe("the coverage map", () => {
   test("names a case, proof or replay that is claimed but does not exist", () => {
     expect(
       issuesOf(changedRow("OP-ID-02", withCell(9, "`claim-phantom`"))),
-    ).toEqual(["OP-ID-02: claims case claim-phantom, which does not exist"]);
+    ).toEqual([
+      "OP-ID-02: claims case claim-phantom, which does not exist",
+      "OP-ID-02: case join-echoes-challenge exists, but the row does not claim it",
+    ]);
     expect(
       issuesOf(changedRow("OP-ID-02", withCell(10, "lean: hub-admission"))),
     ).toEqual([
@@ -674,6 +677,47 @@ describe("the check", () => {
     expect([...report.exercised].sort()).toEqual(expected);
     expect(new Set(report.exercised).size).toBe(report.exercised.length);
     expect(report.counts.requests).toBeGreaterThan(0);
+    expect(report.owedCases).toEqual([]);
+    expect(report.caseExceptions).toEqual([
+      "OP-VIEW-06 feed.watch: CLI JSON Lines output; snapshot and changes carry the Hub traffic",
+    ]);
+  });
+
+  test("a partial maintenance delivery case does not discharge its coverage row", () => {
+    const dir = copyRoot();
+    const path = join(
+      dir,
+      "design/hub-contract-cases/cases/owner-duty-deliveries.json",
+    );
+    const file = JSON.parse(readFileSync(path, "utf8"));
+    const c = file.cases.find(
+      (entry: { id: string }) =>
+        entry.id === "maintenance-delivers-all-duty-kinds",
+    );
+    c.expect.reply.payload.events = c.expect.reply.payload.events.slice(0, 1);
+    writeFileSync(path, JSON.stringify(file));
+    expect(issuesOf(dir)).toContain(
+      "maintenance-delivers-all-duty-kinds: missing expected deliveries for duty.maintenance: followup-settle, progress-review, conflict-rate-refresh, release-tag",
+    );
+  });
+
+  test("a merged batch cannot owe a cutover Hub case", async () => {
+    const report = await verifyHubControllers({
+      root: changedMap((lines) =>
+        lines.map((line) =>
+          line.startsWith("| M5 |")
+            ? line.replace(/ open \|$/u, " merged |")
+            : line.replace("`owner-lease-rejects-contributor`", "owed"),
+        ),
+      ),
+    });
+    expect(report.failures).toContain(
+      "OP-HOST-09 owner.lease.acquire: merged batch M5 still owes independent contract cases",
+    );
+    expect(report.failures).not.toContain(
+      "OP-EFF-05 merge.delegate: merged batch M5 still owes independent contract cases",
+    );
+    expect(report.owedCases).toContain("M5 OP-HOST-09 owner.lease.acquire");
   });
 
   test("reports OP-EFF-05 misfiled as a Hub endpoint and a retired route claimed", async () => {

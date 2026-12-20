@@ -12,6 +12,8 @@ function refusal({ code }: Extract<Decision, { ok: false }>): RequestRefusal {
   switch (code) {
     case "busy":
       return new RequestRefusal("hub-busy", 1_000);
+    case "stale-evidence":
+      return new RequestRefusal("stale-revision");
     case "not-found":
     case "outside-scope":
     case "key-reused":

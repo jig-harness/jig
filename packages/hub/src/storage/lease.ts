@@ -47,7 +47,13 @@ type LeaseOutcome =
   | {
       readonly leaseId: string;
       readonly status: "work-stopped";
-      readonly stopReason: "hold" | "stop";
+      readonly stopReason: "stop";
+    }
+  | {
+      readonly leaseId: string;
+      readonly status: "work-stopped";
+      readonly stopReason: "hold";
+      readonly leaseExpiresAtMs: number;
     }
   | {
       readonly leaseId: string;
@@ -78,6 +84,7 @@ interface StoredLease {
   readonly boot: string;
   readonly expires_ms: bigint;
   readonly terminal: string | null;
+  readonly proposal: string | null;
   readonly target: string;
   readonly grant_rev: bigint;
 }
@@ -85,42 +92,62 @@ interface StoredLease {
 function storedLease(tx: Queries, { leaseId, workId, attempt }: HeldLease) {
   return first<StoredLease>(
     tx,
-    sql`SELECT a.host_id,a.boot,a.expires_ms,a.terminal,w.target,r.grant_rev FROM attempt AS a
+    sql`SELECT a.host_id,a.boot,a.expires_ms,a.terminal,a.proposal,w.target,r.grant_rev FROM attempt AS a
       JOIN work_order AS w ON w.p=a.p AND w.work_id=a.work_id
       JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
       WHERE a.p='work' AND a.lease_id=${leaseId} AND a.work_id=${workId} AND a.attempt_no=${attempt}`,
   );
 }
 
-/** Why a lease cannot be renewed. A stop is named before anything that could
- * pass by itself, because only a person can end it. */
-function unrenewable(
+/** Why a lease is no longer this incarnation's to renew. */
+function lost(
+  lease: StoredLease | undefined,
+  { hostId, boot }: LeaseRenewal,
+): "lease-lost" | "attempt-closed" | "incarnation-fenced" | undefined {
+  if (lease?.host_id !== hostId) return "lease-lost";
+  if (lease.terminal !== null) return "attempt-closed";
+  return lease.boot === boot ? undefined : "incarnation-fenced";
+}
+
+/** Extend a lease, or say why it must end. A stop is named before anything that
+ * could pass by itself, because only a person can end it. A hold keeps the
+ * lease: the attempt waits, and goes on when the hold is released. */
+function renewed(
   tx: Queries,
   input: LeaseRenewal,
   held: HeldLease,
-): LeaseOutcome | undefined {
+): LeaseOutcome {
   const { leaseId, workId } = held;
-  const { hostId, boot, grantRevision, nowMs } = input;
+  const { grantRevision, nowMs } = input;
   const lease = storedLease(tx, held);
-  if (lease?.host_id !== hostId) return { leaseId, status: "lease-lost" };
-  if (lease.terminal !== null) return { leaseId, status: "attempt-closed" };
-  if (lease.boot !== boot) return { leaseId, status: "incarnation-fenced" };
+  const status = lost(lease, input);
+  if (!lease || status) return { leaseId, status: status ?? "lease-lost" };
   const controls = blockingControls(tx, workId, lease.target, nowMs);
-  if (controls.length > 0)
-    return {
-      leaseId,
-      status: "work-stopped",
-      stopReason: controls.includes("stop") ? "stop" : "hold",
-    };
+  if (controls.includes("stop"))
+    return { leaseId, status: "work-stopped", stopReason: "stop" };
   if (
     !checkedGenerationAndGrant(tx, input) ||
     storedInteger(lease.grant_rev, "attempt grant", 1) !== grantRevision
   )
     return { leaseId, status: "grant-stale" };
   if (quarantined(tx, nowMs)) return { leaseId, status: "quarantine-active" };
-  if (storedInteger(lease.expires_ms, "lease expiry") <= nowMs)
+  // A worker whose lease ran out may still run. A proposal has none any more,
+  // and waits for its owner however long this Hub was away.
+  if (
+    storedInteger(lease.expires_ms, "lease expiry") <= nowMs &&
+    lease.proposal === null
+  )
     return { leaseId, status: "lease-expired" };
-  return undefined;
+  const leaseExpiresAtMs = safeInteger(
+    nowMs + WORK_LEASE_MS,
+    "renewed lease expiry",
+  );
+  tx.run(
+    sql`UPDATE attempt SET expires_ms=${leaseExpiresAtMs} WHERE p='work' AND lease_id=${leaseId}`,
+  );
+  return controls.includes("hold")
+    ? { leaseId, status: "work-stopped", stopReason: "hold", leaseExpiresAtMs }
+    : { leaseId, status: "renewed", leaseExpiresAtMs };
 }
 
 /** Free the attempt's targets, unless an effect of it may still act on one.
@@ -172,21 +199,9 @@ export function leaseOperations(mutate: RecoveryMutation, now: () => number) {
       request.leases.forEach(checkLease);
       return mutate("work", ["directory"], (tx) => {
         const input = decidedNow(request, now);
-        const leaseExpiresAtMs = safeInteger(
-          input.nowMs + WORK_LEASE_MS,
-          "renewed lease expiry",
-        );
-        const value = input.leases.map((held): LeaseOutcome => {
-          const refused = unrenewable(tx, input, held);
-          if (refused) return refused;
-          const { leaseId } = held;
-          tx.run(
-            sql`UPDATE attempt SET expires_ms=${leaseExpiresAtMs} WHERE p='work' AND lease_id=${leaseId}`,
-          );
-          return { leaseId, status: "renewed", leaseExpiresAtMs };
-        });
-        const renewed = value.some(({ status }) => status === "renewed");
-        return { ...(renewed ? changed : unchanged), value };
+        const value = input.leases.map((held) => renewed(tx, input, held));
+        const extended = value.some((outcome) => "leaseExpiresAtMs" in outcome);
+        return { ...(extended ? changed : unchanged), value };
       });
     },
 

@@ -8,3 +8,10 @@ import { join } from "node:path";
 process.env.JIG_HOME = join(import.meta.dirname, "fixtures", "no-jig-home");
 for (const name of Object.keys(process.env))
   if (name.startsWith("JIG__")) delete process.env[name];
+
+// The skills' scripts start each other through the harness: in a test, through
+// its source (plugin/shared/skill-program.ts).
+process.env.JIG_TEST_SKILL_PROGRAM = join(
+  import.meta.dirname,
+  "../tools/packages/harness/skill-program.ts",
+);

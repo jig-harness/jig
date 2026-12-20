@@ -10,8 +10,9 @@
  * match in order. Two matchers stand for a value the Hub chooses:
  * `{ "$type": "string" }` and `{ "$pattern": "^[0-9a-f]{32}$" }`; either may
  * add `"$as": "<name>"`, so every value matched under that name must be the
- * same one.
+ * same one. A `$sha256Of` matcher checks the hex digest of a bound string.
  */
+import { createHash } from "node:crypto";
 import { canonical } from "../../../design/hub-storage/replay-delivery.ts";
 import { isRecord } from "../../../lib/record.ts";
 
@@ -69,6 +70,8 @@ function matcher(expected: unknown): Record<string, unknown> | undefined {
 
 function matcherWellFormed(m: Record<string, unknown>): boolean {
   const { $type: type, $pattern: pattern, $as: name } = m;
+  if ("$sha256Of" in m)
+    return typeof m.$sha256Of === "string" && Object.keys(m).length === 1;
   return (
     Object.keys(m).every((key) => MATCHER_KEYS.includes(key)) &&
     (type === undefined) !== (pattern === undefined) &&
@@ -127,6 +130,14 @@ function matchMatcher(
   path: string,
   bindings: Bindings,
 ): string[] {
+  const digestOf = m.$sha256Of;
+  if (typeof digestOf === "string") {
+    const bound = bindings.get(digestOf);
+    return typeof bound === "string" &&
+      createHash("sha256").update(bound).digest("hex") === actual
+      ? []
+      : [`${path}: expected the SHA-256 digest of ${digestOf}`];
+  }
   const issues = matchShape(m, actual, path);
   const name = m.$as;
   if (issues.length > 0 || typeof name !== "string") return issues;

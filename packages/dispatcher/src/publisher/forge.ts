@@ -98,14 +98,14 @@ export function githubForge(api: string, repo: string, token: () => string) {
     }
   }
 
-  /** Only a person can mend a token or a name. The rest may pass by itself. */
+  /** A refused read changed nothing. GitHub refuses some for a rate limit, and
+   * the owner can mend a token, so every one is asked again. */
   function readable({ status, body }: Answer): unknown {
     if (status === 200) return body;
-    if (status === 429 || status >= 500)
-      throw new Unanswered(`GitHub answered ${status}`);
-    throw new PublicationProblem(
-      "person",
-      `GitHub does not show ${repo} to this host's token (status ${status})`,
+    throw new Unanswered(
+      status === 429 || status >= 500
+        ? `GitHub answered ${status}`
+        : `GitHub does not show ${repo} to this host's token (status ${status})`,
     );
   }
 

@@ -121,6 +121,8 @@ function workedReports() {
       ...payload,
       workId: work.workId,
       leaseId: work.leaseId,
+      // This Hub offered each attempt on an evidence revision of its own.
+      evidenceRevision: attempt,
       runEvidence: { ...runEvidence, charges },
     };
     return [{ work, result, charges }];

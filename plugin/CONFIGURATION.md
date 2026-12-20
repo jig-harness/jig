@@ -1500,7 +1500,7 @@ closing an epic requires an accepting acceptance verdict or a recorded waiver.
 The team key comes from `issue_tracker.team` and the change-area catalog from
 `drive.change_areas_catalog`. The signal lifecycle and what a diagnosis
 comment looks like are described in the header of
-`skills/drive-pr/scripts/fleet-health.ts`.
+`harness:skills/drive-pr/fleet-health.ts`.
 
 ## `verify`
 

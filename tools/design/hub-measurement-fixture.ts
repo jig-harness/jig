@@ -361,7 +361,8 @@ export const resultOf = (
   leaseId: work.leaseId,
   resultKind: "terminal",
   outcome: "completed",
-  evidenceRevision: 1,
+  // Each attempt is offered on an evidence revision of its own.
+  evidenceRevision: rest.attempt ?? 1,
   completedAtMs: NOON,
   runEvidence: runOf(`${work.workId}-run`),
   ...rest,
