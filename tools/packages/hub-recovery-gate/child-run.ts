@@ -35,7 +35,6 @@ export interface ChildResult {
 
 /** Cases that need a PostgreSQL server may be left out where there is none. */
 const NEEDS_POSTGRES = /PostgreSQL/;
-const DEADLINE_SEC = 900;
 
 const unescaped = (text: string) =>
   text
@@ -127,6 +126,7 @@ function judged(
   cases: readonly Case[],
   ended: { code: number; timedOut: boolean; reported: boolean; ok: boolean },
   postgres: boolean,
+  deadlineSec: number,
 ): string[] {
   const named = (status: Case["status"]) =>
     cases.filter((each) => each.status === status).map(({ name }) => name);
@@ -139,32 +139,38 @@ function judged(
   ];
   if (named("passed").length + named("failed").length === 0)
     problems.push("ran no test");
-  if (ended.timedOut) problems.push(`ran longer than ${DEADLINE_SEC} s`);
+  if (ended.timedOut) problems.push(`ran longer than ${deadlineSec} s`);
   else if (!ended.reported) problems.push("ended without a whole report");
   else if (problems.length === 0 && (ended.code !== 0 || !ended.ok))
     problems.push(`exited ${ended.code} without naming a failure`);
   return problems;
 }
 
-/** Run one child from `root`, with its reports in the empty directory `scratch`. */
+export const commandOf = ({ kind, path }: Child) =>
+  kind === "suite" ? `bun test ${path}` : `bun ${path} --json`;
+
+export const failedChild = (child: Child, problem: string): ChildResult => ({
+  command: commandOf(child),
+  status: "failed",
+  problems: [problem],
+  wallMs: 0,
+  cases: [],
+  facts: [],
+  output: "",
+});
+
+/** Run one child from `root` for at most `deadlineSec` seconds, with its
+ * reports in the empty directory `scratch`. */
 export async function runChild(
   root: string,
   child: Child,
   scratch: string,
-  env: Record<string, string | undefined> = process.env,
+  env: Record<string, string | undefined>,
+  deadlineSec: number,
 ): Promise<ChildResult> {
   const suite = child.kind === "suite";
-  const command = suite ? `bun test ${child.path}` : `bun ${child.path} --json`;
   if (!existsSync(resolve(root, child.path)))
-    return {
-      command,
-      status: "failed",
-      problems: [`missing: ${child.path}`],
-      wallMs: 0,
-      cases: [],
-      facts: [],
-      output: "",
-    };
+    return failedChild(child, `missing: ${child.path}`);
   const junit = join(scratch, "junit.xml");
   const facts = join(scratch, "facts.jsonl");
   const started = performance.now();
@@ -180,7 +186,7 @@ export async function runChild(
     {
       cwd: root,
       env: { ...env, JIG_RECOVERY_GATE_FACTS: facts },
-      timeoutSec: DEADLINE_SEC,
+      timeoutSec: deadlineSec,
     },
   );
   const wallMs = Math.round(performance.now() - started);
@@ -200,10 +206,11 @@ export async function runChild(
       found.cases,
       { ...run, ok: found.ok },
       Boolean(env.JIG_HUB_POSTGRES_TEST_URL),
+      deadlineSec,
     ),
   ];
   return {
-    command,
+    command: commandOf(child),
     status: problems.length === 0 ? "passed" : "failed",
     problems,
     wallMs,

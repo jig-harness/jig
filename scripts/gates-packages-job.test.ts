@@ -477,6 +477,12 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
   expect(String(steps[recovery]?.run)).toContain(
     '"${JIG_HUB_POSTGRES_TEST_URL:?',
   );
+  // The command ends before the runner stops the step, or a hung suite would
+  // leave neither its evidence nor a verdict.
+  const within = /--within (\d+)/.exec(String(steps[recovery]?.run))?.[1];
+  expect(Number(within)).toBeLessThan(
+    Number(steps[recovery]?.["timeout-minutes"]) * 60,
+  );
   expect(String(steps[walkthrough]?.run)).not.toContain(
     "postgres-checkpoint.test.ts",
   );

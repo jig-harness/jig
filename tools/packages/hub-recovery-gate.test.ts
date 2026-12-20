@@ -49,6 +49,7 @@ function check(text: string, code: number): Child {
 async function gate(
   scenarios: Record<string, readonly Child[]>,
   postgres?: string,
+  withinSec?: number,
 ) {
   const archive = join(work, `archive-${++made}`);
   const report = await runGate(
@@ -56,6 +57,7 @@ async function gate(
     archive,
     Object.entries(scenarios).map(([name, children]) => ({ name, children })),
     { ...process.env, JIG_HUB_POSTGRES_TEST_URL: postgres },
+    withinSec,
   );
   const read = (file: string) => readFileSync(join(archive, file), "utf8");
   return { report, archive, read };
@@ -142,6 +144,25 @@ describe("the recovery gate", () => {
     expect(ok).toBe(false);
     expect(problems).toContain("ran no test");
   });
+
+  test("ends within its time when a suite hangs, and archives every scenario", async () => {
+    const hangs = suite(
+      `test("hangs", async () => { console.log("began"); await Bun.sleep(60_000); }, 60_000);`,
+    );
+    const { report, read } = await gate(
+      { first: [hangs], second: [hangs] },
+      undefined,
+      3,
+    );
+    expect(report.ok).toBe(false);
+    expect(report.wallMs).toBeLessThan(20_000);
+    expect(report.scenarios.map(({ problems }) => problems)).toEqual([
+      expect.arrayContaining([expect.stringMatching(/ran longer than \d+ s$/)]),
+      expect.arrayContaining([expect.stringMatching(/ran longer than \d+ s$/)]),
+    ]);
+    expect(read("first/output-1.log")).toContain("began");
+    expect(JSON.parse(read("report.json"))).toMatchObject({ ok: false });
+  }, 60_000);
 
   test("reads the stages and the seeded faults of a check", async () => {
     const report = (ok: boolean, failures: string[], caught: boolean) =>

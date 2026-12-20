@@ -362,12 +362,14 @@ each rule of that promise alone. The recovery gate checks that the rules hold
 together: one command runs every recovery scenario and keeps the evidence.
 
 ```sh
-bun tools/packages/hub-recovery-gate.ts [--archive <dir>] [--json]
+bun tools/packages/hub-recovery-gate.ts [--archive <dir>] [--within <seconds>] [--json]
 ```
 
 Each scenario runs in processes of its own, and all of them run even after one
 failed. The command exits 0 when all passed, 1 when one failed, is missing, ran
-no test or skipped a case it needed, and 2 when it could not run.
+no test or skipped a case it needed, and 2 when it could not run. The whole run
+ends within `--within` seconds, 1800 unless given. What still runs then is
+stopped and fails, and the evidence is written all the same.
 
 | Scenario | What it proves | What it does not prove |
 | --- | --- | --- |

@@ -1075,8 +1075,9 @@ the error and the leading codes of a refusal.
   `callsPerHour`, and what was about to be sent. A Hub that restarts again and
   again can so spend the hour without a request.
 - A Hub that ran with its clock far ahead has recorded a later hour and later
-  due times. Once the clock is right again, it sends nothing to that source
-  until the recorded time comes.
+  due times. Once the clock is right again, it spends what is left of the block
+  it has taken, which is charged to the later hour. After that, or after a
+  restart, it sends nothing to that source until the recorded time comes.
 - The check of the bindings before a restore has no storage yet. It counts its
   requests by itself and does not see an open hold.
 - Nothing lists the open pull requests of a repository or the issues of a

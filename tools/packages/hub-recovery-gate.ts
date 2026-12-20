@@ -4,7 +4,11 @@
  * scenario runs in child processes of its own, and all of them run even after
  * one failed. What each proves is in tools/packages/README.md.
  *
- * Usage: bun tools/packages/hub-recovery-gate.ts [--archive <dir>] [--json]
+ * Usage: bun tools/packages/hub-recovery-gate.ts [--archive <dir>]
+ *   [--within <seconds>] [--json]
+ *
+ * The whole run ends within --within seconds (1800 unless given): what still
+ * runs then is stopped and fails, and the evidence is written all the same.
  *
  * Exits 0 when every scenario passed, 1 when one failed, is missing, ran no
  * test or skipped a required one, and 2 when it could not run.
@@ -31,17 +35,19 @@ import {
 import {
   type Child,
   type ChildResult,
+  failedChild,
   runChild,
 } from "./hub-recovery-gate/child-run.ts";
 import { inputFiles } from "./inputs.ts";
 
 const USAGE =
-  "usage: bun tools/packages/hub-recovery-gate.ts [--archive <dir>] [--json]";
+  "usage: bun tools/packages/hub-recovery-gate.ts [--archive <dir>] [--within <seconds>] [--json]";
 const HERE = "tools/packages/hub-recovery-gate";
 const REPORT = "report.json";
 const ARCHIVES = ".context/hub-recovery-gate";
 /** How many of the slowest cases the evidence names. */
 const SLOWEST = 5;
+const WITHIN_SEC = 1_800;
 
 export interface Scenario {
   /** Also the name of its directory in the archive. */
@@ -175,6 +181,25 @@ function writeScenario(
     write(`output-${at + 1}.log`, `$ ${command}\n${output}`);
 }
 
+/** Run one child in a scratch directory of its own. A runner that breaks is a
+ * failure of this child, so the others still run. */
+async function runIsolated(
+  root: string,
+  child: Child,
+  env: Record<string, string | undefined>,
+  deadlineSec: number,
+): Promise<ChildResult> {
+  const scratch = mkdtempSync(join(tmpdir(), "jig-recovery-gate-"));
+  try {
+    return await runChild(root, child, scratch, env, deadlineSec);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return failedChild(child, `child runner failed: ${reason}`);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 export type GateReport = Awaited<ReturnType<typeof runGate>>;
 
 /** Run every scenario in turn and write one directory of evidence for each. */
@@ -183,6 +208,7 @@ export async function runGate(
   archive: string,
   scenarios: readonly Scenario[] = SCENARIOS,
   env: Record<string, string | undefined> = process.env,
+  withinSec = WITHIN_SEC,
 ) {
   if (existsSync(archive) && readdirSync(archive).length > 0)
     throw new EvidenceError(`the archive directory is not empty: ${archive}`);
@@ -194,38 +220,17 @@ export async function runGate(
   };
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
+  const secondsLeft = () =>
+    Math.max(1, Math.floor(withinSec - elapsed() / 1_000));
   const outcomes: Outcome[] = [];
   let firstFailureMs: number | null = null;
   for (const { name, children } of scenarios) {
     const begun = elapsed();
     const results: ChildResult[] = [];
     for (const child of children) {
-      const scratch = mkdtempSync(join(tmpdir(), "jig-recovery-gate-"));
-      try {
-        let result: ChildResult;
-        try {
-          result = await runChild(root, child, scratch, env);
-        } catch (error) {
-          result = {
-            command:
-              child.kind === "suite"
-                ? `bun test ${child.path}`
-                : `bun ${child.path} --json`,
-            status: "failed",
-            problems: [
-              `child runner failed: ${error instanceof Error ? error.message : String(error)}`,
-            ],
-            wallMs: 0,
-            cases: [],
-            facts: [],
-            output: "",
-          };
-        }
-        results.push(result);
-        if (result.status === "failed") firstFailureMs ??= elapsed();
-      } finally {
-        rmSync(scratch, { recursive: true, force: true });
-      }
+      const result = await runIsolated(root, child, env, secondsLeft());
+      results.push(result);
+      if (result.status === "failed") firstFailureMs ??= elapsed();
     }
     const outcome: Outcome = {
       name,
@@ -302,12 +307,19 @@ async function main(args: string[]): Promise<number> {
   const { values } = strictOptions(
     {
       args,
-      options: { archive: { type: "string" }, json: { type: "boolean" } },
+      options: {
+        archive: { type: "string" },
+        within: { type: "string" },
+        json: { type: "boolean" },
+      },
     },
     USAGE,
   );
   if (values.archive === "")
     throw new EvidenceError(`--archive needs a value\n${USAGE}`);
+  const within = Number(values.within ?? WITHIN_SEC);
+  if (!Number.isSafeInteger(within) || within < 1)
+    throw new EvidenceError(`--within needs whole seconds\n${USAGE}`);
   const root = findRoot(import.meta.dirname);
   const stamp = Temporal.Now.instant()
     .toString({ smallestUnit: "second" })
@@ -315,7 +327,7 @@ async function main(args: string[]): Promise<number> {
   const archive = values.archive
     ? resolve(values.archive)
     : join(root, ARCHIVES, stamp);
-  const report = await runGate(root, archive);
+  const report = await runGate(root, archive, SCENARIOS, process.env, within);
   console.log(
     values.json
       ? readFileSync(join(archive, REPORT), "utf8").trimEnd()
