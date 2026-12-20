@@ -19,7 +19,9 @@ This design extends [plan items 33, 42 and 49](plan.md). Its chapters cover
 The [technology studies](hub-stack/README.md) distinguish the contracts
 to carry into implementation from the libraries still under evaluation.
 The [hub guide](../plugin/hub/README.md) describes the released service.
-The proposal changes no installed behavior.
+The proposal changes no installed behavior. See the [implementation map](../docs/architecture/hub.md#implementation-map)
+for integration code and [activation evidence](../docs/runbooks/hub.md#activation-evidence)
+for the boundary with [later expansion](post-hub.md).
 
 ## What a team chooses
 

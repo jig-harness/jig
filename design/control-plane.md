@@ -1,5 +1,8 @@
 # The hub, a shared control plane for many dispatchers: design
 
+This design covers the optional plugin service. For managed scheduling
+and its different outage rules, see [Hub architecture and access](../docs/architecture/hub.md).
+
 **What problem this solves.** Each host that runs Jig's
 [dispatcher](../GLOSSARY.md) reads the forge (the service that hosts the
 repositories and their pull requests) and the tracker by itself, on its own

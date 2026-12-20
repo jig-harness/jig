@@ -134,8 +134,11 @@ install, remove, report on and run each of them; `jig upgrade` and
 stands, [`jig send`](#telling-a-station-what-to-do) tells it what to do, and
 [`jig worker`](#running-isolated-workers) runs optional, isolated one-shot
 subagent briefs on configured host worker accounts.
-`jig hub` belongs to the hub, an optional control plane many hosts'
-dispatchers can share; it has no commands yet and prints its help.
+`jig hub` operates the [optional shared service](hub/README.md).
+Use `jig hub status` to inspect enrollments and `jig hub --help` to list
+commands. See [Hub architecture and access](https://github.com/jig-harness/jig/blob/main/docs/architecture/hub.md)
+for the proposed change to managed scheduling.
+
 The first install runs
 from the installed plugin copy, with trusted Bun startup, and puts `jig` on
 `PATH`:

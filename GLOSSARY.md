@@ -3463,11 +3463,11 @@ make, use the entry's term instead.
   encryption scheme that also detects changed ciphertext. Each encryption
   under a key needs a fresh nonce, a value used only once.
   See [the unlock design](design/priorities-and-overview.md#phone-unlock-and-browser-evidence).
-- **Hub** — Jig's *shared control plane*: one service that enrolled hosts
+- <a id="hub"></a>**Hub** — Jig's *shared control plane*: one service that enrolled hosts
   call, a *portable core* run by an *adapter* (`jig hub serve`, a Bun
-  process with SQLite, first). Today a team can dispatch without one. See
-  [the control plane](design/control-plane.md) and
-  [the proposed hosted application](design/hosted-hub.md).
+  process with SQLite). The released plugin can dispatch independently.
+  In proposed *managed mode* the Hub schedules automation. Compare
+  [architecture and authority](docs/architecture/hub.md).
 - <a id="hub-instance"></a>**Hub instance** — one independently trusted
   *hub* with a stable identity, its own keys, permissions and data.
   A **deployment** is the infrastructure running it. Moving a hub to
@@ -3498,6 +3498,13 @@ make, use the entry's term instead.
   the last verified revocation check against its operator-configured bound
   in the [rolling upgrade proposal](design/hub-rolling-upgrades.md). When
   it runs out, managed authorization expires until a fresh check succeeds.
+- <a id="relay"></a>**Relay** — the proposed hosted Hub dashboard. It
+  shows work, merge evidence, decisions and fleet health within the
+  viewer's grants. See [the hosted design](docs/architecture/hub.md#hosted-design).
+- <a id="effect-admission"></a>**Effect admission** — the proposed Hub's
+  durable decision to allow one specific process launch or write. The
+  decision consumes permission even if the caller loses the reply.
+  See [admission and handoff](docs/architecture/hub.md#admission-for-each-launch-or-write).
 - <a id="work-order"></a>**Work order** — the bounded inputs a host gives a
   worker for one task in [managed mode](design/hosted-hub.md). The work
   identifier stays the same across retries. An **attempt** identifies one
@@ -3626,8 +3633,9 @@ make, use the entry's term instead.
   misordered. A change it finds that no webhook brought is counted as
   drift, the measure of whether webhooks can stay the main feed.
 - <a id="recovery-epoch"></a>**Recovery epoch** — a monotonically increasing
-  integer maintained by a *hub* outside its database backup and restore set and
-  advanced on every restore before opening any listener. Every enrolled host or
+  integer the proposed hosted *hub* keeps outside its database backup and
+  restore set. The hub advances it on every restore before opening any
+  listener. Every enrolled host or
   *integration runtime* fetches it through the hub-signed `POST /v1/epoch`
   challenge-response route and signs it into `X-Jig-Recovery-Epoch` on every
   enrolled `/v1/*` request, so any pre-restore signed proof fails closed even if
@@ -3870,8 +3878,8 @@ make, use the entry's term instead.
   leases in front of the forge and tracker claims, notices a host that
   stopped, serves the *source feed* of every host's work and may offer work
   to a host with free slots, in the order an *offer policy* gives. Each host's *dispatcher* is Jig's first
-  *control plane*; Jig's shared one is the *hub*. The rules it keeps: no
-  level of use requires it, a host keeps authority over what it did and
+  *control plane*; Jig's shared one is the *hub*. In the released plugin,
+  use is optional, a host keeps authority over what it did and
   its own credentials, the forge and tracker claims stay the fences, no server timer rewrites a
   host's work, hosts call it and it calls no host, and a person's act
   carries that person's credential. See

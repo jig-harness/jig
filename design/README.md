@@ -13,6 +13,9 @@ describes moves to the skill or module that implements it (a skill's README,
 a module's README and `mappings.md`), and the parts that were not built go
 back to the plan or are dropped.
 
+For the Hub, [compare released behavior, integration code and proposals](../docs/architecture/hub.md)
+before using a design as an operating procedure.
+
 ## Stages
 
 Jig runs [M6](../modules/M6-feature-delivery-pipeline/README.md)'s feature
