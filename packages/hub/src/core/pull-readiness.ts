@@ -1,4 +1,4 @@
-// The merge judgment for one GitHub comparison and the default-branch policy
+// The merge judgment for one GitHub comparison and its base policy
 // read with it. Authority to send a merge is a separate decision.
 import type { ForgeObservation } from "@jig/protocol/contract";
 

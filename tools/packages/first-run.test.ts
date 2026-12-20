@@ -41,10 +41,10 @@ const started = () =>
   agentLog(suite).filter(({ event }) => event === "started").length;
 
 /** What the agent leaves of an issue, at once or when it is told to. */
-function plan(world: FirstRun, text: string, stays = false) {
+function plan(world: FirstRun, text: string, stays = false, base = "main") {
   planAgent(suite, {
     files: {
-      "a.patch": world.forge.patchOf(text),
+      "a.patch": world.forge.patchOf(text, base),
       "pr.json": JSON.stringify({
         title: text.trim(),
         body: "Why.",
@@ -74,11 +74,15 @@ async function withFirstRun(
       options?: { crash: boolean },
     ) => Promise<unknown>,
   ) => Promise<void>,
+  baseBranch?: string,
 ) {
   await withProgram(async (program: Program) => {
     const { config, clock } = program;
     await using world = await openFirstRun(suite, program);
     const { sources } = world;
+    if (baseBranch !== undefined)
+      for (const repo of sources.github.repositories)
+        Object.assign(repo, { baseBranch });
     const anchor = await provisionAnchor(postgres ?? "");
     writeFileSync(config.recoveryUrlFile, anchor.writer);
     writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
@@ -335,8 +339,16 @@ const recoveryCuts = [
 
 test.skipIf(isSkipped).each(recoveryCuts)(
   "recover an approved attempt after SIGKILL %s",
-  async (_name, cut, outcome) => {
+  async (name, cut, outcome) => {
+    const baseBranch = name === "after the push" ? "hub-1.0" : "main";
     await withFirstRun(async (world, serve) => {
+      if (baseBranch !== "main")
+        world.apis.state.branches = {
+          [baseBranch]: world.forge.fork(
+            baseBranch,
+            "The integration branch.\n",
+          ),
+        };
       await serve(async () => {
         await world.enroll();
         world.startUnit();
@@ -344,6 +356,7 @@ test.skipIf(isSkipped).each(recoveryCuts)(
         const issue = 12;
         const branch = "jig/issue-12-1";
         const { forge } = world;
+        const priorBranches = forge.branches();
         const kill = async () => {
           expect(world.locks(issue).length).toBeGreaterThan(0);
           process.kill(world.mainPid(), "SIGKILL");
@@ -374,7 +387,7 @@ test.skipIf(isSkipped).each(recoveryCuts)(
         if (cut === "beforeReport") world.killBeforePullReport();
 
         world.openIssue(issue);
-        plan(world, "The approved change.\n");
+        plan(world, "The approved change.\n", false, baseBranch);
         await world.dispatch(issue);
         world.approve(await world.waiting(issue, "approval"));
         await world.event("recovered", issue);
@@ -420,10 +433,10 @@ test.skipIf(isSkipped).each(recoveryCuts)(
         expect(forge.pushes).toBe(cut === "beforePush" ? 0 : 1);
 
         if (outcome === "published" || outcome === "held") {
-          expect(forge.branches()).toEqual([branch]);
           expect(forge.pulls).toMatchObject([
-            { draft: true, head: branch, base: "main" },
+            { draft: true, head: branch, base: baseBranch },
           ]);
+          expect(forge.branches()).toEqual([...priorBranches, branch].sort());
           expect(world.attempts(issue)).toEqual(["completed"]);
           expect(world.effects(issue)).toEqual([
             "1 launch settled",
@@ -456,7 +469,67 @@ test.skipIf(isSkipped).each(recoveryCuts)(
           );
         }
       });
-    });
+    }, baseBranch);
   },
   SLOW,
 );
+
+test.skipIf(isSkipped)(
+  "claim and publish from the configured base after it changes",
+  async () => {
+    await withFirstRun(async (world, serve) => {
+      const { forge, sources } = world;
+      const main = forge.baseSha;
+      const base = forge.fork("hub-1.0", "The integration branch.\n");
+      world.apis.state.branches = { "hub-1.0": base };
+      await serve(
+        async () => {
+          await world.enroll();
+          world.startUnit();
+          await world.event("following");
+          world.openIssue(12);
+          plan(world, "The integration branch, updated.\n", false, "hub-1.0");
+          await world.dispatch(12);
+          await world.waiting(12, "approval");
+        },
+        { crash: true },
+      );
+      for (const repo of sources.github.repositories)
+        Object.assign(repo, { baseBranch: "main" });
+      await serve(async () => {
+        world.approve(await world.waiting(12, "approval"));
+        await world.event("released", 12);
+        expect(world.attempts(12)).toEqual(["completed"]);
+        expect(forge.pulls).toMatchObject([
+          { base: "hub-1.0", head: "jig/issue-12-1" },
+        ]);
+        expect(forge.show("-s", "--format=%P", "jig/issue-12-1")).toBe(base);
+        expect(forge.head("hub-1.0")).toBe(base);
+        expect(forge.head("main")).toBe(main);
+      });
+    }, "hub-1.0");
+  },
+  SLOW,
+);
+
+for (const [branch, reason] of [
+  ["missing", "does not exist"],
+  ["jig/issue-12-1", "reserved for managed work"],
+] as const) {
+  test.skipIf(isSkipped)(
+    `refuse the managed base ${branch} before claim`,
+    async () => {
+      await withFirstRun(async (world, serve) => {
+        await serve(async () => {
+          await world.enroll();
+          world.openIssue(12);
+          expect(await world.dispatch(12, 1)).toContain(reason);
+          expect(JSON.stringify(await world.work(12))).toContain(reason);
+          expect(world.attempts(12)).toEqual([]);
+          expect(world.effects(12)).toEqual([]);
+        });
+      }, branch);
+    },
+    SLOW,
+  );
+}

@@ -48,6 +48,8 @@ export interface PublicationClaim {
   readonly repo: string;
   /** The commit the attempt started from. */
   readonly baseSha: string;
+  /** The branch the Hub recorded with the attempt. */
+  readonly baseBranch?: string | undefined;
   /** Absent for work that opens its own pull request. */
   readonly round?: RoundClaim;
   /** The merged pull request that a follow-up settles. `baseSha` is then its
