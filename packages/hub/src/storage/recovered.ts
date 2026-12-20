@@ -86,6 +86,7 @@ import { pullReadinessOperations } from "./pull-readiness.ts";
 import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
 import { sourceOperations } from "./source.ts";
+import { deliveryRepairOperations } from "./delivery-repair.ts";
 import { viewerOperations } from "./viewers.ts";
 import { workOperations } from "./work.ts";
 import { workItemOperations } from "./work-items.ts";
@@ -459,7 +460,10 @@ export async function recoverHubStorage(
   const directory = directoryOperations(read, mutate, now);
   const intake = Object.assign(
     directory,
-    sourceOperations(read, mutate),
+    Object.assign(
+      sourceOperations(read, mutate),
+      deliveryRepairOperations(read, mutate, now),
+    ),
     hostOperations(mutate, now),
   );
   const sources = Object.assign(
