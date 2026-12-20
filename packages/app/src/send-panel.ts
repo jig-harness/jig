@@ -2,6 +2,7 @@
 // shows the exact write and its actor first, and any change to what it was
 // built from withdraws the confirmation.
 import { button, h, link, replaceWithFocus, sourceLink } from "./dom.ts";
+import { icon } from "./icons.ts";
 import { OneTask } from "./one-task.ts";
 import {
   type Outcome,
@@ -22,6 +23,16 @@ export interface SendOffer {
   readonly prepare: (signal: AbortSignal) => Promise<PreparedWrite>;
   /** What acceptance by GitHub does not show. */
   readonly pending: string;
+}
+
+/** The option an answer picks, in the words the person chose it by. A restored
+ * attempt no longer holds it. */
+function picked(write: PreparedWrite) {
+  return write.kind === "answer"
+    ? write.item.decision?.framing.call.options.find(
+        ({ id }) => id === write.pick.optionId,
+      )
+    : undefined;
 }
 
 function requestCount(count: number): string {
@@ -102,7 +113,8 @@ export class SendPanel {
   ): HTMLElement[] {
     if (outcome.state === "sending" || outcome.state === "writing")
       return [h("p", "", "Sending…")];
-    const { sender, target } = outcome.attempt;
+    const { sender, target, kind } = outcome.attempt;
+    const option = picked(outcome.attempt);
     if (outcome.state === "unknown")
       return [
         h("h3", "", "Outcome unknown"),
@@ -125,7 +137,16 @@ export class SendPanel {
         }),
       ];
     return [
-      h("h3", "", "Accepted by GitHub"),
+      ...(kind === "answer" ? [h("h3", "", "Decision receipt")] : []),
+      ...(option ? [h("strong", "", `You · ${option.name}`)] : []),
+      h(
+        "p",
+        "good send-step",
+        icon("ready", 17),
+        kind === "answer"
+          ? "Answer sent · Accepted by GitHub"
+          : "Accepted by GitHub",
+      ),
       h(
         "p",
         "",
@@ -138,8 +159,19 @@ export class SendPanel {
 
   #confirm(prepared: PreparedWrite): HTMLElement[] {
     const { sender, target, warning, write, requests } = prepared;
+    const option = picked(prepared);
     return [
-      h("h3", "", "Confirm what is sent"),
+      h("h3", "", option ? "Confirm your answer" : "Confirm what is sent"),
+      ...(option
+        ? [
+            h(
+              "div",
+              "answer-picked",
+              h("strong", "", option.name),
+              h("p", "", option.summary),
+            ),
+          ]
+        : []),
       h("p", "", `To ${target} as ${sender.login}.`),
       ...(warning ? [h("p", "notice", warning)] : []),
       h("pre", "command-text", write),
@@ -147,15 +179,15 @@ export class SendPanel {
       h(
         "div",
         "detail-actions",
+        this.#action(option ? "Edit answer" : "Cancel", () => {
+          this.cancel();
+          this.#render();
+        }),
         this.#action(
           `Send as ${sender.login}`,
           () => this.#send(prepared),
           "button primary",
         ),
-        this.#action("Cancel", () => {
-          this.cancel();
-          this.#render();
-        }),
       ),
     ];
   }
@@ -218,11 +250,14 @@ export class SendPanel {
     ]);
     if (rendered === this.#rendered) return;
     this.#rendered = rendered;
+    const idle = !outcome && !this.#prepared;
     const content = outcome
       ? this.#settled(offer, outcome)
       : this.#prepared
         ? this.#confirm(this.#prepared)
         : this.#idle(offer);
+    // styles.css shows an answer's options only while they can still be chosen.
+    this.root.toggleAttribute("data-chosen", !idle);
     if (message) content.unshift(h("p", "form-error", message));
     replaceWithFocus(this.root, ...content);
   }
