@@ -24,7 +24,10 @@ export interface BreakerStore {
   /**
    * Run `decide` serialized against the latest record. A returned `next` is stored
    * with the next revision; the answer is returned either way. `signal` aborts
-   * when the caller's deadline or cancellation ends the wait.
+   * when the caller's deadline or cancellation ends the wait: an adapter checks it
+   * immediately before it commits and rolls back when it has aborted, because the
+   * caller has been told the call failed. A commit already in flight at that moment
+   * may still apply, so such a failure means "outcome unknown", not "not applied".
    */
   transact<Answer>(
     key: string,
