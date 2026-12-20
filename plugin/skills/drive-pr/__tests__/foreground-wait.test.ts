@@ -370,7 +370,7 @@ describe("foreground-wait.ts", () => {
           "--",
           ...bunCommand(
             childTree(
-              `require("node:fs").writeFileSync(${JSON.stringify(bg)},String(process.pid));${busy}`,
+              `require("node:fs").writeFileSync(${JSON.stringify(bg)},String(process.pid)+"\\n");${busy}`,
             ),
           ),
         ],
@@ -461,7 +461,7 @@ describe("foreground-wait.ts", () => {
           "--",
           ...bunCommand(
             childTree(
-              `require("node:fs").writeFileSync("stubborn.pid",String(process.pid));process.on("SIGTERM",()=>{});${busy}`,
+              `require("node:fs").writeFileSync("stubborn.pid",String(process.pid)+"\\n");process.on("SIGTERM",()=>{});${busy}`,
             ),
           ),
         ),
@@ -538,7 +538,7 @@ describe("foreground-wait.ts", () => {
           "launch",
           "--",
           ...bunCommand(
-            `const child=Bun.spawn([process.execPath,"-e",${JSON.stringify(busy)}],{stdout:"ignore",stderr:"ignore"}); require("node:fs").writeFileSync("bg.pid",String(child.pid)); child.unref(); ${afterCapture(capture, "process.exit(0);", "[child.pid]")}`,
+            `const child=Bun.spawn([process.execPath,"-e",${JSON.stringify(busy)}],{stdout:"ignore",stderr:"ignore"}); require("node:fs").writeFileSync("bg.pid",String(child.pid)+"\\n"); child.unref(); ${afterCapture(capture, "process.exit(0);", "[child.pid]")}`,
           ),
         ),
         0,
@@ -567,7 +567,7 @@ describe("foreground-wait.ts", () => {
           "launch",
           "--",
           ...bunCommand(
-            `const child=Bun.spawn([process.execPath,"-e",${JSON.stringify(busy)}],{stdout:"inherit",stderr:"inherit"}); require("node:fs").writeFileSync("bg.pid",String(child.pid)); child.unref(); process.exit(0)`,
+            `const child=Bun.spawn([process.execPath,"-e",${JSON.stringify(busy)}],{stdout:"inherit",stderr:"inherit"}); require("node:fs").writeFileSync("bg.pid",String(child.pid)+"\\n"); child.unref(); process.exit(0)`,
           ),
         ),
         0,
@@ -821,7 +821,7 @@ describe("foreground-wait.ts", () => {
           `#!/usr/bin/env bun\nconst fs=require("node:fs");if(!fs.existsSync(${JSON.stringify(marker)})){process.stdout.write(JSON.stringify([{ProcessId:Number(fs.readFileSync(${JSON.stringify(runnerFile)},"utf8")),ParentProcessId:0,CreationDate:"2026-10-19T00:00:00.0000000Z",CommandLine:"runner"}]));}else{if(!fs.existsSync(${JSON.stringify(snapshotFile)}))process.exit(1);process.stdout.write(fs.readFileSync(${JSON.stringify(snapshotFile)}));}\n`,
         );
         beginProcessRegistration(registry, "fixture", join(dir, "result.json"));
-        const command = `require("node:fs").writeFileSync(${JSON.stringify(marker)},String(process.pid)); setInterval(()=>{},1000); setTimeout(()=>process.exit(0),30000);`;
+        const command = `require("node:fs").writeFileSync(${JSON.stringify(marker)},String(process.pid)+"\\n"); setInterval(()=>{},1000); setTimeout(()=>process.exit(0),30000);`;
         const args = [
           process.execPath,
           SCRIPT,
@@ -837,7 +837,7 @@ describe("foreground-wait.ts", () => {
           [
             process.execPath,
             "-e",
-            `Object.defineProperty(process,"platform",{value:"win32"});require("node:fs").writeFileSync(${JSON.stringify(runnerFile)},String(process.pid));process.argv=${JSON.stringify(args)};await import(${JSON.stringify(SCRIPT)});`,
+            `Object.defineProperty(process,"platform",{value:"win32"});require("node:fs").writeFileSync(${JSON.stringify(runnerFile)},String(process.pid)+"\\n");process.argv=${JSON.stringify(args)};await import(${JSON.stringify(SCRIPT)});`,
           ],
           {
             cwd,

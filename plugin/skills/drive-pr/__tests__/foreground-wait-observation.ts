@@ -9,10 +9,12 @@ import { captureProcessTree } from "../../../shared/process-tree.ts";
 const sleepMs = (ms: number) =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Positive integer pid on the first line of `path`, or `null` if absent or incomplete. */
+/** Positive newline-terminated pid in `path`, or `null` if absent or incomplete. */
 export function readPidFile(path: string): number | null {
   if (!existsSync(path)) return null;
-  const firstLine = readFileSync(path, "utf8").split("\n", 1)[0]?.trim() ?? "";
+  const contents = readFileSync(path, "utf8");
+  if (!contents.endsWith("\n")) return null;
+  const firstLine = contents.split("\n", 1)[0]?.trim() ?? "";
   if (!/^\d+$/.test(firstLine)) return null;
   const pid = Number(firstLine);
   return Number.isInteger(pid) && pid > 0 ? pid : null;

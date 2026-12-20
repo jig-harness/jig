@@ -311,7 +311,7 @@ test.skipIf(skipsOnWindows("powershell", "signals are POSIX"))(
     const pidFile = join(root, "pid");
     writeFakeProgram(
       claude,
-      `#!/usr/bin/env bun\nrequire("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nsetInterval(() => {}, 1000);\n`,
+      `#!/usr/bin/env bun\nrequire("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid) + "\\n");\nsetInterval(() => {}, 1000);\n`,
     );
     const cancel = new AbortController();
     const lookup = listPlugins(
@@ -361,7 +361,7 @@ test.skipIf(skipsOnWindows("powershell", "signals are POSIX"))(
     const pidFile = join(root, "pid");
     writeFakeProgram(
       claude,
-      `#!/usr/bin/env bun\nrequire("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nprocess.on("SIGTERM", () => {});\nsetInterval(() => {}, 1000);\n`,
+      `#!/usr/bin/env bun\nrequire("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid) + "\\n");\nprocess.on("SIGTERM", () => {});\nsetInterval(() => {}, 1000);\n`,
     );
     const started = Date.now();
     await expect(listPlugins(claude, 1000)).rejects.toThrow(
@@ -403,7 +403,9 @@ async function pidWhenWritten(path: string, ms = 10_000): Promise<number> {
   const deadline = performance.now() + ms;
   for (;;) {
     if (existsSync(path)) {
-      const pid = Number(readFileSync(path, "utf8").trim());
+      const contents = readFileSync(path, "utf8");
+      if (!contents.endsWith("\n")) continue;
+      const pid = Number(contents.trim());
       if (Number.isInteger(pid) && pid > 0) return pid;
     }
     if (performance.now() >= deadline)
@@ -425,7 +427,7 @@ test.skipIf(skipsOnWindows("powershell", "process groups are POSIX"))(
       `#!/usr/bin/env bun
 const { spawn } = require("node:child_process");
 const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "inherit" });
-require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
+require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(child.pid) + "\\n");
 setInterval(() => {}, 1000);
 `,
     );
@@ -466,7 +468,7 @@ test.skipIf(skipsOnWindows("powershell", "signals are POSIX"))(
     const asked = join(root, "codex-asked");
     writeFakeProgram(
       claude,
-      `#!/usr/bin/env bun\nrequire("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nsetInterval(() => {}, 1000);\n`,
+      `#!/usr/bin/env bun\nrequire("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid) + "\\n");\nsetInterval(() => {}, 1000);\n`,
     );
     // A stopped launch asks no further tool.
     writeFakeProgram(
