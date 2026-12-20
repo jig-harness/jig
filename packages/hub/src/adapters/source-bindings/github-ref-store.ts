@@ -30,6 +30,9 @@ const NO_COMMIT = "0".repeat(40);
 /** How far down the branch an update that failed is looked for before another writer's commits are taken to have replaced it. */
 const MOST_LATER_COMMITS = 100;
 
+/** GitHub's GraphQL API cuts a file's text after 512 kB, and a registry whose checkpoint no reader gets whole would be lost. */
+const MOST_FILE_BYTES = 500_000;
+
 const AUTHOR = {
   name: "Jig source bindings",
   email: "source-bindings@jig.invalid",
@@ -92,7 +95,24 @@ export class GitHubRefStore implements GitRefStore {
     );
   }
 
+  listFiles(commitOid: string): Promise<string[]> {
+    return this.#objects.files(new RegistryCalls(this.#connection), commitOid);
+  }
+
+  isAncestor(ancestorOid: string, descendantOid: string): Promise<boolean> {
+    return this.#objects.descends(
+      new RegistryCalls(this.#connection),
+      ancestorOid,
+      descendantOid,
+    );
+  }
+
   async writeCommit(input: CommitInput): Promise<string> {
+    for (const [path, content] of Object.entries(input.files))
+      if (new TextEncoder().encode(content).length > MOST_FILE_BYTES)
+        throw new RegistryOperationError(
+          `${path} is longer than ${MOST_FILE_BYTES} bytes, and GitHub would not give it back whole`,
+        );
     const calls = new RegistryCalls(this.#connection);
     const base = await this.#baseTree(calls, input.parent);
     const tree = await calls.create("tree", {
