@@ -2,6 +2,7 @@
 // governed call (ADR-0021). A credential goes to the one address the Hub was
 // built with: no redirect is followed and certificates are always checked.
 // Nothing here quotes an answer, because an error text can repeat a secret.
+import type { BreakerStore } from "../../core/breaker-store.ts";
 import type { Deadline, HubClock } from "../../core/clock.ts";
 import type { SendResult } from "../../core/governed-call.ts";
 import type { OutboundBudget } from "../../core/outbound-budget.ts";
@@ -14,6 +15,8 @@ export interface HttpOptions {
   readonly clock: HubClock;
   /** The budget a repeated request is charged to, like the first one. */
   readonly budget: OutboundBudget;
+  /** The circuit breaker a repeated request checks before sending again. */
+  readonly store: BreakerStore;
   readonly requestId: () => string;
   /** Ends every request when the Hub stops. A request that it ended says
    * nothing about the source, so it opens no hold. */
@@ -210,28 +213,46 @@ export async function sendOnce(
   }
 }
 
-/** Charge the repeat of a request. Without a charge there is no repeat. */
+/** Whether the key's circuit breaker is still closed for another send. */
+async function isClosed(
+  store: BreakerStore,
+  key: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const read = await store.read(key, signal);
+  return read.ok && read.value.state === "closed";
+}
+
+/** Charge the repeat of a request. Without a charge or a closed breaker there
+ * is no repeat. */
 async function repeat(
   options: HttpOptions,
   request: HttpRequest,
-): Promise<SendResult<HttpAnswer> | undefined> {
-  const { budget, clock, requestId, stopping } = options;
+): Promise<SendResult<HttpAnswer> | "held" | undefined> {
+  const { budget, clock, requestId, stopping, store } = options;
   const { key, deadline } = request;
   const signal = AbortSignal.any(
     [deadline.signal, stopping].filter(
       (each): each is AbortSignal => each !== undefined,
     ),
   );
+  const stopOr = <Fallback>(fallback: Fallback) =>
+    stopping?.aborted ? refused("cancelled") : fallback;
   if ((await clock.sleep(RETRY_MS, signal)) === "aborted")
-    return stopping?.aborted ? refused("cancelled") : undefined;
+    return stopOr(undefined);
   if (deadline.expired()) return undefined;
+  if (!(await isClosed(store, key, signal))) return stopOr("held");
   const reserved = await budget.reserve(
     { key, kind: "call", cost: 1, requestId: requestId() },
     signal,
   );
-  if (!reserved.ok) return stopping?.aborted ? refused("cancelled") : undefined;
+  if (!reserved.ok) return stopOr(undefined);
+  if (!(await isClosed(store, key, signal))) {
+    await budget.settle(reserved.value.id, { sent: false });
+    return stopOr("held");
+  }
   const answer = await sendOnce(options, request);
-  await budget.settle(reserved.value.id, { sent: true }, signal);
+  await budget.settle(reserved.value.id, { sent: true });
   return answer;
 }
 
@@ -243,8 +264,12 @@ export async function sendRead(
 ): Promise<SendResult<HttpAnswer>> {
   const first = await sendOnce(options, request);
   if (first.kind !== "remote-failure") return first;
-  const last = (await repeat(options, request)) ?? first;
-  return last.kind === "remote-failure" ? { ...last, exhausted: true } : last;
+  const last = await repeat(options, request);
+  if (last === "held") return first;
+  const final = last ?? first;
+  return final.kind === "remote-failure"
+    ? { ...final, exhausted: true }
+    : final;
 }
 
 /** The errors of a GraphQL answer, by the name each source gives their kind. */
