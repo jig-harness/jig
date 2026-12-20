@@ -142,7 +142,8 @@ export async function endLeftover(
   process.kill(name.pid, "SIGTERM");
   if (await isGone(name, graceMs, clock)) return;
   process.kill(name.pid, "SIGKILL");
-  // A harness that is killed ends nothing of what it started.
+  // A killed harness cannot say that its agent ended. Its guard ends that
+  // agent, or else its next start does before it takes an order.
   throw new StillRunning(
     "An earlier harness had to be killed, so its agent may still run",
   );
@@ -152,7 +153,11 @@ export async function endLeftover(
 export function runTool(
   program: string,
   args: readonly string[],
-  { signal, timeoutMs }: { signal: AbortSignal; timeoutMs: number },
+  {
+    signal,
+    timeoutMs,
+    maxBytes = OUTPUT_LIMIT,
+  }: { signal: AbortSignal; timeoutMs: number; maxBytes?: number },
 ): Promise<string> {
   const { promise, resolve, reject } = Promise.withResolvers<string>();
   execFile(
@@ -162,7 +167,7 @@ export function runTool(
       signal,
       timeout: timeoutMs,
       killSignal: "SIGKILL",
-      maxBuffer: OUTPUT_LIMIT,
+      maxBuffer: maxBytes,
       env: {
         ...process.env,
         GIT_TERMINAL_PROMPT: "0",

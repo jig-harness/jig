@@ -7,7 +7,6 @@ import { join } from "node:path";
 import type {
   EffectReconcileRequest,
   EffectReserveRequest,
-  PickupExecuteOrder,
 } from "@jig/protocol/contract";
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { type HostClock, randomId } from "@jig/protocol/hub-client";
@@ -16,10 +15,14 @@ import {
   type Answer,
   type CancelReason,
   CLEANUP_MS,
+  type Delivery,
   type HarnessSession,
   incompatibility,
+  type Order,
   startHarness,
+  type Workflow,
 } from "./harness.ts";
+import { driveOrder } from "../drives/order.ts";
 import {
   type Grant,
   type HostHub,
@@ -30,10 +33,12 @@ import {
 import { readIssue } from "./issue.ts";
 import { keepLease, type KeptLease, pause } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed } from "./process.ts";
+import { PROCEDURES, roundOf, roundReader } from "./round.ts";
 import type { Seat, Seats } from "./seats.ts";
 import type { Offer, Slot, Slots } from "./slot.ts";
 import {
   attemptWorkspace,
+  type Evidence,
   OUTPUT,
   type Workspace,
   workspaceDigest,
@@ -44,6 +49,7 @@ const READ_MS = 20_000;
 /** The harness waits five seconds for its answer. */
 const REFRESH_MS = 4_000;
 const RETRY_MS = 5_000;
+const READ_TRIES = 3;
 
 type Reserve = EffectReserveRequest["payload"];
 type Launch = Pick<
@@ -58,6 +64,22 @@ type RefusalProof = Extract<
   EffectReconcileRequest["payload"],
   { refusalProof: unknown }
 >["refusalProof"];
+
+/** What this host does for one kind of offer. */
+interface Assignment {
+  readonly workflow: Workflow;
+  /** The commit the worker starts from. */
+  readonly commit: string;
+  /** The commit of the base branch whose settings prepare the workspace. */
+  readonly base: string;
+  /** What the source says now. Throws when the work may not start on it. */
+  readonly read: (signal: AbortSignal, timeoutMs: number) => Promise<Evidence>;
+  /** Its time starts when this is called. */
+  readonly order: (
+    frozen: ReturnType<Workspace["freeze"]>,
+    runner: Runner,
+  ) => Order;
+}
 
 /** The reservation of a launch and the host's record that it was spent. */
 export interface LaunchLedger {
@@ -166,8 +188,9 @@ export function hostAttempts(
   /** Why this host does not take an offer, or undefined. */
   async function obstacle(offer: Offer): Promise<string | undefined> {
     if (!ports.ledger) return "This build cannot reserve a launch";
-    if (offer.target.targetKind !== "pickup")
-      return `This host does not take ${offer.actionKind} work`;
+    const workflow =
+      offer.target.targetKind === "pickup" ? "pickup" : roundOf(offer)?.kind;
+    if (!workflow) return `This host does not take ${offer.actionKind} work`;
     if (offer.contextBundles?.length || offer.requiredConnectors?.length)
       return "This host has no context bundles or connectors";
     if (!config.repositories[offer.repo])
@@ -176,7 +199,12 @@ export function hostAttempts(
     if (refused) return refused;
     const scratch = mkdtempSync(join(tmpdir(), "jig-probe-"));
     try {
-      return await incompatibility(config.harness, scratch, ports.signIn);
+      return await incompatibility(
+        config.harness,
+        scratch,
+        workflow,
+        ports.signIn,
+      );
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
@@ -254,31 +282,110 @@ export function hostAttempts(
     slot.clear();
   }
 
-  function orderFor(
+  const execution = (
+    { model, effort, minutes }: Runner,
+    procedure: string,
+  ) => ({
+    workspaceRef: WORKSPACE,
+    outputDir: OUTPUT,
+    procedure,
+    model,
+    ...(effort ? { effort } : {}),
+    deadlineAtMs: clock.now() + minutes * 60_000,
+  });
+
+  function pickup(
     offer: Offer,
     grant: Grant,
     target: Extract<Offer["target"], { targetKind: "pickup" }>,
-    snapshot: PickupExecuteOrder["payload"]["snapshot"],
-    { model, effort, procedure, minutes }: Runner,
-  ): PickupExecuteOrder["payload"] {
+  ): Assignment {
+    const { itemId, baseSha } = target;
     return {
-      workId: grant.workId,
-      attempt: grant.attempt,
-      authorityGeneration: grant.authorityGeneration,
-      repo: offer.repo,
-      itemId: target.itemId,
-      baseSha: target.baseSha,
-      snapshot,
-      execution: {
-        workspaceRef: WORKSPACE,
-        outputDir: OUTPUT,
-        procedure,
-        model,
-        ...(effort ? { effort } : {}),
-        deadlineAtMs: clock.now() + minutes * 60_000,
+      workflow: "pickup",
+      commit: baseSha,
+      base: baseSha,
+      async read(signal, timeoutMs) {
+        const limits = { signal, timeoutMs };
+        return {
+          tracker: await readIssue(config.gh, offer.repo, itemId, limits),
+        };
       },
-      publicationMode: "proposal-only",
+      order: ({ delivery }, runner) => ({
+        kind: "pickup.execute",
+        payload: {
+          workId: grant.workId,
+          attempt: grant.attempt,
+          authorityGeneration: grant.authorityGeneration,
+          repo: offer.repo,
+          itemId,
+          baseSha,
+          snapshot: delivery,
+          execution: execution(runner, runner.procedure),
+          publicationMode: "proposal-only",
+        },
+      }),
     };
+  }
+
+  function repair(
+    offer: Offer,
+    { workId, attempt, authorityGeneration }: Grant,
+    { kind, target }: NonNullable<ReturnType<typeof roundOf>>,
+  ): Assignment {
+    let found: Evidence | undefined;
+    return {
+      workflow: kind,
+      commit: target.headSha,
+      // The pull request's own files do not say how its workspace is made.
+      base: target.baseSha,
+      /** A round answers what it was given, so it is read once. */
+      async read(signal, timeoutMs) {
+        const limits = { signal, timeoutMs };
+        const read = roundReader(config, offer.repo, limits);
+        for (let tries = 1; !found; tries += 1)
+          try {
+            found = await read(await hub.world(workId), target);
+          } catch (error) {
+            // The lease is given back, so nothing is lost but this round.
+            if (signal.aborted || tries === READ_TRIES)
+              throw new ProgramFailed(
+                `The round could not be read: ${String(error)}`,
+              );
+            await pause(RETRY_MS, signal);
+          }
+        return found;
+      },
+      order({ snapshot, delivery }, runner) {
+        const order = driveOrder(
+          randomId(),
+          offer,
+          {
+            attempt,
+            authorityGeneration,
+            snapshot: delivery,
+            execution: execution(runner, PROCEDURES[kind]),
+          },
+          snapshot,
+        );
+        if (!order || order.kind === "conflict.resolve")
+          throw new ProgramFailed("The round does not fit a work order");
+        return order;
+      },
+    };
+  }
+
+  /** The hub may grant only what it offered. */
+  function assign(offer: Offer, grant: Grant): Assignment {
+    const { target } = grant;
+    if (
+      "targetKind" in target &&
+      target.targetKind === offer.target.targetKind
+    ) {
+      if (target.targetKind === "pickup") return pickup(offer, grant, target);
+      const round = roundOf({ ...offer, target });
+      if (round) return repair(offer, grant, round);
+    }
+    throw new ProgramFailed("The hub granted other work than it offered");
   }
 
   /** Start the harness under the ledger. It has no order when this returns. The
@@ -286,12 +393,14 @@ export function hostAttempts(
   async function launch(
     { slot, offer, grant, seat }: Claimed,
     ledger: LaunchLedger,
-    baseSha: string,
+    { workflow, commit, order: orderOf }: Assignment,
+    frozen: Parameters<Assignment["order"]>[0],
     signal: AbortSignal,
   ) {
     const { workId, attempt, leaseId, grantRevision, evidenceRevision } = grant;
     const runId = randomId();
     let session: HarnessSession | undefined;
+    let order: Order | undefined;
     let mismatch: string | undefined;
     const notLaunched = (why: string) => ({
       refused: {
@@ -306,9 +415,9 @@ export function hostAttempts(
         {
           effectKind: "launch",
           target: {
-            workflow: "pickup",
+            workflow,
             model: seat.runner.model,
-            workspaceDigest: workspaceDigest(offer.repo, baseSha),
+            workspaceDigest: workspaceDigest(offer.repo, commit),
             bindingAuthorityGeneration: grant.authorityGeneration,
           },
         },
@@ -318,6 +427,7 @@ export function hostAttempts(
           slot.write({ phase: "launched", offer, grant });
           let group: Group | undefined;
           try {
+            order = orderOf(frozen, seat.runner);
             group = openGroup(`attempt-${leaseId}`);
             session = await startHarness(
               config.harness,
@@ -334,7 +444,7 @@ export function hostAttempts(
           if (name)
             slot.write({ phase: "launched", offer, grant, process: name });
           const startedAtMs = clock.now();
-          mismatch = await session.handshake("pickup");
+          mismatch = await session.handshake(workflow);
           return {
             applied: {
               kind: "launch-started",
@@ -348,8 +458,8 @@ export function hostAttempts(
         await session?.end();
         throw error;
       });
-    if (session && outcome.state === "running")
-      return { session, runId, mismatch };
+    if (session && order && outcome.state === "running")
+      return { session, order, runId, mismatch };
     await session?.end();
     const { state, code } = outcome;
     log("launch-refused", { workId, attempt, state, code });
@@ -359,19 +469,20 @@ export function hostAttempts(
   /** Run the order to its answer, or cancel it when the attempt must stop. */
   async function answerOrHalt(
     session: HarnessSession,
-    order: PickupExecuteOrder["payload"],
-    refresh: () => Promise<PickupExecuteOrder["payload"]["snapshot"]>,
+    order: Order,
+    refresh: () => Promise<Delivery>,
     { signal, stop }: Halt,
   ): Promise<Answer> {
     const { promise: halted, resolve } = Promise.withResolvers<Answer>();
     const cancel = () => {
-      session.cancel(order, signal.reason as CancelReason, clock.now());
+      session.cancel(order.payload, signal.reason as CancelReason, clock.now());
       // A cancelled harness answers nothing more. Its end is waited for.
       resolve({ kind: "ended" });
     };
     signal.addEventListener("abort", cancel, { once: true });
     // The harness keeps the deadline itself. This is for one that does not.
-    const leftMs = order.execution.deadlineAtMs - clock.now() + CLEANUP_MS;
+    const leftMs =
+      order.payload.execution.deadlineAtMs - clock.now() + CLEANUP_MS;
     const late = setTimeout(() => stop("deadline"), leftMs);
     try {
       return await Promise.race([session.run(order, refresh), halted]);
@@ -390,29 +501,24 @@ export function hostAttempts(
   ): Promise<ReleaseReason> {
     const { offer, grant, seat } = claimed;
     const { signal } = halt;
-    const { workId, attempt, target } = grant;
-    if (!("targetKind" in target) || target.targetKind !== "pickup")
-      throw new ProgramFailed("The hub granted other work than it offered");
+    const { workId, attempt } = grant;
+    const assignment = assign(offer, grant);
     const workspace: Workspace = workspaceOf(offer, grant);
-    const evidence = async (name: string, timeoutMs: number) => {
-      const limits = { signal, timeoutMs };
-      const issue = await readIssue(
-        config.gh,
-        offer.repo,
-        target.itemId,
-        limits,
+    const evidence = async (name: string, timeoutMs: number) =>
+      workspace.freeze(
+        name,
+        offer,
+        grant,
+        await assignment.read(signal, timeoutMs),
+        clock.now(),
       );
-      return workspace.freeze(name, offer, grant, issue, clock.now());
-    };
-    const { baseSha } = target;
-    await workspace.create({ sha: baseSha, base: baseSha }, signal);
-    const snapshot = await evidence("1", READ_MS);
+    const { commit, base } = assignment;
+    await workspace.create({ sha: commit, base }, signal);
+    const frozen = await evidence("1", READ_MS);
     if (signal.aborted) return "refused-before-launch";
-    const started = await launch(claimed, ledger, target.baseSha, signal);
+    const started = await launch(claimed, ledger, assignment, frozen, signal);
     if (!started) return "refused-before-launch";
-    // The launch may have waited for another attempt's, so the time starts now.
-    const order = orderFor(offer, grant, target, snapshot, seat.runner);
-    const { session, runId, mismatch } = started;
+    const { session, order, runId, mismatch } = started;
     log("started", {
       workId,
       attempt,
@@ -420,9 +526,9 @@ export function hostAttempts(
       process: session.name?.pid,
     });
     let reads = 1;
-    const refresh = () => {
+    const refresh = async () => {
       reads += 1;
-      return evidence(String(reads), REFRESH_MS);
+      return (await evidence(String(reads), REFRESH_MS)).delivery;
     };
     const answer: Answer =
       mismatch || signal.aborted
