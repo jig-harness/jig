@@ -7,10 +7,14 @@
  */
 import { expect, test } from "bun:test";
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../lib/test-helpers/fake-program.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
+import {
+  install,
+  READY,
+} from "../runtime/__tests__/standalone-harness-fixture.ts";
 import { jigTestTimeout, type Machine, machine } from "./lifecycle-fixtures.ts";
 
 const onWindows = skipsOnWindows(
@@ -52,13 +56,69 @@ test.skipIf(onWindows)(
   },
 );
 
+/**
+ * A standalone harness for `m`, as an installation the launcher verifies. Its
+ * program answers the handshake and runs the skills' scripts from this
+ * checkout.
+ */
+function harnessIn(m: Machine): NodeJS.ProcessEnv {
+  const scripts = resolve(
+    import.meta.dir,
+    "../../tools/packages/harness/skill-program.ts",
+  );
+  const { place } = install({
+    parent: m.root,
+    record: (record) => ({
+      ...record,
+      tools: record.tools.map((tool) => ({ ...tool, pluginRoot: m.plugin })),
+    }),
+    program: `#!/bin/sh
+if [ "$1" = stdio ]; then
+  IFS= read -r line
+  ${READY}
+  exit 0
+fi
+exec '${process.execPath}' --no-env-file '${scripts}' "$@"
+`,
+  });
+  return { JIG_HOME: place.env.JIG_HOME };
+}
+
+test.skipIf(onWindows)(
+  "jig doctor skips the configuration check, and says why, where no standalone harness is installed",
+  () => {
+    const m = machine();
+    const result = m.jig(["doctor"]);
+    expectSpawnExit(result, 0);
+    expect(result.stdout.toString()).toMatch(
+      /skip {2}config-fit: the standalone harness runs this check: .+/,
+    );
+  },
+);
+
+test.skipIf(onWindows)(
+  "jig doctor fails the configuration check where the installed standalone harness is refused",
+  () => {
+    const m = machine();
+    const env = harnessIn(m);
+    const record = join(env.JIG_HOME ?? "", "harness", "installation.json");
+    writeFileSync(record, "{");
+    const result = m.jig(["doctor"], env);
+    expectSpawnExit(result, 1);
+    expect(result.stdout.toString()).toMatch(
+      /FAIL {2}config-fit: the installed standalone harness is refused: .+\n +fix: .+/,
+    );
+  },
+);
+
 test.skipIf(onWindows)(
   "jig doctor passes on a healthy machine",
   () => {
     const m = machine();
-    expectSpawnExit(m.jig(["install", "--yes"]), 0);
+    const env = harnessIn(m);
+    expectSpawnExit(m.jig(["install", "--yes"], env), 0);
 
-    const result = m.jig(["doctor", "--json"]);
+    const result = m.jig(["doctor", "--json"], env);
     expectSpawnExit(result, 0);
     const report = JSON.parse(result.stdout.toString()) as {
       ok: boolean;
@@ -406,13 +466,13 @@ test.skipIf(onWindows)(
       join(m.repo, ".config", "jig.yaml"),
       "autonomy:\n  level: nonsense\n",
     );
-    const result = m.jig(["doctor"]);
+    const result = m.jig(["doctor"], harnessIn(m));
     expectSpawnExit(result, 1);
     const out = result.stdout.toString();
     expect(out).toMatch(/FAIL {2}config-fit: \.config\/jig\.yaml: config\//);
     expect(out).not.toContain("did not complete");
     expect(out).toMatch(
-      /the whole report: [^\n]* --no-env-file [^\n]*--config=[^\n]*bunfig\.toml[^\n]*config-fit\.ts[^\n]* --offline\n/,
+      /the whole report: [^\n]* --no-env-file [^\n]*--config=[^\n]*bunfig\.toml[^\n]*standalone-harness\.ts[^\n]* skill audit config-fit --offline\n/,
     );
   },
 );

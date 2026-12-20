@@ -25,6 +25,23 @@ const SKILLS: Readonly<Record<string, () => Promise<Scripts>>> = {
   }),
   "review-reflections": async () =>
     (await import("./review-reflections/scripts.ts")).SCRIPTS,
+  "accept-epic": async () => (await import("./accept-epic/scripts.ts")).SCRIPTS,
+  adr: async () => (await import("./adr/scripts.ts")).SCRIPTS,
+  audit: async () => (await import("./audit/scripts.ts")).SCRIPTS,
+  "code-stats": async () => (await import("./code-stats/scripts.ts")).SCRIPTS,
+  decide: async () => (await import("./decide/scripts.ts")).SCRIPTS,
+  descar: async () => (await import("./descar/scripts.ts")).SCRIPTS,
+  "design-brief-builder": async () =>
+    (await import("./design-brief-builder/scripts.ts")).SCRIPTS,
+  docs: async () => (await import("./docs/scripts.ts")).SCRIPTS,
+  explain: async () => (await import("./explain/scripts.ts")).SCRIPTS,
+  "file-issue": async () => (await import("./file-issue/scripts.ts")).SCRIPTS,
+  jig: async () => (await import("./jig/scripts.ts")).SCRIPTS,
+  orchestrate: async () => (await import("./orchestrate/scripts.ts")).SCRIPTS,
+  "plan-epic": async () => (await import("./plan-epic/scripts.ts")).SCRIPTS,
+  priorities: async () => (await import("./priorities/scripts.ts")).SCRIPTS,
+  "red-team": async () => (await import("./red-team/scripts.ts")).SCRIPTS,
+  "work-batch": async () => (await import("./work-batch/scripts.ts")).SCRIPTS,
 };
 
 export const USAGE =

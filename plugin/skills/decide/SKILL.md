@@ -52,6 +52,11 @@ Run every command from the root of the repository the dilemma is about. Never
 configuration from the working directory, or from `JIG_CONSUMER_ROOT`
 when it is set.
 
+A `skill …` command runs in the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
+exit `4` with a message from the launcher means that the harness is not
+installed or not verified, and nothing ran: report it, with the remedy it names.
+
 ### Consumer configuration
 
 The skill reads these fields from `.config/jig.yaml` at run
@@ -95,7 +100,7 @@ command line: an unquoted `#` starts a shell comment.
 
 | Phase | What happens | Runs on |
 |---|---|---|
-| **1 · Resolve** | Search the precedent corpus. If it is already decided, stop and cite it | `scripts/resolve-precedent.ts` — mechanical, no model |
+| **1 · Resolve** | Search the precedent corpus. If it is already decided, stop and cite it | `skill decide resolve-precedent` — mechanical, no model |
 | **2 · Frame** | State the real options, the trade-offs, and the repository facts each rests on | This session |
 | **3 · Rule** | One call, or an explicit escalation | The architect agent (a second, adversarial pass when material) |
 | **4 · Route** | Put the outcome somewhere durable, or deliberately nowhere | This session |
@@ -120,7 +125,7 @@ settled policy being re-litigated.
 ## Phase 1 — Resolve against precedent
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/resolve-precedent.ts" "<the dilemma, in words>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill decide resolve-precedent "<the dilemma, in words>"
 # --json for a machine-readable report, --top N for more candidates
 ```
 
@@ -355,7 +360,7 @@ when a human asks. Below that, the text is enough and no sheet is made. The
 sheet has two layouts: `document` (the default, one page set as a report) and
 `compact` (a drawing sheet, one page per call). Use `document` unless the
 author asks for `compact`.
-`bun "${CLAUDE_SKILL_DIR}/scripts/decision-sheet/decision-sheet.ts" trigger`
+`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill decide decision-sheet trigger`
 applies the rule. Above the threshold, phase 4 does not wait for a human to
 ask for the trade-offs: it writes the decision source, renders the sheet and
 its short comment from it, attaches the sheet to the issue and posts the
@@ -397,7 +402,7 @@ record, an elaboration, an `hitl` issue body — follows the
 Run its advisory linter on the draft before you post it:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/ste-lint/ste-lint.ts" draft.md
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill decide ste-lint draft.md
 # Add --json for machine-readable output.
 ```
 

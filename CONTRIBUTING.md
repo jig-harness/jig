@@ -252,8 +252,8 @@ check the taxonomy and a set of proposed labels:
 
 ```sh
 plugin_dir=/absolute/path/to/installed/jig/plugin
-bun "$plugin_dir/skills/file-issue/scripts/check-label-taxonomy.ts"
-bun "$plugin_dir/skills/file-issue/scripts/validate-labels.ts" --check-tracker "<label>" "<another-label>"
+bun --no-env-file --config="$plugin_dir/runtime/bunfig.toml" "$plugin_dir/runtime/standalone-harness.ts" -- skill file-issue check-label-taxonomy
+bun --no-env-file --config="$plugin_dir/runtime/bunfig.toml" "$plugin_dir/runtime/standalone-harness.ts" -- skill file-issue validate-labels --check-tracker "<label>" "<another-label>"
 ```
 
 Replace the label placeholders with the intended labels. The first checks

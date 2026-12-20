@@ -232,6 +232,44 @@ describe("resolve-review-comments", () => {
 });
 
 describe.each([
+  "plan-epic",
+  "accept-epic",
+  "work-batch",
+  "file-issue",
+  "decide",
+  "explain",
+  "jig",
+] as const)("%s", (workflow) => {
+  test("reads the item it names, and refuses one that does not answer", async () => {
+    expect((await outcome(estate, workflow, ["#12"])).reason).toBe("starts");
+    estate.absent.add(12);
+    expect((await outcome(estate, workflow, ["#12"])).reason).toContain(
+      "issue 12 cannot be read",
+    );
+  });
+
+  test("still proves an address or owner/repo#N in its words", async () => {
+    for (const text of [
+      "see https://github.com/acme/secret/issues/3",
+      "see acme/secret#3",
+    ])
+      expect((await outcome(estate, workflow, [text])).reason).toContain(
+        "github.com/acme/secret",
+      );
+  });
+});
+
+test("the budget and the limit of work-batch are no items", async () => {
+  estate.absent.add(8);
+  expect(await outcome(estate, "work-batch", ["#12", "--budget", "8"])).toEqual(
+    { reason: "starts", args: ["#12", "--budget", "8"] },
+  );
+  expect((await outcome(estate, "work-batch", ["#12", "8"])).reason).toContain(
+    "issue 8 cannot be read",
+  );
+});
+
+describe.each([
   "resolve-conflicts",
   "review",
   "fix-ci",
@@ -239,6 +277,15 @@ describe.each([
   "changelog",
   "reflect",
   "review-reflections",
+  "audit",
+  "priorities",
+  "adr",
+  "docs",
+  "code-stats",
+  "descar",
+  "design-brief-builder",
+  "red-team",
+  "orchestrate",
 ] as const)("%s", (workflow) => {
   test("keeps the skill's own arguments as they are", async () => {
     for (const args of [

@@ -30,7 +30,7 @@ import {
   linearTracker,
 } from "../../../../plugin/shared/tracker/linear.ts";
 import { linearFacets } from "../../../../plugin/shared/tracker/linear-facets.ts";
-import { movedFacets } from "../../../../plugin/skills/file-issue/scripts/lib/move.ts";
+import { movedFacets } from "../../../../packages/harness/src/skills/file-issue/lib/move.ts";
 import {
   parseNewIssue,
   parsePatch,

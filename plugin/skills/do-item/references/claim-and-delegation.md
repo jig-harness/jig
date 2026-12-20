@@ -34,7 +34,7 @@ and parallel single-issue PRs over the same files become merge conflicts. Run
 reads the tracker and changes nothing:
 
 ```bash
-bun "<skill-dir>/../work-batch/scripts/candidates.ts" "<KEY>" [--claimed "<KEY>"]
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill work-batch candidates "<KEY>" [--claimed "<KEY>"]
 ```
 
 Pass `--claimed "<KEY>"` when Step 1 shows the issue is already assigned to
