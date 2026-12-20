@@ -14,6 +14,8 @@ import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
 
 export type Step = "decide" | "partition" | "backup" | "kill";
 
+const repository = "repo:octo-org/one";
+
 export function hubFiles(dir: string) {
   return {
     anchor: join(dir, "anchor.sqlite"),
@@ -53,6 +55,8 @@ async function live(
         (recovery.quarantineEndsAtMs ?? 0) >
         Temporal.Now.instant().epochMilliseconds + 300_000,
       decisions: hub.partitionHead("directory")?.sequence,
+      // Left out of the JSON while the partition does not exist.
+      added: hub.partitionHead(repository)?.sequence,
     }),
   );
   for (const step of steps) {
@@ -61,7 +65,7 @@ async function live(
     else {
       const decided =
         step === "partition"
-          ? await hub.addPartition("repo:octo-org/one")
+          ? await hub.addPartition(repository)
           : await hub.recordDirectoryGrant({
               ...grant,
               subject: crypto.randomUUID(),

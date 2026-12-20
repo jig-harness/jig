@@ -105,6 +105,7 @@ test.each(cases)(
       epoch: 1,
       quarantined: true,
       decisions: missed.includes("decide") ? 2 : 1,
+      ...(missed.includes("partition") && { added: 0 }),
     };
     expect(hub.restore()).toEqual(opened);
     expect(hub.start()).toEqual(opened);

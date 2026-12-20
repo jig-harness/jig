@@ -255,8 +255,9 @@ function coordinatorWriter(
   }
 
   /** Whether this writer can still decide: it was not paused or disposed, its
-   * file was not replaced, and the independent log still holds its fence. A fence another start moved
-   * pauses it, so the next decision is refused without a trial. */
+   * file was not replaced, and the independent log still holds its fence. A
+   * fence another start moved pauses it, so the next decision is refused
+   * without a trial. */
   async function ready(): Promise<boolean> {
     if (paused || disposed) return false;
     if (!file.unchanged()) {
