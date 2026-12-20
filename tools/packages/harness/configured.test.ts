@@ -121,7 +121,7 @@ describe("the repositories the configuration names", () => {
       writeFileSync(join(dir, ".config", "jig.yaml"), config);
     }
     const read = readConfiguration(dir, { JIG_HOME: join(dir, "person") });
-    return read.ok ? configuredTargets(read.value, [APP]) : read;
+    return read.ok ? configuredTargets(read.value) : read;
   };
 
   test.each<[string, string | null, unknown[]]>([
@@ -142,11 +142,6 @@ describe("the repositories the configuration names", () => {
       "reflection:\n  store: filesystem\n  github:\n    repository: acme/lessons\n",
       [],
     ],
-    [
-      "none for a board of an owner that is proven anyway",
-      "issue_tracker:\n  github:\n    project: https://github.com/orgs/Acme/projects/4\n",
-      [],
-    ],
   ])("%s", (_, config, value) => {
     expect(targets(config)).toEqual({ ok: true, value } as never);
   });
@@ -163,9 +158,14 @@ describe("the repositories the configuration names", () => {
       "issue_tracker.github.repository names no repository",
     ],
     [
-      "a board of another owner",
-      "issue_tracker:\n  github:\n    project: https://github.com/orgs/other/projects/4\n",
-      "a board of an owner none of whose repositories",
+      "a board, even one of a proven owner",
+      "issue_tracker:\n  github:\n    project: https://github.com/orgs/Acme/projects/4\n",
+      "names a board",
+    ],
+    [
+      "a repository written as a list",
+      "issue_tracker:\n  github:\n    repository: [acme/issues]\n",
+      "issue_tracker.github.repository names no repository",
     ],
     ["a file that cannot be read", "a: [", "cannot be read"],
     [
@@ -263,6 +263,9 @@ describe("a whole run", () => {
   ])("refuses when %s can lead the tool elsewhere", (file) => {
     for (const name of [
       "GH_REPO",
+      "GH_TOKEN",
+      "GITHUB_TOKEN",
+      "GH_CONFIG_DIR",
       "GIT_CONFIG_COUNT",
       "XDG_CONFIG_HOME",
       "DRIVE_PR_WORKTREE",

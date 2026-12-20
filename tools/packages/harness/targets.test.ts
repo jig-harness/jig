@@ -65,3 +65,14 @@ test.each([
 ])("%s refuses the run", (argument) => {
   expect(named(argument)).toBe("authority-unverified");
 });
+
+test("a whole-argument name and a numbered reference later in it are both named", () => {
+  expect(named("acme/app#1 and other/managed#2")).toEqual([
+    `${HOST}/acme/app`,
+    `${HOST}/other/managed`,
+  ]);
+  expect(named("acme/app@main see other/managed#2")).toEqual([
+    `${HOST}/acme/app`,
+    `${HOST}/other/managed`,
+  ]);
+});

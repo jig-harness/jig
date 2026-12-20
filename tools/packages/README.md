@@ -251,7 +251,7 @@ still denies and records calls to bind a socket.
 | `turbo.ts`, `git-source.ts`                                       | The pinned Turborepo and git as sources.                      |
 | `harness/release.ts`                                              | Compiles and signs a release of the standalone harness.       |
 | `harness/suite.ts`, `session.ts`, `agent-program.ts`              | Test support: an installed harness, its dispatcher and agent. |
-| `harness/github-estate.ts`, `public-github.ts`                    | Test support: what public GitHub shows a local run.           |
+| `harness/github-estate.ts`, `harness/public-github.ts`                 | Test support: what public GitHub shows a local run.           |
 | `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures.                 |
 | `hub-server-data.ts`, `hub-server-fixture.ts`, `hub-server-inbox.ts`, `hub-server-install.ts`, `hub-server-wire.ts` | Test support: installed Hub process, its messages, wire requests and fixtures. |
 

@@ -22,6 +22,7 @@ import {
   programProblem,
   readInstalled,
 } from "../installed.ts";
+import { endMarked, killMarked, newMark } from "../marked.ts";
 import { operationProblem } from "../manifest.ts";
 import type { InstalledTool } from "../record.ts";
 import {
@@ -43,6 +44,7 @@ import {
   parseJson,
   text,
   that,
+  whole,
 } from "../shape.ts";
 import { takeStdout } from "../stdout.ts";
 import { now } from "../time.ts";
@@ -64,10 +66,24 @@ interface LocalRun {
   readonly workflow: WorkflowName;
   readonly args: readonly string[];
   readonly tool?: ToolId;
+  /** How long a run started by a request may take, in seconds. */
+  readonly deadlineSeconds?: number;
 }
 
 const OPERATION = "local.unmanaged.run";
 const REQUEST_MS = 2_000;
+/** What a request that names no deadline gets: a caller that is gone must not leave a run behind for good. */
+const REQUEST_DEADLINE_SECONDS = 4 * 60 * 60;
+const LONGEST_DEADLINE_SECONDS = 24 * 60 * 60;
+
+/** How long a run may take in milliseconds; a run a person starts has no limit but their own stop. */
+function deadlineOf(run: LocalRun, isRequest: boolean): number | undefined {
+  const seconds =
+    run.deadlineSeconds ?? (isRequest ? REQUEST_DEADLINE_SECONDS : undefined);
+  return seconds === undefined
+    ? undefined
+    : Math.min(seconds, LONGEST_DEADLINE_SECONDS) * 1_000;
+}
 
 const USAGE = `usage: jig run [--tool ${TOOL_IDS.join("|")}] ${WORKFLOW_NAMES.join("|")} [arguments...], or jig run --request with a jig-local-request/v1 on standard input`;
 
@@ -87,7 +103,7 @@ const REQUEST = closed(
         typeof value === "string" && isAbsolute(value),
     ),
   },
-  { tool: oneOf(TOOL_IDS) },
+  { tool: oneOf(TOOL_IDS), deadlineSeconds: whole(1) },
 );
 
 const malformed = (problem: string): Refusal =>
@@ -141,6 +157,7 @@ function admissionFor(
   { record }: Installed,
   place: Place,
   env: Environment,
+  signal: AbortSignal,
 ): Outcome<Admission> {
   const forge = record.forges.find(({ host }) => host === GITHUB);
   if (forge?.apiBase.replace(/\/$/, "") !== GITHUB_API)
@@ -153,7 +170,7 @@ function admissionFor(
   const read = githubToken(record.programs, place.caller.cwd, env);
   return "token" in read
     ? ok({
-        github: githubAs(read.token, machineTransport()),
+        github: githubAs(read.token, machineTransport(), signal),
         registries: registries.value,
       })
     : refuse(
@@ -168,6 +185,7 @@ async function targetsProblem(
   tool: ToolId,
   installed: Installed,
   place: Place,
+  signal: AbortSignal,
 ): Promise<Refusal | undefined> {
   const redirecting = redirectingName(process.env);
   if (redirecting !== undefined)
@@ -187,7 +205,7 @@ async function targetsProblem(
   const before = seen();
   if (!before.ok) return before;
   const unproven = await unmanagedProblem(before.value, () =>
-    admissionFor(installed, place, env),
+    admissionFor(installed, place, env, signal),
   );
   if (unproven !== undefined) return unproven;
   // The proof took its time; what it was made for must still be what is there.
@@ -206,6 +224,7 @@ async function admitted(
   run: LocalRun,
   place: Place,
   say: (line: string) => void,
+  signal: AbortSignal,
 ): Promise<Outcome<InstalledTool>> {
   if (process.env[MANAGED_MARK] !== undefined)
     return refuse(
@@ -225,9 +244,19 @@ async function admitted(
     tool.value.id,
     installed.value,
     place,
+    signal,
   );
   return unproven ?? tool;
 }
+
+/** The harness's own end; this function is the one place that acts on it, as the agent launcher is for managed work. */
+const ENDING = "exit";
+/** How long a tool gets to end after a signal before it is killed. */
+const STOP_GRACE_MS = 2_000;
+/** How long a tool in the person's terminal gets after an interrupt, which the terminal gave it too, before it is asked to end. */
+const INTERRUPT_GRACE_MS = 10_000;
+/** How long what the tool left behind may take to end. */
+const CLEANUP_MS = 2_000;
 
 /** Starts the tool on the skill and waits for it; the tool's exit code, or why it has none. */
 function runTool(
@@ -247,54 +276,92 @@ function runTool(
     return Promise.resolve(
       refuse("internal-defect", `${tool.id} has no way to run a skill`),
     );
+  const mark = newMark();
   const child = childProcess.spawn(tool.program, [...args], {
     cwd,
-    env: personEnv(process.env),
+    env: { ...personEnv(process.env), ...mark },
     shell: false,
     detached: !interactive && process.platform !== "win32",
     // An answer is read from standard output, so the tool may not write there.
     stdio: isRequest ? ["pipe", 2, 2] : "inherit",
   });
   child.stdin?.end();
+  const grouped =
+    !interactive && process.platform !== "win32" && child.pid !== undefined;
+  const signal = (stop: NodeJS.Signals): void => {
+    try {
+      if (grouped && child.pid !== undefined) process.kill(-child.pid, stop);
+      else child.kill(stop);
+    } catch (error) {
+      if (errorName(error) !== "ESRCH")
+        toStderr(`cannot signal ${tool.id} (${errorName(error)})`);
+    }
+  };
+  // However the harness ends before the tool does, what it started ends with it; a tool that ends by itself leaves what it armed, such as a drive.
+  const atExit = (): void => {
+    signal("SIGKILL");
+    killMarked(mark);
+  };
+  process.on(ENDING, atExit);
   return new Promise((resolve) => {
+    let stopping: Refusal | undefined;
     let escalation: ReturnType<typeof setTimeout> | undefined;
     let bound: ReturnType<typeof setTimeout> | undefined;
-    const signal = (stop: NodeJS.Signals): void => {
-      try {
-        if (
-          !interactive &&
-          process.platform !== "win32" &&
-          child.pid !== undefined
-        )
-          process.kill(-child.pid, stop);
-        else child.kill(stop);
-      } catch (error) {
-        if (errorName(error) !== "ESRCH")
-          toStderr(`cannot signal ${tool.id} (${errorName(error)})`);
-      }
-    };
+    let limit: ReturnType<typeof setTimeout> | undefined;
     const finish = (outcome: Outcome<number>): void => {
       for (const stop of STOPS) process.off(stop, onStop);
+      process.off(ENDING, atExit);
       clearTimeout(escalation);
       clearTimeout(bound);
+      clearTimeout(limit);
       resolve(outcome);
     };
-    const onStop = (stop: NodeJS.Signals): void => {
-      if (interactive) {
-        if (stop !== "SIGINT") signal(stop);
-        return;
-      }
-      if (escalation !== undefined) return;
-      signal(stop);
-      escalation = setTimeout(() => signal("SIGKILL"), 2_000);
-      bound = setTimeout(() => {
-        child.unref();
-        finish(
-          refuse("dependency-unavailable", `${tool.id} did not stop in time`),
-        );
-      }, 3_000);
+    /** Ends the tool and what it started: `first` now when given, a kill after `grace`, and the harness's own end after that. */
+    const stop = (
+      cause: Refusal,
+      first: NodeJS.Signals | undefined,
+      grace: number,
+    ): void => {
+      if (stopping !== undefined) return;
+      stopping = cause;
+      if (first !== undefined) signal(first);
+      escalation = setTimeout(() => {
+        signal(first === undefined ? "SIGTERM" : "SIGKILL");
+        if (first === undefined)
+          escalation = setTimeout(() => signal("SIGKILL"), STOP_GRACE_MS);
+      }, grace);
+      bound = setTimeout(
+        () => {
+          atExit();
+          child.unref();
+          finish(
+            refuse("dependency-unavailable", `${tool.id} did not stop in time`),
+          );
+        },
+        grace + 2 * STOP_GRACE_MS,
+      );
     };
-    for (const stop of STOPS) process.on(stop, onStop);
+    function onStop(stopped: NodeJS.Signals): void {
+      // In the person's terminal the interrupt reached the tool as well.
+      if (interactive && stopped === "SIGINT")
+        stop(CANCELLED, undefined, INTERRUPT_GRACE_MS);
+      else stop(CANCELLED, stopped, STOP_GRACE_MS);
+    }
+    for (const name of STOPS) process.on(name, onStop);
+    const deadline = deadlineOf(run, isRequest);
+    if (deadline !== undefined)
+      limit = setTimeout(
+        () =>
+          stop(
+            refuse(
+              "deadline-passed",
+              `${tool.id} was still running after ${deadline / 1000} seconds and was ended`,
+            ),
+            "SIGTERM",
+            STOP_GRACE_MS,
+          ),
+        deadline,
+      );
     child.once("error", (error) =>
       finish(
         refuse(
@@ -303,8 +370,13 @@ function runTool(
         ),
       ),
     );
-    child.once("exit", (code, endedBy) => {
-      if (escalation !== undefined) signal("SIGKILL");
+    child.once("exit", async (code, endedBy) => {
+      if (stopping !== undefined) {
+        signal("SIGKILL");
+        if (!(await endMarked(mark, now() + CLEANUP_MS)))
+          toStderr(`what ${tool.id} started could not all be ended`);
+        return finish(stopping);
+      }
       finish(
         code === null
           ? refuse(
@@ -328,13 +400,19 @@ const CANCELLED = refuse(
   "a stop signal cancelled the request",
 );
 
-/** `work`, or the refusal as soon as a signal asks the harness to stop. */
-async function untilStopped<T>(work: Promise<Outcome<T>>): Promise<Outcome<T>> {
+/** `work`, or the refusal as soon as a signal asks the harness to stop, which also ends what the work still waits for. */
+async function untilStopped<T>(
+  work: (signal: AbortSignal) => Promise<Outcome<T>>,
+): Promise<Outcome<T>> {
   const { promise: stopped, resolve } = Promise.withResolvers<Refusal>();
-  const onStop = (): void => resolve(CANCELLED);
+  const waiting = new AbortController();
+  const onStop = (): void => {
+    waiting.abort();
+    resolve(CANCELLED);
+  };
   for (const stop of STOPS) process.on(stop, onStop);
   try {
-    const first = await Promise.race([work, stopped]);
+    const first = await Promise.race([work(waiting.signal), stopped]);
     if (!first.ok) return first;
     // A signal that came while git was waited for is only heard a turn later.
     const heard = new Promise<typeof first>((settle) =>
@@ -352,7 +430,9 @@ async function outcomeOf(
   place: Place,
   isRequest: boolean,
 ): Promise<Outcome<Ended>> {
-  const tool = await untilStopped(admitted(run, place, toStderr));
+  const tool = await untilStopped((signal) =>
+    admitted(run, place, toStderr, signal),
+  );
   if (!tool.ok) return tool;
   const ended = await runTool(run, tool.value, place.caller.cwd, isRequest);
   return ended.ok ? ok({ tool: tool.value.id, exitCode: ended.value }) : ended;

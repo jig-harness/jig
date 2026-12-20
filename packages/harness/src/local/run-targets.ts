@@ -42,7 +42,7 @@ function targetsAt(
   if (!remotes.ok) return remotes;
   const config = readConfiguration(root, env);
   if (!config.ok) return config;
-  const configured = configuredTargets(config.value, remotes.value);
+  const configured = configuredTargets(config.value);
   return configured.ok
     ? ok([...remotes.value, ...configured.value])
     : configured;
@@ -92,8 +92,10 @@ export function runTargets({
   const targets = [...own.value, ...named.value];
   // What names a place for the checkout does not follow the work into a clone.
   const { JIG_CONSUMER_ROOT: _, JIG_OVERLAY: __, ...elsewhere } = env;
+  // The skills read the configuration of the checkout itself as well as of the root a variable names.
+  const roots = cwd === root ? [root] : [cwd, root];
   for (const [at, its] of [
-    [root, env] as const,
+    ...roots.map((place) => [place, env] as const),
     ...clones.value.map((clone) => [clone, elsewhere] as const),
   ]) {
     const found = targetsAt(git, at, its);

@@ -49,6 +49,8 @@ export class Estate {
     role: "admin",
     organization: OWNER,
   };
+  /** Who may set the registry property's values. */
+  editableBy: string | null = "org_actors";
   scopes = "gist, read:org, repo";
   selection: "all" | "selected" = "all";
   /** What a repository was forked from, by its name. */
@@ -102,6 +104,14 @@ export class Estate {
     const { route, method } = request;
     if (method !== "GET") return serve();
     if (route.endsWith("/properties/values")) return json(200, this.properties);
+    if (
+      route === `orgs/${OWNER.login}/properties/schema/jig_authority_registry`
+    )
+      return json(200, {
+        property_name: "jig_authority_registry",
+        value_type: "string",
+        values_editable_by: this.editableBy,
+      });
     if (route === `user/memberships/orgs/${OWNER.login}`)
       return json(200, this.membership, { "x-oauth-scopes": this.scopes });
     if (route === "installation/repositories?per_page=1")

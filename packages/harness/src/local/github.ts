@@ -58,8 +58,12 @@ export const machineTransport = (): Transport => ({
   record: recordCall,
 });
 
-/** GitHub as the holder of `token` sees it. */
-export function githubAs(token: string, transport: Transport): GitHub {
+/** GitHub as the holder of `token` sees it; `signal` ends every read still waiting. */
+export function githubAs(
+  token: string,
+  transport: Transport,
+  signal: AbortSignal = new AbortController().signal,
+): GitHub {
   const api = githubFetchTransport({
     ...transport,
     baseUrl: GITHUB_API,
@@ -67,7 +71,6 @@ export function githubAs(token: string, transport: Transport): GitHub {
     credential: credentialKey("github", token),
     caller: "harness/local-run",
   });
-  const signal = new AbortController().signal;
   return {
     api,
     isInstallation: token.startsWith("ghs_"),

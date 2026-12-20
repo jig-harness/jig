@@ -115,6 +115,23 @@ function ownRepository(value: unknown, owner: string): string | undefined {
   return isOwn && NAME.test(name) ? name : undefined;
 }
 
+/** Why the property's value may be set by someone other than the organization's owners, or nothing when only they set it. */
+async function ownersOnly(
+  github: GitHub,
+  owner: string,
+  deadlineAt: number,
+): Promise<string | undefined> {
+  const answer = await github.get(
+    `orgs/${owner}/properties/schema/${PROPERTY}`,
+    deadlineAt,
+  );
+  if (!answer.ok)
+    return `who may set the ${PROPERTY} property could not be read (${told(answer)})`;
+  return fieldsOf(answer.body).values_editable_by === "org_actors"
+    ? undefined
+    : `the ${PROPERTY} property of ${owner} can be set by a repository's own administrators, so its value is no authority`;
+}
+
 /** The registry an organization's property names for `repository`, or undefined when it sets none. */
 async function propertyOf(
   github: GitHub,
@@ -131,10 +148,22 @@ async function propertyOf(
     return unverified(
       `the properties of ${owner}/${name}, which may name its registry, could not be read (${told(answer)})`,
     );
-  const set = answer.body
-    .map(fieldsOf)
-    .find((property) => isName(property.property_name, PROPERTY));
+  const rows = answer.body.map((row) => fields(row, "property"));
+  if (rows.some((row) => !row.ok))
+    return unverified(
+      `the properties of ${owner}/${name} are not in a form that can be read`,
+    );
+  const declared = rows.flatMap((row) =>
+    row.ok && isName(row.value.property_name, PROPERTY) ? [row.value] : [],
+  );
+  if (declared.length > 1)
+    return unverified(
+      `the properties of ${owner}/${name} declare ${PROPERTY} more than once`,
+    );
+  const [set] = declared;
   if (set === undefined || set.value === null) return ok(undefined);
+  const editable = await ownersOnly(github, owner, deadlineAt);
+  if (editable !== undefined) return unverified(editable);
   const registry = ownRepository(set.value, owner);
   return registry === undefined
     ? unverified(
@@ -276,13 +305,16 @@ export async function discoverRegistry(
   if (convention.value !== undefined)
     named.push(registryAt(convention.value, "forge-convention"));
   const registry = agreed(named);
-  if (!registry.ok || registry.value !== undefined) return registry;
+  if (!registry.ok) return registry;
+  // A conventional registry that is not shown may still be there, whichever other registry was found.
+  if (registry.value !== undefined && convention.value !== undefined)
+    return registry;
   const blind = await (github.isInstallation
     ? installationProblem(github, ownerId, deadlineAt)
     : personProblem(github, repository, deadlineAt));
-  return blind === undefined
-    ? ok(undefined)
-    : unverified(
-        `no registry was found, and this credential does not show that it sees every repository of ${owner} (${blind})`,
-      );
+  if (blind !== undefined)
+    return unverified(
+      `${registry.value === undefined ? "no registry was found" : `the conventional registry ${owner}/${CONVENTION} is not shown`}, and this credential does not show that it sees every repository of ${owner} (${blind})`,
+    );
+  return registry;
 }

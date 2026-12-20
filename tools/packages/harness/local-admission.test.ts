@@ -188,6 +188,34 @@ describe("a registry kept elsewhere is found", () => {
     expect(await problem()).toContain("is not shown to this credential");
   });
 
+  test("and a property a repository's own administrators may set is no authority", async () => {
+    estate.registry(await records(UNMANAGED));
+    estate.properties = property(REGISTRY);
+    for (const editable of ["org_and_repo_actors", null]) {
+      estate.editableBy = editable;
+      expect(await problem()).toContain("can be set by a repository's own");
+    }
+  });
+
+  test("and properties that are malformed or declare the registry twice refuse", async () => {
+    estate.registry(await records(UNMANAGED));
+    estate.properties = [7, ...property(REGISTRY)];
+    expect(await problem()).toContain("not in a form that can be read");
+    estate.properties = [...property(REGISTRY), ...property("hub-records")];
+    expect(await problem()).toContain("more than once");
+  });
+
+  test("and a conventional registry that is not shown refuses a credential that cannot see everything", async () => {
+    estate.registry(await records(UNMANAGED), {
+      name: "hub-records",
+      id: 5005,
+    });
+    estate.membership.role = "member";
+    expect(
+      await problem({ registries: configured("hub-records", 5005) }),
+    ).toContain("conventional registry acme/.jig-hub-authority is not shown");
+  });
+
   test("and properties that cannot be read refuse", async () => {
     estate.registry(await records(UNMANAGED));
     estate.answers.set("repos/acme/app/properties/values", () =>

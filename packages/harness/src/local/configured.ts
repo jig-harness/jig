@@ -18,8 +18,6 @@ import { GITHUB } from "./github.ts";
 import type { Remote } from "./remotes.ts";
 
 const SLUG = /^([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/;
-const BOARD =
-  /^https:\/\/github\.com\/(?:orgs|users)\/([A-Za-z0-9._-]+)\/projects\/\d+\/?(?:[?#].*)?$/;
 
 const unverified = (problem: string): Refusal =>
   refuse("authority-unverified", problem);
@@ -39,25 +37,20 @@ const isSet = (value: unknown): boolean =>
 /** The repository `value` names, for the setting called `field`. */
 function repositoryOf(value: unknown, field: string): Outcome<Remote[]> {
   if (!isSet(value)) return ok([]);
-  const [, owner, name] = SLUG.exec(String(value)) ?? [];
+  const [, owner, name] =
+    (typeof value === "string" ? SLUG.exec(value) : null) ?? [];
   return owner === undefined || name === undefined
     ? unverified(`${field} names no repository, so what it means is unproven`)
     : ok([{ host: GITHUB, owner, name }]);
 }
 
-/** Why the board at `value` is not its targets' owner's own, or nothing when it is. */
-function boardProblem(
-  value: unknown,
-  owners: readonly string[],
-): Refusal | undefined {
-  if (!isSet(value)) return undefined;
-  const owner = BOARD.exec(String(value))?.[1]?.toLowerCase();
-  return owner !== undefined && owners.includes(owner)
-    ? undefined
-    : unverified(
-        "issue_tracker.github.project is a board of an owner none of whose repositories this run proves",
-      );
-}
+/** A project board spans repositories whose bindings differ, and the registry binds one repository or tracker namespace; nothing proves a board unmanaged. */
+const boardProblem = (value: unknown): Refusal | undefined =>
+  isSet(value)
+    ? unverified(
+        "issue_tracker.github.project names a board, and nothing can prove a board unmanaged yet; take it out of the configuration for a local run",
+      )
+    : undefined;
 
 /** The configuration the skills read at `root`, in its layers. */
 export function readConfiguration(
@@ -90,10 +83,7 @@ export function mappedClone(
 }
 
 /** The repository the issues are in and the board's problem, from `issue_tracker`. */
-function trackerTargets(
-  value: unknown,
-  remotes: readonly Remote[],
-): Outcome<Remote[]> {
+function trackerTargets(value: unknown): Outcome<Remote[]> {
   const tracker = section(value, "issue_tracker");
   if (!tracker.ok) return tracker;
   const { adapter } = tracker.value;
@@ -108,10 +98,7 @@ function trackerTargets(
     "issue_tracker.github.repository",
   );
   if (!issues.ok) return issues;
-  const owners = [...remotes, ...issues.value].map(({ owner }) =>
-    owner.toLowerCase(),
-  );
-  return boardProblem(github.value.project, owners) ?? issues;
+  return boardProblem(github.value.project) ?? issues;
 }
 
 /** The repository reflections are kept in, from `reflection`. */
@@ -125,12 +112,9 @@ function reflectionTargets(value: unknown): Outcome<Remote[]> {
     : github;
 }
 
-/** The repositories `config` adds to `remotes`, or the refusal for a target nothing can prove. */
-export function configuredTargets(
-  config: Fields,
-  remotes: readonly Remote[],
-): Outcome<readonly Remote[]> {
-  const issues = trackerTargets(config.issue_tracker, remotes);
+/** The repositories `config` names, or the refusal for a target nothing can prove. */
+export function configuredTargets(config: Fields): Outcome<readonly Remote[]> {
+  const issues = trackerTargets(config.issue_tracker);
   if (!issues.ok) return issues;
   const reflections = reflectionTargets(config.reflection);
   return reflections.ok

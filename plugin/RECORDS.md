@@ -274,7 +274,9 @@ published yet). Its installer, `jig install`, keeps these files below
 | `registries.json` | Written by the machine's operator, not the installer: the registries of hub-managed work kept where nothing else names them, or `{"registries":[]}`. A run of a skill on unmanaged work is refused without it ([how it is used](https://github.com/jig-harness/jig/blob/main/packages/README.md#without-a-hub)) |
 
 The plugin's launcher (`runtime/standalone-harness.ts`) and the harness itself
-read them before every start, without the network. The trust runs one way: the
+read the program, the manifest and the installation record before every start,
+without the network. `registries.json` is read only by a run of a skill on
+unmanaged work, when it proves its targets. The trust runs one way: the
 installer checks a release's signature with the key the person gave it, then
 writes the record; from then on the record says what the manifest and the
 program must be. The record's rename activates the new set. A failure before

@@ -248,8 +248,9 @@ command of the same name, which has another `run`. The plugin's launcher finds
 and checks the installed one, so a person starts a run through it:
 
 ```sh
-bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
-  <plugin>/runtime/standalone-harness.ts --operation local.unmanaged.run -- \
+plugin=/path/to/the/installed/plugin
+bun --no-env-file --config="$plugin/runtime/bunfig.toml" \
+  "$plugin/runtime/standalone-harness.ts" --operation local.unmanaged.run -- \
   run do-item '#12'
 ```
 
@@ -267,7 +268,9 @@ beforehand is proven not to be managed by a hub:
 - the repository gh was told to use instead (`gh repo set-default`);
 - the repositories the Jig configuration names: the one its issues are in and
   the one reflections are kept in, read from the same layers as the skills
-  read. A project board must belong to an owner whose repository is proven;
+  read, for the checkout and for the root `JIG_CONSUMER_ROOT` names. A project
+  board refuses the run, because one board spans repositories whose bindings
+  differ;
 - every repository the arguments name: an address with any page behind it
   (`https://github.com/acme/app/pull/3`), `acme/app#3` anywhere, and
   `acme/app` or `acme/app/pull/3` as an argument of its own. An address that names no repository on
@@ -280,10 +283,11 @@ beforehand is proven not to be managed by a hub:
 
 What could lead the run elsewhere than was proven refuses it:
 
-- `GH_REPO`, `GH_HOST`, `JIG_GITHUB_API_URL`, `JIG_GITHUB_GRAPHQL_URL`,
+- `GH_REPO`, `GH_HOST`, `GIT_CONFIG`, `JIG_GITHUB_API_URL`, `JIG_GITHUB_GRAPHQL_URL`,
   `DRIVE_PR_WORKTREE` or `DRIVE_PR_TARGET` in the environment;
-- a Claude Code settings file whose `env` sets one of those, any other `GIT_*`,
-  `JIG_*` or `DRIVE_PR_*` variable, or `HOME`, `USERPROFILE` or
+- a Claude Code settings file whose `env` sets one of those, `GH_CONFIG_DIR`, a
+  GitHub token (`GH_TOKEN`, `GITHUB_TOKEN` or an enterprise one), any other
+  `GIT_*`, `JIG_*` or `DRIVE_PR_*` variable, or `HOME`, `USERPROFILE` or
   `XDG_CONFIG_HOME`, because the tool would set it after the proof. The files
   read are the person's `settings.json`, `.claude.json` and `.config.json`, and
   `settings.json` and `settings.local.json` of the checkout, of the main
@@ -294,7 +298,7 @@ What could lead the run elsewhere than was proven refuses it:
 
 **Where the registry is.** The owner's
 [registry](hub/src/core/source-bindings/README.md) says who manages a
-repository. All three places that can name it are asked at every start:
+repository. Every place that can name it is asked at every start:
 
 1. `~/.jig/harness/registries.json` (`JIG_HOME` moves `~/.jig`), where the
    machine's operator names the registries kept elsewhere, in
@@ -309,12 +313,14 @@ repository. All three places that can name it are asked at every start:
    Like the installation record, the file must belong to the user and be
    writable by nobody else.
 2. The organization's `jig_authority_registry` repository property, which names
-   a repository of the same owner, on its default branch.
+   a repository of the same owner, on its default branch. The property counts
+   only when the organization's own owners alone may set its values
+   (`values_editable_by: org_actors`), and when it is declared once.
 3. `<owner>/.jig-hub-authority`, by convention, on its default branch.
 
-Two that name different registries prove nothing. Where the first or the second
-names one, a conventional repository that GitHub does not show the credential
-counts as not there. An entry of the operator's file for another forge, or with
+Two that name different registries prove nothing. A conventional repository
+that GitHub does not show counts as not there only to a credential shown to
+see every repository of the owner, whichever other registry was found. An entry of the operator's file for another forge, or with
 another `ownerId` than the owner has, refuses the run.
 
 **What counts as proof.** The registry is verified as the hub verifies it: the
@@ -352,6 +358,17 @@ refused before a credential is looked for, as is an installation record that
 gives github.com another address; a redirect is not followed, and certificate
 checks cannot be turned off. GitHub Enterprise is not supported.
 
+**Stopping.** A stop signal sent to the harness (`SIGINT`, `SIGTERM`, `SIGHUP`),
+or the deadline, ends the tool and everything that still carries the run's
+mark, which on Linux includes processes that left its process group; after a
+short grace the tool is killed. The harness answers `dependency-unavailable`
+for a stop and `deadline-passed` for a deadline. In a person's terminal an
+interrupt reaches the tool as well, and the harness ends it only if it is still
+running ten seconds later. Reads of GitHub still waiting are cancelled with
+the stop. A tool that ends by itself leaves what it armed, such as a drive.
+The run is in the person's own checkout, which no lock protects from a second
+run.
+
 **The requests** go through the
 [governed transport](../GLOSSARY.md#governed-transport) the skills use,
 bundled from `plugin/shared/`. They count against the machine's shared budget,
@@ -388,7 +405,10 @@ input, which ends with a newline and comes within two seconds:
 ```
 
 `tool` may name the agent tool; without it the first installed one that can run
-skills does. The answer is one line on standard output, and everything the
+skills does. The input must end after the request: a producer writes the line
+and closes standard input. `deadlineSeconds` bounds the run (up to 24 hours);
+a request without it gets four hours, so a caller that is gone does not leave
+a run behind. A person's own `jig run` has no deadline but their own stop. The answer is one line on standard output, and everything the
 tool prints goes to standard error. `ok` says that the tool ran; its own exit
 code is `exitCode`, and the harness exits `1` when that is not zero. `id` is
 `null` when the input was no request:
@@ -645,7 +665,8 @@ Every script file in a package's `src/handlers/` (`.ts`, `.tsx`, `.mts`,
 owes `typecheck`, `build` and `install-test`, and an internal package owes
 `typecheck`, whatever its scripts define; only a justified `taskRetirements`
 entry lifts one. Each package may read only its own
-directory and those of the workspace packages it declares: a build or
+directory, those of the workspace packages it declares and the folders its
+`bundledSources` lists: a build or
 typecheck fails on any file it reads outside them (or on a git-ignored file
 the key does not hold, except an output of a package's `generate` task), and a
 replay fails on any file its tests import outside them (it runs under
@@ -654,7 +675,8 @@ package under
 `node_modules` is allowed when the package, or a workspace package it bundles,
 lists it in `dependencies`, and so is any package `bun.lock` records beneath
 one that is listed; an import of a registry package nobody lists fails. Code
-from outside `packages/` reaches a package only through its caller: the hub's
+from outside `packages/` reaches a package only through its caller or a folder
+it bundles: the hub's
 GitHub registry adapter is handed the governed transport of `plugin/`, and the
 tests that join the two are in
 [tools/packages](../tools/packages/README.md#source-bindings-on-github). No package has its own

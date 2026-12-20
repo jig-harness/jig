@@ -80,9 +80,16 @@ function addressesIn(text: string): { found: string[]; rest: string } {
 /** `owner/repo` in what is left of an argument once its addresses are out. */
 function shortNames(text: string): { owner: string; name: string }[] {
   const alone = ALONE.exec(text.trim());
-  return (alone === null ? [...text.matchAll(NUMBERED)] : [alone])
+  const found = [...(alone === null ? [] : [alone]), ...text.matchAll(NUMBERED)]
     .map(([, owner = "", name = ""]) => ({ owner, name: bare(name) }))
     .filter(({ owner, name }) => isName(owner) && isName(name));
+  const seen = new Set<string>();
+  return found.filter(({ owner, name }) => {
+    const key = `${owner}/${name}`.toLowerCase();
+    const fresh = !seen.has(key);
+    seen.add(key);
+    return fresh;
+  });
 }
 
 /** The repositories `args` name; a short name is one on each of the checkout's forge hosts. */

@@ -252,7 +252,7 @@ export function parsePackage(source: string, dir: string): PackageInfo {
     npmDeps,
     scripts,
     bundledSources: strings(
-      doc.bundledSources ?? [],
+      doc.bundledSources === undefined ? [] : doc.bundledSources,
       `${dir}/package.json bundledSources`,
     ),
     tasks: EVIDENCE_TASKS.filter((task) => scripts.includes(task)),

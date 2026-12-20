@@ -21,7 +21,7 @@ import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { APP, Estate, PERSON, records, UNMANAGED } from "./github-estate.ts";
 import { type PublicGitHub, startPublicGitHub } from "./public-github.ts";
 import { lockedTool } from "./release.ts";
-import { agentLog, planAgent } from "./session.ts";
+import { agentEvent, agentLog, isAlive, planAgent } from "./session.ts";
 import {
   FORGE_HOST,
   type Home,
@@ -210,6 +210,77 @@ describe.skipIf(
       expect(agentLog(suite)[0]?.args).toContain("/jig:do-item #12");
     });
 
+    test("ends a run at its deadline, the tool and what it left behind with it", async () => {
+      planAgent(suite, { stays: "until killed", leaves: "a marked process" });
+      const ran = await jig(["run", "--request"], {
+        input: `${JSON.stringify(request({ deadlineSeconds: 1 }))}\n`,
+      });
+      expectSpawnExit(ran, 1, "a run past its deadline");
+      expect(JSON.parse(ran.stdout)).toMatchObject({
+        id: "r1",
+        ok: false,
+        code: "deadline-passed",
+      });
+      const [started, left] = agentLog(suite);
+      expect(isAlive(started?.pid)).toBe(false);
+      expect(isAlive(left?.pid)).toBe(false);
+    });
+
+    test("ends a run that is sent an interrupt directly, the tool and what it left behind with it", async () => {
+      planAgent(suite, { stays: "until killed", leaves: "a marked process" });
+      const child = Bun.spawn(
+        [installed.record().harness.path, "run", "--request"],
+        {
+          cwd: checkout,
+          env: homeEnv(suite, installed.home, {
+            GH_TOKEN: PERSON,
+            ...github.env,
+          }),
+          stdin: new Blob([`${JSON.stringify(request())}\n`]),
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      await agentEvent(suite, "staying");
+      child.kill("SIGINT");
+      const [stdout, stderr, exitCode] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expectSpawnExit({ exitCode, stdout, stderr }, 1, "an interrupted run");
+      expect(JSON.parse(stdout)).toMatchObject({ id: "r1", ok: false });
+      const [started, left] = agentLog(suite);
+      expect(isAlive(started?.pid)).toBe(false);
+      expect(isAlive(left?.pid)).toBe(false);
+    });
+
+    test("leaves what a tool that ended by itself armed", async () => {
+      planAgent(suite, { leaves: "a marked process" });
+      // What the tool left holds its standard error, so none is read.
+      const child = Bun.spawn(
+        [installed.record().harness.path, "run", "--request"],
+        {
+          cwd: checkout,
+          env: homeEnv(suite, installed.home, {
+            GH_TOKEN: PERSON,
+            ...github.env,
+          }),
+          stdin: new Blob([`${JSON.stringify(request())}\n`]),
+          stdout: "pipe",
+          stderr: "ignore",
+        },
+      );
+      expectSpawnExit(
+        { exitCode: await child.exited, stdout: "", stderr: "" },
+        0,
+        "a run that ended by itself",
+      );
+      const left = Number(agentLog(suite)[1]?.pid);
+      expect(isAlive(left)).toBe(true);
+      process.kill(left, "SIGKILL");
+    });
+
     test("gives another skill one JSON answer, and keeps the tool's output off standard output", async () => {
       planAgent(suite, { exitCode: 3, stdout: "words for a person\n" });
       const ran = await jig(["run", "--request"], {
@@ -272,6 +343,7 @@ describe.skipIf(
     test.each([
       ["GH_REPO", "other/managed"],
       ["GH_HOST", "other.example"],
+      ["GIT_CONFIG", "/srv/other/gitconfig"],
       ["DRIVE_PR_WORKTREE", "/srv/other"],
       ["JIG_GITHUB_API_URL", "https://other.example/api/v3"],
       ["JIG_GITHUB_GRAPHQL_URL", "https://other.example/api/graphql"],

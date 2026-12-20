@@ -12,7 +12,9 @@ release: patch
   configuration and the arguments name is unmanaged, from the owner's registry
   and its whole history, and refuses with `authority-unverified` when it
   cannot: a fresh clone of a managed repository is refused even when its own
-  files no longer say so. The machine's operator first states in
+  files no longer say so. A run stops on a stop signal or at its deadline
+  (four hours for a request unless it names one), and takes what it started
+  with it. The machine's operator first states in
   `~/.jig/harness/registries.json` which registries are kept elsewhere. It
   works with repositories and issues on public GitHub, and with Claude Code;
   Codex skill runs are refused until a run can be held to the installed
