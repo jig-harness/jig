@@ -304,10 +304,7 @@ function configuredCatalog(): unknown {
  * The catalog to read: `--catalog`, else the composer's, else the
  * consumer's `drive.change_areas_catalog`, resolved against its root.
  */
-export function catalogPath(
-  flag: string | undefined,
-  fallback?: string,
-): string {
+function catalogPath(flag: string | undefined, fallback?: string): string {
   const explicit = flag ?? fallback;
   if (explicit !== undefined) return explicit;
   const configured = configuredCatalog();

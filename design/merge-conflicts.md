@@ -166,7 +166,7 @@ The causes are recognised from the regions' shape, so the report says how
 sure it is. Building the replay includes hand-checking a sample of regions
 for each cause, and the report states the result for each, so a cause that
 is often wrong is named as such. The result is kept beside the skill
-(`references/cause-accuracy.json`), and the report prints it. On Jig's
+(`cause-accuracy.json` beside the scripts), and the report prints it. On Jig's
 history, every sampled region was right except some `overlap` ones: counts
 of something outside the file, and release versions in a region that held
 another change too, which the rules leave to `overlap` because the region

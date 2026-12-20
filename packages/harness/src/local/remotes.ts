@@ -93,7 +93,7 @@ const SCP_LIKE = new RegExp(
 );
 
 /** The repository an address names, or undefined when it names none on a forge. */
-export function remoteOf(address: string): Remote | undefined {
+function remoteOf(address: string): Remote | undefined {
   const [, host, owner, name] =
     WITH_SCHEME.exec(address) ?? SCP_LIKE.exec(address) ?? [];
   if (!host || !owner || !name || /^\.+$/.test(owner) || /^\.+$/.test(name))

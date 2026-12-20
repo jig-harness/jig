@@ -16,8 +16,7 @@
     "plugin/shared",
     "plugin/skills/adr/scripts",
     "plugin/skills/do-item/scripts",
-    "plugin/skills/drive-pr/scripts",
-    "plugin/shared/review-lenses"
+    "plugin/skills/drive-pr/scripts"
   ],
   "scripts": {
     "typecheck": "bun ../../tools/packages/task.ts typecheck",

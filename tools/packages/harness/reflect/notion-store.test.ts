@@ -9,6 +9,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run, tsArgv } from "../../../../plugin/shared/proc.ts";
+import { currentMs, parseMs } from "../../../../plugin/shared/time.ts";
 import {
   eventText,
   type ReflectionEvent,
@@ -508,14 +509,14 @@ describe("the Notion store", () => {
     const a = sampleFinding(ID(1), "first");
     const b = { ...sampleFinding(ID(2), "second"), change: a.change };
     const c = { ...sampleFinding(ID(3), "third"), change: a.change };
-    fake.now = () => new Date("2026-10-12T10:00:00Z");
+    fake.now = () => parseMs("2026-10-12T10:00:00Z");
     await append(database, [a]);
     const older = fake.pagesOf(database)[0] as ReturnType<
       FakeNotion["pagesOf"]
     >[number];
     // A second session that did not see the first page yet creates its own.
     older.inTrash = true;
-    fake.now = () => new Date("2026-10-12T10:01:00Z");
+    fake.now = () => parseMs("2026-10-12T10:01:00Z");
     await append(database, [b]);
     older.inTrash = false;
     expect(fake.pagesOf(database).length).toBe(2);
@@ -531,7 +532,7 @@ describe("the Notion store", () => {
 
   it("re-reads only the pages edited since the last list", async () => {
     const { database } = await init();
-    fake.now = () => new Date(Date.now() - 60 * 60_000);
+    fake.now = () => currentMs() - 60 * 60_000;
     const a = sampleFinding(ID(1), "first");
     const b = sampleFinding(ID(2), "second");
     await append(database, [a, b]);
@@ -539,7 +540,7 @@ describe("the Notion store", () => {
     const before = fake.countRequests("GET", /^\/v1\/blocks\//);
     expect(await listed(database)).toHaveLength(2);
     expect(fake.countRequests("GET", /^\/v1\/blocks\//)).toBe(before);
-    fake.now = () => new Date(Date.now() - 50 * 60_000);
+    fake.now = () => currentMs() - 50 * 60_000;
     await append(database, [sampleDecision(ID(3), a.id, "a reason")]);
     const afterAppend = fake.countRequests("GET", /^\/v1\/blocks\//);
     expect(await listed(database)).toHaveLength(3);
@@ -549,7 +550,7 @@ describe("the Notion store", () => {
 
   it("keeps the pages a failed read got through, so the next read goes on from there", async () => {
     const { database } = await init();
-    fake.now = () => new Date(Date.now() - 60 * 60_000);
+    fake.now = () => currentMs() - 60 * 60_000;
     await append(database, [sampleFinding(ID(1), "first")]);
     await append(database, [sampleFinding(ID(2), "second")]);
     // The query lists the newest page first, so the older one is read last.

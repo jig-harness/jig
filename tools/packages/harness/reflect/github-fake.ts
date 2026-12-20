@@ -8,6 +8,7 @@
  * length of a body.
  */
 import { isRecord } from "../../../../plugin/shared/guards.ts";
+import { isoFromMs, parseMs } from "../../../../plugin/shared/time.ts";
 import { randomUUID } from "node:crypto";
 
 type Json = Record<string, unknown>;
@@ -92,7 +93,7 @@ export class FakeGitHub {
   pageSize = 100;
   private nextNumber = 1;
   private nextComment = 1000;
-  private clock = Date.parse("2026-10-20T09:00:00Z");
+  private clock = parseMs("2026-10-20T09:00:00Z");
   private failures: Failure[] = [];
   private partials: Partial[] = [];
 
@@ -199,7 +200,7 @@ export class FakeGitHub {
 
   private tick(): string {
     this.clock += 1000;
-    return new Date(this.clock).toISOString();
+    return isoFromMs(this.clock);
   }
 
   private async handle(request: Request): Promise<Response> {

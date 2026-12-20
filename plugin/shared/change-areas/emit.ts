@@ -153,7 +153,7 @@ export function toDornyFilter(catalog: Catalog): string {
  * The globs whose change makes `key` affected: its own seed globs, then
  * those of every area that implies it, transitively, each once.
  */
-export function triggerGlobs(catalog: Catalog, key: string): string[] {
+function triggerGlobs(catalog: Catalog, key: string): string[] {
   const globs = new Set(seedGlobs(catalog, key));
   for (const implier of transitiveImpliedBy(key, catalog))
     for (const glob of seedGlobs(catalog, implier)) globs.add(glob);

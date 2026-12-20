@@ -44,10 +44,10 @@ twice; without that file the skill works on its defaults.
 
 ### Paths and working directory
 
-`${CLAUDE_SKILL_DIR}` in the commands below stands for the absolute path of the
-directory containing this `SKILL.md`. Claude Code fills it in. In any other
-harness, replace it with that path yourself before running a command: a shell
-would expand the unset variable to an empty string.
+`${CLAUDE_SKILL_DIR}` in the commands below stands for the absolute path of the directory containing this `SKILL.md`.
+Claude Code fills it in. In any other harness, replace it with that path yourself before running a command: a shell would expand the unset variable to an empty string.
+The scripts are in the [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness), which `runtime/standalone-harness.ts` finds and checks.
+When it exits `4` with `jig: version-incompatible:`, no script ran: report that message, which says how to repair the installation, and stop.
 
 Git 2.41 or newer is required: to reconstruct the automatic merge result
 without trusting already staged content, and to read every attribute from
@@ -1013,7 +1013,7 @@ the paths that conflicted in at least `resolve_conflicts.hotspot_min_merges`
 merges (3 by default); each cause's count and remedy; per week, the
 conflicted merges by cause; how often each cause was right when a sample of
 regions was checked by hand
-([references/cause-accuracy.json](references/cause-accuracy.json)); and its
+([cause-accuracy.json](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/resolve-conflicts/cause-accuracy.json)); and its
 limits. It sees only merge commits that still exist: a conflict resolved
 during a rebase, a cherry-pick or a revert, or on a branch deleted after a
 squash merge, leaves nothing to replay (the [live record](#the-live-record)

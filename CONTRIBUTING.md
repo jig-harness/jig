@@ -988,8 +988,9 @@ work as part of the plugin:
   parse `.config/jig.yaml` directly, or the user file and the environment are
   silently skipped. A procedure whose agent reads a value itself tells it to
   run `jig skill resolve-review-comments jig-config <field>` through the
-  plugin's `runtime/standalone-harness.ts`, not to open the file. Fail with a clear message when a required value is
-  missing, and accept older files. Never bake a repository's values into
+  plugin's `plugin/runtime/standalone-harness.ts`, not to open the file. Fail
+  with a clear message when a required value is missing, and accept older
+  files. Never bake a repository's values into
   `SKILL.md`.
 - **Dependencies:** the plugin cache has no `node_modules`. Use Bun's
   built-ins (its own APIs and the `node:` modules it provides), or vendor a

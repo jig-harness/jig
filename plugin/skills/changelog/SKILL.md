@@ -436,9 +436,8 @@ protection, and exits 0.
 
 ## The commands
 
-Each is a script the [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
-runs (exit `4` means it is not installed or not verified: `jig upgrade`), run from the repository
-root, and prints the plugin version it ran as.
+Each is run from the repository root by the [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness)
+(exit `4`: it is missing or not verified, and the message says what to do) and prints the plugin version it ran as.
 
 | Command | What it does |
 |---------|--------------|

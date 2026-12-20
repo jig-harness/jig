@@ -52,9 +52,6 @@ export function guardPublications(next: PublicationGuard | undefined): void {
   guard = next;
 }
 
-/** Whether a guard is installed, for a caller that must not change its timing when none is. */
-export const publicationsGuarded = (): boolean => guard !== undefined;
-
 /** Why this publication may not go ahead, or `null`. A guard that throws refuses. */
 export async function publicationRefusal(
   publication: Publication,
@@ -235,7 +232,7 @@ function ghGraphql(
 }
 
 /** What a `gh` run with `args` publishes, or `null` when it only reads. */
-export function ghPublication(
+function ghPublication(
   args: readonly string[],
   stdin?: string,
   env: Readonly<Record<string, string | undefined>> = {},
@@ -319,7 +316,7 @@ const PUSH_VALUED = new Set([
 ]);
 
 /** What a `git` run with `args` publishes: a push, and nothing else. */
-export function gitPublication(args: readonly string[]): Publication | null {
+function gitPublication(args: readonly string[]): Publication | null {
   let at = 0;
   const directories: string[] = [];
   let moved = false;

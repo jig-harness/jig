@@ -11,6 +11,9 @@
     // The page's own entry, which the dashboard's build hands to the bundler.
     "dashboard/src/main.tsx",
     "plugin/skills/*/scripts/**/*.ts",
+    // The same scripts of the skills whose code the standalone harness holds:
+    // its command, the changelog action and the suites start them by name.
+    "packages/harness/src/skills/*/**/*.ts",
     "modules/*/reference/**/*.ts"
   ],
   // Declaring `workspaces` in the root package.json (packages/*) stops fallow

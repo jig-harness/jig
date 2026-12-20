@@ -312,7 +312,7 @@ export function requestRepository(
 /** One `gh api graphql` run's answer, its body read with the status and headers `--include` prints. */
 async function ghOnce(
   runner: typeof ghCall,
-  payload: { query: string; variables: Record<string, unknown> },
+  payload: Payload,
   repository: string | null,
   bound: AbortSignal,
   signal: AbortSignal | undefined,
@@ -551,15 +551,14 @@ function receivedCutAnswer(
   return cutAnswer(named?.failure ?? status, bound);
 }
 
-/** One HTTPS request's answer. */
-async function postOnce(
-  fetchImpl: typeof fetch,
-  url: string,
-  token: string,
-  payload: { query: string; variables: Record<string, unknown> },
-  bound: AbortSignal,
-  observation: Attempt,
-): Promise<Posted> {
+/** What one GraphQL request sends. */
+interface Payload {
+  readonly query: string;
+  readonly variables: Record<string, unknown>;
+}
+
+/** Why the publication guard refuses the payload's mutation, or `null`: a read, or one it lets through. */
+async function refusedMutation(payload: Payload): Promise<Posted | null> {
   const publishes = graphqlPublication(payload.query, payload.variables, {
     system: "github",
     act: "GitHub GraphQL",
@@ -567,12 +566,24 @@ async function postOnce(
   });
   const refusal =
     publishes === null ? null : await publicationRefusal(publishes);
-  if (refusal !== null)
-    return {
-      answer: new GitHubApiError(refusal.reason, { code: "unauthorized" }),
-      headers: null,
-      text: "",
-    };
+  return refusal === null
+    ? null
+    : {
+        answer: new GitHubApiError(refusal.reason, { code: "unauthorized" }),
+        headers: null,
+        text: "",
+      };
+}
+
+/** One HTTPS request's answer. */
+async function postOnce(
+  fetchImpl: typeof fetch,
+  url: string,
+  token: string,
+  payload: Payload,
+  bound: AbortSignal,
+  observation: Attempt,
+): Promise<Posted> {
   observation.requests = 1;
   const began = currentMs();
   const lost = (answer: Answer): Posted => ({
@@ -707,7 +718,8 @@ export function httpTransport(
           () =>
             governedPost(
               governance,
-              () =>
+              async () =>
+                (await refusedMutation({ query, variables })) ??
                 postOnce(
                   fetchImpl,
                   url,

@@ -30,6 +30,28 @@ export interface Run {
   stderr: string;
 }
 
+/**
+ * The suite's own switches a child still needs: its GitHub calls keep out of
+ * the operator's budget record (lib/test-env-preload.ts), and its scripts start
+ * each other through the test program (skill-program.ts).
+ */
+const KEPT = new Set(["JIG_FORGE_BUDGET", "JIG_TEST_SKILL_PROGRAM"]);
+
+/** Dropped from the environment: git's and Jig's own, and the harness markers, which would make the measured session differ by machine. */
+const DROPPED =
+  /^(?:GIT_|JIG|CLAUDECODE$|CLAUDE_CODE_|CONDUCTOR_|CODEX_|HERDR_)/i;
+
+/** The environment a scratch machine starts from. */
+function inherited(): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(
+      (entry): entry is [string, string] =>
+        entry[1] !== undefined &&
+        (KEPT.has(entry[0]) || !DROPPED.test(entry[0])),
+    ),
+  );
+}
+
 /** A Jig home, a store folder, and the environment the scripts run under. */
 export class Machine {
   readonly dir: string;
@@ -47,28 +69,8 @@ export class Machine {
       gitconfig,
       "[user]\n\tname = Scratch\n\temail = scratch@example.invalid\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n",
     );
-    const env: Record<string, string> = {};
-    for (const [key, value] of Object.entries(process.env)) {
-      if (value === undefined) continue;
-      if (key.toUpperCase().startsWith("GIT_") || key.startsWith("JIG"))
-        continue;
-      // The harness markers would make the measured session differ by machine.
-      if (key === "CLAUDECODE" || key.startsWith("CLAUDE_CODE_")) continue;
-      if (key.startsWith("CONDUCTOR_") || key.startsWith("CODEX_")) continue;
-      if (key.startsWith("HERDR_")) continue;
-      env[key] = value;
-    }
     this.env = {
-      ...env,
-      // The suite's forge budget switch stays: a child's GitHub calls keep
-      // out of the operator's budget record (lib/test-env-preload.ts).
-      ...(process.env.JIG_FORGE_BUDGET === undefined
-        ? {}
-        : { JIG_FORGE_BUDGET: process.env.JIG_FORGE_BUDGET }),
-      // What the scripts start each other through (skill-program.ts).
-      ...(process.env.JIG_TEST_SKILL_PROGRAM === undefined
-        ? {}
-        : { JIG_TEST_SKILL_PROGRAM: process.env.JIG_TEST_SKILL_PROGRAM }),
+      ...inherited(),
       JIG_HOME: this.home,
       GIT_CONFIG_GLOBAL: gitconfig,
       GIT_CONFIG_NOSYSTEM: "1",

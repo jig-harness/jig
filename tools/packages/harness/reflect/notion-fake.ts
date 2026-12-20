@@ -7,6 +7,7 @@
  * children at most two levels deep in one request.
  */
 import { isRecord } from "../../../../plugin/shared/guards.ts";
+import { currentMs, isoFromMs } from "../../../../plugin/shared/time.ts";
 import { randomUUID } from "node:crypto";
 import { NOTION_VERSION } from "../../../../packages/harness/src/skills/reflect/lib/notion/api.ts";
 
@@ -96,10 +97,8 @@ const missing = (what: string) =>
   new Refusal(404, "object_not_found", `Could not find ${what}.`);
 
 /** Notion keeps last-edited and created times to the minute. */
-function minute(date: Date): string {
-  const copy = new Date(date);
-  copy.setUTCSeconds(0, 0);
-  return copy.toISOString();
+function minute(ms: number): string {
+  return isoFromMs(Math.floor(ms / 60_000) * 60_000);
 }
 
 function richText(value: unknown, where: string): Json[] {
@@ -197,7 +196,7 @@ export class FakeNotion {
   /** The largest page a listing returns, to exercise cursors. */
   pageSize = 100;
   /** The clock behind created and last-edited times. */
-  now: () => Date = () => new Date();
+  now: () => number = currentMs;
   private failures: Failure[] = [];
 
   constructor() {
