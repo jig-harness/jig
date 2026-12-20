@@ -38,11 +38,16 @@ string. The reference files under `references/` write the same directory as
 Run every command from the root of the repository whose interface the brief
 is for. Never `cd` into the skill directory.
 
+A `skill …` command runs in the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
+exit `4` with a message from the launcher means that the harness is not
+installed or not verified, and nothing ran: report it, with the remedy it names.
+
 ## Consumer configuration
 
 The repository's design sources are read from its Jig configuration
 (every layer, `.config/jig.yaml` among them) with
-`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config design_brief --json`;
+`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config design_brief --json`;
 exit 2 means no layer sets the section. The preparation fields below are
 optional; the handback fields under `design_brief.handback` are listed in
 § After the session: handoff back, which names the required fields for the
@@ -127,7 +132,7 @@ Steps:
    earlier bundles in the prototypes directory) so reuse is the default. Never
    invent primitive names here.
 3. **Reality-ground** (audit first, or defer to Phase 2). Generate data-facts tables from source commands before writing counts:
-   `bun "${CLAUDE_SKILL_DIR}/scripts/handback.ts" facts '<command-argv-json>' "/tmp/design-brief-<flow-slug>/uploads/reference-specs/data-facts.md"`,
+   `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill design-brief-builder handback facts '<command-argv-json>' "/tmp/design-brief-<flow-slug>/uploads/reference-specs/data-facts.md"`,
    where `<command-argv-json>` is the JSON argument array of a repository
    command that prints a nonempty JSON object of named facts (for example
    `["bun","<facts script>"]`). If the repository has no such command, ask
@@ -181,7 +186,7 @@ Follow the canonical handback procedure in
 raw returned bundle at its canonical path, then run:
 
 ```sh
-bun "${CLAUDE_SKILL_DIR}/scripts/handback.ts" merge "<bundle>" HEAD "<scratch-output>" --ours "<saved-landed-commit>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill design-brief-builder handback merge "<bundle>" HEAD "<scratch-output>" --ours "<saved-landed-commit>"
 ```
 
 This merges the recorded raw export base, saved repository version and returned
@@ -195,7 +200,7 @@ only after deciding whether the repository fix should be restored. Retain the ra
 and run the sole landing check:
 
 ```sh
-bun "${CLAUDE_SKILL_DIR}/scripts/handback.ts" check "<bundle>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill design-brief-builder handback check "<bundle>"
 ```
 
 Configure `design_brief.handback` through the shared configuration reader:

@@ -182,11 +182,13 @@ bash tools/formal/check-quint.sh
 
 ## Replaying the same cases through every layer
 
-No Hub request handler exists yet, so the recorded cases cannot be replayed
-through one. The joined gate replays them through what does exist: the
-test-only contract subject (the independent contract cases' stand-in on the
-test-only route skeleton) and the real SQLite storage, recovered over a
-controlled clock with a controlled in-memory host and network peer.
+The branch serves host enrollment and viewer identity, webhooks and
+private intake, offers, claims, leases, effect reservation, consumption
+and settlement, work results, and scoped viewer reads and commands.
+The joined gate replays its cases through the test-only contract subject
+and real SQLite storage, recovered over a controlled clock with an
+in-memory host and network peer. The [coverage map](../design/hub-controllers/coverage.md)
+tracks the remaining handler replay evidence.
 
 ```sh
 bun tools/formal/check-hub-replay.ts            # the gate

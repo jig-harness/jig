@@ -21,7 +21,7 @@ import {
 import { userOf } from "../../../shared/outbound/github-owner.ts";
 import { activeUserIn } from "../../../shared/outbound/github-credential.ts";
 import { isPerson } from "../scripts/lib/state/park-frame.ts";
-import { loadSchema } from "../../audit/scripts/lib/schema.ts";
+import { loadSchema } from "../../../../packages/harness/src/skills/audit/lib/schema.ts";
 
 const EMU = ["mona_acme", "Mona_ACME", "mona-lisa_acme", "a_bcd"];
 const BOTS = ["example-bot[bot]", "mona_acme[bot]"];

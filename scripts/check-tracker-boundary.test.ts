@@ -41,7 +41,9 @@ const ALLOW = "scripts/tracker-boundary-allow.txt";
 
 describe("scope", () => {
   test("code under plugin/, and every file of the planning skills", () => {
-    expect(inScope("plugin/skills/decide/scripts/escalate.ts")).toBe(true);
+    expect(inScope("packages/harness/src/skills/decide/escalate.ts")).toBe(
+      true,
+    );
     expect(inScope("plugin/shared/proc.ts")).toBe(true);
     expect(inScope("plugin/skills/work-batch/SKILL.md")).toBe(true);
     expect(inScope("plugin/skills/file-issue/references/x.md")).toBe(true);
@@ -60,9 +62,7 @@ describe("scope", () => {
     expect(inScope("plugin/shared/__tests__/tracker/tracker.test.ts")).toBe(
       false,
     );
-    expect(inScope("plugin/skills/work-batch/__tests__/helpers.ts")).toBe(
-      false,
-    );
+    expect(inScope("tools/packages/harness/work-batch/helpers.ts")).toBe(false);
     expect(inScope("plugin/skills/do-item/SKILL.md")).toBe(false);
     expect(inScope("tools/herdr/kickoff.ts")).toBe(false);
   });

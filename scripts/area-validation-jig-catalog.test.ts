@@ -22,7 +22,7 @@ test("on Jig's catalog a documentation-only change runs no test leg", () => {
 
 test("on Jig's catalog a change to a file only its own skill uses runs that skill's tests and the tests naming its files bare, not the whole suite", () => {
   // Built in parts: a test that spelled the file's name would depend on it.
-  const leaf = `plugin/skills/audit/scripts/lib/${"feedback"}.ts`;
+  const leaf = `packages/harness/src/skills/audit/lib/${"feedback"}.ts`;
   const legs = testLegs(leaf);
   // The skill's tests and the shared tests are one leg, sharded; every shard
   // carries the same paths.
@@ -30,7 +30,7 @@ test("on Jig's catalog a change to a file only its own skill uses runs that skil
   expect(new Set(legs.map((leg) => leg.paths)).size).toBe(1);
   // Another skill's test that spells a shared file name bare is kept, as the
   // name could mean the file of that name in any skill.
-  expect(paths).toContain("./plugin/skills/audit/");
+  expect(paths).toContain("./tools/packages/");
   expect(paths).toContain("./plugin/shared/__tests__/");
   expect(paths.length).toBeLessThan(40);
   expect(paths).not.toContain("./website/");

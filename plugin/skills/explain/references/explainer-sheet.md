@@ -7,7 +7,7 @@ the same content. Both come from one source, so they cannot drift apart.
 
 The worked example is `order-checkout`: how a fictional online shop's checkout
 prices and charges an order today. It is the test fixture at
-`<skill-dir>/__tests__/fixtures/explainer-sheet/order-checkout.json`, where
+[`order-checkout.json`](https://github.com/jig-harness/jig/tree/main/tools/packages/harness/explain/fixtures/explainer-sheet/order-checkout.json), where
 `<skill-dir>` is the directory of the `explain` skill (`${CLAUDE_SKILL_DIR}`
 in `SKILL.md`). Read it as the worked example.
 
@@ -122,7 +122,7 @@ source, and the freshness guard checks it.
    Keep the built file out of version control.
 3. `render` reads `<stem>.figure.svg` next to the diagram source. It refuses a
    figure that is missing, built from another version of the source, or
-   outside the expected format (`scripts/explainer-sheet/figures.ts`).
+   outside the expected format ([`figures.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/explain/explainer-sheet/figures.ts)).
 
 The viewer's interactivity (guided views, theme toggle) stays out of the
 sheet. Link the full viewer page in `related` where it adds value.
@@ -130,7 +130,7 @@ sheet. Link the full viewer page in `related` where it adds value.
 ## Render and check
 
 ```bash
-bun "<skill-dir>/scripts/explainer-sheet/explainer-sheet.ts" render .context/explain/<id>/explainer.json --require-fresh
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill explain explainer-sheet render .context/explain/<id>/explainer.json --require-fresh
 ```
 
 It writes `<id>-explainer.html` and `<id>.md` to `.context/explain/<id>/`, or
@@ -150,7 +150,7 @@ Attach the sheet to the issue it serves through the tracker scripts of
 `/jig:do-item`, the same way as a decision sheet
 ([`decision-sheet.md`](../../decide/references/decision-sheet.md#post-the-sheet)):
 render with the summary saved
-(`bun "<skill-dir>/../../shared/command.ts" --stdout-file .context/explain/<id>/summary.json -- bun "<skill-dir>/scripts/explainer-sheet/explainer-sheet.ts" render .context/explain/<id>/explainer.json --require-fresh`),
+(`bun "<skill-dir>/../../shared/command.ts" --stdout-file .context/explain/<id>/summary.json -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill explain explainer-sheet render .context/explain/<id>/explainer.json --require-fresh`),
 then pass it whole:
 
 ```bash
@@ -177,7 +177,7 @@ workspace. Never commit a rendered sheet to the repository.
 
 - **No claim absent from the source.** Every word on the sheet and in the
   markdown comes from the source or from the fixed labels in
-  `scripts/explainer-sheet/labels.ts`. A figure's words come from its cited
+  [`labels.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/explain/explainer-sheet/labels.ts). A figure's words come from its cited
   diagram source.
 - **Every step and claim has a citation**, set beside it.
 - **Escaping** of every text field, in the sheet and in the markdown.
@@ -186,4 +186,4 @@ workspace. Never commit a rendered sheet to the repository.
   stylesheet or image. Everything is visible with JavaScript off and in
   print.
 
-The tests in `<skill-dir>/__tests__/` hold each of these.
+The [tests](https://github.com/jig-harness/jig/tree/main/tools/packages/harness/explain) hold each of these.

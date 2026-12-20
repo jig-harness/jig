@@ -46,10 +46,15 @@ a shell would expand the unset variable to an empty string.
 Run every command from the root of the repository that holds the document.
 Never `cd` into the skill directory.
 
+A `skill …` command runs in the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
+exit `4` with a message from the launcher means that the harness is not
+installed or not verified, and nothing ran: report it, with the remedy it names.
+
 ## 1. Plan the review
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/red-team.ts" plan <document>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill red-team red-team plan <document>
 ```
 
 It reads the document's kind from its frontmatter `type:` (`prd`,
@@ -101,7 +106,7 @@ persona's findings. Use the first of these the harness offers:
    type; elsewhere, the harness's own subagent tool). When each is done:
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/scripts/red-team.ts" collect <folder> <id> --context subagent
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill red-team red-team collect <folder> <id> --context subagent
    ```
 
    A subagent that could not write files ends its reply with the findings
@@ -112,7 +117,7 @@ persona's findings. Use the first of these the harness offers:
    and collects:
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/scripts/red-team.ts" fresh <folder> -- claude -p
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill red-team red-team fresh <folder> -- claude -p
    ```
 
    Put the harness's own command after `--` (`codex exec` for Codex). The
@@ -142,7 +147,7 @@ and repeat the review.
 ## 3. Write the report
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/red-team.ts" report <folder>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill red-team red-team report <folder>
 ```
 
 It writes `report.md` in the folder and prints its path; exit 1 names the

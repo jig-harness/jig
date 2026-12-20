@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { scriptCall } from "../../../packages/harness/src/skills/run.ts";
 
 const PLUGIN = join(import.meta.dir, "../../../plugin");
-const CALL = /standalone-harness\.ts"? -- skill ([a-z-]+) ([a-z-]+)/g;
+const CALL =
+  /standalone-harness\.ts"?(?: --)? skill (?:--cwd "[^"\n]*" )?([a-z-]+) ([\w-]+)/g;
 
 const calls = [...new Bun.Glob("**/*.{md,yml}").scanSync(PLUGIN)].flatMap(
   (file) =>

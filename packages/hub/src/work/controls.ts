@@ -1,5 +1,5 @@
-// Scope: the requests by which a viewer holds, stops and releases work
-// (OP-VIEW-10 to OP-VIEW-12). A host learns of a hold or a stop when it next
+// Scope: the requests by which a viewer retries, holds, stops and releases work
+// (OP-VIEW-09 to OP-VIEW-12). A host learns of a hold or a stop when it next
 // renews its lease, and nothing it still reports can be published.
 import { createRecoveredViewerWorkStore } from "../adapters/viewer/recovered-work-store.ts";
 import {
@@ -19,7 +19,7 @@ export function controlHandlers(
   context: IdentityContext,
   { verifyAccess }: Pick<ViewerSessions, "verifyAccess">,
   repositoryOf: RepositoryOfWork,
-): Record<"work.hold" | "work.stop" | "work.release", HubHandler> {
+): Record<WorkRequest["kind"], HubHandler> {
   const requests = createWorkRequests(
     createRecoveredViewerWorkStore({
       storage: context.hub,
@@ -37,5 +37,10 @@ export function controlHandlers(
       serverTimeMs: context.now(),
     });
   };
-  return { "work.hold": record, "work.stop": record, "work.release": record };
+  return {
+    "work.retry": record,
+    "work.hold": record,
+    "work.stop": record,
+    "work.release": record,
+  };
 }

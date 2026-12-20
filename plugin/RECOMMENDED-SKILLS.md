@@ -63,7 +63,7 @@ From [garrytan/gstack](https://github.com/garrytan/gstack) by Garry Tan (MIT).
 
 Jig's own skills owe these ideas and code to others:
 
-- `decide`'s [Simplified Technical English linter](skills/decide/scripts/ste-lint/README.md)
+- `decide`'s [Simplified Technical English linter](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/decide/ste-lint/README.md)
   is a TypeScript translation of the linter in
   [danyuchn/asd-ste100-skill](https://github.com/danyuchn/asd-ste100-skill)
   by Dustin Yuchen Teng (MIT); its licence notice ships beside it.

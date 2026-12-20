@@ -21,6 +21,7 @@ import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { repoFiles } from "../lib/files.ts";
 import { isRecord } from "../lib/record.ts";
 import { load } from "../lib/vendor/js-yaml.mjs";
+import { requiredRetryCases } from "../tools/packages/hub-retry-cases.ts";
 import { planChange, validDocument } from "./change-areas.ts";
 import { gateRun, SKIP_PACKAGES_ENV } from "./gates.ts";
 import { fileReader, runnableTests } from "./test-reach.ts";
@@ -453,6 +454,57 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
   const image = (steps[setup]?.env as Record<string, string> | undefined)
     ?.HUB_POSTGRES_VERSION;
   expect(image).toMatch(/^[0-9][0-9.]*-alpine@sha256:[0-9a-f]{64}$/);
+});
+
+test("the retry PostgreSQL gate rejects a missing, skipped or failed case", () => {
+  const workflow = load(
+    readFileSync(join(ROOT, ".github/workflows/gates.yml"), "utf8"),
+  ) as {
+    jobs: {
+      packages: { steps: { run?: string; "continue-on-error"?: boolean }[] };
+    };
+  };
+  const retry = workflow.jobs.packages.steps.find(({ run }) =>
+    run?.includes("hub-retry.out"),
+  );
+  expect(retry).toBeDefined();
+  expect(retry?.["continue-on-error"]).toBeUndefined();
+  const run = retry?.run ?? "";
+  expect(run).toContain('"${JIG_HUB_POSTGRES_TEST_URL:?');
+  expect(run).toContain("bun run test ./tools/packages/hub-retry.test.ts");
+  expect(run).toContain("pipefail");
+  const command = 'bun tools/packages/hub-retry-cases.ts "$report"';
+  expect(run.split("\n")).toContain(command);
+  const check = run.slice(run.indexOf(command));
+  const passed = requiredRetryCases.map((name) => `(pass) ${name} [1.25ms]`);
+  for (const [cases, status] of [
+    [passed, 0],
+    [passed.slice(1), 1],
+    [[...passed.slice(1), "(pass) extra case [1.25ms]"], 1],
+    [[...passed, "(skip) extra case"], 1],
+    [[...passed, "(fail) extra case [1.25ms]"], 1],
+  ] as const) {
+    const dir = mkdtempSync(join(tmpdir(), "jig-hub-retry-"));
+    try {
+      const report = join(dir, "hub-retry.out");
+      writeFileSync(report, `${cases.join("\n")}\n`);
+      const result = Bun.spawnSync(["bash", "-e", "-c", check], {
+        cwd: ROOT,
+        env: { ...process.env, report },
+      });
+      expectSpawnExit(
+        {
+          exitCode: result.exitCode,
+          stdout: result.stdout.toString(),
+          stderr: result.stderr.toString(),
+        },
+        status,
+        "PostgreSQL retry report check",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
 });
 
 /** Runs the step's check of its own output, without the tests themselves. */

@@ -1,20 +1,16 @@
 # Test-only controllers for the hosted Hub
 
-The hosted Hub will answer many kinds of call on four listeners
-(webhooks, host, feed and auth), and several later batches will write its
-handlers. Without a
-shared picture, one batch can leave a call out, answer it on the wrong
-listener, claim a capability nobody built, or leave a stand-in answer that
-looks like a real success. This folder is that picture, written and checked
-before any handler exists: a reviewed map of every call, and a route
-skeleton that exercises each one with recorded sample messages and is
-checked so that nothing it serves in tests can answer in production.
+The hosted Hub answers calls on four listeners (webhooks, host, feed and
+auth). This folder maps the protocol's signatures to their listeners and
+evidence. The test-only route skeleton exercises their placement using
+recorded messages. Its fixtures cannot answer in production.
 
-The folder changes nothing in the shipped plugin and writes no handler. The
-server itself is a later batch. It serves
-[the contract](../hub-protocol/README.md) the
-[generated audience bindings](../../packages/README.md#the-hosted-hub-contract)
-carry.
+The branch serves host enrollment and identity, viewer sessions and tokens,
+signed source webhooks and private intake, the offer feed and work claims,
+lease renewal and release, effect reservation, consumption and settlement,
+work results, and scoped viewer reads and commands. The
+[coverage map](coverage.md#batches) records batch completion separately
+from partial deliveries and tracks the evidence still due.
 
 ## What the map records
 
@@ -52,9 +48,10 @@ storage map, the matrix, the contract cases or the
 difference: an omitted, extra or duplicate row; a wrong version, listener,
 direction, route or tool; a wrong boundary, status, owner or storage class; an
 unknown batch, or a cutover row without one; and a case, proof or replay a
-row claims that does not exist, or that exists and is not claimed. No Hub
-handler exists, so a replay reads `owed`, or `deferred` on a deferred row, and
-a row that claims a replay fails.
+row claims that does not exist, or that exists and is not claimed. A merged
+batch must have cases for its cutover Hub rows. Production replay is tracked
+separately. A replay reads `owed` until the verifier can check replay evidence,
+or `deferred` on a deferred row.
 
 Routes come from the registry. From the catalog the check compares each
 operation's kind, scope, retry class and owner, not its route column. The
@@ -109,12 +106,10 @@ faulty field as written.
 
 ## Replacing a fixture with a handler
 
-A later batch builds a production handler for the rows it owns in the map's
-batch table. It makes the handler with `productionHandler`, mounts it on the
-same signature key, and deletes the fixture's use for that signature. The
-route table does not change. Then the batch fills its rows: it writes the
-missing contract cases, moves `Proof` and `Replay` from `owed` to what now
-exists, and the check fails until the row says so.
+When a batch finishes its production handlers, record its status and fill
+its case rows. The verifier reports outstanding case rows from open batches
+and fails when a merged batch owes a cutover Hub case. Update proof and replay
+cells when the corresponding evidence can be checked.
 
 The evidence readers are code, not discovery over the tree: the check
 reads contract cases under `design/hub-contract-cases/cases` (each resolved

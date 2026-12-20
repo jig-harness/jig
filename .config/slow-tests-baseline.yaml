@@ -22,7 +22,7 @@ files:
   - path: tools/packages/harness/gc/agent-worktrees.test.ts
     issue: "#3607"
     reason: "GC agent-worktrees suite takes ~88-95 s in CI."
-  - path: plugin/skills/audit/__tests__/config-fit.test.ts
+  - path: tools/packages/harness/audit/config-fit.test.ts
     issue: "#3607"
     reason: "Audit config-fit suite takes ~90-130 s in CI."
   - path: plugin/skills/drive-pr/__tests__/drive-pr-drive-cancelled-ci.test.ts

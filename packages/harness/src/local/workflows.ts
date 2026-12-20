@@ -16,12 +16,22 @@ export interface Workflow {
   readonly pullAs?: "address" | "number";
   /** The options it takes, which hold no value; a checkout's workflow reads its own. */
   readonly flags: readonly string[];
+  /** The options of an item's workflow whose value is a number, and so no item. */
+  readonly counts?: readonly string[];
 }
 
-/** A skill that works on what the checkout holds and may be told nothing more. */
-const inCheckout = (skill: string) => ({
+/** A skill that starts from an item, or from words that may name one. */
+const fromItem = (skill: string, least: number) => ({
   skill,
-  least: 0,
+  least,
+  target: "item" as const,
+  flags: [] as readonly string[],
+});
+
+/** A skill that works on what the checkout holds. */
+const inCheckout = (skill: string, least = 0) => ({
+  skill,
+  least,
   target: "checkout" as const,
   flags: [] as readonly string[],
 });
@@ -63,6 +73,25 @@ export const WORKFLOWS = {
   changelog: inCheckout("jig:changelog"),
   reflect: inCheckout("jig:reflect"),
   "review-reflections": inCheckout("jig:review-reflections"),
+  "plan-epic": fromItem("jig:plan-epic", 1),
+  "accept-epic": fromItem("jig:accept-epic", 1),
+  "work-batch": {
+    ...fromItem("jig:work-batch", 1),
+    counts: ["--budget", "--limit"],
+  },
+  "file-issue": fromItem("jig:file-issue", 0),
+  decide: fromItem("jig:decide", 1),
+  explain: fromItem("jig:explain", 1),
+  jig: fromItem("jig:jig", 0),
+  audit: inCheckout("jig:audit"),
+  priorities: inCheckout("jig:priorities"),
+  adr: inCheckout("jig:adr"),
+  docs: inCheckout("jig:docs"),
+  "code-stats": inCheckout("jig:code-stats"),
+  descar: inCheckout("jig:descar"),
+  "design-brief-builder": inCheckout("jig:design-brief-builder"),
+  "red-team": inCheckout("jig:red-team", 1),
+  orchestrate: inCheckout("jig:orchestrate", 1),
 } satisfies Readonly<Record<string, Workflow>>;
 
 export type WorkflowName = keyof typeof WORKFLOWS;
