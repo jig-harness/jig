@@ -322,7 +322,7 @@ function entered(
   env: Environment,
   scratch: string,
   way: Way,
-): Isolation {
+): Outcome<Isolation> {
   const { tool, workspace } = prepared;
   const { links, shown: tops } = systemTops();
   const shown = [
@@ -335,7 +335,9 @@ function entered(
       shown.flatMap(({ from }) => (from ? [from] : [])),
     )
   )
-    throw new Error("A managed mount exposes dashboard merge state");
+    return unavailable(
+      `${tool.id} was not started: a managed mount exposes dashboard merge state`,
+    );
   const expected: Expected = {
     tool: tool.id,
     places: [
@@ -350,7 +352,7 @@ function entered(
     namespaces: namespacesHere(),
     forges: forgeAddresses(record),
   };
-  return {
+  return ok({
     env: isolatedEnv(env, tool.id),
     enter: (program, args, merge) => ({
       program: BUBBLEWRAP,
@@ -362,7 +364,7 @@ function entered(
     }),
     refusal: () => way.refusal?.(),
     end: way.close,
-  };
+  });
 }
 
 /** The open way from an isolated agent to its model. */
@@ -446,17 +448,17 @@ export async function isolate(
     const way = view.ok ? await open.value(join(scratch, "model.sock")) : view;
     if (!way.ok) return way;
     close = way.value.close;
-    return ok(
-      entered(
-        prepared,
-        snapshotPath,
-        binding,
-        record,
-        from,
-        scratch,
-        way.value,
-      ),
+    const isolation = entered(
+      prepared,
+      snapshotPath,
+      binding,
+      record,
+      from,
+      scratch,
+      way.value,
     );
+    if (!isolation.ok) close();
+    return isolation;
   } catch (error) {
     close?.();
     return unavailable(`${tool.id} cannot be isolated (${errorName(error)})`);
