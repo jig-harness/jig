@@ -465,33 +465,29 @@ test("the retry PostgreSQL gate rejects a missing, skipped or failed case", () =
     };
   };
   const retry = workflow.jobs.packages.steps.find(({ run }) =>
-    run?.includes("hub-retry.xml"),
+    run?.includes("hub-retry.out"),
   );
   expect(retry).toBeDefined();
   expect(retry?.["continue-on-error"]).toBeUndefined();
   const run = retry?.run ?? "";
   expect(run).toContain('"${JIG_HUB_POSTGRES_TEST_URL:?');
-  expect(run).toContain("./tools/packages/hub-retry.test.ts");
+  expect(run).toContain("bun run test ./tools/packages/hub-retry.test.ts");
+  expect(run).toContain("pipefail");
   const command = 'bun tools/packages/hub-retry-cases.ts "$report"';
   expect(run.split("\n")).toContain(command);
   const check = run.slice(run.indexOf(command));
-  const passed = requiredRetryCases.map(
-    (name) => `<testcase classname="retry" name="${name}"/>`,
-  );
+  const passed = requiredRetryCases.map((name) => `(pass) ${name} [1.25ms]`);
   for (const [cases, status] of [
     [passed, 0],
     [passed.slice(1), 1],
-    [
-      [...passed.slice(1), '<testcase classname="retry" name="extra case"/>'],
-      1,
-    ],
-    [[...passed, '<testcase classname="retry"><skipped/></testcase>'], 1],
-    [[...passed, '<testcase classname="retry"><failure/></testcase>'], 1],
+    [[...passed.slice(1), "(pass) extra case [1.25ms]"], 1],
+    [[...passed, "(skip) extra case"], 1],
+    [[...passed, "(fail) extra case [1.25ms]"], 1],
   ] as const) {
     const dir = mkdtempSync(join(tmpdir(), "jig-hub-retry-"));
     try {
-      const report = join(dir, "hub-retry.xml");
-      writeFileSync(report, `<testsuite>${cases.join("")}</testsuite>`);
+      const report = join(dir, "hub-retry.out");
+      writeFileSync(report, `${cases.join("\n")}\n`);
       const result = Bun.spawnSync(["bash", "-e", "-c", check], {
         cwd: ROOT,
         env: { ...process.env, report },

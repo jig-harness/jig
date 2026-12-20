@@ -1,5 +1,4 @@
 // The PostgreSQL run and its report check share the names of the required cases.
-import { junitCounts } from "./task.ts";
 export const retryAfter = {
   failed: "retry after failed survives Hub restart and grants just attempt two",
   refused:
@@ -41,16 +40,17 @@ export const requiredRetryCases = [
 
 if (import.meta.main) {
   const report = await Bun.file(process.argv[2] ?? "").text();
-  const names = new Set(
-    [...report.matchAll(/<testcase\b[^>]*\sname="([^"]*)"[^>]*>/g)].map(
+  const passed = new Set(
+    [...report.matchAll(/^\(pass\) (.+) \[[0-9.]+ms\]\r?$/gm)].map(
       (match) => match[1],
     ),
   );
-  const missing = requiredRetryCases.filter((name) => !names.has(name));
-  const { skipped, failed } = junitCounts(report);
-  if (missing.length || skipped || failed) {
+  const missing = requiredRetryCases.filter((name) => !passed.has(name));
+  const unsuccessful =
+    /^(?:\((?:skip|fail)\)|[ \t]*[1-9]\d* (?:skip|fail)\b)/m.test(report);
+  if (missing.length || unsuccessful) {
     console.error(
-      `Retry cases missing: ${missing.join(", ") || "none"}. Skipped: ${skipped}. Failed: ${failed}.`,
+      `Retry cases missing: ${missing.join(", ") || "none"}. The suite must pass without skips or failures.`,
     );
     process.exitCode = 1;
   }

@@ -642,10 +642,13 @@ jobs:
         if: ${{ !cancelled() && steps.hub-postgres.outcome == 'success' }}
         env:
           JIG_HUB_POSTGRES_TEST_URL: ${{ steps.hub-postgres.outputs.url }}
+          JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
+          JIG_SELECTION_AUDIT_PRODUCER: packages (linux)
         run: |
           : "${JIG_HUB_POSTGRES_TEST_URL:?the PostgreSQL setup step gave no URL}"
-          report="$RUNNER_TEMP/hub-retry.xml"
-          bun test ./tools/packages/hub-retry.test.ts --reporter junit --reporter-outfile "$report"
+          set -o pipefail
+          report="$RUNNER_TEMP/hub-retry.out"
+          bun run test ./tools/packages/hub-retry.test.ts 2>&1 | tee "$report"
           bun tools/packages/hub-retry-cases.ts "$report"
       # Its own step, so a failed walkthrough does not skip it. These cases run
       # against the same server, each in a database of its own.
