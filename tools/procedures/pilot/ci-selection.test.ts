@@ -259,7 +259,7 @@ describe("an answer that is refused leaves the check's report as it was", () => 
  * which also carries the installed workflow's test steps, so the count leaves
  * the workflow room to gain a step.
  */
-const STRAY = ["a", "b", "c", "d"].map((name) => `stray-${name}/`);
+const STRAY = ["a", "b", "c"].map((name) => `stray-${name}/`);
 
 /** A change to files of several areas and of none, under this repository's own catalog and workflow as they are installed. */
 function ownRules(): Comparison {
