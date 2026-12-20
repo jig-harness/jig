@@ -89,6 +89,7 @@ describe("review regressions", () => {
 
   test("an unknown changed footprint refreshes overlap waiters even without serialized areas", () => {
     const state = {
+      nowMs: NOW,
       repos: [repo()],
       items: [
         pickup("a", { footprint: fp(["x.ts"]) }),
@@ -109,6 +110,7 @@ describe("review regressions", () => {
 
   test("host and policy changes refresh the affected work", () => {
     const state = {
+      nowMs: NOW,
       repos: [repo(), repo({ repo: "other/repo" })],
       items: [pickup("a"), pickup("z", { repo: "other/repo" })],
     };
@@ -248,6 +250,7 @@ describe("review regressions", () => {
 
   test("a control change on a stable identity refreshes its replacement work", () => {
     const state = {
+      nowMs: NOW,
       repos: [repo()],
       items: [pickup("new", { stableId: "drive-1" }), pickup("other")],
     };
@@ -266,6 +269,7 @@ describe("review regressions", () => {
 
   test("a stop on one batch member refreshes the whole batch's repository pickups", () => {
     const state = {
+      nowMs: NOW,
       repos: [repo()],
       items: [
         pickup("lead"),
@@ -306,27 +310,29 @@ describe("review regressions", () => {
     const want = ["acme/app#r", "zeta/other#rival", "zeta/other#unrelated"];
     expect(
       affectedWorkIds(
-        { repos, items },
+        { nowMs: NOW, repos, items },
         { kind: "control-changed", repo: "acme/app", targetId: "d" },
-        { repos, items },
+        { nowMs: NOW, repos, items },
       ),
     ).toEqual(want);
     expect(
       affectedWorkIds(
-        { repos, items },
+        { nowMs: NOW, repos, items },
         { kind: "control-changed", repo: "acme/app" },
-        { repos, items },
+        { nowMs: NOW, repos, items },
       ),
     ).toEqual(want);
     expect(
       affectedWorkIds(
         {
+          nowMs: NOW,
           repos: [...repos, repo({ repo: "far/away" })],
           items: [...items, pickup("f", { repo: "far/away" })],
           limits: { maxOffers: 1 },
         },
         { kind: "control-changed", repo: "acme/app" },
         {
+          nowMs: NOW,
           repos: [...repos, repo({ repo: "far/away" })],
           items: [...items, pickup("f", { repo: "far/away" })],
           limits: { maxOffers: 1 },
@@ -343,6 +349,7 @@ describe("review regressions", () => {
       itemId: "shared",
     };
     const state = {
+      nowMs: NOW,
       repos: [repo(), repo({ repo: "zeta/other" })],
       items: [
         pickup("p", { exclusiveTargets: [shared] }),
@@ -383,12 +390,15 @@ describe("review regressions", () => {
       repo: "acme/app",
       targetId: "drive-3",
     };
-    expect(affectedWorkIds({ repos, items }, event, { repos, items })).toEqual([
-      "acme/app#p",
-      "zeta/other#rival",
-      "zeta/other#unrelated",
-    ]);
+    expect(
+      affectedWorkIds({ nowMs: NOW, repos, items }, event, {
+        nowMs: NOW,
+        repos,
+        items,
+      }),
+    ).toEqual(["acme/app#p", "zeta/other#rival", "zeta/other#unrelated"]);
     const capped = {
+      nowMs: NOW,
       repos: [...repos, repo({ repo: "far/away" })],
       items: [...items, pickup("f", { repo: "far/away" })],
       limits: { maxOffers: 1 },
@@ -397,7 +407,7 @@ describe("review regressions", () => {
   });
 
   test("a CI change that names no work refreshes its repository", () => {
-    const state = { repos: [repo()], items: [pickup("a")] };
+    const state = { nowMs: NOW, repos: [repo()], items: [pickup("a")] };
     expect(
       affectedWorkIds(
         state,
@@ -425,6 +435,7 @@ describe("review regressions", () => {
       itemId: "shared",
     };
     const after = {
+      nowMs: NOW,
       repos: [repo(), repo({ repo: "zeta/other" })],
       items: [
         pickup("rival", { repo: "zeta/other", exclusiveTargets: [shared] }),

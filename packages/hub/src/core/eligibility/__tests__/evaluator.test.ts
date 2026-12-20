@@ -342,8 +342,9 @@ describe("pure eligibility evaluator", () => {
   test("affectedWorkIds refreshes only affected work in the same repo and never unrelated repositories", () => {
     const state: Pick<
       EligibilityInput,
-      "items" | "repos" | "overlapWaits" | "limits"
+      "nowMs" | "items" | "repos" | "overlapWaits" | "limits"
     > = {
+      nowMs: NOW,
       repos: [repo("acme/a"), repo("acme/b")],
       items: [
         pickup("1", { repo: "acme/a", areas: ["hub"] }),
@@ -370,8 +371,9 @@ describe("pure eligibility evaluator", () => {
     // A PR change refreshes its own repository only.
     const prState: Pick<
       EligibilityInput,
-      "items" | "repos" | "overlapWaits" | "limits"
+      "nowMs" | "items" | "repos" | "overlapWaits" | "limits"
     > = {
+      nowMs: NOW,
       repos: [repo("acme/a"), repo("acme/b")],
       items: [
         pickup("p1", {
@@ -425,8 +427,9 @@ describe("pure eligibility evaluator", () => {
     // Deadline-reached refreshes the repositories of work that is due.
     const deadlineState: Pick<
       EligibilityInput,
-      "items" | "repos" | "overlapWaits" | "limits"
+      "nowMs" | "items" | "repos" | "overlapWaits" | "limits"
     > = {
+      nowMs: NOW - 1,
       repos: [repo("acme/a")],
       items: [
         pickup("due", { repo: "acme/a", hold: true, holdUntilMs: NOW }),

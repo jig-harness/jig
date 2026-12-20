@@ -1,6 +1,13 @@
-// Scope: incremental refresh and monotonic evaluation-generation fencing for
-// the pure eligibility evaluator. A source event names where something changed,
-// and one expansion rule adds every work item whose offer that change can move.
+// Scope: incremental refresh for the pure eligibility evaluator. A source event
+// names where something changed, the clock names what may have lapsed, and one
+// expansion rule adds every work item and duty whose outcome those can move.
+//
+// Contract: the refresh sees time only through stored state, so after each
+// evaluation the Hub must store `nextWaits` and every emitted offer as
+// `pendingOffer` on each of its `memberWorkIds`, committing the offer's
+// generation as `evaluationGeneration`. An offer not stored this way expires
+// unnoticed. Duties need no record: an open one counts whenever time moves.
+import { collectRedBaseDuties } from "./gates.ts";
 import { defaultExclusiveTargets, exclusiveTargetKey } from "./targets.ts";
 import type {
   EligibilityInput,
@@ -61,124 +68,58 @@ export type SourceChangeEvent =
       readonly nowMs: number;
     };
 
-/**
- * Whether an incoming evaluation `(incomingGeneration, incomingEvidenceRevision)`
- * is allowed to supersede `(currentGeneration, currentEvidenceRevision)`.
- */
-export function isEvaluationCurrent(input: {
-  readonly currentGeneration: number;
-  readonly incomingGeneration: number;
-  readonly currentEvidenceRevision: number;
-  readonly incomingEvidenceRevision: number;
-}): boolean {
-  if (input.incomingGeneration < input.currentGeneration) return false;
-  if (input.incomingEvidenceRevision < input.currentEvidenceRevision) {
-    return false;
-  }
-  return !(
-    input.incomingGeneration === input.currentGeneration &&
-    input.incomingEvidenceRevision !== input.currentEvidenceRevision
-  );
-}
+export { isEvaluationCurrent } from "./gates.ts";
 
 /**
- * A patience deadline depends on the pickups placed ahead in the same
- * evaluation, so it is not recalculated here: any waiter may be due.
+ * Every stored instant `evaluateEligibility` compares with the clock for one
+ * item. A gate that starts reading another one adds it here.
  */
-function isOverlapWaitDue(
-  wait: OverlapWait | undefined,
+function instantsOf(
   item: WorkItemState,
-): boolean {
-  return (
-    wait !== undefined && item.state === "ready" && wait.promotedMs === null
-  );
+  repo: RepoState | undefined,
+  defaultDrainMs: number,
+): readonly (number | undefined)[] {
+  const { activeLease: lease, stall } = item;
+  return [
+    repo?.hold === true ? repo.holdUntilMs : undefined,
+    item.hold === true ? item.holdUntilMs : undefined,
+    lease && lease.expiresAtMs + (lease.drainMarginMs ?? defaultDrainMs),
+    item.pendingOffer?.expiresAtMs,
+    stall && stall.idleSinceMs + stall.stalledAfterMs,
+  ];
 }
 
-function isStallDue(item: WorkItemState, nowMs: number): boolean {
-  if (item.actionKind !== "pickup" || item.stall === undefined) return false;
-  if (!item.stall.retryAllowed && item.stall.noticeAlreadySent === true) {
-    return false;
-  }
-  return item.stall.idleSinceMs + item.stall.stalledAfterMs <= nowMs;
-}
-
-function isHoldOfferOrLeaseDue(
-  item: WorkItemState,
-  defaultDrain: number,
-  nowMs: number,
-): boolean {
-  const holdDue =
-    item.hold === true &&
-    item.holdUntilMs !== undefined &&
-    item.holdUntilMs <= nowMs;
-  const offerDue =
-    item.pendingOffer !== undefined && item.pendingOffer.expiresAtMs <= nowMs;
-  const leaseDue =
-    item.activeLease !== undefined &&
-    item.activeLease.expiresAtMs +
-      (item.activeLease.drainMarginMs ?? defaultDrain) <=
-      nowMs;
-  return holdDue || offerDue || leaseDue;
-}
-
-function isItemDeadlineDue(
+/**
+ * Whether the item has a time-bound value no stored instant states: a patience
+ * or promotion deadline depends on the pickups placed ahead of it, and an
+ * emitted notice duty expires without leaving a record.
+ */
+function hasUnstatedInstant(
   item: WorkItemState,
   wait: OverlapWait | undefined,
-  defaultDrain: number,
-  nowMs: number,
 ): boolean {
-  return (
-    isHoldOfferOrLeaseDue(item, defaultDrain, nowMs) ||
-    isStallDue(item, nowMs) ||
-    isOverlapWaitDue(wait, item)
-  );
-}
-
-function expiredRepoHoldRepos(
-  repos: readonly RepoState[],
-  nowMs: number,
-): Set<string> {
-  const expired = new Set<string>();
-  for (const repo of repos) {
-    if (
-      repo.hold === true &&
-      repo.holdUntilMs !== undefined &&
-      repo.holdUntilMs <= nowMs
-    ) {
-      expired.add(repo.repo);
-    }
-  }
-  return expired;
-}
-
-function dueItemIds(
-  state: Pick<EligibilityInput, "items" | "repos" | "overlapWaits" | "limits">,
-  nowMs: number,
-): Set<string> {
-  const due = new Set<string>();
-  const defaultDrain = state.limits?.defaultDrainMarginMs ?? 60_000;
-  const expiredRepos = expiredRepoHoldRepos(state.repos, nowMs);
-
-  for (const item of state.items) {
-    if (item.state === "done") continue;
-    if (
-      expiredRepos.has(item.repo) ||
-      isItemDeadlineDue(
-        item,
-        state.overlapWaits?.[item.workId],
-        defaultDrain,
-        nowMs,
-      )
-    ) {
-      due.add(item.workId);
-    }
-  }
-  return due;
+  const waiting =
+    item.state === "ready" && wait !== undefined && wait.promotedMs === null;
+  const asking =
+    item.question !== undefined &&
+    item.answer === undefined &&
+    item.questionAlreadyAsked !== true;
+  const stalling =
+    item.stall !== undefined &&
+    !item.stall.retryAllowed &&
+    item.stall.noticeAlreadySent !== true;
+  return waiting || asking || stalling;
 }
 
 type RefreshState = Pick<
   EligibilityInput,
-  "items" | "repos" | "overlapWaits" | "limits" | "heldTargets" | "hostRanking"
+  | "nowMs"
+  | "items"
+  | "repos"
+  | "overlapWaits"
+  | "limits"
+  | "heldTargets"
+  | "hostRanking"
 >;
 
 /** Where an event changed something, before expansion to competitors. */
@@ -195,11 +136,36 @@ function everything(state: RefreshState): ChangeSeed {
   };
 }
 
-function deadlineSeed(state: RefreshState, nowMs: number): ChangeSeed {
-  const due = dueItemIds(state, nowMs);
+/** Open red-base duties: repository work that no item carries. */
+function redBaseDuties(state: RefreshState) {
+  return collectRedBaseDuties(state.repos, {
+    nowMs: state.nowMs,
+    hubUp: true,
+    fleetState: "running",
+    offerTtlMs: 0,
+  });
+}
+
+/** What may have lapsed while the clock moved from `fromMs` to `toMs`. */
+function timeSeed(
+  state: RefreshState,
+  fromMs: number,
+  toMs: number,
+): ChangeSeed {
+  if (toMs <= fromMs) return { repos: [], workIds: [] };
+  const repoByName = new Map(state.repos.map((r) => [r.repo, r]));
+  const drainMs = state.limits?.defaultDrainMarginMs ?? 60_000;
+  const lapsed = state.items.filter(
+    (item) =>
+      item.state !== "done" &&
+      (hasUnstatedInstant(item, state.overlapWaits?.[item.workId]) ||
+        instantsOf(item, repoByName.get(item.repo), drainMs).some(
+          (at) => at !== undefined && at > fromMs && at <= toMs,
+        )),
+  );
   return {
-    repos: state.items.filter((i) => due.has(i.workId)).map((i) => i.repo),
-    workIds: [...due],
+    repos: [...lapsed, ...redBaseDuties(state)].map((x) => x.repo),
+    workIds: lapsed.map((item) => item.workId),
   };
 }
 
@@ -232,7 +198,7 @@ function seedOf(state: RefreshState, event: SourceChangeEvent): ChangeSeed {
     case "host-changed":
       return everything(state);
     case "deadline-reached":
-      return deadlineSeed(state, event.nowMs);
+      return { repos: [], workIds: [] };
   }
 }
 
@@ -316,16 +282,18 @@ function expandToCompetitors(
   const repos = states.some(couplesAllRepos)
     ? undefined
     : linkedRepos(states, items, seeded);
-  for (const item of items) {
-    if (repos === undefined || repos.has(item.repo)) affected.add(item.workId);
+  for (const work of [...items, ...states.flatMap(redBaseDuties)]) {
+    if (repos === undefined || repos.has(work.repo)) affected.add(work.workId);
   }
   return [...affected];
 }
 
 /**
- * The sorted `workId`s to re-evaluate after one source, control or deadline
- * event: a superset of the work whose offer the event can change. `previous` is
- * the state the last evaluation saw, `state` the one after the event.
+ * The sorted `workId`s, of items and repository duties, to re-evaluate after
+ * one source, control or deadline event: a superset of the work whose outcome
+ * the event or the passing of time can change. `previous` is the state and
+ * instant the last evaluation saw, `state` the one after the event. See the
+ * contract at the top of this module for what the Hub must store.
  */
 export function affectedWorkIds(
   state: RefreshState,
@@ -333,9 +301,16 @@ export function affectedWorkIds(
   previous: RefreshState,
 ): string[] {
   const states = [previous, state];
+  const toMs =
+    event.kind === "deadline-reached"
+      ? Math.max(state.nowMs, event.nowMs)
+      : state.nowMs;
   const ids = expandToCompetitors(
     states,
-    states.map((s) => seedOf(s, event)),
+    states.flatMap((s) => [
+      seedOf(s, event),
+      timeSeed(s, previous.nowMs, toMs),
+    ]),
   );
   return ids.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }

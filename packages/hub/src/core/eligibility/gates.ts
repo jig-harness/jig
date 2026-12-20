@@ -1,7 +1,6 @@
 // Scope: per-item eligibility base gates (authority, controls, dependencies,
 // decisions, red-base, baseSha, leases, stalled pickups, budget, pending offers
 // and external exclusive targets) for the pure hub eligibility evaluator.
-import { isEvaluationCurrent } from "./affected.ts";
 import { patienceKeyOf } from "./overlap.ts";
 import { defaultExclusiveTargets, exclusiveTargetKey } from "./targets.ts";
 import type {
@@ -33,6 +32,26 @@ export interface GateOutcome {
   readonly nextDeadlineMs: number | null;
   readonly duty?: EligibleDutyOffer | undefined;
   readonly attempt: number;
+}
+
+/**
+ * Whether an incoming evaluation `(incomingGeneration, incomingEvidenceRevision)`
+ * is allowed to supersede `(currentGeneration, currentEvidenceRevision)`.
+ */
+export function isEvaluationCurrent(input: {
+  readonly currentGeneration: number;
+  readonly incomingGeneration: number;
+  readonly currentEvidenceRevision: number;
+  readonly incomingEvidenceRevision: number;
+}): boolean {
+  if (input.incomingGeneration < input.currentGeneration) return false;
+  if (input.incomingEvidenceRevision < input.currentEvidenceRevision) {
+    return false;
+  }
+  return !(
+    input.incomingGeneration === input.currentGeneration &&
+    input.incomingEvidenceRevision !== input.currentEvidenceRevision
+  );
 }
 
 export function minDeadline(

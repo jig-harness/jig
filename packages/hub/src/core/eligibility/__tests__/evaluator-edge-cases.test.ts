@@ -442,6 +442,7 @@ describe("pure eligibility evaluator edge cases", () => {
 
   test("affectedWorkIds checks overlap waits, bound-only zero-rate overlap, cross-repo leases, incomplete footprints, and invalid globs", () => {
     const state = {
+      nowMs: NOW,
       repos: [
         repo("acme/a", {
           serializedAreas: ["schema"],
@@ -546,6 +547,7 @@ describe("pure eligibility evaluator edge cases", () => {
     // Incomplete footprints and fileRate === 0 refresh the repository's pickups.
     const plainAffected = affectedWorkIds(
       {
+        nowMs: NOW,
         repos: [
           repo("acme/plain", { overlap: { fileRate: 0, maxPerFile: 3 } }),
         ],
@@ -585,6 +587,7 @@ describe("pure eligibility evaluator edge cases", () => {
         },
       },
       {
+        nowMs: NOW,
         repos: [
           repo("acme/plain", { overlap: { fileRate: 0, maxPerFile: 3 } }),
         ],
@@ -617,6 +620,7 @@ describe("pure eligibility evaluator edge cases", () => {
 
     // Invalid configured globs fail closed on both pr-changed and deadline-reached.
     const badGlobState = {
+      nowMs: NOW,
       repos: [
         repo("acme/bad", {
           serializedAreas: ["schema"],

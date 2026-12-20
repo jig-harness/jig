@@ -1,7 +1,7 @@
 // Scope: seeded comparison of incremental refresh with full evaluation. After
-// each random event, only `affectedWorkIds` are refreshed in a cached offer
-// view; the view must still match a full evaluation. A failure prints the mode
-// and seed, which replay the exact sequence.
+// each random event and clock move, every offer and duty that differs from the
+// previous state's full evaluation, or that expired on the way, must belong to
+// `affectedWorkIds`. A failure prints the mode and seed, which replay it.
 import { describe, expect, test } from "bun:test";
 import { affectedWorkIds, type SourceChangeEvent } from "../affected.ts";
 import { evaluateEligibility } from "../evaluator.ts";
@@ -15,6 +15,9 @@ import type {
 
 const SHA = "a".repeat(40);
 const T0 = 1_700_000_000_000;
+const HOUR_MS = 3_600_000;
+const OFFER_TTL_MS = 60_000;
+const DRAIN_MS = 60_000;
 const SEQUENCES = 1_500;
 const STEPS = 6;
 
@@ -53,6 +56,32 @@ function footprint(r: Random): Footprint {
   return { known: true, files: [file], dirs: [], areas: [] };
 }
 
+/** An instant shortly or long after `from`. */
+function later(r: Random, from: number): number {
+  return from + 1 + r.int(r.chance(0.5) ? 100_000 : 40 * HOUR_MS);
+}
+
+function lease(r: Random, from: number) {
+  return { attempt: 1, leaseId: "l", expiresAtMs: later(r, from) };
+}
+
+function pendingOffer(expiresAtMs: number) {
+  return {
+    offerId: "o",
+    evaluationGeneration: 0,
+    evidenceRevision: 1,
+    expiresAtMs,
+  };
+}
+
+function stall(r: Random, from: number) {
+  return {
+    idleSinceMs: from,
+    stalledAfterMs: later(r, from) - from,
+    retryAllowed: r.chance(0.5),
+  };
+}
+
 /** A target any repository can list, linking their work. */
 function assignment(r: Random) {
   return {
@@ -84,7 +113,13 @@ function buildRepo(r: Random, repo: string, mode: Mode): Repo {
           },
         }
       : {}),
-    ...(r.chance(0.3) ? { overlap: { holdTier3: true, maxPerFile: 1 } } : {}),
+    ...(r.chance(0.3)
+      ? { overlap: { holdTier3: true, maxPerFile: 1 } }
+      : r.chance(0.3)
+        ? { overlap: { maxPerFile: 3 } }
+        : {}),
+    ...(r.chance(0.15) ? { redBase: true } : {}),
+    ...(r.chance(0.1) ? { hold: true, holdUntilMs: later(r, T0) } : {}),
     inFlight: [],
   };
 }
@@ -110,6 +145,11 @@ function buildItem(r: Random, repo: string, i: number, count: number): Item {
     evidenceRevision: 1,
     evaluationGeneration: 0,
     stableId: `s-${repo}-${itemId}`,
+    ...(r.chance(0.1) ? { hold: true, holdUntilMs: later(r, T0) } : {}),
+    ...(r.chance(0.1) ? { activeLease: lease(r, T0) } : {}),
+    ...(r.chance(0.1) ? { pendingOffer: pendingOffer(later(r, T0)) } : {}),
+    ...(pickup && r.chance(0.1) ? { stall: stall(r, T0) } : {}),
+    ...(r.chance(0.08) ? { question: "which?" } : {}),
     priority: 1 + r.int(4),
     lane: r.pick(["core", "tactical", "peripheral", "bug-other"]),
     size: "S",
@@ -182,10 +222,10 @@ function step(s: State, r: Random): SourceChangeEvent {
   const rp = s.repos.find((x) => x.repo === item.repo) as Repo;
   const { repo } = rp;
   const { workId, itemId } = item;
-  const lease = { kind: "lease-changed", repo, workId } as const;
+  const leased = { kind: "lease-changed", repo, workId } as const;
   const tracker = { kind: "tracker-changed", repo, workId, itemId } as const;
   const control = { kind: "control-changed", repo } as const;
-  switch (r.int(17)) {
+  switch (r.int(22)) {
     case 0:
       item.state = r.pick(["ready", "waiting", "done"] as const);
       return tracker;
@@ -248,19 +288,13 @@ function step(s: State, r: Random): SourceChangeEvent {
         item.activeLease = {
           attempt: 1,
           leaseId: "l",
-          expiresAtMs: s.nowMs + 30_000,
+          expiresAtMs: later(r, s.nowMs),
         };
-      return lease;
+      return leased;
     case 11:
       if (item.pendingOffer) delete item.pendingOffer;
-      else
-        item.pendingOffer = {
-          offerId: "o",
-          evaluationGeneration: 0,
-          evidenceRevision: 1,
-          expiresAtMs: s.nowMs + 45_000,
-        };
-      return lease;
+      else item.pendingOffer = pendingOffer(later(r, s.nowMs));
+      return leased;
     case 12: {
       const held = s.heldTargets ?? [];
       const others = held.filter((h) => h.holderWorkId !== workId);
@@ -274,7 +308,7 @@ function step(s: State, r: Random): SourceChangeEvent {
                 holderWorkId: workId,
               })),
             ];
-      return lease;
+      return leased;
     }
     case 13:
       // The tracker moved the item to another target: the old link is gone.
@@ -291,43 +325,151 @@ function step(s: State, r: Random): SourceChangeEvent {
         others.length < held.length
           ? others
           : [...others, { target: assignment(r), holderWorkId: workId }];
-      return lease;
+      return leased;
     }
+    case 16:
+      item.hold = true;
+      item.holdUntilMs = later(r, s.nowMs);
+      return tracker;
+    case 17:
+      rp.hold = true;
+      rp.holdUntilMs = later(r, s.nowMs);
+      return control;
+    case 18:
+      if (item.question === undefined) item.question = "which?";
+      else delete item.question;
+      return tracker;
+    case 19:
+      if (item.actionKind === "pickup") item.stall = stall(r, s.nowMs);
+      return leased;
+    case 20:
+      rp.redBaseCheckActive = !rp.redBaseCheckActive;
+      return { kind: "ci-changed", repo, defaultBranch: true };
     default:
-      s.nowMs += 50_000;
+      advance(s, r);
       return { kind: "deadline-reached", nowMs: s.nowMs };
   }
 }
 
-/** The offer (its members), if any, that covers each work ID. */
-function view(s: State): Map<string, string> {
-  const covered = new Map(s.items.map((item) => [item.workId, "-"]));
-  for (const offer of evaluateEligibility(s).offers) {
-    for (const id of offer.memberWorkIds) {
-      covered.set(id, offer.memberWorkIds.join("+"));
+/** Every instant at which this state's clock-read values change. */
+function boundaries(s: State): number[] {
+  const out: (number | undefined)[] = [];
+  for (const rp of s.repos) out.push(rp.holdUntilMs);
+  for (const item of s.items) {
+    out.push(item.holdUntilMs, item.pendingOffer?.expiresAtMs);
+    if (item.activeLease) out.push(item.activeLease.expiresAtMs + DRAIN_MS);
+    if (item.stall) {
+      out.push(item.stall.idleSinceMs + item.stall.stalledAfterMs);
     }
   }
-  return covered;
+  for (const wait of Object.values(s.overlapWaits ?? {})) {
+    out.push(wait.sinceMs + 1_800_000, wait.sinceMs + HOUR_MS);
+    if (wait.tier3SinceMs !== null) {
+      out.push(wait.tier3SinceMs + 24 * HOUR_MS + 1);
+    }
+  }
+  return out.filter((t): t is number => t !== undefined && t > s.nowMs);
 }
 
-/** The first stale entry of one sequence, or `undefined`. */
+/** Move the clock by a small or large step, or exactly onto a boundary. */
+function advance(s: State, r: Random): void {
+  const edges = boundaries(s);
+  if (edges.length > 0 && r.chance(0.4)) s.nowMs = r.pick(edges);
+  else if (r.chance(0.5)) s.nowMs += 1 + r.int(1_000);
+  else s.nowMs += 1 + r.int(50 * HOUR_MS);
+}
+
+/**
+ * What the Hub records after an evaluation: overlap waits, some offers as
+ * `pendingOffer` on every member, and some duties as delivered.
+ */
+function commit(s: State, r: Random): void {
+  const result = evaluateEligibility(s);
+  s.overlapWaits = result.nextWaits;
+  for (const offer of result.offers) {
+    if (!r.chance(0.3)) continue;
+    for (const item of s.items) {
+      if (!offer.memberWorkIds.includes(item.workId)) continue;
+      item.pendingOffer = {
+        ...pendingOffer(offer.expiresAtMs),
+        evaluationGeneration: item.evaluationGeneration,
+      };
+    }
+  }
+  for (const duty of result.duties) {
+    if (!r.chance(0.2)) continue;
+    const rp = s.repos.find((x) => x.repo === duty.repo) as Repo;
+    const item = s.items.find((x) => x.workId === duty.workId);
+    if (duty.dutyKind === "red-base-check") rp.redBaseCheckActive = true;
+    else if (item?.question !== undefined) {
+      Object.assign(item, { questionAlreadyAsked: true });
+    } else if (item?.stall) {
+      Object.assign(item, {
+        stall: { ...item.stall, noticeAlreadySent: true },
+      });
+    }
+  }
+}
+
+/** Offers by covered work ID and duties by duty work ID. */
+function view(s: State) {
+  const result = evaluateEligibility(s);
+  const entries = new Map<string, { id: string; value: string }>();
+  for (const { workId } of s.items) {
+    entries.set(`offer ${workId}`, { id: workId, value: "-" });
+  }
+  for (const offer of result.offers) {
+    const value = offer.memberWorkIds.join("+");
+    for (const id of offer.memberWorkIds) {
+      entries.set(`offer ${id}`, { id, value });
+    }
+  }
+  for (const duty of result.duties) {
+    const { workId: id, dutyKind: value } = duty;
+    entries.set(`duty ${id}`, { id, value });
+  }
+  return entries;
+}
+
+/** Work whose stored offer, or emitted duty, lapsed between the two states. */
+function expired(previous: State, s: State): string[] {
+  const offers = previous.items.filter((item) => {
+    const at = item.pendingOffer?.expiresAtMs;
+    // The evaluator reads nothing of a done item.
+    if (item.state === "done") return false;
+    return at !== undefined && at > previous.nowMs && at <= s.nowMs;
+  });
+  const duties =
+    s.nowMs >= previous.nowMs + OFFER_TTL_MS
+      ? evaluateEligibility(previous).duties
+      : [];
+  return [...offers, ...duties].map((x) => x.workId);
+}
+
+/** The first missed refresh of one sequence, or `undefined`. */
 function replay(seed: number, mode: Mode): string | undefined {
   const r = random(seed);
   const s = build(r, mode);
-  let cache = view(s);
   const events: SourceChangeEvent[] = [];
   for (let i = 0; i < STEPS; i++) {
+    commit(s, r);
     const previous = structuredClone(s);
     const event = step(s, r);
+    // Time also passes while a source event is on its way.
+    if (event.kind !== "deadline-reached" && r.chance(0.25)) advance(s, r);
     events.push(event);
+    const cache = view(previous);
     const full = view(s);
     const affected = new Set(affectedWorkIds(s, event, previous));
-    for (const [id, offer] of full) {
-      if (!affected.has(id) && cache.get(id) !== offer) {
-        return `${mode}, seed ${seed}: ${id} cached ${cache.get(id)}, full ${offer}, events ${JSON.stringify(events)}`;
-      }
+    const missed = expired(previous, s).filter((id) => !affected.has(id));
+    for (const key of new Set([...cache.keys(), ...full.keys()])) {
+      const [before, after] = [cache.get(key), full.get(key)];
+      const id = (after ?? before)?.id as string;
+      if (!affected.has(id) && before?.value !== after?.value) missed.push(key);
     }
-    cache = full;
+    if (missed.length > 0) {
+      return `${mode}, seed ${seed}: missed ${missed} at ${previous.nowMs}..${s.nowMs}, events ${JSON.stringify(events)}`;
+    }
   }
   return undefined;
 }
