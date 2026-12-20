@@ -111,6 +111,7 @@ export type {
 export type {
   LinkedItem,
   LinkedItems,
+  PublishedLink,
   WorkAttempt,
   WorkItem,
   WorkItems,

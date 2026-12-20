@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { cli } from "../../../lib/cli.ts";
 import base from "./src/base.css" with { type: "text" };
+import controls from "./src/controls.css" with { type: "text" };
 import health from "./src/health.css" with { type: "text" };
 import inbox from "./src/inbox.css" with { type: "text" };
 import merge from "./src/merge.css" with { type: "text" };
@@ -21,7 +22,7 @@ export async function buildPage() {
     for (const log of result.logs) console.error(log);
     return null;
   }
-  const styles = [base, health, inbox, merge, work];
+  const styles = [base, health, inbox, merge, work, controls];
   const encoded = async (path: string) =>
     Buffer.from(await Bun.file(path).arrayBuffer()).toString("base64");
   const script = (await result.outputs[0].text()).replaceAll(

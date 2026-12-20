@@ -2,34 +2,35 @@
 import { afterEach, beforeEach } from "bun:test";
 import { Window } from "happy-dom";
 
-export function useDocument(): void {
-  let window: Window;
-  const names = [
-    "document",
-    "Node",
-    "HTMLElement",
-    "Event",
-    "location",
-  ] as const;
+const names = ["document", "Node", "HTMLElement", "Event", "location"] as const;
+
+/** Put a document in the global scope. The answer takes it away again. */
+export function openDocument(): () => Promise<void> {
   const originals = names.map(
     (name) =>
       [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
   );
-  beforeEach(() => {
-    window = new Window({ url: "https://relay.example" });
-    for (const name of names)
-      Object.defineProperty(globalThis, name, {
-        configurable: true,
-        value: window[name],
-      });
-  });
-  afterEach(async () => {
+  const window = new Window({ url: "https://relay.example" });
+  for (const name of names)
+    Object.defineProperty(globalThis, name, {
+      configurable: true,
+      value: window[name],
+    });
+  return async () => {
     for (const [name, original] of originals) {
       if (original) Object.defineProperty(globalThis, name, original);
       else Reflect.deleteProperty(globalThis, name);
     }
     await window.happyDOM.close();
+  };
+}
+
+export function useDocument(): void {
+  let close: () => Promise<void>;
+  beforeEach(() => {
+    close = openDocument();
   });
+  afterEach(() => close());
 }
 
 export async function until(predicate: () => boolean): Promise<void> {
