@@ -14,7 +14,7 @@ import type {
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
 import { canonicalJson } from "../storage/records.ts";
 
-export interface HostIdentityOptions {
+export interface HubIdentityOptions {
   readonly hub: RecoveredHubStorage;
   readonly instance: {
     readonly instanceId: string;
@@ -24,16 +24,18 @@ export interface HostIdentityOptions {
   readonly signingKey: KeyObject;
   readonly dashboardOrigin: string;
   readonly now: () => number;
+  /** What the trusted front sends with each request it verified. */
+  readonly frontSecret?: string;
   /** Cryptographically random bytes for names, codes and secrets. */
   readonly random: (size: number) => Buffer;
 }
 
-export interface IdentityContext extends HostIdentityOptions {
+export interface IdentityContext extends HubIdentityOptions {
   readonly hubKey: KeyObject;
   readonly hubKeyFingerprint: string;
 }
 
-export function identityContext(options: HostIdentityOptions): IdentityContext {
+export function identityContext(options: HubIdentityOptions): IdentityContext {
   const hubKey = createPublicKey(options.signingKey);
   return {
     ...options,

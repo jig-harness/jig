@@ -147,16 +147,14 @@ async function viewerDirectory(options: {
         notify(owner);
         return succeed(undefined);
       },
-      revoke: (ids, time) => {
-        for (const id of ids) {
-          const record = records.get(id);
-          if (
-            record !== undefined &&
-            owns(record) &&
-            record.revokedAtMs === null
-          )
-            records.set(id, { ...record, revokedAtMs: time });
-        }
+      revoke: (tokenId, time) => {
+        for (
+          let record = records.get(tokenId);
+          record && owns(record);
+          record = records.get(record.predecessorId ?? "")
+        )
+          if (record.revokedAtMs === null)
+            records.set(record.tokenId, { ...record, revokedAtMs: time });
         notify(owner);
         return succeed(undefined);
       },
@@ -206,6 +204,7 @@ async function viewerDirectory(options: {
   return {
     directory,
     records,
+    grantRevision: () => grants.get(human)?.grantRevision ?? 0,
     holdNextWrite() {
       delayed = writeWaiter();
       return delayed;
@@ -258,8 +257,13 @@ export async function openFixture(
   f.db.run(
     "INSERT INTO work_order(p,work_id,target,evidence_rev,evaluation,next_due,remaining,eligibility) VALUES ('work','work-7','sample/widgets',42,1,NULL,3,'{}')",
   );
-  const { directory, records, holdNextWrite, replaceRepositories } =
-    await viewerDirectory(options);
+  const {
+    directory,
+    records,
+    grantRevision,
+    holdNextWrite,
+    replaceRepositories,
+  } = await viewerDirectory(options);
   const tokenPageKey = await crypto.subtle.generateKey(
     { name: "HMAC", hash: "SHA-256" },
     false,
@@ -400,7 +404,11 @@ export async function openFixture(
             request.headers.get("x-jig-csrf") !== "fixture-csrf")
         )
           return refuse("csrf-failed", "Invalid proof.");
-        return succeed({ principalId: human, authenticatedAtMs: now });
+        return succeed({
+          principalId: human,
+          grantRevision: grantRevision(),
+          authenticatedAtMs: now,
+        });
       },
     });
   const listen = () =>

@@ -70,7 +70,12 @@ export type RecoveryFailureCode =
 
 export type RecoveryResult<T> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly code: RecoveryFailureCode };
+  | {
+      readonly ok: false;
+      readonly code: RecoveryFailureCode;
+      /** The entry a failed tail read concerns: the missing or damaged one. */
+      readonly seq?: number;
+    };
 
 export interface RecoveryLogPort {
   /** An unavailable append has an unknown outcome. Fence before inspecting its tail. */

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createJsonLinesWriter } from "../adapters/json-lines-writer.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
-import { createHostIdentity } from "../identity/index.ts";
+import { createHubIdentity } from "../identity/index.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { startHub } from "../server.ts";
 import { openHubStorage } from "../storage/index.ts";
@@ -10,6 +10,7 @@ import { openAdministration } from "./administration-channel.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
+import { FAILURE_EVENT } from "./failure-fields.ts";
 import { reserveListeners } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
@@ -76,12 +77,13 @@ async function serve(
   // A stop between a revocation and its last partition left work to finish.
   const resumed = await authority.resumeGrants();
   if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
-  const identity = createHostIdentity({
+  const identity = await createHubIdentity({
     hub: authority,
     instance: storage.instance,
     signingKey: config.signingKey,
     dashboardOrigin: server.dashboardOrigin,
     now: clock.wallMs,
+    ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
     random: randomBytes,
   });
   using stop = termination(config.shutdownMs);
@@ -100,7 +102,7 @@ async function serve(
       }),
     authority,
     auth: identity.auth,
-    handlers: { host: identity.handlers },
+    handlers: identity.handlers,
     recoveryEpoch: anchor.recovery.recoveryEpoch,
     startup: {
       packageDigest,
@@ -183,6 +185,7 @@ export async function run(command: "start" | "provision", args: string[]) {
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
         },
         "hub.recovery": { kind: { codes: ["deadline", "database-error"] } },
+        "hub.recovery-failure": FAILURE_EVENT,
       },
     });
     await using _flush = { [Symbol.asyncDispose]: () => logger.idle() };

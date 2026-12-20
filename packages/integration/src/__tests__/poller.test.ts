@@ -1,15 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  integration,
-  readRequest,
-  type Wire,
-  writeReply,
-} from "@jig/protocol/bindings/integration";
 import type {
-  IntakeAcceptedReply,
   IntakeInventoryBoundaryReply,
   IntakeInventorySubmitRequest,
   TrackerObservedRequest,
@@ -20,100 +12,7 @@ import {
   type PollDiagnostic,
   type PollOptions,
 } from "../main.ts";
-
-const peer = { versions: [1] };
-const target = {
-  hubInstanceId: "local-hub",
-  credentialId: "private-reader",
-  sourceInstanceId: "tracker-1",
-  factFamily: "tracker",
-  scope: "scope-a",
-} as const;
-
-const tracker = (itemId: string) => ({
-  sourceInstanceId: target.sourceInstanceId,
-  namespace: target.scope,
-  itemId,
-  sourceRevision: 1,
-  observedAtMs: Date.now(),
-  state: "open",
-});
-
-function ack(replyTo: string, acceptedCount: number): IntakeAcceptedReply {
-  return {
-    kind: "intake.accepted",
-    v: 1,
-    id: "ack",
-    replyTo,
-    payload: {
-      acceptedCount,
-      ignoredStaleCount: 0,
-      assignedEvidenceRevisions: Array.from(
-        { length: acceptedCount },
-        (_, index) => ({
-          subjectId: `item-${index + 1}`,
-          evidenceRevision: index + 1,
-        }),
-      ),
-      recordedAtMs: Date.now(),
-    },
-  };
-}
-
-function body(name: string, reply: unknown): string {
-  const result = writeReply(integration, name, reply);
-  if (!result.ok) throw new Error(result.reason);
-  return result.body;
-}
-
-function read(wire: Wire, name: string) {
-  const result = readRequest(integration, wire, peer);
-  if (!result.ok) throw new Error(result.reason);
-  expect(result.name).toBe(name);
-  return result.message;
-}
-
-async function fixture(use: (options: PollOptions) => Promise<void>) {
-  const dir = await mkdtemp(join(tmpdir(), "jig-integration-"));
-  const checkpointPath = join(dir, "checkpoint.json");
-  try {
-    await use({
-      target,
-      checkpointPath,
-      limits: {
-        maxPages: 4,
-        pageItems: 2,
-        minReadIntervalMs: 1,
-        timeoutMs: 1000,
-        maxSpend: 10,
-      },
-      source: {
-        kind: "observations",
-        readCost: 2,
-        async readPage({ cursor }) {
-          return {
-            kind: "tracker.observed",
-            observations: [tracker(cursor === null ? "item-1" : "item-2")],
-            nextCursor: cursor === null ? "page-2" : "high-water-mark",
-            done: cursor !== null,
-          };
-        },
-      },
-      async send(wire) {
-        const request = read(
-          wire,
-          "tracker.observed",
-        ) as TrackerObservedRequest;
-        return body(
-          request.kind,
-          ack(request.id, request.payload.observations.length),
-        );
-      },
-    });
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
+import { ack, body, fixture, read, target, tracker } from "./poller-fixture.ts";
 
 describe("private reporting poller", () => {
   test("keeps both causes when the diagnostic callback throws", async () => {

@@ -34,6 +34,8 @@ const hostView = (enrollment: StoredEnrollment) => ({
 export function administration(context: IdentityContext) {
   const { hub } = context;
   return {
+    quarantine: () => hub.quarantine(),
+
     joins: () =>
       hub.openJoins().map((join) => ({
         userCode: join.userCode,
@@ -92,5 +94,3 @@ export function administration(context: IdentityContext) {
     },
   };
 }
-
-export type Administration = ReturnType<typeof administration>;

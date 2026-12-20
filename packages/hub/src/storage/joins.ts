@@ -159,6 +159,54 @@ function redeemable(
     : undefined;
 }
 
+/** Store a join's next state and who decided it. */
+function saveJoin(
+  tx: Queries,
+  {
+    record,
+    revision,
+  }: { readonly record: StoredJoin; readonly revision: number },
+  next: StoredJoin,
+  decision: { readonly actor: string; readonly action: string },
+  nowMs: number,
+) {
+  const { joinId, pollTokenHash } = record;
+  insertEvent(tx, "join", joinId, revision + 1, pollTokenHash, nowMs, next);
+  insertEvent(tx, "audit", joinId, revision + 1, "join", nowMs, {
+    version: 1,
+    ...decision,
+    target: joinId,
+    decision: next.status,
+    recordedAtMs: nowMs,
+    revision: revision + 1,
+  });
+}
+
+/** Deny every join that was approved for this host and not redeemed yet. */
+export function withdrawApprovals(
+  tx: Queries,
+  hostId: string,
+  actor: string,
+  recoveryEpoch: number,
+  nowMs: number,
+): boolean {
+  const approved = openJoins(tx, recoveryEpoch, nowMs).filter(
+    ({ approval }) => approval?.hostId === hostId,
+  );
+  for (const { joinId } of approved) {
+    const stored = readJoin(tx, joinId);
+    if (stored)
+      saveJoin(
+        tx,
+        stored,
+        { ...stored.record, status: "denied" },
+        { actor, action: "join.withdraw" },
+        nowMs,
+      );
+  }
+  return approved.length > 0;
+}
+
 export function joinOperations(
   mutate: RecoveryMutation,
   read: Queries,
@@ -226,24 +274,13 @@ export function joinOperations(
         if (!stored) return refuse("not-found");
         const { record: join, revision } = stored;
         function save(next: StoredJoin) {
-          insertEvent(
+          saveJoin(
             tx,
-            "join",
-            join.joinId,
-            revision + 1,
-            join.pollTokenHash,
-            nowMs,
+            { record: join, revision },
             next,
+            { actor, action: "join.approve" },
+            nowMs,
           );
-          insertEvent(tx, "audit", join.joinId, revision + 1, "join", nowMs, {
-            version: 1,
-            actor,
-            action: "join.approve",
-            target: join.joinId,
-            decision: next.status,
-            recordedAtMs: nowMs,
-            revision: revision + 1,
-          });
           return { ...changed, join: next };
         }
         if (

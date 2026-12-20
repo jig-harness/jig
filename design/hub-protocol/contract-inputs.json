@@ -1,7 +1,7 @@
 {
   "$comment": "The contract input set: the reconciled inputs the shared contracts are generated from, with the decisions recorded beside them. Edit the decisions; `bun tools/design/verify-hub-freeze.ts --write` derives the digests, regressions, aggregate digest and version.",
-  "version": 13,
-  "aggregateDigest": "b1021a47503bed0e6b988ebbd22e5c3247a23f112b961845a2f2a00b37f26bc0",
+  "version": 15,
+  "aggregateDigest": "b6c8ccec994677a75d3cfaeb24757b1c4e222329060114f7436c011f0ae293d9",
   "inputs": [
     {
       "path": "design/hub-parity/cases",
@@ -36,7 +36,7 @@
     {
       "path": "design/hub-protocol/catalog-identity-and-sources.md",
       "role": "catalog",
-      "sha256": "e310001b8d3193b3a8e019d2b083bd32f7b90c5e2fc31e566e65711b6a35e3b0"
+      "sha256": "cdf4ff735d654063c34befe2aebc77a9efdc167c0830592423598e2e12d45166"
     },
     {
       "path": "design/hub-protocol/catalog.md",
@@ -56,7 +56,7 @@
     {
       "path": "design/hub-protocol/ordering-and-recovery.md",
       "role": "recovery and admission rules",
-      "sha256": "022982ce6ebeb4f616e33237f5cbb39586783be782612f5c373b3b0ed24a86e7"
+      "sha256": "a3cade43db4850668b542253897130b67d6961fb2e5973032ecb40b35bd2e792"
     },
     {
       "path": "design/hub-protocol/page-admission-cases.json",
