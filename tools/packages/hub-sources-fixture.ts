@@ -72,6 +72,17 @@ export const pullDelivery = (
     secret,
   });
 
+/** A signed event about an issue of the bound repository. */
+export const issueDelivery = () =>
+  githubDelivery(
+    {
+      action: "opened",
+      issue: { number: 12, updated_at: "2026-12-16T10:00:00Z" },
+      repository: repository(REPO_ID),
+    },
+    { secret: SECRETS.github[0], deliveryId: "delivery-issue" },
+  );
+
 /** The same event of a repository this Hub does not read. */
 export const foreignDelivery = () =>
   pullDelivery({ repository: repository(OTHER_REPO_ID) });

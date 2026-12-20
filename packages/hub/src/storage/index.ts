@@ -94,4 +94,6 @@ export type {
   ViewerWorkRows,
   ViewerWorkState,
 } from "./control.ts";
+export type { WorkAttempt, WorkItem, WorkItems } from "./work-items.ts";
+export { sourceItemOf, workIdOf } from "./work-id.ts";
 export type { StoredSession, StoredViewer, ViewerTerms } from "./viewers.ts";
