@@ -197,7 +197,10 @@ export function readTokenRenewalConfig(file: string): TokenRenewalConfig {
   };
 }
 
-const PRIVATE_KEY_OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+const PRIVATE_KEY_OPEN_FLAGS =
+  constants.O_RDONLY |
+  (constants.O_NOFOLLOW ?? 0) |
+  (constants.O_NONBLOCK ?? 0);
 
 /** Read the App's private key file without allowing read-only mount exemptions
  * (such as systemd's ProtectSystem=strict) to bypass owner or mode checks. */

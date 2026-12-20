@@ -288,8 +288,11 @@ async function mintOnce(
       signal: AbortSignal.timeout(config.requestTimeoutMs),
     } as RequestInit);
     if (response.status !== 201) {
-      await response.body?.cancel();
-      return classifyHttpStatus(response);
+      const failure = classifyHttpStatus(response);
+      await response.body?.cancel().catch(() => {
+        // Ignore body-cancel transport errors after classifying the HTTP status.
+      });
+      return failure;
     }
     text = await readBoundedText(response);
   } catch {

@@ -544,7 +544,10 @@ group or other permission bits even under `ProtectSystem=strict`). Look up
 ```
 
 - Point `sources.registryTokenFile` and `sources.github.tokenFile` in `hub.json`
-  at the same two paths in `/run/jig-hub-tokens/`.
+  at the same two paths in `/run/jig-hub-tokens/`. When running the Hub inside
+  a container, bind-mount the `/run/jig-hub-tokens` directory read-only rather
+  than individual files, so atomic `rename` updates remain visible inside the
+  container.
 - Under systemd, page through `OnFailure=jig-hub-github-token-alarm.service`
   below and leave `alarmCommand` unset so each failure pages once. On hosts
   without systemd, set `"alarmCommand": ["/usr/local/bin/jig-hub-page-operator"]`
@@ -569,6 +572,7 @@ OnFailure=jig-hub-github-token-alarm.service
 
 [Service]
 Type=oneshot
+TimeoutStartSec=180s
 User=jig-hub-renewer
 Group=jig-hub-renewer
 AmbientCapabilities=CAP_CHOWN
@@ -613,6 +617,7 @@ Description=Forward Jig Hub GitHub token renewal alarm
 
 [Service]
 Type=oneshot
+TimeoutStartSec=180s
 User=jig-hub-renewer
 Group=jig-hub-renewer
 NoNewPrivileges=yes
@@ -622,9 +627,9 @@ ExecStart=/usr/local/bin/jig-hub-page-operator /var/lib/jig-hub-renewer/github-t
 ```
 
 Write `/usr/local/bin/jig-hub-page-operator` so it still pages if
-`github-token-alarm.json` is missing or unreadable (for example, if a syntax
-error in `github-token.json` stopped the renewer before it could write the
-alarm file).
+`github-token-alarm.json` is missing, unreadable, or stale (for example, if a
+syntax error in `github-token.json` stopped the renewer before it could write a
+new alarm file; check `at` and `journalctl -u jig-hub-github-token.service`).
 
 Reload and run the first renewal before starting the Hub:
 
@@ -666,10 +671,18 @@ Expect mode `600` and `jig-hub:jig-hub` on both files and no secret values in
   time, and that `jig-hub-github-token-alarm.service` fired. Restore the App's
   access, run `systemctl start jig-hub-github-token.service` again, and confirm
   `hub.github-token-renewal-recovered` and removal of `github-token-alarm.json`.
-  To rehearse without touching the live installation, copy `github-token.json`
-  to a scratch file pointing at temporary token, state and alarm paths, run one
-  initial renewal, switch `installationId` to a removed installation, and invoke
-  `sudo -u jig-hub-renewer /usr/local/bin/bun --no-env-file --no-install /srv/hub/main.js renew-github-token /etc/jig-hub-renewer/drill-token.json`.
+  To rehearse without touching the live installation, create a scratch
+  directory owned by `jig-hub-renewer` (`sudo -u jig-hub-renewer mktemp -d`),
+  copy `github-token.json` to `/etc/jig-hub-renewer/drill-token.json` (mode
+  `0600`, owned by `jig-hub-renewer`), **remove `tokenOwner`** (direct `sudo`
+  runs without `CAP_CHOWN`), and point `tokenFiles`, `stateFile` and
+  `alarmFile` into that scratch directory. Run one initial renewal with
+  `sudo -u jig-hub-renewer /usr/local/bin/bun --no-env-file --no-install /srv/hub/main.js renew-github-token /etc/jig-hub-renewer/drill-token.json`,
+  switch `installationId` to a removed installation, and run the same command
+  again to verify exit `1`, the stderr alarm JSON and the scratch `alarmFile`
+  (note that `OnFailure=jig-hub-github-token-alarm.service` is only exercised
+  when running the systemd unit via `systemctl start`). Delete
+  `/etc/jig-hub-renewer/drill-token.json` and the scratch directory afterwards.
 
 ### Receiving webhooks
 
