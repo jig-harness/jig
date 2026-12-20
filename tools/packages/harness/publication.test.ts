@@ -553,10 +553,7 @@ describe("a run that jig run started", () => {
       [
         {
           ...trees[1],
-          "repos/1002.json": recordText({
-            ...UNMANAGED,
-            subject: { kind: "repository", host: "github.com", repoId: "1002" },
-          }),
+          "repos/1002.json": recordText(UNMANAGED),
         },
       ],
       head(),
