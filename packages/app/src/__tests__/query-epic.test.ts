@@ -70,9 +70,9 @@ test("an explicit null host and a hidden host have different presentations", () 
   const { hostId, ...withoutHost } = ready;
   expect(hostId).toBeNull();
   expect(displayHost(ready, new Map())).toBe("Unclaimed");
-  expect(displayHost(withoutHost, new Map())).toBe("Host unavailable");
+  expect(displayHost(withoutHost, new Map())).toBe("");
   expect(displayHost({ ...ready, hostId: "peer" }, new Map())).toBe(
-    "Host unavailable",
+    "On a host",
   );
 });
 

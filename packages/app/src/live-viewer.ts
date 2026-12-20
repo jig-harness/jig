@@ -28,9 +28,16 @@ import {
   type CommittedView,
   SnapshotAssembly,
 } from "./viewer-state.ts";
+import { deviceNow } from "./wall-time.ts";
 
 type Authority = ViewerHelloReply["payload"];
-type Phase = "connecting" | "catching-up" | "live" | "offline" | "unavailable";
+type Phase =
+  | "connecting"
+  | "catching-up"
+  | "live"
+  | "busy"
+  | "offline"
+  | "unavailable";
 type DataRoute =
   | "work.list"
   | "work.show"
@@ -73,10 +80,18 @@ const lostCursor = new Set([
   "snapshot-sequence",
   "feed-sequence",
 ]);
+/** The Hub answered, and asked to be left alone for a while. */
+const busyText: ReadonlyMap<string, string> = new Map([
+  ["hub-busy", "The Hub is busy. Relay tries again by itself."],
+  ["rate-limited", "The Hub asked Relay to wait. It tries again by itself."],
+  ["recovery-paused", "The Hub is recovering. Relay tries again by itself."],
+]);
 // Health carries no rows, so a longer health snapshot is a fault in the reply.
 const healthPages = 20;
 /** How often the plain list is read again where the Hub serves no feed. */
 const LIST_MS = 5_000;
+/** A session the Hub refuses again at once is not opened again at once. */
+const SESSION_MS = 5_000;
 const noInbox: CommittedView["inbox"] = new Map();
 const noHealth: CommittedView["health"] = {
   quarantineActive: false,
@@ -94,6 +109,10 @@ function hasHealth(capabilities: readonly string[]): boolean {
 export interface LiveState {
   readonly authority: Authority | undefined;
   readonly view: CommittedView | undefined;
+  /** When this browser last knew the rows to be the Hub's newest, by its own
+   * clock, and whether they still are. A row nobody confirms may be history. */
+  readonly confirmedAtMs: number | undefined;
+  readonly current: boolean;
   readonly phase: Phase;
   readonly problem: string | undefined;
   /** Privacy-safe failure detail retained for operators, not the status text. */
@@ -148,6 +167,13 @@ export class LiveViewer {
   #authority: Authority | undefined;
   #grantUntil = 0;
   #view: CommittedView | undefined;
+  #confirmedAtMs: number | undefined;
+  #current = false;
+  /** The Hub can no longer say what changed since these rows. */
+  #superseded = false;
+  /** This Hub refuses to filter or sort its list. */
+  #plainList = false;
+  #sessionUntilLocal = 0;
   #phase: Phase = "connecting";
   #problem: string | undefined;
   #diagnostic: string | undefined;
@@ -170,6 +196,8 @@ export class LiveViewer {
     return {
       authority: expired ? undefined : this.#authority,
       view: expired ? undefined : this.#view,
+      confirmedAtMs: this.#confirmedAtMs,
+      current: !expired && this.#current,
       phase: expired ? "connecting" : this.#phase,
       problem: this.#problem,
       diagnostic: this.#diagnostic,
@@ -194,13 +222,18 @@ export class LiveViewer {
     this.#loop?.abort();
     this.#loop = undefined;
     this.#phase = "offline";
+    this.#current = false;
     this.#emit();
   }
 
   reauthenticate(problem?: string): void {
     this.#forget();
-    if (this.#loop) this.#begin(problem);
-    else this.#emit();
+    if (this.#loop) {
+      const now = this.#clock.mark();
+      const wait = Math.max(0, this.#sessionUntilLocal - now);
+      this.#sessionUntilLocal = now + wait + SESSION_MS;
+      this.#begin(problem, wait);
+    } else this.#emit();
   }
 
   dispose(): void {
@@ -212,9 +245,21 @@ export class LiveViewer {
   }
 
   async list(payload: WorkListRequest["payload"], signal: AbortSignal) {
-    const page = await this.#query("work.list", payload, signal);
-    checkPage(page.page, payload.pageCursor);
-    return page;
+    try {
+      const page = await this.#query("work.list", payload, signal);
+      checkPage(page.page, payload.pageCursor);
+      return page;
+    } catch (error) {
+      if (error instanceof ViewerError && error.code === "invalid-request")
+        this.#plainList = true;
+      throw error;
+    }
+  }
+
+  /** Whether the Hub filters and sorts its list. One that does not says so when
+   * it is first asked, and the rows of the feed stand in for its answer. */
+  get filters(): boolean {
+    return !this.#plainList;
   }
 
   /** When the Hub takes the next read, in the state's clock. Outlives any view. */
@@ -398,10 +443,12 @@ export class LiveViewer {
   }
 
   tokens(pageCursor: string | undefined, signal: AbortSignal) {
+    // The Hub asks for the synchronizer token on every token route.
     return this.#call(
       "viewer.token.list",
       { limit: 50, ...(pageCursor === undefined ? {} : { pageCursor }) },
       signal,
+      this.#authority?.csrfToken,
     );
   }
 
@@ -465,6 +512,10 @@ export class LiveViewer {
     const hadAuthority = this.#authority || this.#view;
     this.#authority = undefined;
     this.#view = undefined;
+    this.#confirmedAtMs = undefined;
+    this.#current = false;
+    this.#superseded = false;
+    this.#plainList = false;
     this.#healthSeq = 0;
     this.#clock.clear();
     this.#grantUntil = 0;
@@ -474,33 +525,43 @@ export class LiveViewer {
     }
   }
 
-  #begin(problem?: string): void {
+  #begin(problem?: string, waitMs = 0): void {
     this.#loop?.abort();
     const connection = new AbortController();
     this.#loop = connection;
     this.#phase = "connecting";
+    this.#current = false;
     this.#problem = problem;
     this.#diagnostic = undefined;
     this.#emit();
-    void this.#follow(connection.signal).catch((error: unknown) => {
+    void this.#follow(connection.signal, waitMs).catch((error: unknown) => {
       if (connection.signal.aborted) return;
       this.setActive(false);
       reportError(error);
     });
   }
 
-  async #follow(signal: AbortSignal): Promise<void> {
+  async #follow(signal: AbortSignal, waitMs: number): Promise<void> {
     let failures = 0;
+    let restarted = false;
+    if (waitMs > 0) await pause(waitMs, signal);
     while (!signal.aborted) {
       try {
         await this.#consume(signal, () => {
           failures = 0;
+          restarted = false;
         });
       } catch (error) {
         if (signal.aborted) return;
         this.#recordRefusal(error);
-        this.#disconnected(error);
+        // The Hub is there and only asks for a new start, so start at once. One
+        // that asks again before it has served anything gets a pause.
+        if (this.#restarts(error) && !restarted) {
+          restarted = true;
+          continue;
+        }
         failures += 1;
+        this.#disconnected(error);
         const delay = Math.min(20_000, 500 * 2 ** Math.min(failures - 1, 6));
         await pause(
           Math.max(
@@ -513,10 +574,21 @@ export class LiveViewer {
     }
   }
 
+  /** Keeps the rows, as ones that nobody confirms, until a new snapshot. */
+  #restarts(error: unknown): boolean {
+    if (!(error instanceof ViewerError) || !lostCursor.has(error.code))
+      return false;
+    this.#superseded = true;
+    this.#current = false;
+    this.#phase = "catching-up";
+    this.#emit();
+    return true;
+  }
+
   async #consume(signal: AbortSignal, onCommit: () => void): Promise<void> {
     const authority = await this.#hello(signal);
     const capabilities = authority.capabilities;
-    if (!this.#view || this.#view.listed !== undefined) {
+    if (!this.#view || this.#superseded || this.#view.listed !== undefined) {
       const snapshot = await this.#snapshot(authority, signal).catch(
         (error: unknown) => {
           // Without a route for it, the Hub answers as for any unknown path.
@@ -529,7 +601,8 @@ export class LiveViewer {
       if (!snapshot)
         return await this.#followList(capabilities, signal, onCommit);
       this.#healthSeq = snapshot.streamSeq;
-      this.#commit(snapshot, "catching-up");
+      this.#superseded = false;
+      this.#commit(snapshot, "catching-up", true);
     }
     let caughtUp = false;
     while (!signal.aborted) {
@@ -541,7 +614,7 @@ export class LiveViewer {
       const merged = this.#mergeHealth(next, previous);
       const dataChanged = this.#changed(merged);
       caughtUp ||= !dataChanged;
-      this.#commit(merged, caughtUp ? "live" : "catching-up");
+      this.#commit(merged, caughtUp ? "live" : "catching-up", caughtUp);
       onCommit();
       if (caughtUp && !dataChanged && this.#clock.mark() - started < 250) {
         await pause(250, signal);
@@ -584,6 +657,7 @@ export class LiveViewer {
           listed: page.totalEstimate ?? items.length,
         },
         "live",
+        true,
       );
       onCommit();
       await pause(LIST_MS, signal);
@@ -724,9 +798,13 @@ export class LiveViewer {
     return { ...next, health: this.#view?.health ?? next.health };
   }
 
-  #commit(view: CommittedView, phase: Phase): void {
+  #commit(view: CommittedView, phase: Phase, confirmed = false): void {
     if (this.#changed(view)) this.#dataVersion += 1;
     this.#view = view;
+    if (confirmed) {
+      this.#current = true;
+      this.#confirmedAtMs = deviceNow();
+    }
     this.#phase = phase;
     this.#emit();
   }
@@ -738,15 +816,15 @@ export class LiveViewer {
       code === "outside-scope" ||
       code === "version-incompatible";
     if (unavailable) this.#forget();
-    if (lostCursor.has(code)) {
-      this.#view = undefined;
-      this.#healthSeq = 0;
-      this.#dataVersion += 1;
-    }
-    this.#phase = unavailable ? "unavailable" : "offline";
+    const busy = busyText.get(code);
+    this.#current = false;
+    this.#phase = unavailable ? "unavailable" : busy ? "busy" : "offline";
     this.#problem = diagnostic(
       error,
-      unavailable ? "Hub access unavailable." : "Hub connection interrupted.",
+      busy ??
+        (unavailable
+          ? "Hub access unavailable."
+          : "Hub connection interrupted."),
     );
     this.#diagnostic = diagnosticDetail(error);
     this.#emit();

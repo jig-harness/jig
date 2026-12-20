@@ -3,7 +3,7 @@ import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { EpicView } from "../epic-view.ts";
 import { LiveViewer, type LiveState } from "../live-viewer.ts";
 import { WorkList } from "../work-list.ts";
-import { ViewerProtocol } from "../protocol.ts";
+import { ViewerError, ViewerProtocol } from "../protocol.ts";
 import { browser } from "./binding.ts";
 import { until, useDocument } from "./dom.ts";
 import { hello, NOW, ready, scope, snapshot } from "./fixtures.ts";
@@ -39,6 +39,8 @@ function setup(
       inbox: new Map(),
     },
     phase: "live",
+    confirmedAtMs: NOW,
+    current: true,
     problem: undefined,
     diagnostic: undefined,
     dataVersion: 1,
@@ -342,12 +344,47 @@ test("a plain list shows where each item is and asks for nothing more", () => {
       [...row.querySelectorAll(".tag")].map((tag) => tag.textContent),
     ),
   ).toEqual([
-    ["Backlogged", "Running"],
+    ["Running", "Backlogged"],
     ["Waiting"],
-    ["Backlogged", "Stopped"],
+    ["Stopped", "Backlogged"],
   ]);
   expect(rows[0]?.textContent).toContain("Attempt 1 is running.");
   expect(rows[1]?.textContent).toContain("Draft");
-  expect(list.root.textContent).not.toMatch(/Dispatch|Host unavailable/);
+  expect(list.root.textContent).not.toMatch(/Dispatch|On a host/);
   expect(list.root.querySelector("form")?.hidden).toBe(true);
+});
+
+test("a Hub that refuses filters gets one question, and its feed fills the pages", async () => {
+  const { viewer, batch } = setup();
+  const rows = Array.from({ length: 60 }, (_, index) => ({
+    ...second,
+    workId: `w${index}`,
+    title: `Pull request ${index}`,
+    updatedAtMs: NOW - index,
+  }));
+  batch(new Map(rows.map((row) => [row.workId, row])));
+  let filters = true;
+  let asked = 0;
+  Object.defineProperty(viewer, "filters", { get: () => filters });
+  spyOn(viewer, "list").mockImplementation(() => {
+    asked += 1;
+    filters = false;
+    return Promise.reject(new ViewerError("invalid-request"));
+  });
+  const list = new WorkList(viewer, "work", () => undefined);
+  const titles = () =>
+    [...list.root.querySelectorAll(".record-title")].map(
+      (node) => node.textContent,
+    );
+  await until(() => list.root.querySelector("form")?.hidden === true);
+  expect(titles()).toHaveLength(50);
+  expect(list.root.textContent).not.toContain("unavailable");
+  expect(titles()[0]).toBe("Pull request 0");
+  control(list.root, "Next").click();
+  expect(titles()).toEqual(rows.slice(50).map((row) => row.title));
+  // The second page went away, so the first one is shown.
+  list.update(batch(new Map([[first.workId, first]])), undefined);
+  expect(titles()).toEqual(["First pull request"]);
+  expect(asked).toBe(1);
+  list.dispose();
 });

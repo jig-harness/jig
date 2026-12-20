@@ -1,9 +1,13 @@
+import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { button, h, link } from "./dom.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic } from "./protocol.ts";
-import { lookupFilter } from "./query.ts";
+import { lookupFilter, openRows, rowMatches } from "./query.ts";
 import { recordId } from "./record-presentation.ts";
 import { relayHref } from "./routes.ts";
+
+/** As many results as one search shows. */
+const LIMIT = 25;
 
 export class SearchPalette {
   readonly root: HTMLDialogElement;
@@ -93,61 +97,76 @@ export class SearchPalette {
         ? "Searching…"
         : "Search across your visible work.";
     if (!live || !text) return;
+    if (!this.#viewer.filters) {
+      const rows = this.#viewer.state.view?.rows.values() ?? [];
+      const found = openRows(rows, (row) => rowMatches(row, text));
+      this.#show(found.slice(0, LIMIT), found.length > LIMIT, []);
+      return;
+    }
     const controller = new AbortController();
     this.#signal = controller;
     const filter = lookupFilter(text);
     this.#timer = setTimeout(() => {
       void this.#viewer
-        .list({ filter, limit: 25 }, controller.signal)
+        .list({ filter, limit: LIMIT }, controller.signal)
         .then(({ items, page }) => {
           if (controller.signal.aborted || !this.root.open) return;
-          const epicMatches = new Set<string>();
-          const results = items.map((row) => {
-            if (row.epicId && filter.epicIds?.includes(row.epicId))
-              epicMatches.add(row.epicId);
-            for (const issue of row.linkedIssues ?? []) {
-              if (issue.epicId && filter.epicIds?.includes(issue.epicId))
-                epicMatches.add(issue.epicId);
-            }
-            const result = link(
-              row.title ?? recordId(row),
-              relayHref("work", row.workId),
-              "search-result",
-            );
-            result.append(h("span", "mono", row.repoId, " · ", recordId(row)));
-            return h("li", "", result);
-          });
-          for (const epic of epicMatches) {
-            results.unshift(
-              h(
-                "li",
-                "",
-                link(
-                  `Open epic ${epic}`,
-                  relayHref("epic", undefined, epic),
-                  "search-result",
-                ),
-              ),
-            );
-          }
-          for (const item of results)
-            item.querySelector("a")?.addEventListener("click", () => {
-              this.#prior = undefined;
-              this.root.close();
-            });
-          this.#status.textContent = !results.length
-            ? "No matching work."
-            : page.hasMore
-              ? "More matches available. Refine your search to narrow the results."
-              : "";
-          this.#results.replaceChildren(...results);
+          this.#show(items, page.hasMore, filter.epicIds ?? []);
         })
         .catch((error: unknown) => {
-          if (!controller.signal.aborted && this.root.open) {
+          if (controller.signal.aborted || !this.root.open) return;
+          if (this.#viewer.filters)
             this.#status.textContent = diagnostic(error, "Search unavailable.");
-          }
+          else this.#lookup();
         });
     }, 140);
+  }
+
+  #show(
+    rows: readonly ViewerRowUpdate[],
+    more: boolean,
+    epicIds: readonly string[],
+  ): void {
+    const epicMatches = new Set<string>();
+    const results = rows.map((row) => {
+      if (row.epicId && epicIds.includes(row.epicId))
+        epicMatches.add(row.epicId);
+      for (const issue of row.linkedIssues ?? []) {
+        if (issue.epicId && epicIds.includes(issue.epicId))
+          epicMatches.add(issue.epicId);
+      }
+      const result = link(
+        row.title ?? recordId(row),
+        relayHref("work", row.workId),
+        "search-result",
+      );
+      result.append(h("span", "mono", row.repoId, " · ", recordId(row)));
+      return h("li", "", result);
+    });
+    for (const epic of epicMatches) {
+      results.unshift(
+        h(
+          "li",
+          "",
+          link(
+            `Open epic ${epic}`,
+            relayHref("epic", undefined, epic),
+            "search-result",
+          ),
+        ),
+      );
+    }
+    for (const item of results)
+      item.querySelector("a")?.addEventListener("click", () => {
+        this.#prior = undefined;
+        this.root.close();
+      });
+    this.#status.textContent = !results.length
+      ? "No matching work."
+      : more
+        ? "More matches available. Refine your search to narrow the results."
+        : "";
+    this.#results.replaceChildren(...results);
   }
 
   #cancel(): void {

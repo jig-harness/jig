@@ -18,6 +18,104 @@ export function recordId(row: ViewerRowUpdate): string {
   );
 }
 
+type Blocker = NonNullable<ViewerRowUpdate["blockerKinds"]>[number];
+
+/** The record's own state, and the blocker it already names. An attempt asked
+ * to stop or hold goes on until its host confirms it or its lease ends. */
+function ownState(row: ViewerRowUpdate): {
+  text: string;
+  style?: string;
+  names?: Blocker;
+} {
+  const blockers = row.blockerKinds ?? [];
+  if (row.state === "running") {
+    if (blockers.includes("stopped"))
+      return { text: "Stop requested", style: "checking", names: "stopped" };
+    if (blockers.includes("hold"))
+      return { text: "Hold requested", style: "checking", names: "hold" };
+    return { text: "Running", style: "execution" };
+  }
+  if (row.state === "waiting") {
+    if (blockers.includes("human-decision"))
+      return {
+        text: "Waiting for approval",
+        style: "checking",
+        names: "human-decision",
+      };
+    if (blockers.includes("hold"))
+      return { text: "On hold", style: "blocked", names: "hold" };
+  }
+  if (row.state === "stopped")
+    return { text: "Stopped", style: "blocked", names: "stopped" };
+  return { text: row.state === "queued" ? "Offered" : words(row.state) };
+}
+
+/** Whether a host works on the record now, and nobody has asked it to end. */
+export function isRunning(row: ViewerRowUpdate): boolean {
+  const { names } = ownState(row);
+  return row.state === "running" ? !names : names === "human-decision";
+}
+
+const steps = ["Offered", "Running", "Approval", "Draft PR"] as const;
+
+/** Which step of the way to a pull request an issue is at, if the Hub says. */
+function stepOf(row: ViewerRowUpdate): number | undefined {
+  if (row.prNumber !== undefined) return undefined;
+  if (openedPulls(row).length) return 4;
+  if (row.state === "running") return 1;
+  if (row.state === "queued") return 0;
+  return ownState(row).names === "human-decision" ? 2 : undefined;
+}
+
+/** The pull requests that attempts opened, rather than ones a person linked. */
+function openedPulls(row: ViewerRowUpdate) {
+  return (row.linkedPulls ?? []).filter(
+    ({ linkSource }) => linkSource === "dispatcher",
+  );
+}
+
+/** The way from an offer to a draft pull request, and how far the work is. */
+export function progress(row: ViewerRowUpdate): HTMLElement | undefined {
+  const at = stepOf(row);
+  if (at === undefined) return undefined;
+  const list = h(
+    "ol",
+    "steps",
+    ...steps.map((name, index) => {
+      const item = h("li", index < at ? "done" : "", name);
+      if (index === at) item.setAttribute("aria-current", "step");
+      return item;
+    }),
+  );
+  list.setAttribute("aria-label", "Progress");
+  return h(
+    "div",
+    "progress",
+    list,
+    ...openedPulls(row).map(({ prNumber, url }) =>
+      sourceLink(`Open pull request #${prNumber}`, url),
+    ),
+  );
+}
+
+const marked = /`([^`]+)`|(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)/g;
+
+/** The Hub's reason, with each command ready to copy and times as local ones. */
+export function reasonText(reason: string): HTMLElement {
+  const text = h("p", "muted reason");
+  let end = 0;
+  for (const match of reason.matchAll(marked)) {
+    const [whole, command, time] = match;
+    text.append(reason.slice(end, match.index));
+    if (command !== undefined)
+      text.append(h("code", command.includes(" ") ? "command" : "", command));
+    else if (time !== undefined) text.append(timestamp(Date.parse(time)));
+    end = match.index + whole.length;
+  }
+  text.append(reason.slice(end));
+  return text;
+}
+
 /** `listed` rows come from a Hub without feeds. It judges no merge, so their
  * own state says where the work is. */
 export function statusBadges(
@@ -26,9 +124,15 @@ export function statusBadges(
   listed = false,
 ): HTMLElement {
   const merge = listed ? undefined : mergeStatus(row, now);
+  const { text, style, names } = ownState(row);
+  // A pull request's merge state says more than its own, and an issue's own
+  // state more than its tracker's.
+  const own =
+    listed || (!merge && !row.driveState && row.state !== row.workflowState);
   const tags = h(
     "div",
     "badges",
+    own && h("span", `tag ${style ?? ""}`.trimEnd(), text),
     row.workflowState && h("span", "tag", words(row.workflowState)),
     row.driveState && h("span", "tag execution", words(row.driveState)),
     merge &&
@@ -42,13 +146,9 @@ export function statusBadges(
             : "Checking",
       ),
   );
-  const own = listed
-    ? // A stop is named once, as what blocks the work.
-      !row.blockerKinds?.some((kind) => kind === row.state)
-    : !row.workflowState && !row.driveState && !merge;
-  if (own) tags.append(h("span", "tag", words(row.state)));
   for (const kind of row.blockerKinds ?? [])
-    tags.append(h("span", "tag blocked", words(kind)));
+    if (!own || kind !== names)
+      tags.append(h("span", "tag blocked", words(kind)));
   return tags;
 }
 
@@ -131,7 +231,7 @@ export function approvalSummary(
   const forge =
     approval.forgeDecision === "approved"
       ? "Forge approved"
-      : `Forge review ${approval.forgeDecision.replaceAll("-", " ")}`;
+      : `Forge review ${approval.forgeDecision.replace(/^review-/, "").replaceAll("-", " ")}`;
   const summary = h("p", "approval", forge);
   if (approval.jigRequirement === "pending")
     summary.append(" · ", jigReasons[approval.jigReason]);

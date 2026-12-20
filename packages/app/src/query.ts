@@ -139,8 +139,50 @@ export function displayHost(
   hosts: ReadonlyMap<string, string>,
 ): string {
   if (row.hostId === null) return "Unclaimed";
-  if (row.hostId === undefined) return "Host unavailable";
-  return hosts.get(row.hostId) ?? "Host unavailable";
+  if (row.hostId === undefined) return "";
+  return hosts.get(row.hostId) ?? "On a host";
+}
+
+/** What a person should see first, where the Hub gives no order. */
+function urgency(row: ViewerRowUpdate): number {
+  if (row.blockerKinds?.includes("human-decision")) return 0;
+  if (row.state === "running") return 1;
+  if (row.blockerKinds?.length) return 2;
+  return row.state === "queued" ? 3 : 4;
+}
+
+/** The open work of the feed, for a Hub that does not sort or filter. */
+export function openRows(
+  rows: Iterable<ViewerRowUpdate>,
+  keep: (row: ViewerRowUpdate) => boolean = () => true,
+): ViewerRowUpdate[] {
+  return [...rows]
+    .filter(
+      (row) => row.state !== "closed" && row.state !== "merged" && keep(row),
+    )
+    .sort(
+      (a, b) =>
+        urgency(a) - urgency(b) ||
+        b.updatedAtMs - a.updatedAtMs ||
+        (a.workId < b.workId ? -1 : 1),
+    );
+}
+
+/** Whether a row answers what a person typed, for a Hub that does not search. */
+export function rowMatches(row: ViewerRowUpdate, text: string): boolean {
+  const sought = text
+    .trim()
+    .toLowerCase()
+    .replace(/^(issue|epic|title):\s*/, "");
+  const number = row.prNumber === undefined ? "" : `#${row.prNumber}`;
+  return [
+    row.title,
+    row.issueKey,
+    row.epicId,
+    `${row.repoId}${number}`,
+    ...(row.issueLabels ?? []),
+    ...(row.pullLabels ?? []),
+  ].some((value) => value?.toLowerCase().includes(sought));
 }
 
 export class KeysetPages {

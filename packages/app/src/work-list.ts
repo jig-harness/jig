@@ -3,7 +3,15 @@ import type {
   WorkListFilter,
   WorkListReply,
 } from "@jig/protocol/contract";
-import { button, h, link, notice, replaceWithFocus, timestamp } from "./dom.ts";
+import {
+  button,
+  h,
+  link,
+  notice,
+  replaceWithFocus,
+  sourceLink,
+  timestamp,
+} from "./dom.ts";
 import { initialQuery, type ListQuery, makeFacets } from "./facets.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import {
@@ -12,10 +20,12 @@ import {
   mergeStatus,
 } from "./merge-evidence.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
-import { displayHost, KeysetPages, visibleHosts } from "./query.ts";
+import { displayHost, KeysetPages, openRows, visibleHosts } from "./query.ts";
 import {
   approvalSummary,
+  progress,
   pullFacts,
+  reasonText,
   recordId,
   recordTitle,
   statusBadges,
@@ -24,7 +34,7 @@ import { dispatchFault } from "./personal-write.ts";
 import { relayHref } from "./routes.ts";
 import { isDispatchable } from "./work-actions.ts";
 
-type ListPage = WorkListReply["payload"];
+type ListPage = Pick<WorkListReply["payload"], "items" | "page">;
 const queueReadiness = ["ready", "checking"] as const;
 type Roster = ReadonlyMap<string, ViewerRowUpdate>;
 type ListedRow = {
@@ -64,7 +74,7 @@ function rowCard(
     "div",
     "record-identity",
     h("span", "mono", row.repoId),
-    h("span", "mono source-id", recordId(row)),
+    h("span", "mono", sourceLink(recordId(row), row.url)),
   );
   const host = h(
     "div",
@@ -85,7 +95,8 @@ function rowCard(
     "row-main",
     identity,
     title,
-    row.reason && h("p", "muted", row.reason),
+    progress(row),
+    row.reason && reasonText(row.reason),
   );
   if (row.epicId) {
     const epic = h("a", "epic-link", "Epic progress");
@@ -206,6 +217,30 @@ export class WorkList {
     return this.#state.view?.listed !== undefined;
   }
 
+  /** One page of the feed's rows, where the Hub gives no filtered list. */
+  #ownPage(): ListPage {
+    const { rows, streamSeq = 0 } = this.#state.view ?? {};
+    const found = openRows(rows?.values() ?? [], (row) => {
+      if (this.#section === "work") return true;
+      const status = mergeStatus(row, this.#state.now);
+      return status === "ready" || status === "checking";
+    });
+    const { limit } = this.#query;
+    const start = Number(this.#pages.cursor ?? 0);
+    const end = start + limit;
+    const hasMore = found.length > end;
+    return {
+      items: found.slice(start, end),
+      page: {
+        limit,
+        hasMore,
+        nextCursor: hasMore ? String(end) : null,
+        watermarkRevision: streamSeq,
+        totalEstimate: found.length,
+      },
+    };
+  }
+
   #request(preserve = false): void {
     this.dispose();
     if (this.#state.phase !== "live") return;
@@ -215,9 +250,18 @@ export class WorkList {
       this.#render();
       return;
     }
+    this.#message = undefined;
+    if (!this.#viewer.filters) {
+      this.#page = this.#ownPage();
+      if (!this.#page.items.length && this.#pages.index > 1) {
+        this.#pages.back();
+        this.#page = this.#ownPage();
+      }
+      this.#render();
+      return;
+    }
     const controller = new AbortController();
     this.#signal = controller;
-    this.#message = undefined;
     const filter: WorkListFilter =
       this.#section === "merge" && !this.#query.filter.mergeReadiness
         ? {
@@ -257,6 +301,11 @@ export class WorkList {
           return;
         }
         if (error instanceof ViewerError && error.code === "superseded") return;
+        if (!this.#viewer.filters) {
+          this.#pages.reset();
+          this.#request();
+          return;
+        }
         this.#message = diagnostic(error, "Work results unavailable.");
         this.#render();
       });
@@ -394,8 +443,11 @@ export class WorkList {
     const state = this.#state;
     const live = state.phase === "live";
     const availableHosts = visibleHosts(state);
-    this.#facets.form.hidden = this.#listed;
-    this.#navigation.hidden = this.#listed;
+    const own = !this.#viewer.filters;
+    this.#facets.form.hidden = this.#listed || own;
+    this.#navigation.hidden =
+      this.#listed ||
+      (own && this.#pages.index === 1 && !this.#page?.page.hasMore);
     this.#facets.update(availableHosts, live);
     const rows = this.#listedRows();
     if (this.#section === "merge") {
