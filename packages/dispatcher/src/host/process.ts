@@ -156,10 +156,12 @@ export function runTool(
   {
     signal,
     timeoutMs,
+    maxBytes = OUTPUT_LIMIT,
     env,
   }: {
     signal: AbortSignal;
     timeoutMs: number;
+    maxBytes?: number;
     env?: Readonly<Record<string, string>>;
   },
 ): Promise<string> {
@@ -171,7 +173,7 @@ export function runTool(
       signal,
       timeout: timeoutMs,
       killSignal: "SIGKILL",
-      maxBuffer: OUTPUT_LIMIT,
+      maxBuffer: maxBytes,
       env: {
         ...process.env,
         ...env,

@@ -13,6 +13,7 @@ import {
   awaitsApproval,
   controlText,
   isPublished,
+  repairText,
   stateOf,
   time,
 } from "./attempt-facts.ts";
@@ -74,7 +75,11 @@ function reasonOf(
       ? []
       : [`Offered to a host until ${time(offeredUntilMs)}.`]),
     ...skippedText(work, visibleHostIds),
-    ...(idle && order?.remaining === 0 && !(hostVisible && isPublished(work))
+    ...repairText(work),
+    ...(idle &&
+    item.kind === "issue" &&
+    order?.remaining === 0 &&
+    !(hostVisible && isPublished(work))
       ? ["No attempts remain."]
       : []),
     ...mergeSentences(work, readinessOf(work, nowMs), nowMs),
@@ -195,7 +200,8 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     const hostVisible =
       attempt !== undefined && visibleHostIds.includes(attempt.hostId);
     const blockerKinds = [
-      ...(hostVisible && awaitsApproval(work, nowMs)
+      ...((hostVisible && awaitsApproval(work, nowMs)) ||
+      work.repair?.decision.kind === "person"
         ? (["human-decision"] as const)
         : []),
       ...blockersOf(work, nowMs),

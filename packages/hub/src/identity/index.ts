@@ -16,6 +16,7 @@ import { viewerAdministration } from "./viewer-administration.ts";
 import { viewerHandlers } from "./viewer-handlers.ts";
 import { viewerSessions } from "./viewer-sessions.ts";
 import { leaseHandlers, type OfferedTarget } from "../work/leases.ts";
+import { worldHandlers } from "../work/world.ts";
 
 export interface HubHandlerOptions extends HubIdentityOptions {
   /** Without it no viewer can see a work item, so none can stop one. */
@@ -47,6 +48,7 @@ export async function createHubIdentity({
         ...effectHandlers(context),
         ...resultHandlers(context),
         ...hostStatusHandlers(context),
+        ...worldHandlers(context),
       },
       auth: { ...auth, ...controls },
       feed: { ...feed, ...controls },

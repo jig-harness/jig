@@ -4,6 +4,7 @@
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { type SkippedRunner, skippedRunners } from "./host.ts";
+import { roundState, type RoundView } from "./drive-rounds.ts";
 import { pullJudgment } from "./pull-readiness.ts";
 import { openedPulls, type Publication, publicationOf } from "./publication.ts";
 import { keptEvents } from "./source-history.ts";
@@ -51,6 +52,8 @@ export interface WorkItem {
   };
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   readonly controls: readonly ("hold" | "stop")[];
+  /** Only for a pull request that the Hub's own work opened. */
+  readonly repair?: RoundView;
 }
 
 /** A link of an item, to a peer the read may see. */
@@ -184,12 +187,16 @@ export function workItemOperations(db: Queries, now: () => number) {
     const ordered = orderOf(workId);
     const newest = newestAttempt(workId);
     const judgment = pullJudgment(db, item, nowMs);
+    const repair = roundState(db, workId, nowMs);
     return {
       workId,
       item,
       open: sourceOpen || newest?.attempt.terminal === null,
       changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
       ...(judgment ? { pullJudgment: judgment } : {}),
+      ...(repair
+        ? { repair: { rounds: repair.rounds, decision: repair.decision } }
+        : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
       ...openOffer(workId, nowMs),

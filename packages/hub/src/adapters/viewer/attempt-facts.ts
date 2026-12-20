@@ -3,13 +3,49 @@
 // its result and how it ended are details of the host that ran it, for a viewer
 // who may see that host.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
-import type { WorkAttempt, WorkItem } from "../../storage/index.ts";
+import type { WorkItem } from "../../storage/index.ts";
+import { MAX_ROUNDS, type RoundDecision } from "../../drives/round.ts";
 import { isLiveAttempt, readinessOf, sourceEnd } from "./merge-facts.ts";
 
 /** How an attempt ended is shown only while it is a short code. */
 const SHORT_CODE = /^[a-z][a-z0-9:-]{0,63}$/;
 /** The program of the dispatcher, as its host runs it. */
 const DISPATCHER = "bun --no-env-file --no-install main.js";
+
+/** What a person calls the newest attempt: on a pull request it is a round. */
+const nameOf = ({ item, attempt }: WorkItem) =>
+  item.kind === "pull"
+    ? `repair round ${attempt?.number}`
+    : `attempt ${attempt?.number}`;
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+const ROUND_WAITS: Record<
+  Extract<RoundDecision, { reason: string }>["reason"],
+  string | undefined
+> = {
+  // The attempt itself says how far it is, and the merge sentences say that
+  // the facts are being read again.
+  working: undefined,
+  evidence: undefined,
+  unsettled:
+    "The next repair round waits until it is known how an earlier change ended.",
+  checks:
+    "The next repair round waits until the checks of this commit have finished.",
+  reviewer:
+    "The next repair round waits until the reviewer of this commit has finished.",
+  "round-limit": `Jig used its ${MAX_ROUNDS} repair rounds, so a person takes over.`,
+  "no-progress":
+    "Two repair rounds in a row left the commit as it was, so a person takes over.",
+};
+
+/** Why a pull request gets no repair round now, although something asks for
+ * one. */
+export function repairText({ repair }: WorkItem): string[] {
+  const decision = repair?.decision;
+  const text =
+    decision && "reason" in decision ? ROUND_WAITS[decision.reason] : undefined;
+  return text ? [text] : [];
+}
 
 export const time = (atMs: number) =>
   Temporal.Instant.fromEpochMilliseconds(atMs).toString();
@@ -20,11 +56,13 @@ const AGENTS: readonly (readonly [RegExp, string])[] = [
   [/^(?:gpt-|o[0-9]|codex-)/, "Codex"],
 ];
 
-/** An attempt's number, with its agent and model once that started. */
-function named({ number, model }: WorkAttempt): string {
-  if (!model) return `${number}`;
+/** Which agent and model the newest attempt runs, once that started. Only for
+ * a viewer who may see its host. */
+function agentOf({ attempt }: WorkItem): string {
+  const model = attempt?.model;
+  if (!model) return "";
   const [, agent] = AGENTS.find(([models]) => models.test(model)) ?? [];
-  return `${number} (${agent ? `${agent}, ` : ""}${model})`;
+  return ` (${agent ? `${agent}, ` : ""}${model})`;
 }
 
 export const isPublished = ({ attempt }: WorkItem): boolean =>
@@ -90,18 +128,18 @@ export function controlText(work: WorkItem, nowMs: number): string[] {
 function resultText(work: WorkItem): string[] {
   const { attempt } = work;
   if (!attempt?.publication) return [];
-  const { publication } = attempt;
-  const name = named(attempt);
+  const { number, publication } = attempt;
+  const name = nameOf(work) + agentOf(work);
   if (publication.state === "opened")
     return [
-      `Attempt ${name} opened draft pull request #${publication.pullNumber}.`,
+      `Attempt ${number}${agentOf(work)} opened draft pull request #${publication.pullNumber}.`,
     ];
   if (work.controls.length) return [];
   if (publication.state === "publishing")
-    return [`The host is publishing the result of attempt ${name}.`];
+    return [`The host is publishing the result of ${name}.`];
   return [
-    `Attempt ${name} waits for approval.`,
-    `In its dispatcher folder, \`proposals\` shows and this publishes it: \`${DISPATCHER} approve ${publication.approvalId} --state <dir>\`.`,
+    `${capital(name)} waits for approval.`,
+    `In its dispatcher folder, see \`proposals\`, then run \`${DISPATCHER} approve ${publication.approvalId} --state <dir>\`.`,
     // The Hub does not know the directory, and other viewers must not see it.
     "<dir>: its `state`, or ~/.jig/dispatcher.",
   ];
@@ -109,15 +147,14 @@ function resultText(work: WorkItem): string[] {
 
 function endText(
   work: WorkItem,
-  attempt: WorkAttempt,
   terminal: string,
   hostVisible: boolean,
 ): string[] {
   if (hostVisible && isPublished(work)) return resultText(work);
   return [
     hostVisible && SHORT_CODE.test(terminal)
-      ? `Attempt ${named(attempt)} ended: ${terminal}.`
-      : `Attempt ${attempt.number} ended.`,
+      ? `${capital(nameOf(work))}${agentOf(work)} ended: ${terminal}.`
+      : `${capital(nameOf(work))} ended.`,
   ];
 }
 
@@ -130,19 +167,24 @@ export function attemptText(
   const { attempt } = work;
   if (!attempt) return [];
   const { number, terminal, leaseExpiresAtMs, publication } = attempt;
-  if (terminal !== null) return endText(work, attempt, terminal, hostVisible);
+  const name = nameOf(work);
+  if (terminal !== null) return endText(work, terminal, hostVisible);
   const lease = hostVisible ? ` at ${time(leaseExpiresAtMs)}` : "";
   if (!isLiveAttempt(work, nowMs))
     return [
       hostVisible && publication
-        ? `The lease of attempt ${number} ended${lease} before its result was published.`
-        : `Attempt ${number} has no result, and its lease ended${lease}.`,
+        ? `The lease of ${name} ended${lease} before its result was published.`
+        : `${capital(name)} has no result, and its lease ended${lease}.`,
     ];
   const result = hostVisible ? resultText(work) : [];
   if (result.length) return result;
+  const running =
+    work.item.kind === "pull"
+      ? `Repairing: round ${number} of ${MAX_ROUNDS}`
+      : `Attempt ${number}`;
   return [
     hostVisible
-      ? `Attempt ${named(attempt)} is running; its lease ends${lease}.`
-      : `Attempt ${number} is running.`,
+      ? `${running}${agentOf(work)} is running; its lease ends${lease}.`
+      : `${running} is running.`,
   ];
 }
