@@ -790,6 +790,31 @@ describe("restart and recovery", () => {
     expect(signals[2]?.aborted).toBe(true);
     expect(harness.clock.pendingSleeps()).toBe(0);
   });
+
+  test("a scheduler transaction that decides after its wait ended writes nothing", async () => {
+    const harness = createHarness();
+    let decideLate: (() => unknown) | undefined;
+    const store: BreakerStore = {
+      ...harness.store,
+      transact(key, decide) {
+        decideLate = () =>
+          harness.store.transact(key, (current) => {
+            const decision = decide(current);
+            expect(decision.next).toBeNull();
+            return decision;
+          });
+        return new Promise(() => undefined);
+      },
+    };
+    const recovering = recoverKey({ ...harness, store }, TRACKER, 2);
+    await harness.clock.advance(15_000);
+    expect(code(await recovering)).toBe("deadline-passed");
+    await decideLate?.();
+    // The same move still has its work to do: the late decision stored nothing.
+    expect(await recoverKey(harness, TRACKER, 2)).toMatchObject({
+      value: { advanced: true },
+    });
+  });
 });
 
 describe("a probe decision at settlement", () => {

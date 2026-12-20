@@ -19,6 +19,7 @@ import {
   createTimeTrust,
   type Deadline,
   type HubClock,
+  startDeadline,
 } from "../core/clock.ts";
 import {
   expireProbeLease,
@@ -273,7 +274,12 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   async function recover(signal: AbortSignal): Promise<void> {
     const { coordinatorFenceToken } = storage.fence;
     for (const [key, send] of checks) {
-      await expireProbeLease(governed, key);
+      if (signal.aborted) return;
+      await expireProbeLease(
+        governed,
+        key,
+        startDeadline(clock, { allowancesMs: [PROBE_LEASE_MS], signal }),
+      );
       await runProbe(governed, {
         key,
         owner: instanceId,

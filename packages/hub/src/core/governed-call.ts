@@ -969,10 +969,17 @@ async function transactKey<Answer>(
   const bound =
     deadline ??
     startDeadline(deps.clock, { allowancesMs: [registration.probeLeaseMs] });
+  let dropped = false;
   const done = await bounded(deps.clock, bound, (signal) =>
     deps.store.transact(
       key,
-      (current) => decide(current, registration),
+      (current) => {
+        const decision = decide(current, registration);
+        // A store that ignored the abort may decide after the caller was told
+        // the wait ended: that decision writes nothing.
+        dropped = signal.aborted || bound.aborted() || bound.expired();
+        return dropped ? { ...decision, next: null } : decision;
+      },
       signal,
     ),
   );
@@ -980,6 +987,7 @@ async function transactKey<Answer>(
     return failed(interrupted(done.kind, INTERRUPT));
   if (done.kind === "threw" || !done.value.ok)
     return failed("store-unavailable");
+  if (dropped) return failed(bound.aborted() ? "cancelled" : "deadline-passed");
   return ok(done.value.value);
 }
 
