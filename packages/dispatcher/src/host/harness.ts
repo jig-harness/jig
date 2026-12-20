@@ -6,9 +6,12 @@ import { once } from "node:events";
 import {
   type CiProposedReply,
   type CiRepairOrder,
+  type ConflictProposedReply,
+  type ConflictResolveOrder,
   isCiProposedReply,
   type FollowupExecuteOrder,
   type FollowupProposedReply,
+  isConflictProposedReply,
   isErrorEnvelope,
   isFollowupProposedReply,
   isHarnessHandshakeReply,
@@ -49,6 +52,7 @@ export interface HarnessRelease {
 /** The orders this host gives. */
 export type Order = Pick<
   | PickupExecuteOrder
+  | ConflictResolveOrder
   | ReviewRespondOrder
   | CiRepairOrder
   | FollowupExecuteOrder,
@@ -56,6 +60,7 @@ export type Order = Pick<
 >;
 export type Workflow =
   | "pickup"
+  | "conflict.resolve"
   | "review.respond"
   | "ci.repair"
   | "followup.execute";
@@ -64,6 +69,7 @@ export type CancelReason = WorkerCancelNotice["payload"]["reason"];
 export type Delivery = Order["payload"]["snapshot"];
 export type Proposal = (
   | PickupProposedReply
+  | ConflictProposedReply
   | ReviewProposedReply
   | CiProposedReply
   | FollowupProposedReply
@@ -172,6 +178,7 @@ export async function startHarness(
 
   const isProposal = (frame: unknown, { kind }: Order) =>
     (kind === "pickup.execute" && isPickupProposedReply(frame)) ||
+    (kind === "conflict.resolve" && isConflictProposedReply(frame)) ||
     (kind === "review.respond" && isReviewProposedReply(frame)) ||
     (kind === "ci.repair" && isCiProposedReply(frame)) ||
     (kind === "followup.execute" && isFollowupProposedReply(frame));

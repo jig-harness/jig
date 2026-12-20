@@ -422,7 +422,7 @@ export function hostAttempts(
           },
           snapshot,
         );
-        if (!order || order.kind === "conflict.resolve")
+        if (!order)
           throw new ProgramFailed("The round does not fit a work order");
         return order;
       },

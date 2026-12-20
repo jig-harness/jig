@@ -18,6 +18,7 @@ export interface Message {
   kind: string;
   id: string;
   replyTo?: string;
+  meta?: Fields;
   payload: Fields;
 }
 
@@ -257,6 +258,12 @@ export const USAGE_LINE = `${JSON.stringify({
   },
 })}\n`;
 
+/** Codex's last event, with the tokens of its run. */
+export const CODEX_USAGE_LINE = `${JSON.stringify({
+  type: "turn.completed",
+  usage: { input_tokens: 120, cached_input_tokens: 7, output_tokens: 30 },
+})}\n`;
+
 /** What the suite's agent leaves for a conflict order. */
 export const conflictPlan = (edit: Fields = {}): Fields => ({
   files: {
@@ -279,6 +286,8 @@ export function planAgent(suite: Suite, plan: Fields): void {
   writeFileSync(join(suite.agentDir, "log.jsonl"), "");
   suite.model.plan = JSON.stringify(plan);
   suite.model.log.length = 0;
+  suite.model.asked.length = 0;
+  suite.model.answer = { status: 200, body: {}, headers: {} };
 }
 
 /** What a process was started with, or nothing when it is gone or another user's. */
@@ -296,14 +305,16 @@ const processes = (): string[] =>
 
 /**
  * Every process of an isolated attempt, by this host's own numbers: an agent
- * sees others. They carry the suite's model and an attempt's mark.
+ * sees others. They carry an attempt's mark, and the suite's model in their
+ * environment or, for Codex, the suite's places in their arguments.
  */
 export const isolatedProcesses = (suite: Suite): string[] =>
   processes().filter((pid) => {
     const env = startedWith(pid, "environ");
     return (
-      env.includes(`ANTHROPIC_BASE_URL=${suite.model.url}\0`) &&
-      env.includes("JIG_WORKER_ATTEMPT=")
+      env.includes("JIG_WORKER_ATTEMPT=") &&
+      (env.includes(`ANTHROPIC_BASE_URL=${suite.model.url}\0`) ||
+        startedWith(pid, "cmdline").includes(suite.scratch))
     );
   });
 
