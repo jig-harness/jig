@@ -456,10 +456,25 @@ describe("a runner that cannot work", () => {
     const untilMs = nowMs + 600_000;
     const { runners, told } = open(limits("rate-limited", untilMs));
     expect(await runners.ready(codex, signal)).toBeUndefined();
+    // The harness renews the sign-in by itself, which ends no limit.
+    utimesSync(auth, 1, 1);
     expect(runners.isUsable(codex)).toBe(false);
     nowMs = untilMs;
     expect(runners.isUsable(codex)).toBe(true);
     expect(told).toEqual([[{ runner: "codex", why: "limit", untilMs }], []]);
+  });
+
+  test.each([
+    ["1e999", 31 * 86_400_000],
+    ["-1e999", 60_000],
+    ["0.5", 60_000],
+  ])("is passed over for a sane time when it names %s", async (named, ms) => {
+    const said = limits("rate-limited", 7).replace(":7,", `:${named},`);
+    const { runners, told } = open(said);
+    expect(await runners.ready(codex, signal)).toBeUndefined();
+    expect(told).toEqual([
+      [{ runner: "codex", why: "limit", untilMs: nowMs + ms }],
+    ]);
   });
 
   test("with a failed sign-in is used again once that is renewed", async () => {

@@ -12,6 +12,8 @@ import { ProgramFailed, runTool } from "./process.ts";
 const UNKNOWN_MS = 3_600_000;
 /** The shortest time, also for a limit that says it is over already. */
 const SHORTEST_MS = 60_000;
+/** And the longest, whatever time was named. */
+const LONGEST_MS = 31 * 86_400_000;
 const LOOK_MS = 20_000;
 /** The name of Claude Code's sign-in in a file of environment variables. */
 export const CLAUDE_SIGN_IN = "CLAUDE_CODE_OAUTH_TOKEN";
@@ -97,7 +99,10 @@ export function openRunners(options: RunnersOptions) {
     reason: string,
     resetsAtMs = clock.now() + UNKNOWN_MS,
   ) {
-    const untilMs = Math.max(resetsAtMs, clock.now() + SHORTEST_MS);
+    const nowMs = clock.now();
+    const untilMs = Math.ceil(
+      Math.min(Math.max(resetsAtMs, nowMs + SHORTEST_MS), nowMs + LONGEST_MS),
+    );
     const { name } = runner;
     const stamp = stampOf(runner);
     skips.set(runner, { runner: name, why, untilMs, stamp });
@@ -110,8 +115,10 @@ export function openRunners(options: RunnersOptions) {
   function isUsable(runner: Runner): boolean {
     const skipped = skips.get(runner);
     if (!skipped) return true;
-    if (clock.now() < skipped.untilMs && stampOf(runner) === skipped.stamp)
-      return false;
+    // A renewed sign-in mends a failed one. It does not end a limit.
+    const isMended =
+      skipped.why === "sign-in" && stampOf(runner) !== skipped.stamp;
+    if (clock.now() < skipped.untilMs && !isMended) return false;
     skips.delete(runner);
     log("runner-back", { runner: runner.name });
     tell();

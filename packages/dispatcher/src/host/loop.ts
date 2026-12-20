@@ -123,13 +123,14 @@ export async function runHost(
     try {
       for (const offer of offers) {
         if (ending.aborted) break;
-        if (seats.open() === "" || config.isPaused()) {
+        const free = seats.open();
+        if (free === "" || config.isPaused()) {
           missed = {};
           break;
         }
         const taken = await attempts.take(offer);
         if (taken === "no-runner") {
-          missed ??= { unless: seats.open() };
+          missed ??= { unless: free };
           continue;
         }
         considered.add(offer.offerId);
