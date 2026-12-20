@@ -1,0 +1,15 @@
+{
+  "kind": "merge.wish",
+  "v": 1,
+  "id": "mw-2",
+  "payload": {
+    "workId": "w7",
+    "prNumber": 7,
+    "mode": "merge",
+    "expectedHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expectedBaseRef": "main",
+    "expectedEvidenceRevision": 81,
+    "protectedPathsDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "idempotencyKey": "merge:w7:2"
+  }
+}

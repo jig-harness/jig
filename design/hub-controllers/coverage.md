@@ -94,6 +94,9 @@ How to read the columns:
 | `OP-VIEW-13` | `request.show` | 1 | hub | cutover | `feed client-to-hub POST /feed/requests/show` `auth client-to-hub POST /feed/requests/show` `feed client-to-hub POST /mcp (tool hub_request_show)` | hub | R2 | R | owed | owed | owed |
 | `OP-VIEW-14` | `browser.personal.write` | 1 | outbound | cutover | `outbound client-to-source outbound` | hub (UI framing) / external forge and tracker | R2 | A | n/a | owed | owed |
 | `OP-VIEW-15` | `host.capacity` | 1 | hub | cutover | `feed client-to-hub POST /feed/fleet/hosts` `auth client-to-hub POST /feed/fleet/hosts` `feed client-to-hub POST /mcp (tool hub_host_capacity)` | hub | R3 | R | owed | owed | owed |
+| `OP-VIEW-16` | `merge.wish` | 1 | hub | deferred | `feed client-to-hub POST /feed/merge/wish` `auth client-to-hub POST /feed/merge/wish` | hub | E8 | K | n/a | deferred | deferred |
+| `OP-VIEW-17` | `merge.withdraw` | 1 | hub | deferred | `feed client-to-hub POST /feed/merge/withdraw` `auth client-to-hub POST /feed/merge/withdraw` | hub | E8 | K | n/a | deferred | deferred |
+| `OP-VIEW-18` | `merge.show` | 1 | hub | deferred | `feed client-to-hub POST /feed/merge/show` `auth client-to-hub POST /feed/merge/show` | hub | E8 | R | n/a | deferred | deferred |
 | `OP-HOST-01` | `host.feed` | 1 | hub | cutover | `host client-to-hub POST /v1/feed` | hub | M1 | R | owed | owed | owed |
 | `OP-HOST-02` | `host.ack` | 1 | hub | cutover | `host client-to-hub POST /v1/ack` `host client-to-hub POST /v1/feed` | hub | M2 | S | owed | owed | owed |
 | `OP-HOST-03` | `host.status` | 1 | hub | cutover | `host client-to-hub POST /v1/status` | hub | M2 | S | owed | not required | owed |
@@ -125,6 +128,7 @@ How to read the columns:
 | `OP-WORK-08` | `worker.evidence.refresh` | 1 | worker | cutover | `local worker-to-dispatcher stdio` | harness / dispatcher | M4 | R | n/a | not required | owed |
 | `OP-WORK-09` | `local.unmanaged.run` | 1 | worker | cutover | `local person-to-harness stdio` | harness | A4 | L | n/a | owed | owed |
 | `OP-WORK-10` | `worker.cancel` | 1 | worker | cutover | `local dispatcher-to-worker stdio` | harness / dispatcher | M4 | S | n/a | not required | owed |
+| `OP-WORK-11` | `merge.check` | 1 | worker | deferred | `local dispatcher-to-worker stdio` | harness / dispatcher | E8 | L | n/a | deferred | deferred |
 | `OP-EFF-01` | `effect.reserve` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/reserve` | hub | M3 | K | owed | lean: hub-admission | owed |
 | `OP-EFF-02` | `effect.consume` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/consume` | hub | M3 | A | `consume-admits-once`, `consume-merge-receipt-ends-at-deadline`, `consume-replayed`, `consume-expired-reservation`, `consume-past-expiry`, `consume-stale-revision`, `consume-superseded-grant`, `consume-without-proposal` | lean: hub-admission | owed |
 | `OP-EFF-03` | `effect.status` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/status` | hub | M3 | R | owed | owed | owed |
@@ -188,3 +192,4 @@ is served on.
 | E5 | [#3587](https://github.com/jig-harness/jig/issues/3587) | Shared organizational scaffolding bundles (deferred) |
 | E6 | [#3592](https://github.com/jig-harness/jig/issues/3592) | Offline verification-coverage, change-quality and learnings trials (deferred) |
 | E7 | [#3408](https://github.com/jig-harness/jig/issues/3408) | Shared account slot pools (deferred) |
+| E8 | [#3555](https://github.com/jig-harness/jig/issues/3555) | [Merging from the dashboard](../merge-from-dashboard.md), until it has an issue of its own (deferred) |

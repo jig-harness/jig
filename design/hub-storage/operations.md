@@ -65,6 +65,9 @@ retention. Neither a read nor replay of an outcome confers new authority.
 | `OP-VIEW-13` | `request.show` | R | Request ID, actor and scope | Return current control disposition |
 | `OP-VIEW-14` | `browser.personal.write` | A | Browser credential and target at source | One direct send attempt, resolve uncertainty at source, no hub credential or write |
 | `OP-VIEW-15` | `host.capacity` | R | Authorized hosts, reports and work | Seek capacity and scoped rolling metrics |
+| `OP-VIEW-16` | `merge.wish` | K | Pull request evidence, policy, `work.merge` and live wish | Work merge wish with its recovery epoch, at most one live per pull request |
+| `OP-VIEW-17` | `merge.withdraw` | K | Live wish and its merge effect | Work end the wish unless its effect is consumed |
+| `OP-VIEW-18` | `merge.show` | R | Pull request evidence, wish, check and grant | Compute the merge controls of the requested items |
 | `OP-HOST-01` | `host.feed` | R | Boot, grant and stream position | Return eligible events, host journals before acknowledgement |
 | `OP-HOST-02` | `host.ack` | S | Prior checkpoint and stream | Host advance checkpoint monotonically |
 | `OP-HOST-03` | `host.status` | S | Current boot and sample sequence | Host report, capacity observation and evaluation event |
@@ -96,6 +99,7 @@ retention. Neither a read nor replay of an outcome confers new authority.
 | `OP-WORK-08` | `worker.evidence.refresh` | R | Compatible snapshot and commit pair | Local immutable evidence replacement |
 | `OP-WORK-09` | `local.unmanaged.run` | L | Verified unmanaged proof under `OP-ID-11` and external claims | Standalone local records only, no hub admission |
 | `OP-WORK-10` | `worker.cancel` | S | Local run and prior cancellation | Persist cancellation, retain capacity until confirmed exit |
+| `OP-WORK-11` | `merge.check` | L | Local run, head and base | Persist the order before launch, then its verdict |
 | `OP-EFF-01` | `effect.reserve` | K | Lease, owner, evidence and target exclusivity | Work reservation and provisional locks |
 | `OP-EFF-02` | `effect.consume` | A | Pending invocation, live reservation and proposal | Work consume, anchor progress, possible start or send and retained locks |
 | `OP-EFF-03` | `effect.status` | R | Scoped reservation or caller reserve key | Return status only |

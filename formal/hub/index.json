@@ -2212,6 +2212,42 @@
       "issue": "#3690"
     },
     {
+      "id": "OP-VIEW-16",
+      "kind": "merge.wish",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "9a182e146e64a2177a997cba52efb6847f674685dc41aaa4c3216eca63ae3344",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
+      "unchangedReason": "Nothing serves these operations yet; the build that adds them decides whether a model covers withdrawal against sending."
+    },
+    {
+      "id": "OP-VIEW-17",
+      "kind": "merge.withdraw",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "945f8c768979916be96ece3a936bc7b31bb18d638a9398bf96af3377d9f92fa2",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
+      "unchangedReason": "Nothing serves these operations yet; the build that adds them decides whether a model covers withdrawal against sending."
+    },
+    {
+      "id": "OP-VIEW-18",
+      "kind": "merge.show",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "92050ef5e2dfb37a3401671a072ec1fa313c1a4d9abf4bc4fb6a13785b046456",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
+      "unchangedReason": "Nothing serves these operations yet; the build that adds them decides whether a model covers withdrawal against sending."
+    },
+    {
       "id": "OP-WORK-01",
       "kind": "harness.handshake",
       "version": 1,
@@ -2313,6 +2349,18 @@
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Local boundary, telemetry or removed route: no multi-step authority; the matrix requires subprocess and hostile-input tests, not a model."
+    },
+    {
+      "id": "OP-WORK-11",
+      "kind": "merge.check",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "2835963aead24fdc5f9397a39c9f236a4802e6e54a3e5c043cb0dd1f1559b527",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
+      "unchangedReason": "Nothing serves these operations yet; the build that adds them decides whether a model covers withdrawal against sending."
     }
   ]
 }

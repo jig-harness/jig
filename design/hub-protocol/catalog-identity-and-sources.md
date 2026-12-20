@@ -893,3 +893,45 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Transport / Route & Proof:** `POST /feed/fleet/hosts` (`feed`/`auth`) & `POST /mcp` (`hub_host_capacity`)
 - **Limits, Timeouts & Retries:** Response max 1 MiB; 2s deadline; safe idempotent retry; grant change between page construction and reply emission fails closed with `403 grant-changed`
 - **Coded failure modes:** `invalid-request`, `cursor-invalid`, `unauthorized`, `token-revoked`, `outside-scope`, `grant-stale`, `grant-changed`, `rate-limited`, `recovery-paused`, `internal-defect`
+
+### `OP-VIEW-16` — `merge.wish` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `later`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`. The `jig hub` command line and MCP have no such verb
+- **Hub instance / Subject:** Listener-bound `instanceId` · one pull request of one `workId`
+- **Permission:** The `work.merge` viewer capability, which the build adds to `viewerCapability`; `work.operate` does not include it. `principalKind: human` through the person's own dashboard session: a service token, a command-line token and an MCP token get `403 outside-scope`
+- **Preconditions:** Same-origin session with exact `Origin` and `X-Jig-Csrf`; `expectedHeadSha`, `expectedBaseRef` and `expectedEvidenceRevision` still current (`409 stale-revision`); `mode` still offered by the repository's policy (`409 stale-revision`); for a change to protected paths, `mode` is not `when-ready` and `protectedPathsDigest` equals the digest shown (`403 effect-forbidden`); a merge identity is set up (`403 effect-forbidden`); no live wish and no unresolved merge for this pull request (`409 exclusivity-held`); no stop on the work (`409 work-stopped`)
+- **State transition / Durable decision point:** Records one [merge wish](../../GLOSSARY.md#merge-wish) with its mode, head, base, actor, time limit and recovery epoch, and returns `request.recorded`. The wish is an instruction to the Hub, never a permission to merge: each merge still needs `effect.reserve` and `effect.consume` (`OP-EFF-05`) against evidence read for it
+- **Allowed effects:** Offers a merge check (`OP-WORK-11`) and then one `pr.merge` at the wished head. A `when-ready` wish follows new heads that Jig itself pushed
+- **Transport / Route & Proof:** `POST /feed/merge/wish` (`feed`/`auth`)
+- **Limits, Timeouts & Retries:** Body max 8 KiB; 2s deadline; safe retry with the same `idempotencyKey`. A `merge` or `check-and-merge` wish ends after 1 hour, a `when-ready` wish after 7 days
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `csrf-failed`, `outside-scope`, `grant-stale`, `not-found`, `stale-revision`, `effect-forbidden`, `exclusivity-held`, `work-stopped`, `key-reused`, `rate-limited`, `hub-busy`, `recovery-paused`, `internal-defect`
+
+### `OP-VIEW-17` — `merge.withdraw` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `later`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
+- **Hub instance / Subject:** Listener-bound `instanceId` · the `requestId` of one merge wish
+- **Permission:** `work.merge` or `work.operate` on the repository, `principalKind: human`; anyone who may stop the work may withdraw another person's wish
+- **Preconditions:** Same-origin session with exact `Origin` and `X-Jig-Csrf`. No expected revision, so a moving pull request never blocks a withdrawal
+- **State transition / Durable decision point:** Ends the wish with the reason `withdrawn` and returns `request.recorded`. Withdrawal and `effect.consume` commit in the same partition, so one of them comes first: once the merge effect is consumed the answer is `409 already-consumed`. A wish that has already ended returns `request.recorded` again
+- **Allowed effects:** Cancels a running merge check through `OP-WORK-10` and abandons an unconsumed reservation through `OP-EFF-08`
+- **Transport / Route & Proof:** `POST /feed/merge/withdraw` (`feed`/`auth`)
+- **Limits, Timeouts & Retries:** Body max 4 KiB; 2s deadline; safe retry with the same `idempotencyKey`
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `csrf-failed`, `outside-scope`, `grant-stale`, `not-found`, `already-consumed`, `key-reused`, `rate-limited`, `hub-busy`, `recovery-paused`, `internal-defect`
+
+### `OP-VIEW-18` — `merge.show` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `later`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
+- **Hub instance / Subject:** Listener-bound `instanceId` · up to 50 `workId`s
+- **Permission:** `work.read`. A viewer without `work.merge` gets `button: "none"`, `whenReady: "unavailable"` and `unavailable: "not-permitted"`, with the waiting reasons still shown
+- **Preconditions:** 1 to 50 distinct `workIds`
+- **State transition / Durable decision point:** Read-only answer `merge.status` with one `mergeControl` for each pull request of the requested items: the button and switch on offer, what it waits for, the protected paths it changes, its live or most recent wish and its last merge check with whether that still holds (`current`)
+- **Allowed effects:** Display only. A shown button admits nothing; `merge.wish` evaluates everything again
+- **Transport / Route & Proof:** `POST /feed/merge/show` (`feed`/`auth`). The app asks again when a row's `evidenceRevision` changes, so no feed message changes
+- **Limits, Timeouts & Retries:** Response max 1 MiB; 2s deadline; safe idempotent retry. Items the grant does not cover are left out
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `outside-scope`, `grant-stale`, `rate-limited`, `recovery-paused`, `internal-defect`
