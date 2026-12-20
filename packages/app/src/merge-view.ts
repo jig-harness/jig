@@ -65,17 +65,13 @@ function linesCell({ lines }: Candidate, most: number): HTMLElement {
   );
 }
 
-/** A priority somebody set. One that is unset or unknown is left out. */
-function priorityLabel(priority: number | null | undefined) {
-  const [, label] = priorityName(priority);
-  return label === "Unknown" || label === "Unset" ? undefined : label;
-}
-
 function change({ row, priority }: Candidate, selected: boolean): HTMLElement {
   const title = recordTitle(row, relayHref("merge", row.workId));
+  const open = h("span", "open-merge", "View details", icon("open", 14));
+  open.setAttribute("aria-hidden", "true");
   if (selected) title.setAttribute("aria-current", "true");
   const identity = recordIdentity(row);
-  const label = priorityLabel(priority);
+  const label = priorityName(priority)?.[1];
   if (label)
     identity.append(
       h(
@@ -85,7 +81,7 @@ function change({ row, priority }: Candidate, selected: boolean): HTMLElement {
         h("span", "sr-only", " priority"),
       ),
     );
-  return h("div", "record-name", title, identity);
+  return h("div", "record-name", title, open, identity);
 }
 
 const className = (base: string, selected: boolean) =>
@@ -169,7 +165,9 @@ function reason({
     ` ranks first ${paged ? "on this page " : ""}`,
   );
   const by = other && compare(first, other).by;
-  const ranks = [first, other].map((entry) => priorityLabel(entry?.priority));
+  const ranks = [first, other].map(
+    (entry) => priorityName(entry?.priority)?.[1],
+  );
   if (other && by === "priority" && ranks.every(Boolean)) {
     const [before, after] = ranks.map((rank) => rank?.toLowerCase());
     said.append(

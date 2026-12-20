@@ -1,6 +1,8 @@
 // Scope: how Work looks at one item: its line in the table, the bar that finds
 // it, the details beside it, and what both say where the Hub says nothing.
 import { expect, test } from "bun:test";
+import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
+import { createHash } from "node:crypto";
 import type { ViewerRowUpdate, WorkListRequest } from "@jig/protocol/contract";
 import { Frame, QuickLinks } from "../frame.ts";
 import type { LiveState } from "../live-viewer.ts";
@@ -32,15 +34,15 @@ const line = (row: ViewerRowUpdate, hosts = new Map<string, string>()) =>
 const cell = (row: ViewerRowUpdate, name: string) =>
   line(row).querySelector(`.record-${name}`)?.textContent;
 
-test("a line tells no priority from one the tracker does not state", () => {
+test("a line names a priority only where one is set", () => {
   const said = (priority?: number | null) =>
     cell(
       { ...issue, ...(priority === undefined ? {} : { priority }) },
       "priority",
     );
   expect([undefined, null, 1, 2, 3, 4].map(said)).toEqual([
-    "? Unknown priority",
-    "○ Unset priority",
+    "",
+    "",
     "⇈ Urgent priority",
     "▴ High priority",
     "◆ Medium priority",
@@ -229,6 +231,89 @@ async function details(row: ViewerRowUpdate) {
   show();
   return { view, show, fixture };
 }
+
+test("the priorities have a column only while a line has one", async () => {
+  const { fixture, list } = await openList();
+  const results = () => list.root.querySelector(".results-panel");
+  const first = () =>
+    list.root.querySelector("[aria-label='Sort order'] option")?.textContent;
+  const serve = async (row: ViewerRowUpdate) => {
+    fixture.viewer.list = async () => ({
+      ...scope,
+      items: [row],
+      page: snapshot.page,
+    });
+    list.update(fixture.rows(row), undefined);
+    await until(() => results()?.getAttribute("aria-busy") === "false");
+  };
+  await serve({ ...issue, priority: null });
+  expect(results()?.classList.contains("unranked")).toBe(true);
+  expect(first()).toBe("Default order");
+  await serve({ ...issue, priority: 1, evidenceRevision: 4 });
+  expect(results()?.classList.contains("unranked")).toBe(false);
+  expect(first()).toBe("Priority first");
+  list.dispose();
+});
+
+test("passing over items quickly asks the Hub for the last one only", async () => {
+  const rows = ["w1", "w2", "w3"].map((workId) => ({ ...issue, workId }));
+  const fixture = await writesFixture();
+  fixture.rows(...rows);
+  const asked: string[] = [];
+  const viewer = Object.create(fixture.viewer, {
+    state: { value: fixture.state },
+    show: {
+      value: (workId: string) => {
+        asked.push(workId);
+        return new Promise(() => undefined);
+      },
+    },
+  });
+  const view = new WorkDetail(
+    viewer,
+    new WorkActions(fixture.viewer, fixture.writes),
+  );
+  for (const { workId } of rows) {
+    view.update(fixture.state, { section: "work", workId });
+    // A key held down leaves the page its turn between two rows.
+    await new Promise((done) => setTimeout(done));
+  }
+  // What the list already knows stands there at once.
+  expect(view.root.querySelector("h2")?.textContent).toBe(issue.title);
+  await until(() => asked.includes("w3"));
+  expect(asked).toEqual(["w1", "w3"]);
+  view.dispose();
+});
+
+test("a removed row loses its approval controls immediately", async () => {
+  const { view, show, fixture } = await details(issue);
+  const preview = {
+    commit: "a".repeat(40),
+    title: "Work result",
+    body: "Ready for review",
+    files: ["README.md"],
+    protectedFiles: [],
+  };
+  fixture.viewer.publication = async () => ({
+    ...scope,
+    attempt: 1,
+    preview: {
+      ...preview,
+      digest: `sha256:${createHash("sha256").update(publicationPreviewBytes(preview)).digest("hex")}`,
+    },
+    canApprove: true,
+    canWithdraw: false,
+  });
+  const button = () => view.root.querySelector(".publication-review button");
+  show();
+  await until(() => button() !== null);
+  show(fixture.rows());
+  try {
+    expect(button()).toBeNull();
+  } finally {
+    view.dispose();
+  }
+});
 
 test("the details say what the Hub does not report, and stay as opened", async () => {
   const { view, show, fixture } = await details(issue);

@@ -8,6 +8,7 @@ import { EpicView } from "./epic-view.ts";
 import { FleetHealth } from "./fleet-health.ts";
 import { Frame, QuickLinks, themeControl } from "./frame.ts";
 import { InboxView, unasked } from "./inbox-view.ts";
+import { Keyboard, LetterKeys } from "./keyboard.ts";
 import { type LiveState, LiveViewer } from "./live-viewer.ts";
 import { deviceUnlock } from "./local-unlock.ts";
 import { mergeStatus } from "./merge-evidence.ts";
@@ -15,6 +16,7 @@ import { SearchPalette } from "./palette.ts";
 import { PersonalWrites } from "./personal-write.ts";
 import { ViewerProtocol } from "./protocol.ts";
 import { relayHref, relayRoute, type Section } from "./routes.ts";
+import { destinations } from "./shortcuts.ts";
 import { onWake } from "./wake.ts";
 import { WorkActions } from "./work-actions.ts";
 import { WorkDetail } from "./work-detail.ts";
@@ -102,7 +104,16 @@ function mountRelay(
   const apple = /Mac|iPhone|iPad/.test(navigator.platform);
   const frame = new Frame(themeControl(signal), apple ? "⌘ K" : "Ctrl K");
   const { find } = frame;
-  const palette = new SearchPalette(viewer, find);
+  const letters = new LetterKeys(storage);
+  /** A Hub without feeds has Work and no other list. */
+  const pages = () =>
+    Object.values(destinations).filter(
+      (page) =>
+        state.view?.listed === undefined ||
+        page === "work" ||
+        page === "account",
+    );
+  const palette = new SearchPalette(viewer, find, pages, letters);
   const skip = link("Skip to main content", "#relay-main", "skip-link");
   const heading = h("span", "");
   const count = h("span", "heading-count");
@@ -139,7 +150,6 @@ function mountRelay(
     },
     { signal },
   );
-  root.replaceChildren(skip, frame.root, main, palette.root);
   let route = relayRoute(location.hash);
   let state = viewer.state;
   let content: { root?: HTMLElement; dispose(): void } | undefined;
@@ -304,6 +314,12 @@ function mountRelay(
     detailUpdate();
   }
 
+  /** Beside its list an item scrolls on its own, and the next starts at its top. */
+  function showTop() {
+    const panel = grid.querySelector<HTMLElement>(".work-detail");
+    if (panel) panel.scrollTop = 0;
+  }
+
   /** Credentials follow the last person and Hub seen, across a reconnect. */
   function bindCredentials() {
     const { authority } = state;
@@ -311,6 +327,35 @@ function mountRelay(
       writes.bind(authority.principalKind === "human" ? authority : undefined);
   }
 
+  const keyboard = new Keyboard(
+    {
+      grid,
+      pages,
+      layout: () => {
+        const own = ownPage.get(route.section)?.matches;
+        return own === false
+          ? "split"
+          : own && route.workId
+            ? "detail"
+            : "list";
+      },
+      preview: (href) => {
+        history.replaceState(history.state, "", href);
+        route = relayRoute(href);
+        paint();
+        showTop();
+      },
+      open: (href) => {
+        location.hash = href;
+      },
+      find: () => {
+        if (!find.hidden) palette.open();
+      },
+    },
+    letters,
+    signal,
+  );
+  root.replaceChildren(skip, frame.root, main, palette.root, keyboard.root);
   rebuild();
   const unsubscribeVault = vault.subscribe(() => paint());
   const unsubscribeWrites = writes.subscribe(() => paint());
@@ -338,6 +383,7 @@ function mountRelay(
       route = relayRoute(location.hash);
       if (route.section !== prior.section || route.epicId !== prior.epicId) {
         rebuild();
+        scrollTo(0, 0);
       }
       paint();
       const opener =
@@ -346,6 +392,7 @@ function mountRelay(
               ({ dataset }) => dataset.focus === prior.workId,
             )
           : undefined;
+      if (route.workId !== prior.workId) showTop();
       if (route.workId) {
         const panel = grid.querySelector<HTMLElement>(".work-detail");
         panel?.focus({ preventScroll: true });
@@ -360,21 +407,6 @@ function mountRelay(
       ) {
         // Choosing a host keeps focus on the filter or card that chose it.
         title.focus({ preventScroll: true });
-      }
-    },
-    { signal },
-  );
-  window.addEventListener(
-    "keydown",
-    (event) => {
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        event.key.toLowerCase() === "k" &&
-        !find.hidden
-      ) {
-        event.preventDefault();
-        palette.open();
       }
     },
     { signal },
