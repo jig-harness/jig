@@ -286,10 +286,11 @@ export class WorkDetail {
     const changed = moved || state.dataVersion !== this.#state.dataVersion;
     // What the item showed stays through changes to other lines, or its
     // place moves under the reader's pointer with each one. A change to the
-    // item itself leaves nothing of its last version.
+    // item itself, or its leaving the feed, leaves nothing of what it was.
     const row = id ? state.view?.rows.get(id) : undefined;
+    const listed = !!id && !!this.#state.view?.rows.has(id);
     const shown = this.#show?.row;
-    if (moved || (row && shown && !sameVersion(row, shown)))
+    if (moved || (shown && (row ? !sameVersion(row, shown) : listed)))
       this.#show = undefined;
     if (changed) {
       this.#extra = undefined;

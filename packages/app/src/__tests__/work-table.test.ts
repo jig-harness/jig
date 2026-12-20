@@ -437,8 +437,11 @@ test("the details keep what they showed while a change is read again", async () 
   expect(said()).not.toContain("Active attempt");
   reads[2]?.(4, { ...issue, evidenceRevision: 5 });
   await until(() => said()?.includes("Active attempt 4") ?? false);
-  // Another item never shows the one before it.
+  // An item that leaves the feed shows nothing it said while there.
   const other = { ...issue, workId: "issue:2", issueKey: "13" };
+  show(fixture.rows(other));
+  expect(said()).not.toContain("Active attempt");
+  // Another item never shows the one before it.
   view.update(fixture.rows(issue, other), {
     section: "work",
     workId: other.workId,
