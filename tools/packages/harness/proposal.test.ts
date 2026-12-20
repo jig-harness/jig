@@ -136,6 +136,7 @@ describe.skipIf(
       files,
       { patch: "one", "review-reply": "at most one", evidence: "any" },
       { "review-reply": (value) => JSON.stringify(value) === '{"replies":[]}' },
+      [],
     );
 
   test("are measured by the harness, and structured ones read", () => {

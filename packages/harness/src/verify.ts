@@ -3,7 +3,7 @@
 // through bounded non-blocking reads, captures the identity of everything it
 // verified, and returns a handoff that revalidates that identity, and the
 // selected tool and plugin, synchronously immediately before the agent starts.
-import { checkoutRules, verifyCheckout } from "./checkout.ts";
+import { type CheckedOut, checkoutRules, verifyCheckout } from "./checkout.ts";
 import { type Installed, managedProblem, toolSetDrift } from "./installed.ts";
 import type { Prepared } from "./prepare.ts";
 import type { Order } from "./protocol.ts";
@@ -17,6 +17,8 @@ export interface VerifiedLaunch {
   confirm(checkpoint?: Checkpoint): Ending | undefined;
   /** A digest of what the checkout accepted below the installed dependency directories. */
   readonly dependencies: string;
+  /** The git directories, the commit and the branch that were verified. */
+  readonly binding: CheckedOut;
 }
 
 /**
@@ -46,6 +48,7 @@ export async function verifyLaunch(
     const { tool } = prepared;
     return ok({
       dependencies: checkout.value.dependencies,
+      binding: checkout.value.binding,
       confirm: (at?: Checkpoint): Ending | undefined => {
         try {
           checkPoint(at);
