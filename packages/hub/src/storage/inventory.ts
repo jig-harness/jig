@@ -279,7 +279,8 @@ function loggedSize(stored: object): number {
 
 /** What settling a row adds to the recovery entry. A mark logs the row before
  * and after. A removal logs it once with all that goes with it, and each link
- * again in the event that retracts it. */
+ * again in the event that retracts it. The deletion marker and the notice to
+ * work are left out: they take a few KiB for each row, whatever it holds. */
 function settledSize(tx: Queries, stored: StoredRow, removes: boolean): number {
   if (!removes) return 2 * loggedSize(stored);
   const { p, item } = stored;
@@ -291,7 +292,7 @@ function settledSize(tx: Queries, stored: StoredRow, removes: boolean): number {
   );
   return [stored, ...facets, ...links, ...links]
     .map(loggedSize)
-    .reduce((total, size) => total + size);
+    .reduce((total, size) => total + size, 0);
 }
 
 /** Settle a bounded part of what a complete scan says about its scope: remove
