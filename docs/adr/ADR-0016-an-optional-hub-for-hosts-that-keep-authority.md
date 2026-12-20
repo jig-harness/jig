@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.12"
-last_updated: 2026-12-16
+version: "1.13"
+last_updated: 2026-12-20
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -454,6 +454,127 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2026-12-20 · The recovery log is a SQLite file by default (v1.13)
+
+Touches *Share storage behavior across databases* in the
+[hosted application amendment](#2026-12-16--hosted-application-and-managed-mode-v111)
+and the recovery service in
+[design/hub-application.md](../../design/hub-application.md#deployment-and-recovery).
+The Hub's database is one SQLite file. Its
+[recovery log](../../design/hub-storage/README.md#restore-and-transfer)
+has one built adapter, which needs a PostgreSQL primary and a synchronous
+standby. The design allowed another append service. The installed Hub
+currently needs both servers, which is too much for one person or a
+small team.
+
+The maintainer accepted these limits on 2026-12-20:
+
+- One disk is enough until a copy on a second disk exists, and a Hub is
+  never started from a snapshot of a whole disk or virtual machine.
+- Agents run where they cannot open the log.
+- Every installation is provisioned fresh. No tool moves a log.
+
+**The default log will be a second SQLite file beside the Hub, with no
+database server.** It will implement the existing
+[port](../../packages/hub/src/recovery-log/port.ts) and pass the port's
+contract tests. Tests that damage a closed log will expect its earlier
+refusal as a replaced file, instead of the code for the damaged entry.
+The PostgreSQL adapter stays, chosen by configuration. PostgreSQL will be
+offered to teams for both stores together
+([#3584](https://github.com/jig-harness/jig/issues/3584),
+[#3808](https://github.com/jig-harness/jig/issues/3808)).
+
+A throw-away implementation was tested on 2026-12-20, on one Linux
+machine with ext4 on a solid-state disk:
+
+| Question | Result |
+| --- | --- |
+| Can an old Hub write after a newer fence? | No, in 120 races, 60 of them with a process that was frozen and then woken. A process frozen while it holds the write lock makes the next start refuse until it ends. |
+| Does an acknowledged entry survive? | Yes, through 300 forced kills and 2,094 simulated states of the disk after a power cut. The simulation keeps what was synced and any part of the rest. With weaker syncing it lost entries. |
+| What does an append cost? | 0.9 ms at the 95th percentile, against 3.1 ms for PostgreSQL with its standby on the same disk. |
+| Which tested rollbacks stop a start? | An older database or an older log. Copying both back as files also stops a start when the file checks are enabled. |
+
+Not tested: a real power cut, a network file system, a second physical disk,
+and the installed program on this log. The test ran the Hub's own storage and
+recovery code.
+
+**What the file must enforce, because no server does:**
+
+- Check the fence inside each write transaction and hold the write lock
+  while signing.
+- Use write-ahead logging with full synchronization, and read both
+  settings back at start. Sync the directory after creating the file.
+- Never create a missing log at start. Only provisioning creates one.
+- Record the file's identity (inode and creation time) in the log, and
+  its last own change in a note beside it. Refuse a moved, copied or
+  replaced file at start, and stop a serving Hub at its next append or
+  signature. Without these checks two Hubs served at once, and a copy
+  written over an open log destroyed it. Mark the note before moving the
+  write-ahead log into the main file, or a crash there looks like a copy.
+- Refuse a network file system, and a file that another account owns or
+  can open.
+- Overwrite purged evidence and empty the write-ahead log after a purge.
+  Deleted text otherwise stays in the file.
+- Stop on a full disk, an input or output error, or a missing file, and
+  name the cause and the file.
+
+**What it gives up compared with PostgreSQL and a standby:**
+
+- **Loss of the disk loses the log.** A database backup needs the log to
+  be opened, so it cannot bring the Hub back alone. The operator starts a
+  new instance, enrolls the hosts again and settles open work by hand.
+- **A snapshot of the whole disk or virtual machine rolls back both files
+  unnoticed.** With file checks disabled, the rollback test started with
+  3 of 7 decisions. A whole-disk or virtual-machine snapshot also rolls
+  back the file identity and change records, so the checks cannot detect
+  it. The Hub could start work twice or accept a revoked host. The operator
+  must never start a Hub from such a snapshot. The
+  [recovery model](../../formal/hub/index.json) assumes an independent log.
+- **The Hub's own account can rewrite the log.** The PostgreSQL writer role
+  cannot change an entry. The separation of writer and operator is already
+  weak there, because one account reads both connection files at start. In
+  SQLite the running Hub will hold a handle without the operation that
+  moves the fence, triggers will refuse changed entries, and the file will
+  be private to the service account. This prevents mistakes, not a hostile
+  process under that account. Agents must run where they cannot open it.
+- **A disk that hangs also hangs the Hub**, without the adapter's 5-second
+  limit. The Hub's own database has the same weakness today.
+
+**A second copy will be optional and synchronous.** It will sit on another
+disk, be synced before the answer, and stop the Hub when it fails, as a lost
+standby does. A start will refuse a log that is behind its copy, so the copy
+covers both the lost disk and the rollback of both files. It must not be part
+of the same snapshot. Syncing a second file on the same test disk raised
+append latency at the 95th percentile to 1.4 ms. A copy streamed afterwards
+can lack the last acknowledged entries, so it will not count as protection. Until the copy
+exists, the documentation must promise only: safe against crashes, power cuts
+and a damaged or restored database, on one disk.
+
+**Start fresh instead of moving a log.** Both engines compute the same entry
+digests, and a log copied row by row from PostgreSQL verified in SQLite. A
+supported move still needs a stop, a new fence, verification and tests. The
+only installation will be provisioned anew, so none will be built.
+
+**Alternatives.**
+
+- **Keep PostgreSQL required.** Right for a team that already runs it. It
+  costs a small installation two servers.
+- **PostgreSQL for both stores.** Rejected for now. The Hub's storage makes
+  each decision in a synchronous SQLite transaction, so all of it would
+  change, and a personal Hub would still need a server. That both stores must
+  be separate is no argument against it: the default has two stores as well,
+  and two databases on one server survive the restore of one of them just as
+  two files do. For a team it is the better target, which is why PostgreSQL
+  will cover both.
+- **An append-only text file.** Rejected: evidence must be erasable, and
+  locking, torn writes and checks for duplicates would have to be rebuilt.
+- **No separate log.** Rejected: restoring a backup would silently forget
+  decisions.
+
+**Reverses if** a second person or a customer depends on an installation
+without a second copy, agents must run under the Hub's own account, or the
+Hub must run on two machines at once.
 
 ### 2026-12-16 · Remaining App-covered tick reads served from the hub (v1.12)
 
