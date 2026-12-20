@@ -30,7 +30,7 @@ from, beneath the case's own records.
 | `given`, `clockMs` | The hub's state before the request, as tables of records, and the controlled clock. |
 | `caller`, `request` | Who sends it and the message. A route selects a suboperation or names a retired endpoint. Webhook calls carry the native body and assume the authentication layer has supplied its verification result. |
 | `expect.status`, `expect.reply` | The answer: every field, its value and its type. A value the hub chooses is matched by `{ "$type": … }` or `{ "$pattern": … }`; adding `"$as": "<name>"` requires every value matched under that name to be the same, so a reply and the record it describes carry one identifier. |
-| `expect.state` | Every record the request changes, as `table/key` and the record afterwards. Any other change fails. |
+| `expect.state` | Every record the request changes, as `table/key` and the record afterwards. Any other change fails. A stored hex digest can be matched against the SHA-256 of an earlier bound string using `{ "$sha256Of": "name" }`. |
 | `expect.effects`, `expect.forbidden` | The effects in order (recovery-log appends, feed events), and the effect kinds that must never happen. |
 | `catches` | The deliberate faults this case must catch. |
 

@@ -113,7 +113,8 @@ export function caseSubject(
             path,
             listener,
             direction: "client-to-hub",
-            body: JSON.stringify(invocation.body),
+            body:
+              invocation.body === null ? "" : JSON.stringify(invocation.body),
           },
           {
             caller: invocation.caller,

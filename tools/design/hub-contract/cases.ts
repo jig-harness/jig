@@ -264,7 +264,7 @@ export interface RegistryEntry {
 
 export interface Protocol {
   readonly registry: ReadonlyMap<string, RegistryEntry>;
-  readonly suboperations: readonly Signature[];
+  readonly signatures: readonly Signature[];
   readonly workflows: ReadonlySet<string>;
   /** The workflows each operation relies on, from its hand-written mapping. */
   readonly operationWorkflows: ReadonlyMap<string, ReadonlySet<string>>;
@@ -365,7 +365,7 @@ export function loadProtocol(root: string): Protocol {
   };
   return {
     registry,
-    suboperations: signatures.filter((s) => s.suboperation),
+    signatures,
     workflows: workflowIds,
     operationWorkflows: mapping.map,
     validate,
@@ -460,25 +460,22 @@ export function registryEntry(
   protocol: Protocol,
 ): RegistryEntry | undefined {
   const parent = protocol.registry.get(c.operation.opId);
-  if (!c.request.route || !parent) return parent;
-  const sub = protocol.suboperations.find(
-    (signature) =>
-      signature.opId === c.operation.opId &&
-      (signature.name === c.operation.kind ||
-        signature.routeName === c.operation.kind) &&
-      signature.endpoints.some(
-        (endpoint) =>
-          endpoint.route === c.request.route &&
-          endpoint.listener === c.operation.audience,
-      ),
+  const route = c.request.route;
+  if (!route || !parent) return parent;
+  const { opId, kind, audience } = c.operation;
+  const onRoute = protocol.signatures.filter((signature) =>
+    signature.endpoints.some(
+      (endpoint) => endpoint.route === route && endpoint.listener === audience,
+    ),
   );
-  if (!sub) return parent;
-  return {
-    ...sub,
-    kind: c.operation.kind,
-    route: c.request.route,
-    audience: c.operation.audience,
-  };
+  if (parent.route === "retired" && onRoute.length === 0) return parent;
+  const signature = onRoute.find(
+    (s) =>
+      s.opId === opId &&
+      (s.name === kind || (s.suboperation && s.routeName === kind)),
+  );
+  if (!signature) return undefined;
+  return { ...signature, kind, route, audience };
 }
 
 /** How a case's mapping to the protocol and workflows fails, if it does. */
@@ -488,7 +485,14 @@ export function mappingIssues(
   root: string,
 ): string[] {
   const entry = registryEntry(c, protocol);
-  if (!entry) return [`${c.id}: ${c.operation.opId} is not in the registry`];
+  if (!entry) {
+    const { opId, audience } = c.operation;
+    return protocol.registry.has(opId)
+      ? [
+          `${c.id}: ${opId} has no matching signature at ${c.request.route} on ${audience}`,
+        ]
+      : [`${c.id}: ${opId} is not in the registry`];
+  }
   return [
     ...identityIssues(c, entry),
     ...workflowIssues(c, protocol),

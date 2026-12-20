@@ -309,10 +309,10 @@ function workList(ctx: Context): Observation {
   const selected = (row: Row) =>
     !Array.isArray(hostIds) ||
     (hostIds.includes(row.hostId) && ctx.scoped(ctx.viewer.fleet, row.hostId));
-  const rows = ctx.rows("work");
-  const items = rows
-    .filter((row) => ctx.scoped(ctx.viewer.read, row.repo) && selected(row))
-    .map((row) => record(row.view));
+  const rows = ctx
+    .rows("work")
+    .filter((row) => ctx.scoped(ctx.viewer.read, row.repo) && selected(row));
+  const items = rows.map((row) => record(row.view));
   const watermark = Math.max(
     0,
     ...rows.map((row) => Number(row.evidenceRevision)),

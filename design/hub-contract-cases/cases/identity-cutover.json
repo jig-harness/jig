@@ -54,7 +54,7 @@
               "repositories": ["sandbox/app"],
               "queues": []
             },
-            "challenge": "fixture_challenge"
+            "challenge": "Zml4dHVyZV9jaGFsbGVuZ2VfMQ"
           }
         }
       },
@@ -73,7 +73,8 @@
               "$as": "join"
             },
             "pollToken": {
-              "$type": "string"
+              "$type": "string",
+              "$as": "poll"
             },
             "userCode": {
               "$pattern": "^[A-Z0-9]{8}$"
@@ -83,7 +84,7 @@
             },
             "pollIntervalMs": 3000,
             "expiresAtMs": 1765901100000,
-            "challenge": "fixture_challenge"
+            "challenge": "Zml4dHVyZV9jaGFsbGVuZ2VfMQ"
           }
         },
         "state": {
@@ -95,7 +96,7 @@
             "status": "pending",
             "expiresAtMs": 1765901100000,
             "pollTokenDigest": {
-              "$pattern": "^[a-f0-9]{64}$"
+              "$sha256Of": "poll"
             }
           }
         },
@@ -135,7 +136,7 @@
           "payload": {
             "joinId": "55555555555555555555555555555555",
             "pollToken": "different_fixture_token",
-            "challenge": "fixture_challenge"
+            "challenge": "Zml4dHVyZV9jaGFsbGVuZ2VfMg"
           }
         }
       },
@@ -197,7 +198,7 @@
           "id": "redeem-from-before-restore",
           "payload": {
             "joinGrantToken": "fixture_approval",
-            "redeemChallenge": "fixture_challenge",
+            "redeemChallenge": "Zml4dHVyZV9jaGFsbGVuZ2VfMw",
             "initialIncarnation": "inc-1",
             "hostKeyFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "encryptionKeyFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -518,12 +519,7 @@
         "via": "cli"
       },
       "request": {
-        "body": {
-          "kind": "health.check",
-          "v": 1,
-          "id": "health-feed-hides-foreign-hold",
-          "payload": {}
-        },
+        "body": null,
         "route": "GET /health"
       },
       "expect": {
@@ -591,12 +587,7 @@
         "recoveryEpoch": 2
       },
       "request": {
-        "body": {
-          "kind": "health.check",
-          "v": 1,
-          "id": "health-host-hides-foreign-hold",
-          "payload": {}
-        },
+        "body": null,
         "route": "POST /v1/health"
       },
       "expect": {

@@ -188,10 +188,7 @@
               {
                 "leaseId": "44444444444444444444444444444444",
                 "status": "renewed",
-                "leaseExpiresAtMs": {
-                  "$type": "integer",
-                  "$as": "renewed"
-                }
+                "leaseExpiresAtMs": 1765900800000
               }
             ]
           }
@@ -202,10 +199,7 @@
             "incarnation": "inc-1",
             "workId": "w8",
             "attempt": 1,
-            "expiresAtMs": {
-              "$type": "integer",
-              "$as": "renewed"
-            }
+            "expiresAtMs": 1765900800000
           }
         },
         "effects": [
@@ -723,7 +717,7 @@
               "limit": 2,
               "nextCursor": null,
               "hasMore": false,
-              "watermarkRevision": 81,
+              "watermarkRevision": 0,
               "totalEstimate": 0
             },
             "grantRevision": 11,
