@@ -357,6 +357,54 @@ A fact the source never stated is left out of the row. A history that was not
 delivered in full says so: in `approvalHistory.coverage` for a pull request
 whose approval is known, and in the `reason` of `work.show` otherwise.
 
+#### The feed of Work and Merge
+
+`viewer.snapshot` gives the open work of the viewer's repositories as rows, and
+`viewer.changes` what changed since. Relay's Work and Merge views, `jig hub
+snapshot` and `jig hub watch` read the same two operations:
+
+```sh
+jig hub watch --repo acme/app --jsonl
+```
+
+Work and Merge are one set of rows, read at one moment. So when a base branch
+moves, the pull request loses its readiness in both views in the same batch,
+and the issue that links to it changes with it. A snapshot of `merge` alone has
+only open pull requests, without those in a confirmed conflict with their base
+branch. Those stay in `work`.
+
+An open pull request that is not on hold, stopped or with an attempt has one of
+these states. `blockerKinds` and `reason` say what is in the way:
+
+| `state` | The pull request |
+| --- | --- |
+| `ready-to-merge` | Has a readiness that has not ended. |
+| `checking` | Has no current readiness. `mergeReadiness` is `checking` too. |
+| `blocked` | Is a draft or in conflict with its base branch, or has a failed check or an unresolved review thread. |
+
+The Hub does not record a readiness yet, so for now no pull request shows as
+`ready-to-merge`.
+
+`viewer.changes` waits up to `waitMs` for a change the viewer may see. The
+cursor of a reply names the place to go on from. It serves one viewer, one
+kind of credential, one grant and one query. A changed grant ends it with
+`reset` and the reason `grant-narrowed`; a restored Hub, or a cursor more than
+20,000 decisions old, with `cursor-expired`. The reader then takes a new
+snapshot. A change outside the viewer's repositories is not told and does not
+end the wait.
+
+| Limit | Value |
+| --- | --- |
+| Rows of one snapshot | 2,000, in pages of 50, or `limit` up to 200. The Hub answers `hub-busy` rather than cut the list. |
+| Pages of one snapshot | Kept for 5 minutes, for the newest four snapshots of each viewer. An item that leaves its repository ends them all. |
+| Parts of one batch | 200 changes each, kept for one minute. A lost part gives `hub-busy`, and the reader starts again from its cursor. |
+| Changes since a cursor | 2,000. More end the cursor with `cursor-expired`. |
+| Waiting polls | 8 for each viewer and 96 in all. |
+
+`inbox` is always empty, and `health` does not name degraded sources yet.
+
+#### Which items a viewer sees
+
 The Hub shows items of the repositories in its `sources.github`
 configuration. An item of another repository, one bound to none and one that
 does not exist all give the same `not-found`. An item has a work ID, and is

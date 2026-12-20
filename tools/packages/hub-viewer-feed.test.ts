@@ -13,6 +13,7 @@ import {
   BatchAssembly,
   SnapshotAssembly,
 } from "../../packages/app/src/viewer-state.ts";
+import { laneFor } from "../../packages/hub/src/server/lanes.ts";
 import { runWatch } from "../../packages/harness/src/hub/watch.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
 import {
@@ -93,6 +94,34 @@ const keepFix = (hub: TestHub, atMs: number, baseSha: string) =>
     closes: [ISSUE],
     facts: { baseSha, unresolvedThreadCount: 0 },
   });
+
+/** The tracker moved an issue to the repository that Alice may not see. */
+async function moveToSecrets(hub: TestHub, itemId: string, atMs: number) {
+  const ref = {
+    partition: `tracker:${FORGE}`,
+    target: JSON.stringify(["1001", itemId]),
+  };
+  const moved = await hub.hub.recordTrustedRead({
+    captured: hub.hub.captureSourceTarget(ref),
+    sourceUpdatedAtMs: atMs,
+    coverage: "complete",
+    reads: [
+      {
+        kind: "tracker",
+        verifiedRepositoryId: SECRETS.repositoryId,
+        observation: {
+          sourceInstanceId: FORGE,
+          namespace: "1001",
+          itemId,
+          observedAtMs: atMs,
+          state: "open",
+          title: "Now a secret",
+        },
+      },
+    ],
+  });
+  expect(moved).toEqual({ ok: true, changed: true });
+}
 
 const keyed = (hub: TestHub, atMs: number, workId: string, issueKey: string) =>
   keepIssue(hub, workId, atMs, { issueKey, title: "Fix the widget" });
@@ -236,14 +265,24 @@ test("the pages of a snapshot are of one moment and the feed goes on from it", a
   expect(batch.removals).toEqual([`issue:${FORGE}:1001:23`]);
   expect(batch.updates).toMatchObject([{ workId: ISSUE, title: "Renamed" }]);
 
-  // A page belongs to its query and to its five minutes.
+  // A page belongs to its query and to its five minutes, and a viewer's fifth
+  // snapshot ends the first.
   const { nextCursor: page } = (await snapshot(hub, { limit: 2 })).page;
+  for (let newer = 0; newer < 3; newer++) await snapshot(hub, { limit: 2 });
+  expect((await askSnapshot(hub, { limit: 2, pageCursor: page })).status).toBe(
+    200,
+  );
+  await snapshot(hub, { limit: 2 });
+  expect(await askSnapshot(hub, { limit: 2, pageCursor: page })).toEqual(
+    refused(400, "cursor-invalid"),
+  );
+  const { nextCursor: newest } = (await snapshot(hub, { limit: 2 })).page;
   for (const other of [{ views: ["merge"] }, { repoFilter: WIDGETS.repoId }])
     expect(
-      await askSnapshot(hub, { limit: 2, pageCursor: page, ...other }),
+      await askSnapshot(hub, { limit: 2, pageCursor: newest, ...other }),
     ).toEqual(refused(400, "cursor-invalid"));
   scratch.advance(5 * MINUTE);
-  expect(await askSnapshot(hub, { limit: 2, pageCursor: page })).toEqual(
+  expect(await askSnapshot(hub, { limit: 2, pageCursor: newest })).toEqual(
     refused(400, "cursor-invalid"),
   );
 });
@@ -256,26 +295,7 @@ test("an item that left a repository ends the copied pages that carry it", async
   await keepFix(hub, now, "b".repeat(40));
   const first = await snapshot(hub, { limit: 1 });
   // The issue now belongs to a repository that the viewer may not see.
-  const ref = { partition: `tracker:${FORGE}`, target: '["1001","12"]' };
-  await hub.hub.recordTrustedRead({
-    captured: hub.hub.captureSourceTarget(ref),
-    sourceUpdatedAtMs: now + 1,
-    coverage: "complete",
-    reads: [
-      {
-        kind: "tracker",
-        verifiedRepositoryId: SECRETS.repositoryId,
-        observation: {
-          sourceInstanceId: FORGE,
-          namespace: "1001",
-          itemId: "12",
-          observedAtMs: now + 1,
-          state: "open",
-          title: "Now a secret",
-        },
-      },
-    ],
-  });
+  await moveToSecrets(hub, "12", now + 1);
   expect(
     await askSnapshot(hub, { limit: 1, pageCursor: first.page.nextCursor }),
   ).toEqual(refused(400, "cursor-invalid"));
@@ -417,6 +437,46 @@ test("a decision that only the recovery log has reaches the feed at the next sta
   ]);
 });
 
+test("the feed shows nothing once the Hub cannot prove that it still decides", async () => {
+  using scratch = enrollmentScratch();
+  let fence: (() => Promise<unknown>) | undefined;
+  await using hub = await openWork(scratch, {
+    wrapLog: (log) =>
+      new Proxy(log, {
+        get: (target, name: keyof typeof log) =>
+          name === "withCurrentFence" && fence
+            ? fence
+            : Reflect.get(target, name).bind(target),
+      }),
+  });
+  const { cursor } = await snapshot(hub);
+
+  // A grant that changes during the proof still ends what was read before it.
+  const proof = Promise.withResolvers<unknown>();
+  const asked = Promise.withResolvers<void>();
+  fence = () => {
+    asked.resolve();
+    return proof.promise;
+  };
+  const reply = changes(hub, cursor);
+  await asked.promise;
+  fence = undefined;
+  await hub.admin.allowViewer({ ...terms, repositories: ["sample/secrets"] });
+  proof.resolve({ ok: true, value: true });
+  expect(await reply).toMatchObject({ reset: true, updates: [] });
+
+  const paused = refused(503, "recovery-paused");
+  const poll = askChanges(hub, {
+    cursor: (await snapshot(hub)).cursor,
+    waitMs: 30_000,
+  });
+  await hello(hub, asAlice);
+  fence = async () => ({ ok: false, code: "unavailable" });
+  await keepIssue(hub, HIDDEN, scratch.clock.now() + 1, { title: "Renamed" });
+  expect(await poll).toEqual(paused);
+  expect(await askSnapshot(hub)).toEqual(paused);
+});
+
 test("a held poll answers a visible change at once, and a lease that ran out", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
@@ -458,6 +518,12 @@ test("a Hub that stops answers its held polls first", async () => {
     expect(payload).toMatchObject({ updates: [], removals: [] });
 });
 
+test("a held poll takes no place that a host's request needs", () => {
+  expect(laneFor("feed", "/feed/changes", false)).toBe("viewer");
+  expect(laneFor("auth", "/feed/changes", false)).toBe("viewer");
+  expect(laneFor("host", "/v1/host/status", false)).toBe("normal");
+});
+
 test("a large change comes in parts of one moment and survives a restart between them", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
@@ -496,12 +562,46 @@ test("a large change comes in parts of one moment and survives a restart between
   expect(await askChanges(hub, { cursor, ...part })).toEqual(
     refused(503, "hub-busy"),
   );
+  const gone = refused(503, "hub-busy");
+  const secondOf = ({ batchId }: Batch) =>
+    askChanges(hub, { cursor, batchId, partIndex: 2 });
   const again = await changes(hub, cursor);
-  const rest = await changes(hub, cursor, {
-    batchId: again.batchId,
-    partIndex: 2,
-  });
+  const rest = (await secondOf(again)).payload as unknown as Batch;
   expect(ids([...again.updates, ...rest.updates]).sort()).toEqual(all);
+  scratch.advance(MINUTE);
+  expect(await secondOf(again)).toEqual(gone);
+
+  // No part may still show an issue that moved out of the viewer's sight.
+  const early = await changes(hub, cursor);
+  await moveToSecrets(hub, "1200", scratch.clock.now() + 1);
+  expect(await secondOf(early)).toEqual(gone);
+});
+
+test("a cursor the feed no longer reaches back to asks for a new snapshot", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { cursor } = await snapshot(hub);
+  const expired = {
+    cursor: null,
+    reset: true,
+    scopeInvalidation: { reason: "cursor-expired" },
+  };
+  await keepIssue(hub, ISSUE, scratch.clock.now(), { title: "Renamed" });
+  const items = Array.from({ length: 2_001 }, (_, index) => `item-${index}`);
+  const entry = { items, work: [], targets: [], left: {} };
+  storeWork(hub, (db) =>
+    db.run(
+      `UPDATE stream_delta SET delta=? WHERE stream_seq=
+        (SELECT MAX(stream_seq) FROM stream_delta)`,
+      [JSON.stringify(entry)],
+    ),
+  );
+  expect(await changes(hub, cursor)).toMatchObject(expired);
+  const later = await snapshot(hub);
+  storeWork(hub, (db) =>
+    db.run("UPDATE recovery_position SET serial=serial+20001"),
+  );
+  expect(await changes(hub, later.cursor)).toMatchObject(expired);
 });
 
 test("the installed watch client follows the feed across a change", async () => {
@@ -562,6 +662,7 @@ test("health counts only what the viewer may know, and too many rows are refused
     quarantineActive: true,
     escalatedEffects: 1,
   });
+  expect((await snapshot(hub)).health).toEqual(health);
 
   const feed = createRecoveredFeed({
     storage: {

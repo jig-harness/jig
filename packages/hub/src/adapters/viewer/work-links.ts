@@ -20,9 +20,7 @@ const MAX_LINKS = 64;
 type NameOf = (item: SourceItemView) => string | undefined;
 
 /** An issue by its tracker, or undefined when the tracker gave it no key. */
-export function issueRefOf(
-  item: SourceItemView,
-): IssueDependencyRef | undefined {
+function issueRefOf(item: SourceItemView): IssueDependencyRef | undefined {
   const [kind, trackerInstanceId, namespace, issueId] = (
     workIdOf(item) ?? ""
   ).split(":");

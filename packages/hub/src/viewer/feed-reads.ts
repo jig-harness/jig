@@ -19,6 +19,7 @@ import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubReply } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { viewerLimiter } from "./limit.ts";
+import { checkAuthority } from "./recovery-authority.ts";
 
 export interface FeedReadOptions {
   readonly hub: RecoveredHubStorage;
@@ -131,8 +132,11 @@ export function feedReads({
         const last = over.aborted || waitMs === 0;
         access = await current(access, signal);
         const batch = viewerValue(feed.changes({ ...payload, cursor }, access));
-        signal.throwIfAborted();
-        if (last || !isEmpty(batch)) return { batch, access };
+        if (last || !isEmpty(batch)) {
+          await checkAuthority(hub, signal);
+          if (viewers.verifyAccess(access).ok) return { batch, access };
+          continue;
+        }
         cursor = batch.cursor ?? cursor;
         await woken.promise;
       }
@@ -155,6 +159,7 @@ export function feedReads({
           const found = viewerValue(
             await feed.snapshot(message.payload, access),
           );
+          await checkAuthority(hub, request.signal);
           viewerValue(viewers.verifyAccess(access));
           return answer("viewer.snapshot", message, found, access);
         } finally {

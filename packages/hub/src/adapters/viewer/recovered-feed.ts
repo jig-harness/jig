@@ -90,7 +90,6 @@ interface FeedCursor {
 
 interface PageCursor {
   readonly owner: Owner;
-  readonly query: Query;
   readonly watermark: number;
   readonly sort: string;
   readonly workId: string;
@@ -234,7 +233,6 @@ export function createRecoveredFeed({
           hasMore && last
             ? cursors.seal("viewer.snapshot", {
                 owner,
-                query,
                 watermark,
                 sort: last.sort,
                 workId: last.workId,
@@ -273,8 +271,7 @@ export function createRecoveredFeed({
         return refuse("grant-changed", "The grant changed between the pages.");
       const { watermark } = cursor;
       const found =
-        cursor.owner.epoch === owner.epoch &&
-        JSON.stringify(cursor.query) === JSON.stringify(query)
+        cursor.owner.epoch === owner.epoch
           ? storage.snapshotPage(
               snapshotKey(access, query),
               watermark,
@@ -485,5 +482,3 @@ export function createRecoveredFeed({
     },
   };
 }
-
-export type RecoveredFeed = ReturnType<typeof createRecoveredFeed>;
