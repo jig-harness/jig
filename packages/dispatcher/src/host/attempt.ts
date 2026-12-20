@@ -137,6 +137,9 @@ export interface Finished {
 }
 
 export interface HostPorts {
+  readonly publicationApproved?: (
+    event: import("@jig/protocol/contract").WorkPublicationApprovedEvent,
+  ) => void;
   readonly config: HostConfig;
   readonly hub: HostHub;
   readonly slot: Slot;

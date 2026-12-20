@@ -14,6 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import type { PublicationPreview } from "@jig/protocol/contract";
 import type { ChangedFile } from "./git.ts";
 import { PublicationProblem } from "./problem.ts";
 import { digestOf, type PublicationClaim } from "./proposal.ts";
@@ -85,6 +86,7 @@ export interface Prepared {
   readonly round?: PreparedRound;
   readonly followup?: PreparedFollowup;
   readonly preparedAtMs: number;
+  readonly preview?: PublicationPreview;
 }
 
 export type Ended =
@@ -145,11 +147,25 @@ const has = <K extends string>(
   names.every((name) => name in value);
 
 /** The name covers what is published, so no changed record keeps it. */
-const isPrepared = (value: unknown): value is Prepared =>
-  has(value, "version", "id", "files", "forge") &&
-  has(value.forge, "api", "git") &&
-  value.version === 1 &&
-  value.id === contentId(value as unknown as Prepared);
+function isPrepared(value: unknown): value is Prepared {
+  if (
+    !has(value, "version", "id", "files", "forge") ||
+    !has(value.forge, "api", "git")
+  )
+    return false;
+  const prepared = value as unknown as Prepared;
+  const { preview } = prepared;
+  return (
+    prepared.version === 1 &&
+    prepared.id === contentId(prepared) &&
+    (preview === undefined ||
+      (preview.commit === prepared.commit &&
+        preview.title === prepared.title &&
+        preview.body === prepared.body &&
+        JSON.stringify(preview.files) ===
+          JSON.stringify(prepared.files.map(({ path }) => path).sort())))
+  );
+}
 
 const isApproval = (value: unknown): value is { readonly id: string } =>
   has(value, "id") && typeof value.id === "string";

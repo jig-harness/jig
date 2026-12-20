@@ -100,6 +100,8 @@ How to read the columns:
 | `OP-VIEW-16` | `merge.wish` | 1 | hub | deferred | `feed client-to-hub POST /feed/merge/wish` `auth client-to-hub POST /feed/merge/wish` | hub | E8 | K | n/a | deferred | deferred |
 | `OP-VIEW-17` | `merge.withdraw` | 1 | hub | deferred | `feed client-to-hub POST /feed/merge/withdraw` `auth client-to-hub POST /feed/merge/withdraw` | hub | E8 | K | n/a | deferred | deferred |
 | `OP-VIEW-18` | `merge.show` | 1 | hub | deferred | `feed client-to-hub POST /feed/merge/show` `auth client-to-hub POST /feed/merge/show` | hub | E8 | R | n/a | deferred | deferred |
+| `OP-VIEW-19` | `work.publication.decide` | 1 | hub | cutover | `feed client-to-hub POST /feed/work/publication/decide` `auth client-to-hub POST /feed/work/publication/decide` | hub | E9 | K | `publication-cli-cannot-approve` | owed | owed |
+| `OP-VIEW-20` | `work.publication.show` | 1 | hub | cutover | `feed client-to-hub POST /feed/work/publication/show` `auth client-to-hub POST /feed/work/publication/show` | hub | E9 | R | `publication-preview-hides-foreign-work` | owed | owed |
 | `OP-HOST-01` | `host.feed` | 1 | hub | cutover | `host client-to-hub POST /v1/feed` | hub | M1 | R | `offer-outside-host-scope` | owed | owed |
 | `OP-HOST-02` | `host.ack` | 1 | hub | cutover | `host client-to-hub POST /v1/ack` `host client-to-hub POST /v1/feed` | hub | M2 | S | `host-ack-cannot-rewind-checkpoint` | owed | owed |
 | `OP-HOST-03` | `host.status` | 1 | hub | cutover | `host client-to-hub POST /v1/status` | hub | M2 | S | `host-status-stale-sample-is-atomic` | not required | owed |
@@ -200,3 +202,4 @@ is served on.
 | E6 | [#3592](https://github.com/jig-harness/jig/issues/3592) | Offline verification-coverage, change-quality and learnings trials (deferred) | open |
 | E7 | [#3408](https://github.com/jig-harness/jig/issues/3408) | Shared account slot pools (deferred) | open |
 | E8 | [#3555](https://github.com/jig-harness/jig/issues/3555) | [Merging from the dashboard](../merge-from-dashboard.md), until it has an issue of its own (deferred) | open |
+| E9 | [#4017](https://github.com/jig-harness/jig/issues/4017) | Review and approve a prepared result from Work | open |

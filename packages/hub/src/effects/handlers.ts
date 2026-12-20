@@ -75,7 +75,7 @@ const targetRepository = (target: EffectTarget): string | undefined =>
 export function effectHandlers(
   context: IdentityContext,
 ): Record<Operation, HubHandler> {
-  const { hub, now } = context;
+  const { hub, now, dashboardApprovalHosts } = context;
 
   /** The enrolled dispatcher behind a request, as the storage knows it. */
   function caller({ principal }: HubRequest) {
@@ -185,13 +185,16 @@ export function effectHandlers(
         payload.target.bindingAuthorityGeneration !== host.authorityGeneration
       )
         throw new RequestRefusal("invalid-request");
-      const result = await hub.reserveEffect({
-        ...host,
-        ...payload,
-        id: message.id,
-        reservationId: context.random(16).toString("hex"),
-        evidenceDeadlineAtMs: host.nowMs + EVIDENCE_MS,
-      });
+      const result = await hub.reserveEffect(
+        {
+          ...host,
+          ...payload,
+          id: message.id,
+          reservationId: context.random(16).toString("hex"),
+          evidenceDeadlineAtMs: host.nowMs + EVIDENCE_MS,
+        },
+        dashboardApprovalHosts,
+      );
       if (!result.ok) return refused(message, payload, result.code);
       const { workId, attempt, effectKind } = payload;
       return reply(context, message, "effect.reserved", {
@@ -209,11 +212,10 @@ export function effectHandlers(
         throw new RequestRefusal("invalid-request");
       const { host } = caller(request);
       const { payload } = message;
-      const result = await hub.consumeEffect({
-        ...host,
-        ...payload,
-        id: message.id,
-      });
+      const result = await hub.consumeEffect(
+        { ...host, ...payload, id: message.id },
+        dashboardApprovalHosts,
+      );
       if (!result.ok) return refused(message, payload, result.code);
       // The listener signs this very receipt once, so it must stay the same object.
       return reply(context, message, "effect.admitted", result.value);

@@ -31,6 +31,7 @@ export type PublishEffect =
         /** Where the branch is now, or null when it must not exist. */
         readonly expectedHeadSha: string | null;
         readonly expectedNewHeadSha: string;
+        readonly publicationDecisionId?: string;
         readonly patchDigest: string;
         readonly bindingAuthorityGeneration: number;
       };

@@ -2,6 +2,7 @@
 // push, the pull request, the replies and what a follow-up writes to the tracker
 // go through ONE ledger with one journal, so each is made at most once whatever
 // ends this process.
+import type { WorkPublicationApprovedEvent } from "@jig/protocol/contract";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { hubEffects } from "../effects/hub.ts";
@@ -17,7 +18,10 @@ import type { HostHub } from "./hub.ts";
 import { pause } from "./lease.ts";
 import { roundOf } from "./round.ts";
 
-type Effects = Pick<HostPorts, "ledger" | "finish" | "refuses" | "over">;
+type Effects = Pick<
+  HostPorts,
+  "ledger" | "finish" | "refuses" | "over" | "publicationApproved"
+>;
 
 /** What the publisher needs to know of a claim. */
 function claimOf({ offer, grant }: Finished) {
@@ -68,6 +72,8 @@ export function hostEffects(
   const { instance: instanceId, state } = config;
   const settings = readSettings(config.publisherFile);
   readToken(settings.tokenFile);
+  if (settings.dashboardApproval) hub.enablePublicationEvents();
+  let decision: WorkPublicationApprovedEvent | undefined;
   const ledger = effectLedger({
     journal: openEffectJournal(
       join(state, `${instanceId}.effects.sqlite`),
@@ -116,6 +122,11 @@ export function hostEffects(
       },
     },
     report: hubResults(hub.client, hub.self),
+    dashboardDecision: ({ workId, attempt }) =>
+      decision?.payload.workId === workId &&
+      decision.payload.attempt === attempt
+        ? decision
+        : undefined,
     now,
     sleep: (ms, signal = new AbortController().signal) => pause(ms, signal),
     waits: ({ workId, attempt }, cause) =>
@@ -128,7 +139,17 @@ export function hostEffects(
       settings.repositories.includes(repo)
         ? undefined
         : "The publisher's settings do not name the repository",
-    over: ({ workId, attempt }) => publisher.over({ workId, attempt }),
+    publicationApproved: (event) => {
+      decision = event;
+    },
+    over: ({ workId, attempt }) => {
+      if (
+        decision?.payload.workId === workId &&
+        decision.payload.attempt === attempt
+      )
+        decision = undefined;
+      publisher.over({ workId, attempt });
+    },
     async finish(finished) {
       const claim = claimOf(finished);
       if (!claim) return;
