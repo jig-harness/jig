@@ -28,6 +28,7 @@ interface Target {
 }
 
 type Send = (signal: AbortSignal) => Promise<unknown>;
+type Wish = MergeWishRequest["payload"];
 
 function targetKey(target: Target | undefined) {
   return (
@@ -127,10 +128,12 @@ export class MergeActions {
   #item: MergeControl | undefined;
   #scope = new AbortController();
   #reading = false;
+  #refreshAgain = false;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #note = "";
   #sending = false;
   #retry: Send | undefined;
+  readonly #pending = new Map<string, Wish>();
   #confirmed: Confirmation | undefined;
   #version = -1;
   #stamp = "";
@@ -174,13 +177,44 @@ export class MergeActions {
     clearTimeout(this.#timer);
     this.#timer = undefined;
     this.#reading = false;
+    this.#refreshAgain = false;
     this.#sending = false;
     this.#item = undefined;
-    this.#retry = undefined;
-    this.#note = "";
+    this.#retry = this.#pendingRetry();
+    this.#note = this.#retry ? "Checking whether the Hub got this." : "";
     this.#stamp = "";
     this.#confirmed = undefined;
     if (this.dialog.open) this.dialog.close();
+  }
+
+  #pendingKey() {
+    const { authority } = this.#state;
+    const target = this.#target;
+    if (!authority || !target) return undefined;
+    return JSON.stringify([
+      authority.instanceId,
+      authority.principalId,
+      target.repoId,
+      target.prNumber,
+    ]);
+  }
+
+  #pendingRetry(): Send | undefined {
+    const key = this.#pendingKey();
+    if (!key) return undefined;
+    const wish = this.#pending.get(key);
+    return wish && ((signal) => this.#recordWish(key, wish, signal));
+  }
+
+  async #recordWish(key: string, wish: Wish, signal: AbortSignal) {
+    try {
+      await this.#viewer.change("merge.wish", wish, signal);
+    } catch (error) {
+      if (!(error instanceof ViewerRefusal)) throw error;
+      if (this.#pending.get(key) === wish) this.#pending.delete(key);
+      throw error;
+    }
+    if (this.#pending.get(key) === wish) this.#pending.delete(key);
   }
 
   get #allowed() {
@@ -214,13 +248,17 @@ export class MergeActions {
   }
 
   async #refresh(): Promise<void> {
-    if (this.#reading || !this.#target || !this.#live) return;
+    if (!this.#target || !this.#live) return;
     if (!this.#allowed && !this.#canLift) return;
+    if (this.#reading) {
+      this.#refreshAgain = true;
+      return;
+    }
     this.#reading = true;
     const { signal } = this.#scope;
     try {
       const item = await this.#read(signal);
-      if (signal.aborted) return;
+      if (signal.aborted || this.#refreshAgain) return;
       this.#item = item;
       this.#stamp = this.#item ? new Date().toISOString() : "";
       this.#checkConfirmation(item);
@@ -232,13 +270,20 @@ export class MergeActions {
         this.#invalidateDialog();
       }
     } finally {
-      if (!signal.aborted) {
-        this.#reading = false;
-        clearTimeout(this.#timer);
-        this.#timer = setTimeout(() => void this.#refresh(), 20_000);
-        this.#paint();
-      }
+      if (!signal.aborted) this.#finishRead();
     }
+  }
+
+  #finishRead(): void {
+    this.#reading = false;
+    clearTimeout(this.#timer);
+    if (this.#refreshAgain) {
+      this.#refreshAgain = false;
+      void this.#refresh();
+      return;
+    }
+    this.#timer = setTimeout(() => void this.#refresh(), 20_000);
+    this.#paint();
   }
 
   #checkConfirmation(item: MergeControl | undefined): void {
@@ -292,7 +337,8 @@ export class MergeActions {
   }
 
   async #confirm(shown: Confirmation): Promise<void> {
-    if (this.#sending || !this.#live || !this.#allowed) return;
+    const key = this.#pendingKey();
+    if (!key || this.#sending || !this.#live || !this.#allowed) return;
     this.#sending = true;
     const { signal } = this.#scope;
     try {
@@ -309,7 +355,7 @@ export class MergeActions {
       }
       this.dialog.close();
       await this.#submit(
-        (abort) => this.#sendWish(shown, request, abort),
+        (abort) => this.#sendWish(key, shown, request, abort),
         signal,
       );
     } catch (error) {
@@ -323,14 +369,16 @@ export class MergeActions {
   }
 
   async #sendWish(
+    key: string,
     shown: Confirmation,
-    request: MergeWishRequest["payload"],
+    request: Wish,
     signal: AbortSignal,
   ) {
+    this.#pending.set(key, request);
     try {
-      await this.#viewer.change("merge.wish", request, signal);
+      await this.#recordWish(key, request, signal);
     } catch (error) {
-      if (code(error) !== "stale-revision") throw error;
+      if (signal.aborted || code(error) !== "stale-revision") throw error;
       const item = await this.#read(signal);
       const current = item && confirmation(item);
       const retry =
@@ -338,7 +386,8 @@ export class MergeActions {
         sameConfirmation(shown, current) &&
         (await confirmedWish(current));
       if (!retry || signal.aborted) throw error;
-      this.#retry = (abort) => this.#viewer.change("merge.wish", retry, abort);
+      this.#pending.set(key, retry);
+      this.#retry = (abort) => this.#recordWish(key, retry, abort);
       await this.#retry(signal);
     }
   }
@@ -365,7 +414,7 @@ export class MergeActions {
         this.#retry = undefined;
       }
     }
-    await this.#refresh();
+    if (!signal.aborted) await this.#refresh();
   }
 
   #run(send: Send): void {
@@ -414,7 +463,12 @@ export class MergeActions {
     if (this.#sending || this.#retry || !this.#live) return [];
     const { wish, workId } = item;
     if (wish && ["merged", "verifying"].includes(wish.stage)) return [];
-    if (wish && ["waiting", "checking", "sending"].includes(wish.stage))
+    if (
+      wish &&
+      this.#allowed &&
+      item.unavailable !== "no-merge-identity" &&
+      ["waiting", "checking", "sending"].includes(wish.stage)
+    )
       return [this.#cancelWish(workId, wish.requestId)];
     if (item.releases?.length && this.#canLift)
       return item.releases.map((release) => this.#release(release));
@@ -454,7 +508,14 @@ export class MergeActions {
   }
 
   #retryButton(): HTMLElement[] {
-    if (!this.#retry || this.#sending || !this.#live) return [];
+    if (
+      !this.#retry ||
+      this.#sending ||
+      !this.#live ||
+      !this.#allowed ||
+      this.#item?.unavailable === "no-merge-identity"
+    )
+      return [];
     return [
       action("Check request", () => {
         if (this.#retry) this.#run(this.#retry);

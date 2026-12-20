@@ -192,6 +192,7 @@ test("Chromium confirms the shown comparison and waits for GitHub proof", async 
     const page = await browser.newPage({
       viewport: { width: 1440, height: 900 },
     });
+    const wishKeys: string[] = [];
     await page.route(`${ORIGIN}/**`, async (route) => {
       const request = route.request();
       const path =
@@ -206,6 +207,14 @@ test("Chromium confirms the shown comparison and waits for GitHub proof", async 
           method: request.method(),
           body: request.postData() ?? undefined,
         });
+        if (path === "/feed/merge/wish") {
+          const { payload } = request.postDataJSON();
+          wishKeys.push(payload.idempotencyKey);
+          if (wishKeys.length < 3) {
+            await route.abort();
+            return;
+          }
+        }
         await route.fulfill({
           status: response.status,
           headers: Object.fromEntries(response.headers),
@@ -250,9 +259,19 @@ test("Chromium confirms the shown comparison and waits for GitHub proof", async 
     await merge.click();
     dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: "Merge", exact: true }).click();
+    const recover = page.getByRole("button", {
+      name: "Check request",
+      exact: true,
+    });
+    await recover.waitFor({ timeout: 8_000 });
+    await page.goto(`${ORIGIN}/#work`);
+    await open();
+    await recover.click({ timeout: 8_000 });
     await page
       .getByText("In line", { exact: true })
       .waitFor({ timeout: 8_000 });
+    expect(wishKeys).toHaveLength(3);
+    expect(new Set(wishKeys).size).toBe(1);
     await tick();
     expect(writes).toMatchObject([{ sha: HEAD }]);
     await page.reload();
