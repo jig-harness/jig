@@ -158,11 +158,7 @@ describe("the instructions of an order", () => {
 test("only an isolated conflict order says that its merge is started", () => {
   const started = "is started in your checkout";
   const promptOf = (kind: string, isIsolated: boolean) =>
-    orderPrompt({ kind, payload: { execution: { procedure: "p" } } } as Order, {
-      ...{ snapshot: "/s.json", outputDir: "/out" },
-      pluginRoot: "/p",
-      isIsolated,
-    });
+    told(kind, "do-item", { isIsolated });
   expect(promptOf("conflict.resolve", true)).toContain(started);
   expect(promptOf("conflict.resolve", false)).not.toContain(started);
   expect(promptOf("ci.repair", true)).not.toContain(started);
