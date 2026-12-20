@@ -162,15 +162,11 @@ const outputs: Record<string, string> = {
 };
 // The package check lets a task read only the generated files listed here.
 outputs["outputs.json"] = `${JSON.stringify(Object.keys(outputs))}\n`;
-// One formatter process per file, run side by side: each start costs far more
-// than the formatting.
-await Promise.all(
-  Object.entries(outputs).map(async ([name, text]) => {
-    outputs[name] = await formatted(root, name, text);
-  }),
-);
+// One formatter process handles every file: each start costs far more than
+// the formatting.
+const formattedOutputs = await formatted(root, Object.entries(outputs));
 mkdirSync(dir, { recursive: true });
-for (const [name, text] of Object.entries(outputs)) {
+for (const [name, text] of formattedOutputs) {
   const out = join(dir, name);
   if (existsSync(out) && readFileSync(out, "utf8") === text) continue;
   mkdirSync(dirname(out), { recursive: true });
