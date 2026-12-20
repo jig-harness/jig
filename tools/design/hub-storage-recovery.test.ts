@@ -502,14 +502,22 @@ test("rejects a local operation identity that differs from its verified checkpoi
   f.db.exec(
     "UPDATE partition_head SET op_id='wrong' WHERE p='directory'; UPDATE recovery_position SET op_id='wrong'",
   );
+  const reported: unknown[] = [];
   expect(
     await storage.recoverHubStorage(f.config, {
       log: f.anchor,
       coordinator: f.anchor,
       expectedFence: active.fence,
       reason: "reconcile",
+      onFailure: (error, context) => reported.push({ error, context }),
     }),
   ).toEqual({ ok: false, code: "checkpoint-mismatch" });
+  // The report names the partition that was being checked.
+  expect(reported).toHaveLength(1);
+  expect(reported[0]).toMatchObject({
+    error: { code: "checkpoint-mismatch" },
+    context: { partition: "directory" },
+  });
 });
 
 test("replays a confirmed directory append after killing its standalone SQLite writer", async () => {

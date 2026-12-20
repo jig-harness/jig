@@ -177,6 +177,7 @@ async function install(cwd: string) {
     ) => Promise<void>,
   ) {
     const before = Temporal.Now.instant().epochMilliseconds;
+    let stopped: Record<string, any>[] = [];
     const child = Bun.spawn(command("start"), {
       cwd,
       env,
@@ -220,6 +221,7 @@ async function install(cwd: string) {
         .split("\n")
         .map((line) => JSON.parse(line));
       expect(logs.at(-1)?.event).toBe("hub.stopped");
+      stopped = logs;
       for (const [listener, address] of Object.entries<string>(listeners)) {
         const log = logs.find(
           (row) =>
@@ -236,6 +238,7 @@ async function install(cwd: string) {
       await child.exited;
       await errors;
     }
+    return stopped;
   }
   /** The installed programs of one host that trusts this Hub's key. */
   const enrollment = (hubUrl: string) =>

@@ -50,6 +50,7 @@ import {
   diagnose,
   encodeDecision,
   insertPartition,
+  type FailureContext,
   type HubRecoveryOptions,
   readPosition,
   recoverDatabase,
@@ -132,9 +133,9 @@ function coordinatorWriter(
     return position;
   }
 
-  function pause(reason?: unknown) {
+  function pause(reason?: unknown, context?: FailureContext) {
     paused = true;
-    if (reason !== undefined) diagnose(options.onFailure, reason);
+    if (reason !== undefined) diagnose(options.onFailure, reason, context);
     return refuse("recovery-paused");
   }
 
@@ -204,13 +205,13 @@ function coordinatorWriter(
       const expected = entryDigest({ ...request, seq });
       beginDurableWrite();
       const confirmed = await options.log.append(request);
-      if (!confirmed.ok) return pause(confirmed.code);
+      if (!confirmed.ok) return pause(confirmed.code, { partition, seq });
       if (
         confirmed.value.seq !== seq ||
         confirmed.value.digest !== expected ||
         disposed
       )
-        return pause("unverified append confirmation");
+        return pause("unverified-append", { partition, seq });
       advanceHead(db, partition, confirmed.value, opId);
       db.run(
         sql`UPDATE recovery_position SET serial=${serial},op_id=${opId} WHERE singleton=1`,
@@ -334,7 +335,7 @@ export async function recoverHubStorage(
   const recovered = await recoverDatabase(config, options);
   if (!recovered.ok) return recovered;
   const connection = recovered.value;
-  const { read, fence } = connection;
+  const { read, fence, anchorHeads } = connection;
   const now = options.now ?? Date.now;
   const writer = coordinatorWriter(connection, options, now);
   const mutate: Mutate<Promise<Decision>> = writer.mutate;
@@ -384,6 +385,7 @@ export async function recoverHubStorage(
       fence,
       sign: writer.sign,
       ready: writer.ready,
+      anchorHeads,
       [Symbol.dispose]: writer[Symbol.dispose],
     }),
   );

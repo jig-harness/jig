@@ -17,6 +17,7 @@ import type { HubClock } from "../core/clock.ts";
 
 import type { BoundedLogger } from "../core/logger.ts";
 import { Refusal, checked, primary } from "./failure.ts";
+import { failureFields } from "./failure-fields.ts";
 function verified<T>(
   result: RecoveryResult<T> | { ok: false; code: string },
 ): T {
@@ -53,9 +54,15 @@ export async function connectRecovery(
     await using _closeCoordinator = {
       [Symbol.asyncDispose]: () => coordinator.close(),
     };
-    const expectedFence = verified(
-      await coordinator.readCoordinator(instanceId),
-    );
+    const current = await coordinator.readCoordinator(instanceId);
+    // Recovery has not started, so no recovery callback reports this one.
+    if (!current.ok)
+      logger.log({
+        level: "error",
+        event: "hub.recovery-failure",
+        fields: failureFields(current.code),
+      });
+    const expectedFence = verified(current);
     recovered = verified(
       await recoverHubStorage(storage, {
         log,
@@ -63,6 +70,12 @@ export async function connectRecovery(
         expectedFence,
         reason: "reconcile",
         now: clock.wallMs,
+        onFailure: (error, context) =>
+          logger.log({
+            level: "error",
+            event: "hub.recovery-failure",
+            fields: failureFields(error, context),
+          }),
       }),
     );
     const { fence } = recovered;
@@ -84,9 +97,9 @@ export async function connectRecovery(
         (local.digest === EMPTY_RECOVERY_CHECKPOINT.digest)
       )
         throw new Refusal("recovery-unsafe");
-      const { head } = verified(
-        await log.readTail({ ...fence, partition: p, localHead: local }),
-      );
+      // Replay already read and verified each partition's independent head.
+      const head = recovered.anchorHeads.get(p);
+      if (!head) throw new Refusal("recovery-unsafe");
       if (head.seq !== local.seq || head.digest !== local.digest)
         throw new Refusal("recovery-unsafe");
       // The listener contract carries one checkpoint. Pin directory only

@@ -67,7 +67,13 @@ whose provisioning stopped before its instance row, is refused as unprovisioned;
 run `provision` again to finish it. Startup then fences the independent log,
 replays the decisions this database missed and passes the recovered authority
 to the listeners, which sign host replies under that fence. It checks each
-local partition against the independent log before serving. A database that
+local partition against the independent log before serving, reading each
+partition once and only from its local checkpoint: the entry at the
+checkpoint must carry the checkpoint's digest and every later entry must chain
+to the independent head, or the start refuses. Each page of the read has its
+own time limit, so a long log does not outlast one limit. A pause or a stopped
+recovery logs `hub.recovery-failure` with a closed code and the partition and
+entry it concerns, never a message or a connection string. A database that
 needs a restore, or that disagrees with the log, is refused. A start whose
 listeners cannot bind refuses before it fences the log, so it never stops a
 running Hub; `/ready` answers 503 once another start has fenced the log. An

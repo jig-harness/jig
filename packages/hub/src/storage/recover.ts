@@ -41,7 +41,8 @@ export interface HubRecoveryOptions {
   readonly expectedFence: RecoveryFence;
   readonly reason: "reconcile" | "restore";
   readonly now?: () => number;
-  readonly onFailure?: (error: unknown) => void;
+  /** The cause, and the partition and entry it concerns when one is known. */
+  readonly onFailure?: (error: unknown, context?: FailureContext) => void;
 }
 
 interface SerialPosition {
@@ -125,6 +126,8 @@ function decodeDecision(transition: string) {
 
 class RecoveryStopped extends Error {
   readonly code: Extract<RecoveryResult<never>, { ok: false }>["code"];
+  /** The partition being checked when recovery stopped, when one was. */
+  partition?: string;
 
   constructor(code: RecoveryStopped["code"]) {
     super(code);
@@ -267,25 +270,35 @@ async function collectReplay(
 ) {
   const { heads, position: localPosition } = local;
   const missing = [];
+  const anchorHeads = new Map<string, RecoveryCheckpoint>();
   let latest: SerialPosition = { serial: 0, opId: null };
   const seenSerials = new Set<number>();
   for (const position of heads) {
-    const tail = required(
-      await log.readTail({
-        ...fence,
-        partition: position.partition,
-        localHead: position.checkpoint,
-        includeLocalEntry: true,
-      }),
-    );
-    verifyChain(
-      fence,
-      position.partition,
-      position.checkpoint,
-      tail.entries,
-      tail.head,
-    );
-    const verified = verifyLocalEntry(position, tail.localEntry, seenSerials);
+    let tail: RecoveryTail;
+    let verified: SerialPosition | undefined;
+    try {
+      tail = required(
+        await log.readTail({
+          ...fence,
+          partition: position.partition,
+          localHead: position.checkpoint,
+          includeLocalEntry: true,
+        }),
+      );
+      verifyChain(
+        fence,
+        position.partition,
+        position.checkpoint,
+        tail.entries,
+        tail.head,
+      );
+      anchorHeads.set(position.partition, tail.head);
+      verified = verifyLocalEntry(position, tail.localEntry, seenSerials);
+    } catch (error) {
+      if (error instanceof RecoveryStopped)
+        error.partition ??= position.partition;
+      throw error;
+    }
     if (verified && verified.serial > latest.serial) latest = verified;
     for (const entry of tail.entries)
       missing.push({
@@ -298,7 +311,7 @@ async function collectReplay(
     latest.opId !== localPosition.opId
   )
     throw new RecoveryStopped("checkpoint-mismatch");
-  return missing;
+  return { missing, anchorHeads };
 }
 
 async function replay(
@@ -314,7 +327,7 @@ async function replay(
   // the anchor's epoch is an older copy or a restore that never committed.
   if (reason === "reconcile" && local.epoch < fence.recoveryEpoch)
     throw new RecoveryStopped("restore-required");
-  const missing = await collectReplay(log, fence, local);
+  const { missing, anchorHeads } = await collectReplay(log, fence, local);
   // A coordinator stops at its first unconfirmed commit, so its own database
   // misses at most one decision or one added partition. A longer gap is an
   // older copy, which needs the epoch advance and quarantine of a restore.
@@ -338,15 +351,21 @@ async function replay(
   db.run(sql`INSERT INTO recovery_position (singleton,fence,epoch,serial,op_id)
     VALUES (1,${fence.coordinatorFenceToken},${fence.recoveryEpoch},${position.serial},${position.opId})
     ON CONFLICT(singleton) DO UPDATE SET fence=excluded.fence,epoch=excluded.epoch,serial=excluded.serial,op_id=excluded.op_id`);
-  return rows;
+  return { rows, anchorHeads };
+}
+
+export interface FailureContext {
+  readonly partition?: string;
+  readonly seq?: number;
 }
 
 export function diagnose(
   report: HubRecoveryOptions["onFailure"],
   error: unknown,
+  context?: FailureContext,
 ) {
   try {
-    report?.(error);
+    report?.(error, context);
   } catch {
     /* Diagnostics cannot change the outcome. */
   }
@@ -368,7 +387,13 @@ export async function recoverDatabase(
     // awaiting the anchor. Refuse contention before append and let it finish.
     sqlite.run("PRAGMA busy_timeout=0");
     sqlite.run("BEGIN IMMEDIATE");
-    const rows = await replay(sqlite, db, options.log, fence, options.reason);
+    const { rows, anchorHeads } = await replay(
+      sqlite,
+      db,
+      options.log,
+      fence,
+      options.reason,
+    );
     if (options.reason === "restore") {
       const now = safeInteger((options.now ?? Date.now)(), "restore time");
       const until = safeInteger(now + 360_000, "minimum quarantine deadline");
@@ -393,9 +418,17 @@ export async function recoverDatabase(
       read: drizzle(reader),
       fence,
       capture,
+      /** Each partition's independent head, read once and verified by replay. */
+      anchorHeads,
     });
   } catch (error) {
-    diagnose(options.onFailure, error);
+    diagnose(
+      options.onFailure,
+      error,
+      error instanceof RecoveryStopped && error.partition
+        ? { partition: error.partition }
+        : undefined,
+    );
     if (sqlite?.inTransaction) {
       try {
         sqlite.run("ROLLBACK");

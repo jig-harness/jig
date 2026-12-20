@@ -281,7 +281,7 @@ test.skipIf(!postgres)(
       expect(await readFenceToken(postgres ?? "")).toBe(4);
       // Another hub's start moves the fence: this one can no longer decide,
       // so it must stop answering as ready before any request finds out.
-      await serve(async ({ feed }) => {
+      const fencedLogs = await serve(async ({ feed }) => {
         await ready(feed);
         await fenceAnchor(postgres ?? "");
         const reply = await sendRequest(new URL(feed), {
@@ -292,6 +292,14 @@ test.skipIf(!postgres)(
         expect(reply.bytes.toString()).toBe("not ready");
       });
       expect(await readFenceToken(postgres ?? "")).toBe(6);
+      // The pause reaches the Hub's log with its code and nothing else.
+      const failure = fencedLogs.find(
+        (line) => line.event === "hub.recovery-failure",
+      );
+      expect(failure?.fields).toEqual({ code: "stale-fence" });
+      expect(JSON.stringify(fencedLogs)).not.toMatch(
+        /postgres:|hub_writer|private/,
+      );
       // A local write lock is available again. No acknowledged recovery entry
       // authorizes this checkpoint, so the next start has to refuse it.
       {

@@ -283,16 +283,31 @@ function matchesEntry(
   );
 }
 
+/** With `fromCheckpoint`, the rows start at the caller's checkpoint entry
+ * instead of the first entry. That entry's own digest must be the checkpoint's
+ * (checked at the end), and every later entry must chain from it to the head,
+ * so a log that does not reach the checkpoint is refused, not skipped. */
 export function tailVerifier(
   request: ReadRecoveryTail,
   head: RecoveryCheckpoint,
+  fromCheckpoint = false,
 ) {
   let previous = EMPTY_RECOVERY_CHECKPOINT;
+  let first = fromCheckpoint && request.localHead.seq > 0;
   let localDigest = previous.digest;
   let localEntry: RecoveryTail["localEntry"];
   const entries: RecoveryEntry[] = [];
   return {
     add(row: EntryRow) {
+      if (first) {
+        first = false;
+        if (storedCounter(row.seq) !== request.localHead.seq)
+          return failure("checkpoint-mismatch");
+        previous = {
+          seq: storedCounter(row.prev_seq),
+          digest: row.prev_digest,
+        };
+      }
       const checked = verifyEntry(request, previous, head, row);
       if (!checked.ok) return checked;
       const entry = checked.value;
