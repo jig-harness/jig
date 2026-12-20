@@ -8,13 +8,13 @@ import { readFileSync } from "node:fs";
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import { CAUSES, type Cause, remedyFor, REMEDIES } from "./causes.ts";
-import type { PathClass } from "../../../../../../plugin/shared/conflicts/classify.ts";
+import type { PathClass } from "../../../shared/conflicts/classify.ts";
 import type {
   PullRequestHead,
   Resolution,
   SubjectBranches,
-} from "../../../../../../plugin/shared/conflicts/replay.ts";
-import type { Kind } from "../../../../../../plugin/shared/conflicts/snapshot.ts";
+} from "../../../shared/conflicts/replay.ts";
+import type { Kind } from "../../../shared/conflicts/snapshot.ts";
 import {
   isoFromMs,
   isoOf,

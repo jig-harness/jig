@@ -3,7 +3,7 @@
  * Install, update or check the `jig` plugin for every agent harness on
  * this machine, from a checkout of this repository: the first install, before
  * the standalone harness is installed. The work is the plugin's own
- * (`plugin/runtime/harness.ts`); this script only reads its arguments.
+ * (`packages/harness/src/plugin-tools/harness.ts`); this script only reads its arguments.
  *
  * Usage:
  *   bun tools/plugin/setup.ts            install, or update to the newest release
@@ -29,7 +29,7 @@ import {
   harnessRequest,
   UpgradeRequestError,
   upgradeHarnesses,
-} from "../../plugin/runtime/harness.ts";
+} from "../../packages/harness/src/plugin-tools/harness.ts";
 
 interface Flags {
   check: boolean;

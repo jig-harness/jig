@@ -21,7 +21,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { failed, ok, type Outcome } from "../shared/outcome.ts";
+import { failed, ok, type Outcome } from "../../../../plugin/shared/outcome.ts";
 import {
   code,
   commandTimeoutMs,

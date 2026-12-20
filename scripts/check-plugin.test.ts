@@ -196,6 +196,7 @@ test("a version that is not major.minor.patch is a finding", () => {
 function runGate(
   stubExit: number | null,
   env: Record<string, string> = {},
+  repository = root,
 ): { status: number | null; stdout: string; stderr: string } {
   const bin = mkdtempSync(join(tmpdir(), "jig-check-plugin-"));
   try {
@@ -208,7 +209,7 @@ function runGate(
     const git = requireUnshimmedGit();
     const result = spawnSync(
       process.execPath,
-      [join(root, "scripts/check-plugin.ts"), root],
+      [join(root, "scripts/check-plugin.ts"), repository],
       {
         env: {
           ...withoutLeakyGitEnv(),
@@ -254,6 +255,44 @@ test.skipIf(process.platform === "win32")(
     const passed = runGate(0);
     expectSpawnExit({ ...passed, exitCode: passed.status }, 0);
     expect(passed.stdout).toContain("passes on the artifact");
+  },
+  60_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "the plugin gate refuses moved commands and executable skill files in the artifact",
+  () => {
+    const repo = mkdtempSync(join(tmpdir(), "jig-plugin-layout-"));
+    const forbidden = [
+      "plugin/budget/main.ts",
+      "plugin/jig.ts",
+      "plugin/skills/future/scripts/entry",
+      "plugin/skills/future/run.mjs",
+    ];
+    try {
+      expectSpawnExit(
+        Bun.spawnSync([requireUnshimmedGit(), "init", "-q", repo]),
+        0,
+      );
+      for (const [file, text] of Object.entries({
+        ...Object.fromEntries(
+          FILES.map((file) => [file, readFileSync(join(root, file), "utf8")]),
+        ),
+        "plugin/skills/future/SKILL.md": "# Future",
+        "plugin/skills/future/__tests__/run.ts": "throw 1;",
+        ...Object.fromEntries(forbidden.map((file) => [file, ""])),
+      })) {
+        const path = join(repo, file);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, text);
+      }
+      const result = runGate(0, {}, repo);
+      expectSpawnExit({ ...result, exitCode: result.status }, 1);
+      for (const file of forbidden) expect(result.stderr).toContain(file);
+      expect(result.stderr).not.toContain("__tests__/");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   },
   60_000,
 );

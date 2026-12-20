@@ -3,16 +3,16 @@
  * kinds, pull-request numbers and the line filter of the dropped-change check.
  */
 import { describe, expect, it } from "bun:test";
-import { regenerateFor } from "../../../../plugin/shared/conflicts/classify.ts";
-import { LOCKFILES } from "../../../../plugin/shared/conflicts/lockfiles.ts";
+import { regenerateFor } from "../../../../packages/harness/src/shared/conflicts/classify.ts";
+import { LOCKFILES } from "../../../../packages/harness/src/shared/conflicts/lockfiles.ts";
 import { prNumber } from "../../../../packages/harness/src/skills/resolve-conflicts/conflict-map.ts";
 import { significant } from "../../../../packages/harness/src/skills/resolve-conflicts/lib/drops.ts";
 import {
   markerKind,
   markerLines,
   parseHunks,
-} from "../../../../plugin/shared/conflicts/markers.ts";
-import { kindOf } from "../../../../plugin/shared/conflicts/snapshot.ts";
+} from "../../../../packages/harness/src/shared/conflicts/markers.ts";
+import { kindOf } from "../../../../packages/harness/src/shared/conflicts/snapshot.ts";
 
 const stage = { mode: "100644", blob: "0".repeat(40) };
 

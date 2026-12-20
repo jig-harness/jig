@@ -10,7 +10,7 @@ update and release the plugin is in [plugin/README.md](../../plugin/README.md).
   it when already installed, and with `--check` reports what is installed:
   the first install, before the standalone harness is installed. The work
   is the plugin's own code
-  ([plugin/runtime/harness.ts](../../plugin/runtime/harness.ts)); this
+  ([packages/harness/src/plugin-tools/harness.ts](../../packages/harness/src/plugin-tools/harness.ts)); this
   script only reads its arguments. It prints each command it runs and changes only
   the tools' user-level plugin settings and caches. Each tool command is
   limited to `JIG_SETUP_TIMEOUT_SECONDS` (default 300), so a stalled fetch

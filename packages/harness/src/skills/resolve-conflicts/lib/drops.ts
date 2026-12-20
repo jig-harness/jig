@@ -13,12 +13,8 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import {
-  git,
-  indexBlob,
-  readBlob,
-} from "../../../../../../plugin/shared/conflicts/git.ts";
-import type { SideName } from "../../../../../../plugin/shared/conflicts/operation.ts";
+import { git, indexBlob, readBlob } from "../../../shared/conflicts/git.ts";
+import type { SideName } from "../../../shared/conflicts/operation.ts";
 
 interface AddedLine {
   /** 1-based line number in the side's version of the file. */

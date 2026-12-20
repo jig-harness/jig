@@ -154,7 +154,7 @@ field-adding release with the same remedy.
   the sheet shows the command.
 - [plugin/README.md](../plugin/README.md): the install section ends with
   `/jig:init` in the repository; `tools/plugin/setup.ts`
-  (`plugin/runtime/harness.ts`) prints it as the next step.
+  (`packages/harness/src/plugin-tools/harness.ts`) prints it as the next step.
 - [docs/LIFECYCLE.md](../docs/LIFECYCLE.md): a row in the table of skills
   outside the loop: a repository adopts Jig, or updates its configuration
   after a plugin release.

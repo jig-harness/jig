@@ -9,6 +9,5 @@ export const SCRIPTS: Scripts = {
   "migration-plan": async () => (await import("./migration-plan.ts")).main,
   record: async () => (await import("./record.ts")).main,
   "start-merge": async () =>
-    (await import("../../../../../plugin/shared/conflicts/start-merge.ts"))
-      .main,
+    (await import("../../shared/conflicts/start-merge.ts")).main,
 };
