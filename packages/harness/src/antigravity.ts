@@ -1,11 +1,13 @@
-// Scope: native Antigravity CLI (`agy`) runtime guards, least-privilege
-// read-only settings, async cancellable version and native sign-in probes,
-// JSON/stream-json output and usage parsing, stop classification, and raw
-// OAuth redaction for the standalone harness. Only the pinned `agy` program
-// accesses its own sign-in under the named user's isolated private profile;
-// raw OAuth values never leave it.
+// Scope: native Antigravity CLI (`agy`) runtime guards, the settings of one
+// run, async cancellable version and native sign-in probes, the home an
+// isolated run gets, JSON/stream-json output and usage parsing, stop
+// classification, and raw OAuth redaction for the standalone harness. Only the
+// pinned `agy` program reads its own sign-in: the harness moves the file that
+// holds it as a whole and never opens it.
 import childProcess, { type ChildProcess } from "node:child_process";
 import {
+  constants,
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -19,6 +21,7 @@ import { overlaps } from "./paths.ts";
 import {
   errorName,
   incompatible,
+  limitReached,
   ok,
   type Outcome,
   type Refusal,
@@ -31,16 +34,51 @@ import type { Ending } from "./watch.ts";
 /** Minimum Antigravity CLI release with `login --status`, `usage --json`, `--json-schema` hardening, and POSIX env permission hardening. */
 export const ANTIGRAVITY_MIN_VERSION = "1.5.30";
 
-/** Explicit enablement switch: disabled by default until an operator enables the route. */
-export const ANTIGRAVITY_ENABLE_ENV = "JIG_ANTIGRAVITY_ENABLED";
-
-/** Isolated per-user Antigravity profile root, separate from other users and from workspace/output. */
+/**
+ * The runner's own sign-in: a private directory that `agy login` was run in
+ * as its home, used by nobody else. The dispatcher names it for the runner it
+ * starts, as it names `CODEX_HOME` for Codex.
+ */
 export const ANTIGRAVITY_PROFILE_ENV = "JIG_ANTIGRAVITY_HOME";
 
-/** Distinct billing route declaration; only `personal-seat` is admitted here, with no fallback. */
-export const ANTIGRAVITY_BILLING_ROUTE_ENV = "JIG_ANTIGRAVITY_BILLING_ROUTE";
+/** Where the native client keeps its sign-in, below its home. */
+export const ANTIGRAVITY_SIGN_IN =
+  ".gemini/antigravity-cli/antigravity-oauth-token";
 
-export const ANTIGRAVITY_PERMISSION_RE =
+/** The hosts an isolated run may reach, as `host:port` separated by commas; Google's own when unset. */
+export const ANTIGRAVITY_HOSTS_ENV = "JIG_ANTIGRAVITY_HOSTS";
+
+/** The model's service and the renewal of the sign-in. Telemetry and the updater are not among them. */
+const GOOGLE_HOSTS = [
+  "cloudcode-pa.googleapis.com:443",
+  "oauth2.googleapis.com:443",
+];
+const HOST_PORT =
+  /^(?<host>[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?):(?<port>[1-9][0-9]{0,4})$/;
+
+/** The hosts an isolated run of the native client may reach, or why they cannot be read. */
+export function antigravityHostsOf(
+  env: Readonly<Record<string, string | undefined>>,
+): Outcome<readonly { readonly host: string; readonly port: number }[]> {
+  const given = env[ANTIGRAVITY_HOSTS_ENV];
+  const listed =
+    given === undefined || given === "" ? GOOGLE_HOSTS : given.split(",");
+  const read = listed.map((one) => HOST_PORT.exec(one.trim())?.groups);
+  if (read.some((one) => one === undefined || Number(one.port) > 65_535))
+    return refuse(
+      "dependency-unavailable",
+      `${ANTIGRAVITY_HOSTS_ENV} must list host:port pairs separated by commas`,
+    );
+  return ok(
+    read.flatMap((one) =>
+      one === undefined
+        ? []
+        : [{ host: one.host ?? "", port: Number(one.port) }],
+    ),
+  );
+}
+
+const ANTIGRAVITY_PERMISSION_RE =
   /\b(?:soft-denied|requires approval|permission denied|blocked by deny rule|not allowed by permissions)\b/i;
 
 const PROBE_TIMEOUT_MS = 5_000;
@@ -129,7 +167,14 @@ function hasUnsafeRulePathSyntax(path: string): boolean {
   );
 }
 
-/** Isolate `HOME` and XDG directories to the named user's private profile root (without trimming divergence). */
+/**
+ * A session bus nobody listens on. Without one the native client finds the
+ * person's own bus and keeps its sign-in in the person's keyring, beside
+ * their own; with it, it keeps the sign-in in the file below its home.
+ */
+export const NO_KEYRING = "unix:path=/dev/null/jig";
+
+/** The runner's directory as the home of the native client's probes outside the isolation, and no keyring. */
 export function antigravityEnvOverrides(
   from: Readonly<Record<string, string | undefined>>,
 ): Record<string, string> {
@@ -142,6 +187,7 @@ export function antigravityEnvOverrides(
     return {};
   return {
     [ANTIGRAVITY_PROFILE_ENV]: profile,
+    DBUS_SESSION_BUS_ADDRESS: NO_KEYRING,
     HOME: profile,
     XDG_CONFIG_HOME: join(profile, "config"),
     XDG_DATA_HOME: join(profile, "data"),
@@ -185,13 +231,10 @@ function profilePathProblem(
   return undefined;
 }
 
-/** Verify the named user's personal profile directory is private, owned by this user, free of symlinks at every segment, outside any git checkout, and disjoint from workspace/output/snapshot/plugin. */
+/** Verify the runner's directory is private, owned by this user, free of symlinks at every segment, outside any git checkout, and disjoint from `peers`. */
 export function validateProfileDir(
   profileDir: string | undefined,
-  workspace: string,
-  outputDir: string,
-  snapshotPath: string,
-  pluginRoot?: string,
+  peers: readonly string[] = [],
 ): Refusal | undefined {
   const syntaxProblem = profilePathProblem(profileDir);
   if (syntaxProblem !== undefined || profileDir === undefined)
@@ -228,13 +271,7 @@ export function validateProfileDir(
       "effect-forbidden",
       "personal profile must sit outside every repository checkout",
     );
-  const peers = [
-    workspace,
-    outputDir,
-    snapshotPath,
-    ...(pluginRoot === undefined ? [] : [pluginRoot]),
-  ].map(resolveRealPath);
-  if (peers.some((peer) => overlaps(real, peer)))
+  if (peers.map(resolveRealPath).some((peer) => overlaps(real, peer)))
     return refuse(
       "effect-forbidden",
       "personal profile must be disjoint from the workspace, output directory, snapshot, and plugin",
@@ -386,38 +423,29 @@ export interface AntigravityPolicyCheck {
   readonly platform?: NodeJS.Platform;
 }
 
+/** The kinds of work an Antigravity run takes: a pickup that proposes a change, and a review that only reads. */
+const ANTIGRAVITY_KINDS = new Set(["pickup.execute", "review.respond"]);
+
 /** Fast pure/filesystem precondition check (runs before the git checkout scan). */
 export function checkAntigravityPolicy(
   check: AntigravityPolicyCheck,
 ): Refusal | undefined {
-  if (check.env[ANTIGRAVITY_ENABLE_ENV] !== "1")
-    return refuse(
-      "dependency-unavailable",
-      `antigravity route is disabled by configuration (${ANTIGRAVITY_ENABLE_ENV} is not enabled); workload waits`,
-    );
   if ((check.platform ?? process.platform) !== "linux")
     return refuse(
       "dependency-unavailable",
       "antigravity managed workloads require an isolated Linux execution host",
     );
-  if (check.orderKind !== "review.respond")
+  if (!ANTIGRAVITY_KINDS.has(check.orderKind))
     return refuse(
       "outside-scope",
-      `antigravity initial route admits bounded read-only review.respond orders only, not ${check.orderKind}`,
+      `antigravity takes pickup.execute and review.respond orders, not ${check.orderKind}`,
     );
-  const route = check.env[ANTIGRAVITY_BILLING_ROUTE_ENV];
-  if (route !== "personal-seat")
-    return refuse(
-      "effect-forbidden",
-      `billing route "${route ?? "(unset)"}" is not admitted on the personal-seat Antigravity adapter; require explicit ${ANTIGRAVITY_BILLING_ROUTE_ENV}=personal-seat with no implicit fallback`,
-    );
-  return validateProfileDir(
-    check.env[ANTIGRAVITY_PROFILE_ENV],
+  return validateProfileDir(check.env[ANTIGRAVITY_PROFILE_ENV], [
     check.workspace,
     check.outputDir,
     check.snapshotPath,
     check.pluginRoot,
-  );
+  ]);
 }
 
 function probeDetail(run: ProbeOutcome): string {
@@ -464,8 +492,8 @@ function classifyLoginProbe(run: ProbeOutcome): Refusal | Ending | undefined {
     );
   if (run.status !== 0)
     return refuse(
-      "authority-unverified",
-      `antigravity native sign-in is missing or expired (${probeDetail(run)}); sign in interactively with \`agy login\` under the named user's profile`,
+      "credential-revoked",
+      `antigravity native sign-in is missing or expired (${probeDetail(run)}); sign in with \`agy login\` with ${ANTIGRAVITY_PROFILE_ENV}'s directory as the home`,
     );
   return undefined;
 }
@@ -500,9 +528,10 @@ export async function probeAntigravityCli(args: {
 }
 
 /**
- * Writes the `--settings` file that limits one attempt to least-privilege,
- * read-only execution into `dir`, which must not exist yet, and returns the
- * file. The directory is the attempt's, which removes it (attempts.ts).
+ * Writes the `--settings` file of one isolated run into `dir`, which must not
+ * exist yet, and returns the file. A run that only reads may read its places
+ * and write its output; one that proposes a change may also edit the
+ * workspace and run commands. The isolation is the boundary either way.
  */
 export function createAntigravitySettingsFile(
   dir: string,
@@ -511,15 +540,14 @@ export function createAntigravitySettingsFile(
     readonly outputDir: string;
     readonly snapshotPath: string;
     readonly pluginRoot: string;
-    readonly profileDir: string;
   },
+  readOnly: boolean,
 ): Outcome<string> {
   const checked = [
     ["workspace", places.workspace],
     ["outputDir", places.outputDir],
     ["snapshotPath", places.snapshotPath],
     ["pluginRoot", places.pluginRoot],
-    ["profileDir", places.profileDir],
   ] as const;
   for (const [label, path] of checked) {
     if (hasUnsafeRulePathSyntax(path) || !isAbsolute(path))
@@ -528,39 +556,51 @@ export function createAntigravitySettingsFile(
         `unsafe Antigravity permission rule path for ${label}`,
       );
   }
+  const reads = [
+    places.workspace,
+    places.snapshotPath,
+    places.pluginRoot,
+    places.outputDir,
+  ].map((path) => `read_file(${path})`);
+  const always = ["mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)"];
+  const settings = {
+    // The values agy 1.6 takes are auto, plan and accept-edits; plan writes no output.
+    agentMode: "accept-edits",
+    toolPermission: "request-review",
+    enableTerminalSandbox: false,
+    allowNonWorkspaceAccess: false,
+    disableSlashCommands: true,
+    modelProvider: "",
+    permissions: readOnly
+      ? {
+          allow: [...reads, `write_file(${places.outputDir})`],
+          deny: [
+            ...always,
+            "command(*)",
+            "unsandboxed(*)",
+            `write_file(${places.workspace})`,
+            `write_file(${places.snapshotPath})`,
+            `write_file(${places.pluginRoot})`,
+          ],
+        }
+      : {
+          allow: [
+            ...reads,
+            `write_file(${places.workspace})`,
+            `write_file(${places.outputDir})`,
+            "command(*)",
+            "unsandboxed(*)",
+          ],
+          deny: [
+            ...always,
+            `write_file(${places.snapshotPath})`,
+            `write_file(${places.pluginRoot})`,
+          ],
+        },
+  };
   try {
     mkdirSync(dir, { mode: 0o700 });
     const file = join(dir, "settings.json");
-    const settings = {
-      agentMode: "default",
-      toolPermission: "request-review",
-      enableTerminalSandbox: true,
-      allowNonWorkspaceAccess: false,
-      disableSlashCommands: true,
-      modelProvider: "",
-      permissions: {
-        allow: [
-          `read_file(${places.workspace})`,
-          `read_file(${places.snapshotPath})`,
-          `read_file(${places.pluginRoot})`,
-          `read_file(${places.outputDir})`,
-          `write_file(${places.outputDir})`,
-        ],
-        deny: [
-          "command(*)",
-          "unsandboxed(*)",
-          "mcp(*)",
-          "read_url(*)",
-          "execute_url(*)",
-          "download_url(*)",
-          `write_file(${places.workspace})`,
-          `write_file(${places.snapshotPath})`,
-          `write_file(${places.pluginRoot})`,
-          `read_file(${places.profileDir})`,
-          `write_file(${places.profileDir})`,
-        ],
-      },
-    };
     writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`, {
       mode: 0o600,
     });
@@ -569,6 +609,45 @@ export function createAntigravitySettingsFile(
     return refuse(
       "dependency-unavailable",
       `could not write the Antigravity settings (${errorName(error)})`,
+    );
+  }
+}
+
+/**
+ * Makes `home`, which must not exist yet, the home of one isolated run: the
+ * runner's sign-in file moved in whole, so that the native client finds and
+ * renews it there, and nothing else of the runner's directory. The file holds
+ * a renewal token that serves again, so runs side by side do not spoil each
+ * other's renewal. The attempt's directory, and this copy with it, is removed
+ * when the attempt ends (attempts.ts).
+ */
+export function antigravityHome(
+  home: string,
+  profileDir: string,
+): Outcome<string> {
+  const from = join(profileDir, ANTIGRAVITY_SIGN_IN);
+  try {
+    const stat = lstatSync(from);
+    if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0)
+      return refuse(
+        "credential-revoked",
+        `the sign-in in ${ANTIGRAVITY_PROFILE_ENV} must be a private file of its own`,
+      );
+  } catch (error) {
+    return refuse(
+      "credential-revoked",
+      `${ANTIGRAVITY_PROFILE_ENV} holds no sign-in (${errorName(error)}); sign in with \`agy login\` with that directory as the home`,
+    );
+  }
+  try {
+    const into = join(home, ANTIGRAVITY_SIGN_IN);
+    mkdirSync(dirname(into), { recursive: true, mode: 0o700 });
+    copyFileSync(from, into, constants.COPYFILE_EXCL);
+    return ok(home);
+  } catch (error) {
+    return refuse(
+      "dependency-unavailable",
+      `the home of the run could not be made (${errorName(error)})`,
     );
   }
 }
@@ -717,15 +796,17 @@ function classifySignalText(combined: string): Refusal | undefined {
       "effect-forbidden",
       `antigravity permission refusal: ${safe.slice(0, 320)}`,
     );
+  // The agent had started: the attempt is spent, and the runner is skipped.
   if (AUTH_RE.test(safe))
     return refuse(
-      "authority-unverified",
-      `antigravity sign-in missing or expired: ${safe.slice(0, 320)}`,
+      "unauthorized",
+      `the model's service refused the sign-in of antigravity while the agent ran: ${safe.slice(0, 320)}`,
     );
   if (QUOTA_RE.test(safe))
-    return refuse(
-      "dependency-unavailable",
-      `antigravity quota exhausted or rate limited: ${safe.slice(0, 320)}`,
+    return limitReached(
+      "budget-exhausted",
+      `the usage limit of antigravity was reached while the agent ran, and it names no reset time: ${safe.slice(0, 280)}`,
+      undefined,
     );
   if (TIMEOUT_RE.test(safe))
     return refuse(
@@ -808,8 +889,6 @@ export function classifyAntigravityFailure(end: AgentEnd): Refusal | undefined {
       "dependency-unavailable",
       `antigravity could not be started (${end.failure})`,
     );
-  if (end.stderrWatchHit !== undefined)
-    return permissionRefusal(end.stderrWatchHit);
   const stderr = end.stderr ?? "";
   if (ANTIGRAVITY_PERMISSION_RE.test(stderr)) return permissionRefusal(stderr);
   const nonJson = nonJsonStdoutLines(end.stdout);

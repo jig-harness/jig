@@ -5,15 +5,9 @@
 import { join } from "node:path";
 import { agentEnv, MANAGED_MARK } from "./agent-env.ts";
 import { type Agent, type AgentEnd, startAgent } from "./agent.ts";
-import {
-  ANTIGRAVITY_PERMISSION_RE,
-  ANTIGRAVITY_PROFILE_ENV,
-  createAntigravitySettingsFile,
-  redactOAuthText,
-} from "./antigravity.ts";
 import { checkoutRules, verifyCheckout } from "./checkout.ts";
 import { confirm } from "./confirm.ts";
-import { gitMetadataDigest } from "./git-metadata.ts";
+import { gitViewDigest } from "./git-metadata.ts";
 import { type GuardedAttempt, guardedAttempt } from "./guard.ts";
 import { type Isolation, isolate, signInsOf, VERDICT } from "./isolation.ts";
 import { ORDER_KINDS } from "./orders.ts";
@@ -33,7 +27,7 @@ import {
   refuse,
 } from "./refusal.ts";
 import { now, type Checkpoint, yieldInput } from "./time.ts";
-import { isolatedTool, TOOLS, type ToolId } from "./tools.ts";
+import { isolatedTool, readsOnly, TOOLS, type ToolId } from "./tools.ts";
 import { type VerifiedLaunch, verifyLaunch } from "./verify.ts";
 import {
   type Broken,
@@ -45,23 +39,13 @@ import {
 
 /** What is kept out of, and looked for in, what the tool writes on standard error. */
 function stderrRules(tool: ToolId, isolation: Isolation | undefined) {
-  if (isolation !== undefined) {
-    const secrets = signInsOf(tool, process.env);
-    return {
-      stderrWatch: VERDICT,
-      redactStderr: (text: string): string =>
-        secrets.reduce((said, one) => said.replaceAll(one, "[sign-in]"), text),
-    };
-  }
-  return tool === "antigravity"
-    ? { stderrWatch: ANTIGRAVITY_PERMISSION_RE, redactStderr: redactOAuthText }
-    : {};
-}
-
-/** What one launch is made with besides its order. */
-interface LaunchedWith {
-  readonly settingsFile?: string | undefined;
-  readonly isolation?: Isolation | undefined;
+  if (isolation === undefined) return {};
+  const secrets = signInsOf(tool, process.env);
+  return {
+    stderrWatch: VERDICT,
+    redactStderr: (text: string): string =>
+      secrets.reduce((said, one) => said.replaceAll(one, "[sign-in]"), text),
+  };
 }
 
 function launch(
@@ -69,7 +53,7 @@ function launch(
   prepared: Prepared,
   { root, say }: Session,
   attempt: GuardedAttempt,
-  { settingsFile, isolation }: LaunchedWith,
+  isolation: Isolation | undefined,
 ): Agent {
   const { tool, workspace, outputDir } = prepared;
   const { model, effort, deadlineAtMs } = order.payload.execution;
@@ -78,7 +62,7 @@ function launch(
     snapshot: join(root, order.payload.snapshot.snapshotRef),
     outputDir,
     pluginRoot: tool.pluginRoot,
-    readOnly: spec.readOnly === true,
+    readOnly: readsOnly(tool.id, order.kind),
     isIsolated: isolation !== undefined,
   });
   const remainingSec = Math.max(1, Math.ceil((deadlineAtMs - now()) / 1_000));
@@ -89,7 +73,7 @@ function launch(
     outputDir,
     pluginRoot: tool.pluginRoot,
     prompt: spec.promptOnStdin === false ? prompt : undefined,
-    settingsFile,
+    settingsFile: isolation?.settingsFile,
     timeoutSeconds: remainingSec,
   });
   const entered = isolation?.enter(tool.program, args) ?? {
@@ -169,34 +153,20 @@ async function runWatchedAgent(
   attempt: GuardedAttempt,
   isolation: Isolation | undefined,
 ): Promise<Awaited<ReturnType<typeof watch>>> {
-  const settings =
-    prepared.tool.id === "antigravity"
-      ? createAntigravitySettingsFile(attempt.directory, {
-          workspace: prepared.workspace,
-          outputDir: prepared.outputDir,
-          snapshotPath: join(session.root, order.payload.snapshot.snapshotRef),
-          pluginRoot: prepared.tool.pluginRoot,
-          profileDir: process.env[ANTIGRAVITY_PROFILE_ENV] ?? "",
-        })
-      : ok(undefined);
-  if (!settings.ok) return settings;
-  const agent = launch(order, prepared, session, attempt, {
-    settingsFile: settings.value,
-    isolation,
-  });
+  const agent = launch(order, prepared, session, attempt, isolation);
   const end = await watch(agent, order, session);
   return "stdout" in end ? startFailureOf(end) : end;
 }
 
-/** What a read-only tool's run is compared with. */
+/** What a read-only run is compared with. */
 interface WorkspaceBefore {
-  /** The fingerprint of the git metadata, when the tool is read-only. */
+  /** The fingerprint of the git metadata the agent can change, when the run only reads. */
   readonly metadata: string | undefined;
   /** The digest of what was accepted below the installed dependency directories. */
   readonly dependencies: string;
 }
 
-/** Ensures a read-only tool left the checked-out worktree untouched. */
+/** Ensures a read-only run left the checked-out worktree untouched. */
 async function verifyReadOnlyWorkspace(
   order: Order,
   prepared: Prepared,
@@ -204,8 +174,9 @@ async function verifyReadOnlyWorkspace(
   checkpoint: Checkpoint,
   hadFailure: boolean,
   before: WorkspaceBefore,
+  gitView: string | undefined,
 ): Promise<Ending | undefined> {
-  if (TOOLS[prepared.tool.id].readOnly !== true || hadFailure) return undefined;
+  if (!readsOnly(prepared.tool.id, order.kind) || hadFailure) return undefined;
   const checked = await verifyCheckout(
     prepared.workspace,
     order,
@@ -227,10 +198,11 @@ async function verifyReadOnlyWorkspace(
       `read-only ${prepared.tool.id} attempt modified the workspace (an installed dependency directory changed)`,
     );
   const metadataBefore = before.metadata;
-  if (metadataBefore === undefined) return undefined;
-  // The worktree scan skips `.git`: its files, refs, config and hooks, and
-  // those of the repository it shares, are compared as a whole.
-  const after = await gitMetadataDigest(prepared.workspace, checkpoint);
+  if (metadataBefore === undefined || gitView === undefined) return undefined;
+  // The worktree scan skips `.git`: the git directory the agent was given is
+  // compared as a whole. Other worktrees of the repository may change the
+  // shared one meanwhile, which the agent could not reach.
+  const after = await gitViewDigest(prepared.workspace, gitView, checkpoint);
   if (!("ok" in after)) return after;
   if (!after.ok || after.value !== metadataBefore)
     return refuse(
@@ -357,6 +329,7 @@ async function runGuarded(
           process.env,
           attempt.directory,
           order.payload.execution.deadlineAtMs,
+          readsOnly(prepared.tool.id, order.kind),
         );
   // A stop that came while the isolation was made is the reason that counts.
   if (!isolation.ok) return checkpoint() ?? isolation;
@@ -385,11 +358,11 @@ async function runVerified(
   isolation: Isolation | undefined,
   checkpoint: Checkpoint,
 ): Promise<{ readonly reply: string } | Ending> {
-  // A read-only tool's git metadata is fingerprinted before the handoff, so
-  // that the run can be compared with it.
+  // The git metadata of a run that only reads is fingerprinted before the
+  // handoff, so that the run can be compared with it.
   const metadataBefore =
-    TOOLS[prepared.tool.id].readOnly === true
-      ? await gitMetadataDigest(prepared.workspace, checkpoint)
+    readsOnly(prepared.tool.id, order.kind) && isolation !== undefined
+      ? await gitViewDigest(prepared.workspace, isolation.gitView, checkpoint)
       : undefined;
   if (
     metadataBefore !== undefined &&
@@ -426,6 +399,7 @@ async function runVerified(
           : undefined,
       dependencies: verified.dependencies,
     },
+    isolation?.gitView,
   );
   if (workspaceEnding !== undefined) return workspaceEnding;
   return answerOf(order, prepared, session, end, startedAtMs, isolation);

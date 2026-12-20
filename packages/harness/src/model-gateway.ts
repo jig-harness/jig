@@ -76,9 +76,8 @@ function connectTo(model: ModelHost, client: Socket, rest: Buffer): void {
   });
 }
 
-/** Reads the request's head, then connects it to the model or refuses it. */
-function admit(client: Socket, model: ModelHost): void {
-  const asked = `CONNECT ${model.host}:${model.port} HTTP/1.1`;
+/** Reads the request's head, then connects it to one of the model's hosts or refuses it. */
+function admit(client: Socket, models: readonly ModelHost[]): void {
   let held = Buffer.alloc(0);
   const read = (chunk: Buffer): void => {
     held = Buffer.concat([held, chunk]);
@@ -88,7 +87,10 @@ function admit(client: Socket, model: ModelHost): void {
     client.pause();
     client.setTimeout(0);
     const [line] = held.toString("latin1", 0, Math.max(end, 0)).split("\r\n");
-    if (line === asked && end <= HEAD_BYTES)
+    const model = models.find(
+      ({ host, port }) => line === `CONNECT ${host}:${port} HTTP/1.1`,
+    );
+    if (model !== undefined && end <= HEAD_BYTES)
       connectTo(model, client, held.subarray(end + HEAD_END.length));
     else client.end(answer("403 Forbidden"));
   };
@@ -113,9 +115,9 @@ function closing(server: Server): () => void {
 /** Listens on the socket file at `path`; the function it gives ends every connection. */
 export async function openGateway(
   path: string,
-  model: ModelHost,
+  models: readonly ModelHost[],
 ): Promise<Outcome<() => void>> {
-  const server = createServer((client) => admit(client, model));
+  const server = createServer((client) => admit(client, models));
   server.maxConnections = MOST_CLIENTS;
   const close = closing(server);
   server.listen(path);

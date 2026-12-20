@@ -18,7 +18,7 @@ import {
   type ResultField,
 } from "./result.ts";
 import { now } from "./time.ts";
-import { TOOLS } from "./tools.ts";
+import { readsOnly, TOOLS } from "./tools.ts";
 
 /** The tokens the tool reported, in the protocol's form. */
 function usageOf(
@@ -87,13 +87,14 @@ function endProblem(toolId: InstalledTool["id"], end: AgentEnd) {
 /** Reject patch artifacts or code-fix claims produced by a read-only tool. */
 function readOnlyArtifactProblem(
   toolId: InstalledTool["id"],
+  kind: Order["kind"],
   proposal: {
     readonly artifacts: readonly { readonly kind: string }[];
     readonly threadOutcomes?: readonly { readonly disposition: string }[];
     readonly summaryOutcomes?: readonly { readonly disposition: string }[];
   },
 ) {
-  if (TOOLS[toolId].readOnly !== true) return undefined;
+  if (!readsOnly(toolId, kind)) return undefined;
   if (proposal.artifacts.some((a) => a.kind === "patch"))
     return refuse(
       "effect-forbidden",
@@ -137,7 +138,11 @@ export function proposalOf(
     Object.keys(fields) as ResultField[],
   );
   if (!proposal.ok) return proposal;
-  const readOnly = readOnlyArtifactProblem(prepared.tool.id, proposal.value);
+  const readOnly = readOnlyArtifactProblem(
+    prepared.tool.id,
+    order.kind,
+    proposal.value,
+  );
   if (readOnly !== undefined) return readOnly;
   const made = collectArtifacts(
     prepared.outputDir,

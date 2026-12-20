@@ -3,7 +3,7 @@
 // starts the agent is the only one that can check what it starts it in: a
 // dispatcher that forgot a step could not be told from one that did not.
 // The agent sees the system's programs, the attempt's own directories, a home
-// of its own in memory and a git directory of its own, and reaches its model
+// of its own and a git directory of its own, and reaches its model's hosts
 // through the harness alone. Linux with bubblewrap is the one way there is;
 // anywhere else managed work on such a tool is refused.
 import {
@@ -17,6 +17,12 @@ import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import type { AgentEnd } from "./agent.ts";
 import { AGENT_HOME, type Environment, isolatedEnv } from "./agent-env.ts";
+import {
+  ANTIGRAVITY_PROFILE_ENV,
+  antigravityHome,
+  antigravityHostsOf,
+  createAntigravitySettingsFile,
+} from "./antigravity.ts";
 import type { CheckedOut } from "./checkout.ts";
 import { codexUrlOf, openCodexGateway } from "./codex-gateway.ts";
 import { type CodexLook, lookAtCodex } from "./codex-sign-in.ts";
@@ -111,6 +117,10 @@ export interface Isolation {
   readonly env: Readonly<Record<string, string>>;
   /** Why the model's service turned the agent away when it was last asked, where the harness hears it. */
   refusal(): Refusal | undefined;
+  /** The settings file the tool is started with, for a tool that takes one. */
+  readonly settingsFile?: string | undefined;
+  /** The git directory the agent sees in place of the real one: all of the repository it can change. */
+  readonly gitView: string;
   /** Closes the way to the model. The directory it was built in is the attempt's to remove. */
   end(): void;
 }
@@ -187,7 +197,11 @@ function shownFor(
     { at: "/proc", access: "processes" },
     { at: "/dev", access: "devices" },
     { at: "/tmp", access: "scratch" },
-    { at: AGENT_HOME, access: "scratch" },
+    // Antigravity's home holds its sign-in, which the harness puts there.
+    tool.id === "antigravity"
+      ? { at: AGENT_HOME, access: "writable", from: join(scratch, "home") }
+      : { at: AGENT_HOME, access: "scratch" },
+    ...(tool.id === "antigravity" ? [readOnly(join(scratch, "agy"))] : []),
     readOnly(HARNESS, harness),
     readOnly(GATEWAY, join(scratch, "model.sock")),
     readOnly(OBJECTS, join(binding.commonDir, "objects")),
@@ -298,6 +312,8 @@ function entered(
       ],
     }),
     refusal: () => way.refusal?.(),
+    settingsFile: way.settingsFile,
+    gitView: join(scratch, "git"),
     end: way.close,
   };
 }
@@ -306,6 +322,7 @@ function entered(
 interface Way {
   close(): void;
   refusal?(): Refusal | undefined;
+  readonly settingsFile?: string | undefined;
 }
 type OpenWay = (socket: string) => Promise<Outcome<Way>>;
 
@@ -335,6 +352,14 @@ async function wayFor(
       ? ok((socket) => openCodexGateway(socket, url.value, look.access))
       : unusable(look);
   }
+  if (tool.id === "antigravity") {
+    const hosts = antigravityHostsOf(from);
+    if (!hosts.ok) return hosts;
+    return ok(async (socket) => {
+      const close = await openGateway(socket, hosts.value);
+      return close.ok ? ok({ close: close.value }) : close;
+    });
+  }
   if (signInsOf(tool.id, from).length === 0)
     return unavailable(
       `${tool.id} has no sign-in: set one of ${isolatedTool(tool.id)?.signIn.join(", ")} in the harness's environment`,
@@ -342,9 +367,30 @@ async function wayFor(
   const model = modelHostOf(from);
   if (!model.ok) return model;
   return ok(async (socket) => {
-    const close = await openGateway(socket, model.value);
+    const close = await openGateway(socket, [model.value]);
     return close.ok ? ok({ close: close.value }) : close;
   });
+}
+
+/** What a tool finds of its own in the isolation: for Antigravity, its home and its settings file. */
+function ownFiles(
+  { tool, workspace, outputDir }: Prepared,
+  snapshotPath: string,
+  from: Environment,
+  scratch: string,
+  readOnly: boolean,
+): Outcome<string | undefined> {
+  if (tool.id !== "antigravity") return ok(undefined);
+  const home = antigravityHome(
+    join(scratch, "home"),
+    from[ANTIGRAVITY_PROFILE_ENV] ?? "",
+  );
+  if (!home.ok) return home;
+  return createAntigravitySettingsFile(
+    join(scratch, "agy"),
+    { workspace, outputDir, snapshotPath, pluginRoot: tool.pluginRoot },
+    readOnly,
+  );
 }
 
 /**
@@ -360,6 +406,7 @@ export async function isolate(
   from: Environment,
   scratch: string,
   deadlineAtMs: number,
+  readOnly = false,
 ): Promise<Outcome<Isolation>> {
   const { tool, workspace } = prepared;
   const problem = bubblewrapProblem();
@@ -380,19 +427,18 @@ export async function isolate(
       join(scratch, "git"),
       OBJECTS,
     );
-    const way = view.ok ? await open.value(join(scratch, "model.sock")) : view;
+    const own = view.ok
+      ? ownFiles(prepared, snapshotPath, from, scratch, readOnly)
+      : view;
+    if (!own.ok) return own;
+    const way = await open.value(join(scratch, "model.sock"));
     if (!way.ok) return way;
     close = way.value.close;
     return ok(
-      entered(
-        prepared,
-        snapshotPath,
-        binding,
-        record,
-        from,
-        scratch,
-        way.value,
-      ),
+      entered(prepared, snapshotPath, binding, record, from, scratch, {
+        ...way.value,
+        settingsFile: own.value,
+      }),
     );
   } catch (error) {
     close?.();

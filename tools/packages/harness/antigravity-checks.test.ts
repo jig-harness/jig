@@ -7,6 +7,7 @@ import {
   ANTIGRAVITY_PROFILE_ENV,
   antigravityVersionProblem,
   classifyAntigravityFailure,
+  NO_KEYRING,
   redactOAuthText,
 } from "../../../packages/harness/src/antigravity.ts";
 import { agentEnv } from "../../../packages/harness/src/agent-env.ts";
@@ -41,6 +42,8 @@ describe("Antigravity standalone harness unit checks", () => {
       "antigravity",
     );
     expect(env.HOME).toBe("/var/lib/jig/profiles/alice");
+    // The person's keyring is out of reach, so the sign-in stays in the file.
+    expect(env.DBUS_SESSION_BUS_ADDRESS).toBe(NO_KEYRING);
     expect(env.XDG_CONFIG_HOME).toBe("/var/lib/jig/profiles/alice/config");
     expect(env.GEMINI_API_KEY).toBeUndefined();
     expect(env.GOOGLE_API_KEY).toBeUndefined();
@@ -77,7 +80,7 @@ describe("Antigravity standalone harness unit checks", () => {
       }),
       stderr: "",
     });
-    expect(auth?.code).toBe("authority-unverified");
+    expect(auth?.code).toBe("unauthorized");
     expect(auth?.reason).not.toContain("ya29.");
     expect(auth?.reason).not.toContain("1//0gSECRET");
     // Assistant prose mentioning permission phrases inside JSON response does NOT trigger false refusal.
