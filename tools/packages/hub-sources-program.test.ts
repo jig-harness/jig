@@ -959,22 +959,31 @@ test.skipIf(!postgres)(
         updatedAt: "2027-02-16T10:00:00Z",
       };
       const posts = gitHub.posts.length;
-      const afterGap = await serve(async () => {
-        await until("the open issue and pull after the log aged out", () =>
+      gitHub.add(issueDelivery("2026-12-13T00:00:00Z"), 503);
+      clock.set(4 * 24 * 3_600_000 + 61_000);
+      const afterGap = await serve(async ({ webhooks }) => {
+        await until(
+          "a visible retry alongside an expired gap",
+          () => gitHub.posts.length > posts,
+        );
+        expect(
           read(
             (db) =>
               db
                 .query(
                   "SELECT title FROM source_item WHERE title IN ('Issue after retention', 'Pull after retention')",
                 )
-                .all().length === 2,
+                .all().length,
           ),
-        );
+        ).toBe(2);
+        await gitHub.sendQueued((delivery) => send(webhooks, delivery));
+      }, start);
+      await serve(async () => {
         await until(
           "checkpoint after full repository read",
           () => (through() ?? 0) > clock.now() - 40_000,
         );
-        expect(gitHub.posts.length).toBe(posts);
+        expect(gitHub.posts.length).toBe(posts + 1);
       }, start);
       expect(
         afterGap.some(
