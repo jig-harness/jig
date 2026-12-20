@@ -36,7 +36,7 @@ export const workspaceDigest = (repo: string, baseSha: string): string =>
 /** What an order's snapshot says of the work beside its identity. */
 export type Evidence = Pick<
   WorkerSnapshotFile,
-  "tracker" | "pr" | "threads" | "failedChecks"
+  "tracker" | "pr" | "threads" | "failedChecks" | "followup"
 >;
 
 /** `registries` are those the host's owner added for the repository. */

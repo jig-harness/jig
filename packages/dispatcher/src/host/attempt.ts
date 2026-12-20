@@ -30,7 +30,12 @@ import {
   mayAnswerLater,
   type ReleaseReason,
 } from "./hub.ts";
-import { readIssue } from "./issue.ts";
+import {
+  FOLLOWUP_PROCEDURE,
+  type FollowupTarget,
+  readMerge,
+} from "./followup.ts";
+import { readOpenIssue } from "./issue.ts";
 import { keepLease, type KeptLease, pause } from "./lease.ts";
 import { aloneInUnit, ProgramFailed } from "./process.ts";
 import { PROCEDURES, roundOf, roundReader } from "./round.ts";
@@ -49,6 +54,14 @@ const READ_MS = 20_000;
 const REFRESH_MS = 4_000;
 const RETRY_MS = 5_000;
 const READ_TRIES = 3;
+
+const WORKFLOWS: Readonly<
+  Record<Offer["target"]["targetKind"], Workflow | undefined>
+> = {
+  pickup: "pickup",
+  followup: "followup.execute",
+  "pr-branch": undefined,
+};
 
 type Reserve = EffectReserveRequest["payload"];
 type Launch = Pick<
@@ -174,8 +187,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
   /** Why this host does not take an offer, or undefined. */
   async function obstacle(offer: Offer): Promise<string | undefined> {
     if (!ports.ledger) return "This build cannot reserve a launch";
-    const workflow =
-      offer.target.targetKind === "pickup" ? "pickup" : roundOf(offer)?.kind;
+    const workflow = WORKFLOWS[offer.target.targetKind] ?? roundOf(offer)?.kind;
     if (!workflow) return `This host does not take ${offer.actionKind} work`;
     if (offer.contextBundles?.length || offer.requiredConnectors?.length)
       return "This host has no context bundles or connectors";
@@ -196,7 +208,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     }
   }
 
-  async function claim(offer: Offer): Promise<Grant | undefined> {
+  async function claim(offer: Offer) {
     const { offerId, workId, evaluationGeneration, grantRevision } = offer;
     const asked = {
       idempotencyKey: `claim:${randomId()}`,
@@ -211,11 +223,13 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
   }
 
   /** Ask for a claim that is on disk, as often as it takes: until the hub
-   * answers, nobody knows whether this host holds the work. */
+   * answers, nobody knows whether this host holds the work. While the hub reads
+   * a source again, as it does after each of its starts, it refuses a claim
+   * that rests on that source and later serves the same offer again. */
   async function askClaim(
     offer: Offer,
     asked: Parameters<HostHub["claim"]>[0],
-  ): Promise<Grant | undefined> {
+  ): Promise<Grant | "refused" | "refused-for-now"> {
     try {
       const grant = await untilAnswered(() => hub.claim(asked), shutdown);
       slot.write({ phase: "granted", offer, grant });
@@ -225,7 +239,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
       if (!(error instanceof HubRefusal) || mayAnswerLater(error)) throw error;
       log("claim-refused", { workId: offer.workId, code: error.code });
       slot.clear();
-      return undefined;
+      return error.code === "stale-revision" ? "refused-for-now" : "refused";
     }
   }
 
@@ -287,7 +301,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
       async read(signal, timeoutMs) {
         const limits = { signal, timeoutMs };
         return {
-          tracker: await readIssue(config.gh, offer.repo, itemId, limits),
+          tracker: await readOpenIssue(config.gh, offer.repo, itemId, limits),
         };
       },
       order: ({ delivery }) => ({
@@ -301,6 +315,40 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
           baseSha,
           snapshot: delivery,
           execution: execution(config.execution.procedure),
+          publicationMode: "proposal-only",
+        },
+      }),
+    };
+  }
+
+  function followup(
+    offer: Offer,
+    grant: Grant,
+    target: FollowupTarget,
+  ): Assignment {
+    const { workId, attempt, authorityGeneration } = grant;
+    const { prNumber, mergeSha, owedArms } = target;
+    return {
+      workflow: "followup.execute",
+      commit: mergeSha,
+      // The base branch has it already.
+      base: mergeSha,
+      async read(signal, timeoutMs) {
+        const limits = { signal, timeoutMs };
+        return await readMerge(config, offer.repo, target, limits);
+      },
+      order: ({ delivery }) => ({
+        kind: "followup.execute",
+        payload: {
+          workId,
+          attempt,
+          authorityGeneration,
+          repo: offer.repo,
+          prNumber,
+          mergeSha,
+          owedArms,
+          snapshot: delivery,
+          execution: execution(FOLLOWUP_PROCEDURE),
           publicationMode: "proposal-only",
         },
       }),
@@ -362,6 +410,8 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
       target.targetKind === offer.target.targetKind
     ) {
       if (target.targetKind === "pickup") return pickup(offer, grant, target);
+      if (target.targetKind === "followup")
+        return followup(offer, grant, target);
       const round = roundOf({ ...offer, target });
       if (round) return repair(offer, grant, round);
     }
@@ -537,16 +587,16 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     async take(
       offer: Offer,
       onRunning: (renewNow: () => void) => void,
-    ): Promise<boolean> {
+    ): Promise<"done" | "refused" | "refused-for-now"> {
       const against = await obstacle(offer);
       const { ledger } = ports;
       if (against || !ledger) {
         log("not-claimed", { workId: offer.workId, reason: against });
-        return false;
+        return "refused";
       }
-      if (shutdown.aborted || config.isPaused()) return false;
+      if (shutdown.aborted || config.isPaused()) return "refused";
       const grant = await claim(offer);
-      if (!grant) return false;
+      if (typeof grant === "string") return grant;
       const ended = new AbortController();
       const { signal } = ended;
       const stop = (why: CancelReason) => {
@@ -571,7 +621,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
         }
       }
       await release(offer, grant, reason);
-      return true;
+      return "done";
     },
 
     askClaim,

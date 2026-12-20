@@ -53,7 +53,7 @@ export const PULL_QUERY = pullQuery("JigPull");
 
 export const PULL_READINESS_QUERY = pullQuery(
   "JigPullReadiness",
-  `mergeable
+  `mergeable mergeCommit { oid }
     witnessComments: comments(first: 100) {
       nodes { body updatedAt author { __typename login } }
       pageInfo { hasNextPage }

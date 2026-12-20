@@ -112,7 +112,7 @@ test("an attempt becomes one branch and one draft pull request", async () => {
     {
       resultKind: "proposal",
       outcome: "proposed",
-      patchDigest: proposal.patchDigest,
+      patchDigest: digestOf(host.patch()),
       usage: proposal.usage,
     },
     { resultKind: "terminal", outcome: "completed" },
@@ -369,13 +369,9 @@ function replyingRound(host: ReturnType<typeof publisherScratch>) {
   const replies = [{ threadId: "thread-1", threadRevision: 1, body: "Done." }];
   const text = JSON.stringify({ replies });
   writeFileSync(join(host.files, "replies.json"), text);
-  const {
-    patchDigest: _patch,
-    artifacts: _files,
-    ...proposal
-  } = host.propose("");
   const answer = {
-    ...proposal,
+    ...host.propose(""),
+    patchDigest: undefined,
     artifacts: [
       {
         artifactId: "replies",
@@ -750,6 +746,6 @@ test("the hub records the proposal and the end that the publisher reports", asyn
   expect(await started.publish(request)).toEqual(published);
   using db = new Database(hub.config.databasePath, { readonly: true });
   expect(db.query("SELECT terminal, patch_digest FROM attempt").all()).toEqual([
-    { terminal: "completed", patch_digest: request.proposal.patchDigest },
+    { terminal: "completed", patch_digest: digestOf(host.patch()) },
   ]);
 });

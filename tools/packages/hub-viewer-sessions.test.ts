@@ -76,6 +76,30 @@ test("the front's proof and the viewer's grant open a scoped browser session", a
   expect(await hello(hub, asAlice)).toEqual(refused(403, "grant-stale"));
 });
 
+test("only a person's browser that may operate learns the pickup label", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub", {
+    githubPickupLabel: "jig:pickup",
+  });
+  await hub.admin.allowViewer(terms);
+  expect((await hello(hub, asAlice)).payload).toMatchObject({
+    githubPickupLabel: "jig:pickup",
+  });
+  const { payload } = await tokens(
+    hub,
+    await browser(hub),
+    "issue",
+    issue("cli", { capabilities: ["work.read", "work.operate"] }),
+  );
+  const cli = await hello(hub, bearer(payload.token), "cli");
+  expect(cli.status).toBe(200);
+  expect(cli.payload).not.toHaveProperty("githubPickupLabel");
+  await hub.admin.allowViewer({ ...terms, capabilities: ["work.read"] });
+  const reader = await hello(hub, asAlice);
+  expect(reader.status).toBe(200);
+  expect(reader.payload).not.toHaveProperty("githubPickupLabel");
+});
+
 test("two identities of a front never share a principal", () => {
   const names = ["a@b", "a:40b", "a/b", "a b", "é", "a:b"].map(frontPrincipal);
   expect(new Set(names).size).toBe(names.length);

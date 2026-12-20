@@ -16,7 +16,8 @@ export function controlInForce(nowMs?: number) {
 }
 
 /** The controls that block this work, including those aimed at its target. A
- * repair of a pull request is held and stopped with the work that opened it. */
+ * repair of a pull request and the follow-up of its merge are held and stopped
+ * with the work that opened it. */
 export function blockingControls(
   tx: Queries,
   workId: string,

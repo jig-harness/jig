@@ -57,6 +57,15 @@ export const EVENT_FAMILIES = {
     writers: ["OP-SRC-03"],
     readers: ["OP-VIEW-02", "OP-VIEW-03", "OP-VIEW-04", "OP-VIEW-05"],
   },
+  "pull-settlement": {
+    name: "pull-settlement",
+    entity: "Pull, in its repository partition",
+    binding: "The pull",
+    body: "How the pull request ended, with the merge commit of a merge",
+    bodyFields: ["outcome", "mergeSha"],
+    writers: ["OP-SRC-03"],
+    readers: ["OP-HOST-01", "OP-HOST-04", "OP-VIEW-02", "OP-VIEW-03"],
+  },
   "offered-scope": {
     name: "offered-scope",
     entity: "Acceptance work, in the work partition",

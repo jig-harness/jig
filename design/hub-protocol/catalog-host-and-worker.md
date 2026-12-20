@@ -77,7 +77,8 @@ publication. A dispatcher must be upgraded before it opts in.
 A managed pickup or repair offer carries `baseBranch` beside `baseSha`.
 The claim returns the same target. The publisher uses that recorded branch
 when it opens a pull request, and the Hub uses the opening effect's base
-when deciding later rounds and settlement. Older offers can omit the name.
+when deciding later rounds and settlement. A follow-up offer carries the
+same `baseBranch`. Older offers can omit the name.
 
 - **Disposition / Scope:** `new` · `cutover`
 - **Owner:** `hub`

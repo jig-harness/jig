@@ -45,6 +45,10 @@ export const hostPart1 = {
         targetKind: Type.Literal("followup"),
         prNumber: Type.Integer({ minimum: 1, maximum: 99999999 }),
         mergeSha: Type.Ref("common.schema.json#/$defs/gitSha40"),
+        // Offers recorded by earlier Hubs have only the commit.
+        baseBranch: Type.Optional(
+          Type.Ref("common.schema.json#/$defs/branchName"),
+        ),
         owedArms: Type.Array(Type.Ref("common.schema.json#/$defs/subjectId"), {
           minItems: 1,
           maxItems: 16,

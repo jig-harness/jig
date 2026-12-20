@@ -14,6 +14,7 @@ import {
   controlText,
   isPublished,
   repairText,
+  settledText,
   stateOf,
   time,
 } from "./attempt-facts.ts";
@@ -53,7 +54,9 @@ function sourceText(
         ? "Merged into a different base than the attempt recorded."
         : "The pull request targets a different base than the attempt recorded.",
     ];
-  return ended ? [ENDED[ended]] : [];
+  return ended && (work.item.kind === "issue" || !work.settled)
+    ? [ENDED[ended]]
+    : [];
 }
 
 /** Why the work is where it is, for a person. */
@@ -65,10 +68,12 @@ function reasonOf(
   const { attempt, offeredUntilMs, order, item } = work;
   const idle = attempt?.terminal !== null;
   const ended = sourceEnd(item);
+  const isSettled = work.settled !== undefined;
   const baseRefusal =
     idle && offeredUntilMs === undefined && order?.baseRefusal;
   return [
     ...sourceText(work, ended),
+    ...settledText(work),
     ...controlText(work, nowMs),
     ...attemptText(work, nowMs, hostVisible),
     ...(offeredUntilMs === undefined
@@ -77,6 +82,7 @@ function reasonOf(
     ...repairText(work),
     ...(baseRefusal ? [baseRefusal] : []),
     ...(idle &&
+    !isSettled &&
     item.kind === "issue" &&
     order?.remaining === 0 &&
     !(hostVisible && isPublished(work))

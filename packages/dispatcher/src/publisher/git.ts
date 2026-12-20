@@ -153,6 +153,30 @@ export function gitRepository(
         );
     },
 
+    /** Whether the fetched base branch has undone a commit: by a later one that
+     * says so, or by the revert of its pull request. */
+    async isReverted(sha: string, prNumber: number): Promise<boolean> {
+      const listed = await done([
+        "log",
+        "-z",
+        "--format=%H%n%B",
+        `${sha}..${BASE}`,
+      ]);
+      const later = listed.split("\0").map((one) => ({
+        sha: one.slice(0, 40),
+        text: one.slice(41).toLowerCase(),
+      }));
+      // A revert can itself be reverted, and so on.
+      const isUndone = (commit: string, alsoSays?: string): boolean =>
+        later.some(
+          (one) =>
+            (one.text.includes(`this reverts commit ${commit}`) ||
+              one.text.split("\n").some((line) => line.trim() === alsoSays)) &&
+            !isUndone(one.sha),
+        );
+      return isUndone(sha, `reverts ${repo}#${prNumber}`);
+    },
+
     /** Make the patch one commit on the base. Its index is its own, so no
      * working tree is ever written. */
     async commit({ baseSha, patch, title, seconds }: CommitInput) {
