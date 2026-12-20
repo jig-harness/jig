@@ -101,6 +101,10 @@ export function openForge(root: string, repo: string, token: string) {
     afterPull: (() => undefined) as Hook,
     /** What answers about the review of a pull request. */
     graphql: undefined as ((request: Request) => Promise<Response>) | undefined,
+    /** What answers about issues and about one pull request. */
+    tracker: undefined as
+      | ((request: Request, path: string) => Promise<Response | undefined>)
+      | undefined,
   };
   const shown = (pull: Pull) => ({
     number: pull.number,
@@ -115,6 +119,20 @@ export function openForge(root: string, repo: string, token: string) {
   async function rest(request: Request, path: string, search: string) {
     if (path === `/repos/${repo}`)
       return Response.json({ full_name: repo, default_branch: "main" });
+    const told = await state.tracker?.(
+      request,
+      path.slice(`/repos/${repo}`.length),
+    );
+    if (told) return told;
+    const number =
+      path.startsWith(`/repos/${repo}/pulls/`) &&
+      Number(path.split("/").at(-1));
+    if (number) {
+      const pull = state.pulls.find((pull) => pull.number === number);
+      return pull
+        ? Response.json(shown(pull))
+        : Response.json({}, { status: 404 });
+    }
     if (path !== `/repos/${repo}/pulls`)
       return Response.json({}, { status: 404 });
     if (request.method === "GET") {
@@ -174,6 +192,14 @@ export function openForge(root: string, repo: string, token: string) {
       git(own, "checkout", "--quiet", "--", "README.md");
       return patch;
     },
+    fork(branch: string, text: string) {
+      const own = at("main");
+      writeFileSync(join(own, "README.md"), text);
+      git(own, "add", "README.md");
+      git(own, "commit", "--quiet", "-m", "integration base");
+      git(own, "push", "--quiet", "origin", `HEAD:refs/heads/${branch}`);
+      return git(own, "rev-parse", "HEAD");
+    },
     /** Somebody else's commit on a branch. Nobody is told of it. */
     commit(branch: string, text: string, path = "NOTES.md") {
       const own = at(branch);
@@ -184,6 +210,26 @@ export function openForge(root: string, repo: string, token: string) {
       git(own, "push", "--quiet", "origin", `HEAD:refs/heads/${branch}`);
       return git(own, "rev-parse", "HEAD");
     },
+    /** A person merges a branch, as GitHub's two buttons do. */
+    merge(branch: string, how: "merge" | "squash", base = "main") {
+      const own = at(base);
+      const from = `origin/${branch}`;
+      if (how === "merge")
+        git(own, "merge", "--quiet", "--no-ff", "-m", `Merge ${branch}`, from);
+      else {
+        git(own, "merge", "--quiet", "--squash", from);
+        git(own, "commit", "--quiet", "-m", `All of ${branch}`);
+      }
+      git(own, "push", "--quiet", "origin", `HEAD:refs/heads/${base}`);
+      return git(own, "rev-parse", "HEAD");
+    },
+    /** And takes a squashed one back. */
+    revert(sha: string) {
+      const own = at("main");
+      git(own, "revert", "--no-edit", sha);
+      git(own, "push", "--quiet", "origin", "HEAD:refs/heads/main");
+      return git(own, "rev-parse", "HEAD");
+    },
     /** Name the clone's origin as the host's checkout does. Git on this
      * machine finds it on this disk. */
     originIs(url: string) {
@@ -192,8 +238,8 @@ export function openForge(root: string, repo: string, token: string) {
     },
     head: (branch: string) => git(bare, "rev-parse", branch),
     /** Whether GitHub could not merge the branch into `main`. */
-    conflicts: (branch: string) =>
-      Bun.spawnSync([GIT, "merge-tree", "--write-tree", "main", branch], {
+    conflicts: (branch: string, base = "main") =>
+      Bun.spawnSync([GIT, "merge-tree", "--write-tree", base, branch], {
         cwd: bare,
         env: ENV,
       }).exitCode === 1,

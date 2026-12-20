@@ -47,7 +47,9 @@ SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   active public.coordinator%ROWTYPE;
   head public.anchor_head%ROWTYPE;
+  prior public.recovery_entry%ROWTYPE;
   stored bytea;
+  prior_payload text;
   next_seq bigint;
   next_digest text;
 BEGIN
@@ -67,6 +69,29 @@ BEGIN
   IF NOT FOUND THEN RETURN 'unknown-head'; END IF;
   IF head.seq IS DISTINCT FROM prior_seq OR head.digest IS DISTINCT FROM prior_digest THEN
     RETURN 'checkpoint-mismatch';
+  END IF;
+  -- Nothing is appended over a lost or changed entry, so a Hub that serves
+  -- pauses at its next decision.
+  IF prior_seq > 0 THEN
+    SELECT * INTO prior FROM public.recovery_entry
+      WHERE instance_id = for_instance AND p = partition_key AND seq = prior_seq;
+    IF NOT FOUND OR prior.entry_digest IS DISTINCT FROM prior_digest THEN RETURN 'history-gap'; END IF;
+    SELECT 'sha256:' || encode(sha256(convert_to(
+      string_agg(octet_length(convert_to(field, 'UTF8'))::text || ':' || field, '' ORDER BY ordinal),
+      'UTF8'
+    )), 'hex') INTO next_digest
+    FROM unnest(ARRAY[
+      'jig-recovery-entry-v1', for_instance, partition_key, prior.coordinator_fence_token::text,
+      prior.seq::text, prior.prev_seq::text, prior.prev_digest, prior.version::text,
+      prior.op_id, coalesce('s' || prior.retry_key, 'n'), prior.payload_digest, prior.decided_transition
+    ]) WITH ORDINALITY AS fields(field, ordinal);
+    IF next_digest IS DISTINCT FROM prior.entry_digest THEN RETURN 'history-gap'; END IF;
+    prior_payload := prior.payload_digest;
+    SELECT bytes INTO stored FROM public.recovery_payload WHERE instance_id = for_instance AND digest = prior_payload;
+    IF NOT FOUND THEN RETURN 'payload-missing'; END IF;
+    IF prior_payload IS DISTINCT FROM 'sha256:' || encode(sha256(stored), 'hex') THEN
+      RETURN 'payload-digest-mismatch';
+    END IF;
   END IF;
 
   SELECT bytes INTO stored FROM public.recovery_payload WHERE instance_id = for_instance AND digest = body_digest;

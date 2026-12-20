@@ -12,17 +12,54 @@ const SHORT_CODE = /^[a-z][a-z0-9:-]{0,63}$/;
 /** The program of the dispatcher, as its host runs it. */
 const DISPATCHER = "bun --no-env-file --no-install main.js";
 
-/** What a person calls the newest attempt: on a pull request it is a round. */
-const nameOf = (work: WorkItem) => {
-  const { item, attempt } = work;
-  if (item.kind !== "pull") return `attempt ${attempt?.number}`;
+/** Whether the newest attempt on a pull request followed up its merge. The
+ * rounds of a pull request come before that, and each is one attempt. */
+const isFollowup = ({ item, settled, repair, attempt }: WorkItem) =>
+  item.kind === "pull" &&
+  !!settled?.followup &&
+  (attempt?.number ?? 0) > (repair?.rounds ?? 0);
+
+/** What a person calls the newest attempt: on a pull request it is a round, or
+ * once it was merged the follow-up. */
+function nameOf(work: WorkItem): string {
+  const number = work.attempt?.number;
+  if (isFollowup(work)) return `follow-up attempt ${number}`;
+  if (work.item.kind !== "pull") return `attempt ${number}`;
   return resolvesConflict(work)
-    ? `round ${attempt?.number} (resolving a conflict)`
-    : `repair round ${attempt?.number}`;
-};
+    ? `round ${number} (resolving a conflict)`
+    : `repair round ${number}`;
+}
 const resolvesConflict = ({ repair }: WorkItem) =>
-  repair?.task === "conflict.resolve";
+  repair?.newest?.task === "conflict.resolve";
+/** Which round of its kind runs: each kind has a limit of its own. */
+const roundText = (work: WorkItem) =>
+  `${resolvesConflict(work) ? "Resolving a conflict" : "Repairing"}: round ${work.repair?.newest?.number ?? work.attempt?.number} of ${MAX_ROUNDS} is running`;
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+const FOLLOWUPS: Record<
+  NonNullable<NonNullable<WorkItem["settled"]>["followup"]>,
+  string
+> = {
+  due: "Its follow-up is next.",
+  working: "Its follow-up is under way.",
+  unsettled:
+    "Its follow-up waits until it is known how an earlier write ended.",
+  held: "Its follow-up waits until the hold or stop is released.",
+  person: "Its follow-up failed too often, so a person takes over or retries.",
+  done: "Its follow-up is done.",
+};
+
+/** How the pull request of this work ended, and where its follow-up stands. */
+export function settledText({ settled }: WorkItem): string[] {
+  if (!settled) return [];
+  const { prNumber, settlement, followup } = settled;
+  if (settlement.outcome !== "merged")
+    return [`Pull request #${prNumber} was closed without a merge.`];
+  return [
+    `Pull request #${prNumber} was merged as ${settlement.mergeSha.slice(0, 12)}.`,
+    ...(followup ? [FOLLOWUPS[followup]] : []),
+  ];
+}
 
 const ROUND_WAITS: Record<
   Extract<RoundDecision, { reason: string }>["reason"],
@@ -95,8 +132,9 @@ function idleState(
   if (readiness) return readiness === "ready" ? "ready-to-merge" : readiness;
   if (controls.includes("hold")) return "waiting";
   if (work.offeredUntilMs !== undefined) return "queued";
+  if (work.settled?.settlement.outcome === "merged") return "waiting";
   if (hostVisible && isPublished(work)) return "waiting";
-  return order?.remaining === 0 ? "blocked" : "waiting";
+  return order?.remaining === 0 || order?.baseRefusal ? "blocked" : "waiting";
 }
 
 export function controlText(work: WorkItem, nowMs: number): string[] {
@@ -164,7 +202,7 @@ export function attemptText(
 ): string[] {
   const { attempt } = work;
   if (!attempt) return [];
-  const { number, terminal, leaseExpiresAtMs, publication } = attempt;
+  const { terminal, leaseExpiresAtMs, publication } = attempt;
   const name = nameOf(work);
   if (terminal !== null) return endText(work, terminal, hostVisible);
   const lease = hostVisible ? ` at ${time(leaseExpiresAtMs)}` : "";
@@ -179,8 +217,8 @@ export function attemptText(
   const result = hostVisible ? resultText(work) : [];
   if (result.length) return result;
   const running =
-    work.item.kind === "pull"
-      ? `${resolvesConflict(work) ? "Resolving a conflict" : "Repairing"}: round ${work.repair?.rounds ?? number} of ${MAX_ROUNDS} is running`
-      : `Attempt ${number} is running`;
+    work.item.kind === "pull" && !isFollowup(work)
+      ? roundText(work)
+      : `${capital(name)} is running`;
   return [hostVisible ? `${running}; its lease ends${lease}.` : `${running}.`];
 }

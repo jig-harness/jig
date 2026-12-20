@@ -9,8 +9,11 @@ import {
   type ConflictProposedReply,
   type ConflictResolveOrder,
   isCiProposedReply,
+  type FollowupExecuteOrder,
+  type FollowupProposedReply,
   isConflictProposedReply,
   isErrorEnvelope,
+  isFollowupProposedReply,
   isHarnessHandshakeReply,
   isPickupProposedReply,
   isReviewProposedReply,
@@ -48,14 +51,16 @@ export type Order = Pick<
   | PickupExecuteOrder
   | ConflictResolveOrder
   | ReviewRespondOrder
-  | CiRepairOrder,
+  | CiRepairOrder
+  | FollowupExecuteOrder,
   "kind" | "payload"
 >;
 export type Workflow =
   | "pickup"
   | "conflict.resolve"
   | "review.respond"
-  | "ci.repair";
+  | "ci.repair"
+  | "followup.execute";
 type Attempted = Pick<Order["payload"], "workId" | "attempt">;
 export type CancelReason = WorkerCancelNotice["payload"]["reason"];
 export type Delivery = Order["payload"]["snapshot"];
@@ -64,6 +69,7 @@ export type Proposal = (
   | ConflictProposedReply
   | ReviewProposedReply
   | CiProposedReply
+  | FollowupProposedReply
 )["payload"];
 
 /** What came of an order. */
@@ -166,7 +172,8 @@ export async function startHarness(
     (kind === "pickup.execute" && isPickupProposedReply(frame)) ||
     (kind === "conflict.resolve" && isConflictProposedReply(frame)) ||
     (kind === "review.respond" && isReviewProposedReply(frame)) ||
-    (kind === "ci.repair" && isCiProposedReply(frame));
+    (kind === "ci.repair" && isCiProposedReply(frame)) ||
+    (kind === "followup.execute" && isFollowupProposedReply(frame));
 
   /** Answer the harness's question for what the snapshot says now. */
   async function refreshed(

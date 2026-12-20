@@ -31,6 +31,7 @@ export interface ReviewedPull {
   readonly base: () => string;
   /** Whether the two of them conflict now. */
   readonly conflicts: () => boolean;
+  readonly baseBranch?: string;
 }
 
 export function openReview({
@@ -39,6 +40,7 @@ export function openReview({
   head,
   base,
   conflicts,
+  baseBranch = "main",
 }: ReviewedPull) {
   const threads: Thread[] = [];
   const checks = new Map<string, Conclusion>();
@@ -48,6 +50,8 @@ export function openReview({
     repository: { nameWithOwner: repo },
   };
   const state = {
+    baseBranch,
+    state: "OPEN",
     /** What happens after a reply is there and before the forge says so. */
     afterReply: (() => undefined) as () => Promise<void> | void,
   };
@@ -122,6 +126,8 @@ export function openReview({
         isDraft: true,
         headRefOid: oid,
         baseRefOid: baseOid,
+        baseRefName: state.baseBranch,
+        state: state.state,
         mergeable: isConflicting ? "CONFLICTING" : "MERGEABLE",
         reviewDecision: null,
         witnessComments: list([]),

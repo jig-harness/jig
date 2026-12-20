@@ -4,12 +4,15 @@
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { roundState, type RoundView } from "./drive-rounds.ts";
+import { type FollowupState, followupState } from "./followup.ts";
 import {
+  matchesOpeningBase,
   openedPulls,
   type PublicationWithApproval,
   publicationOf,
 } from "./publication.ts";
 import { pullJudgment } from "./pull-readiness.ts";
+import { type Settlement, settlementOf } from "./pull-settlement.ts";
 import { keptEvents } from "./source-history.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { itemLinks } from "./source-links.ts";
@@ -40,16 +43,28 @@ export interface WorkItem {
   readonly changedAtMs: number;
   /** Absent until the item is first considered for an offer. */
   readonly order?: {
+    readonly baseRefusal?: string;
     readonly evidenceRevision: number;
     readonly remaining: number;
   };
   readonly attempt?: WorkAttempt;
   /** When the offer that a host may still claim ends. */
   readonly offeredUntilMs?: number;
+  readonly baseChanged?: true;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   readonly controls: readonly ("hold" | "stop")[];
+  /** The newest pull request that an attempt opened, once it has ended: this
+   * item itself, or the one this issue led to. */
+  readonly settled?: SettledPull;
   /** Only for a pull request that the Hub's own work opened. */
   readonly repair?: RoundView;
+}
+
+export interface SettledPull {
+  readonly prNumber: number;
+  readonly settlement: Settlement;
+  /** Only after a merge. */
+  readonly followup?: FollowupState["kind"];
 }
 
 /** A link of an item, to a peer the read may see. */
@@ -148,14 +163,17 @@ export function workItemOperations(db: Queries, now: () => number) {
       target: string;
       evidence_rev: bigint;
       remaining: bigint;
+      base_refusal: string | null;
     }>(
       db,
-      sql`SELECT target,evidence_rev,remaining FROM work_order WHERE p='work' AND work_id=${workId}`,
+      sql`SELECT target,evidence_rev,remaining,
+        coalesce(json_extract(eligibility,'$.baseRefusal'),json_extract(eligibility,'$.dispatchBaseRefusal')) AS base_refusal FROM work_order WHERE p='work' AND work_id=${workId}`,
     );
     if (!row) return undefined;
     return {
       target: row.target,
       order: {
+        ...(row.base_refusal ? { baseRefusal: row.base_refusal } : {}),
         evidenceRevision: storedInteger(
           row.evidence_rev,
           "work_order.evidence_rev",
@@ -163,6 +181,23 @@ export function workItemOperations(db: Queries, now: () => number) {
         ),
         remaining: storedInteger(row.remaining, "work_order.remaining"),
       },
+    };
+  }
+
+  function settledPull(
+    ref: SourceItemRef,
+    nowMs: number,
+  ): SettledPull | undefined {
+    const pullId = openedPulls(db, ref).at(-1)?.pullId;
+    const pull = pullId === undefined ? undefined : sourceItemOf(pullId);
+    const settlement = pull && settlementOf(db, pull);
+    if (!pullId || !settlement || settlement.outcome === "reopened")
+      return undefined;
+    const followup = followupState(db, pullId, nowMs)?.kind;
+    return {
+      prNumber: Number(pullId.split(":").at(-1)),
+      settlement,
+      ...(followup ? { followup } : {}),
     };
   }
 
@@ -179,19 +214,26 @@ export function workItemOperations(db: Queries, now: () => number) {
     const newest = newestAttempt(workId);
     const offeredUntilMs = offeredUntil(workId, nowMs);
     const judgment = pullJudgment(db, item, nowMs);
+    const settled = settledPull(ref, nowMs);
     const repair = roundState(db, workId, nowMs);
+    const baseChanged =
+      item.kind === "pull" &&
+      item.approval &&
+      !matchesOpeningBase(db, ref, item.approval.baseRef);
     return {
       workId,
       item,
       open: sourceOpen || newest?.attempt.terminal === null,
       changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
       ...(judgment ? { pullJudgment: judgment } : {}),
+      ...(baseChanged ? { baseChanged: true as const } : {}),
+      ...(settled ? { settled } : {}),
       ...(repair
         ? {
             repair: {
               rounds: repair.rounds,
               decision: repair.decision,
-              ...(repair.task ? { task: repair.task } : {}),
+              ...(repair.newest ? { newest: repair.newest } : {}),
             },
           }
         : {}),

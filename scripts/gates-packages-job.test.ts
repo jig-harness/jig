@@ -415,6 +415,18 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
       "do nothing twice when the Hub, the dispatcher or the harness is killed",
     ],
     [
+      "after-merge.test.ts",
+      "settle a merge once and follow it up, also when nobody told the Hub",
+    ],
+    [
+      "after-merge.test.ts",
+      "write nothing twice when the host dies, and nothing after a stop or a revert",
+    ],
+    [
+      "after-merge.test.ts",
+      "leave the issue of a pull request closed without a merge to a person",
+    ],
+    [
       "repair-rounds.test.ts",
       "answer a review and repair the checks, one bounded round after the other",
     ],
@@ -429,6 +441,10 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
     [
       "repair-rounds.test.ts",
       "resolve a conflict once when the Hub or the dispatcher is killed",
+    ],
+    [
+      "repair-rounds.test.ts",
+      "end a round when its pull request is merged, and follow the merge up",
     ],
     [
       "hub-merge-readiness.test.ts",

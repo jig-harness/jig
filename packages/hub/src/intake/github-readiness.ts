@@ -21,6 +21,7 @@ function strings(value: unknown): readonly string[] | undefined {
 
 const DEFAULT_POLICY: MergePolicy = {
   revision: null,
+  dashboardMerge: { protectedGlobs: [], checkRequired: true },
   requiredChecks: [],
   reviewerApp: null,
   reviewerPattern: null,
@@ -104,6 +105,20 @@ function holdLabels(
   return [...new Set(["jig:hold", `${prefix}hold`, ciHold])];
 }
 
+function dashboardMerge(root: Json): Pick<MergePolicy, "dashboardMerge"> {
+  const pulls = object(root.pull_requests);
+  const merge = object(pulls?.merge);
+  if (
+    (root.pull_requests !== undefined && !pulls) ||
+    (pulls?.merge !== undefined && !merge)
+  )
+    return {};
+  const paths =
+    merge?.protected_paths === undefined ? [] : strings(merge.protected_paths);
+  if (!paths || paths.length > 200) return {};
+  return { dashboardMerge: { protectedGlobs: paths, checkRequired: true } };
+}
+
 function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
   const root = object(value);
   if (!root) return undefined;
@@ -123,6 +138,7 @@ function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
   const witness = pattern === null ? null : reviewWitness(review, app);
   if (witness === undefined) return undefined;
   return {
+    ...dashboardMerge(root),
     requiredChecks,
     reviewerApp: app,
     reviewerPattern: pattern,
@@ -261,6 +277,7 @@ export function readReadiness(
   const checks = members(object(rollup)?.contexts, pullCheck, 100);
   const mergeable = pull.mergeable;
   const parsedPolicy = readPolicy(policy);
+  const mergeSha = commitSha(object(pull.mergeCommit)?.oid);
   return {
     threadsComplete: completeThreads(pull.reviewThreads),
     checks: rollup === null ? [] : checks.complete ? checks.values : null,
@@ -274,6 +291,7 @@ export function readReadiness(
         : null,
     mergeState:
       typeof pull.mergeStateStatus === "string" ? pull.mergeStateStatus : null,
+    ...(pull.state === "MERGED" && mergeSha ? { mergeSha } : {}),
   };
 }
 

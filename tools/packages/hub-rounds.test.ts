@@ -73,7 +73,7 @@ const review = (threads: Threads, more: Record<string, unknown> = {}) => ({
   headRef: {
     target: { oid: HEAD, statusCheckRollup: { contexts: list([]) } },
   },
-  baseRef: { target: { oid: BASE } },
+  baseRef: { target: { oid: BASE, file: null } },
   ...more,
 });
 
@@ -178,7 +178,6 @@ async function pullOnHub() {
             databaseId: REPO_ID,
             nameWithOwner: REPO,
             owner: { databaseId: OWNER_ID },
-            policy: null,
             pullRequest: pullData(review(threads, more)),
           },
         }),
@@ -471,7 +470,7 @@ test("a push lets a conflict round outlive its base only while it counts", async
   const conflicting = { mergeable: "CONFLICTING" };
   const later = {
     ...conflicting,
-    baseRef: { target: { oid: "9".repeat(40) } },
+    baseRef: { target: { oid: "9".repeat(40), file: null } },
     updatedAt: "2026-12-16T11:30:00Z",
   };
   const refused = {
@@ -517,7 +516,7 @@ test("a conflict round stands only on the two commits it was offered for", async
   // Another base ends it, and the conflict with that one asks for a new round.
   const later = {
     ...conflicting,
-    baseRef: { target: { oid: "9".repeat(40) } },
+    baseRef: { target: { oid: "9".repeat(40), file: null } },
     updatedAt: "2026-12-16T11:30:00Z",
   };
   await on.read({ "thread-1": 1 }, later);

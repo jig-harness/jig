@@ -28,7 +28,7 @@ const FORMATS: Readonly<Record<string, string>> = {
   "followup-verdict":
     'JSON, { "mergeSha", "settledArms": [{ "armId", "status": "settled" | "skipped" | "blocked", "evidenceDigest"? }], "summary" }, with each owed arm once',
   "tracker-update":
-    'JSON, { "updates": [{ "action": "assign" | "state-transition" | "label-set" | "comment" | "create-followup", ... }] }',
+    'JSON, { "updates": [...] }, where each entry has the sourceInstanceId and itemId of the snapshot\'s tracker item, and one of: "action": "comment", "comment"; "action": "state-transition", "state": "closed"; "action": "create-followup", "title", "comment"?, "labels"?; "action": "assign", "assignee"; "action": "label-set", "labels"',
 };
 
 /** How a started merge is finished. */

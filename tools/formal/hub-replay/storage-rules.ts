@@ -296,6 +296,6 @@ export const STORAGE_PROJECTIONS: readonly Projection[] = [
   {
     facets: ["durable"],
     field: "reservations.effectKind",
-    reason: "a tracker write stands for the model's external write",
+    reason: "a comment on a pull request stands for the model's external write",
   },
 ];

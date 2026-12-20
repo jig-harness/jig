@@ -1459,6 +1459,11 @@
             },
             "csrfToken": {
               "$ref": "common.schema.json#/$defs/base64UrlToken"
+            },
+            "githubPickupLabel": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
             }
           }
         }
@@ -3304,6 +3309,10 @@
             },
             "serverTimeMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "truncated": {
+              "type": "boolean",
+              "const": true
             }
           },
           "additionalProperties": false

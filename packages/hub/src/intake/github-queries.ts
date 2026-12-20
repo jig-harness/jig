@@ -20,13 +20,11 @@ const WRITER = "authorAssociation author { __typename }";
 /** One page of a pull request. Each page repeats the compared commits. */
 const pullQuery = (
   operation: string,
-  extraRepository = "",
   extraPull = "",
 ) => `query ${operation}($owner: String!, $name: String!, $number: Int!, $threads: String, $history: String) {
   repository(owner: $owner, name: $name) {
     databaseId nameWithOwner
     owner { ... on User { databaseId } ... on Organization { databaseId } }
-    ${extraRepository}
     pullRequest(number: $number) {
       ${extraPull}
       number title url state isDraft updatedAt additions deletions changedFiles
@@ -55,14 +53,15 @@ export const PULL_QUERY = pullQuery("JigPull");
 
 export const PULL_READINESS_QUERY = pullQuery(
   "JigPullReadiness",
-  'policy: object(expression: "HEAD:.config/jig.yaml") { __typename ... on Blob { oid text isTruncated } }',
-  `mergeable
+  `mergeable mergeCommit { oid }
     witnessComments: comments(first: 100) {
       nodes { body updatedAt author { __typename login } }
       pageInfo { hasNextPage }
     }
     latestOpinionatedReviews(first: 100) { nodes { id state body commit { oid } ${WRITER} } pageInfo { hasNextPage } }
-    baseRef { target { oid } }
+    baseRef { target { oid ... on Commit {
+      file(path: ".config/jig.yaml") { object { __typename ... on Blob { oid text isTruncated } } }
+    } } }
     headRef { target { oid ... on Commit {
       statusCheckRollup {
         contexts(first: 100) {
@@ -122,11 +121,12 @@ export const COMMIT_QUERY = `query JigCommit($owner: String!, $name: String!, $s
 }`;
 
 /** The commit a new branch starts from. */
-export const BASE_QUERY = `query JigBase($owner: String!, $name: String!) {
+export const BASE_QUERY = `query JigBase($owner: String!, $name: String!, $ref: String!) {
   repository(owner: $owner, name: $name) {
     databaseId nameWithOwner
     owner { ... on User { databaseId } ... on Organization { databaseId } }
-    defaultBranchRef { target { oid } }
+    defaultBranchRef { name target { oid } }
+    ref(qualifiedName: $ref) { target { oid } }
   }
 }`;
 

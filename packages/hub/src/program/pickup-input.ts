@@ -8,7 +8,11 @@ import type {
   WaitingItem,
   WorkItemState,
 } from "../core/eligibility/index.ts";
-import { type GithubRepository, parseTarget } from "../intake/index.ts";
+import {
+  type GithubRepository,
+  type ManagedBase,
+  parseTarget,
+} from "../intake/index.ts";
 import {
   HubStorageError,
   type KeptPickup,
@@ -33,7 +37,7 @@ export const UNREAD_BASE = "unread";
 export interface Answers {
   readonly served: ReadonlySet<GithubRepository>;
   readonly granted: ReadonlySet<GithubRepository>;
-  readonly bases: ReadonlyMap<GithubRepository, string>;
+  readonly bases: ReadonlyMap<GithubRepository, ManagedBase | string>;
 }
 
 /** An issue of the configured repositories, by its stored name. */
@@ -184,11 +188,12 @@ export function eligibilityInput(
       exclusiveTargets: own.targets,
     });
     blockers.push(...blockerItems(names, repo, issue));
+    const base = answers.bases.get(repository);
     repos.set(repository, {
       repo,
       enrolled: answers.served.has(repository),
       coordinatorGranted: work.hostReady && answers.granted.has(repository),
-      defaultBranchSha: answers.bases.get(repository) ?? UNREAD_BASE,
+      defaultBranchSha: typeof base === "object" ? base.baseSha : UNREAD_BASE,
     });
   }
   // A marked issue stands for itself where another one waits for it.
@@ -231,6 +236,7 @@ export function keptPickup(
   issue: PickupIssue,
   item: WaitingItem,
   wait: EligibilityResult["nextWaits"][string] | undefined,
+  baseRefusal?: string,
 ): KeptPickup {
   const { workId, target, watermark, evaluation, offer, record } = issue;
   const { status, reasons, nextDeadlineMs } = item;
@@ -243,7 +249,11 @@ export function keptPickup(
     ...kept,
     record: waitsFor(item, "active-lease")
       ? waited
-      : { ...waited, waiting: { status, reasons, nextDeadlineMs } },
+      : {
+          ...waited,
+          waiting: { status, reasons, nextDeadlineMs },
+          ...(baseRefusal ? { baseRefusal } : {}),
+        },
     ...(own ? { withdrawn: own.offerId } : {}),
   };
 }

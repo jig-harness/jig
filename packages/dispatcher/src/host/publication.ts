@@ -1,6 +1,7 @@
 // Scope: what carries out the effects of this host's attempts. The launch, the
-// push, the pull request and the replies go through ONE ledger with one journal, so each is
-// made at most once whatever ends this process.
+// push, the pull request, the replies and what a follow-up writes to the tracker
+// go through ONE ledger with one journal, so each is made at most once whatever
+// ends this process.
 import type { WorkPublicationApprovedEvent } from "@jig/protocol/contract";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
@@ -36,12 +37,17 @@ function claimOf({ offer, grant }: Finished) {
     repo: offer.repo,
   };
   if (target.targetKind === "pickup")
-    return { ...claim, baseSha: target.baseSha };
+    return { ...claim, baseSha: target.baseSha, baseBranch: target.baseBranch };
+  if (target.targetKind === "followup") {
+    const { prNumber, mergeSha, baseBranch } = target;
+    return { ...claim, baseSha: mergeSha, baseBranch, followup: { prNumber } };
+  }
   const { kind, target: pull } = roundOf(offer) ?? {};
   return (
     pull && {
       ...claim,
       baseSha: pull.headSha,
+      baseBranch: pull.baseBranch,
       round: {
         prNumber: pull.prNumber,
         branch: pull.branch,
@@ -86,7 +92,8 @@ export function hostEffects(
     async observe(effect) {
       const { request } = effect;
       return request.effectKind === "git.push" ||
-        request.effectKind === "forge.write"
+        request.effectKind === "forge.write" ||
+        request.effectKind === "tracker.write"
         ? await publisher.observe({ request } as Published)
         : undefined;
     },

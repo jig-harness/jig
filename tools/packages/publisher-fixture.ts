@@ -142,6 +142,10 @@ function scriptedForge(headOf: (branch: string) => string) {
           full_name: script.name,
           default_branch: script.defaultBranch,
         });
+      const one = script.pulls.find(
+        ({ number }) => pathname === `/repos/${REPO}/pulls/${number}`,
+      );
+      if (one) return Response.json(listed(one));
       if (pathname !== `/repos/${REPO}/pulls`)
         return Response.json({}, { status: 404 });
       const refused = request.method === "GET" && script.unread.shift();

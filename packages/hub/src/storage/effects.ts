@@ -35,6 +35,11 @@ import {
   unchanged,
 } from "./connection.ts";
 import { assigned, roundOfAttempt } from "./drive-rounds.ts";
+import {
+  isTrackerWrite,
+  sameTrackerWrite,
+  withinFollowup,
+} from "./followup.ts";
 import { madeEffect } from "./publication.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
@@ -316,8 +321,11 @@ function checkAdmissionTarget(
       ))
   )
     return conflict("proposal-mismatch");
-  // What is said about a proposal rests on the one the Hub has recorded.
-  if (threadWrite(target) && current.proposal === null)
+  // What is said about a change rests on the proposal the Hub has recorded.
+  if (
+    (threadWrite(target) || effect.effect_kind === "tracker.write") &&
+    current.proposal === null
+  )
     return conflict("proposal-mismatch");
   return undefined;
 }
@@ -404,14 +412,21 @@ function withinOffer(
   { workId, attempt, target }: EffectReservation,
 ): boolean {
   if (!("repo" in target)) return true;
-  const offered = first<{ repo: string }>(
+  const offered = first<{ repo: string; base: string | null }>(
     tx,
-    sql`SELECT json_extract(s.delta,'$.repo') AS repo FROM attempt_recovery AS r
+    sql`SELECT json_extract(s.delta,'$.repo') AS repo,
+      json_extract(s.delta,'$.target.baseBranch') AS base FROM attempt_recovery AS r
       JOIN stream_delta AS s ON s.p=r.p AND s.audience='dispatcher'
         AND json_extract(s.delta,'$.offerId')=r.offer_id
       WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt}`,
   );
-  return !offered || offered.repo === target.repo.toLowerCase();
+  if (!offered) return true;
+  if (offered.repo !== target.repo.toLowerCase()) return false;
+  const { base } = offered;
+  if (base === null) return true;
+  if (opensPullRequest(target))
+    return target.baseBranch === base && target.headBranch !== base;
+  return !("branch" in target) || target.branch !== base;
 }
 
 const threadWrite = (target: EffectTarget) =>
@@ -457,34 +472,41 @@ export const opensPullRequest = (
 ): target is Extract<EffectTarget, { action: "pr-open" }> =>
   "action" in target && target.action === "pr-open";
 
+/** Matches the effects that count as this one, whatever their content. */
+function sameEffect(
+  effectKind: EffectReservation["effectKind"],
+  target: EffectTarget,
+) {
+  if (effectKind === "launch") return sql`effect_kind='launch'`;
+  if (opensPullRequest(target))
+    return sql`json_extract(target_body,'$.action')='pr-open'`;
+  const thread = threadWrite(target);
+  if (thread)
+    return sql`json_extract(target_body,'$.action')=${thread.action}
+      AND json_extract(target_body,'$.threadId')=${thread.threadId}`;
+  if ("expectedHeadSha" in target && target.expectedHeadSha)
+    return sql`effect_kind='git.push'`;
+  return isTrackerWrite(target)
+    ? sql`(effect_kind='tracker.write' AND ${sameTrackerWrite(target)})`
+    : sql`0`;
+}
+
 /** One attempt launches once, opens one pull request, moves an existing branch
- * once and replies once to a thread, whatever their content, and never repeats
- * the very effect it already made. One still under way counts, whichever
- * targets it holds. A runtime fence proves the worker can no longer run, so a
- * later launch needs a new attempt. A write that the owner found was never
- * made may be asked for again. */
+ * once, replies once to a thread, and comments once on the issue of its merge
+ * and closes it once, whatever their content, and never repeats the very effect
+ * it already made. One still under way counts, whichever targets it holds. A
+ * runtime fence proves the worker can no longer run, so a later launch needs a
+ * new attempt. A write that the owner found was never made may be asked for
+ * again. */
 function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
   const { workId, attempt, effectKind, effectDigest, target } = request;
-  const thread = threadWrite(target);
-  const movesBranch = "expectedHeadSha" in target && !!target.expectedHeadSha;
-  const single =
-    effectKind === "launch"
-      ? sql`effect_kind='launch'`
-      : opensPullRequest(target)
-        ? sql`json_extract(target_body,'$.action')='pr-open'`
-        : thread
-          ? sql`json_extract(target_body,'$.action')=${thread.action}
-              AND json_extract(target_body,'$.threadId')=${thread.threadId}`
-          : movesBranch
-            ? sql`effect_kind='git.push'`
-            : sql`0`;
   return !!first(
     tx,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
       AND status NOT IN ('abandoned','definite-refusal')
       AND (status<>'confirmed-absent' OR json_extract(evidence,'$.absenceEvidence.kind')='runtime-fence')
       AND (status<>'operator-resolved' OR json_extract(evidence,'$.operatorDecision.decision')<>'absent')
-      AND (digest=${effectDigest} OR ${single}) LIMIT 1`,
+      AND (digest=${effectDigest} OR ${sameEffect(effectKind, target)}) LIMIT 1`,
   );
 }
 
@@ -500,6 +522,7 @@ function replacesAnother(tx: Queries, request: EffectReservation): boolean {
     sql`SELECT 1 FROM effect AS missing WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
       AND effect_kind=${effectKind} AND json_extract(target_body,'$.action') IS ${action}
       AND json_extract(target_body,'$.threadId') IS ${thread}
+      AND ${isTrackerWrite(target) ? sameTrackerWrite(target) : sql`1`}
       AND status='operator-resolved' AND json_extract(evidence,'$.operatorDecision.decision')='absent'
       AND digest<>${effectDigest} AND NOT EXISTS (
         SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
@@ -626,7 +649,8 @@ export function effectOperations(
           if (
             !withinClaim(claimed, target) ||
             !withinOffer(tx, request) ||
-            !withinRound(tx, request)
+            !withinRound(tx, request) ||
+            !withinFollowup(tx, workId, attempt, target)
           )
             return conflict("effect-forbidden");
           const targets = asked ?? claimed;

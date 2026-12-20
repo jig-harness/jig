@@ -56,6 +56,7 @@ const PASSED = [
   "x-jig-instance-id",
 ];
 const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];
+const DEVICE_PATHS = ["/feed/work/publication/", "/feed/merge/"];
 const PAGE = new Set([
   "/",
   "/favicon.svg",
@@ -120,7 +121,7 @@ function passOn(
   headers: Headers,
   person: string,
 ): void {
-  const passed = path.startsWith("/feed/work/publication/")
+  const passed = DEVICE_PATHS.some((prefix) => path.startsWith(prefix))
     ? [...PASSED, ...DEVICE_HEADERS]
     : PASSED;
   const outgoing = request(
