@@ -1,7 +1,6 @@
 // Scope: the text of the minimal launcher's files, carried inside the harness
 // so an install can write them without reading the plugin. Each file is its
-// own import as text; the list in `launcher-copy.ts` names them in the order
-// they are written, and a test compares it with the launcher's import
+// own import as text, and a test compares the list with the launcher's import
 // closure.
 import * as files from "../../../plugin/runtime/standalone-harness-files.ts" with {
   type: "text",

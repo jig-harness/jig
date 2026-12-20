@@ -21,7 +21,9 @@ import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts"
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { scopesCheck } from "../../../packages/harness/src/doctor-command.ts";
 import type { InstallationRecord } from "../../../packages/harness/src/record.ts";
+import { buildName } from "./release.ts";
 import {
+  installFor,
   installMachine,
   type Machine,
   makeMachine,
@@ -104,7 +106,9 @@ describe.skipIf(
     const check = checks.find((c) => c.id === "bun");
     expect(check).toMatchObject({ status: "fail" });
     expect(check?.detail).toContain(bun);
-    expect(check?.fix).toContain(`--bun ${bun}`);
+    // The fix asks for another Bun: an install refuses the one that is gone.
+    expect(check?.fix).toContain("--bun <the absolute path of Bun");
+    expect(check?.fix).not.toContain(bun);
   }, 120_000);
 
   const checksOf = async (m: Machine) => {
@@ -144,6 +148,36 @@ describe.skipIf(
     expect(of("command")).toMatchObject({ status: "fail" });
     expect(of("command")?.detail).toContain("cannot be read");
     expect(of("harness")).toMatchObject({ status: "pass" });
+  }, 120_000);
+
+  test("a trial install beside the user's own leaves the user's command out of its checks", async () => {
+    const m = makeMachine(suite, "trial-doctor");
+    await installMachine(suite, m);
+    const trial = { JIG_HOME: join(m.home, "trial-jig") };
+    expectSpawnExit(
+      await runAs(
+        suite,
+        m,
+        join(suite.release, buildName()),
+        installFor(suite, m, suite.release),
+        trial,
+      ),
+      0,
+      "a trial install",
+    );
+    const ran = await runAs(
+      suite,
+      m,
+      programOf(m),
+      ["doctor", "--json"],
+      trial,
+      m.work,
+    );
+    const { checks } = JSON.parse(ran.stdout) as { checks: Check[] };
+    const of = (id: string) => checks.find((c) => c.id === id);
+    expect(of("command")).toMatchObject({ status: "skip" });
+    expect(of("command")?.detail).toContain("another Jig home");
+    expect(of("bun")).toMatchObject({ status: "skip" });
   }, 120_000);
 
   test("a Codex hook that was changed, and a job that runs another harness, each fail", async () => {

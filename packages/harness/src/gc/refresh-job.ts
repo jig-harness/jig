@@ -6,7 +6,7 @@
  */
 import { exclusiveInstallLock } from "../../../../plugin/shared/gc-lock.ts";
 import { altersRuntime } from "../agent-env.ts";
-import type { MachineResult } from "../path-command.ts";
+import { isDefaultHome, type MachineResult } from "../path-command.ts";
 import { jigHome } from "../record.ts";
 import type { Outcome } from "../refusal.ts";
 import { gcJobSpec } from "./job-spec.ts";
@@ -60,19 +60,37 @@ function presentScheduler() {
     : scheduler.value;
 }
 
+/** Why a removal leaves the machine's job alone, and whether that is a failure. */
+interface JobKept {
+  readonly why: string;
+  readonly failed: boolean;
+}
+
 /**
- * Why a removal leaves the machine's job alone: there is no scheduler, or the
- * job belongs to another Jig home. `null` when this home may remove it.
+ * Why the removal for `home` leaves the machine's job alone: there is no
+ * scheduler, the job belongs to another Jig home, or whose it is cannot be
+ * read and `home` is not the user's own. `null` when this home may remove it.
  */
-export async function jobNotToRemove(): Promise<string | null> {
+export async function jobNotToRemove(home: string): Promise<JobKept | null> {
   const scheduler = presentScheduler();
-  if (scheduler === null) return "no scheduler on this machine, so no job";
+  if (scheduler === null)
+    return {
+      why: "no scheduler on this machine, so no job is removed; any entries stay in jig.yaml",
+      failed: false,
+    };
   const read = await snapshotScheduler(scheduler, gcJobSpec());
-  // What cannot be read is for the removal itself to report.
   const installed = read.ok ? readInstalledJob(read.value) : null;
-  return installed !== null && !sameHome(installed.env)
-    ? "the job belongs to another Jig home and stays"
-    : null;
+  if (installed !== null)
+    return sameHome(installed.env)
+      ? null
+      : { why: "the job belongs to another Jig home and stays", failed: false };
+  // The user's own home removes a job nobody can read, and reports how that went.
+  return isDefaultHome(home) || (read.ok && !jobPresent(read.value))
+    ? null
+    : {
+        why: "which Jig home the job belongs to cannot be read, so it stays; run the uninstall from that home",
+        failed: true,
+      };
 }
 
 /**

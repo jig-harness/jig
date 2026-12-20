@@ -164,7 +164,7 @@ export function readCommand(
 }
 
 /** Whether `home` may rewrite or remove the command: the user's own home takes over any Jig wrote, another home only its own. */
-function belongsTo(
+export function belongsTo(
   state: Extract<CommandState, { kind: "ours" }>,
   home: string,
 ): boolean {

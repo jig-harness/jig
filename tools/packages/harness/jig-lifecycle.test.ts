@@ -4,7 +4,13 @@
 // removes the gc job, the command and the Codex hook, and leaves the
 // installed set.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
@@ -88,6 +94,46 @@ describe.skipIf(
     expect(readFileSync(m.crontab, "utf8")).toBe(before);
     expect(existsSync(m.command)).toBe(true);
     expect(existsSync(join(m.codexHome, "hooks.json"))).toBe(true);
+  }, 120_000);
+
+  test("uninstall under another Jig home leaves a job whose home cannot be read, and fails", async () => {
+    const before = readFileSync(m.crontab, "utf8");
+    // A hand-edited line: the marker is there, the environment it named is not.
+    const edited = `0 4 * * * ${programOf(m)} gc --scheduled # jig-gc\n`;
+    writeFileSync(m.crontab, edited);
+    try {
+      const ran = await runAs(
+        suite,
+        m,
+        programOf(m),
+        ["uninstall", "--machine", "--yes"],
+        { JIG_HOME: join(m.home, "trial-jig") },
+        m.repo,
+      );
+      expectSpawnExit(ran, 1, "a trial uninstall over an unreadable job");
+      expect(ran.stdout).toContain("cannot be read, so it stays");
+      expect(readFileSync(m.crontab, "utf8")).toBe(edited);
+    } finally {
+      writeFileSync(m.crontab, before);
+    }
+  }, 120_000);
+
+  test("a step that cannot take the install lock fails, and the others are still tried", async () => {
+    const locks = join(m.home, ".local", "state", "jig", "gc-locks", "install");
+    const writer = join(locks, "writer");
+    mkdirSync(locks, { recursive: true });
+    // This test's own process holds it, in the form that names a bare pid.
+    writeFileSync(writer, String(process.pid));
+    try {
+      const ran = await run(["uninstall", "--machine", "--yes"]);
+      expectSpawnExit(ran, 1, "an uninstall while an install holds the lock");
+      expect(ran.stderr).toContain("the jig command was not removed");
+      expect(ran.stderr).toContain("the Codex hook was not removed");
+      expect(ran.stdout).toContain("The installed harness stays in");
+      expect(existsSync(m.command)).toBe(true);
+    } finally {
+      rmSync(writer, { force: true });
+    }
   }, 120_000);
 
   test("uninstall on a machine without a scheduler still removes the command and the hook", async () => {

@@ -21,7 +21,7 @@ import {
 import type { InstallationRecord } from "./record.ts";
 import type { Outcome } from "./refusal.ts";
 
-/** How long the installed program may take: locks it waits for included. */
+/** How long the installed program may take. A lock another install holds is not waited for: it fails that file. */
 const REFRESH_TIMEOUT_SEC = 600;
 
 export interface MachineRefresh {

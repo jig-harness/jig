@@ -110,7 +110,7 @@ published yet, and no skill starts it yet.
 | `jig install ...` | Installs a release after checking its signature, then refreshes the machine files (below). `--bun <path>` names the Bun the `jig` command on `PATH` runs. |
 | `jig uninstall [--machine] [--yes]` | Says what removal would do; with `--machine --yes` it removes the gc job, the `jig` command and the Codex hook. The installed harness stays. |
 | `jig upgrade --release <folder> [--tool id=root,program]... [--bun path] [--json]` | Installs a newer release signed by the recorded key (the key, git, forges, dependency names and tools come from the record), then refreshes the machine files. Refuses with 4 when the installed set does not verify. |
-| `jig doctor [--json]` | Checks the harness, each tool's program and plugin (including which copy the tool loads), Claude scopes, Bun, the `jig` command, the gc job and the config fit. Exit 0 healthy, 1 failing check, 4 when the installed set is not the tested one. |
+| `jig doctor [--json]` | Checks the harness, each tool's program and plugin (including which copy the tool loads), Claude scopes, Bun, the `jig` command, the Codex hook, the gc job and the config fit. Exit 0 healthy, 1 failing check, 4 when the installed set is not the tested one. |
 | `jig status [--json]` | The daily job's state: where, schedule, next run, last receipt. |
 | `jig receipts gc [<date> or <run id>]` | Lists the collection receipts, or prints one. |
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
@@ -136,7 +136,8 @@ together, the gc job's program, that command's script and launcher copy, and
 the Codex hook, so each is the new release's. A file at the command's path
 that Jig did not write is never overwritten. An install into another Jig home
 (`JIG_HOME`) leaves the user's own job, command and hook alone; with `--bun` it
-writes the command only where there is none or its own.
+writes the command only where there is none or its own. The default home owns
+whichever `jig` command Jig wrote, a trial home's included.
 `jig` with no arguments prints its identity; `jig help`, `jig <command> --help`
 and `jig completion <shell>` exit 0, and an unknown command or option exits 2.
 Collection's
@@ -353,9 +354,9 @@ anything below a dependency directory differs from what the run started with.
 
 `jig run` starts one skill of the installed plugin in the current checkout,
 with the person's own credentials. It asks no hub, no dispatcher and no
-marketplace. `jig` here is the harness's own program and not the plugin's
-command of the same name, which has another `run`. The plugin's launcher finds
-and checks the installed one, so a person starts a run through it:
+marketplace. Where `jig install --bun` wrote the `jig` command, a person types
+`jig run do-item '#12'`; without it, the plugin's launcher finds and checks the
+installed harness:
 
 ```sh
 plugin=/path/to/the/installed/plugin

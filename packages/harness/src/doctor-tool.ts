@@ -181,6 +181,6 @@ function loadedCheck(
         id,
         "fail",
         `${tool.id} loads ${directory}, not the recorded ${tool.pluginRoot}; a marketplace update installed another version`,
-        REINSTALL_FIX,
+        `put the plugin back to the version this release was tested with, or upgrade to the release tested with the loaded one: upgrade --release <its folder> --tool ${tool.id}=${directory},${tool.program}`,
       );
 }

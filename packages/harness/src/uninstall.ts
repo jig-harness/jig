@@ -22,11 +22,11 @@ const staysNote = (home: string): string =>
   `The installed harness stays in ${harnessDir(home)}; remove that folder yourself once nothing runs from it.`;
 
 /** Removes the `gc` job and its entries, or says why this home leaves them. */
-async function uninstallJob(confirm: boolean): Promise<number> {
-  const kept = await jobNotToRemove();
+async function uninstallJob(confirm: boolean, home: string): Promise<number> {
+  const kept = await jobNotToRemove(home);
   if (kept !== null) {
-    console.log(`The gc job: ${kept}`);
-    return 0;
+    console.log(`The gc job: ${kept.why}`);
+    return kept.failed ? 1 : 0;
   }
   return gcInstall({
     repository: consumerRoot(),
@@ -50,6 +50,34 @@ async function uninstallHook(confirm: boolean, home: string): Promise<number> {
   return hook.failed ? 1 : 0;
 }
 
+/** Removes the `jig` command and its launcher copies. */
+async function uninstallCommand(
+  confirm: boolean,
+  home: string,
+): Promise<number> {
+  const command = await exclusiveInstallLock(async () =>
+    removeCommand(home, { confirm }),
+  );
+  console.log(command.message);
+  return command.failed ? 1 : 0;
+}
+
+/** Runs one titled step; a throw, such as a busy lock, is that step's failure. */
+async function step(
+  title: string,
+  remove: () => Promise<number>,
+): Promise<number> {
+  console.log(`== ${title} ==`);
+  try {
+    return await remove();
+  } catch (error) {
+    console.error(
+      `jig: ${title} was not removed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return 1;
+  }
+}
+
 /** Runs `jig uninstall` for the Jig home `home`; a step that fails does not stop the others, and the first failure is the exit. */
 export async function uninstallMain(
   args: UninstallArguments,
@@ -63,16 +91,12 @@ export async function uninstallMain(
     return 0;
   }
   const { confirm } = args;
-  console.log("== the gc job ==");
-  const job = await uninstallJob(confirm);
-  console.log("== the jig command ==");
-  const command = await exclusiveInstallLock(async () =>
-    removeCommand(home, { confirm }),
-  );
-  console.log(command.message);
-  console.log("== the Codex hook ==");
-  const hook = await uninstallHook(confirm, home);
+  const codes = [
+    await step("the gc job", () => uninstallJob(confirm, home)),
+    await step("the jig command", () => uninstallCommand(confirm, home)),
+    await step("the Codex hook", () => uninstallHook(confirm, home)),
+  ];
   if (!confirm) console.log("Preview only. Repeat with --yes to remove it.");
   console.log(staysNote(home));
-  return [job, command.failed ? 1 : 0, hook].find((code) => code !== 0) ?? 0;
+  return codes.find((code) => code !== 0) ?? 0;
 }

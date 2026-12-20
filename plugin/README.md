@@ -176,8 +176,8 @@ one can use `jig`.
   earlier set stays in force. No timer runs an upgrade; run it by hand.
 - **`jig uninstall --machine`** previews removing the collection job and its
   entries, the `jig` command with its launcher copies and the Codex hook; add
-  `--yes` to remove them. What another Jig home installed stays, and so does
-  the installed harness folder, which it names. To take one repository out of
+  `--yes` to remove them. Run under another `JIG_HOME`, it leaves what the
+  default home installed. The installed harness folder stays, and it is named. To take one repository out of
   collection, run `jig gc install --uninstall --repo <path> --yes`.
 - **`jig doctor`** checks the installed set and the machine, each check
   passing, failing, warning or skipped with the command that fixes it: the
@@ -212,7 +212,11 @@ harness, delete `~/.local/bin/jig` if it holds the line
 `jig: written by jig install`, and remove the timer with `systemctl --user disable --now jig-gc.timer`
 (systemd), `launchctl bootout gui/$(id -u)/dev.jig.gc` and then
 `rm ~/Library/LaunchAgents/dev.jig.gc.plist` (launchd), or by deleting the
-`jig-gc` line with `crontab -e`.
+`jig-gc` line with `crontab -e`. Remove the Codex budget hook too, since nothing
+moves it to a later plugin copy: delete the `PreToolUse` entry that names
+`codex-turn-budget-guard.ts` from `$CODEX_HOME/hooks.json` (`~/.codex` by
+default), then `~/.local/state/jig/hooks/`. Codex sessions then have no budget
+warning until the harness is installed.
 
 `jig --help` (or `jig help <command>`) lists every command and its options,
 and `jig completion bash`, `zsh`, `fish`, `pwsh` or `nu` prints a completion
@@ -883,7 +887,7 @@ them together.
   any file of the plugin, so the Codex plugin ships none
   (`.codex-plugin/plugin.json` names an empty hooks file). The harness's `jig install` and
   `jig upgrade` register the guard in `$CODEX_HOME/hooks.json` (`~/.codex` by default)
-  instead, as one `PreToolUse` entry whose command never changes: it runs
+  instead (from the default Jig home, not from another `JIG_HOME`), as one `PreToolUse` entry whose command never changes: it runs
   `~/.local/state/jig/hooks/<home key>/codex-turn-budget-guard.ts` (one directory per Codex home, started with Bun's environment files and checkout configuration off), which runs the guard
   of the installed plugin copy. Codex trusts a hook there by its definition
   alone, so approve it once with `/hooks` and every later release keeps that

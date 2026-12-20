@@ -14,6 +14,7 @@ import { codexHookState } from "./codex-hook.ts";
 import { check, message } from "./doctor-tool.ts";
 import { launcherDirectory, staleLauncherFiles } from "./launcher-copy.ts";
 import {
+  belongsTo,
   type CommandState,
   commandPath,
   isDefaultHome,
@@ -158,10 +159,6 @@ export function commandChecks(
       check("bun", "skip", "the jig command is not installed"),
       check("command", "skip", "the jig command is not installed"),
     ];
-  const fix = repairFix(
-    record,
-    state.kind === "ours" ? (state.bun ?? "<bun>") : "<bun>",
-  );
   if (state.kind === "foreign")
     return [
       check("bun", "skip", `${path} was not written by Jig`),
@@ -172,7 +169,15 @@ export function commandChecks(
         "move it aside, then install with --bun",
       ),
     ];
-  const bun = bunCheck(state.bun, fix);
+  if (!belongsTo(state, home))
+    return [
+      check("bun", "skip", "the jig command belongs to another Jig home"),
+      check("command", "skip", `${path} belongs to another Jig home`),
+    ];
+  const otherBun = `<the absolute path of Bun ${TESTED_BUN} or newer>`;
+  // The Bun the script names is the one that failed, so its own fix asks for another.
+  const bun = bunCheck(state.bun, repairFix(record, otherBun));
+  const fix = repairFix(record, state.bun ?? otherBun);
   if (!state.current)
     return [
       bun,
@@ -213,7 +218,12 @@ export function hookCheck(
   });
   if ("kind" in state) return check(id, "skip", "there is no Codex home");
   if (!state.ok)
-    return check(id, "fail", state.failure.reason, repairFix(record));
+    return check(
+      id,
+      "fail",
+      state.failure.reason,
+      `correct that file or move it aside, then run ${repairFix(record)}`,
+    );
   return state.value.length === 0
     ? check(id, "pass", "the entry, its shim and its pointer are current")
     : check(
