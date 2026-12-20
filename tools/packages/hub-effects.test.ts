@@ -3,7 +3,7 @@ import { copyFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { MAX_TRIES } from "../../packages/dispatcher/src/effects/ledger.ts";
-import { EnrollmentFailure } from "../../packages/dispatcher/src/enrollment/failure.ts";
+import { EnrollmentFailure } from "../../packages/protocol/src/enrollment-failure.ts";
 import { openHost } from "./hub-enrollment-fixture.ts";
 import {
   attemptOnHub,

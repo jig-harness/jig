@@ -8,8 +8,8 @@ import type {
   EffectReconcileRequest,
   EffectReserveRequest,
 } from "@jig/protocol/contract";
-import { HubRefusal } from "../enrollment/failure.ts";
-import { type HostClock, randomId } from "../enrollment/hub-client.ts";
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import { type HostClock, randomId } from "@jig/protocol/hub-client";
 import type { HostConfig } from "./config.ts";
 import {
   type Answer,

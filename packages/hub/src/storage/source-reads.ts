@@ -465,10 +465,10 @@ export function closeGap(
  * told. The invalidation is trusted, so nothing is left to refresh. */
 export function settleAbsence(
   tx: Queries,
-  { captured, verifiedAtMs }: TrustedAbsence,
+  { partition, target }: SourceTarget,
+  verifiedAtMs: number,
 ) {
-  const { partition, target } = captured;
-  closeGap(tx, captured, verifiedAtMs);
+  closeGap(tx, { partition, target }, verifiedAtMs);
   addInvalidation(
     tx,
     partition,
@@ -547,7 +547,7 @@ export function sourceReadOperations<Result>(
         if (latestWatermark(tx, captured) !== captured.watermark)
           return refuse("stale-evidence");
         if (readRow(tx, partition, target)) return refuse("revision-conflict");
-        settleAbsence(tx, { captured, verifiedAtMs });
+        settleAbsence(tx, captured, verifiedAtMs);
         return changed;
       });
     },

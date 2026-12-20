@@ -3,7 +3,7 @@
 // is named by its absolute path.
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { EnrollmentFailure } from "../enrollment/failure.ts";
+import { EnrollmentFailure } from "@jig/protocol/enrollment-failure";
 import { defaultStateDirectory } from "../enrollment/state.ts";
 import type { HarnessRelease } from "./harness.ts";
 
