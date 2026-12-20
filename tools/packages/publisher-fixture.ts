@@ -226,12 +226,12 @@ function ledger(file: string, observer: () => Publisher) {
         proof: object;
         reported: boolean;
       };
+    script.beforeHandOver?.();
     await beforeHandOver?.();
     script.effects.push(effect);
     write(kind, { step: "handed-over" });
     if (script.killBefore === kind) throw new Killed();
     script.handOvers.push(kind);
-    script.beforeHandOver?.();
     let ended: HandedOver;
     try {
       ended = await handOver();

@@ -550,25 +550,13 @@ export function createPublisher(options: PublisherOptions) {
     check?: () => Promise<void>,
   ) {
     const { signal } = request;
-    const before =
-      check &&
-      (async () => {
-        await check();
-        if (signal.aborted) throw new Interrupted();
-        if (request.obstacle()) throw new Obstructed();
-      });
+    const before = async () => {
+      if (check) await check();
+      if (signal.aborted) throw new Interrupted();
+      if (request.obstacle()) throw new Obstructed();
+    };
     return await pause
-      .answered(() =>
-        effects.perform(
-          request.lease(),
-          effect,
-          () => {
-            if (!before && signal.aborted) throw new Interrupted();
-            return write();
-          },
-          before,
-        ),
-      )
+      .answered(() => effects.perform(request.lease(), effect, write, before))
       .catch((error: unknown) => {
         if (error instanceof Obstructed) return undefined;
         throw error;

@@ -259,8 +259,7 @@ test("a stop received while the push is being admitted prevents the send", async
   host.effects.beforeHandOver = () => host.stop.abort();
   const request = host.request(host.propose(host.patch()));
   expect(await host.start(trusting).publish(request)).toBeUndefined();
-  expect(host.remote.branches()).toEqual(["main"]);
-  expect(host.forge.pulls).toEqual([]);
+  nothingPublished(host);
 });
 
 test.each([
