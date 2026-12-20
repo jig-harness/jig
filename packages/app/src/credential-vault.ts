@@ -30,6 +30,7 @@ import {
   type UnlockKey,
 } from "./local-unlock.ts";
 import { randomHex } from "./protocol.ts";
+import { deviceNow } from "./wall-time.ts";
 
 export const CREDENTIALS_KEY = "jig-relay-credentials";
 const UNLOCK_KEY = "jig-relay-unlock";
@@ -354,7 +355,7 @@ export class CredentialVault {
   }
 
   #wall(): number {
-    return (this.#host.wall ?? Date.now)();
+    return (this.#host.wall ?? deviceNow)();
   }
 
   #elapsed(): number {

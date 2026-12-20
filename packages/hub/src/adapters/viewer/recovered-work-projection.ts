@@ -1,6 +1,6 @@
-// Scope: `work.show` and `work.list` over the recovered storage. The viewer's
-// repositories are settled before anything is read, so a hidden item gives the
-// answer of an absent one and is in no page and no count.
+// Scope: `work.show` over the recovered storage. The viewer's repositories are
+// settled before anything is read, so a hidden item gives the answer of an
+// absent one.
 import {
   refuse,
   succeed,
@@ -12,7 +12,7 @@ import type {
 } from "../../storage/index.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
 
-type WorkReads = Pick<ViewerProjection, "work.list" | "work.show">;
+type WorkReads = Pick<ViewerProjection, "work.show">;
 type Reply<N extends keyof WorkReads> = Extract<
   Awaited<ReturnType<WorkReads[N]>>,
   { ok: true }
@@ -22,13 +22,12 @@ type ApprovalHistory = Reply<"work.show">["approvalHistory"];
 export interface RecoveredWorkProjectionOptions {
   readonly storage: Pick<
     RecoveredHubStorage,
-    "workItem" | "openWorkItems" | "approvalEvents" | "linkedItems"
+    "workItem" | "approvalEvents" | "linkedItems"
   >;
   readonly repositories: readonly BoundRepository[];
   readonly now: () => number;
 }
 
-const PAGE = 50;
 /** The contract's limit. A complete history never has more. */
 const MAX_EVENTS = 64;
 
@@ -73,30 +72,6 @@ export function createRecoveredWorkProjection({
         row,
         ...(history ? { approvalHistory: history } : {}),
         activeAttempt: attempt?.terminal === null ? attempt.number : null,
-      });
-    },
-
-    /** One page of the newest open work. There is no next page yet, and a
-     * filter or order this list does not have is refused, never ignored. */
-    "work.list"({ limit = PAGE, pageCursor, sort, filter }, { access }) {
-      if (pageCursor !== undefined)
-        return refuse("cursor-invalid", "This list has one page.");
-      const { repoIds, ...others } = filter ?? {};
-      if (sort || Object.keys(others).length)
-        return refuse("invalid-request", "This list has no such filter.");
-      const found = storage.openWorkItems(visible(access, repoIds), limit);
-      const nowMs = now();
-      return succeed({
-        items: found.items
-          .map((work) => rowOf(work, access, nowMs))
-          .filter((row) => row !== undefined),
-        page: {
-          limit,
-          nextCursor: null,
-          hasMore: found.total > limit,
-          watermarkRevision: found.revision,
-          totalEstimate: found.total,
-        },
       });
     },
   };

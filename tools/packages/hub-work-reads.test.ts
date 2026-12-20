@@ -234,7 +234,7 @@ test("a narrowed or revoked grant ends the very next read", async () => {
   expect((await show(hub, HIDDEN, session.write, "auth")).status).toBe(401);
 });
 
-test("the list has one page of the newest open work and refuses what it cannot do", async () => {
+test("the list begins with the newest open work", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
   const start = scratch.clock.now();
@@ -247,20 +247,12 @@ test("the list has one page of the newest open work and refuses what it cannot d
   expect(await listed(hub)).toMatchObject({ ids: [newest, PULL, ISSUE] });
   expect(await listed(hub, { limit: 1 })).toMatchObject({
     ids: [newest],
-    page: { limit: 1, hasMore: true, nextCursor: null, totalEstimate: 3 },
+    page: { limit: 1, hasMore: true, totalEstimate: 3 },
   });
   // A reader of one repository reads the same list as everybody else's.
   expect(
     await listed(hub, { filter: { repoIds: ["sample/widgets"] } }),
   ).toMatchObject({ ids: [newest, PULL, ISSUE] });
-  expect(await list(hub, { pageCursor: "next" })).toEqual(
-    refused(400, "cursor-invalid"),
-  );
-  for (const unserved of [
-    { filter: { issueKeys: ["ENG-42"] } },
-    { sort: [{ field: "priority", direction: "asc" }] },
-  ])
-    expect(await list(hub, unserved)).toEqual(refused(400, "invalid-request"));
 });
 
 test("a row says whether its work is offered, running, held, stopped or ended", async () => {

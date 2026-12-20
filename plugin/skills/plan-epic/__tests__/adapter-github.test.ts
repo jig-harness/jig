@@ -5,7 +5,7 @@
  * shape (`adapter-github-fixtures.ts`).
  */
 import { describe, expect, it } from "bun:test";
-import { writes } from "../../do-item/__tests__/github-fixtures.ts";
+import { writes } from "../../../shared/__tests__/tracker/github-fixtures.ts";
 import {
   applyPlan,
   DriftError,

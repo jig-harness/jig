@@ -1,7 +1,7 @@
 /**
  * What a planner command's exit code and report are for an error that ended
  * it. A tracker failure passes through with its class (5 to 12,
- * `do-item/scripts/tracker.ts`'s `failureExit`); the planner's own exits are
+ * `do-item tracker`'s `failureExit`); the planner's own exits are
  * `exits.ts`.
  */
 

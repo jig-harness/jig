@@ -3,7 +3,7 @@ import { CommandTokens } from "./command-tokens.ts";
 import { CredentialVault } from "./credential-vault.ts";
 import { CredentialsView } from "./credentials-view.ts";
 import { isPhone, PHONE_QUERY } from "./device.ts";
-import { button, choice, h, link } from "./dom.ts";
+import { button, choice, h, link, timestamp } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
 import { FleetHealth } from "./fleet-health.ts";
 import { InboxView } from "./inbox-view.ts";
@@ -13,6 +13,7 @@ import { SearchPalette } from "./palette.ts";
 import { PersonalWrites } from "./personal-write.ts";
 import { ViewerProtocol } from "./protocol.ts";
 import { relayHref, relayRoute, type Section } from "./routes.ts";
+import { onWake } from "./wake.ts";
 import { WorkActions } from "./work-actions.ts";
 import { WorkDetail } from "./work-detail.ts";
 import { WorkList } from "./work-list.ts";
@@ -68,6 +69,7 @@ const phaseText: Record<LiveState["phase"], string> = {
   connecting: "Connecting",
   "catching-up": "Syncing",
   live: "Live",
+  busy: "Hub busy",
   offline: "Offline",
   unavailable: "Access unavailable",
 };
@@ -101,6 +103,13 @@ const headings: Record<Section, readonly [title: string, hint: string]> = {
   ],
   account: ["Account", "The accounts Relay acts with from this browser."],
 };
+
+/** Rows that nobody confirms now are kept to read, and say how old they are. */
+function staleText({ current, view, confirmedAtMs }: LiveState) {
+  return view && !current && confirmedAtMs !== undefined
+    ? `What you see is from ${timestamp(confirmedAtMs).textContent} and may have changed.`
+    : undefined;
+}
 
 /** What a Hub without feeds shows instead, and what is missing. */
 function listText({ view }: LiveState): string {
@@ -305,8 +314,11 @@ function mountRelay(
       route.section === "work" ||
       route.section === "account";
     grid.hidden = !shown;
+    const stale = staleText(state);
+    grid.toggleAttribute("data-stale", stale !== undefined);
     const message = [
       state.problem,
+      stale,
       listed === undefined ? undefined : listText(state),
       shown ? undefined : "This page needs them. Open Work instead.",
       sourceCount ? "Source coverage is partial." : undefined,
@@ -420,6 +432,10 @@ function mountRelay(
     { signal },
   );
   document.addEventListener("visibilitychange", syncConnection, { signal });
+  onWake(() => {
+    viewer.setActive(false);
+    syncConnection();
+  }, signal);
   document.addEventListener("freeze", leave, { signal });
   document.addEventListener("resume", back, { signal });
   syncConnection();

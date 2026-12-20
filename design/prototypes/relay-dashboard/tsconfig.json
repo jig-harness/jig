@@ -10,5 +10,5 @@
     "noEmit": true,
     "types": ["bun", "react", "react-dom"]
   },
-  "include": ["src/**/*", "build.ts", "../../../dashboard/text-imports.d.ts"]
+  "include": ["src/**/*", "build.ts"]
 }

@@ -181,7 +181,7 @@ make, use the entry's term instead.
 - **Blocker override** — a person's recorded decision to start a tracker
   item before the items it is blocked by are finished. A claim refuses an
   item with an open blocker; in an interactive session the person may claim
-  it anyway with a reason (`tracker.ts claim --override-blockers`), which
+  it anyway with a reason (`do-item tracker claim --override-blockers`), which
   clears that refusal alone. The claim states what starting early risks,
   then records who decided, why and which blockers were open, on the item
   and in its pull request. An agent never decides one on its own
@@ -3173,7 +3173,7 @@ make, use the entry's term instead.
 - **Standalone harness** — the `jig` program installed once on a machine,
   apart from the *plugin* and with its own releases, to carry out work orders
   for the *dispatcher*, to run a skill for a person on work no hub manages and
-  to run the scripts of the review and delivery skills.
+  to run the scripts of the skills that have moved out of the plugin.
   Such a run needs no *marketplace*, dispatcher or hub. The plugin's launcher starts
   it only after checking it against the *installation record*. No release is
   published yet. Not the *agent harness*, which runs the model

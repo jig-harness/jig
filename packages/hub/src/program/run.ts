@@ -18,7 +18,9 @@ import { readConfig, type Config } from "./config.ts";
 import { createDispatch } from "./dispatch.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
+import { takeTurns } from "./issue-offers.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
+import { startPickups } from "./pickups.ts";
 import { reserveListeners } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
@@ -217,6 +219,7 @@ async function serve(
       if (!outcome.ok) throw Refusal.listener(outcome.failure);
     },
   };
+  const inTurn = takeTurns();
   // Ends the held polls before the listeners wait for their requests.
   using _feed = feed;
   await using _administration = await openAdministration(
@@ -231,7 +234,8 @@ async function serve(
         storage: authority,
         clock,
         random: randomBytes,
-        ...(intake?.issues ? { source: intake.issues } : {}),
+        inTurn,
+        source: intake?.issues,
       }),
     },
     () =>
@@ -241,8 +245,21 @@ async function serve(
         fields: { phase: "administration" },
       }),
   );
-  // Declared last, so a stop ends these loops before the storage closes.
+  // Declared after the Hub, so a stop ends the reads before the storage closes.
   await using _schedule = intake?.start();
+  await using _pickups = startPickups({
+    storage: authority,
+    clock,
+    random: randomBytes,
+    source: intake?.issues,
+    inTurn,
+    onDefect: () =>
+      logger.log({
+        level: "error",
+        event: "hub.defect",
+        fields: { phase: "pickups" },
+      }),
+  });
   await using _upkeep = startMeasurementUpkeep({
     clock,
     storage: authority,
@@ -301,7 +318,9 @@ export async function run(command: "start" | "provision", args: string[]) {
         },
         "hub.stopped": {},
         "hub.defect": {
-          phase: { codes: ["request", "clock", "startup", "administration"] },
+          phase: {
+            codes: ["request", "clock", "startup", "administration", "pickups"],
+          },
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
         },
         "hub.source": {

@@ -307,13 +307,44 @@ offer. The host follows the new cursor until a batch is empty, and has then seen
 every offer it can still claim. The protocol's subsequent `host.resync`
 operation is still pending.
 
-The [offer suite](../../tools/packages/hub-offers.test.ts) covers dispatch refusals
-and each way an offer ends. The
-[installed walkthrough](../../tools/packages/hub-dispatch-program.test.ts)
-enrolls a host and offers it an issue through the installed programs. The test
-sends signed feed and claim requests after restarting the Hub.
+### Offers without the command
 
-Not yet there: offers made without the command, a choice between several hosts,
+With `pickupLabel` in the [GitHub source](#configuring-the-sources), the
+Hub offers issues by itself. Put the label on an open issue to let the Hub start
+it. Anyone who can label an issue of the repository can start an agent on it.
+
+The Hub evaluates all labelled issues after each of its decisions, such as a
+webhook, a read of an issue, a claim or a hold, and when a stored deadline
+passes. No timer picks work. The
+[evaluator](src/core/eligibility/index.ts) offers an issue to the one enrolled
+host unless one of these holds it:
+
+- the label `jig:hold`, or a hold or stop recorded in the Hub;
+- an issue that blocks it on GitHub and is still open. A blocking issue in a
+  repository the Hub does not read counts as open;
+- a delivery the Hub has not read yet, or more labels or blocking issues than
+  one read shows;
+- an open offer, a running attempt, or an attempt that already ended. The Hub
+  starts an issue once;
+- the recovery quarantine, a binding that is not verified, or a host that is not
+  connected, is not the only one, or has no grant for the repository.
+
+The Hub stores each offer with its generation, and for each issue that waits,
+the reasons. An answer about an earlier generation records nothing. Both
+outlive a restart. An offer that nobody claims is replaced after ten minutes
+by a new one on the newest commit. When a blocking issue opens again, the Hub
+withdraws its own open offer; the offer of a `dispatch` command stays.
+
+The [offer suite](../../tools/packages/hub-offers.test.ts) covers dispatch refusals
+and each way an offer ends, and the
+[pickup suite](../../tools/packages/hub-pickups.test.ts) the offers without the
+command. The
+[installed walkthrough](../../tools/packages/hub-dispatch-program.test.ts)
+enrolls a host and offers it an issue both ways through the installed programs.
+The test sends signed feed and claim requests after restarting the Hub.
+
+Not yet there: a choice between several hosts, fair turns between repositories,
+overlap with open pull requests, batches of small issues, red-base holds,
 feed events other than `work.offered`, and `host.ack` and `host.resync`.
 
 ## Run work on a host
@@ -515,10 +546,19 @@ jig hub work show issue:github.com:1001:12
 ```
 
 `work.list` gives one page of the open work and of everything with an open
-attempt, newest change first: 50 rows, or `--limit` up to 200. `hasMore` and
-`totalEstimate` say what the page leaves out. The only filter is the
-repository. The Hub refuses another filter, an order or a page cursor rather
-than ignore it.
+attempt, newest change first: 50 rows, or `--limit` up to 200. `totalEstimate`
+counts every match, and `nextCursor` asks for the page after this one. A cursor
+serves only the same question by the same viewer under the same grant.
+
+A dashboard, a script or an MCP client can also send each `filter` field and up
+to four `sort` terms of the contract. The values of one field are alternatives,
+and each further field narrows the list. The Hub judges the rows as the viewer
+reads them: a host the viewer may not see matches nothing, and a fact that the
+source never stated sorts last. `query` finds part of a title or an issue key,
+or, for a number such as `42` or `app#42`, that pull request or issue.
+`includeRecentlyDone` adds what closed at its source in the last 14 days. With
+more than 2,000 open items, the Hub answers a filter or an order with
+`hub-busy`.
 
 | Work ID | Names |
 | --- | --- |
@@ -528,15 +568,19 @@ than ignore it.
 | `state` | The work |
 | --- | --- |
 | `queued` | Has a pending offer that has not expired. The Hub still checks the host and the evidence when the offer is claimed. |
-| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`. |
+| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`. With `stopped` or `hold` in `blockerKinds`, the attempt was asked to end and its host has not confirmed it. |
 | `checking` | Has an attempt without a result whose lease has ended. |
-| `waiting` | Is on hold, has no open offer, or waits after its last attempt. |
+| `waiting` | Is on hold, has no open offer, or waits after its last attempt. With `human-decision` in `blockerKinds`, the result of a live attempt waits for the approval of the host's owner. |
 | `blocked` | Has no attempts left. |
-| `stopped` | Was stopped, also while an attempt is still open. |
+| `stopped` | Was stopped, and no attempt has a live lease. |
 | `merged`, `closed` | Ended at its source. |
 
-`reason` says why in a sentence or two. The host of an attempt, when its lease
-ends and how it ended show only to a viewer whose scope has
+`reason` says why in a sentence or two. Where a result waits for approval, it
+gives the command that publishes it. `url` opens the item on GitHub, and once an
+attempt has opened a pull request, the issue and the pull request link to each
+other with `linkSource` `dispatcher`. The host of an attempt, when its lease
+ends, how far its result has come, the pull request it opened and how it ended
+show only to a viewer whose scope has
 `"fleetScope": "all"` and the capability `health.read` or `fleet.read`, and only
 while the host is enrolled.
 A fact the source never stated is left out of the row. A history that was not
@@ -748,6 +792,10 @@ the Hub reads only the other.
   hour of its clock. Verifying the bindings has its own budget of 4,500. A
   restart starts the hour again. After a jump of the clock the next hour starts
   only when its time can be trusted.
+- **`pickupLabel`** is optional and stands in `github`. An open issue with this
+  label is [offered without a command](#offers-without-the-command). It is
+  compared exactly, has at most 64 characters, and cannot be `jig:hold`.
+  Without it only `dispatch` makes offers.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 
@@ -1264,11 +1312,15 @@ effects shares one ledger. An effect that fails three times in an attempt waits
 for a person.
 
 A launch whose dispatcher stopped before it saw the worker exit stays held
-until the host's machine has restarted. Nothing less proves that the worker is
-gone, because a worker can leave the service and the process group it was
-started in. After the restart the dispatcher settles the launch by itself, and
-the issue goes on in a new attempt. The Hub accepts a runtime fence only if the
-name of the runtime handle contains the launch's invocation id.
+until the host proves that the worker is gone. The next run of the dispatcher's
+systemd service proves it when no other process is left in the service. That
+counts only for a Claude model, because the harness isolates its agent, which
+then cannot leave the service. Any other launch, and one that was started
+outside a systemd service, stays held until the host's machine has restarted.
+The dispatcher then settles the launch by itself, and the issue goes on in a
+new attempt. The Hub accepts a runtime fence only from a later incarnation of
+the host than the one that launched, and only if the fence names both
+incarnations and its runtime handle contains the launch's invocation id.
 
 ### Decide an effect that nothing settles
 
@@ -1301,8 +1353,9 @@ read the repository. When someone has moved the branch since, put it back on
 the reserved commit and run the command again.
 
 The command refuses a launch, because the server cannot see the processes of a
-host. Restart the host's machine instead. Until it has restarted, the launch
-keeps its issue held.
+host. Restart the dispatcher's service on the host instead. If the launch is
+still held after that, restart the host's machine. Until the host has proved
+the end of the launch, the launch keeps its issue held.
 
 ## PostgreSQL setup
 

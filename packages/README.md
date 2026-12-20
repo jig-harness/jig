@@ -58,8 +58,8 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   ([how it is checked](../tools/packages/README.md#inputs)).
 - Each consumer builds a self-contained artifact in `dist/`: one bundle
   (`main.js`, with the protocol inlined) and a manifest (`package.json`) with
-  no scripts and no dependencies. The app also builds `relay.html`, `relay.js`
-  and `styles.css` for the Hub to serve together on the viewer origin. Run
+  no scripts and no dependencies. The app also builds `favicon.svg`,
+  `relay.html`, `relay.js` and `styles.css` for the Hub to serve together on the viewer origin. Run
   `bun run --cwd packages/app build` from the repository root to produce
   them. Only those browser files belong on the viewer origin. Keep `main.js`
   for the installed binding checks. The install test copies the artifact to a fresh
@@ -108,7 +108,7 @@ of it is published yet.
 | --- | --- |
 | `jig run <workflow> [arguments...]` | Runs a skill in the current checkout, once the work is proven [unmanaged](#without-a-hub). |
 | `jig run --request` | The same for another skill: one JSON request on standard input, one JSON answer on standard output. |
-| `jig skill <skill> <script> [arguments...]` | One [script of a skill](#the-skills-scripts), as the skill's text asks for it. |
+| `jig skill [--cwd <directory>] <skill> <script> [arguments...]` | One [script of a skill](#the-skills-scripts), as the skill's text asks for it. |
 | `jig stdio` | One session of the worker protocol on standard input and output. |
 | `jig install ...` | Installs a release after checking its signature. |
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
@@ -546,12 +546,14 @@ is made again on fresh reads. The run refuses if anything differs: a
 repository's ID, owner or default branch, or the repository a fork was made
 from. What a moved script publishes later is proven
 [once more, before each write](#the-skills-scripts). The scripts still in the
-plugin (`drive-pr`, `do-item` and the planning skills, until they move) make
-no such check, and neither does a command the agent runs by itself.
+plugin (`drive-pr` and the planning skills, until they move) make no such
+check, and neither does a command the agent runs by itself, such as the
+`git push` and `gh pr create` a skill text gives.
 
 The run hands what it proved to the scripts it leads to (`JIG_LOCAL_RUN_PROOF`),
-so a repository that changed owner, name or registry since then refuses even
-if it is unmanaged again.
+so a repository whose owner, name, registry, default branch or parent changed
+since then refuses even if it is unmanaged again, and so does one whose pull
+request now comes from another repository.
 
 **Stopping.** A stop signal sent to the harness (`SIGINT`, `SIGTERM`, `SIGHUP`),
 or the deadline, ends the tool and everything that still carries the run's
@@ -933,9 +935,9 @@ owes `typecheck`, `build` and `install-test`, and an internal package owes
 entry lifts one. Each package may read only its own
 directory, those of the workspace packages it declares and the repository
 folders its `package.json` lists in `bundledSources` (`harness` bundles
-the plugin's shared code, its manifest and the scripts of `drive-pr`,
-`do-item` and `adr` that its own call, the one source of code the skills also
-load; a bundled source must exist, lie outside `packages/`
+the plugin's shared code, its manifest and the scripts of `drive-pr` and `adr`
+that its own call, the one source of code the skills also load; a bundled
+source must exist, lie outside `packages/`
 and have a `globalDependencies` glob in `turbo.json`): a build or
 typecheck fails on any file it reads outside them (or on a git-ignored file
 the key does not hold, except an output of a package's `generate` task), and a

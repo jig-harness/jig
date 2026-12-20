@@ -19,6 +19,7 @@ import {
   createTimeTrust,
   type Deadline,
   type HubClock,
+  startDeadline,
 } from "../core/clock.ts";
 import {
   expireProbeLease,
@@ -45,7 +46,7 @@ import {
 } from "../intake/index.ts";
 import type { HubAuth, HubHandlers } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
-import type { IssueSource } from "./dispatch.ts";
+import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
 import {
   configuredSubjects,
@@ -288,7 +289,12 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   async function recover(signal: AbortSignal): Promise<void> {
     const { coordinatorFenceToken } = storage.fence;
     for (const [key, send] of checks) {
-      await expireProbeLease(governed, key);
+      if (signal.aborted) return;
+      await expireProbeLease(
+        governed,
+        key,
+        startDeadline(clock, { allowancesMs: [PROBE_LEASE_MS], signal }),
+      );
       await runProbe(governed, {
         key,
         owner: instanceId,
@@ -340,6 +346,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
             scope,
             refresher,
             reader: githubReader,
+            pickupLabel: github.pickupLabel,
           },
         }
       : {}),

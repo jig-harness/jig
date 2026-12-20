@@ -189,7 +189,7 @@ release.
 ## The install test
 
 `artifact-check.ts` holds a built artifact to an explicit file list of regular files
-and no directories. The app adds `relay.html`, `relay.js` and `styles.css` to
+and no directories. The app adds `favicon.svg`, `relay.html`, `relay.js` and `styles.css` to
 the usual `main.js` and `package.json`. The check rejects a manifest with
 scripts or dependencies, a build or proof tool, a `node_modules` directory, an
 import of any module not on a short
@@ -297,7 +297,7 @@ JIG_RECOVERY_POSTGRES_STANDBY_TEST_URL=postgres://postgres@127.0.0.1:5433/jig_re
 the items with the installed harness's `jig hub`, and a
 module loaded before the program (`hub-sources-preload.ts`) answers for GitHub
 and Linear on loopback. `hub-dispatch-program.test.ts` enrolls a host and offers
-it one issue. The Hub's adapter refuses to start without a connected synchronous standby, so
+it one issue with the command and one by its label. The Hub's adapter refuses to start without a connected synchronous standby, so
 the tests need a primary and a standby (a second server that confirms each
 write before it counts as committed), not one server. They skip when
 `JIG_HUB_POSTGRES_TEST_URL` is unset. The `packages` job in CI starts the pair

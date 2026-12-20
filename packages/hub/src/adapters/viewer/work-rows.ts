@@ -9,6 +9,14 @@ import type {
   WorkItem,
 } from "../../storage/index.ts";
 import {
+  attemptText,
+  awaitsApproval,
+  controlText,
+  isPublished,
+  stateOf,
+  time,
+} from "./attempt-facts.ts";
+import {
   approvalFacts,
   blockersOf,
   linkTo,
@@ -29,51 +37,6 @@ export interface BoundRepository {
 }
 
 const MAX_REASON = 256;
-/** How an attempt ended is shown only while it is a short code. */
-const SHORT_CODE = /^[a-z][a-z0-9:-]{0,63}$/;
-
-const time = (atMs: number) =>
-  Temporal.Instant.fromEpochMilliseconds(atMs).toString();
-
-function stateOf(work: WorkItem, nowMs: number): Row["state"] {
-  const { item, attempt, controls, order } = work;
-  const open = attempt?.terminal === null;
-  const ended = open ? undefined : sourceEnd(item);
-  if (ended) return ended;
-  if (controls.includes("stop")) return "stopped";
-  if (open) return attempt.leaseExpiresAtMs > nowMs ? "running" : "checking";
-  const readiness = readinessOf(work, nowMs);
-  if (readiness) return readiness === "ready" ? "ready-to-merge" : readiness;
-  if (controls.includes("hold")) return "waiting";
-  if (work.offeredUntilMs !== undefined) return "queued";
-  return order?.remaining === 0 ? "blocked" : "waiting";
-}
-
-/** Where the newest attempt stands. When its lease ends and how it ended are
- * details of the host that ran it, for a viewer who may see that host. */
-function attemptText(
-  { attempt }: WorkItem,
-  nowMs: number,
-  hostVisible: boolean,
-): string[] {
-  if (!attempt) return [];
-  const { number, terminal, leaseExpiresAtMs } = attempt;
-  if (terminal !== null)
-    return [
-      hostVisible && SHORT_CODE.test(terminal)
-        ? `Attempt ${number} ended: ${terminal}.`
-        : `Attempt ${number} ended.`,
-    ];
-  const lease = hostVisible ? ` at ${time(leaseExpiresAtMs)}` : "";
-  if (leaseExpiresAtMs <= nowMs)
-    return [`Attempt ${number} has no result, and its lease ended${lease}.`];
-  return [
-    hostVisible
-      ? `Attempt ${number} is running; its lease ends${lease}.`
-      : `Attempt ${number} is running.`,
-  ];
-}
-
 const ENDED = {
   merged: "Merged at its source.",
   closed: "Closed at its source.",
@@ -85,20 +48,19 @@ function reasonOf(
   nowMs: number,
   hostVisible: boolean,
 ): string[] {
-  const { attempt, controls, offeredUntilMs, order, item } = work;
+  const { attempt, offeredUntilMs, order, item } = work;
   const idle = attempt?.terminal !== null;
   const ended = sourceEnd(item);
   return [
     ...(ended ? [ENDED[ended]] : []),
-    ...(controls.includes("stop")
-      ? ["Stopped until a person releases it."]
-      : []),
-    ...(controls.includes("hold") ? ["On hold."] : []),
+    ...controlText(work, nowMs),
     ...attemptText(work, nowMs, hostVisible),
     ...(offeredUntilMs === undefined
       ? []
       : [`Offered to a host until ${time(offeredUntilMs)}.`]),
-    ...(idle && order?.remaining === 0 ? ["No attempts remain."] : []),
+    ...(idle && order?.remaining === 0 && !(hostVisible && isPublished(work))
+      ? ["No attempts remain."]
+      : []),
     ...mergeSentences(item, readinessOf(work, nowMs)),
     ...(attempt || offeredUntilMs !== undefined || ended || item.kind === "pull"
       ? []
@@ -209,9 +171,15 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     const { item, order, attempt } = work;
     const repoId = nameOf(item);
     if (!repoId) return undefined;
-    const blockerKinds = [...blockersOf(work)];
+    const { visibleHostIds } = access;
     const hostVisible =
-      attempt !== undefined && access.visibleHostIds.includes(attempt.hostId);
+      attempt !== undefined && visibleHostIds.includes(attempt.hostId);
+    const blockerKinds = [
+      ...(hostVisible && awaitsApproval(work, nowMs)
+        ? (["human-decision"] as const)
+        : []),
+      ...blockersOf(work),
+    ];
     const reason = fitted(reasonOf(work, nowMs, hostVisible), lastSentence);
     // A request to the Hub about this work names the revision it was judged at.
     const evidenceRevision = order?.evidenceRevision ?? item.evidenceRevision;
@@ -220,14 +188,22 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       repoId,
       ...facts(item),
       ...linkTo(work.workId, repoId),
-      ...linkFacts(item, storage.linkedItems(item, visible(access)), nameOf),
+      ...linkFacts(
+        item,
+        storage.linkedItems(item, visible(access)),
+        nameOf,
+        visibleHostIds,
+      ),
       ...mergeRow(work, repoId, nowMs),
-      state: stateOf(work, nowMs),
+      state: stateOf(work, nowMs, hostVisible),
       evidenceRevision,
       updatedAtMs: work.changedAtMs,
       ...(reason ? { reason } : {}),
       ...(item.verification === "stale-unverified" ? { checking: true } : {}),
       ...(blockerKinds.length ? { blockerKinds } : {}),
+      // Null says that nobody has taken it. A host the viewer may not see is
+      // left out instead.
+      ...(attempt ? {} : { hostId: null }),
       ...(hostVisible ? { hostId: attempt.hostId } : {}),
     };
   }
