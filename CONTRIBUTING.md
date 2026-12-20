@@ -143,11 +143,11 @@ Jig's own form of [M7's loop](modules/M7-pr-lifecycle-review/templates/PR-LIFECY
    (`ci.hold_label`, [M13's hold](modules/M13-pipeline-economy/README.md#7-hold)):
    while it is on, the `gates` check fails without running the jobs, and
    removing it runs them in full. Any other label's event starts a mirror
-   run. On an open pull request it skips the heavy jobs, supersedes earlier
-   mirrors for that pull request and head, and waits on a runner to repeat the
-   newest real run's `gates` result. On a closed pull request every mirror job
-   skips. The hold label only saves CI: a drive adopts one it did not add, and
-   a person stops a running drive with `drives.ts --stop`. A drive that
+   run. On an open pull request it skips the heavy jobs and has its own
+   concurrency group. While held, the mirror cancels itself. Otherwise it
+   waits on a runner to repeat the newest real run's `gates` result. On a
+   closed pull request every mirror job skips. A drive adopts an existing
+   hold. A person stops a running drive with `drives.ts --stop`. A drive that
    stopped for good can leave the label behind; remove it by hand
    (`gh pr edit <PR> --remove-label ci:hold`), never by rerunning the held
    run.

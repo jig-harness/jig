@@ -87,6 +87,23 @@ export const bare = (cond: string) =>
     .replace(/^\$\{\{([\s\S]*)\}\}$/, "$1")
     .trim();
 
+const UNCANCELLED = "!\\s*cancelled\\(\\s*\\)";
+
+export const unlessCancelled = (cond: string) =>
+  new RegExp(`^${UNCANCELLED}$`).test(bare(cond));
+
+/** Other pull-request activities and pushes carry no event label. */
+export const otherLabelTest = (label: string) =>
+  `github\\.event\\.label\\.name\\s*&&\\s*github\\.event\\.label\\.name\\s*!=\\s*'${escapeRegExp(label)}'`;
+
+/** The exact aggregator condition that skips only closed mirrors in addition
+ * to cancelled runs. A reopened pull request gets a new real run. */
+export const closedMirrorVerdict = (cond: string, label?: string) =>
+  label !== undefined &&
+  new RegExp(
+    `^${UNCANCELLED}\\s*&&\\s*!\\s*\\(\\s*github\\.event\\.pull_request\\.state\\s*==\\s*'closed'\\s*&&\\s*${otherLabelTest(label)}\\s*\\)$`,
+  ).test(bare(cond));
+
 /** The `&&`-joined terms of an expression, split outside parentheses and
  * quoted strings. Undefined when an `||` stands anywhere outside a string, or
  * the quotes or parentheses do not balance: then no single term decides

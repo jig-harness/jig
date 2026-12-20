@@ -21,6 +21,8 @@ const OTHER = "github.event.label.name && github.event.label.name != 'hold'";
 const RUN_NAME = `run-name: \${{ ${OTHER} && format('ci mirror ({0} label)', github.event.label.name) || github.event_name == 'pull_request' && format('ci - {0}', github.event.pull_request.title) || '' }}\n`;
 const GROUP = `concurrency:\n  group: ci-\${{ ${OTHER} && format('mirror-{0}', github.run_id) || github.ref }}\n  cancel-in-progress: true\n`;
 const SKIP = `!(${OTHER})`;
+const CLOSED_MIRROR = `github.event.pull_request.state == 'closed' && ${OTHER}`;
+const CLOSED_VERDICT_IF = `!cancelled() && !(${CLOSED_MIRROR})`;
 const HEAVY_IF = `!contains(${LABELS}, 'hold') && ${SKIP}`;
 const MIRROR_STEP = `      - if: \${{ ${OTHER} }}\n        run: ./repeat-newest-real-run\n`;
 const JUDGE_STEP = `      - if: \${{ ${SKIP} }}\n        run: make verdict\n`;
@@ -67,6 +69,29 @@ test("a workflow in the mirror form passes, beside one in the existing form", ()
   const existing = run(["--root", holdTrigger(PR_HOLD)]);
   exits(existing, 0, "the existing form");
   expect(existing.err).toBe("");
+});
+
+test("the required job may skip only closed mirrors and still needs the configured hold sentinel", () => {
+  exits(
+    run(["--root", mirrored({ verdictIf: CLOSED_VERDICT_IF })]),
+    0,
+    "closed mirrors",
+  );
+  const open = run([
+    "--root",
+    mirrored({ verdictIf: CLOSED_VERDICT_IF.replace("'closed'", "'open'") }),
+  ]);
+  exits(open, 1, "an open mirror still needs the verdict");
+  expect(rulesOf(open.err)).toContain("aggregator-unless-cancelled");
+  const noSentinel = run([
+    "--root",
+    mirrored({
+      verdictIf: CLOSED_VERDICT_IF,
+      verdictSteps: MIRROR_STEP + JUDGE_STEP,
+    }),
+  ]);
+  exits(noSentinel, 1, "a missing hold sentinel");
+  expect(rulesOf(noSentinel.err)).toEqual(["ci-hold-sentinel"]);
 });
 
 test("a workflow that skips on other labels' events needs a step that repeats the real result", () => {

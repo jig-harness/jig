@@ -9,6 +9,7 @@ import {
   at,
   bare,
   callsWorkflow,
+  closedMirrorVerdict,
   condition,
   conjuncts,
   escapeRegExp,
@@ -16,10 +17,12 @@ import {
   isPullRequest,
   lineOf,
   needs,
+  otherLabelTest,
   runs,
   steps,
   topKey,
   triggerLine,
+  unlessCancelled,
   type Found,
   type Pipelines,
 } from "./workflow-reading.ts";
@@ -108,13 +111,6 @@ export function prConcurrency({ workflows }: Pipelines): Found[] {
 
 const ALWAYS = /\balways\(\s*\)/;
 
-/** Whether an `if:` is exactly `!cancelled()`, optionally inside `\${{ }}`.
- * Anything joined to it can skip the job on a result it must judge
- * (`&& success()`), or invert it (`== false`), so only the whole condition
- * counts: a missed spelling is a finding, a misread one a false pass. */
-const unlessCancelled = (cond: string) =>
-  /^!\s*cancelled\(\s*\)$/.test(bare(cond));
-
 /** The check a job reports: its literal name, else its id. */
 const checkName = (job: Job) =>
   typeof job.def.name === "string" && !EXPRESSION.test(job.def.name)
@@ -186,7 +182,11 @@ export function aggregatorUnlessCancelled({
       .filter((job) => needs(job).length)
       .flatMap((job): Found[] => {
         const cond = condition(job);
-        if (unlessCancelled(cond)) return [];
+        if (
+          unlessCancelled(cond) ||
+          (isPullRequest(wf) && closedMirrorVerdict(cond, settings.holdLabel))
+        )
+          return [];
         const problem = ALWAYS.test(cond)
           ? `required job '${job.id}' runs on always(), so it also fails a run a newer push cancelled`
           : cond
@@ -338,12 +338,6 @@ function guarded(cond: string, label: string): boolean {
   return conjuncts(bare(cond))?.some((t) => term.test(t)) ?? false;
 }
 
-/** `github.event.label.name && github.event.label.name != '<label>'`: an event
- * for a label other than the hold's. A pull request's other events carry no
- * label, so the test is false on them. */
-const otherLabelTest = (label: string) =>
-  `github\\.event\\.label\\.name\\s*&&\\s*github\\.event\\.label\\.name\\s*!=\\s*'${escapeRegExp(label)}'`;
-
 /** Whether an `if:` skips the job on another label's event: one of its
  * `&&`-joined terms is exactly `!(<the other-label test>)`. */
 function skipsOtherLabels(cond: string, label: string): boolean {
@@ -357,13 +351,12 @@ const onlyOnOtherLabels = (cond: string, label: string) =>
   new RegExp(`^${otherLabelTest(label)}$`).test(bare(cond));
 
 /** Whether a job runs while held: it has no `if:` and needs no job, or its
- * whole `if:` is `!cancelled()`, so a needed job the hold skips does not skip
- * it too. Any other condition (`false`, a test of another value) may skip it,
- * and a skipped sentinel fails nothing. */
-const runsWhileHeld = (job: Job) =>
+ * whole condition runs regardless of its needs on an open held PR. */
+const runsWhileHeld = (job: Job, label: string) =>
   job.def.if === undefined
     ? !needs(job).length
-    : unlessCancelled(condition(job));
+    : unlessCancelled(condition(job)) ||
+      closedMirrorVerdict(condition(job), label);
 
 /** Whether a job fails while held: the job runs only when the hold label is
  * present and has an unconditional `run:` step, or the job runs while held
@@ -380,7 +373,7 @@ function sentinel(job: Job, label: string): boolean {
       steps(job).some((step) => failing(step) && step.if === undefined)
     );
   return (
-    runsWhileHeld(job) &&
+    runsWhileHeld(job, label) &&
     steps(job).some(
       (step) =>
         failing(step) &&
@@ -501,6 +494,11 @@ function labelEventConditions(
     wf.jobs
       .filter(
         (job) => !reported.some((f) => f.file === wf.file && f.job === job.id),
+      )
+      .filter(
+        (job) =>
+          !closedMirrorVerdict(condition(job), label) ||
+          !requiredJobs(wf, pipelines.settings).includes(job),
       )
       .filter((job) =>
         (conjuncts(bare(condition(job))) ?? [bare(condition(job))]).some(
@@ -677,7 +675,10 @@ function mirrorForm(
     const inForm =
       marksMirrors(wf, label) ||
       wf.jobs.some((job) => skipsOtherLabels(condition(job), label)) ||
-      required.some((job) => mirrorStep(job, label));
+      required.some(
+        (job) =>
+          mirrorStep(job, label) || closedMirrorVerdict(condition(job), label),
+      );
     if (!inForm) return [];
     const heavyJobs = heavy.filter((h) => h.wf === wf).flatMap((h) => h.jobs);
     return [

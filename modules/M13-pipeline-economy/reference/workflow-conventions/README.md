@@ -96,8 +96,9 @@ failed job it needs makes it skip, and a skipped check counts as passing;
 with `always()` it also runs, and fails, on a run a newer push cancelled.
 Anything joined to `!cancelled()` counts as a different condition:
 `&& success()` skips the job after a failure it should report, and
-`== false` inverts it. A condition the lint does not read as `!cancelled()`
-is a finding to rewrite or excuse, never a pass.
+`== false` inverts it. A pull-request workflow with a configured CI hold
+may add the exact closed-mirror guard described under
+[`ci-hold-mirror`](#ci-hold). The lint reports other conditions.
 
 ### ci-hold
 
@@ -145,8 +146,9 @@ recognize is a finding to rewrite or excuse, never a pass.
   request's own state, its label set included, which is the same whatever
   event started the run. A term that reads the event otherwise (its action,
   its label, its sender, the whole event or the whole `github` context, by
-  property or index, in any case) is a finding, unless it is the mirror's
-  skip term: a job skipped on some events and not others can turn a failing
+  property or index, in any case) is a finding, except for the mirror skip
+  term and the required job's closed-mirror guard. A job skipped on some
+  events and not others can turn a failing
   head into a passing one, and a form the lint cannot prove safe is never a
   pass. Other contexts (`needs`, `inputs`) are no read of the event. The lint
   reads job conditions only; a step that skips on a label event is review's to
@@ -181,6 +183,11 @@ recognize is a finding to rewrite or excuse, never a pass.
   exists for. The lint reads where the mirror step stands, not what its script
   does: that it passes only on the real run's success and fails closed
   otherwise is review's to check, and Jig's own step has tests that run it.
+  The required job can skip a mirror when the pull request is closed. For
+  that case its condition is exactly `!cancelled() &&
+  !(github.event.pull_request.state == 'closed' && <the test>)`, with the
+  configured hold label in the test. The hold sentinel still runs on open
+  pull requests, and reopening starts a real run on the head.
 - `ci-hold-sentinel`: some job of a pull-request workflow that holds a
   required check fails while the label is present, and its failure reaches
   that check. The job is the required job, or one the required job needs

@@ -17,6 +17,10 @@ import { delimiter, join } from "node:path";
 import { load } from "../lib/vendor/js-yaml.mjs";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../lib/test-helpers/fake-program.ts";
+import {
+  bare,
+  conjuncts,
+} from "../modules/M13-pipeline-economy/reference/workflow-conventions/workflow-reading.ts";
 
 const STEP = "Repeat the newest real run's result";
 const workflow = load(
@@ -32,7 +36,6 @@ const workflow = load(
         if?: string;
         run?: string;
         env?: Record<string, string>;
-        "continue-on-error"?: boolean;
       }[];
     }
   >;
@@ -51,7 +54,7 @@ test("closed mirrors skip every job while real runs keep the required check", ()
   for (const [id, job] of Object.entries(workflow.jobs)) {
     if (id === "gates") {
       expect(job.if).toBe(
-        `\${{ !cancelled() && (${notClosed} || !(${mirrorEvent})) }}`,
+        `\${{ !cancelled() && !(github.event.pull_request.state == 'closed' && ${mirrorEvent}) }}`,
       );
     } else if (id === "mirror-runner") {
       expect(job.if).toContain(`&& ${notClosed} &&`);
@@ -60,22 +63,69 @@ test("closed mirrors skip every job while real runs keep the required check", ()
         `\${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}`,
       );
     } else {
-      expect(job.if).toEndWith(`&& !(${mirrorEvent}) }}`);
+      expect(conjuncts(bare(job.if ?? ""))).toContain(`!(${mirrorEvent})`);
     }
   }
 });
 
-test("the hold step still cancels or fails before an open mirror can repeat a verdict", () => {
+test("the hold step requests self-cancellation and fails when the run continues", () => {
   const hold = workflow.jobs.gates?.steps[0];
   expect(hold?.if).toBe(`\${{ ${held} }}`);
-  expect(hold?.run).toContain('"$RUN_URL/cancel"');
-  expect(hold?.run?.trimEnd()).toEndWith("exit 1");
-  expect(hold?.["continue-on-error"]).toBeUndefined();
+  if (!hold?.run) throw new Error("gates.yml has no hold step");
+  const bin = join(scratch, "hold");
+  mkdirSync(bin);
+  const request = join(bin, "request");
+  writeFakeProgram(
+    join(bin, "curl"),
+    `#!/usr/bin/env bash
+printf '%s\\n' "$@" >> "$REQUEST_FILE"
+exit "$CURL_STATUS"
+`,
+  );
+  const url = "https://api.example.test/repos/owner/repo/actions/runs/99";
+  for (const [status, accepted] of [
+    ["0", true],
+    ["1", false],
+  ] as const) {
+    writeFileSync(request, "");
+    // Advance the clock when the step sleeps after an accepted request.
+    const result = Bun.spawnSync(
+      [
+        "bash",
+        "-e",
+        "-c",
+        `sleep() { SECONDS=$((SECONDS + 120)); }\n${hold.run}`,
+      ],
+      {
+        env: {
+          PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+          REQUEST_FILE: request,
+          CURL_STATUS: status,
+          GH_TOKEN: "fixture-token",
+          RUN_URL: url,
+        },
+      },
+    );
+    expectSpawnExit(result, 1, `hold cancellation endpoint status ${status}`);
+    expect(readFileSync(request, "utf8").trimEnd().split("\n")).toEqual([
+      "-fsS",
+      "-X",
+      "POST",
+      "-H",
+      "Authorization: Bearer fixture-token",
+      "-H",
+      "Accept: application/vnd.github+json",
+      `${url}/cancel`,
+    ]);
+    expect(
+      result.stdout.toString().includes("cancellation did not arrive"),
+    ).toBe(accepted);
+  }
 });
 
-test("only open mirrors for the same pull request and head supersede each other", () => {
+test("each mirror has its own concurrency group", () => {
   expect(workflow.concurrency.group).toBe(
-    `gates-\${{ ${mirrorEvent} && (${notClosed} && format('mirror-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) || format('closed-mirror-{0}', github.run_id)) || github.event_name == 'pull_request' && github.ref || github.sha }}`,
+    `gates-\${{ ${mirrorEvent} && format('mirror-{0}', github.run_id) || github.event_name == 'pull_request' && github.ref || github.sha }}`,
   );
   expect(workflow.concurrency["cancel-in-progress"]).toBe(
     `\${{ github.event_name == 'pull_request' }}`,

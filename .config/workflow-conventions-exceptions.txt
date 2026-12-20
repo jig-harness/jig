@@ -11,15 +11,3 @@
 heavy-per-change .github/workflows/gates.yml gate-set
 heavy-per-change .github/workflows/gates.yml drive-pr-suite
 heavy-per-change .github/workflows/gates.yml procedures-suite
-
-# Closed pull requests have no merge decision to gate. The required job skips
-# only closed mirrors and still cancels held runs where it runs. The workflow
-# contract in scripts/gates-mirror.test.ts checks the required job's condition
-# and hold step.
-aggregator-unless-cancelled .github/workflows/gates.yml gates
-ci-hold-guard .github/workflows/gates.yml gates
-ci-hold-sentinel .config/jig.yaml
-
-# The mirror group can supersede other mirrors for that pull request and head.
-# The workflow contract checks that closed mirrors and real runs use other keys.
-ci-hold-mirror .github/workflows/gates.yml
