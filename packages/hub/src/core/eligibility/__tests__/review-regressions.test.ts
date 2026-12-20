@@ -269,4 +269,31 @@ describe("review regressions", () => {
       }),
     ).toEqual(["acme/app#far", "acme/app#lead", "acme/app#member"]);
   });
+
+  test("a stop on a pickup refreshes its non-pickup, global-cap and exclusive-target competitors", () => {
+    const shared = {
+      kind: "tracker-assignment" as const,
+      sourceInstanceId: "acme/app",
+      workspaceId: "acme/app",
+      itemId: "shared",
+    };
+    const items = [
+      pickup("p", { stableId: "drive-3", exclusiveTargets: [shared] }),
+      pickup("rival", { repo: "zeta/other", exclusiveTargets: [shared] }),
+      pickup("unrelated", { repo: "zeta/other" }),
+    ];
+    const repos = [repo(), repo({ repo: "zeta/other" })];
+    const event = {
+      kind: "control-changed" as const,
+      repo: "acme/app",
+      targetId: "drive-3",
+    };
+    expect(affectedWorkIds({ repos, items }, event)).toEqual([
+      "acme/app#p",
+      "zeta/other#rival",
+    ]);
+    expect(
+      affectedWorkIds({ repos, items, limits: { maxOffers: 1 } }, event),
+    ).toEqual(["acme/app#p", "zeta/other#rival", "zeta/other#unrelated"]);
+  });
 });

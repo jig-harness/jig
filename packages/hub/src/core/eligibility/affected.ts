@@ -449,9 +449,10 @@ function leaseChangedWorkIds(
 }
 
 function controlChangedWorkIds(
-  items: readonly WorkItemState[],
+  state: Pick<EligibilityInput, "items" | "repos" | "limits">,
   event: Extract<SourceChangeEvent, { kind: "control-changed" }>,
 ): string[] {
+  const items = state.items;
   if (event.targetId === undefined) return repoWorkIds(items, event.repo);
   const hit = items.filter(
     (item) =>
@@ -460,15 +461,29 @@ function controlChangedWorkIds(
         item.itemId === event.targetId ||
         item.stableId === event.targetId),
   );
-  // A pickup may sit in a batch whose members the offer lists together, so a
-  // control change on one member refreshes every pickup in the repository.
-  if (hit.some((item) => item.actionKind === "pickup")) {
-    return items
-      .filter((i) => i.repo === event.repo && i.actionKind === "pickup")
-      .map((i) => i.workId)
-      .concat(hit.map((i) => i.workId));
+  if (hit.length === 0) return [];
+  if (hit.every((item) => item.actionKind !== "pickup")) {
+    return hit.map((item) => item.workId);
   }
-  return hit.map((item) => item.workId);
+  // A stop can withdraw a pickup's pending offer. Its batch members, the
+  // repository's capacity competitors, and the work waiting on its exclusive
+  // targets or footprint can all change, and a global cap reaches every repository.
+  if (state.limits?.maxOffers !== undefined) {
+    return items.map((item) => item.workId);
+  }
+  const repoState = state.repos.find((r) => r.repo === event.repo);
+  const affected = new Set<string>(repoWorkIds(items, event.repo));
+  for (const item of hit) {
+    addReleasedFootprintAndTargets(
+      items,
+      repoState,
+      item.repo,
+      item.workId,
+      item.footprint,
+      affected,
+    );
+  }
+  return [...affected];
 }
 
 /**
@@ -503,7 +518,7 @@ export function affectedWorkIds(
           : [];
       break;
     case "control-changed":
-      ids = controlChangedWorkIds(state.items, event);
+      ids = controlChangedWorkIds(state, event);
       break;
     case "grant-changed":
     case "fence-changed":
