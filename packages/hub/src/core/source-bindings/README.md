@@ -291,7 +291,9 @@ repository. `api` is the [governed transport](../../../../../GLOSSARY.md#governe
 to GitHub (`githubFetchTransport` in `plugin/shared/outbound/github-fetch.ts`),
 which the caller hands it because a package imports nothing outside
 `packages/`. `registry` is one entry of the operator's configuration, which
-`parseRegistryConfiguration` reads from JSON. No caller loads such a file yet.
+`parseRegistryConfiguration` reads from JSON. The Hub takes the same entries in
+the [`sources` field](../../../README.md#configuring-the-sources) of its
+configuration.
 
 ```json
 {
@@ -424,8 +426,9 @@ authority refuses such a merge when it walks the segment.
 
 - The third proof of unmanaged status in `OP-ID-11`, from forge installation
   metadata that shows unrestricted visibility of the namespace.
-- The callers: the standalone harness, the dispatcher and the hub call these
-  checks before every grant, launch and publication in later steps of the
+- The other callers: the Hub verifies the sources it reads. The standalone
+  harness, the dispatcher and the Hub call these checks before every grant,
+  launch and publication in later steps of the
   [build order](../../../../../design/hosted-hub.md#build-order).
 - Aborting a call in flight. The deadline is checked between adapter calls,
   so each adapter bounds its calls itself, and a pass that is out of time

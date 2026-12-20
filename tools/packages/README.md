@@ -285,11 +285,13 @@ JIG_RECOVERY_POSTGRES_STANDBY_TEST_URL=postgres://postgres@127.0.0.1:5433/jig_re
 ## Installed Hub walkthrough on PostgreSQL
 
 `hub-program.test.ts` provisions and restarts the installed Hub on PostgreSQL.
-The Hub's adapter refuses to start without a connected synchronous standby, so
-the test needs a primary and a standby (a second server that confirms each
-write before it counts as committed), not one server. It skips when
+`hub-sources-program.test.ts` sends it signed and forged deliveries, and a
+module loaded before the program (`hub-sources-preload.ts`) answers for GitHub
+and Linear on loopback. The Hub's adapter refuses to start without a connected synchronous standby, so
+both tests need a primary and a standby (a second server that confirms each
+write before it counts as committed), not one server. They skip when
 `JIG_HUB_POSTGRES_TEST_URL` is unset. The `packages` job in CI starts the pair
-and runs the test, and fails if the URL is empty.
+and runs both, and fails if the URL is empty.
 
 `start-hub-postgres.sh` starts the pair in Docker with fresh in-memory data and
 prints the owner URL on stdout. It exits 1, with the container logs on stderr,
@@ -299,7 +301,8 @@ for no password and is reachable from this machine only. Locally:
 ```sh
 JIG_HUB_POSTGRES_TEST_URL=$(tools/packages/start-hub-postgres.sh) &&
   export JIG_HUB_POSTGRES_TEST_URL &&
-  bun run test ./tools/packages/hub-program.test.ts
+  bun run test ./tools/packages/hub-program.test.ts \
+    ./tools/packages/hub-sources-program.test.ts
 ```
 
 The script never removes containers, and the test needs a fresh database, so

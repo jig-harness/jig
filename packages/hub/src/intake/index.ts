@@ -16,6 +16,17 @@ export {
 } from "./drain.ts";
 export type { IntakeDefect } from "./defect.ts";
 export {
+  type BoundScopeOptions,
+  type ConfiguredSource,
+  configuredSource,
+  createBoundScope,
+} from "./bound-scope.ts";
+export {
+  type ScheduleOptions,
+  type SourceSchedule,
+  startSourceSchedule,
+} from "./schedule.ts";
+export {
   type BindingScopeOptions,
   createBindingScope,
   type ScopeAnswer,

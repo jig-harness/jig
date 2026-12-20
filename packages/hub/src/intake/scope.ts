@@ -23,7 +23,7 @@ const unavailable = (cause: string) =>
   ({ kind: "unavailable", cause }) as const satisfies ScopeAnswer;
 
 export interface BindingScopeOptions {
-  readonly registries: readonly SourceBindings[];
+  readonly registries: readonly Pick<SourceBindings, "covers" | "verify">[];
   readonly instanceId: string;
   /** Keep a verified answer for `forMs` instead of asking the registry at every
    * check. A source that moved away can be served that much longer. */

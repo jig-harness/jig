@@ -1,0 +1,216 @@
+// Scope: one HTTP request to a source and what its answer means to the
+// governed call (ADR-0021). A credential goes to the one address the Hub was
+// built with: no redirect is followed and certificates are always checked.
+// Nothing here quotes an answer, because an error text can repeat a secret.
+import type { Deadline, HubClock } from "../../core/clock.ts";
+import type { SendResult } from "../../core/governed-call.ts";
+import type { OutboundBudget } from "../../core/outbound-budget.ts";
+import { type Fields, fieldsOf } from "../source-bindings/answer-fields.ts";
+
+export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
+
+export interface HttpOptions {
+  readonly fetch: Fetch;
+  readonly clock: HubClock;
+  /** The budget a repeated request is charged to, like the first one. */
+  readonly budget: OutboundBudget;
+  readonly requestId: () => string;
+}
+
+export interface HttpRequest {
+  readonly key: string;
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string>>;
+  /** A GraphQL query and its variables, sent as JSON by a POST. Without it the
+   * request is a GET. */
+  readonly graphql?: Fields;
+  readonly deadline: Deadline;
+}
+
+export interface HttpAnswer {
+  readonly headers: Headers;
+  readonly body: unknown;
+}
+
+/** The pause before the one repeat of a request that met an outage. */
+const RETRY_MS = 250;
+
+const refused = (
+  code: "access-missing" | "cancelled" | "invalid-reply",
+): SendResult<never> => ({ kind: "refused", code });
+
+const outage = (cause: "unreachable" | "server-fault"): SendResult<never> => ({
+  kind: "remote-failure",
+  cause,
+  exhausted: false,
+});
+
+/** The wait of a spent quota, with its end when the source names one. */
+function quotaWait(resetAtMs: number | null): SendResult<never> {
+  return {
+    kind: "refused",
+    code: "quota-wait",
+    ...(resetAtMs !== null && Number.isSafeInteger(resetAtMs)
+      ? { resetAtMs }
+      : {}),
+  };
+}
+
+/** A header's whole number, or null when it holds none. */
+function wholeNumber(headers: Headers, name: string): number | null {
+  const text = headers.get(name);
+  return text !== null && /^\d{1,15}$/.test(text) ? Number(text) : null;
+}
+
+/** When a spent quota returns, as GitHub (in seconds) or Linear (in
+ * milliseconds) says it. */
+function resetOf(headers: Headers, nowMs: number): number | null {
+  const after = wholeNumber(headers, "retry-after");
+  if (after !== null) return nowMs + after * 1_000;
+  const ends: number[] = [];
+  for (const window of ["requests", "complexity"]) {
+    const end = wholeNumber(headers, `x-ratelimit-${window}-reset`);
+    if (end !== null && headers.get(`x-ratelimit-${window}-remaining`) === "0")
+      ends.push(end);
+  }
+  if (ends.length > 0) return Math.max(...ends);
+  const reset = wholeNumber(headers, "x-ratelimit-reset");
+  return reset === null ? null : reset * 1_000;
+}
+
+function isSpent({ status, headers }: Response): boolean {
+  return (
+    status === 429 ||
+    (status === 403 &&
+      (headers.has("retry-after") ||
+        headers.get("x-ratelimit-remaining") === "0"))
+  );
+}
+
+/** What the status alone says went wrong, or undefined when the body decides. */
+function statusFailure(
+  response: Response,
+  nowMs: number,
+): SendResult<never> | undefined {
+  if (isSpent(response)) return quotaWait(resetOf(response.headers, nowMs));
+  if (response.status >= 500) return outage("server-fault");
+  return [401, 403, 404].includes(response.status)
+    ? refused("access-missing")
+    : undefined;
+}
+
+async function attempt(
+  { fetch, clock }: HttpOptions,
+  { url, headers, graphql, deadline }: HttpRequest,
+): Promise<SendResult<HttpAnswer>> {
+  const timeout = AbortSignal.timeout(
+    Math.max(1, Math.ceil(deadline.remainingMs())),
+  );
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetch(url, {
+      method: graphql === undefined ? "GET" : "POST",
+      headers: {
+        "User-Agent": "jig-hub",
+        ...headers,
+        ...(graphql === undefined
+          ? {}
+          : { "Content-Type": "application/json" }),
+      },
+      ...(graphql === undefined ? {} : { body: JSON.stringify(graphql) }),
+      redirect: "manual",
+      tls: { rejectUnauthorized: true },
+      signal:
+        deadline.signal === undefined
+          ? timeout
+          : AbortSignal.any([deadline.signal, timeout]),
+    } as RequestInit);
+    text = await response.text();
+  } catch {
+    // The request got no answer. Its own error can name an address, and the
+    // class is all a caller may learn.
+    return deadline.expired() ? refused("cancelled") : outage("unreachable");
+  }
+  const failure = statusFailure(response, clock.wallMs());
+  if (failure !== undefined) return failure;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) return refused("invalid-reply");
+    throw error;
+  }
+  const answer = { headers: response.headers, body: parsed };
+  // Linear refuses a query with 400 and a GraphQL body that says why.
+  const failed =
+    graphql === undefined ? undefined : graphqlFailure(answer, clock.wallMs());
+  if (failed !== undefined) return failed;
+  return response.ok
+    ? { kind: "success", value: answer }
+    : refused("invalid-reply");
+}
+
+/** Charge the repeat of a request. Without a charge there is no repeat. */
+async function repeat(
+  options: HttpOptions,
+  request: HttpRequest,
+): Promise<SendResult<HttpAnswer> | undefined> {
+  const { budget, clock, requestId } = options;
+  const { key, deadline } = request;
+  if ((await clock.sleep(RETRY_MS, deadline.signal)) === "aborted")
+    return undefined;
+  if (deadline.expired()) return undefined;
+  const reserved = await budget.reserve(
+    { key, kind: "call", cost: 1, requestId: requestId() },
+    deadline.signal,
+  );
+  if (!reserved.ok) return undefined;
+  const answer = await attempt(options, request);
+  await budget.settle(reserved.value.id, { sent: true }, deadline.signal);
+  return answer;
+}
+
+/** Send a read, and once more when the first met an outage. A failure that
+ * remains has spent every attempt, which is what opens the circuit breaker. */
+export async function sendRead(
+  options: HttpOptions,
+  request: HttpRequest,
+): Promise<SendResult<HttpAnswer>> {
+  const first = await attempt(options, request);
+  if (first.kind !== "remote-failure") return first;
+  const last = (await repeat(options, request)) ?? first;
+  return last.kind === "remote-failure" ? { ...last, exhausted: true } : last;
+}
+
+/** The errors of a GraphQL answer, by the name each source gives their kind. */
+export function errorsOf(body: unknown): readonly string[] {
+  const errors = fieldsOf(body)?.errors;
+  if (errors === undefined || errors === null) return [];
+  return (Array.isArray(errors) ? errors : [undefined]).map((error) => {
+    const fields = fieldsOf(error);
+    const extensions = fieldsOf(fields?.extensions);
+    const type = fields?.type ?? extensions?.code;
+    return typeof type === "string" ? type : "";
+  });
+}
+
+/** The failure of a whole GraphQL request inside an HTTP success. Undefined
+ * when its errors are about single fields, which a reader must judge. */
+function graphqlFailure(
+  { headers, body }: HttpAnswer,
+  nowMs: number,
+): SendResult<never> | undefined {
+  const errors = errorsOf(body);
+  if (errors.length === 0) return undefined;
+  const is = (...types: readonly string[]) =>
+    errors.some((type) => types.includes(type));
+  if (is("RATE_LIMITED", "RATELIMITED"))
+    return quotaWait(resetOf(headers, nowMs));
+  if (is("AUTHENTICATION_ERROR")) return refused("access-missing");
+  const data = fieldsOf(body)?.data;
+  if (data !== undefined && data !== null) return undefined;
+  if (is("SERVICE_UNAVAILABLE", "INTERNAL_SERVER_ERROR"))
+    return outage("server-fault");
+  return refused("invalid-reply");
+}

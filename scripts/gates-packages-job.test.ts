@@ -366,12 +366,27 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
   expect(String(steps[walkthrough]?.run)).toContain(
     '"${JIG_HUB_POSTGRES_TEST_URL:?',
   );
-  // The other cases in the file need no database, so the step also proves the
-  // PostgreSQL case itself ran and passed rather than being skipped.
-  expect(String(steps[walkthrough]?.run)).toContain("pipefail");
-  expect(String(steps[walkthrough]?.run)).toContain(
-    "(pass) open Relay, try login and work, stop during a held request and restart",
-  );
+  // The other cases need no database, so the step also proves that each
+  // PostgreSQL case ran and passed rather than being skipped.
+  const script = String(steps[walkthrough]?.run);
+  expect(script).toContain("pipefail");
+  expect(script).toContain('grep -qF "(pass) $walk"');
+  for (const [file, name] of [
+    [
+      "hub-program.test.ts",
+      "open Relay, try login and work, stop during a held request and restart",
+    ],
+    [
+      "hub-sources-program.test.ts",
+      "take signed deliveries on the installed Hub, read their items and hold what it cannot read",
+    ],
+  ] as const) {
+    expect(script).toContain(`./tools/packages/${file}`);
+    expect(script).toContain(`"${name}"`);
+    expect(readFileSync(join(ROOT, "tools/packages", file), "utf8")).toContain(
+      `"${name}"`,
+    );
+  }
   // The image is pinned by digest, as the actions are by commit.
   const image = (steps[setup]?.env as Record<string, string> | undefined)
     ?.HUB_POSTGRES_VERSION;

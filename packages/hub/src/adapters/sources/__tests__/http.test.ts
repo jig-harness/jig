@@ -1,0 +1,232 @@
+import { describe, expect, test } from "bun:test";
+import { createHarness, TRACKER } from "../../../core/__tests__/harness.ts";
+import { startDeadline } from "../../../core/clock.ts";
+import { createGraphqlTransport, GRAPHQL_URL } from "../graphql-transport.ts";
+import type { Fetch } from "../http.ts";
+import { createRegistryApi } from "../registry-api.ts";
+
+const NOW_S = 1_765_900_000;
+
+function open(answer: () => Response | Promise<Response>, capacity = 100) {
+  const governed = createHarness({ capacity });
+  const sent: { url: string; init: RequestInit }[] = [];
+  const fetch: Fetch = async (url, init) => {
+    sent.push({ url, init });
+    return await answer();
+  };
+  const { clock, budget } = governed;
+  let requests = 0;
+  const http = {
+    fetch,
+    clock: { ...clock, sleep: () => Promise.resolve("elapsed" as const) },
+    budget,
+    requestId: () => {
+      requests += 1;
+      return `request-${requests}`;
+    },
+  };
+  const transport = (source: "github" | "linear", token = "example-token") =>
+    createGraphqlTransport({
+      ...http,
+      source,
+      key: TRACKER,
+      token: () => token,
+    });
+  const ask = (source: "github" | "linear", token?: string) =>
+    transport(source, token).send({
+      destination: GRAPHQL_URL[source],
+      operation: "Sample",
+      query: "query Sample { viewer { login } }",
+      variables: { number: 7 },
+      deadline: startDeadline(clock, { allowancesMs: [10_000] }),
+    });
+  const { api } = createRegistryApi({
+    ...http,
+    governed,
+    key: TRACKER,
+    token: () => "example-token",
+  });
+  return { sent, ask, api, clock };
+}
+
+const json = (body: unknown, status = 200, headers = {}) =>
+  Response.json(body, { status, headers });
+const errors = (...types: string[]) =>
+  types.map((type) => ({ type, message: "private-marker" }));
+const coded = (code: string) => [{ extensions: { code } }];
+
+const invalid = { kind: "refused", code: "invalid-reply" };
+const noAccess = { kind: "refused", code: "access-missing" };
+const down = (cause: string) => ({
+  kind: "remote-failure",
+  cause,
+  exhausted: true,
+});
+
+describe("what an answer means to the governed call", () => {
+  test.each([
+    ["data", json({ data: {} }), { kind: "success", value: { data: {} } }],
+    [
+      "errors about a field",
+      json({ data: { repository: null }, errors: errors("NOT_FOUND") }),
+      { kind: "success" },
+    ],
+    ["no JSON", new Response("private-marker"), invalid],
+    ["errors and no data", json({ errors: errors("OTHER") }), invalid],
+    ["a bad token", json({}, 401), noAccess],
+    ["a forbidden query", json({}, 403), noAccess],
+    ["a redirect", new Response(null, { status: 302 }), invalid],
+    ["a fault", json({}, 502), down("server-fault")],
+    [
+      "a fault inside a success",
+      json({ errors: errors("SERVICE_UNAVAILABLE") }),
+      down("server-fault"),
+    ],
+    [
+      "a spent quota with a wait",
+      json({}, 429, { "retry-after": "60" }),
+      { kind: "refused", code: "quota-wait", resetAtMs: (NOW_S + 60) * 1_000 },
+    ],
+    [
+      "a spent quota answered as forbidden",
+      json({}, 403, {
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-reset": String(NOW_S + 90),
+      }),
+      { kind: "refused", code: "quota-wait", resetAtMs: (NOW_S + 90) * 1_000 },
+    ],
+    [
+      "a spent quota inside a success",
+      json({ errors: errors("RATE_LIMITED") }),
+      { kind: "refused", code: "quota-wait" },
+    ],
+  ])("GitHub: %s", async (_, response, expected) => {
+    const { ask } = open(() => response.clone());
+    const answer = await ask("github");
+    expect(answer).toMatchObject(expected);
+    if (answer.kind !== "success")
+      expect(JSON.stringify(answer)).not.toContain("private-marker");
+  });
+
+  test.each([
+    [
+      "a spent quota in a refused request",
+      json({ errors: coded("RATELIMITED") }, 400, {
+        "x-ratelimit-requests-remaining": "0",
+        "x-ratelimit-requests-reset": String((NOW_S + 30) * 1_000),
+      }),
+      { kind: "refused", code: "quota-wait", resetAtMs: (NOW_S + 30) * 1_000 },
+    ],
+    [
+      "a bad key",
+      json({ errors: coded("AUTHENTICATION_ERROR") }, 400),
+      noAccess,
+    ],
+  ])("Linear: %s", async (_, response, expected) => {
+    expect(await open(() => response.clone()).ask("linear")).toEqual(
+      expected as never,
+    );
+  });
+
+  test("no answer at all is an outage, and its error is not repeated", async () => {
+    const { ask, sent } = open(() => {
+      throw new TypeError("private-marker at https://example.test");
+    });
+    expect(await ask("github")).toEqual(down("unreachable") as never);
+    expect(sent).toHaveLength(2);
+  });
+});
+
+test("an outage is repeated once, and only while the budget allows it", async () => {
+  let failures = 1;
+  const flaky = () =>
+    failures-- > 0 ? json({}, 503) : json({ data: { ok: true } });
+  const { ask, sent } = open(flaky);
+  expect(await ask("github")).toMatchObject({ kind: "success" });
+  expect(sent).toHaveLength(2);
+
+  failures = 1;
+  const spent = open(flaky, 0);
+  expect(await spent.ask("github")).toMatchObject({ exhausted: true });
+  expect(spent.sent).toHaveLength(1);
+});
+
+test("a request follows no redirect, checks certificates and names no user", async () => {
+  const { ask, sent } = open(() => json({ data: {} }));
+  await ask("github");
+  await ask("linear", "lin_api_example");
+  await ask("linear", "example-oauth");
+  expect(sent[0]?.url).toBe("https://api.github.com/graphql");
+  expect(sent[0]?.init).toMatchObject({
+    method: "POST",
+    redirect: "manual",
+    tls: { rejectUnauthorized: true },
+    headers: {
+      Authorization: "Bearer example-token",
+      "User-Agent": "jig-hub",
+    },
+  });
+  expect(sent.slice(1).map(({ init }) => init.headers)).toMatchObject([
+    { Authorization: "lin_api_example" },
+    { Authorization: "Bearer example-oauth" },
+  ]);
+});
+
+describe("the registry", () => {
+  const bounds = (nowMs: number) => ({
+    signal: new AbortController().signal,
+    deadlineAt: nowMs + 5_000,
+  });
+
+  test("is only read, whatever the token may do", async () => {
+    const { api, sent, clock } = open(() => json({ data: {} }));
+    const limits = bounds(clock.wallMs());
+    for (const answer of [
+      await api.graphql({
+        query: "mutation Move { updateRefs }",
+        variables: {},
+        ...limits,
+      }),
+      await api.rest({ method: "POST", path: "repos/a/b", ...limits }),
+      await api.rest({ path: "repos/a/b", body: {}, ...limits }),
+    ])
+      expect(answer.ok).toBe(false);
+    expect(sent).toEqual([]);
+  });
+
+  test("gives every page of a list, from its own address only", async () => {
+    const link = (url: string) => ({ link: `<${url}>; rel="next"` });
+    const pages = [
+      json([1], 200, link("https://api.github.com/repositories/1/x?page=2")),
+      json([2], 200, link("https://elsewhere.example/x?page=3")),
+    ];
+    const { api, sent, clock } = open(() => pages.shift() ?? json([3]));
+    const listed = await api.pages({
+      path: "repos/a/b/x",
+      ...bounds(clock.wallMs()),
+    });
+    expect(listed).toEqual({ ok: true, value: [1, 2] });
+    expect(sent.map(({ url }) => url)).toEqual([
+      "https://api.github.com/repos/a/b/x",
+      "https://api.github.com/repositories/1/x?page=2",
+    ]);
+  });
+
+  test("says a spent budget apart from a missing object", async () => {
+    const missing = open(() =>
+      json({ data: { repository: null }, errors: errors("NOT_FOUND") }),
+    );
+    const query = { query: "query Read { x }", variables: {} };
+    expect(
+      await missing.api.graphql({
+        ...query,
+        ...bounds(missing.clock.wallMs()),
+      }),
+    ).toMatchObject({ ok: false, failure: { code: "not-found" } });
+    const spent = open(() => json({}), 0);
+    expect(
+      await spent.api.graphql({ ...query, ...bounds(spent.clock.wallMs()) }),
+    ).toMatchObject({ ok: false, failure: { code: "rate-limited" } });
+    expect(spent.sent).toEqual([]);
+  });
+});

@@ -1,0 +1,70 @@
+import { expect, test } from "bun:test";
+import { createHarness } from "../../core/__tests__/harness.ts";
+import { createWindowBudget } from "../window-budget.ts";
+
+const HOUR_MS = 3_600_000;
+
+function open(perHour: Record<string, number>) {
+  const { clock, trust } = createHarness();
+  const budget = createWindowBudget({ clock, trust, perHour });
+  let requests = 0;
+  const reserve = (key: string) => {
+    requests += 1;
+    return budget.reserve({
+      key,
+      kind: "call",
+      cost: 1,
+      requestId: `request-${requests}`,
+    });
+  };
+  return { clock, budget, reserve };
+}
+
+test("each key has its own requests in every hour", async () => {
+  const { clock, reserve } = open({ forge: 2, tracker: 1 });
+  for (let hour = 0; hour < 3; hour += 1) {
+    expect([
+      (await reserve("forge")).ok,
+      (await reserve("forge")).ok,
+      (await reserve("tracker")).ok,
+    ]).toEqual([true, true, true]);
+    for (const key of ["forge", "tracker", "unnamed"])
+      expect(await reserve(key)).toMatchObject({
+        ok: false,
+        failure: { code: "budget-exhausted" },
+      });
+    await clock.advance(HOUR_MS);
+  }
+});
+
+test("a clock that steps back opens no hour again", async () => {
+  const { clock, reserve } = open({ forge: 1 });
+  expect((await reserve("forge")).ok).toBe(true);
+  clock.stepWall(-HOUR_MS);
+  expect((await reserve("forge")).ok).toBe(false);
+  clock.stepWall(2 * HOUR_MS);
+  expect((await reserve("forge")).ok).toBe(true);
+  clock.stepWall(-HOUR_MS);
+  expect((await reserve("forge")).ok).toBe(false);
+});
+
+test("a request settles in the hour it was reserved in", async () => {
+  const { clock, budget, reserve } = open({ forge: 1 });
+  const reserved = await reserve("forge");
+  if (!reserved.ok) throw new Error("the first request of the hour is free");
+  expect(await budget.settle(reserved.value.id, { sent: false })).toMatchObject(
+    { ok: true, value: { firstSettlement: true } },
+  );
+  // Nothing left the process, so the request may be made after all.
+  const again = await reserve("forge");
+  if (!again.ok) throw new Error("a request that was not sent is not charged");
+  await clock.advance(HOUR_MS);
+  expect((await reserve("forge")).ok).toBe(true);
+  expect(await budget.settle(again.value.id, { sent: true })).toMatchObject({
+    ok: true,
+  });
+  expect(await budget.settle("0 forge 1", { sent: true })).toMatchObject({
+    ok: false,
+    failure: { code: "reservation-unknown" },
+  });
+});

@@ -1,6 +1,5 @@
 import { createPrivateKey, type KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
 import { parseRecoveryConnection } from "../recovery-log/postgres.ts";
 import {
   bindAddress,
@@ -9,28 +8,14 @@ import {
   isOrigin,
 } from "../server/startup.ts";
 import type { HubListener } from "../server/types.ts";
+import { ConfigurationError, exact, path } from "./fields.ts";
 import { readSecretFile } from "./secret-file.ts";
+import {
+  readSources,
+  readSourceSecrets,
+  type SourceSecrets,
+} from "./sources-config.ts";
 
-class ConfigurationError extends Error {}
-
-function exact(
-  value: unknown,
-  keys: string[],
-): asserts value is Record<string, unknown> {
-  if (
-    !value ||
-    typeof value !== "object" ||
-    Array.isArray(value) ||
-    Object.keys(value).length !== keys.length ||
-    keys.some((k) => !Object.hasOwn(value, k))
-  )
-    throw new ConfigurationError("Missing or unknown configuration field");
-}
-function path(value: unknown): string {
-  if (typeof value !== "string" || !isAbsolute(value) || value.includes("\0"))
-    throw new ConfigurationError("Invalid absolute path");
-  return value;
-}
 function digest(value: unknown): string {
   if (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value))
     throw new ConfigurationError("Invalid digest");
@@ -63,7 +48,11 @@ export function readConfig(
   return readSecrets(input as Record<string, unknown>, config);
 }
 
-function readBase(input: unknown) {
+function readBase(value: unknown) {
+  if (!value || typeof value !== "object")
+    throw new ConfigurationError("Missing or unknown configuration field");
+  // A Hub that reads no source leaves the field out.
+  const { sources, ...input } = value as Record<string, unknown>;
   exact(input, [
     "instanceId",
     "generation",
@@ -123,6 +112,7 @@ function readBase(input: unknown) {
     expectedRelayDigest: digest(input.expectedRelayDigest),
     relayPath: path(input.relayPath),
     shutdownMs,
+    sources: sources === undefined ? undefined : readSources(sources),
     server: {
       instanceId,
       authMode,
@@ -167,7 +157,16 @@ function readSecrets(
   const recoveryUrl = readSecretFile(recoveryUrlFile).trim();
   parseRecoveryConnection(recoveryUrl);
   readOperatorUrl();
-  return { ...config, signingKey, recoveryUrl, readOperatorUrl };
+  return {
+    ...config,
+    signingKey,
+    recoveryUrl,
+    readOperatorUrl,
+    sourceSecrets:
+      config.sources === undefined
+        ? undefined
+        : readSourceSecrets(config.sources),
+  };
 }
 
 type ProvisionConfig = ReturnType<typeof readBase>;
@@ -175,4 +174,5 @@ export interface Config extends ProvisionConfig {
   readonly signingKey: KeyObject;
   readonly recoveryUrl: string;
   readonly readOperatorUrl: () => string;
+  readonly sourceSecrets: SourceSecrets | undefined;
 }

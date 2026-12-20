@@ -78,19 +78,24 @@ function storageRefusal(code: StorageRefusal): RequestRefusal {
 
 type WebhookDelivery = Parameters<WebhookStorage["recordWebhookDelivery"]>[0];
 
+/** What became of one item of a delivery. `unkept` is final: the Hub has no
+ * partition for the source, and sending the event again would not add one. */
+type Kept = "recorded" | "duplicate" | "unkept";
+
 /** Make one delivery durable. The source learns a closed code at most, so the
  * supervisor is told what stood in the way. */
 async function keep(
   { storage, onDefect }: WebhookHandlerOptions,
   delivery: WebhookDelivery,
-): Promise<boolean> {
+): Promise<Kept> {
   const { partition } = delivery;
   const report = (cause: string) =>
     onDefect?.({ stage: "delivery", partition, cause });
   try {
     const decision = await storage.recordWebhookDelivery(delivery);
-    if (decision.ok) return decision.changed;
+    if (decision.ok) return decision.changed ? "recorded" : "duplicate";
     report(decision.code);
+    if (decision.code === "missing-partition") return "unkept";
     throw storageRefusal(decision.code);
   } catch (error) {
     if (!(error instanceof RequestRefusal)) report(faultKind(error));
@@ -98,22 +103,22 @@ async function keep(
   }
 }
 
-/** Keep one obligation, then tell the work partition. Whether it is new. */
+/** Keep one obligation, then tell the work partition. */
 async function record(
   options: WebhookHandlerOptions,
   { target, identity }: DeliveredItem,
   bodyDigest: string,
   { deliveryHint, signal }: HubRequest,
-): Promise<boolean> {
-  const changed = await keep(options, {
+): Promise<Kept> {
+  const kept = await keep(options, {
     ...target,
     authenticatedIdentity: identity,
     bodyDigest,
     ...(deliveryHint === undefined ? {} : { providerDeliveryId: deliveryHint }),
     receivedAtMs: options.nowMs(),
   });
-  await notifyWork(options, target.partition, signal);
-  return changed;
+  if (kept !== "unkept") await notifyWork(options, target.partition, signal);
+  return kept;
 }
 
 /** The items an event concerns: those it names, or its issue in every place the
@@ -171,10 +176,11 @@ async function intake(
   }
   const items = await itemsOf(options, mapped);
   if (items.length === 0) return REPLY.ignored;
-  let recorded = false;
+  const kept = new Set<Kept>();
   for (const item of await served(options, items))
-    recorded = (await record(options, item, bodyDigest, request)) || recorded;
-  return recorded ? recordedFor(source) : REPLY.duplicate;
+    kept.add(await record(options, item, bodyDigest, request));
+  if (kept.has("recorded")) return recordedFor(source);
+  return kept.has("duplicate") ? REPLY.duplicate : REPLY.ignored;
 }
 
 /** The handlers for `HubHandlers.webhooks`, by the listener's source name. */

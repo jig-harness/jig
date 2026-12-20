@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto";
 import { createJsonLinesWriter } from "../adapters/json-lines-writer.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
 import { createHostIdentity } from "../identity/index.ts";
+import type { IntakeDefect } from "../intake/index.ts";
+import type { LogInput } from "../core/log-record.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { startHub } from "../server.ts";
 import { openHubStorage } from "../storage/index.ts";
@@ -13,6 +15,7 @@ import { checked, diagnostic, Refusal } from "./failure.ts";
 import { reserveListeners } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
+import { connectSources } from "./sources.ts";
 
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
@@ -44,6 +47,27 @@ function termination(shutdownMs: number) {
     requested: stopped.promise,
     [Symbol.dispose]() {
       for (const signal of signals) process.off(signal, notify);
+    },
+  };
+}
+
+const FAMILY: Readonly<Record<string, string>> = {
+  repo: "repository",
+  tracker: "tracker",
+};
+
+/** What the log may keep of an intake fault: its step, the kind of partition
+ * and the leading codes of its cause, never the prose behind them. */
+function sourceDefect({ stage, partition, cause }: IntakeDefect): LogInput {
+  const [fault = "", detail = ""] = cause.split(/[\s:]+/);
+  return {
+    level: "error",
+    event: "hub.source",
+    fields: {
+      stage,
+      family: FAMILY[partition.split(":")[0] ?? ""] ?? "work",
+      fault,
+      ...(detail === "" ? {} : { detail }),
     },
   };
 }
@@ -84,6 +108,19 @@ async function serve(
     now: clock.wallMs,
     random: randomBytes,
   });
+  const { sources, sourceSecrets } = config;
+  const intake =
+    sources && sourceSecrets
+      ? connectSources({
+          config: sources,
+          secrets: sourceSecrets,
+          instanceId: storage.instance.instanceId,
+          storage: authority,
+          clock,
+          fetch: (url, init) => fetch(url, init),
+          onDefect: (defect) => logger.log(sourceDefect(defect)),
+        })
+      : undefined;
   using stop = termination(config.shutdownMs);
   const result = await startHub({
     ...server,
@@ -99,8 +136,14 @@ async function serve(
         fields: { phase, ...(listener ? { listener } : {}) },
       }),
     authority,
-    auth: identity.auth,
-    handlers: { host: identity.handlers },
+    auth: {
+      ...identity.auth,
+      ...(intake ? { webhook: intake.webhook } : {}),
+    },
+    handlers: {
+      host: identity.handlers,
+      ...(intake ? { webhooks: intake.handlers } : {}),
+    },
     recoveryEpoch: anchor.recovery.recoveryEpoch,
     startup: {
       packageDigest,
@@ -134,6 +177,8 @@ async function serve(
         fields: { phase: "administration" },
       }),
   );
+  // Declared last, so a stop ends the reads before the storage closes.
+  await using _schedule = intake?.start();
   for (const [listener, url] of Object.entries(hub.listeners)) {
     logger.log({
       level: "info",
@@ -181,6 +226,12 @@ export async function run(command: "start" | "provision", args: string[]) {
         "hub.defect": {
           phase: { codes: ["request", "clock", "startup", "administration"] },
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
+        },
+        "hub.source": {
+          stage: { codes: ["delivery", "drain", "read", "refresh", "scope"] },
+          family: { labels: ["repository", "tracker", "work"] },
+          fault: "identifier",
+          detail: "identifier",
         },
         "hub.recovery": { kind: { codes: ["deadline", "database-error"] } },
       },
