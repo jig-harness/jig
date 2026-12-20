@@ -5,6 +5,11 @@ import {
   createClient,
   type Wire,
 } from "@jig/protocol/binding-runtime";
+import {
+  ROLLOUT_STATUS_PATH,
+  ROLLOUT_STATUS_REPLY_SHAPE,
+  type RolloutStatusReply,
+} from "@jig/protocol/rolling-upgrade-viewer";
 
 type Route =
   | "viewer.hello"
@@ -205,6 +210,69 @@ export class ViewerProtocol {
       throw new ViewerError(unauthorized ? "unauthorized" : "invalid-reply");
     return answer as Reply<N>;
   }
+
+  /** Reads redacted rolling-upgrade status scoped to the viewer's grant. */
+  async rolloutStatus(
+    installationId: string | undefined,
+    signal: AbortSignal,
+    csrfToken?: string,
+  ): Promise<RolloutStatusReply> {
+    const id = `r-${randomHex(16)}`;
+    const headers = new Headers({
+      "content-type": "application/json",
+      traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
+    });
+    if (csrfToken !== undefined) headers.set("x-jig-csrf", csrfToken);
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(5_000)]);
+    const wire: Wire = {
+      method: "POST",
+      path: ROLLOUT_STATUS_PATH,
+      listener: "auth",
+      direction: "client-to-hub",
+      body: JSON.stringify({
+        kind: "rollout.status",
+        v: 1,
+        id,
+        payload: installationId ? { installationId } : {},
+      }),
+    };
+    const response = await this.#transport(wire, headers, deadline);
+    const raw = await boundedBody(response, 1_048_576);
+    deadline.throwIfAborted();
+    return parseRolloutStatusReply(response.status, raw, id);
+  }
+}
+
+function parseRolloutStatusReply(
+  status: number,
+  raw: string,
+  id: string,
+): RolloutStatusReply {
+  const unauthorized = status === 401 || status === 403;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    if (status === 404) throw new ViewerRefusal("not-found");
+    throw new ViewerError(unauthorized ? "unauthorized" : "invalid-reply");
+  }
+  const isErrorEnvelope =
+    typeof parsed === "object" &&
+    parsed !== null &&
+    "kind" in parsed &&
+    parsed.kind === "error";
+  if (isErrorEnvelope) {
+    throw refusalOf(parsed as ErrorEnvelope, unauthorized);
+  }
+  if (status === 404) throw new ViewerRefusal("not-found");
+  if (status < 200 || status >= 300) {
+    throw new ViewerError(unauthorized ? "unauthorized" : "invalid-reply");
+  }
+  const checked = ROLLOUT_STATUS_REPLY_SHAPE(parsed, "rollout.status");
+  if (!checked.ok || checked.value.replyTo !== id) {
+    throw new ViewerError("invalid-reply");
+  }
+  return checked.value;
 }
 
 function refusalReason(cause: unknown): string | undefined {

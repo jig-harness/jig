@@ -21,6 +21,10 @@ import mergeWishes from "./migrations/0007_merge_wishes.sql" with {
   type: "text",
 };
 
+import rollingUpgrades from "./migrations/0008_rolling_upgrades.sql" with {
+  type: "text",
+};
+
 import {
   BACKUP_APPLICATION_ID,
   HUB_APPLICATION_ID,
@@ -37,6 +41,7 @@ const migrations = [
   measurement,
   revokedEffects,
   mergeWishes,
+  rollingUpgrades,
 ];
 
 function schema(db: Database) {

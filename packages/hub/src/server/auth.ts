@@ -101,6 +101,7 @@ function checkHostCredential(
   }
   if (
     path !== "/v1/hello" &&
+    path !== "/v2/hello" &&
     path !== "/v1/leave" &&
     credential.incarnation !== incarnation
   ) {

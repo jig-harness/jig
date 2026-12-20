@@ -93,6 +93,21 @@ export function feedReads({
     await checkAuthority(hub, signal);
     const renewed = viewerValue(await viewers.accessNow(access, signal));
     checkServing();
+    if (renewed.sessionBindingId) {
+      const binding = hub.checkViewerExchangeBinding({
+        bindingId: renewed.sessionBindingId,
+        principalId: renewed.principalId,
+        grantRevision: renewed.grantRevision,
+      });
+      if (!binding.ok) {
+        throw new RequestRefusal(
+          binding.code,
+          undefined,
+          undefined,
+          binding.reason,
+        );
+      }
+    }
     if (renewed.grantExpiresAtMs <= now())
       throw new RequestRefusal("grant-stale");
     if (!renewed.capabilities.includes("work.read"))

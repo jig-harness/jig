@@ -9,6 +9,7 @@ import {
 } from "@jig/protocol/contract";
 import type { IdentityContext } from "../identity/context.ts";
 import { reply } from "../identity/joins.ts";
+import { checkHostRolloutEligibility } from "../rollout/host-handlers.ts";
 import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubRequest } from "../server/types.ts";
 import type { Decision } from "../storage/connection.ts";
@@ -80,6 +81,23 @@ export function leaseHandlers(
       if (ownerLeaseId !== undefined || ownerGeneration !== undefined)
         throw new RequestRefusal("outside-scope");
       const host = callingHost(request);
+      const eligible = checkHostRolloutEligibility(
+        hub,
+        host.hostId,
+        host.nowMs,
+        {
+          isNewStart: true,
+          estimatedJobDurationMs: WORK_LEASE_MS,
+        },
+      );
+      if (!eligible.ok) {
+        throw new RequestRefusal(
+          eligible.code ?? "version-incompatible",
+          undefined,
+          undefined,
+          eligible.reason,
+        );
+      }
       // Asked first, so that a claim nobody could answer grants nothing.
       const target = context.offeredTarget(claim.offerId);
       if (!target) throw new RequestRefusal("offer-expired");
@@ -118,6 +136,22 @@ export function leaseHandlers(
       const asked = leases.length + ownerLeases.length;
       if (asked < 1 || asked > 200) throw new RequestRefusal("invalid-request");
       const host = callingHost(request);
+      const eligible = checkHostRolloutEligibility(
+        hub,
+        host.hostId,
+        host.nowMs,
+        {
+          isNewStart: false,
+        },
+      );
+      if (!eligible.ok) {
+        throw new RequestRefusal(
+          eligible.code ?? "version-incompatible",
+          undefined,
+          undefined,
+          eligible.reason,
+        );
+      }
       const { value } = granted(await hub.renewLeases({ ...host, leases }));
       return reply(context, message, "lease.renewed", {
         serverTimeMs: now(),

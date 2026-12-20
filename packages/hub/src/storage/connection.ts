@@ -15,6 +15,8 @@ export interface ListenerStorageConfig {
     readonly instanceId: string;
     readonly generation: number;
     readonly manifestDigest: string;
+    /** Source manifest digest admitted only during a verified planned handover. */
+    readonly previousManifestDigest?: string;
   };
 }
 
@@ -60,7 +62,25 @@ export type StorageRefusal =
   | "outside-scope"
   | "host-conflict"
   | "credential-revoked"
-  | "incarnation-fenced";
+  | "incarnation-fenced"
+  | "invalid-request"
+  | "invalid-artifact"
+  | "untrusted-key"
+  | "invalid-signature"
+  | "expired-transition"
+  | "revoked-artifact"
+  | "revocation-stale"
+  | "incomplete-evidence"
+  | "unlisted-combination"
+  | "sequence-replay"
+  | "missing-predecessor"
+  | "incompatible-change"
+  | "stale-generation"
+  | "unknown-target"
+  | "work-stopped"
+  | "budget-exhausted"
+  | "authority-unverified"
+  | "version-incompatible";
 
 /** Closed error classes thrown by the SQLite Hub storage adapter.
  * - `invalid-input`: caller supplied arguments outside the storage contract.
@@ -254,7 +274,9 @@ function verifyDatabase(
     // recovery compares it with the independent log.
     safeInteger(root.generation, "instance_root.generation", 1) <
       pin.generation ||
-    root.manifest_digest !== pin.manifestDigest
+    (root.manifest_digest !== pin.manifestDigest &&
+      (pin.previousManifestDigest === undefined ||
+        root.manifest_digest !== pin.previousManifestDigest))
   )
     throw new ForeignInstance();
   const heads = db

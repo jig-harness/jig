@@ -10,6 +10,7 @@ import type {
   WorkListRequest,
 } from "@jig/protocol/contract";
 import type { BrowserCalls } from "@jig/protocol/bindings/browser";
+import type { RolloutStatusReply } from "@jig/protocol/rolling-upgrade-viewer";
 import {
   currentApproval,
   mergeDeadline,
@@ -280,6 +281,61 @@ export class LiveViewer {
     return page;
   }
 
+  /** Reads redacted rolling-upgrade status for Fleet Health under the current session. */
+  async rolloutStatus(
+    installationId: string | undefined,
+    signal: AbortSignal,
+  ): Promise<RolloutStatusReply["payload"]> {
+    const { authority, phase, scopeEpoch } = this.state;
+    const connection = this.#loop;
+    if (
+      !authority ||
+      (phase !== "live" && phase !== "catching-up") ||
+      !connection
+    )
+      throw new ViewerRefusal("offline");
+    if (!hasHealth(authority.capabilities))
+      throw new ViewerRefusal("outside-scope");
+    this.#assertRetryReady();
+    const sent = this.#clock.mark();
+    const active = AbortSignal.any([signal, connection.signal]);
+    try {
+      const reply = await this.#protocol.rolloutStatus(
+        installationId,
+        active,
+        authority.csrfToken,
+      );
+      active.throwIfAborted();
+      if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");
+      this.#checkStamp(reply.payload, undefined, sent);
+      this.#emit();
+      return reply.payload;
+    } catch (error) {
+      this.#handleSessionReadError(error, active, scopeEpoch);
+      throw error;
+    }
+  }
+
+  #handleSessionReadError(
+    error: unknown,
+    active: AbortSignal,
+    scopeEpoch: number,
+  ): void {
+    this.#recordRefusal(error);
+    if (
+      active.aborted ||
+      scopeEpoch !== this.#scopeEpoch ||
+      !(error instanceof ViewerError)
+    ) {
+      return;
+    }
+    if (error.code === "version-incompatible") {
+      this.#disconnected(error);
+    } else if (lostAuthority.has(error.code)) {
+      this.reauthenticate(diagnostic(error, "Hub authorization changed."));
+    }
+  }
+
   /**
    * Reads the current health summary without restarting the feed, so a due
    * probe gets fresh evidence while the change poll is quiet.
@@ -307,9 +363,7 @@ export class LiveViewer {
       // An unfinished feed batch keeps its phase, so its rows stay unusable.
       this.#commit({ ...this.#view, health }, this.#phase);
     } catch (error) {
-      this.#recordRefusal(error);
-      if (this.#authorityLost(error, active, scopeEpoch))
-        this.reauthenticate(diagnostic(error, "Hub authorization changed."));
+      this.#handleSessionReadError(error, active, scopeEpoch);
       throw error;
     }
   }
@@ -344,19 +398,6 @@ export class LiveViewer {
       cursor = result;
     }
     throw new ViewerError("snapshot-sequence");
-  }
-
-  #authorityLost(
-    error: unknown,
-    active: AbortSignal,
-    scopeEpoch: number,
-  ): boolean {
-    return (
-      !active.aborted &&
-      scopeEpoch === this.#scopeEpoch &&
-      error instanceof ViewerError &&
-      lostAuthority.has(error.code)
-    );
   }
 
   publication(workId: string, signal: AbortSignal) {
@@ -491,15 +532,7 @@ export class LiveViewer {
       this.#emit();
       return reply.payload as Answer<N>;
     } catch (error) {
-      this.#recordRefusal(error);
-      if (
-        !active.aborted &&
-        scopeEpoch === this.#scopeEpoch &&
-        error instanceof ViewerError &&
-        lostAuthority.has(error.code)
-      ) {
-        this.reauthenticate(diagnostic(error, "Hub authorization changed."));
-      }
+      this.#handleSessionReadError(error, active, scopeEpoch);
       throw error;
     }
   }
@@ -818,10 +851,12 @@ export class LiveViewer {
     this.#phase = unavailable ? "unavailable" : busy ? "busy" : "offline";
     this.#problem = diagnostic(
       error,
-      busy ??
-        (unavailable
-          ? "Hub access unavailable."
-          : "Hub connection interrupted."),
+      code === "version-incompatible"
+        ? "This browser app version is no longer accepted by the Hub. Reload the page to load the updated app."
+        : (busy ??
+            (unavailable
+              ? "Hub access unavailable."
+              : "Hub connection interrupted.")),
     );
     this.#diagnostic = diagnosticDetail(error);
     this.#emit();

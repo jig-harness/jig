@@ -1,0 +1,3 @@
+### Added
+
+- Rolling package upgrades for the Hub, dispatcher, harness, and Fleet Health dashboard: signed release manifests (`v2`), signed transitions with explicit intermediate step evidence, emergency revocations and freshness bounds, viewer exchange-version binding and withdrawal (`426 version-incompatible`), Hub-coordinated rollout reservations and single-use switch permissions, trusted local binary verification and atomic pin switching with predecessor retention, fenced planned Hub writer handovers, disruption-budget probes, and scoped redacted rollout status in Fleet Health and the administration CLI.

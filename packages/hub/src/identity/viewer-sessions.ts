@@ -36,8 +36,19 @@ const SIGN_OUT = new Set(["/auth/logout", "/auth/logout-all"]);
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
+export function viewerBindingId(
+  access: Pick<ViewerAccess, "principalId" | "sessionHash"> & {
+    readonly tokenId?: string;
+  },
+): string {
+  if (access.sessionHash !== undefined) return `session:${access.sessionHash}`;
+  if (access.tokenId !== undefined) return `token:${access.tokenId}`;
+  return `front:${access.principalId}`;
+}
+
 /** Admit a viewer's change only under the grant it was prepared with. A grant
- * that was revoked and given again has a higher revision. */
+ * that was revoked and given again has a higher revision. Also verifies that
+ * any negotiated exchange version bound to this session has not been withdrawn. */
 function accessCheck(
   { hub, now }: IdentityContext,
   directory: ReturnType<typeof createRecoveredViewerDirectory>,
@@ -52,8 +63,24 @@ function accessCheck(
       !hub.findSession(access.sessionHash)
     )
       return refuse("unauthorized", "The browser session has ended.");
-    if (!("tokenId" in access)) return succeed(undefined);
-    const token = hub.findToken(String(access.tokenId));
+    const tokenId = "tokenId" in access ? String(access.tokenId) : undefined;
+    const bindingId =
+      access.sessionBindingId ??
+      viewerBindingId({
+        principalId: access.principalId,
+        ...(access.sessionHash !== undefined
+          ? { sessionHash: access.sessionHash }
+          : {}),
+        ...(tokenId !== undefined ? { tokenId } : {}),
+      });
+    const binding = hub.checkViewerExchangeBinding({
+      bindingId,
+      principalId: access.principalId,
+      grantRevision: access.grantRevision,
+    });
+    if (!binding.ok) return refuse(binding.code, binding.reason);
+    if (tokenId === undefined) return succeed(undefined);
+    const token = hub.findToken(tokenId);
     return token
       ? (tokenProblem(token, grant.value, now()) ?? succeed(undefined))
       : refuse("unauthorized", "The viewer credential is unknown.");
@@ -92,6 +119,27 @@ export async function viewerSessions(context: IdentityContext) {
     return grant;
   }
 
+  function withBinding(access: ViewerAccess): ViewerAccess {
+    const tokenId = "tokenId" in access ? String(access.tokenId) : undefined;
+    const sessionBindingId = viewerBindingId({
+      principalId: access.principalId,
+      ...(access.sessionHash !== undefined
+        ? { sessionHash: access.sessionHash }
+        : {}),
+      ...(tokenId !== undefined ? { tokenId } : {}),
+    });
+    const stored = hub.findViewerExchangeBinding(sessionBindingId);
+    const exchangeVersion =
+      stored && stored.invalidatedAtMs === null
+        ? stored.exchangeVersion
+        : (hub.admittedViewerExchangeVersions()[0] ?? 1);
+    return {
+      ...access,
+      sessionBindingId,
+      exchangeVersion,
+    };
+  }
+
   async function browser(
     grant: LiveViewerGrant,
     authenticatedAtMs: number,
@@ -99,7 +147,7 @@ export async function viewerSessions(context: IdentityContext) {
   ) {
     const { principalId, principalKind, grantRevision } = grant;
     const visibleHostIds = visibleHosts(hub, grant);
-    const access: ViewerAccess = {
+    const access: ViewerAccess = withBinding({
       instanceId,
       audience: "browser",
       ...(grant.forgeLogin ? { forgeLogin: grant.forgeLogin } : {}),
@@ -112,7 +160,7 @@ export async function viewerSessions(context: IdentityContext) {
       ),
       ...(session ? { sessionHash: session.sessionHash } : {}),
       ...(await effectiveScope(grant, grant, { teamIds: [], visibleHostIds })),
-    };
+    });
     // A session's token lasts as long as the session, so the page can always
     // sign out. Every request still gets only what the current grant allows.
     const csrfToken = createHmac("sha256", csrfKey)
@@ -138,11 +186,13 @@ export async function viewerSessions(context: IdentityContext) {
     },
 
     async bearer({ token, path }, signal) {
-      const access = viewerValue(
-        await authority.authorize(
-          `Bearer ${token}`,
-          path === "/mcp" ? "mcp" : "cli",
-          signal,
+      const access = withBinding(
+        viewerValue(
+          await authority.authorize(
+            `Bearer ${token}`,
+            path === "/mcp" ? "mcp" : "cli",
+            signal,
+          ),
         ),
       );
       return principal({ access, authenticatedAtMs: now() });
@@ -165,8 +215,13 @@ export async function viewerSessions(context: IdentityContext) {
     access: ViewerAccess,
     signal: AbortSignal,
   ): Promise<ViewerResult<ViewerAccess>> {
-    if ("tokenHash" in access)
-      return await authority.renew(access as BearerViewerAccess, signal);
+    if ("tokenHash" in access) {
+      const renewed = await authority.renew(
+        access as BearerViewerAccess,
+        signal,
+      );
+      return renewed.ok ? succeed(withBinding(renewed.value)) : renewed;
+    }
     const grant = directory.currentGrant(access.principalId);
     if (!grant.ok) return grant;
     if (access.sessionHash === undefined)

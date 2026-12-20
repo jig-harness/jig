@@ -31,6 +31,10 @@ import {
 } from "./enrollment-records.ts";
 import { canonicalJson, parseStoredJson, quarantined } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
+import {
+  invalidatePrincipalViewerBindings,
+  invalidateViewerBindingById,
+} from "./viewer-exchange.ts";
 
 /** A viewer's grant, as its latest `viewer` event holds it. */
 export interface StoredViewer extends Omit<LiveViewerGrant, "scopeDigest"> {
@@ -204,10 +208,11 @@ function recordRotation(
   );
 }
 
-/** End every token and session the viewer holds. */
+/** End every token, session, and exchange binding the viewer holds. */
 function endCredentials(tx: Queries, principalId: string, nowMs: number) {
   tx.run(sql`UPDATE credential SET revoked_ms=${nowMs} WHERE p='directory' AND subject=${principalId}
     AND kind IN ('viewer-token','viewer-session') AND revoked_ms IS NULL`);
+  invalidatePrincipalViewerBindings(tx, principalId, nowMs, "viewer-revoked");
 }
 
 /** The viewer's grant, if it is still the one a decision was made under. */
@@ -386,6 +391,12 @@ function tokenDecisions(mutate: RecoveryMutation, clock: () => number) {
           UPDATE credential SET revoked_ms=${revokedAtMs} WHERE p='directory' AND credential_id IN (SELECT id FROM ended)
             AND subject=${principalId} AND kind='viewer-token' AND revoked_ms IS NULL
             AND (credential_id=${tokenId} OR ${isLive(clock())})`);
+        invalidateViewerBindingById(
+          tx,
+          `token:${tokenId}`,
+          revokedAtMs,
+          "token-revoked",
+        );
         return changed;
       });
     },
@@ -418,10 +429,21 @@ function sessionDecisions(mutate: RecoveryMutation, clock: () => number) {
       return mutate("directory", [], (tx) => {
         if (all && !openSession(tx, sessionHash, clock()))
           return refuse("credential-revoked");
-        const open =
-          tx.all(sql`UPDATE credential SET revoked_ms=${clock()} WHERE p='directory'
+        const open = tx.all<{
+          credential_id: string;
+          secret_hash: string;
+        }>(sql`UPDATE credential SET revoked_ms=${clock()} WHERE p='directory'
           AND subject=${principalId} AND kind='viewer-session' AND revoked_ms IS NULL
-          AND (${all} OR secret_hash=${sessionHash}) RETURNING credential_id`);
+          AND (${all} OR secret_hash=${sessionHash}) RETURNING credential_id, secret_hash`);
+        const nowMs = clock();
+        for (const row of open) {
+          invalidateViewerBindingById(
+            tx,
+            `session:${row.secret_hash}`,
+            nowMs,
+            "session-ended",
+          );
+        }
         return open.length ? changed : unchanged;
       });
     },

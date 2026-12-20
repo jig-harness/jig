@@ -20,6 +20,7 @@ const COMMANDS = [
   "token",
   "dispatch",
   "resolve-effect",
+  "rollout",
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -52,8 +53,169 @@ function readArguments(args: string[]) {
       checked: { type: "string" },
       sender: { type: "string" },
       destination: { type: "string" },
+      installation: { type: "string" },
+      limit: { type: "string" },
+      "package-digest": { type: "string" },
+      transition: { type: "string" },
+      preauthorize: { type: "boolean" },
+      scopes: { type: "string" },
+      installations: { type: "string" },
+      "max-unavailable": { type: "string", default: "1" },
+      "window-start": { type: "string" },
+      "window-end": { type: "string" },
+      "announce-pause": { type: "boolean" },
+      "expires-at": { type: "string" },
+      reason: { type: "string" },
+      halt: { type: "boolean" },
+      "expected-generation": { type: "string" },
+      "from-step": { type: "string" },
+      "to-step": { type: "string" },
+      hosts: { type: "string" },
+      reservation: { type: "string" },
+      "active-manifest": { type: "string" },
+      "verified-step": { type: "string" },
+      successor: { type: "string" },
+      "target-manifest": { type: "string" },
+      "backup-digest": { type: "string" },
+      "excluded-writers-verified": { type: "boolean" },
+      "target-verified": { type: "boolean" },
     },
   });
+}
+
+const csv = (raw: string | undefined): string[] =>
+  raw
+    ? raw
+        .split(",")
+        .map((v) => v.trim())
+        .filter(Boolean)
+    : [];
+
+const rolloutCommandBuilders: Readonly<
+  Record<string, (values: Values, target: string | undefined) => object>
+> = {
+  status: (values) => ({
+    command: "rollout-status",
+    ...(values.installation ? { installationId: values.installation } : {}),
+  }),
+  inventory: () => ({ command: "rollout-inventory" }),
+  audit: (values) => ({
+    command: "rollout-audit",
+    ...(values.limit ? { limit: Number(values.limit) } : {}),
+  }),
+  "viewer-sessions": (values) => ({
+    command: "rollout-viewer-sessions",
+    ...(values["package-digest"]
+      ? { packageDigest: values["package-digest"] }
+      : {}),
+  }),
+  "register-manifest": (_values, target) =>
+    readRolloutArtifact("register-manifest", target),
+  "register-transition": (_values, target) =>
+    readRolloutArtifact("register-transition", target),
+  revoke: (_values, target) => readRolloutArtifact("revoke", target),
+  approve: (values, target) => ({
+    command: "rollout-approve",
+    transitionId: target ?? values.transition,
+    preauthorized: values.preauthorize === true,
+    scopes: csv(values.scopes),
+    installations: csv(values.installations),
+    maxUnavailable: Number(values["max-unavailable"]),
+    ...(values["window-start"]
+      ? { windowStartMs: Number(values["window-start"]) }
+      : {}),
+    ...(values["window-end"]
+      ? { windowEndMs: Number(values["window-end"]) }
+      : {}),
+    announcedPause: values["announce-pause"] === true,
+    expiresAtMs: Number(
+      values["expires-at"] ??
+        Temporal.Now.instant().epochMilliseconds +
+          Number(values.hours) * 3_600_000,
+    ),
+  }),
+  pause: (values, target) => ({
+    command: "rollout-pause",
+    reason: target ?? values.reason ?? "operator pause",
+    halt: values.halt === true,
+  }),
+  resume: () => ({ command: "rollout-resume" }),
+  reserve: (values, target) => ({
+    command: "rollout-reserve",
+    expectedRolloutGeneration: Number(values["expected-generation"]),
+    transitionId: target ?? values.transition,
+    fromStep: values["from-step"],
+    toStep: values["to-step"],
+    hostIds: csv(values.hosts),
+  }),
+  "fence-host": (values, target) => ({
+    command: "rollout-fence-host",
+    reservationId: values.reservation,
+    hostId: target ?? values.host,
+    reason: values.reason ?? "offline switch acknowledgment lost",
+  }),
+  "reconcile-host": (values, target) => ({
+    command: "rollout-reconcile-host",
+    hostId: target ?? values.host,
+    activeManifestDigest: values["active-manifest"],
+    verifiedStep: values["verified-step"],
+    ...(values.transition ? { viaTransitionId: values.transition } : {}),
+  }),
+  "admit-viewer-exchange": (_values, target) => ({
+    command: "rollout-admit-viewer-exchange",
+    version: Number(target),
+  }),
+  "withdraw-viewer-exchange": (values, target) => ({
+    command: "rollout-withdraw-viewer-exchange",
+    version: Number(target),
+    successorVersion: Number(values.successor),
+  }),
+  "handover-prepare": (values, target) => ({
+    command: "rollout-handover-prepare",
+    targetManifestDigest: target ?? values["target-manifest"],
+    ...(values.transition ? { transitionId: values.transition } : {}),
+    ...(values["from-step"] ? { fromStep: values["from-step"] } : {}),
+    ...(values["to-step"] ? { toStep: values["to-step"] } : {}),
+    ...(values["backup-digest"]
+      ? { backupDigest: values["backup-digest"] }
+      : {}),
+  }),
+  "outage-schedule": (values, target) => ({
+    command: "rollout-outage-schedule",
+    transitionId: target ?? values.transition,
+    scopes: csv(values.scopes),
+    windowStartMs: Number(values["window-start"]),
+    windowEndMs: Number(values["window-end"]),
+    ...(values["backup-digest"]
+      ? { backupDigest: values["backup-digest"] }
+      : {}),
+  }),
+  "outage-reopen": (values) => ({
+    command: "rollout-outage-reopen",
+    backupDigest: values["backup-digest"],
+    excludedWritersVerified: values["excluded-writers-verified"] === true,
+    targetVerified: values["target-verified"] === true,
+  }),
+};
+
+function readRolloutArtifact(
+  subcommand: string,
+  target: string | undefined,
+): object {
+  if (!target) throw new Refusal("invalid-configuration");
+  return {
+    command: `rollout-${subcommand}`,
+    artifact: JSON.parse(readFileSync(target, "utf8")),
+  };
+}
+
+function rolloutMessage(
+  values: Values,
+  [subcommand, target]: string[],
+): object {
+  const build = subcommand ? rolloutCommandBuilders[subcommand] : undefined;
+  if (!build) throw new Refusal("invalid-configuration");
+  return build(values, target);
 }
 
 const scopeFile = ({ scope }: Values) =>
@@ -136,6 +298,10 @@ const messages: Record<
       sender: values.sender,
       destination: values.destination,
     }),
+  },
+  rollout: {
+    takes: [1, 2],
+    message: rolloutMessage,
   },
 };
 

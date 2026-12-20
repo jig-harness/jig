@@ -293,6 +293,7 @@ function prepareRequest(
     message,
     context.compatibleDigests,
     tool?.name,
+    context.authority?.admittedViewerExchangeVersions?.(),
   );
   if (route.audience === "native" && !route.source && message !== undefined) {
     throw new RequestRefusal("invalid-request");
@@ -306,6 +307,41 @@ async function dispatchMessage(
   { request, route, tool }: PreparedRequest,
   correlation: ReplyCorrelation,
 ): Promise<HubReply> {
+  // Enforce viewer session exchange-version binding on every viewer operation
+  // (including viewer.snapshot, viewer.changes, work.*, merge.*, rollout.status).
+  if (
+    (request.listener === "feed" || request.listener === "auth") &&
+    route.name !== "viewer.hello" &&
+    route.name !== "auth.session.manage" &&
+    context.authority &&
+    "session" in request.principal &&
+    request.principal.session
+  ) {
+    const { access } = request.principal.session;
+    if (
+      access.sessionBindingId &&
+      context.authority.checkViewerExchangeBinding
+    ) {
+      const msgVersion = object(request.message)?.v;
+      const check = context.authority.checkViewerExchangeBinding({
+        bindingId: access.sessionBindingId,
+        principalId: access.principalId,
+        grantRevision: access.grantRevision,
+        operation: route.name,
+        ...(typeof msgVersion === "number"
+          ? { operationVersion: msgVersion }
+          : {}),
+      });
+      if (!check.ok) {
+        throw new RequestRefusal(
+          check.code,
+          undefined,
+          undefined,
+          check.reason,
+        );
+      }
+    }
+  }
   const local = checkQuarantine(
     context,
     request.listener,

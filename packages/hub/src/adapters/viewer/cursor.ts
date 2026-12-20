@@ -17,10 +17,18 @@ export interface CursorOwner {
   readonly audience: string;
   readonly grantRevision: number;
   readonly scopeDigest: string;
+  /** Viewer exchange version bound to the session that opened this cursor. */
+  readonly exchangeVersion: number;
 }
 
 export const ownerOf = (
-  { principalId, audience, grantRevision, scopeDigest }: ViewerAccess,
+  {
+    principalId,
+    audience,
+    grantRevision,
+    scopeDigest,
+    exchangeVersion,
+  }: ViewerAccess,
   epoch: number,
 ): CursorOwner => ({
   epoch,
@@ -28,11 +36,14 @@ export const ownerOf = (
   audience,
   grantRevision,
   scopeDigest,
+  exchangeVersion: exchangeVersion ?? 1,
 });
 export const sameViewer = (a: CursorOwner, b: CursorOwner) =>
   a.principalId === b.principalId && a.audience === b.audience;
 export const sameGrant = (a: CursorOwner, b: CursorOwner) =>
   a.grantRevision === b.grantRevision && a.scopeDigest === b.scopeDigest;
+export const sameExchangeVersion = (a: CursorOwner, b: CursorOwner) =>
+  a.exchangeVersion === b.exchangeVersion;
 
 const CIPHER = "aes-256-gcm";
 const IV_BYTES = 12;

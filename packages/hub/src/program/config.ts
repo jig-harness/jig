@@ -1,5 +1,9 @@
 import { createPrivateKey, type KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
+import {
+  parseTrustedRoot,
+  type TrustedRoot,
+} from "@jig/protocol/rolling-upgrade";
 import { parseRecoveryConnection } from "../recovery-log/postgres.ts";
 import {
   bindAddress,
@@ -65,6 +69,19 @@ function dashboardHosts(value: unknown): readonly string[] {
   return value;
 }
 
+function rolloutRoots(value: unknown): readonly TrustedRoot[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 16)
+    throw new ConfigurationError("Invalid rolloutTrustRoots");
+  return value.map((entry) => {
+    if (typeof entry !== "string")
+      throw new ConfigurationError("Invalid rolloutTrustRoots entry");
+    const parsed = parseTrustedRoot(entry);
+    if (!parsed.ok) throw new ConfigurationError(parsed.reason);
+    return parsed.value;
+  });
+}
+
 /** The fields that only some Hubs have, apart from those every Hub needs. */
 function splitFields(value: unknown) {
   if (!value || typeof value !== "object")
@@ -75,6 +92,8 @@ function splitFields(value: unknown) {
     sources: sourceFields,
     connectors,
     dashboardApprovalHosts,
+    rolloutTrustRoots,
+    previousManifestDigest,
     ...input
   } = value as Record<string, unknown>;
   const sources =
@@ -92,6 +111,11 @@ function splitFields(value: unknown) {
     input,
     recoveryFields,
     dashboardApprovalHosts: dashboardHosts(dashboardApprovalHosts),
+    rolloutTrustRoots: rolloutRoots(rolloutTrustRoots),
+    previousManifestDigest:
+      previousManifestDigest === undefined
+        ? undefined
+        : digest(previousManifestDigest),
     trustsFront,
   };
 }
@@ -104,6 +128,8 @@ function readBase(value: unknown) {
     recoveryFields,
     trustsFront,
     dashboardApprovalHosts,
+    rolloutTrustRoots,
+    previousManifestDigest,
   } = splitFields(value);
   exact(input, [
     ...(trustsFront ? ["frontSecretFile"] : []),
@@ -156,8 +182,12 @@ function readBase(value: unknown) {
         instanceId,
         generation,
         manifestDigest: expectedManifestDigest,
+        ...(previousManifestDigest !== undefined
+          ? { previousManifestDigest }
+          : {}),
       },
     },
+    rolloutTrustRoots,
     recoveryLogPath:
       input.recoveryLogPath === undefined
         ? undefined

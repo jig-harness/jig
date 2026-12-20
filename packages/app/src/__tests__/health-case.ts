@@ -6,6 +6,7 @@ import type {
   ViewerHealthSummary,
   ViewerHelloReply,
 } from "@jig/protocol/contract";
+import type { RedactedRolloutStatus } from "@jig/protocol/rolling-upgrade-viewer";
 import { FleetHealth } from "../fleet-health.ts";
 import { type LiveState, LiveViewer } from "../live-viewer.ts";
 import { ViewerError, ViewerProtocol } from "../protocol.ts";
@@ -80,6 +81,9 @@ export function setup(
     capabilities?: Authority["capabilities"];
     health?: Partial<ViewerHealthSummary>;
     reply?: (pageCursor: string | undefined) => Reply | Promise<Reply>;
+    rollout?: (
+      installationId: string | undefined,
+    ) => RedactedRolloutStatus | Promise<RedactedRolloutStatus>;
     hostId?: string;
     capacityFrom?: number;
   } = {},
@@ -135,6 +139,14 @@ export function setup(
       };
     },
   );
+  spyOn(viewer, "rolloutStatus").mockImplementation(async (installationId) => {
+    if (!options.rollout) throw new ViewerError("not-found");
+    const status = await options.rollout(installationId);
+    return {
+      ...scope,
+      status,
+    };
+  });
   const fleet = new FleetHealth(viewer, options.hostId);
   const text = () => fleet.root.textContent ?? "";
   const tags = () =>

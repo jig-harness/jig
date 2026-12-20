@@ -50,7 +50,16 @@ import {
   parseStoredJson,
 } from "./records.ts";
 import { feedChangeOf, recordFeedChange } from "./feed-changes.ts";
+import { readLatestPreparedHandover } from "./rollout-reads.ts";
 import { recoveryRows } from "./row-changes.ts";
+
+export interface HandoverContinuity {
+  /** Whether the previous Hub run recorded a clean stop (`stoppedCommits !== null`). */
+  readonly previousCleanStop: boolean;
+  /** Enforce the planned-handover continuity rule: unplanned restarts, lost
+   * replies, or unproven handovers enter the ordinary six-minute quarantine. */
+  readonly enforceContinuity?: boolean;
+}
 
 export interface HubRecoveryOptions {
   readonly log: HostedRecoveryLog;
@@ -58,6 +67,8 @@ export interface HubRecoveryOptions {
   readonly expectedFence: RecoveryFence;
   readonly reason: "reconcile" | "restore";
   readonly now?: () => number;
+  /** Optional handover continuity proof for rolling Hub writer replacement. */
+  readonly handover?: HandoverContinuity;
   /** The cause, and the partition and entry it concerns when one is known. */
   readonly onFailure?: (error: unknown, context?: FailureContext) => void;
 }
@@ -697,6 +708,83 @@ export async function rehearseRecovery(
   }
 }
 
+function normalizeManifestDigest(digest: string): string {
+  return digest.startsWith("sha256:") ? digest : `sha256:${digest}`;
+}
+
+function reconcileManifestHandover(
+  db: Queries,
+  targetManifestDigest: string,
+  plannedHandoverProven: boolean,
+): string | undefined {
+  const currentRoot = first<{ manifest_digest: string }>(
+    db,
+    sql`SELECT manifest_digest FROM instance_root WHERE singleton=1`,
+  );
+  if (
+    currentRoot === undefined ||
+    currentRoot.manifest_digest === targetManifestDigest
+  ) {
+    return undefined;
+  }
+  const preparedHandover = readLatestPreparedHandover(db);
+  const matchesPrepared =
+    plannedHandoverProven &&
+    preparedHandover !== undefined &&
+    normalizeManifestDigest(preparedHandover.sourceManifestDigest) ===
+      normalizeManifestDigest(currentRoot.manifest_digest) &&
+    normalizeManifestDigest(preparedHandover.targetManifestDigest) ===
+      normalizeManifestDigest(targetManifestDigest);
+  if (!matchesPrepared) {
+    throw new RecoveryStopped("checkpoint-mismatch");
+  }
+  db.run(
+    sql`UPDATE instance_root SET manifest_digest=${targetManifestDigest} WHERE singleton=1`,
+  );
+  return preparedHandover.handoverId;
+}
+
+function writeRecoveryQuarantine(
+  db: Queries,
+  options: HubRecoveryOptions,
+): void {
+  const now = safeInteger(
+    (options.now ?? (() => Temporal.Now.instant().epochMilliseconds))(),
+    "quarantine start",
+  );
+  const until = safeInteger(now + 360_000, "minimum quarantine deadline");
+  // The quarantine rule tells restored effects by their consumption time,
+  // so the deadline also covers a backup whose clock ran ahead.
+  db.run(
+    sql`UPDATE instance_root SET quarantine_until=max(quarantine_until,${until},
+          COALESCE((SELECT max(consumed_ms)+1 FROM effect WHERE ${outstandingEffect}),0),
+          COALESCE((SELECT max(expires_ms) FROM effect WHERE p='work'
+            AND status='reserved'),0)) WHERE singleton=1`,
+  );
+}
+
+function applyRecoveryQuarantineIfRequired(
+  db: Queries,
+  options: HubRecoveryOptions,
+  plannedHandoverProven: boolean,
+): void {
+  // Provisioning records no deadline, so zero marks a Hub's first start. It
+  // holds admissions from then, as a restore does.
+  const fresh = first<{ found: bigint }>(
+    db,
+    sql`SELECT 1 AS found FROM instance_root
+      WHERE singleton=1 AND quarantine_until=0`,
+  );
+  if (options.reason === "restore" || fresh) {
+    writeRecoveryQuarantine(db, options);
+  } else if (
+    options.handover?.enforceContinuity === true &&
+    !plannedHandoverProven
+  ) {
+    writeRecoveryQuarantine(db, options);
+  }
+}
+
 /** Fence the old coordinator before locking or consulting the local store. */
 export async function recoverDatabase(
   config: ListenerStorageConfig,
@@ -745,25 +833,17 @@ export async function recoverDatabase(
         sql`UPDATE offer SET status='invalidated' WHERE p='work' AND status='pending'`,
       );
     }
-    // Provisioning records no deadline, so zero marks a Hub's first start. It
-    // holds admissions from then, as a restore does.
-    const fresh = first<{ found: bigint }>(
+    const plannedHandoverProven =
+      options.reason === "reconcile" &&
+      options.handover?.previousCleanStop === true &&
+      replay.entries.length === 0 &&
+      replay.adopted.length === 0;
+    const completedHandoverId = reconcileManifestHandover(
       db,
-      sql`SELECT 1 AS found FROM instance_root
-        WHERE singleton=1 AND quarantine_until=0`,
+      config.instance.manifestDigest,
+      plannedHandoverProven,
     );
-    if (options.reason === "restore" || fresh) {
-      const now = safeInteger((options.now ?? Date.now)(), "quarantine start");
-      const until = safeInteger(now + 360_000, "minimum quarantine deadline");
-      // The quarantine rule tells restored effects by their consumption time,
-      // so the deadline also covers a backup whose clock ran ahead.
-      db.run(
-        sql`UPDATE instance_root SET quarantine_until=max(quarantine_until,${until},
-          COALESCE((SELECT max(consumed_ms)+1 FROM effect WHERE ${outstandingEffect}),0),
-          COALESCE((SELECT max(expires_ms) FROM effect WHERE p='work'
-            AND status='reserved'),0)) WHERE singleton=1`,
-      );
-    }
+    applyRecoveryQuarantineIfRequired(db, options, plannedHandoverProven);
     const capture = rows.capture();
     required(await options.log.withCurrentFence(fence, () => run.commit()));
     reader = new Database(databasePath, {
@@ -781,6 +861,8 @@ export async function recoverDatabase(
       writes: rows.writes,
       run,
       anchorHeads: replay.anchorHeads,
+      plannedHandoverProven,
+      ...(completedHandoverId ? { completedHandoverId } : {}),
     });
   } catch (error) {
     diagnose(options.onFailure, error, place.of(error));

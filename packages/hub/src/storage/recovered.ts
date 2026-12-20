@@ -89,6 +89,8 @@ import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
 import { sourceOperations } from "./source.ts";
 import { deliveryRepairOperations } from "./delivery-repair.ts";
+import { rolloutOperations } from "./rollout.ts";
+import { viewerExchangeOperations } from "./viewer-exchange.ts";
 import { viewerOperations } from "./viewers.ts";
 import { workOperations } from "./work.ts";
 import { workItemOperations } from "./work-items.ts";
@@ -509,6 +511,8 @@ export async function recoverHubStorage(
     Object.assign(
       enrolledHostOperations(writer.mutate, read, fence.recoveryEpoch, now),
       viewerOperations(writer.mutate, read, now),
+      viewerExchangeOperations(read, writer.mutate, now),
+      rolloutOperations(read, writer.mutate, now),
     ),
     Object.assign(
       workItemOperations(read, now),
@@ -574,6 +578,10 @@ export async function recoverHubStorage(
           ready: writer.ready,
           stop: writer.stop,
           anchorHeads,
+          plannedHandoverProven: recovered.value.plannedHandoverProven,
+          ...(recovered.value.completedHandoverId
+            ? { completedHandoverId: recovered.value.completedHandoverId }
+            : {}),
           [Symbol.dispose]: writer[Symbol.dispose],
         },
       ),

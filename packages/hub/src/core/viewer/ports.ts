@@ -153,6 +153,10 @@ export interface ViewerAccess {
   visibleHostIds: readonly string[];
   /** The stored browser session that vouches for this access, if one does. */
   sessionHash?: string;
+  /** Stable identifier for the session's negotiated exchange-version binding. */
+  sessionBindingId?: string;
+  /** Negotiated viewer exchange version bound to this session and its cursors. */
+  exchangeVersion?: number;
 }
 
 export interface BearerViewerAccess extends ViewerAccess {

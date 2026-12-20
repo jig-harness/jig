@@ -4,6 +4,9 @@ import { createJsonLinesWriter } from "../adapters/json-lines-writer.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
 import { createRecoveredWorkProjection } from "../adapters/viewer/recovered-work-projection.ts";
 import { createHubIdentity } from "../identity/index.ts";
+import { rolloutAdministration } from "../rollout/admin.ts";
+import { rolloutHostHandlers } from "../rollout/host-handlers.ts";
+import { rolloutViewerHandlers } from "../rollout/viewer-handler.ts";
 import type { IntakeDefect } from "../intake/index.ts";
 import type { LogInput } from "../core/log-record.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
@@ -195,6 +198,59 @@ async function serve(
     merge: { repositories },
   };
   const identity = await createHubIdentity(identityOptions);
+  const rolloutHost = rolloutHostHandlers({
+    ...identityOptions,
+    hubSigningKey: config.signingKey,
+    hubPackageDigest: `sha256:${packageDigest}`,
+  });
+  const rolloutViewer = rolloutViewerHandlers(identityOptions);
+  const rolloutAdmin = rolloutAdministration({
+    ...identityOptions,
+    trustRoots: config.rolloutTrustRoots,
+  });
+  if (authority.completedHandoverId) {
+    await authority.completePlannedHandover(
+      authority.completedHandoverId,
+      "hub-startup",
+    );
+  }
+  await authority.upsertRolloutInventory({
+    installationId: "hub",
+    label: storage.instance.instanceId,
+    role: "hub",
+    platform: `${process.platform}-${process.arch}`,
+    scopes: repositories.map((r) => r.repoId),
+    status: "active",
+    components: [
+      {
+        component: "hub",
+        releaseLine: "hub-v",
+        status: "active",
+        activeDigest: `sha256:${packageDigest}`,
+        installedDigest: `sha256:${packageDigest}`,
+        activeManifestDigest: `sha256:${expectedManifestDigest}`,
+        installedManifestDigest: `sha256:${expectedManifestDigest}`,
+        interfaceVersions: { "host.hello": 2, "viewer.hello": 1 },
+        schemaVersion: anchor.schemaVersion,
+      },
+      {
+        component: "app",
+        releaseLine: "hub-v",
+        status: "active",
+        activeDigest: `sha256:${config.expectedRelayDigest}`,
+        installedDigest: `sha256:${config.expectedRelayDigest}`,
+        activeManifestDigest: `sha256:${expectedManifestDigest}`,
+        installedManifestDigest: `sha256:${expectedManifestDigest}`,
+        interfaceVersions: { "viewer.hello": 1 },
+      },
+    ],
+    outstandingJobs: 0,
+    drainingJobs: 0,
+    lastContactAtMs: clock.wallMs(),
+    lastCheckAtMs: clock.wallMs(),
+    activeManifestDigest: `sha256:${expectedManifestDigest}`,
+    schemaVersion: anchor.schemaVersion,
+  });
   const hostOffers = hostFeed(identityOptions);
   const views = {
     hub: authority,
@@ -243,11 +299,12 @@ async function serve(
       ...identity.handlers,
       host: {
         ...identity.handlers.host,
+        ...rolloutHost.host,
         ...hostOffers.handlers,
         ...connectors.handlers,
       },
-      feed: { ...identity.handlers.feed, ...viewReads },
-      auth: { ...identity.handlers.auth, ...viewReads },
+      feed: { ...identity.handlers.feed, ...rolloutViewer.feed, ...viewReads },
+      auth: { ...identity.handlers.auth, ...rolloutViewer.auth, ...viewReads },
       ...(intake ? { webhooks: intake.handlers } : {}),
     },
     recoveryEpoch: anchor.recovery.recoveryEpoch,
@@ -281,6 +338,7 @@ async function serve(
     },
     {
       ...identity.administration,
+      rollout: rolloutAdmin,
       dispatch: createDispatch({
         storage: authority,
         clock,

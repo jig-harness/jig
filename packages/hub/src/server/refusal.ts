@@ -24,9 +24,62 @@ const REFUSALS = {
   "credential-suspended": [403, "The credential is suspended"],
   "instance-mismatch": [403, "The request is for another Hub instance"],
   "csrf-failed": [403, "The browser origin or synchronizer token is invalid"],
+  "authority-unverified": [
+    403,
+    "Required rollout or authority proof could not be verified",
+  ],
+  "revoked-artifact": [
+    403,
+    "The package, manifest or transition has been revoked",
+  ],
+  "revocation-stale": [
+    403,
+    "Managed authorization expired because revocation freshness is stale",
+  ],
+  "untrusted-key": [
+    403,
+    "The artifact signing key is not in the pinned trust roots",
+  ],
+  "invalid-artifact": [
+    400,
+    "The signed rolling-upgrade artifact failed schema validation",
+  ],
+  "incomplete-evidence": [
+    400,
+    "The signed transition lacks required matrix or reverse-step test evidence",
+  ],
+  "missing-predecessor": [
+    409,
+    "The required predecessor transition or successor version is absent",
+  ],
+  "sequence-replay": [
+    409,
+    "The transition sequence does not advance past the recorded floor",
+  ],
+  "expired-transition": [
+    409,
+    "The signed transition overlap window has expired",
+  ],
+  "unlisted-combination": [
+    426,
+    "The component combination is not listed in an active signed transition",
+  ],
+  "incompatible-change": [
+    409,
+    "The transition requires a scheduled incompatible outage",
+  ],
   "not-found": [404, "The route is unavailable on this listener"],
+  "unknown-target": [404, "The named host or target is unknown"],
   "method-not-allowed": [405, "The route does not accept this method"],
   "stale-recovery-epoch": [409, "The request recovery epoch is not current"],
+  "stale-generation": [
+    409,
+    "The rollout generation has moved; refresh before retrying",
+  ],
+  "reservation-expired": [
+    409,
+    "The rollout reservation is inactive or expired",
+  ],
   "stale-revision": [
     409,
     "The source revision conflicts with existing evidence",

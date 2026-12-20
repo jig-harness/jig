@@ -74,8 +74,13 @@ export function openHubStorage(config: ListenerStorageConfig) {
 
 export type HubStorage = ReturnType<typeof openHubStorage>;
 
-export { type HubRecoveryOptions, rehearseRecovery } from "./recover.ts";
+export {
+  type HandoverContinuity,
+  type HubRecoveryOptions,
+  rehearseRecovery,
+} from "./recover.ts";
 export { recoverHubStorage, type RecoveredHubStorage } from "./recovered.ts";
+export type * from "./rollout-types.ts";
 export type {
   ConnectorOutcome,
   ConnectorRequest,

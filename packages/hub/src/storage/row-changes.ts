@@ -48,6 +48,19 @@ const tables = [
   "spent_admission",
   "effect_evidence",
   "merge_wish",
+  "rollout_state",
+  "rollout_manifest",
+  "rollout_transition",
+  "rollout_revocation",
+  "rollout_approval",
+  "rollout_reservation",
+  "rollout_host_reservation",
+  "rollout_switch_permission",
+  "rollout_inventory",
+  "rollout_handover",
+  "rollout_audit",
+  "viewer_exchange_policy",
+  "viewer_session_binding",
 ] as const;
 
 /** How many columns a later schema version added at the end of a table. An entry

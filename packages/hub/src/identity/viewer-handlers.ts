@@ -20,7 +20,7 @@ import {
 import type { IdentityContext } from "./context.ts";
 import { reply } from "./joins.ts";
 import { viewerRefusal, viewerValue } from "./refusals.ts";
-import type { ViewerSessions } from "./viewer-sessions.ts";
+import { viewerBindingId, type ViewerSessions } from "./viewer-sessions.ts";
 
 const TOKEN_OPERATIONS = [
   "viewer.token.issue",
@@ -54,12 +54,50 @@ export function viewerHandlers(
 ): Required<Pick<HubHandlers, "feed" | "auth">> {
   const { hub, instance, now, githubPickupLabel } = context;
 
-  const serveHello: HubHandler = (request) => {
+  const serveHello: HubHandler = async (request) => {
     const { access, csrfToken } = sessionOf(request);
     const message = request.message as ViewerHelloRequest;
     const { scopeDigest, grantRevision, grantExpiresAtMs } = access;
+    const admitted = hub.admittedViewerExchangeVersions();
+    const helloPayload = viewerValue(viewerHello(message, access, admitted));
+    const negotiatedVersion = Math.max(
+      ...message.payload.protocolVersions.filter((v) => admitted.includes(v)),
+    );
+    const bindingId =
+      access.sessionBindingId ??
+      viewerBindingId({
+        principalId: access.principalId,
+        ...(access.sessionHash !== undefined
+          ? { sessionHash: access.sessionHash }
+          : {}),
+        ...("tokenId" in access ? { tokenId: String(access.tokenId) } : {}),
+      });
+    const bound = hub.recordViewerExchangeHandshake({
+      bindingId,
+      principalId: access.principalId,
+      audience: access.audience,
+      exchangeVersion: negotiatedVersion,
+      operations: {
+        "viewer.hello": 1,
+        "viewer.snapshot": 1,
+        "viewer.changes": 1,
+        "work.list": 1,
+        "work.show": 1,
+        "receipt.get": 1,
+        "thread.get": 1,
+        "host.capacity": 1,
+        "rollout.status": 1,
+      },
+      ...(message.payload.packageDigest
+        ? { advisoryPackageDigest: message.payload.packageDigest }
+        : {}),
+      grantRevision,
+    });
+    if (!bound.ok) {
+      throw new RequestRefusal("version-incompatible");
+    }
     return reply(context, message, "viewer.hello", {
-      ...viewerValue(viewerHello(message, access)),
+      ...helloPayload,
       scopeDigest,
       grantRevision,
       grantExpiresAtMs,

@@ -7,6 +7,22 @@ import {
   mcp,
   type RouteBinding,
 } from "@jig/protocol/bindings/mcp";
+import {
+  HOST_HELLO_V2_PATH,
+  HOST_HELLO_V2_REPLY_SHAPE,
+  HOST_HELLO_V2_REQUEST_SHAPE,
+  SWITCH_OUTCOME_PATH,
+  SWITCH_OUTCOME_REPLY_SHAPE,
+  SWITCH_OUTCOME_REQUEST_SHAPE,
+  SWITCH_PERMISSION_PATH,
+  SWITCH_PERMISSION_REPLY_SHAPE,
+  SWITCH_PERMISSION_REQUEST_SHAPE,
+} from "@jig/protocol/rolling-upgrade-host";
+import {
+  ROLLOUT_STATUS_PATH,
+  ROLLOUT_STATUS_REPLY_SHAPE,
+  ROLLOUT_STATUS_REQUEST_SHAPE,
+} from "@jig/protocol/rolling-upgrade-viewer";
 import { RequestRefusal } from "./refusal.ts";
 import { digestHex, isNonNegativeInteger } from "./startup.ts";
 import type { HubListener, HubPrincipal, WebhookSource } from "./types.ts";
@@ -105,6 +121,152 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
   addRoute(tables.auth, "/auth/me", "GET", session);
   addRoute(tables.auth, "/auth/logout", "POST", session);
   addRoute(tables.auth, "/auth/logout-all", "POST", session);
+
+  // Rolling-upgrade extension routes: versioned host.hello v2 (alongside v1),
+  // single-use switch permissions, switch outcomes, and scoped read-only status.
+  const hostHelloV2: RouteBinding = {
+    name: "host.hello.v2",
+    opIds: ["OP-ID-06"],
+    endpoints: [
+      {
+        method: "POST",
+        path: HOST_HELLO_V2_PATH,
+        listener: "host",
+        direction: "client-to-hub",
+      },
+    ],
+    version: 2,
+    idempotencyClass: "state-idempotent",
+    request: {
+      kind: "host.hello",
+      check: (value) => HOST_HELLO_V2_REQUEST_SHAPE(value, "host.hello").ok,
+    },
+    replies: [
+      {
+        kind: "host.hello",
+        check: (value) => HOST_HELLO_V2_REPLY_SHAPE(value, "host.hello").ok,
+      },
+    ],
+    deliveries: [],
+  };
+  for (const audience of ["host", "integration"] as const) {
+    addRoute(tables.host, HOST_HELLO_V2_PATH, "POST", {
+      audience,
+      name: "host.hello.v2",
+      contract: hostHelloV2,
+    });
+  }
+
+  const switchPermissionRoute: RouteBinding = {
+    name: "rollout.switch-permission",
+    opIds: ["OP-ID-06"],
+    endpoints: [
+      {
+        method: "POST",
+        path: SWITCH_PERMISSION_PATH,
+        listener: "host",
+        direction: "client-to-hub",
+      },
+    ],
+    version: 1,
+    idempotencyClass: "keyed-replay",
+    request: {
+      kind: "rollout.switch-permission",
+      check: (value) =>
+        SWITCH_PERMISSION_REQUEST_SHAPE(value, "rollout.switch-permission").ok,
+    },
+    replies: [
+      {
+        kind: "rollout.switch-permission",
+        check: (value) =>
+          SWITCH_PERMISSION_REPLY_SHAPE(value, "rollout.switch-permission").ok,
+      },
+    ],
+    deliveries: [],
+  };
+  const switchOutcomeRoute: RouteBinding = {
+    name: "rollout.switch-outcome",
+    opIds: ["OP-ID-06"],
+    endpoints: [
+      {
+        method: "POST",
+        path: SWITCH_OUTCOME_PATH,
+        listener: "host",
+        direction: "client-to-hub",
+      },
+    ],
+    version: 1,
+    idempotencyClass: "state-idempotent",
+    request: {
+      kind: "rollout.switch-outcome",
+      check: (value) =>
+        SWITCH_OUTCOME_REQUEST_SHAPE(value, "rollout.switch-outcome").ok,
+    },
+    replies: [
+      {
+        kind: "rollout.switch-outcome",
+        check: (value) =>
+          SWITCH_OUTCOME_REPLY_SHAPE(value, "rollout.switch-outcome").ok,
+      },
+    ],
+    deliveries: [],
+  };
+  for (const audience of ["host", "integration"] as const) {
+    addRoute(tables.host, SWITCH_PERMISSION_PATH, "POST", {
+      audience,
+      name: "rollout.switch-permission",
+      contract: switchPermissionRoute,
+    });
+    addRoute(tables.host, SWITCH_OUTCOME_PATH, "POST", {
+      audience,
+      name: "rollout.switch-outcome",
+      contract: switchOutcomeRoute,
+    });
+  }
+
+  const rolloutStatusRoute: RouteBinding = {
+    name: "rollout.status",
+    opIds: ["OP-VIEW-14"],
+    endpoints: [
+      {
+        method: "POST",
+        path: ROLLOUT_STATUS_PATH,
+        listener: "feed",
+        direction: "client-to-hub",
+      },
+      {
+        method: "POST",
+        path: ROLLOUT_STATUS_PATH,
+        listener: "auth",
+        direction: "client-to-hub",
+      },
+    ],
+    version: 1,
+    idempotencyClass: "read-idempotent",
+    capabilities: ["health.read", "fleet.read"],
+    request: {
+      kind: "rollout.status",
+      check: (value) =>
+        ROLLOUT_STATUS_REQUEST_SHAPE(value, "rollout.status").ok,
+    },
+    replies: [
+      {
+        kind: "rollout.status",
+        check: (value) =>
+          ROLLOUT_STATUS_REPLY_SHAPE(value, "rollout.status").ok,
+      },
+    ],
+    deliveries: [],
+  };
+  for (const listener of ["feed", "auth"] as const) {
+    for (const audience of ["browser", "cli"] as const) {
+      addRoute(tables[listener], ROLLOUT_STATUS_PATH, "POST", {
+        audience,
+        name: "rollout.status",
+        contract: rolloutStatusRoute,
+      });
+    }
+  }
   return tables;
 }
 
@@ -187,15 +349,58 @@ function audienceFor(
   }
 }
 
+function checkViewerHelloCompatibility(
+  payload: Record<string, unknown> | undefined,
+  versions: readonly unknown[],
+  admitted: readonly number[],
+  compatibleDigests: ReadonlySet<string>,
+): void {
+  const hasAdmitted = versions.some(
+    (offered) => typeof offered === "number" && admitted.includes(offered),
+  );
+  if (!hasAdmitted) throw new RequestRefusal("version-incompatible");
+  const digest = payload?.packageDigest;
+  // Browser build reports (including optional packageDigest) stay advisory:
+  // the server enforces exchange and operation versions, never attesting
+  // browser asset bytes from a client-supplied digest.
+  if (
+    payload?.clientKind !== "browser" &&
+    typeof digest === "string" &&
+    !compatibleDigests.has(digestHex(digest) ?? "")
+  ) {
+    throw new RequestRefusal("version-incompatible");
+  }
+}
+
 function checkPeerCompatibility(
+  routeName: string,
   payload: Record<string, unknown> | undefined,
   version: number,
   compatibleDigests: ReadonlySet<string>,
+  admittedViewerExchangeVersions?: readonly number[],
 ): void {
-  const digest = payload?.packageDigest;
   const versions = payload?.protocolVersions;
+  if (!Array.isArray(versions)) {
+    throw new RequestRefusal("version-incompatible");
+  }
+  if (routeName === "viewer.hello") {
+    checkViewerHelloCompatibility(
+      payload,
+      versions,
+      admittedViewerExchangeVersions ?? [version],
+      compatibleDigests,
+    );
+    return;
+  }
+  if (routeName === "host.hello.v2") {
+    if (!versions.includes(2)) {
+      throw new RequestRefusal("version-incompatible");
+    }
+    return;
+  }
+  const digest = payload?.packageDigest;
+  // Cutover host.hello v1 stays strictly restricted to one signed set.
   if (
-    !Array.isArray(versions) ||
     !versions.includes(version) ||
     (typeof digest === "string" &&
       !compatibleDigests.has(digestHex(digest) ?? ""))
@@ -208,6 +413,7 @@ function checkContractRequest(
   route: ContractRoute,
   message: Record<string, unknown> | undefined,
   compatibleDigests: ReadonlySet<string>,
+  admittedViewerExchangeVersions?: readonly number[],
 ): void {
   const { contract } = route;
   if (contract.bodiless) {
@@ -221,11 +427,17 @@ function checkContractRequest(
     throw new RequestRefusal("version-incompatible");
   if (!contract.request?.check(message))
     throw new RequestRefusal("invalid-request");
-  if (route.name === "host.hello" || route.name === "viewer.hello") {
+  if (
+    route.name === "host.hello" ||
+    route.name === "host.hello.v2" ||
+    route.name === "viewer.hello"
+  ) {
     checkPeerCompatibility(
+      route.name,
       object(message?.payload),
       contract.version,
       compatibleDigests,
+      admittedViewerExchangeVersions,
     );
   }
 }
@@ -237,22 +449,36 @@ export function selectRoute(
   message: Record<string, unknown> | undefined,
   compatibleDigests: ReadonlySet<string>,
   tool?: string,
+  admittedViewerExchangeVersions?: readonly number[],
 ): ListenerRoute {
   const audience = audienceFor(principal, path);
   const allowed = candidates.filter(
     (route) => route.audience === audience || route.audience === "native",
   );
   if (!allowed.length) throw new RequestRefusal("outside-scope");
-  const route = allowed.find(
+  const matchingKind = allowed.filter(
     (candidate) =>
       candidate.audience === "native" ||
       (candidate.tool === tool &&
         (candidate.contract.bodiless ||
           candidate.contract.request?.kind === message?.kind)),
   );
+  if (!matchingKind.length) throw new RequestRefusal("invalid-request");
+  const route =
+    matchingKind.find(
+      (candidate) =>
+        candidate.audience === "native" ||
+        candidate.contract.bodiless ||
+        candidate.contract.version === message?.v,
+    ) ?? matchingKind[0];
   if (!route) throw new RequestRefusal("invalid-request");
   if (route.audience === "native") return route;
-  checkContractRequest(route, message, compatibleDigests);
+  checkContractRequest(
+    route,
+    message,
+    compatibleDigests,
+    admittedViewerExchangeVersions,
+  );
   const { capabilities } = route.contract;
   if (
     capabilities &&

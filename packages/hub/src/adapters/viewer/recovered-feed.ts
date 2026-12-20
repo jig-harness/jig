@@ -13,6 +13,7 @@ import type {
 import {
   type CursorOwner as Owner,
   ownerOf as cursorOwner,
+  sameExchangeVersion,
   sameGrant,
   sameViewer,
   viewerCursors,
@@ -56,7 +57,9 @@ export interface RecoveredFeedOptions {
     | "snapshotPage"
     | "escalatedWork"
     | "quarantine"
-  >;
+  > & {
+    readonly isViewerExchangeVersionAdmitted?: (version: number) => boolean;
+  };
   readonly repositories: readonly BoundRepository[];
   /** A secret of this Hub instance for nothing but these cursors. */
   readonly cursorKey: Uint8Array;
@@ -277,6 +280,16 @@ export function createRecoveredFeed({
     const cursor = opened<PageCursor>("viewer.snapshot", pageCursor);
     const owner = ownerOf(access);
     const own = cursor && sameViewer(cursor.owner, owner) ? cursor : undefined;
+    if (
+      own &&
+      (!sameExchangeVersion(own.owner, owner) ||
+        storage.isViewerExchangeVersionAdmitted?.(own.owner.exchangeVersion) ===
+          false)
+    )
+      return refuse(
+        "version-incompatible",
+        "The viewer exchange version bound to this snapshot cursor is no longer admitted.",
+      );
     if (own && !sameGrant(own.owner, owner))
       return refuse("grant-changed", "The grant changed between the pages.");
     return (
@@ -404,6 +417,9 @@ export function createRecoveredFeed({
     return (
       sameViewer(owner, reader) &&
       sameGrant(owner, reader) &&
+      sameExchangeVersion(owner, reader) &&
+      storage.isViewerExchangeVersionAdmitted?.(owner.exchangeVersion) !==
+        false &&
       owner.epoch === reader.epoch
     );
   };
@@ -533,6 +549,16 @@ export function createRecoveredFeed({
       const owner = ownerOf(access);
       if (!cursor || !sameViewer(cursor.owner, owner))
         return refuse("invalid-cursor", "This Hub gave no such feed cursor.");
+      if (
+        !sameExchangeVersion(cursor.owner, owner) ||
+        storage.isViewerExchangeVersionAdmitted?.(
+          cursor.owner.exchangeVersion,
+        ) === false
+      )
+        return refuse(
+          "version-incompatible",
+          "The viewer exchange version bound to this cursor was withdrawn; reload and start a fresh viewer.hello exchange.",
+        );
       if (!sameGrant(cursor.owner, owner))
         return succeed(reset("grant-narrowed", cursor.streamSeq));
       if (cursor.owner.epoch !== owner.epoch)

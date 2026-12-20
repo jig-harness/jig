@@ -16,6 +16,7 @@ import { effectDigest } from "@jig/protocol/effect-journal";
 import { readPublicKey } from "@jig/protocol/host-proof";
 import type { IdentityContext } from "../identity/context.ts";
 import { reply } from "../identity/joins.ts";
+import { checkHostRolloutEligibility } from "../rollout/host-handlers.ts";
 import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubReply, HubRequest } from "../server/types.ts";
 import type { StorageRefusal } from "../storage/connection.ts";
@@ -177,6 +178,22 @@ export function effectHandlers(
       if (!isEffectReserveRequest(message))
         throw new RequestRefusal("invalid-request");
       const { host, enrollment } = caller(request);
+      const eligible = checkHostRolloutEligibility(
+        hub,
+        host.hostId,
+        host.nowMs,
+        {
+          isNewStart: true,
+        },
+      );
+      if (!eligible.ok) {
+        throw new RequestRefusal(
+          eligible.code ?? "version-incompatible",
+          undefined,
+          undefined,
+          eligible.reason,
+        );
+      }
       const { payload } = message;
       if (!checkReserve(message, enrollment.scope.repositories))
         return refused(message, payload, "effect-forbidden");
@@ -211,6 +228,22 @@ export function effectHandlers(
       if (!isEffectConsumeRequest(message))
         throw new RequestRefusal("invalid-request");
       const { host } = caller(request);
+      const eligible = checkHostRolloutEligibility(
+        hub,
+        host.hostId,
+        host.nowMs,
+        {
+          isNewStart: true,
+        },
+      );
+      if (!eligible.ok) {
+        throw new RequestRefusal(
+          eligible.code ?? "version-incompatible",
+          undefined,
+          undefined,
+          eligible.reason,
+        );
+      }
       const { payload } = message;
       const result = await hub.consumeEffect(
         { ...host, ...payload, id: message.id },

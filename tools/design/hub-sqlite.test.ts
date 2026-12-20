@@ -42,6 +42,7 @@ test("preserved migration steps match the current schema inputs", () => {
     "origin.sql",
     "measurement.sql",
     "merge-wishes.sql",
+    "rolling-upgrades.sql",
   ])
     defined.exec(
       readFileSync(

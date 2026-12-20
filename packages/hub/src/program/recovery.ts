@@ -35,6 +35,8 @@ export interface RecoveryPorts {
   readonly logPath?: string;
   /** Receives what stopped a recovery or its rehearsal, or paused the Hub. */
   readonly onFailure?: NonNullable<HubRecoveryOptions["onFailure"]>;
+  /** Enforce planned-handover continuity (unplanned restarts enter 6-minute quarantine). */
+  readonly enforceHandoverContinuity?: boolean;
   /** Runs after the rehearsal. What it refuses has changed nothing. */
   readonly beforeFence?: () => Promise<void>;
 }
@@ -111,7 +113,14 @@ function pinEvidence(
  * database that is ahead of, behind or different from the anchor never reaches
  * the listeners. */
 export async function recoverAuthority(
-  { log, coordinator, logPath, onFailure, beforeFence }: RecoveryPorts,
+  {
+    log,
+    coordinator,
+    logPath,
+    onFailure,
+    beforeFence,
+    enforceHandoverContinuity,
+  }: RecoveryPorts,
   storage: ListenerStorageConfig,
   clock: HubClock,
   reason: Reason,
@@ -140,6 +149,7 @@ export async function recoverAuthority(
     report("local-ahead");
     throw Refusal.olderLog(logPath);
   }
+  let previousCleanStop = false;
   if (reason === "reconcile") {
     const recorded = reported(await coordinator.readRun(instance.instanceId));
     if (
@@ -150,6 +160,8 @@ export async function recoverAuthority(
       report("restore-required");
       throw Refusal.restore();
     }
+    previousCleanStop =
+      recorded !== undefined && recorded.stoppedCommits !== null;
   }
   const options = {
     log,
@@ -157,6 +169,16 @@ export async function recoverAuthority(
     expectedFence,
     reason,
     now: clock.wallMs,
+    ...(reason === "reconcile"
+      ? {
+          handover: {
+            previousCleanStop,
+            ...(enforceHandoverContinuity !== undefined
+              ? { enforceContinuity: enforceHandoverContinuity }
+              : {}),
+          },
+        }
+      : {}),
     ...(onFailure ? { onFailure } : {}),
   };
   verified(await rehearseRecovery(storage, options));

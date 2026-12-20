@@ -13,16 +13,10 @@ function requestRefusal({ code }: Refused): RequestRefusal {
       return new RequestRefusal("hub-busy", 1_000);
     case "rate-limited":
       return new RequestRefusal("rate-limited", 60_000);
-    case "not-found":
-    case "outside-scope":
-    case "host-conflict":
-    case "credential-revoked":
-    case "incarnation-fenced":
-    case "key-reused":
-    case "reconciliation-proof-invalid":
-      return new RequestRefusal(code);
     default:
-      return new RequestRefusal("recovery-paused", 2_000);
+      return isRefusalCode(code)
+        ? new RequestRefusal(code)
+        : new RequestRefusal("recovery-paused", 2_000);
   }
 }
 

@@ -2,6 +2,7 @@ import type {
   HostCapacityEntry,
   HostCapacityReply,
 } from "@jig/protocol/contract";
+import type { RedactedRolloutStatus } from "@jig/protocol/rolling-upgrade-viewer";
 import { button, choice, h, notice, paint } from "./dom.ts";
 import { holdRefreshDue, nextHoldDeadline } from "./health-model.ts";
 import {
@@ -15,6 +16,7 @@ import { hostCard } from "./host-card.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
 import { hostFilterable, hostInScope, KeysetPages } from "./query.ts";
+import { rolloutStatusCard } from "./rollout-status.ts";
 import { hostHref } from "./routes.ts";
 
 type CapacityPage = HostCapacityReply["payload"];
@@ -60,6 +62,7 @@ export class FleetHealth {
   readonly #facts = h("div", "health-facts-row");
   readonly #capacity = h("div", "");
   readonly #reports = h("div", "");
+  readonly #rollout = h("div", "rollout-section");
   readonly #details: HTMLElement;
   readonly #notice = notice("");
   readonly #hosts = h("div", "results-panel");
@@ -89,6 +92,12 @@ export class FleetHealth {
   #healthSignal: AbortController | undefined;
   #healthRetryAt = 0;
   #healthProblem: string | undefined;
+  #rolloutSignal: AbortController | undefined;
+  #rolloutStatus: RedactedRolloutStatus | undefined;
+  #rolloutProblem: string | undefined;
+  #rolloutRetryAt = 0;
+  #rolloutReadAt = 0;
+  #rolloutNeedsRefresh = true;
   #lookup: HostLookup | undefined;
   #retryAt = 0;
   #readAt = 0;
@@ -159,9 +168,11 @@ export class FleetHealth {
           this.#reports,
         ),
       ),
+      this.#rollout,
       this.#details,
       howToRead(),
     );
+    this.#rollout.hidden = true;
     this.#navigation.hidden = true;
     this.#refresh();
   }
@@ -184,18 +195,25 @@ export class FleetHealth {
     // A long feed update passes through "catching-up" on a working connection.
     if (state.phase === "live") this.#disconnected = false;
     else if (state.phase !== "catching-up") this.#disconnected = true;
-    if (this.#disconnected) {
-      if (this.#signal) {
-        this.#signal.abort();
-        this.#signal = undefined;
-        this.#needsRefresh = true;
-      }
-      if (this.#healthSignal) {
-        this.#healthSignal.abort();
-        this.#healthSignal = undefined;
-      }
-    }
+    if (this.#disconnected) this.#abortDisconnectedReads();
     this.#refresh();
+  }
+
+  #abortDisconnectedReads(): void {
+    if (this.#signal) {
+      this.#signal.abort();
+      this.#signal = undefined;
+      this.#needsRefresh = true;
+    }
+    if (this.#healthSignal) {
+      this.#healthSignal.abort();
+      this.#healthSignal = undefined;
+    }
+    if (this.#rolloutSignal) {
+      this.#rolloutSignal.abort();
+      this.#rolloutSignal = undefined;
+      this.#rolloutNeedsRefresh = true;
+    }
   }
 
   #select(hostId: string | undefined, rescoped: boolean): void {
@@ -203,6 +221,8 @@ export class FleetHealth {
     this.#signal = undefined;
     this.#healthSignal?.abort();
     this.#healthSignal = undefined;
+    this.#rolloutSignal?.abort();
+    this.#rolloutSignal = undefined;
     // The first page describes the same fleet under every filter.
     if (rescoped || this.#pageCursor) {
       this.#page = undefined;
@@ -216,9 +236,13 @@ export class FleetHealth {
       this.#message = undefined;
       this.#retryAt = 0;
       this.#healthProblem = undefined;
+      this.#rolloutStatus = undefined;
+      this.#rolloutProblem = undefined;
+      this.#rolloutRetryAt = 0;
     }
     this.#pages.reset();
     this.#needsRefresh = true;
+    this.#rolloutNeedsRefresh = true;
   }
 
   dispose(): void {
@@ -226,6 +250,8 @@ export class FleetHealth {
     this.#signal = undefined;
     this.#healthSignal?.abort();
     this.#healthSignal = undefined;
+    this.#rolloutSignal?.abort();
+    this.#rolloutSignal = undefined;
     clearTimeout(this.#timer);
   }
 
@@ -326,7 +352,53 @@ export class FleetHealth {
     )
       this.#request();
     this.#refreshHealth();
+    this.#refreshRollout();
     this.#render();
+  }
+
+  #refreshRollout(): void {
+    const { now, phase, view } = this.#state;
+    if (phase !== "live" || !view || !readsHealth(this.#state)) return;
+    const waitUntil = Math.max(this.#rolloutRetryAt, this.#viewer.capacityFrom);
+    if (this.#rolloutSignal || now < waitUntil) return;
+    if (!this.#rolloutNeedsRefresh && now - this.#rolloutReadAt < repaintMs)
+      return;
+    const controller = new AbortController();
+    this.#rolloutSignal = controller;
+    this.#rolloutNeedsRefresh = false;
+    this.#viewer
+      .rolloutStatus(this.#hostId, controller.signal)
+      .then((reply) => {
+        if (controller.signal.aborted) return;
+        this.#rolloutSignal = undefined;
+        this.#rolloutStatus = reply.status;
+        this.#rolloutProblem = undefined;
+        this.#rolloutReadAt = this.#viewer.state.now;
+        this.#rolloutRetryAt = 0;
+        this.#render();
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        this.#rolloutSignal = undefined;
+        if (error instanceof ViewerError && error.code === "superseded") {
+          this.#rolloutNeedsRefresh = true;
+          return;
+        }
+        const served =
+          !(error instanceof ViewerError) || error.code !== "not-found";
+        if (served) {
+          this.#rolloutProblem = diagnostic(
+            error,
+            "Package rollout status unavailable.",
+          );
+          this.#rolloutRetryAt = this.#viewer.state.now + repaintMs;
+        } else {
+          this.#rolloutStatus = undefined;
+          this.#rolloutProblem = undefined;
+          this.#rolloutRetryAt = this.#viewer.state.now + unservedMs;
+        }
+        this.#render();
+      });
   }
 
   #refreshHealth(): void {
@@ -648,7 +720,26 @@ export class FleetHealth {
     this.#renderPicker();
     this.#renderPager();
     this.#renderHosts(hosts);
+    this.#renderRollout();
     this.#schedule();
+  }
+
+  #renderRollout(): void {
+    const allowed = readsHealth(this.#state) && !!this.#state.view;
+    if (!allowed || !this.#rolloutStatus) {
+      this.#rollout.hidden = true;
+      paint(this.#rollout, []);
+      return;
+    }
+    this.#rollout.hidden = false;
+    paint(
+      this.#rollout,
+      rolloutStatusCard(
+        this.#rolloutStatus,
+        this.#state.now,
+        this.#rolloutProblem,
+      ),
+    );
   }
 
   /**
@@ -666,6 +757,8 @@ export class FleetHealth {
       this.#retryAt,
       this.#viewer.capacityFrom,
       this.#healthRetryAt,
+      this.#rolloutRetryAt,
+      this.#rolloutStatus ? this.#rolloutReadAt + repaintMs : undefined,
     ]
       .filter((at): at is number => at !== undefined && at > now)
       .map((at) => Math.ceil(at - now));

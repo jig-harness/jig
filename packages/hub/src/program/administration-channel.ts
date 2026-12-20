@@ -18,6 +18,11 @@ import {
 } from "./administration-input.ts";
 import type { Dispatch, IssueName } from "./dispatch.ts";
 import { effectCommands } from "./effect-commands.ts";
+import {
+  ROLLOUT_ADMISSION_COMMANDS,
+  type RolloutAdminOps,
+  rolloutCommands,
+} from "./rollout-commands.ts";
 import { viewerCommands } from "./viewer-commands.ts";
 
 const MAX_BODY = 1_048_576;
@@ -44,7 +49,10 @@ function scopeIn(input: Input): HostScope {
 }
 
 /** What the commands act on. */
-export type Operations = Administration & { readonly dispatch?: Dispatch };
+export type Operations = Administration & {
+  readonly dispatch?: Dispatch;
+  readonly rollout?: RolloutAdminOps;
+};
 
 const ISSUE = /^([a-z0-9._-]+\/[a-z0-9._-]+)#([1-9]\d{0,8})$/;
 
@@ -59,6 +67,7 @@ const commands: Readonly<
   Record<string, (operations: Operations, input: Input) => unknown>
 > = {
   ...viewerCommands,
+  ...rolloutCommands,
   dispatch: (operations, input) => {
     if (!operations.dispatch)
       throw new RefusedCommand(
@@ -106,7 +115,14 @@ const commands: Readonly<
 
 /** What gives a host or a viewer something new, work included. A quarantined Hub refuses it,
  * and still answers what it holds and revokes. */
-const ADMISSIONS = new Set(["approve", "grant", "allow", "token", "dispatch"]);
+const ADMISSIONS = new Set<string>([
+  "approve",
+  "grant",
+  "allow",
+  "token",
+  "dispatch",
+  ...ROLLOUT_ADMISSION_COMMANDS,
+]);
 
 class AdmissionsHeld extends Error {}
 

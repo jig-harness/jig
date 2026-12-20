@@ -61,11 +61,16 @@ function withScopeDigest(route: string): boolean {
 export function viewerHello(
   request: ViewerHelloRequest,
   access: ViewerAccess,
+  admittedVersions: readonly number[] = [1],
 ): ViewerResult<object> {
-  if (!request.payload.protocolVersions.includes(1))
+  if (
+    !request.payload.protocolVersions.some((version) =>
+      admittedVersions.includes(version),
+    )
+  )
     return refuse(
       "version-incompatible",
-      "This Hub serves viewer protocol version 1.",
+      `This Hub serves viewer exchange versions ${admittedVersions.join(", ") || "none"}.`,
     );
   if (request.payload.clientKind !== access.audience)
     return refuse(
