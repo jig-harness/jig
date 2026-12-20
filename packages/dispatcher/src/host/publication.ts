@@ -111,7 +111,7 @@ export function hostEffects(
       log("waiting", { workId, attempt, ...cause }),
   });
 
-  const mergeTick = publisherMergeCycle(config, settings, hub, now);
+  const mergeTick = publisherMergeCycle(config, settings, hub, now, log);
   return {
     ...(mergeTick && settings.merge
       ? {

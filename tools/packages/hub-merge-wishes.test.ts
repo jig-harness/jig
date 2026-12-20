@@ -708,6 +708,52 @@ for (const lose of ["consume", "send"] as const) {
   });
 }
 
+test("an administrator ends a send that GitHub never confirmed, and the person can press again", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers, signed } = await configuredPublisher(scratch, hub);
+  const requestId = await newWish(hub, headers, "never-arrived");
+  const ready = await signed({
+    step: "reserve",
+    requestId,
+    evidence: EVIDENCE,
+  });
+  const { reservation } = ready.payload as { reservation: string };
+  expect(
+    await signed({
+      step: "consume",
+      requestId,
+      reservation,
+      evidence: EVIDENCE,
+    }),
+  ).toMatchObject({ payload: { step: "admitted" } });
+  const end = () =>
+    hub.admin.acknowledgeMergeContradiction(
+      requestId,
+      "operator",
+      "GitHub shows the pull request open",
+    );
+  // The host could still be sending it.
+  scratch.advance(60_000);
+  await expect(end()).rejects.toThrow("does not permit this effect");
+  expect((await firstControl(hub, headers)).wish?.stage).toBe("verifying");
+  scratch.advance(10 * 60_000);
+  await hub.restart();
+  expect(await end()).toEqual({ requestId, acknowledged: true });
+  await keep(hub, scratch.clock.now(), { paths: ["src/widget.ts"] });
+  expect(await signed(publisherPoll)).toMatchObject({
+    payload: { step: "idle" },
+  });
+  expect((await firstControl(hub, headers)).wish).toMatchObject({
+    stage: "ended",
+    endReason: "forge-refused",
+  });
+  const again = await newWish(hub, headers, "pressed-again");
+  expect(await signed(publisherPoll)).toMatchObject({
+    payload: { step: "prepare", target: { requestId: again } },
+  });
+});
+
 test("consumption rechecks authority and fresh comparison evidence", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);

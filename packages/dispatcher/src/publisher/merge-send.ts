@@ -20,6 +20,15 @@ type Ask = (
   requestSignal?: AbortSignal,
 ) => Promise<PublisherMergeReply["payload"]>;
 type Forge = ReturnType<typeof mergeGithub>;
+type Log = (event: string, details: object) => void;
+
+/** What the owner of the host needs to find one merge on GitHub. */
+const named = ({ requestId, repo, prNumber, headSha }: Target) => ({
+  requestId,
+  repo,
+  prNumber,
+  headSha,
+});
 
 /** Called by the host while its attempt slot is idle. No agent or attempt
  * lease is used. A consumed but unanswered send comes back only as verify. */
@@ -28,6 +37,7 @@ export function publisherMergeCycle(
   settings: PublisherSettings,
   hub: HostHub,
   now: () => number,
+  log: Log,
 ) {
   const merge = settings.merge;
   if (!merge) return undefined;
@@ -103,6 +113,7 @@ export function publisherMergeCycle(
       ask,
       { ...poll, isolated, frontSecretDigest },
       signal,
+      log,
     );
   };
 }
@@ -113,8 +124,10 @@ async function observe(
   target: Target,
   reservation: string,
   signal: AbortSignal,
+  log: Log,
 ) {
   const outcome = await forge.observe(target, signal);
+  log(`merge-${outcome?.kind ?? "unconfirmed"}`, named(target));
   if (outcome)
     await ask({
       step: "settle",
@@ -129,11 +142,12 @@ export async function sendMergeTick(
   ask: Ask,
   poll: Extract<PublisherMergeRequest["payload"], { step: "poll" }>,
   signal: AbortSignal,
+  log: Log = () => undefined,
 ) {
   const attempt = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
   const offer = await ask(poll);
   if (offer.step === "verify") {
-    await observe(forge, ask, offer.target, offer.reservation, attempt);
+    await observe(forge, ask, offer.target, offer.reservation, attempt, log);
     return;
   }
   if (offer.step !== "prepare" || !poll.isolated || signal.aborted) return;
@@ -170,6 +184,7 @@ export async function sendMergeTick(
     read.evidence,
     started,
     attempt,
+    log,
   );
 }
 
@@ -181,6 +196,7 @@ async function handoff(
   evidence: string,
   started: number,
   signal: AbortSignal,
+  log: Log,
 ) {
   const { requestId } = target;
   // This is the last read before the single, head-pinned HTTP handoff.
@@ -216,10 +232,12 @@ async function handoff(
     );
     return;
   }
+  log("merge-sending", named(target));
   const outcome = await forge.send(target, signal);
   if (outcome) {
+    log(`merge-${outcome.kind}`, named(target));
     await ask({ step: "settle", requestId, reservation, outcome });
     return;
   }
-  await observe(forge, ask, target, reservation, signal);
+  await observe(forge, ask, target, reservation, signal, log);
 }
