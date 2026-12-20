@@ -50,7 +50,6 @@ function createTestHubWork(nowMs: () => number) {
         activeAttempt: 2,
         held: false,
         humanStopped: false,
-        remainingRetries: 3,
       },
     ],
     [
@@ -61,7 +60,6 @@ function createTestHubWork(nowMs: () => number) {
         activeAttempt: 1,
         held: false,
         humanStopped: false,
-        remainingRetries: 2,
       },
     ],
   ]);
