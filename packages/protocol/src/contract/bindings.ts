@@ -81,6 +81,7 @@ export const BINDINGS: readonly BindingDeclaration[] = [
   {
     name: "cli",
     client: "The `jig hub` command line, on the viewer listener.",
+    exclude: ["OP-VIEW-19", "OP-VIEW-20"],
     listeners: ["feed"],
     directions: ["client-to-hub", "hub-to-client"],
     mcp: "never",
@@ -140,6 +141,8 @@ export const REQUIRED_CAPABILITIES: Readonly<
   "OP-VIEW-12": ["work.operate"],
   "OP-VIEW-13": ["work.read"],
   "OP-VIEW-15": ["health.read", "fleet.read"],
+  "OP-VIEW-19": ["work.operate"],
+  "OP-VIEW-20": ["work.read"],
 };
 
 /**
