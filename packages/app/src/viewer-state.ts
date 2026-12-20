@@ -122,16 +122,8 @@ export class BatchAssembly {
       part.grantRevision !== first.grantRevision
     )
       return false;
-    // The catalog's split trace numbers parts consecutively. A feed may also
-    // use one sequence for the entire revision. Mixing the two is a gap.
-    const numbered = first.streamSeq + batchPart - 1;
-    const next = this.#parts[1]?.streamSeq;
-    return (
-      ((next === undefined || next === first.streamSeq) &&
-        part.streamSeq === first.streamSeq) ||
-      ((next === undefined || next === first.streamSeq + 1) &&
-        part.streamSeq === numbered)
-    );
+    // Parts are numbered consecutively from part 1's sequence.
+    return part.streamSeq === first.streamSeq + batchPart - 1;
   }
 
   #commit(cursor: string, streamSeq: number): CommittedView {
