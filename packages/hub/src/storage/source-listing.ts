@@ -36,6 +36,8 @@ export interface IssueListing {
   /** The partition's position before the source was asked. What the Hub wrote
    * later is as new as the listing, so only a later update time counts. */
   readonly since: number;
+  /** When set, issues whose stored repository binding differs are re-read. */
+  readonly expectedRepositoryId?: string | null;
 }
 
 /** The update time of the newest trusted answer about a target. */
@@ -83,6 +85,11 @@ export function sourceListingOperations(db: Queries) {
           item.closedAtMs !== null ||
           item.workflow === "done" ||
           item.workflow === "cancelled"
+        )
+          return true;
+        if (
+          listing.expectedRepositoryId !== undefined &&
+          item.repositoryId !== listing.expectedRepositoryId
         )
           return true;
         const { issueLabels } = item.families;

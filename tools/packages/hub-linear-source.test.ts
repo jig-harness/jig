@@ -6,281 +6,40 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createScriptedClock } from "../../packages/hub/src/core/__tests__/scripted-clock.ts";
-import { isRefusal } from "../../packages/hub/src/core/source-bindings/refusals.ts";
-import { createSourceBindings } from "../../packages/hub/src/core/source-bindings/service.ts";
-import type { SourceSubject } from "../../packages/hub/src/core/source-bindings/subjects.ts";
+import { hostAttempts } from "../../packages/dispatcher/src/host/attempt.ts";
+import { createGraphqlTransport } from "../../packages/hub/src/adapters/sources/graphql-transport.ts";
 import {
   createIssueLister,
   createLinearReader,
+  createSourceRefresher,
   issueTarget,
-  type IntakeDefect,
 } from "../../packages/hub/src/intake/index.ts";
 import {
   createPickups,
   startPickups,
 } from "../../packages/hub/src/program/pickups.ts";
-import { connectSources } from "../../packages/hub/src/program/sources.ts";
+import { governance } from "../../packages/hub/src/program/sources.ts";
 import {
   readSources,
   readSourceSecrets,
 } from "../../packages/hub/src/program/sources-config.ts";
+import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
 import {
-  type RecoveredHubStorage,
-  repoPartition,
-  trackerPartition,
-} from "../../packages/hub/src/storage/index.ts";
-import {
-  enrollmentScratch,
-  openHost,
-  openHub,
-  request,
-} from "./hub-enrollment-fixture.ts";
-import { feedOf, SCOPE } from "./hub-offers-fixture.ts";
-import { openSources, sourcesConfig, until } from "./hub-sources-fixture.ts";
+  EARLY,
+  LATE,
+  LINEAR_OAUTH_TOKEN,
+  LINEAR_PARTITION,
+  LINEAR_PERSONAL_KEY,
+  makeIssue,
+  openLinearHub,
+  PICKUP_LABEL,
+  REPO,
+  REPO_ID,
+  TEAM,
+  WORKSPACE,
+} from "./hub-linear-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
-import { LOCATION } from "./source-bindings/github-registry.ts";
-
-const INSTANCE = "test-hub";
-const REPO_ID = "1001";
-const REPO = "example-owner/sample";
-const WORKSPACE = LOCATION.trackerInstanceIds[0] ?? "org-1";
-const TEAM = "team-1";
-const LINEAR_PARTITION = trackerPartition(WORKSPACE);
-const LINEAR_PERSONAL_KEY = "lin_api_test_secret_personal_key_001";
-const LINEAR_OAUTH_TOKEN = "lin_oauth_test_secret_app_token_002";
-const PICKUP_LABEL = "ready-for-hub";
-const EARLY = "2026-12-16T10:00:00.000Z";
-const LATE = "2026-12-16T11:00:00.000Z";
-const CLOSED_TYPES = new Set(["completed", "canceled", "duplicate"]);
-
-interface StandInIssue {
-  id: string;
-  identifier: string;
-  title: string;
-  url: string;
-  priority: number;
-  trashed?: boolean;
-  updatedAt: string;
-  completedAt: string | null;
-  canceledAt: string | null;
-  state: { name: string; type: string };
-  creator: { id: string };
-  assignee: { displayName: string } | null;
-  parent: { id: string } | null;
-  labels: string[];
-  blockedBy: { id: string; identifier: string; teamId?: string }[];
-}
-
-function makeIssue(
-  id: string,
-  overrides: Partial<StandInIssue> = {},
-): StandInIssue {
-  const num = id.replace(/\D+/g, "") || "1";
-  return {
-    id,
-    identifier: `ENG-${num}`,
-    title: `Issue ${id}`,
-    url: `https://linear.example/issue/ENG-${num}`,
-    priority: 2,
-    trashed: false,
-    updatedAt: EARLY,
-    completedAt: null,
-    canceledAt: null,
-    state: { name: "Todo", type: "unstarted" },
-    creator: { id: "user-1" },
-    assignee: null,
-    parent: null,
-    labels: [PICKUP_LABEL],
-    blockedBy: [],
-    ...overrides,
-  };
-}
-
-interface LinearRequest {
-  readonly authorization: string | null;
-  readonly operation: string;
-  readonly variables: Record<string, unknown>;
-}
-
-/** A real loopback HTTP stand-in for Linear's GraphQL API. */
-function startStandInLinear(
-  options: {
-    pageSize?: number;
-    expectedAuth?: () => string;
-    override?: ((request: LinearRequest) => Response | undefined) | undefined;
-  } = {},
-) {
-  const issues = new Map<string, StandInIssue>();
-  const requests: LinearRequest[] = [];
-  const pageSize = options.pageSize ?? 50;
-  let expectedAuth = options.expectedAuth ?? (() => LINEAR_PERSONAL_KEY);
-
-  function answerOperation(
-    operation: string,
-    variables: Record<string, unknown>,
-  ): Response {
-    if (operation === "JigProbe")
-      return Response.json({ data: { organization: { id: WORKSPACE } } });
-    if (operation === "JigLinearOpenIssues") {
-      if (variables.team !== TEAM)
-        return Response.json({
-          data: { organization: { id: WORKSPACE }, team: null },
-        });
-      const open = [...issues.values()]
-        .filter(
-          (issue) => !issue.trashed && !CLOSED_TYPES.has(issue.state.type),
-        )
-        .sort(
-          (a, b) =>
-            b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id),
-        );
-      const start =
-        typeof variables.cursor === "string"
-          ? Number(variables.cursor.replace(/^page-/, ""))
-          : 0;
-      const slice = open.slice(start, start + pageSize);
-      const hasNextPage = start + pageSize < open.length;
-      const endCursor = hasNextPage ? `page-${start + pageSize}` : null;
-      return Response.json({
-        data: {
-          organization: { id: WORKSPACE },
-          team: {
-            id: TEAM,
-            issues: {
-              nodes: slice.map((issue) => ({
-                id: issue.id,
-                trashed: issue.trashed ?? false,
-                updatedAt: issue.updatedAt,
-                labels: {
-                  nodes: issue.labels.map((name) => ({ name })),
-                  pageInfo: { hasNextPage: false },
-                },
-              })),
-              pageInfo: { hasNextPage, endCursor },
-            },
-          },
-        },
-      });
-    }
-    if (operation === "JigLinearIssues") {
-      const all = [...issues.values()].filter((issue) => !issue.trashed);
-      return Response.json({
-        data: {
-          organization: { id: WORKSPACE },
-          team: {
-            id: TEAM,
-            issues: {
-              nodes: all.map((issue) => ({
-                id: issue.id,
-                trashed: issue.trashed ?? false,
-              })),
-              pageInfo: { hasNextPage: false, endCursor: null },
-            },
-          },
-        },
-      });
-    }
-    if (operation === "JigLinearIssue") {
-      const found = issues.get(String(variables.issue ?? ""));
-      const node = found
-        ? {
-            id: found.id,
-            identifier: found.identifier,
-            title: found.title,
-            url: found.url,
-            priority: found.priority,
-            trashed: found.trashed ?? false,
-            updatedAt: found.updatedAt,
-            completedAt: found.completedAt,
-            canceledAt: found.canceledAt,
-            state: found.state,
-            creator: found.creator,
-            assignee: found.assignee,
-            parent: found.parent,
-            labels: {
-              nodes: found.labels.map((name) => ({ name })),
-              pageInfo: { hasNextPage: false },
-            },
-            inverseRelations: {
-              nodes: found.blockedBy.map((b) => ({
-                type: "blocks",
-                issue: {
-                  id: b.id,
-                  identifier: b.identifier,
-                  team: { id: b.teamId ?? TEAM },
-                },
-              })),
-              pageInfo: { hasNextPage: false },
-            },
-            attachments: { nodes: [], pageInfo: { hasNextPage: false } },
-          }
-        : null;
-      return Response.json({
-        data: {
-          organization: { id: WORKSPACE },
-          team: { id: TEAM, issues: { nodes: node ? [node] : [] } },
-          issues: {
-            nodes: node ? [{ id: found?.id, team: { id: TEAM } }] : [],
-          },
-        },
-      });
-    }
-    return Response.json({ data: null });
-  }
-
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    async fetch(req) {
-      const auth = req.headers.get("authorization");
-      const raw = (await req.json()) as {
-        query?: unknown;
-        variables?: Record<string, unknown>;
-      };
-      const query = String(raw.query ?? "");
-      const variables = raw.variables ?? {};
-      const operation = /^query (\w+)/.exec(query)?.[1] ?? "";
-      const recorded: LinearRequest = {
-        authorization: auth,
-        operation,
-        variables,
-      };
-      requests.push(recorded);
-
-      const custom = options.override?.(recorded);
-      if (custom) return custom;
-
-      if (auth !== expectedAuth()) {
-        return Response.json(
-          {
-            errors: [
-              {
-                message: `Unauthorized token ${auth ?? ""}`,
-                extensions: { code: "AUTHENTICATION_ERROR" },
-              },
-            ],
-          },
-          { status: 400 },
-        );
-      }
-
-      return answerOperation(operation, variables);
-    },
-  });
-
-  return {
-    url: server.url.href,
-    issues,
-    requests,
-    setExpectedAuth(fn: () => string) {
-      expectedAuth = fn;
-    },
-    async [Symbol.asyncDispose]() {
-      await server.stop(true);
-    },
-  };
-}
+import { sourcesConfig, until } from "./hub-sources-fixture.ts";
 
 const directories: string[] = [];
 afterEach(() => {
@@ -350,137 +109,6 @@ describe("Linear source configuration", () => {
   });
 });
 
-async function openLinearHub(
-  options: {
-    callsPerHour?: number;
-    pageSize?: number;
-    githubPickupLabel?: string;
-    linearPickupLabel?: string;
-    overrideLinear?: (request: LinearRequest) => Response | undefined;
-    bindTeam?: boolean;
-  } = {},
-) {
-  const linearServer = startStandInLinear({
-    pageSize: options.pageSize ?? 2,
-    override: options.overrideLinear,
-  });
-  const apis = await openSources(INSTANCE);
-  if (options.bindTeam === false) {
-    const bindings = createSourceBindings({
-      store: apis.registry.store({ as: "admin" }),
-      location: LOCATION,
-      nowMs: apis.registry.clock.nowMs,
-    });
-    const subject: SourceSubject = {
-      kind: "tracker",
-      trackerInstanceId: WORKSPACE,
-      trackerNamespace: TEAM,
-    };
-    const moved = await bindings.transfer(subject, {
-      fromInstanceId: INSTANCE,
-      toInstanceId: "other-hub",
-      expectedGeneration: 1,
-      drained: true,
-      unresolvedSends: 0,
-    });
-    if (isRefusal(moved)) throw new HubFixtureError(moved.reason);
-  }
-  const cwd = mkdtempSync(join(tmpdir(), "jig-linear-hub-"));
-  directories.push(cwd);
-  const rawSources = sourcesConfig(cwd, apis.registry);
-  writeFileSync(rawSources.linear.tokenFile, `${LINEAR_PERSONAL_KEY}\n`, {
-    mode: 0o600,
-  });
-  const { webhookSecretFiles: _omit, ...linearNoHooks } = rawSources.linear;
-  const parsed = readSources({
-    ...rawSources,
-    github: {
-      ...rawSources.github,
-      ...(options.githubPickupLabel
-        ? { pickupLabel: options.githubPickupLabel }
-        : {}),
-    },
-    linear: {
-      ...linearNoHooks,
-      callsPerHour: options.callsPerHour ?? 500,
-      ...(options.linearPickupLabel
-        ? { pickupLabel: options.linearPickupLabel }
-        : {}),
-      teamRepositories: { [TEAM]: REPO_ID },
-    },
-  });
-  const secrets = readSourceSecrets(parsed);
-  const scratch = enrollmentScratch();
-  const hub = await openHub(scratch, INSTANCE, {
-    repositories: [{ repositoryId: REPO_ID, repoId: REPO }],
-  });
-  const clock = createScriptedClock({ wallMs: scratch.clock.now() });
-  const defects: IntakeDefect[] = [];
-  const storage = hub.hub as unknown as RecoveredHubStorage;
-
-  const routedFetch = (url: string, init: RequestInit) => {
-    const { host, pathname, search } = new URL(url);
-    if (host === "api.linear.app") {
-      return fetch(new URL(pathname + search, linearServer.url), init);
-    }
-    return fetch(
-      new URL(
-        `/${host}${pathname}${search}`,
-        apis.start.env.JIG_TEST_SOURCES_URL,
-      ),
-      init,
-    );
-  };
-
-  const intake = connectSources({
-    config: parsed,
-    secrets,
-    instanceId: INSTANCE,
-    storage,
-    clock,
-    fetch: routedFetch,
-    onDefect: (defect) => defects.push(defect),
-  });
-
-  // Enroll one dispatcher host with scope for REPO.
-  const host = openHost(scratch, hub);
-  await host.join({ ...request, scope: SCOPE });
-  await hub.hub.addPartition(repoPartition("github.com", REPO_ID));
-  await hub.hub.addPartition(trackerPartition("github.com"));
-  await hub.hub.addPartition(LINEAR_PARTITION);
-
-  const feed = feedOf(host, hub, scratch);
-
-  return {
-    linearServer,
-    apis,
-    hub,
-    scratch,
-    clock,
-    defects,
-    intake,
-    parsed,
-    feed,
-    tokenFile: rawSources.linear.tokenFile,
-    async pass(check: () => boolean, limitMs = 60_000) {
-      for (let elapsed = 0; elapsed < limitMs; elapsed += 1_000) {
-        if (check()) return elapsed;
-        await clock.advance(1_000);
-        await Bun.sleep(5);
-      }
-      throw new HubFixtureError(
-        `condition not met after ${limitMs}ms; defects=${JSON.stringify(defects)}`,
-      );
-    },
-    async [Symbol.asyncDispose]() {
-      await linearServer[Symbol.asyncDispose]();
-      await apis[Symbol.asyncDispose]();
-      await hub[Symbol.asyncDispose]();
-      scratch[Symbol.dispose]();
-    },
-  };
-}
-
 describe("stand-in Linear GraphQL server: listing, auth, paging, budget, complexity rate-limit", () => {
   test("cursor-pages team open issues, supports personal key & OAuth bearer without logging, detects updates and closures", async () => {
     await using env = await openLinearHub({ pageSize: 2 });
@@ -519,7 +147,6 @@ describe("stand-in Linear GraphQL server: listing, auth, paging, budget, complex
     );
 
     await using _running = intake.start();
-    // Wait for initial schedule listing across 2 pages (2 + 1 open issues) to read all 3 open issues.
     await until(
       "all 3 open Linear issues read",
       () =>
@@ -531,7 +158,6 @@ describe("stand-in Linear GraphQL server: listing, auth, paging, budget, complex
       15_000,
     );
 
-    // Personal API key was sent bare (no Bearer prefix).
     const openCalls = linearServer.requests.filter(
       (r) => r.operation === "JigLinearOpenIssues",
     );
@@ -540,7 +166,6 @@ describe("stand-in Linear GraphQL server: listing, auth, paging, budget, complex
     expect(openCalls[0]?.variables).toEqual({ team: TEAM, cursor: null });
     expect(openCalls[1]?.variables).toEqual({ team: TEAM, cursor: "page-2" });
 
-    // Open states and priorities mapped; closed & trashed not listed.
     const item1 = hub.hub.sourceItem(
       LINEAR_PARTITION,
       issueTarget(TEAM, "iss-1"),
@@ -571,10 +196,8 @@ describe("stand-in Linear GraphQL server: listing, auth, paging, budget, complex
       hub.hub.sourceItem(LINEAR_PARTITION, issueTarget(TEAM, "iss-trashed")),
     ).toBeUndefined();
 
-    // Rotate to OAuth app token in the token file without restarting: sent as Bearer.
     writeFileSync(tokenFile, `${LINEAR_OAUTH_TOKEN}\n`, { mode: 0o600 });
     linearServer.setExpectedAuth(() => `Bearer ${LINEAR_OAUTH_TOKEN}`);
-    // Close iss-2 and update iss-1 so next scheduled listing detects both.
     linearServer.issues.set(
       "iss-2",
       makeIssue("iss-2", {
@@ -604,7 +227,6 @@ describe("stand-in Linear GraphQL server: listing, auth, paging, budget, complex
         (r) => r.authorization === `Bearer ${LINEAR_OAUTH_TOKEN}`,
       ),
     ).toBe(true);
-    // Neither credential ever leaks into defects.
     expect(JSON.stringify(defects)).not.toContain(LINEAR_PERSONAL_KEY);
     expect(JSON.stringify(defects)).not.toContain(LINEAR_OAUTH_TOKEN);
   });
@@ -617,8 +239,6 @@ describe("stand-in Linear GraphQL server: listing, auth, paging, budget, complex
     linearServer.issues.set("iss-3", makeIssue("iss-3"));
 
     await using _running = intake.start();
-    // Wait until budget of 2 calls is spent: 2 open-issue pages hit the stand-in,
-    // third page and item reads are refused locally before leaving the Hub.
     await until(
       "two Linear requests sent",
       () => linearServer.requests.length >= 2,
@@ -670,16 +290,6 @@ describe("stand-in Linear GraphQL server: listing, auth, paging, budget, complex
     linearServer.issues.set("iss-1", makeIssue("iss-1"));
     linearServer.issues.set("iss-2", makeIssue("iss-2"));
 
-    // Run a single listing pass directly through connectSources' governed Linear reader.
-    const { governance } = await import(
-      "../../packages/hub/src/program/sources.ts"
-    );
-    const { createGraphqlTransport } = await import(
-      "../../packages/hub/src/adapters/sources/graphql-transport.ts"
-    );
-    const { createSourceRefresher } = await import(
-      "../../packages/hub/src/intake/refresh.ts"
-    );
     const governed = governance({ config: parsed, clock });
     const transport = createGraphqlTransport({
       fetch: (url, init) => {
@@ -721,7 +331,6 @@ describe("stand-in Linear GraphQL server: listing, auth, paging, budget, complex
 
     const result = await lister.list(TEAM, new AbortController().signal);
     expect(result.holdUntilAtMs).toBe(resetAtMs);
-    // Page 2 returned complexity RATELIMITED, so listing stopped and did not assume iss-2 is closed.
     expect(
       linearServer.requests.filter(
         (r) => r.operation === "JigLinearOpenIssues",
@@ -801,7 +410,6 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
       15_000,
     );
 
-    // Work list shows the Linear issues under the mapped repository.
     const work = hub.hub.openWorkItems([REPO_ID], 50);
     expect(work.items.map((item) => item.workId)).toContain(
       `issue:${WORKSPACE}:${TEAM}:iss-urgent`,
@@ -824,7 +432,6 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
     });
     await pickups.evaluate(new AbortController().signal);
 
-    // Host feed receives urgent ahead of low; held, unlabelled, blocked, and unknown-state are not offered.
     const batch = await feed.poll(null);
     const offeredIds = batch.events.map((e) =>
       "workId" in e.payload ? e.payload.workId : "",
@@ -834,7 +441,6 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
       `issue:${WORKSPACE}:${TEAM}:iss-low`,
     ]);
 
-    // Move the Linear blocker to Done (completed); re-read via next listing and re-evaluate -> iss-blocked is now offered!
     linearServer.issues.set(
       "iss-blocker",
       makeIssue("iss-blocker", {
@@ -869,7 +475,6 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
       bindTeam: false,
     });
     const { intake, hub, clock } = env;
-    // Record a Linear issue directly via storage so we can evaluate even though the team is unbound.
     await hub.hub.recordSourceObservation({
       kind: "tracker",
       trust: "trusted",
@@ -931,7 +536,6 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
     });
     const { intake, hub, clock, feed, apis } = env;
     const githubPartition = trackerPartition("github.com");
-    // Refresh one bound GitHub issue via the governed reader and record one unbound-team Linear issue.
     apis.open([
       {
         number: 12,
@@ -984,12 +588,10 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
     });
     await pickups.evaluate(new AbortController().signal);
 
-    // The GitHub issue is still offered even though the Linear team targeting the same repo is unbound.
     const batch = await feed.poll(null);
     expect(
       batch.events.map((e) => ("workId" in e.payload ? e.payload.workId : "")),
     ).toEqual([`issue:github.com:${REPO_ID}:12`]);
-    // Both sources keep their own records in work_order.
     const linearWork = hub.hub.pickupWork({
       partition: LINEAR_PARTITION,
       repositoryIds: [TEAM],
@@ -1006,5 +608,169 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
       workIdOf: () => `issue:github.com:${REPO_ID}:12`,
     });
     expect(githubWork.issues[0]?.offer).toBeDefined();
+  });
+
+  test("re-reads unchanged Linear issues when teamRepositories changes so Work visibility updates", async () => {
+    await using env = await openLinearHub({ pageSize: 50 });
+    const { linearServer, clock, parsed, hub } = env;
+    linearServer.issues.set("iss-remap", makeIssue("iss-remap"));
+    const governed = governance({ config: parsed, clock });
+    const transport = createGraphqlTransport({
+      fetch: (url, init) => {
+        const { pathname, search } = new URL(url);
+        return fetch(new URL(pathname + search, linearServer.url), init);
+      },
+      clock,
+      budget: governed.budget,
+      requestId: () => randomBytes(8).toString("hex"),
+      source: "linear",
+      key: "linear-reads",
+      token: () => LINEAR_PERSONAL_KEY,
+    });
+    const makeLister = (repoId: string | null) => {
+      const reader = createLinearReader({
+        governed,
+        key: "linear-reads",
+        scope: {
+          check: async () => ({ kind: "served", authorityGeneration: 1 }),
+        },
+        transport: transport.send,
+        requestId: () => randomBytes(8).toString("hex"),
+        organizationId: WORKSPACE,
+        ...(repoId ? { teamRepositories: new Map([[TEAM, repoId]]) } : {}),
+      });
+      const refresher = createSourceRefresher({
+        storage: hub.hub,
+        readers: [reader],
+        nowMs: clock.wallMs,
+        onDefect: () => undefined,
+      });
+      return createIssueLister({
+        sourceInstanceId: WORKSPACE,
+        storage: hub.hub,
+        reader,
+        refresher,
+        repositoryFor: () => repoId,
+        nowMs: clock.wallMs,
+        onDefect: () => undefined,
+      });
+    };
+
+    await makeLister(null).list(TEAM, new AbortController().signal);
+    expect(
+      hub.hub.sourceItem(LINEAR_PARTITION, issueTarget(TEAM, "iss-remap"))
+        ?.repositoryId,
+    ).toBeNull();
+
+    const remapped = await makeLister(REPO_ID).list(
+      TEAM,
+      new AbortController().signal,
+    );
+    expect(remapped.read).toBe(1);
+    expect(
+      hub.hub.sourceItem(LINEAR_PARTITION, issueTarget(TEAM, "iss-remap"))
+        ?.repositoryId,
+    ).toBe(REPO_ID);
+  });
+
+  test("explicit source_state='closed' overrides an open workflow in pickupWork", async () => {
+    await using env = await openLinearHub({ linearPickupLabel: PICKUP_LABEL });
+    const { hub, clock } = env;
+    const workId = `issue:${WORKSPACE}:${TEAM}:iss-partial-closed`;
+    await hub.hub.recordSourceObservation({
+      kind: "tracker",
+      trust: "trusted",
+      coverage: "partial",
+      observation: {
+        sourceInstanceId: WORKSPACE,
+        namespace: TEAM,
+        itemId: "iss-partial-closed",
+        issueKey: "ENG-88",
+        title: "Closed with stale open workflow",
+        state: "closed",
+        workflowState: "queued",
+        closedAtMs: null,
+        issueLabels: [PICKUP_LABEL],
+        blockedBy: [],
+        sourceRevision: 1,
+        observedAtMs: clock.wallMs(),
+      },
+    });
+    const work = hub.hub.pickupWork({
+      partition: LINEAR_PARTITION,
+      repositoryIds: [TEAM],
+      label: PICKUP_LABEL,
+      workIdOf: () => workId,
+    });
+    expect(work.issues).toEqual([]);
+  });
+
+  test("existing dispatcher refuses a Linear pickup offer before claiming it", async () => {
+    let claimed = 0;
+    const events: { event: string; details?: object }[] = [];
+    const attempts = hostAttempts(
+      {
+        config: {
+          repositories: { [REPO]: "/tmp/unused" },
+          registries: {},
+          attempts: "/tmp/unused-attempts",
+          unpublished: "/tmp/unused-unpublished",
+          git: "/usr/bin/git",
+          gh: "/usr/bin/gh",
+          execution: {
+            model: "claude-opus-5-5",
+            effort: "medium",
+            procedure: "do-item",
+            minutes: 10,
+          },
+          harness: {
+            program: "/usr/bin/true",
+            manifestDigest: "a".repeat(64),
+            packageDigest: "b".repeat(64),
+          },
+          isPaused: () => false,
+        } as never,
+        hub: {
+          claim: async () => {
+            claimed += 1;
+            throw new HubFixtureError("must not claim Linear pickup");
+          },
+        } as never,
+        slot: {} as never,
+        ledger: {} as never,
+        finish: async () => undefined,
+        clock: {
+          now: () => 1_765_900_000_000,
+          sleep: async () => undefined,
+        } as never,
+        log: (event, details) =>
+          events.push({ event, ...(details ? { details } : {}) }),
+      },
+      new AbortController().signal,
+    );
+    const result = await attempts.take(
+      {
+        streamSeq: 1,
+        offerId: "offer-linear-1",
+        workId: `issue:${WORKSPACE}:${TEAM}:12`,
+        repo: REPO,
+        actionKind: "pickup",
+        target: { targetKind: "pickup", itemId: "12", baseSha: "a".repeat(40) },
+        evidenceRevision: 1,
+        evaluationGeneration: 1,
+        grantRevision: 1,
+        offerExpiresAtMs: 1_765_900_600_000,
+      },
+      () => undefined,
+    );
+    expect(result).toBe("refused");
+    expect(claimed).toBe(0);
+    expect(events).toContainEqual({
+      event: "not-claimed",
+      details: {
+        workId: `issue:${WORKSPACE}:${TEAM}:12`,
+        reason: "This host reads only GitHub issues for pickup",
+      },
+    });
   });
 });

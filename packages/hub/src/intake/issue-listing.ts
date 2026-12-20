@@ -30,6 +30,8 @@ export type IssueListerOptions = (
   readonly onDefect: OnDefect;
   /** Maximum pages per pass; defaults to 10. */
   readonly maxPages?: number;
+  /** Expected repository binding for a listed namespace, when configurable. */
+  readonly repositoryFor?: (namespace: string) => string | null;
 };
 
 export interface ListingResult {
@@ -132,6 +134,9 @@ export function createIssueLister(options: IssueListerOptions): IssueLister {
         ...listing,
         nowMs: nowMs(),
         since,
+        ...(options.repositoryFor === undefined
+          ? {}
+          : { expectedRepositoryId: options.repositoryFor(repositoryId) }),
       });
       let read = 0;
       for (const captured of due.slice(0, MAX_READS)) {

@@ -366,6 +366,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       reader: linearReader,
       refresher,
       maxPages: 20,
+      repositoryFor: (teamId) => linear.teamRepositories?.[teamId] ?? null,
     });
 
   const pulls =

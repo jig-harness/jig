@@ -15,8 +15,8 @@ function sourceIssue(tx: Queries, workId: string) {
   const row = first<{ repo: string | null; closed: bigint; held: bigint }>(
     tx,
     sql`SELECT i.repo,
-      (i.closed_ms IS NOT NULL OR NOT (i.source_state='open' OR
-        COALESCE(i.workflow IN ('backlogged','queued','in-progress'), 0))) AS closed,
+      (NOT (i.closed_ms IS NULL AND i.source_state IS NOT 'closed' AND
+        COALESCE(i.source_state='open' OR i.workflow IN ('backlogged','queued','in-progress'), 0))) AS closed,
       EXISTS (SELECT 1 FROM item_facet f WHERE f.p=i.p AND f.item=i.item
         AND f.facet='issue-label' AND f.value_text=${HOLD_LABEL}) AS held
       FROM source_item i WHERE i.p=${ref.partition} AND i.item=${ref.item}
