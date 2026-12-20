@@ -19,7 +19,7 @@ export interface PromptPlaces {
 /** What a file of each kind holds; any other is text. */
 const FORMATS: Readonly<Record<string, string>> = {
   patch:
-    "the output of `git diff --binary` against the commit the order names, new files included",
+    "Stage all intended changes, including new files, then save the output of `git diff --cached --binary <base> --` with <base> set to the order's starting commit.",
   "pr-draft":
     'the text of the pull request that another program opens from your patch; JSON, { "title", "body", "draft": true }',
   "review-reply":

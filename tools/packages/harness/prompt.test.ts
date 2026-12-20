@@ -1,6 +1,5 @@
 // What an agent is told to hand over, and what is said of one that ended: its
-// order's files by whether they are due, and its last words without its
-// sign-in.
+// order's files by whether they are due, and its final-output diagnostic.
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,6 +31,12 @@ describe("the instructions of an order", () => {
         );
       expect(kindsAfter(DUE)).toEqual(ruled(true));
       expect(kindsAfter(OPTIONAL)).toEqual(ruled(false));
+      if (kind === "pickup.execute") {
+        expect(prompt).toContain(
+          "Stage all intended changes, including new files",
+        );
+        expect(prompt).toContain("git diff --cached --binary <base> --");
+      }
     },
   );
 });
@@ -39,11 +44,9 @@ describe("the instructions of an order", () => {
 describe("an agent's last words", () => {
   const SIGN_IN = "sign-in-of-the-agent";
   const said = (stdout: string, outputDir = "/none"): string =>
-    lastWords("claude-code", { code: 0, signal: null, stdout }, outputDir, [
-      SIGN_IN,
-    ]);
+    lastWords("claude-code", { code: 0, signal: null, stdout }, outputDir);
 
-  test("say how it ended, what it cost, what it left and what it said", () => {
+  test("report how it ended, what it cost and whether it left output", () => {
     const out = mkdtempSync(join(tmpdir(), "jig-words-"));
     try {
       writeFileSync(join(out, "a.patch"), "x");
@@ -57,7 +60,7 @@ describe("an agent's last words", () => {
         result: "Done.\nI wrote the patch.",
       };
       expect(said(`noise\n${JSON.stringify(result)}\n`, out)).toBe(
-        'claude-code ended with exit code 0 (success, 4 turns, 10 s, $0.05, 1 denied); it left a.patch; its last words: "Done. I wrote the patch."',
+        "claude-code ended with exit code 0 (success, 4 turns, 10 s, $0.05, 1 denied); 1 output entries; agent returned final text",
       );
     } finally {
       rmSync(out, { recursive: true, force: true });
@@ -65,14 +68,31 @@ describe("an agent's last words", () => {
   });
 
   test("are bounded, on one line, and never hold its sign-in", () => {
-    // The cut falls inside the sign-in, which is taken out before it.
-    const tail = "e".repeat(1_000 - 5);
-    const told = said(`\u001b[2J${"b".repeat(5_000)}${SIGN_IN}${tail}`);
-    expect(told).toContain("it left nothing");
-    expect(told).not.toContain(SIGN_IN.slice(-5));
-    expect(told).toContain(tail);
-    expect(told.length).toBeLessThan(1_200);
-    expect(said(`\u001b[2Ja\nb`)).toEndWith('its last words: "[2Ja b"');
-    expect(said("")).toEndWith("it said nothing");
+    const told = said(`\u001b[2J${"b".repeat(5_000)}\n${SIGN_IN}`);
+    expect(told).not.toContain(SIGN_IN);
+    expect(told).not.toContain("\n");
+    expect(told.length).toBeLessThan(200);
+    expect(said("")).toEndWith("no final text");
+  });
+
+  test("summarizes the result without copying free text or filenames", () => {
+    const out = mkdtempSync(join(tmpdir(), "jig-words-"));
+    try {
+      const alternate = Buffer.from(SIGN_IN).toString("base64");
+      writeFileSync(join(out, alternate), "");
+      const told = said(
+        JSON.stringify({
+          type: "result",
+          subtype: `${"x".repeat(195)}${SIGN_IN}`,
+          result: `${alternate} Please run /login`,
+        }),
+        out,
+      );
+      expect(told).not.toContain(alternate);
+      expect(told).not.toContain(`x${SIGN_IN.slice(0, 5)}`);
+      expect(told).toContain("sign-in required");
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
   });
 });

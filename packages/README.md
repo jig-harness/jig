@@ -244,9 +244,9 @@ One session carries one order:
    at their revisions, whether the order lists them or the snapshot of a
    review page does. Files that are missing or not what the order takes are
    refused as `proposal-mismatch`, the agent's failure and not the harness's.
-   For an agent in the isolation, one line on standard error says how it
-   ended, what it cost, which files it left and its last words, at most 1,000
-   characters and without its sign-in.
+   For an isolated agent, one line on standard error reports how it ended,
+   what it cost, the output entry count and a fixed diagnostic for its final
+   output.
 5. Before it proposes, it asks the dispatcher whether the evidence still
    stands. A superseded revision ends the session without a proposal, and
    evidence that says anything else than before is refused.

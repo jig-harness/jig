@@ -199,7 +199,7 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     },
   );
 
-  test("says what an agent without a result said last, and blames the harness for nothing", async () => {
+  test("reports a fixed sign-in diagnostic when the agent left no result", async () => {
     planAgent(suite, {
       stdout: JSON.stringify({
         type: "result",
@@ -215,7 +215,7 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     });
     expectSpawnExit(ran, 1, "an agent that left no result");
     expect(ran.stderr).toContain(
-      'jig: claude-code ended with exit code 0 (success, 1 turns); it left nothing; its last words: "Invalid sign-in [sign-in]. Please run /login"',
+      "jig: claude-code ended with exit code 0 (success, 1 turns); 0 output entries; sign-in required",
     );
     expect(ran.stdout + ran.stderr).not.toContain(SIGN_IN);
   });

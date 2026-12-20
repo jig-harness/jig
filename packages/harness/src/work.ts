@@ -304,8 +304,7 @@ async function runVerified(
   if (!("stdout" in end)) return end;
   if (isolation !== undefined) {
     const { tool, outputDir } = prepared;
-    const secrets = signInsOf(tool.id, process.env);
-    session.say(lastWords(tool.id, end, outputDir, secrets));
+    session.say(lastWords(tool.id, end, outputDir));
   }
   const workspaceEnding = await verifyReadOnlyWorkspace(
     order,
