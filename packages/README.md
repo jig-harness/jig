@@ -100,12 +100,14 @@ and its evidence, starts the agent tool, checks what the tool left and returns
 a proposal. A work order publishes nothing itself and reads no network. For a
 person it runs a skill on [work no hub manages](#without-a-hub), with the
 person's own credentials. Only `jig hub` talks to a hub. No release of it is
-published yet, and no skill starts it yet.
+published yet. The skills start their scripts through it: every script of
+`drive-pr` lives here, in `harness/src/skills/drive-pr/`.
 
 | Command | What it does |
 | --- | --- |
 | `jig run <workflow> [arguments...]` | Runs a skill in the current checkout, once the work is proven [unmanaged](#without-a-hub). |
 | `jig run --request` | The same for another skill: one JSON request on standard input, one JSON answer on standard output. |
+| `jig skill [--cwd <directory>] <skill> <script> [arguments...]` | Runs one script of a skill in the current checkout, or in the directory given. Before it publishes anything, the repository is proven [unmanaged](#without-a-hub) again. |
 | `jig stdio` | One session of the worker protocol on standard input and output. |
 | `jig install ...` | Installs a release after checking its signature. |
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
@@ -810,8 +812,8 @@ owes `typecheck`, `build` and `install-test`, and an internal package owes
 entry lifts one. Each package may read only its own
 directory, those of the workspace packages it declares and the repository
 folders its `package.json` lists in `bundledSources` (`harness` bundles
-`plugin/shared` and `plugin/skills/drive-pr/scripts`, the one source of code
-the skills also load; a bundled source must exist, lie outside `packages/`
+`plugin/shared`, the one source of code the plugin also loads, and the
+scripts of the two skills that drive-pr's scripts start; a bundled source must exist, lie outside `packages/`
 and have a `globalDependencies` glob in `turbo.json`): a build or
 typecheck fails on any file it reads outside them (or on a git-ignored file
 the key does not hold, except an output of a package's `generate` task), and a

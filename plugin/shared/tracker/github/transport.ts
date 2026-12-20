@@ -44,6 +44,10 @@ import {
   graphQLErrorsClass,
 } from "../../outbound/github.ts";
 import { guarded } from "../../outbound/hold.ts";
+import {
+  graphqlPublication,
+  publicationRefusal,
+} from "../../outbound/publication.ts";
 import { retryRead } from "../../outbound/retry.ts";
 import { credentialKey } from "../../outbound/budget.ts";
 import { admitPaced } from "../../outbound/forge-pacing.ts";
@@ -547,6 +551,27 @@ function receivedCutAnswer(
   return cutAnswer(named?.failure ?? status, bound);
 }
 
+/** The refusal of a request that writes where nothing proves the target unmanaged, or `null` to send it. */
+async function unproven(payload: {
+  query: string;
+  variables: Record<string, unknown>;
+}): Promise<Posted | null> {
+  const publishes = graphqlPublication(payload.query, payload.variables, {
+    system: "github",
+    act: "GitHub GraphQL",
+    repositories: [],
+  });
+  if (publishes === null) return null;
+  const refusal = await publicationRefusal(publishes);
+  return refusal === null
+    ? null
+    : {
+        answer: new GitHubApiError(refusal.reason, { code: "unauthorized" }),
+        headers: null,
+        text: "",
+      };
+}
+
 /** One HTTPS request's answer. */
 async function postOnce(
   fetchImpl: typeof fetch,
@@ -629,6 +654,11 @@ async function postOnce(
   return { answer, headers: res.headers, text };
 }
 
+/** `postOnce`, for a request that may be sent. */
+const provenPost = async (
+  ...request: Parameters<typeof postOnce>
+): Promise<Posted> => (await unproven(request[3])) ?? postOnce(...request);
+
 /**
  * One HTTPS request under the credential's budget record (`governance`):
  * paced and admitted before it is sent, its answer recorded after. A request
@@ -691,7 +721,7 @@ export function httpTransport(
             governedPost(
               governance,
               () =>
-                postOnce(
+                provenPost(
                   fetchImpl,
                   url,
                   token,

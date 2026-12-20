@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { siblingSkill } from "../../../shared/consumer.ts";
+import { siblingScript } from "../../../shared/sibling-script.ts";
 /**
  * Print the ordinal of the review round currently being worked on a PR — the
  * mechanical read behind the decline ladder's round bands
@@ -9,7 +10,7 @@ import { siblingSkill } from "../../../shared/consumer.ts";
  *
  * The answer is the pull request's review round: the one head-keyed record
  * every loop working it counts into, kept in `/drive-pr`'s database
- * (`drive-pr/scripts/lib/state/review-rounds.ts`). `await-round.ts` counts a
+ * (`harness:skills/drive-pr/lib/state/review-rounds.ts`). `await-round.ts` counts a
  * round there for the `/resolve-review-comments` continuous path, a drive
  * counts its own rounds there, and the drive's ledger carries the same
  * number. It is read through `drive-state.ts rounds`, spawned by path rather
@@ -45,17 +46,16 @@ import { siblingSkill } from "../../../shared/consumer.ts";
  * shebang only carries the POSIX direct-execution path.
  */
 
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { fail, isDigits, isSafeDigits, runMain } from "../../../shared/cli.ts";
 import { resolvePr, run } from "../../../shared/proc.ts";
 
 /** `drive-state.ts rounds` is a pure read — no lock, no lease, no write. */
-const DRIVE_STATE = join(
-  siblingSkill("drive-pr", import.meta.dirname),
-  "scripts",
-  "drive-state.ts",
-);
+const driveState = (args: string[]): string[] | null =>
+  siblingScript(
+    siblingSkill("drive-pr", import.meta.dirname),
+    "drive-state",
+    args,
+  );
 
 /**
  * Is this answer a round ordinal at all? Canonical positive integer, and
@@ -84,8 +84,9 @@ export function isRoundOrdinal(raw: string): boolean {
  * diagnostic.
  */
 async function reviewRound(pr: string): Promise<[number, string]> {
-  if (!existsSync(DRIVE_STATE)) return [0, ""];
-  const r = await run([process.execPath, DRIVE_STATE, "rounds", pr], {
+  const rounds = driveState(["rounds", pr]);
+  if (rounds === null) return [0, ""];
+  const r = await run(rounds, {
     timeoutSec: 30,
   });
   if (r.code !== 0) {

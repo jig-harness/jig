@@ -20,7 +20,7 @@ import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../lib/test-helpers/fake-program.ts";
 import { byPlatform } from "../../lib/test-helpers/windows-skip.ts";
 import { writeWorkingArtifact } from "./artifact.ts";
-import type { FixtureThread } from "../../plugin/skills/drive-pr/__tests__/drive-pr-harness.ts";
+import type { FixtureThread } from "../drive-pr/__tests__/drive-pr-harness.ts";
 
 const repo = resolve(import.meta.dir, "../..");
 const pwsh = Bun.which("pwsh");
@@ -33,6 +33,16 @@ function ownProcessGroup(): boolean {
     ) === "group"
   );
 }
+/**
+ * The harness run from its sources, with `acme/app` proven unmanaged on a
+ * fake registry before each publication. None is installed here, so each documented
+ * command runs this in place of the plugin's launcher; the launcher itself is
+ * checked with an installed harness in tools/packages/harness.
+ */
+const SKILL_PROGRAM = join(
+  repo,
+  "tools/packages/harness/guarded-skill-program.ts",
+);
 const branch = "feature/SMOKE-999-native-shell";
 const thread: FixtureThread = {
   id: "PRRT_smoke",
@@ -47,15 +57,15 @@ import {readFileSync,writeFileSync,appendFileSync} from 'node:fs';
 const file=process.env.JIG_SMOKE_FORGE; const f=JSON.parse(readFileSync(file,'utf8')); const a=process.argv.slice(2); const value=(flag)=>a[a.indexOf(flag)+1];
 appendFileSync(file+'.calls',JSON.stringify(a)+'\\n');
 const output=(x)=>console.log(typeof x==='string'?x:JSON.stringify(x));
-if(a[0]==='pr'&&a[1]==='create'){ if(!a.includes('--draft')) throw new Error('smoke PR must be draft'); f.created=true;writeFileSync(file,JSON.stringify(f));output('https://github.com/example-org/example-repo/pull/999');}
-else if(a[0]==='repo'&&a[1]==='view'){ if(a.includes('-q')||a.includes('--jq'))output('example-org example-repo');else output({owner:{login:'example-org'},name:'example-repo'}); }
+if(a[0]==='pr'&&a[1]==='create'){ if(!a.includes('--draft')) throw new Error('smoke PR must be draft'); f.created=true;writeFileSync(file,JSON.stringify(f));output('https://github.com/acme/app/pull/999');}
+else if(a[0]==='repo'&&a[1]==='view'){ if(a.includes('-q')||a.includes('--jq'))output('acme app');else output({owner:{login:'acme'},name:'app'}); }
 else if(a[0]==='pr'&&a[1]==='view'){
  if(!f.created)throw new Error('PR has not been opened');
- const p={number:999,state:'OPEN',isDraft:true,headRefOid:f.head,headRefName:f.branch,baseRefOid:f.head,baseRefName:'main',mergeable:'MERGEABLE',mergeStateStatus:'CLEAN',title:'SMOKE-999: native shell',body:'Closes SMOKE-999',labels:[],url:'https://github.com/example-org/example-repo/pull/999',headRepositoryOwner:{login:'example-org'},headRepository:{name:'example-repo'}};
+ const p={number:999,state:'OPEN',isDraft:true,headRefOid:f.head,headRefName:f.branch,baseRefOid:f.head,baseRefName:'main',mergeable:'MERGEABLE',mergeStateStatus:'CLEAN',title:'SMOKE-999: native shell',body:'Closes SMOKE-999',labels:[],url:'https://github.com/acme/app/pull/999',headRepositoryOwner:{login:'acme'},headRepository:{name:'app'}};
  const q=value('-q')??value('--jq'); if(q&&q.startsWith('.'))output(p[q.slice(1)]);else output(p);
 }else if(a[0]==='api'){
  if(a.includes('graphql')){
- const t=f.thread;const node={id:t.id,isResolved:false,isOutdated:false,path:t.path,line:1,startLine:null,diffSide:'RIGHT',startDiffSide:null,comments:{pageInfo:{hasNextPage:false},nodes:t.comments.map(c=>({body:c.body,url:'https://github.com/example-org/example-repo/pull/999#discussion_r1',author:{login:c.author,__typename:'Bot'},authorAssociation:'NONE'}))}};
+ const t=f.thread;const node={id:t.id,isResolved:false,isOutdated:false,path:t.path,line:1,startLine:null,diffSide:'RIGHT',startDiffSide:null,comments:{pageInfo:{hasNextPage:false},nodes:t.comments.map(c=>({body:c.body,url:'https://github.com/acme/app/pull/999#discussion_r1',author:{login:c.author,__typename:'Bot'},authorAssociation:'NONE'}))}};
  output([{data:{repository:{pullRequest:{reviewThreads:{pageInfo:{hasNextPage:false,endCursor:null},nodes:[node]}}}}}]);
  }else{
  const endpoint=a.find(s=>s.startsWith('repos/')); if(!endpoint)throw new Error('unhandled endpoint '+JSON.stringify(a));
@@ -83,6 +93,7 @@ interface Fixture {
   skill: string;
   pickupSkill: string;
   shared: string;
+  harness: string;
   fakeData: string;
   passMarker: string;
   env: NodeJS.ProcessEnv;
@@ -105,6 +116,8 @@ function cleanEnv(): NodeJS.ProcessEnv {
           "GH_REPO",
           "JIG_CONFIG",
           "JIG_CONFIG_ROOT",
+          "JIG_HOME",
+          "JIG_OVERLAY",
         ].includes(key),
     ),
   );
@@ -127,6 +140,7 @@ function fixtureEnvironment(
     DRIVE_PR_HANDOFF_DIR: join(consumer, ".context"),
     DRIVE_PR_MAILBOX_DIR: join(root, "mailbox"),
     JIG_SMOKE_FORGE: join(root, "forge.json"),
+    JIG_TEST_SKILL_PROGRAM: SKILL_PROGRAM,
     JIG_SMOKE_PASSES: join(root, "passes.json"),
     JIG_GH_CACHE: "0",
     DRIVE_PR_MAILBOX_POLL_MS: "50",
@@ -153,6 +167,8 @@ function createFixture(usePowerShell: boolean): Fixture {
   for (const path of [consumer, bin, stateDir, join(root, "home")])
     mkdirSync(path, { recursive: true });
   writeWorkingArtifact(repo, cache);
+  // Laid out as a checkout, the copy runs the harness the tests name.
+  mkdirSync(join(cache, ".git"));
   expect(existsSync(join(cache, "node_modules"))).toBe(false);
   expect(existsSync(join(cache, "plugin/node_modules"))).toBe(false);
   return {
@@ -163,6 +179,7 @@ function createFixture(usePowerShell: boolean): Fixture {
     skill: join(cache, "plugin/skills/drive-pr"),
     pickupSkill: join(cache, "plugin/skills/do-item"),
     shared: join(cache, "plugin/shared/command.ts"),
+    harness: SKILL_PROGRAM,
     fakeData: join(root, "forge.json"),
     passMarker: join(root, "passes.json"),
     env: fixtureEnvironment(root, consumer, bin, stateDir),
@@ -180,11 +197,24 @@ function documented(path: string, match: (line: string) => boolean): string {
 }
 
 function expand(command: string, directory: string): string {
-  return command.replaceAll(
-    /\$\{CLAUDE_SKILL_DIR\}|<skill-dir>/g,
-    directory.replaceAll("\\", "/"),
-  );
+  return command
+    .replace(
+      /"[^"]*\/runtime\/standalone-harness\.ts" --/,
+      `"${SKILL_PROGRAM.replaceAll("\\", "/")}"`,
+    )
+    .replaceAll(
+      /\$\{CLAUDE_SKILL_DIR\}|<skill-dir>/g,
+      directory.replaceAll("\\", "/"),
+    );
 }
+
+/** The arguments that start `script` of drive-pr in the harness. */
+const driveScript = (fixture: Fixture, script: string): string[] => [
+  fixture.harness,
+  "skill",
+  "drive-pr",
+  script,
+];
 
 function execute(fixture: Fixture, argv: string[], command?: string) {
   const fallback = `& ${argv.map((arg) => `'${arg.replaceAll("'", "''")}'`).join(" ")}`;
@@ -229,13 +259,7 @@ function seedConsumer(fixture: Fixture): void {
   git(fixture, "init", "-q", "-b", branch);
   git(fixture, "config", "user.name", "Smoke Test");
   git(fixture, "config", "user.email", "smoke@example.invalid");
-  git(
-    fixture,
-    "remote",
-    "add",
-    "origin",
-    "https://github.com/example-org/example-repo.git",
-  );
+  git(fixture, "remote", "add", "origin", "https://github.com/acme/app.git");
   mkdirSync(join(consumer, ".config"));
   mkdirSync(join(consumer, ".context"));
   writeFileSync(join(consumer, ".gitignore"), ".context/\n");
@@ -329,11 +353,11 @@ function pickup(fixture: Fixture): string {
 }
 
 function capturePickup(fixture: Fixture, token: string): void {
-  const { pickupSkill, skill } = fixture;
+  const { pickupSkill } = fixture;
   const command = expand(
     documented(
       join(pickupSkill, "SKILL.md"),
-      (s) => s.includes("/capture-intent-chain.ts") && s.includes("--pickup"),
+      (s) => s.includes(" capture-intent-chain ") && s.includes("--pickup"),
     ),
     pickupSkill,
   )
@@ -341,7 +365,7 @@ function capturePickup(fixture: Fixture, token: string): void {
     .replace("<pickupId>", token);
   const result = bun(
     fixture,
-    [join(skill, "scripts/capture-intent-chain.ts"), "999", "--pickup", token],
+    [...driveScript(fixture, "capture-intent-chain"), "999", "--pickup", token],
     command,
   );
   expectSpawnExit(result, 0);
@@ -355,7 +379,7 @@ function driverCommand(fixture: Fixture): { argv: string[]; command: string } {
     `import {existsSync,readFileSync,writeFileSync} from 'node:fs';const file=process.env.JIG_SMOKE_PASSES!;const n=existsSync(file)?Number(readFileSync(file,'utf8'))+1:1;writeFileSync(file,String(n));if(n>1){setInterval(()=>{},1000);await new Promise(()=>{});}`,
   );
   const argv = [
-    join(fixture.skill, "scripts/drive.ts"),
+    ...driveScript(fixture, "drive"),
     "999",
     "--bots-only",
     "--keep-draft",
@@ -374,10 +398,10 @@ function driverCommand(fixture: Fixture): { argv: string[]; command: string } {
       documented(
         join(fixture.skill, "references/running.md"),
         (line) =>
-          line.includes("/scripts/drive.ts") && line.includes(" -- claude -p "),
+          line.includes(" drive-pr drive ") && line.includes(" -- claude -p "),
       ),
       fixture.skill,
-    ).split(" -- ")[0] ?? ""
+    ).split(" -- claude")[0] ?? ""
   ).replaceAll("123", "999");
   const command = `${base} --keep-draft --handoff-at never --max-rounds 4 -- bun "${pass.replaceAll("\\", "/")}" 999 --bots-only`;
   return { argv, command };
@@ -387,7 +411,7 @@ function startDriver(fixture: Fixture): Driver {
   const { argv, command } = driverCommand(fixture);
   const dry = bun(
     fixture,
-    [join(fixture.skill, "scripts/drive.ts"), "--dry-run", ...argv.slice(1)],
+    [...driveScript(fixture, "drive"), "--dry-run", ...argv.slice(4)],
     command.replace(" --keep-draft", " --dry-run --keep-draft"),
   );
   expectSpawnExit(dry, 0);
@@ -477,12 +501,14 @@ async function stopDriver(fixture: Fixture, driver: Driver): Promise<void> {
   const example = readFileSync(
     join(fixture.skill, "references/states.md"),
     "utf8",
-  ).match(/bun "<skill-dir>\/scripts\/drives\.ts" --stop <PR>/)?.[0];
+  ).match(
+    /bun "<skill-dir>[^"]*\/standalone-harness\.ts" -- skill drive-pr drives --stop <PR>/,
+  )?.[0];
   if (!example) throw new Error("documented stop command missing");
   expectSpawnExit(
     bun(
       fixture,
-      [join(fixture.skill, "scripts/drives.ts"), "--stop", "999"],
+      [...driveScript(fixture, "drives"), "--stop", "999"],
       expand(example, fixture.skill).replace("<PR>", "999"),
     ),
     0,
@@ -494,10 +520,7 @@ async function stopDriver(fixture: Fixture, driver: Driver): Promise<void> {
     143,
     "stopped driver",
   );
-  const listed = bun(fixture, [
-    join(fixture.skill, "scripts/drives.ts"),
-    "--json",
-  ]);
+  const listed = bun(fixture, [...driveScript(fixture, "drives"), "--json"]);
   expectSpawnExit(listed, 0);
   const rows = JSON.parse(listed.stdout).rows as {
     kind: string;

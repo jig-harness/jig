@@ -5,6 +5,7 @@ import {
   reviewerSelection,
   siblingSkill,
 } from "../../../shared/consumer.ts";
+import { siblingScript } from "../../../shared/sibling-script.ts";
 
 /**
  * Block until the next review round is ready to work, or until the PR
@@ -158,7 +159,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const listUnresolved = join(here, "list-unresolved-threads.ts");
 /** `/drive-pr` — an optional sibling install. */
 const DRIVE_PR_ROOT = siblingSkill("drive-pr", import.meta.dirname);
-const SUMMARY_FINDINGS = join(DRIVE_PR_ROOT, "scripts", "summary-findings.ts");
+/** The command for one of its scripts; for an incomplete install, one that fails. */
+const driveScript = (name: string, args: string[]): string[] =>
+  siblingScript(DRIVE_PR_ROOT, name, args) ??
+  tsArgv(join(DRIVE_PR_ROOT, "scripts", `${name}.ts`), args);
 // Floor for --interval. A zero interval busy-loops against the forge API.
 const MIN_INTERVAL = 5;
 // Consecutive query failures tolerated before giving up. Never "settled".
@@ -289,18 +293,15 @@ async function summaryOnlyFindings(
       : { kind: "error" };
   }
   const started = currentMs();
-  const evidence = await run(
-    tsArgv(join(DRIVE_PR_ROOT, "scripts", "review-head.ts"), [pr, head]),
-    {
-      timeoutSec,
-      stderr: "inherit",
-    },
-  );
+  const evidence = await run(driveScript("review-head", [pr, head]), {
+    timeoutSec,
+    stderr: "inherit",
+  });
   if (evidence.code === 4) return { kind: "waiting" };
   if (evidence.code !== 0) return { kind: "error" };
   const remaining = timeoutSec - (currentMs() - started) / 1000;
   if (remaining < 1) return { kind: "error" };
-  const r = await run(tsArgv(SUMMARY_FINDINGS, [pr, "--json"]), {
+  const r = await run(driveScript("summary-findings", [pr, "--json"]), {
     timeoutSec: remaining,
     stderr: "inherit",
   });

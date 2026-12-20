@@ -103,7 +103,7 @@ test("push-hold hook skips only an unset variable and propagates a failed rechec
     });
     expectSpawnExit(armed, 17);
     expect(armed.stdout.split("\0").filter(Boolean)).toEqual([
-      "plugin/skills/drive-pr/scripts/push-hold-recheck.ts",
+      "packages/harness/src/skills/drive-pr/push-hold-recheck.ts",
     ]);
   }
 });

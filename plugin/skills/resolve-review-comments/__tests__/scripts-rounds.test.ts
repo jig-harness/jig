@@ -88,7 +88,10 @@ describe("await-round.ts review rounds", () => {
       const open = spawnSync(
         process.execPath,
         [
-          join(SCRIPTS, "..", "..", "drive-pr", "scripts", "drive-state.ts"),
+          join(
+            import.meta.dir,
+            "../../../../packages/harness/src/skills/drive-pr/drive-state.ts",
+          ),
           "open-rounds",
           fix.pr,
         ],

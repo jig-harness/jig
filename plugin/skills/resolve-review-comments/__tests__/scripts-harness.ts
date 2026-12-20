@@ -624,11 +624,7 @@ function driveStateDir(): string {
 
 const DRIVE_STATE = join(
   import.meta.dir,
-  "..",
-  "..",
-  "drive-pr",
-  "scripts",
-  "drive-state.ts",
+  "../../../../packages/harness/src/skills/drive-pr/drive-state.ts",
 );
 
 /** `drive-state.ts <args>` against the suite's throwaway drive database, from the probes' repo. */

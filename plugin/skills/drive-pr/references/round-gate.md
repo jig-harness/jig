@@ -140,7 +140,7 @@ Then:
   fix CI. Work in this order:
   1. Compare the earlier attempts with the failure: read the driver log and the
      commits the previous repair passes pushed or left (`git log`,
-     `bun "<skill-dir>/scripts/drive-state.ts" get`), then the logs of the
+     `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state get`), then the logs of the
      runs and statuses the variables name, as `ci-repair` reads them. Say what
      each attempt assumed and why the failure survived it.
   2. Track the recurring cause as one tracker issue through
@@ -190,7 +190,7 @@ Then:
   missing, so write it even when the repair needs a person: say so in
   `diagnosis` and push nothing.
 
-- **`conflict-resolve`** — run § 5's `bun "<skill-dir>/scripts/base-sync.ts" --json`.
+- **`conflict-resolve`** — run § 5's `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr base-sync --json`.
   It merges an advanced base after a successful fetch, even on a clean tree, as
   [`/jig:resolve-conflicts`](../../resolve-conflicts/SKILL.md) Step 1 makes that
   merge: the branch's own changelog edits are converted and committed where the
@@ -264,7 +264,7 @@ required for a verdict or pass continue on their existing schedule.
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/scripts/drive-status.ts" [PR] --json --once --bump-attempt
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-status [PR] --json --once --bump-attempt
 ```
 
 Proceed only on exit `0`. Anything else is the answer for *this* gate's own
@@ -485,8 +485,8 @@ The script is still called directly for the jobs a gate on one PR cannot do:
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/scripts/reconcile-replied-threads.ts" [PR] [--dry-run]
-bun "<skill-dir>/scripts/reconcile-replied-threads.ts" --all-open --bots-only
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr reconcile-replied-threads [PR] [--dry-run]
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr reconcile-replied-threads --all-open --bots-only
 ```
 
 `--all-open` sweeps every open PR in one call, which is the answer to a PR
@@ -524,8 +524,8 @@ that key's accepting verdict in the current review round.
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/scripts/portable.ts" enumerate-threads [PR] [--bots-only]
-bun "<skill-dir>/scripts/portable.ts" enumerate-summary [PR]
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr portable enumerate-threads [PR] [--bots-only]
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr portable enumerate-summary [PR]
 ```
 
 Ensure Bun is on `PATH` before invoking the commands. Each operation runs its

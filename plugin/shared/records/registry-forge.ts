@@ -24,7 +24,7 @@ const MERGE_READY_KEY = /^merge-ready:[0-9a-f]{7,64}$/;
 /** A sent answer's key: the parked item it answers, on the pull request its comment is on. */
 const ANSWER_KEY = /^answer:\S+$/;
 
-const DRIVE = "skills/drive-pr/scripts/";
+const DRIVE = "harness:skills/drive-pr/";
 const STATE = `${DRIVE}lib/state/`;
 const RRC = "skills/resolve-review-comments/scripts/";
 const REFLECT = "skills/reflect/scripts/";

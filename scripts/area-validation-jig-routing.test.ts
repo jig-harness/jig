@@ -27,24 +27,24 @@ test("on Jig's catalog negative controls still select real importers, drive-pr s
   ).not.toContain(`${"packages"}/dispatcher/replay/route-work-order.test.ts`);
   // 2. Real drive-pr tests spawning drive.ts.
   const driveReach = testReach(
-    [`plugin/skills/drive-pr/scripts/${"drive"}.ts`],
+    [`packages/harness/src/skills/drive-pr/${"drive"}.ts`],
     tracked,
     cachedReader,
   ).tests;
   expect(driveReach).toContain(
-    "plugin/skills/drive-pr/__tests__/actor.test.ts",
+    "tools/drive-pr/__tests__/drive-pr-drive-entry.test.ts",
   );
   expect(
-    driveReach.filter((t) => t.startsWith("plugin/skills/drive-pr/")).length,
+    driveReach.filter((t) => t.startsWith("tools/drive-pr/")).length,
   ).toBeGreaterThan(MAX_NARROW_SEPARATE_TESTS);
   // 3. An injected cross-boundary import from plugin into packages/ still reaches.
   const hubMain = pkgFile("hub", "src/main.ts");
-  const injected = "plugin/skills/drive-pr/__tests__/injected-boundary.test.ts";
+  const injected = "tools/drive-pr/__tests__/injected-boundary.test.ts";
   const injectedReach = testReach([hubMain], [...tracked, injected], (file) =>
     // Rooted from the test's directory, without the extension, so only import
     // resolution (not the text matcher) can reach it.
     file === injected
-      ? `import "../../../../${hubMain.replace(/\.ts$/, "")}";\n`
+      ? `import "../../../${hubMain.replace(/\.ts$/, "")}";\n`
       : cachedReader(file),
   );
   expect(injectedReach.tests).toContain(injected);

@@ -21,11 +21,7 @@ import { copySkillScripts } from "./scripts-harness.ts";
 const SCRIPT = join(import.meta.dir, "..", "scripts", "current-round.ts");
 const DRIVE_STATE = join(
   import.meta.dir,
-  "..",
-  "..",
-  "drive-pr",
-  "scripts",
-  "drive-state.ts",
+  "../../../../packages/harness/src/skills/drive-pr/drive-state.ts",
 );
 describe("isRoundOrdinal", () => {
   it("accepts a counted round", () => {

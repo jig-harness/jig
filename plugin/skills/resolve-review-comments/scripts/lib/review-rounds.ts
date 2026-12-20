@@ -2,7 +2,7 @@
  * This loop's half of the review round counter: `await-round.ts` counts a
  * round when one becomes ready, and settles the rounds when the pull request
  * converges. The count lives in `/drive-pr`'s database, one record per pull
- * request shared with the drive (`drive-pr/scripts/lib/state/review-rounds.ts`),
+ * request shared with the drive (`harness:skills/drive-pr/lib/state/review-rounds.ts`),
  * reached through its state script's unleased verbs (`count-round`,
  * `open-rounds`, `settle-rounds`), spawned by path rather than imported: the
  * import direction is `/drive-pr` → this skill, and a standalone install of
@@ -20,14 +20,11 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { isDigits } from "../../../../shared/cli.ts";
 import { siblingSkill } from "../../../../shared/consumer.ts";
+import { siblingScript } from "../../../../shared/sibling-script.ts";
 import { isRecord } from "../../../../shared/guards.ts";
-import { run, tsArgv } from "../../../../shared/proc.ts";
+import { run } from "../../../../shared/proc.ts";
 
-const DRIVE_STATE = join(
-  siblingSkill("drive-pr", join(import.meta.dirname, "..")),
-  "scripts",
-  "drive-state.ts",
-);
+const DRIVE_PR = siblingSkill("drive-pr", join(import.meta.dirname, ".."));
 
 /**
  * `/jig:reflect`'s capture helper, beside this skill in the plugin: absent
@@ -47,8 +44,9 @@ const REFLECT_CAPTURE = join(
 
 /** A review round verb's output, `null` when there is no `/drive-pr` or the verb failed (announced). */
 async function roundVerb(args: string[]): Promise<string | null> {
-  if (!existsSync(DRIVE_STATE)) return null;
-  const r = await run(tsArgv(DRIVE_STATE, args), {
+  const verb = siblingScript(DRIVE_PR, "drive-state", args);
+  if (verb === null) return null;
+  const r = await run(verb, {
     stderr: "inherit",
     timeoutSec: 60,
   });

@@ -3155,7 +3155,8 @@ make, use the entry's term instead.
 
 - **Standalone harness** — the `jig` program installed once on a machine,
   apart from the *plugin* and with its own releases, to carry out work orders
-  for the *dispatcher* and to run a skill for a person on work no hub manages.
+  for the *dispatcher*, and to run a skill, or one script of a skill, for a
+  person on work no hub manages.
   Such a run needs no *marketplace*, dispatcher or hub. The plugin's launcher starts
   it only after checking it against the *installation record*. No release is
   published yet. Not the *agent harness*, which runs the model
@@ -4550,7 +4551,7 @@ make, use the entry's term instead.
 - **ETag** — a version tag a web service returns with a resource. Sending it back
   on the next request lets the service answer "not modified" at no quota cost,
   which is how Jig's polling loops watch an idle pull request cheaply
-  ([conditional reads](plugin/skills/drive-pr/scripts/lib/gh-conditional.ts)).
+  ([conditional reads](packages/harness/src/skills/drive-pr/lib/gh-conditional.ts)).
 - **Observed read** — a drive pass's read of a pull-request resource that only
   informs what the pass reports, as opposed to a read that authorizes a write,
   which always asks the service afresh. Within one evaluation every part of the

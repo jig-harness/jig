@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { argumentValue } from "./lib/argv.ts";
 import { siblingSkill } from "../../../shared/consumer.ts";
+import { siblingScript } from "../../../shared/sibling-script.ts";
 /**
  * Drive resolve-review-comments passes until the PR converges — from ANY agent
  * harness.
@@ -63,7 +64,6 @@ import { siblingSkill } from "../../../shared/consumer.ts";
  *      (propagated verbatim from await-round.ts)
  */
 
-import { lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -88,11 +88,6 @@ const awaitRound = join(here, "await-round.ts");
  * is deliberately synced without.
  */
 const DRIVE_PR_ROOT = siblingSkill("drive-pr", import.meta.dirname);
-const RELEASE_SESSIONLESS_LEASE = join(
-  DRIVE_PR_ROOT,
-  "scripts",
-  "release-sessionless-lease.ts",
-);
 
 /**
  * Hand this tree's tier-3 lease back, because this loop will spawn no further
@@ -202,26 +197,18 @@ const RELEASE_SESSIONLESS_LEASE = join(
  * problem, not with a lease release.
  */
 async function releaseSessionlessLease(pr: string): Promise<void> {
-  try {
-    // `lstat`, matching `reply-to-thread.ts`'s probe for its sibling script,
-    // though the stakes invert: there, only a positively-confirmed ENOENT may
-    // skip a fence, so `existsSync` conflating absence with an indeterminate
-    // failure was a fail-open. Here EVERY unreadable answer skips anyway, so
-    // this is instrument consistency rather than a load-bearing distinction —
-    // and the file itself is probed, not the skill root, because an incomplete
-    // `/drive-pr` has nothing to release with either.
-    lstatSync(RELEASE_SESSIONLESS_LEASE);
-  } catch {
-    return;
-  }
+  // Nothing to release with: no `/drive-pr` beside this skill, or an
+  // incomplete one.
+  const release = siblingScript(DRIVE_PR_ROOT, "release-sessionless-lease", [
+    "--pr",
+    pr,
+    "--what",
+    "converge.ts (loop exit)",
+  ]);
+  if (release === null) return;
   try {
     const r = await run(
-      tsArgv(RELEASE_SESSIONLESS_LEASE, [
-        "--pr",
-        pr,
-        "--what",
-        "converge.ts (loop exit)",
-      ]),
+      release,
       // Bounded well below the state mutex's own ceiling
       // (`LOCK_ACQUIRE_MAX_SEC`, 300s). A wait that long means something in this
       // tree is actively mutating drive state, in which case declining to

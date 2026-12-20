@@ -4,7 +4,7 @@
  */
 import { plain, type RecordKind } from "./registry-kind.ts";
 
-const DRIVE = "skills/drive-pr/scripts/";
+const DRIVE = "harness:skills/drive-pr/";
 const STATE = `${DRIVE}lib/state/`;
 
 export const TREE: RecordKind[] = [

@@ -31,7 +31,10 @@ directory containing this `SKILL.md`. Claude Code fills it in. In any other
 harness, replace it with that path yourself before running a command: a shell
 would expand the unset variable to an empty string. The reference files under
 `references/` write the same directory as `<skill-dir>`. Sibling skills are
-reached the same way, e.g. `${CLAUDE_SKILL_DIR}/../drive-pr/scripts/drive.ts`.
+reached the same way, e.g. `${CLAUDE_SKILL_DIR}/../changelog/scripts/check.ts`;
+drive-pr's scripts run in Jig's standalone harness, through
+`${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts -- skill drive-pr <script>`,
+which says how to install it when it is missing.
 
 Run every command from the root of the repository the issue belongs to. Never
 `cd` into the skill directory: the scripts find the repository and its
@@ -214,7 +217,7 @@ bun "${CLAUDE_SKILL_DIR}/scripts/intent-chain.ts" --input intent-chain-input.jso
 Retain `pickupId` for `capture-intent-chain.ts` after opening the PR:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/capture-intent-chain.ts" <PR> --pickup <pickupId>
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr capture-intent-chain <PR> --pickup <pickupId>
 ```
 
 A non-zero exit never blocks work; report it and continue. Session-copy
@@ -354,7 +357,7 @@ pre-flight.
    remains):
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/arm-drive.ts" <PR>
+   bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr arm-drive <PR>
    ```
 
    Always emit `command`, model, permission mode, and verified observability

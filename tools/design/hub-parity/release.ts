@@ -346,7 +346,7 @@ function commandWorkflow(
   };
 }
 
-function observeSkill(
+export function observeSkill(
   plugin: string,
   name: string,
   clean: (text: string) => string,

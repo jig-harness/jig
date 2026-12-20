@@ -94,14 +94,11 @@ import {
   SEVERITY_UNKNOWN,
 } from "../../../shared/review-threads/ladder.ts";
 import { type RunResult, resolvePr, run } from "../../../shared/proc.ts";
+import { skillArgv } from "../../../shared/skill-program.ts";
 
-const DRIVE_STATE = join(
-  import.meta.dirname,
-  "../../drive-pr/scripts/drive-state.ts",
-);
 const CURRENT_ROUND = join(import.meta.dirname, "current-round.ts");
 
-/** The exact tokens `severityOf` (drive-pr/scripts/summary-findings.ts) can
+/** The exact tokens `severityOf` (harness:skills/drive-pr/summary-findings.ts) can
  * produce — a malformed value (`urgent`, a typo) must not silently reach the
  * ladder as if it were a real severity: an unrecognised token abstains rather
  * than going through fail_open.inert_when_unknown's louder inert path, which
@@ -375,7 +372,7 @@ async function main(): Promise<number> {
   for (const line of verdict.anomalies) console.error(`triage-ladder: ${line}`);
   if (key !== "") {
     const saved = await run(
-      [process.execPath, DRIVE_STATE, "record-ladder", pr],
+      skillArgv("drive-pr", "drive-state", ["record-ladder", pr]),
       {
         stdin: JSON.stringify({
           key,

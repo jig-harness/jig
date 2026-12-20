@@ -10,6 +10,7 @@ import {
   PROVISIONAL_MARKER_PRODUCER_ENV,
 } from "../../../shared/reply-markers.ts";
 import { siblingSkill } from "../../../shared/consumer.ts";
+import { siblingScript } from "../../../shared/sibling-script.ts";
 /**
  * Reply IN-THREAD on a review thread, keyed off its GraphQL node id — the SAME
  * id that drives resolve-thread.ts (one id for both actions, per
@@ -319,6 +320,15 @@ function assertNoDriveContext(): void {
 }
 
 async function assertPostAllowed(): Promise<void> {
+  const fence = siblingScript(DRIVE_PR_ROOT, "assert-post-allowed", [
+    "--what",
+    "reply-to-thread.ts (drive lease)",
+  ]);
+  return fence === null ? withoutFence() : runFence(fence);
+}
+
+/** Returns only for a standalone install of this skill; every other way to have no fence refuses. */
+function withoutFence(): void {
   // `lstat`, not `existsSync`: the latter reports `false` for confirmed
   // absence AND for every indeterminate failure alike — a broken symlink at
   // this exact path, an ancestor that became unsearchable — so it cannot tell
@@ -418,27 +428,23 @@ async function assertPostAllowed(): Promise<void> {
       "the fence.",
     );
   }
-  if (!existsSync(ASSERT_POST_ALLOWED)) {
-    fail(
-      1,
-      `reply-to-thread: /drive-pr is installed here but its lease fence is missing:`,
-      `  ${ASSERT_POST_ALLOWED}`,
-      "",
-      "Refusing to post. A drive may be running in this working tree, and the one",
-      "check that would say so is not there — so posting would be the unfenced",
-      "behaviour the fence prevents, reinstated silently by a broken install.",
-      "",
-      "Restore the file, or remove the /drive-pr skill entirely if you mean to run",
-      "without the fence.",
-    );
-  }
+  fail(
+    1,
+    `reply-to-thread: /drive-pr is installed here but its lease fence is missing:`,
+    `  ${ASSERT_POST_ALLOWED}`,
+    "",
+    "Refusing to post. A drive may be running in this working tree, and the one",
+    "check that would say so is not there — so posting would be the unfenced",
+    "behaviour the fence prevents, reinstated silently by a broken install.",
+    "",
+    "Restore the file, or remove the /drive-pr skill entirely if you mean to run",
+    "without the fence.",
+  );
+}
+
+async function runFence(fence: string[]): Promise<void> {
   const r = await run(
-    [
-      process.execPath,
-      ASSERT_POST_ALLOWED,
-      "--what",
-      "reply-to-thread.ts (drive lease)",
-    ],
+    fence,
     // Comfortably ABOVE the fence's own inner deadlines — it makes up to two
     // `git` calls, each bounded by `$GIT_CALL_TIMEOUT` (30s default), so a
     // tighter bound here would fire first and replace the fence's specific
@@ -628,7 +634,7 @@ async function postReply(threadId: string, postBody: string): Promise<number> {
   return 0;
 }
 
-async function main(): Promise<number> {
+export async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   const threadId = replyTarget(argv);
   const options = replyOptions(argv);

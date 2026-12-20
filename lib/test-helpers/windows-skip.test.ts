@@ -296,10 +296,7 @@ test("asserts with the value", () => {
 // that run on Windows skip a whole test through skipsOnWindows and branch
 // inside a test through exceptOnWindows or byPlatform, which say why.
 describe("the drive-pr and do-item suites branch on Windows only through the helpers", () => {
-  const dirs = [
-    "plugin/skills/drive-pr/__tests__",
-    "plugin/skills/do-item/__tests__",
-  ];
+  const dirs = ["tools/drive-pr", "plugin/skills/do-item/__tests__"];
   const files = dirs.flatMap((dir) =>
     readdirSync(join(root, dir))
       .filter((name) => name.endsWith(".ts"))

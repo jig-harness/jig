@@ -48,7 +48,7 @@ import {
 } from "../decision-card.ts";
 
 /** The record's kind in the records registry. */
-export const ANSWER_KIND = "drive-answer";
+const ANSWER_KIND = "drive-answer";
 /** The hidden marker the record sits in. */
 const ANSWER_MARKER = "jig-send-answer";
 const ANSWER_OPEN = `<!-- ${ANSWER_MARKER}`;

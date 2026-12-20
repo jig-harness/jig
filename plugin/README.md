@@ -222,10 +222,12 @@ script for that shell.
 
 The [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
 is a `jig` program installed once on the machine, apart from the plugin and
-with releases of its own. It is meant to take over the local work the plugin's
-scripts do today, so that the copy each agent tool keeps of the plugin can stay
-small. No release of it is published yet and no skill starts it, so there is
-nothing to install. The plugin carries the launcher that will start it:
+with releases of its own. It takes over the local work of the plugin's
+scripts, so that the copy each agent tool keeps of the plugin can stay small.
+The scripts of `drive-pr` are in it, and every skill that runs one of them
+starts it there with `skill drive-pr <script>`; `drive-pr` therefore needs the
+harness installed. No release of it is published yet. The plugin carries the
+launcher that starts it:
 
 ```sh
 bun --no-env-file --config=<plugin>/runtime/bunfig.toml \

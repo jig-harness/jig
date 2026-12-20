@@ -555,7 +555,7 @@ function rangeOf(options: Options): Range {
   };
 }
 
-async function main(): Promise<number> {
+export async function main(): Promise<number> {
   const options = parseArgs(process.argv.slice(2));
   if (typeof options === "string") fail(2, `history: ${options}`, USAGE);
   const catalog = options.proposeSerialize ? configuredCatalog() : null;

@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { Defect } from "../../../shared/errors.ts";
 import { runMain } from "../../../shared/cli.ts";
 import { siblingSkill } from "../../../shared/consumer.ts";
+import { siblingScript } from "../../../shared/sibling-script.ts";
 import { run } from "../../../shared/proc.ts";
 
 export async function enumerateThreads(
@@ -31,14 +32,17 @@ export async function enumerateThreads(
       throw new Defect("drive context exists but the drive skill is missing");
     return { code: 0, stdout: listed.stdout };
   }
-  const labelled = await execute(
-    [
-      process.execPath,
-      join(driveRoot, "scripts/self-inflicted.ts"),
-      ...argv.filter((arg) => /^\d+$/.test(arg)),
-    ],
-    { timeoutSec: 120, stdin: listed.stdout, stderr: "inherit" },
+  const label = siblingScript(
+    driveRoot,
+    "self-inflicted",
+    argv.filter((arg) => /^\d+$/.test(arg)),
   );
+  if (label === null) throw new Defect("the drive skill is incomplete");
+  const labelled = await execute(label, {
+    timeoutSec: 120,
+    stdin: listed.stdout,
+    stderr: "inherit",
+  });
   return {
     code: labelled.code,
     stdout: labelled.code === 0 ? labelled.stdout : "",

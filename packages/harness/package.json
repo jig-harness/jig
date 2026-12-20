@@ -13,7 +13,8 @@
   },
   "bundledSources": [
     "plugin/shared",
-    "plugin/skills/drive-pr/scripts"
+    "plugin/skills/resolve-conflicts/scripts",
+    "plugin/skills/resolve-review-comments/scripts"
   ],
   "scripts": {
     "typecheck": "bun ../../tools/packages/task.ts typecheck",

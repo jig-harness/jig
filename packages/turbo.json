@@ -30,7 +30,8 @@
     "plugin/shared/yaml.ts",
     "plugin/shared/vendor/js-yaml.mjs",
     "plugin/shared/**",
-    "plugin/skills/drive-pr/scripts/**"
+    "plugin/skills/resolve-conflicts/scripts/**",
+    "plugin/skills/resolve-review-comments/scripts/**"
   ],
   "globalEnv": ["JIG_PACKAGES_PLATFORM"],
   "tasks": {

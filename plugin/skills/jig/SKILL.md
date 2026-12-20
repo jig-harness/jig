@@ -44,7 +44,7 @@ version's tag, `https://github.com/jig-harness/jig/blob/v<version>/…`.
 | What a practice module says (M0, M7, …) or what a term means          | `modules/` and `GLOSSARY.md` at the version's tag                                                                                                                      |
 | The `jig` command, and the machine tools (`jig gc`, `jig budget`)     | `<plugin>/README.md`: "The `jig` command" (install, upgrade, doctor), then the sections named after each tool                                                  |
 | A skill missing, a configuration error, old behaviour after an update | `jig doctor`, which names the command that fixes each failure, then `<plugin>/README.md`, section "Troubleshooting"                                                    |
-| Where a piece of work stands, and what waits on a person              | The drive ledger comment on its pull request, and `bun <plugin>/skills/drive-pr/scripts/drives.ts` for the drives of this clone                                        |
+| Where a piece of work stands, and what waits on a person              | The drive ledger comment on its pull request, and `bun <plugin>/runtime/standalone-harness.ts -- skill drive-pr drives` for the drives of this clone                                        |
 
 ## Which skill
 

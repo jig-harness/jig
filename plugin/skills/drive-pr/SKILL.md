@@ -71,10 +71,18 @@ harness, replace it with that path yourself before running a command: a shell
 would expand the unset variable to an empty string. The reference files under
 `references/` write the same directory as `<skill-dir>`.
 
+This skill's scripts run in Jig's
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
+a program installed apart from this plugin. `runtime/standalone-harness.ts`
+in the commands below starts it, with the script's name after `skill drive-pr`;
+`drive.ts` in this text is the script `drive`, and a path starting with
+`harness:` is in the harness's source. Exit `4` from that command before the
+script starts means the harness is missing or cannot be trusted: its message
+says how to install it, and nothing here runs without it.
+
 Run every command from the root of the repository whose pull request you are
-driving. Never `cd` into the skill directory: the scripts find the repository,
-its configuration and the sibling `resolve-review-comments` skill from the
-working directory and from their own location.
+driving. Never `cd` into the skill directory: the scripts find the repository
+and its configuration from the working directory.
 
 The repository's values (reviewer, base branch, validation plan, change-area
 catalog, draft handling) are optional fields in `.config/jig.yaml`, each with
@@ -150,7 +158,7 @@ The full procedure, with every exit, is in
 
 1. **Resolve the PR** from the argument (number, `owner/name#N` or URL), else
    the current branch's; refuse rather than guess.
-2. **Place the drive**: `bun "${CLAUDE_SKILL_DIR}/scripts/attach-pr.ts" <PR> --place`.
+2. **Place the drive**: `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr attach-pr <PR> --place`.
    Exit `0` prints the `tree` to arm in; any other exit is reported and stops
    the arm (`4`: you are a pass, go to § Driver pass).
 3. **Refuse an uncleared human checkpoint**: for every issue the PR closes or
@@ -160,7 +168,7 @@ The full procedure, with every exit, is in
 4. **Arm the driver**:
 
    ```bash
-   bun --cwd "<tree>" "${CLAUDE_SKILL_DIR}/scripts/arm-drive.ts" <PR>
+   bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill --cwd "<tree>" drive-pr arm-drive <PR>
    ```
 
    It prints `command`, the driver's one-line start command,
@@ -193,8 +201,8 @@ wait as often as the ceiling requires, inside this turn. Forward the round's
 own flags (`--bots-only` when the round is driven `--bots-only`):
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/foreground-wait.ts" launch -- bun "${CLAUDE_SKILL_DIR}/scripts/finish-round.ts" --bots-only
-bun "${CLAUDE_SKILL_DIR}/scripts/foreground-wait.ts" wait
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr foreground-wait launch -- bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr finish-round --bots-only
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr foreground-wait wait
 ```
 
 `wait` exits `0` (done), `30` (failed; `command-exit: N` keeps its status),
@@ -240,7 +248,7 @@ Set, it names a repair round (`ci-repair`, `ci-diagnose`,
 **exact** — Run the gate first and obey its result; the script owns liveness and convergence.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/drive-status.ts" [PR] --json --once --bump-attempt
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr drive-status [PR] --json --once --bump-attempt
 ```
 
 Proceed only on exit `0`. Anything else is the answer for *this* gate's own
@@ -256,8 +264,8 @@ advisory fields (`reflectDue`, `structuralEscalationDue`) for § 3
 **exact** — Run both enumerations and preserve enumeration failures and measurement semantics.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/portable.ts" enumerate-threads [PR] [--bots-only]
-bun "${CLAUDE_SKILL_DIR}/scripts/portable.ts" enumerate-summary [PR]
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr portable enumerate-threads [PR] [--bots-only]
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr portable enumerate-summary [PR]
 ```
 
 A failed enumeration stops the round. Never act on a human thread in a
@@ -274,7 +282,7 @@ the agent's decisions are the outcome, the fix and the reason. Fix what is
 accepted, then reply and record in one call:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file .context/scratch/thread-reply.md -- bun "${CLAUDE_SKILL_DIR}/scripts/triage-thread.ts" <threadId> [PR]
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file .context/scratch/thread-reply.md -- bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread <threadId> [PR]
 ```
 
 A summary-only finding is held through `drive-state.ts`'s `hold` verb as a finding. When
@@ -306,7 +314,7 @@ Park only under the registry's classes
 decision as a record:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file .context/scratch/park-decision.json -- bun "${CLAUDE_SKILL_DIR}/scripts/drive-state.ts" park [PR] --key <key> --kind <thread|finding> --class <class>
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file .context/scratch/park-decision.json -- bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state park [PR] --key <key> --kind <thread|finding> --class <class>
 ```
 
 Answer forms, unparking and rulings: [§ 4 in full](references/round-triage.md#4-park-what-needs-a-human).
@@ -322,8 +330,8 @@ Step 1 makes that merge: its pre-merge changelog conversion first where the
 repository opted in, then its merge base.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/base-sync.ts" [PR] --json
-bun "${CLAUDE_SKILL_DIR}/scripts/round-plan.ts" [PR]
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr base-sync [PR] --json
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr round-plan [PR]
 ```
 
 The agent's decision is the verification fit: judge the plan against the
@@ -338,7 +346,7 @@ Commit the validated tree, the message read from a file. Re-read any held
 item this pass did not hold against its own finding first. Then:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/finish-round.ts" [PR]
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr finish-round [PR]
 ```
 
 **In a driver pass, never background either one.** Run the commit and the
@@ -360,7 +368,7 @@ From the round `pull_requests.mark_ready` declares, except in a repair round
 or under `--keep-draft`:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/mark-ready.ts" [PR] --round N --reason "round N completed"
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr mark-ready [PR] --round N --reason "round N completed"
 ```
 
 Merge-readiness and Orca's board: [§ 7 in full](references/round-validate.md#7-mark-the-pr-ready-for-review).
@@ -375,14 +383,14 @@ Record each decision taken without a person (`drive-state.ts`'s
 its narrative with the step that refused, its exit and what would unblock it:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/drive-state.ts" handoff [PR]
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state handoff [PR]
 ```
 
 Under a driver, the last act is the round report, a `closing-report/v1`
 record written to `.context/scratch/round-report.json`:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/round-report.ts" .context/scratch/round-report.json
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr round-report .context/scratch/round-report.json
 ```
 
 Fields and limits: [§ 8 in full](references/round-validate.md#8-report-and-hand-off).
@@ -399,7 +407,7 @@ Fields and limits: [§ 8 in full](references/round-validate.md#8-report-and-hand
 
 **exact** — With no dispatcher and no hub, a person drives an unmanaged pull
 request with the local loop instead of the driver:
-`bun "${CLAUDE_SKILL_DIR}/scripts/drive-local.ts" <PR> [--max-rounds N] [--model M] [--pass-args "W"] [--dry-run]`.
+`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr drive-local <PR> [--max-rounds N] [--model M] [--pass-args "W"] [--dry-run]`.
 Each round it reads the pull request and runs one
 [round task](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#round-task),
 in this order: conflict repair, CI repair, review comments. It publishes the
@@ -414,7 +422,7 @@ own. Its exits are the driver's (`0` converged, `5` not open, `6` round
 budget spent, `8` parked, `11` or `13` held by another session or tree, `18`
 stopped; the script's header lists them all). Its exit `0` means no conflict,
 no failed or pending check and no unresolved thread on the head it last
-read, not the driver's certified convergence. `scripts/round-task.ts` runs one round task from a work-order frame
+read, not the driver's certified convergence. `harness:skills/drive-pr/round-task.ts` runs one round task from a work-order frame
 on stdin, the entry point a dispatcher calls.
 
 ### The drive mailbox
@@ -422,7 +430,7 @@ on stdin, the entry point a dispatcher calls.
 **judgment** — Choose the authorized note/directive for the situation; directive enforcement and the exact CLI forms are fixed.
 
 The one way to steer or stop a running headless drive is its mailbox
-(`scripts/mailbox.ts`): notes and directives (`pause`, `hold-push`, `stop`,
+(`harness:skills/drive-pr/mailbox.ts`): notes and directives (`pause`, `hold-push`, `stop`,
 `resume`). Its forms and what the drive does with each are in
 [references/session.md § The drive mailbox](references/session.md#the-drive-mailbox).
 

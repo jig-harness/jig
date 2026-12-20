@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { enumerateThreads } from "../scripts/enumerate-threads.ts";
@@ -29,7 +29,8 @@ test("enumeration does not label or publish a failed producer's partial stream",
 test("enumeration feeds literal NDJSON to the labeler and propagates its failure", async () => {
   const dir = mkdtempSync(join(tmpdir(), "jig-enumerate-"));
   try {
-    mkdirSync(join(dir, "drive-pr"));
+    mkdirSync(join(dir, "drive-pr/scripts"), { recursive: true });
+    writeFileSync(join(dir, "drive-pr/scripts/self-inflicted.ts"), "");
     let calls = 0;
     const stream = '{"body":"`code` $(literal) $HOME"}\n';
     const execute: typeof run = async (argv, options) => {

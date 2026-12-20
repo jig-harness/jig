@@ -291,7 +291,7 @@ mergeable pull request is a class the tick reports and leaves alone, a
 drive a person or another machine runs is not on the page either, and
 nothing tells work that settles by itself from work that waits on a
 person. [design/dispatch-board.md](dispatch-board.md) has how it works:
-one predicate, `plugin/skills/drive-pr/scripts/lib/merge-ready.ts`, which
+one predicate, `packages/harness/src/skills/drive-pr/lib/merge-ready.ts`, which
 the tick, `announce-merge-ready.ts` and `jig ask` all call, places a converged pull
 request in a lane of Ready to merge (merge now, with a merge command pinned
 to the verified head and built only from values of a strict form; approve
@@ -1361,7 +1361,7 @@ A tool that reviews what a pull request does to the repository's
 dependencies (Socket is one) reports through a check run and one summary
 comment, and raises no review thread. The loop's CI verdict already counts
 that check run like any other non-reviewer check (`ciVerdictOf` in
-`plugin/skills/drive-pr/scripts/lib/status/evidence.ts`), so a failing one
+`packages/harness/src/skills/drive-pr/lib/status/evidence.ts`), so a failing one
 reads as failing CI whether or not the repository requires it; what the loop
 does not do is read the alerts as findings
 ([AI reviewers](../plugin/EXTENDING.md#ai-reviewers) says why). What it will

@@ -41,7 +41,7 @@ import {
 } from "../../../plugin/shared/records/marker-shapes.ts";
 import { REFLECTION_EVENT_SHAPE } from "../../../plugin/shared/reflection/event-shapes.ts";
 import { FOOTPRINT_SHAPE } from "../../../plugin/shared/footprint.ts";
-import { LEDGER_PAYLOADS } from "../../../plugin/skills/drive-pr/scripts/lib/state/ledger-shapes.ts";
+import { LEDGER_PAYLOADS } from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger-shapes.ts";
 
 const REGISTRY = "plugin/shared/records/registry.ts";
 const ENVELOPE = "plugin/shared/records/envelope.ts";

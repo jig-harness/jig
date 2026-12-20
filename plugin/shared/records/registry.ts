@@ -12,7 +12,7 @@
  *
  * The registry declares and `scripts/check-records-registry.ts` derives: the
  * gate fails a hidden-marker literal, a drive state-file family or a SQLite
- * table under `plugin/` that no entry here holds, and an entry whose marker,
+ * table under `plugin/` or in the standalone harness's skill scripts that no entry here holds, and an entry whose marker,
  * family, table or owner the code no longer has. The view a person reads,
  * with each record's format and what keeps two writers apart, is
  * [plugin/RECORDS.md](../../RECORDS.md); the Jig Protocol's chapters on
