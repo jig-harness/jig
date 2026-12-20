@@ -25,7 +25,7 @@ interface Intent {
   /** `sending`, `unknown`, or the state the Hub last reported. */
   state: string;
   requestId?: string;
-  /** The Hub answered that it records nothing until it has recovered. */
+  /** The Hub paused, perhaps while it recorded this, until it has recovered. */
   paused?: boolean;
 }
 
@@ -35,9 +35,11 @@ const labels: Record<Verb, string> = {
   release: "Release a hold or stop",
   retry: "Evaluate again",
 };
+// The Hub signals no host yet, so a hold or stop must not read as if it did.
+const running = "It does not interrupt work that is already running.";
 const notes: Record<Verb, string> = {
-  hold: "Keeps new work from starting until someone releases it.",
-  stop: "Ends running work. Only a person can release a stop.",
+  hold: `Blocks new work until someone releases it. ${running}`,
+  stop: `Blocks new work until a person releases it. ${running}`,
   release: "Lets the Hub consider this work again. It may not start at once.",
   retry: "Asks the Hub to check this work again. It may not start at once.",
 };
@@ -262,13 +264,18 @@ export class HubActions {
           "p",
           "",
           intent.paused
-            ? `${name}: the Hub takes no changes while it recovers, so this may or may not be recorded. Repeating it cannot work until the Hub has recovered.`
+            ? `${name}: the Hub takes no changes while it recovers, and this one may or may not be recorded. Repeat it once the Hub has recovered. It is never recorded twice.`
             : `${name}: the Hub's answer did not arrive, so it may or may not be recorded.`,
         ),
         act("Repeat the same request", () => this.#submitIntent(intent)),
       ];
+    const blocks = intent.verb === "hold" || intent.verb === "stop";
+    const outcome =
+      blocks && intent.state === "recorded"
+        ? `recorded. It blocks new work. ${running}`
+        : (outcomes[intent.state] ?? words(intent.state));
     return [
-      h("p", "", `${name}: ${outcomes[intent.state] ?? words(intent.state)}`),
+      h("p", "", `${name}: ${outcome}`),
       ...(intent.state === "recorded"
         ? [act("Check outcome", () => this.#follow())]
         : []),
