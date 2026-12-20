@@ -81,6 +81,10 @@ export interface PullReadinessFacts {
 }
 
 export interface PullJudgment {
+  readonly checkDetails?: readonly Pick<
+    PullCheck,
+    "name" | "required" | "status"
+  >[];
   readonly fingerprint?: string;
   readonly changedFiles?: NonNullable<PullReadinessFacts["changedFiles"]>;
   readonly files?: MergeFileEvidence;

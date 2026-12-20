@@ -1,0 +1,142 @@
+import type { MergeControl, MergeWishRequest } from "@jig/protocol/contract";
+import { h } from "./dom.ts";
+import { randomHex } from "./protocol.ts";
+
+export type Confirmation = MergeControl & {
+  readonly title: string;
+  readonly headSha: string;
+  readonly baseRef: string;
+  readonly comparison: NonNullable<MergeControl["comparison"]>;
+};
+
+export function confirmation(item: MergeControl): Confirmation | undefined {
+  if (
+    item.button !== "merge" ||
+    !item.title ||
+    !item.headSha ||
+    !item.baseRef ||
+    !item.comparison ||
+    (item.protectedPaths && !("paths" in item.protectedPaths))
+  )
+    return undefined;
+  return {
+    ...item,
+    title: item.title,
+    headSha: item.headSha,
+    baseRef: item.baseRef,
+    comparison: item.comparison,
+  };
+}
+
+export function sameConfirmation(a: Confirmation, b: Confirmation): boolean {
+  const snapshot = ({
+    repoId,
+    workId,
+    prNumber,
+    title,
+    headSha,
+    baseRef,
+    button,
+    comparison,
+    protectedPaths,
+  }: Confirmation) =>
+    JSON.stringify([
+      repoId,
+      workId,
+      prNumber,
+      title,
+      headSha,
+      baseRef,
+      button,
+      comparison,
+      protectedPaths,
+    ]);
+  return snapshot(a) === snapshot(b);
+}
+
+export async function confirmedWish(
+  item: Confirmation,
+): Promise<MergeWishRequest["payload"] | undefined> {
+  const protectedPaths = item.protectedPaths;
+  if (protectedPaths) {
+    if (!("paths" in protectedPaths)) return undefined;
+    const bytes = new TextEncoder().encode(
+      JSON.stringify(protectedPaths.paths),
+    );
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    const digest = `sha256:${Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+    if (digest !== protectedPaths.digest) return undefined;
+  }
+  return {
+    workId: item.workId,
+    prNumber: item.prNumber,
+    mode: "merge",
+    expectedHeadSha: item.headSha,
+    expectedBaseRef: item.baseRef,
+    expectedEvidenceRevision: item.evidenceRevision,
+    idempotencyKey: randomHex(16),
+    ...(protectedPaths ? { protectedPathsDigest: protectedPaths.digest } : {}),
+  };
+}
+
+export function evidence(item: Confirmation): HTMLElement[] {
+  const { comparison } = item;
+  const paths =
+    item.protectedPaths && "paths" in item.protectedPaths
+      ? item.protectedPaths.paths
+      : [];
+  return [
+    h("strong", "", item.title),
+    h(
+      "p",
+      "",
+      h("code", "", item.headSha),
+      " into ",
+      h("code", "", item.baseRef),
+      " · ",
+      comparison.files.length,
+      " files",
+    ),
+    h("p", "", "Base commit ", h("code", "", comparison.baseSha)),
+    h(
+      "details",
+      "",
+      h("summary", "", "Changed files"),
+      h(
+        "ul",
+        "",
+        ...comparison.files.map(({ path, previousPath }) =>
+          h(
+            "li",
+            "",
+            h("code", "", previousPath ? `${previousPath} → ${path}` : path),
+          ),
+        ),
+      ),
+    ),
+    h(
+      "details",
+      "",
+      h("summary", "", "Checks"),
+      comparison.checks.length
+        ? h(
+            "ul",
+            "",
+            ...comparison.checks.map(({ name, status, required }) =>
+              h(
+                "li",
+                "",
+                `${name} · ${status}${required ? " · required" : ""}`,
+              ),
+            ),
+          )
+        : h("p", "", "GitHub reported no checks."),
+    ),
+    ...(paths.length
+      ? [
+          h("h3", "", "Protected files"),
+          h("ul", "", ...paths.map((path) => h("li", "", h("code", "", path)))),
+        ]
+      : []),
+  ];
+}

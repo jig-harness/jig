@@ -13,20 +13,14 @@ import {
   sourceLink,
   timestamp,
 } from "./dom.ts";
-import { isPhone } from "./device.ts";
+import { MergeActions } from "./merge-actions.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import {
   currentApproval,
-  desktopCommand,
   type MergeStatus,
   mergeStatus,
 } from "./merge-evidence.ts";
-import {
-  mergeIdentity,
-  mergeImpact,
-  mergeProof,
-  mergeStanding,
-} from "./merge-detail.ts";
+import { mergeIdentity, mergeImpact, mergeProof } from "./merge-detail.ts";
 import { othersReady } from "./merge-order.ts";
 import { diagnostic } from "./protocol.ts";
 import { displayHost, visibleHosts } from "./query.ts";
@@ -47,22 +41,6 @@ import type { WorkActions } from "./work-actions.ts";
 
 type Detail = WorkShowReply["payload"];
 type Extra = FeedReceiptGetReply["payload"] | FeedThreadGetReply["payload"];
-
-function commandFor(
-  state: LiveState,
-  row: ViewerRowUpdate,
-): string | undefined {
-  return desktopCommand(row, state.now, {
-    live:
-      state.phase === "live" &&
-      navigator.onLine &&
-      document.visibilityState === "visible",
-    phone: isPhone(),
-    canOperate:
-      state.authority?.principalKind === "human" &&
-      state.authority.capabilities.includes("work.operate"),
-  });
-}
 
 function extraSummary(item: Extra | undefined): string | undefined {
   if (!item) return undefined;
@@ -204,12 +182,12 @@ export class WorkDetail {
   readonly #body = h("div", "detail-body");
   readonly #viewer: LiveViewer;
   readonly #actions: WorkActions;
+  readonly #merge: MergeActions;
   #show: Detail | undefined;
   #extra: { key: string; item?: Extra; message?: string } | undefined;
   #showSignal: AbortController | undefined;
   #extraSignal: AbortController | undefined;
   #message: string | undefined;
-  #copyStatus = "";
   /** Which of the closed facts a person has opened, kept as records change. */
   readonly #opened = new Set<string>();
   #state: LiveState;
@@ -221,8 +199,9 @@ export class WorkDetail {
   constructor(viewer: LiveViewer, actions: WorkActions) {
     this.#viewer = viewer;
     this.#actions = actions;
+    this.#merge = new MergeActions(viewer);
     this.#body.tabIndex = -1;
-    this.root.append(this.#body, actions.root);
+    this.root.append(this.#body, actions.root, this.#merge.dialog);
     this.#state = viewer.state;
     this.root.tabIndex = -1;
     this.root.setAttribute("aria-label", "Work details");
@@ -246,7 +225,6 @@ export class WorkDetail {
       this.#show = undefined;
       this.#extra = undefined;
       this.#message = undefined;
-      this.#copyStatus = "";
     }
     this.#state = state;
     this.#route = route;
@@ -255,7 +233,6 @@ export class WorkDetail {
     if (changed || (state.phase !== "live" && this.#showSignal))
       this.#cancelReads();
     if (state.phase !== "live") {
-      this.#copyStatus = "";
       this.#extraSignal?.abort();
       this.#extraSignal = undefined;
       if (this.#extra && !this.#extra.item) this.#extra = undefined;
@@ -263,12 +240,16 @@ export class WorkDetail {
     if (id && state.phase === "live" && (changed || connected))
       this.#request(id);
     this.#render();
-    this.#actions.update(state, id ? state.view?.rows.get(id) : undefined);
+    this.#actions.update(
+      state,
+      id && route.section !== "merge" ? state.view?.rows.get(id) : undefined,
+    );
   }
 
   dispose(): void {
     this.#cancelReads();
     this.#actions.dispose();
+    this.#merge.dispose();
   }
 
   #cancelReads(): void {
@@ -392,53 +373,6 @@ export class WorkDetail {
     return area;
   }
 
-  #mergeCommand(command: string, row: ViewerRowUpdate): HTMLElement {
-    const preview = h("code", "command-text", command);
-    const copy = button("Copy command", "button primary");
-    copy.dataset.focus = "copy-merge";
-    const feedback = h("p", "muted", this.#copyStatus);
-    feedback.setAttribute("role", "status");
-    const permitted = () => {
-      const state = this.#viewer.state;
-      const current = state.view?.rows.get(row.workId);
-      return (
-        current &&
-        current.evidenceRevision === row.evidenceRevision &&
-        commandFor(state, current) === command
-      );
-    };
-    copy.addEventListener("click", () => {
-      if (!permitted()) return;
-      const selected = () => {
-        if (!permitted() || !preview.isConnected) return;
-        const range = document.createRange();
-        range.selectNodeContents(preview);
-        const selection = document.getSelection();
-        selection?.removeAllRanges();
-        selection?.addRange(range);
-        this.#copyStatus = "Command selected for copying.";
-        feedback.textContent = this.#copyStatus;
-      };
-      if (!navigator.clipboard) {
-        selected();
-        return;
-      }
-      void navigator.clipboard.writeText(command).then(() => {
-        if (!permitted() || !preview.isConnected) return;
-        this.#copyStatus = "Command copied.";
-        feedback.textContent = this.#copyStatus;
-      }, selected);
-    });
-    return h(
-      "section",
-      "desktop-command",
-      h("h3", "eyebrow", "Merge command"),
-      preview,
-      copy,
-      feedback,
-    );
-  }
-
   #heading(): HTMLElement {
     const { section, workId, epicId } = this.#route;
     // These have an item open beside their list, and nothing to close.
@@ -486,7 +420,6 @@ export class WorkDetail {
   #renderPull(
     row: ViewerRowUpdate,
     status: MergeStatus,
-    command: string | undefined,
     committed: boolean,
   ): void {
     const state = this.#state;
@@ -509,12 +442,7 @@ export class WorkDetail {
         ),
         h("h2", "", row.title ?? recordId(row)),
         mergeIdentity(row),
-        mergeStanding(
-          row,
-          status,
-          approved,
-          command ? this.#mergeCommand(command, row) : undefined,
-        ),
+        this.#merge.root,
         ready ? mergeProof(row, approved) : undefined,
         ready && approved ? undefined : approval,
         sizeOf(row),
@@ -529,21 +457,11 @@ export class WorkDetail {
   #renderRecord(
     row: ViewerRowUpdate,
     status: MergeStatus,
-    command: string | undefined,
     committed: boolean,
   ): void {
     const heading = this.#heading();
-    if (this.#route.section === "merge" && !inMergeQueue(status)) {
-      replaceWithFocus(
-        this.#body,
-        heading,
-        notice("This pull request has left the merge queue."),
-        link("View in Work", relayHref("work", row.workId), "button subtle"),
-      );
-      return;
-    }
     if (this.#route.section === "merge") {
-      this.#renderPull(row, status, command, committed);
+      this.#renderPull(row, status, committed);
       return;
     }
     const detail = this.#show;
@@ -575,6 +493,7 @@ export class WorkDetail {
     const id = this.#id;
     this.root.hidden = !id;
     if (!id) {
+      this.#merge.update(this.#state, undefined);
       this.#body.replaceChildren();
       this.#key = "";
       return;
@@ -583,10 +502,17 @@ export class WorkDetail {
     const fromFeed = state.view?.rows.get(id);
     const row = fromFeed ?? (state.view ? this.#show?.row : undefined);
     const status = row ? mergeStatus(row, state.now) : undefined;
-    const command =
-      fromFeed && this.#route.section === "merge"
-        ? commandFor(state, fromFeed)
-        : undefined;
+    this.#merge.update(
+      state,
+      this.#route.section === "merge" && row?.prNumber !== undefined
+        ? {
+            workId: row.workId,
+            repoId: row.repoId,
+            prNumber: row.prNumber,
+            url: row.url ?? null,
+          }
+        : undefined,
+    );
     const approval = row && currentApproval(row);
     const key = JSON.stringify([
       id,
@@ -597,7 +523,6 @@ export class WorkDetail {
       this.#pick,
       status,
       this.#affected(row),
-      command,
       (approval?.expiresAtMs ?? 0) > state.now,
       this.#show,
       this.#extra,
@@ -606,7 +531,7 @@ export class WorkDetail {
     ]);
     if (key === this.#key) return;
     this.#key = key;
-    if (row) this.#renderRecord(row, status, command, fromFeed !== undefined);
+    if (row) this.#renderRecord(row, status, fromFeed !== undefined);
     else {
       const message =
         this.#message ??

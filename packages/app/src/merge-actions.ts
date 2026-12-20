@@ -1,0 +1,495 @@
+// The selected Merge pane uses the Hub's controls and comparison. A browser
+// receipt only proves the wish was recorded. GitHub settlement comes from show.
+import type { MergeControl, MergeWishRequest } from "@jig/protocol/contract";
+import { h, replaceWithFocus, sourceLink } from "./dom.ts";
+import type { LiveState, LiveViewer } from "./live-viewer.ts";
+import {
+  type Confirmation,
+  confirmation,
+  confirmedWish,
+  evidence,
+  sameConfirmation,
+} from "./merge-confirmation.ts";
+import {
+  changedConfirmation,
+  ends,
+  refusalText,
+  stages,
+  unavailable,
+  waits,
+} from "./merge-words.ts";
+import { randomHex, ViewerError, ViewerRefusal } from "./protocol.ts";
+
+interface Target {
+  readonly workId: string;
+  readonly prNumber: number;
+  readonly repoId: string;
+  readonly url?: string | null;
+}
+
+type Send = (signal: AbortSignal) => Promise<unknown>;
+
+function targetKey(target: Target | undefined) {
+  return (
+    target && JSON.stringify([target.workId, target.repoId, target.prNumber])
+  );
+}
+
+function status(item: MergeControl): [string, string] {
+  const { wish, waitsFor, button } = item;
+  if (
+    wish?.stage === "ended" &&
+    wish.endReason &&
+    wish.endReason !== "withdrawn"
+  )
+    return [
+      wish.mode === "when-ready" ? "Switch ended" : "Not merged",
+      `Nothing merged. ${ends[wish.endReason]}`,
+    ];
+  if (wish && wish.stage !== "ended") {
+    const by = `Requested by ${wish.askedBy}.`;
+    switch (wish.stage) {
+      case "merged":
+        return wish.mergeCommitSha
+          ? [
+              "Merged",
+              `GitHub confirmed ${wish.mergeCommitSha.slice(0, 7)}. ${by}`,
+            ]
+          : ["Checking GitHub", "Waiting for GitHub to confirm the merge."];
+      case "verifying":
+        return [
+          stages.verifying,
+          "The merge may have been sent. Checking GitHub.",
+        ];
+      case "needs-person":
+        return [
+          stages["needs-person"],
+          "GitHub’s answer does not match this request. A person must check it on GitHub.",
+        ];
+      case "sending":
+        return [
+          stages.sending,
+          `${by} ${wish.headSha.slice(0, 7)} is about to be sent.`,
+        ];
+      case "checking":
+        return [stages.checking, `${by} An agent is checking this commit.`];
+      case "waiting":
+        return [stages.waiting, `${by} ${waiting(waitsFor)}`];
+    }
+  }
+  if (item.unavailable)
+    return [
+      unavailableHeading(item.unavailable),
+      unavailable[item.unavailable],
+    ];
+  return button === "merge"
+    ? ["Ready", "Checks and review passed."]
+    : ["Waiting", waiting(waitsFor)];
+}
+
+function unavailableHeading(reason: NonNullable<MergeControl["unavailable"]>) {
+  if (reason === "held") return "On hold";
+  if (reason === "pull-closed") return "Closed";
+  if (reason === "failed-check") return "Problems found";
+  if (
+    ["protected-paths", "needs-computer", "too-many-protected-paths"].includes(
+      reason,
+    )
+  )
+    return "Protected files";
+  return "Waiting";
+}
+
+function waiting(reasons: MergeControl["waitsFor"]): string {
+  return reasons.length
+    ? `Waiting for ${reasons.map((reason) => waits[reason]).join(", ")}.`
+    : "Waiting for the previous merge.";
+}
+
+function action(label: string, run: () => void): HTMLButtonElement {
+  const button = h("button", "button subtle", label);
+  button.type = "button";
+  button.dataset.focus = label;
+  button.addEventListener("click", run);
+  return button;
+}
+
+function code(error: unknown): string {
+  return error instanceof ViewerError ? error.code : "invalid-request";
+}
+
+export class MergeActions {
+  readonly root = h("div", "merge-standing");
+  readonly dialog = h("dialog", "merge-confirmation");
+  readonly #viewer: LiveViewer;
+  #state: LiveState;
+  #target: Target | undefined;
+  #item: MergeControl | undefined;
+  #scope = new AbortController();
+  #reading = false;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  #note = "";
+  #sending = false;
+  #retry: Send | undefined;
+  #confirmed: Confirmation | undefined;
+  #version = -1;
+  #stamp = "";
+  #paintKey = "";
+
+  constructor(viewer: LiveViewer) {
+    this.#viewer = viewer;
+    this.#state = viewer.state;
+    this.root.setAttribute("aria-live", "polite");
+    this.dialog.setAttribute("aria-label", "Confirm merge");
+    this.dialog.addEventListener("close", () => {
+      this.#confirmed = undefined;
+      this.root.querySelector<HTMLElement>("[data-merge-status]")?.focus();
+    });
+  }
+
+  update(state: LiveState, target: Target | undefined): void {
+    const changed =
+      targetKey(target) !== targetKey(this.#target) ||
+      state.scopeEpoch !== this.#state.scopeEpoch;
+    const connected = state.phase === "live" && this.#state.phase !== "live";
+    this.#state = state;
+    this.#target = target;
+    if (changed) this.#reset();
+    if (state.phase !== "live" && this.dialog.open) this.dialog.close();
+    if (changed || connected || state.dataVersion !== this.#version) {
+      this.#version = state.dataVersion;
+      void this.#refresh();
+    }
+    this.#paint();
+  }
+
+  dispose(): void {
+    this.#reset();
+    this.#target = undefined;
+  }
+
+  #reset(): void {
+    this.#scope.abort();
+    this.#scope = new AbortController();
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+    this.#reading = false;
+    this.#sending = false;
+    this.#item = undefined;
+    this.#retry = undefined;
+    this.#note = "";
+    this.#stamp = "";
+    this.#confirmed = undefined;
+    if (this.dialog.open) this.dialog.close();
+  }
+
+  get #allowed() {
+    return this.#state.authority?.capabilities.includes("work.merge") === true;
+  }
+
+  get #canLift() {
+    return (
+      this.#state.authority?.capabilities.includes("work.operate") === true
+    );
+  }
+
+  get #live() {
+    return this.#state.phase === "live" && !this.#scope.signal.aborted;
+  }
+
+  async #read(signal: AbortSignal): Promise<MergeControl | undefined> {
+    const target = this.#target;
+    if (!target || !this.#live || (!this.#allowed && !this.#canLift))
+      return undefined;
+    const reply = await this.#viewer.merge(target.workId, signal);
+    const matches = reply.items.filter(
+      (item) =>
+        item.workId === target.workId &&
+        item.repoId === target.repoId &&
+        item.prNumber === target.prNumber,
+    );
+    if (signal.aborted || reply.truncated || matches.length !== 1)
+      return undefined;
+    return matches[0];
+  }
+
+  async #refresh(): Promise<void> {
+    if (this.#reading || !this.#target || !this.#live) return;
+    if (!this.#allowed && !this.#canLift) return;
+    this.#reading = true;
+    const { signal } = this.#scope;
+    try {
+      const item = await this.#read(signal);
+      if (signal.aborted) return;
+      this.#item = item;
+      this.#stamp = this.#item ? new Date().toISOString() : "";
+      if (this.#confirmed) {
+        const current = this.#item && confirmation(this.#item);
+        if (!current || !sameConfirmation(this.#confirmed, current))
+          this.#invalidateDialog();
+      }
+    } catch (error) {
+      if (!signal.aborted) {
+        this.#item = undefined;
+        if (error instanceof ViewerRefusal)
+          this.#note = refusalText(error.code);
+        this.#invalidateDialog();
+      }
+    } finally {
+      if (!signal.aborted) {
+        this.#reading = false;
+        clearTimeout(this.#timer);
+        this.#timer = setTimeout(() => void this.#refresh(), 20_000);
+        this.#paint();
+      }
+    }
+  }
+
+  #invalidateDialog(): void {
+    if (!this.dialog.open) return;
+    const note = this.dialog.querySelector("[data-confirmation-notice]");
+    if (note) note.textContent = changedConfirmation;
+    const button = this.dialog.querySelector<HTMLButtonElement>(
+      "[data-confirm-merge]",
+    );
+    if (button) button.disabled = true;
+  }
+
+  #open(shown: Confirmation): void {
+    this.#confirmed = shown;
+    const yes = action("Merge", () => void this.#confirm(shown));
+    yes.dataset.confirmMerge = "";
+    const ack = h("input");
+    ack.type = "checkbox";
+    if (shown.protectedPaths) {
+      yes.disabled = true;
+      ack.addEventListener("change", () => {
+        yes.disabled =
+          !ack.checked ||
+          !!this.dialog.querySelector("[data-confirmation-notice]")
+            ?.textContent;
+      });
+    }
+    const note = h("p", "");
+    note.setAttribute("role", "status");
+    note.dataset.confirmationNotice = "";
+    const cancel = action("Cancel", () => this.dialog.close());
+    cancel.autofocus = true;
+    this.dialog.replaceChildren(
+      h("p", "eyebrow", `${shown.repoId} · Pull request #${shown.prNumber}`),
+      h("h2", "", "Merge?"),
+      ...evidence(shown),
+      ...(shown.protectedPaths
+        ? [h("label", "", ack, " I’ve read these files")]
+        : []),
+      note,
+      h("div", "merge-confirmation-actions", cancel, yes),
+    );
+    this.dialog.showModal();
+  }
+
+  async #confirm(shown: Confirmation): Promise<void> {
+    if (this.#sending || !this.#live || !this.#allowed) return;
+    this.#sending = true;
+    const { signal } = this.#scope;
+    try {
+      const current = await this.#read(signal);
+      const comparable = current && confirmation(current);
+      const request =
+        comparable &&
+        sameConfirmation(shown, comparable) &&
+        (await confirmedWish(comparable));
+      if (signal.aborted) return;
+      if (!request) {
+        this.#invalidateDialog();
+        return;
+      }
+      this.dialog.close();
+      await this.#submit(
+        (abort) => this.#sendWish(shown, request, abort),
+        signal,
+      );
+    } catch (error) {
+      if (!signal.aborted) {
+        this.#note = refusalText(code(error));
+        this.#invalidateDialog();
+      }
+    } finally {
+      this.#done(signal);
+    }
+  }
+
+  async #sendWish(
+    shown: Confirmation,
+    request: MergeWishRequest["payload"],
+    signal: AbortSignal,
+  ) {
+    try {
+      await this.#viewer.change("merge.wish", request, signal);
+    } catch (error) {
+      if (code(error) !== "stale-revision") throw error;
+      const item = await this.#read(signal);
+      const current = item && confirmation(item);
+      const retry =
+        current &&
+        sameConfirmation(shown, current) &&
+        (await confirmedWish(current));
+      if (!retry || signal.aborted) throw error;
+      this.#retry = (abort) => this.#viewer.change("merge.wish", retry, abort);
+      await this.#retry(signal);
+    }
+  }
+
+  async #submit(send: Send, signal: AbortSignal): Promise<void> {
+    this.#retry = send;
+    this.#note = "Checking whether the Hub got this.";
+    this.#paint();
+    try {
+      try {
+        await send(signal);
+      } catch (error) {
+        if (signal.aborted || error instanceof ViewerRefusal || !this.#retry)
+          throw error;
+        await this.#retry(signal);
+      }
+      if (!signal.aborted) {
+        this.#retry = undefined;
+        this.#note = "";
+      }
+    } catch (error) {
+      if (!signal.aborted && error instanceof ViewerRefusal) {
+        this.#note = refusalText(error.code);
+        this.#retry = undefined;
+      }
+    }
+    await this.#refresh();
+  }
+
+  #run(send: Send): void {
+    if (!this.#live || this.#sending) return;
+    this.#sending = true;
+    const { signal } = this.#scope;
+    void this.#submit(send, signal).finally(() => this.#done(signal));
+  }
+
+  #done(signal: AbortSignal): void {
+    if (signal.aborted) return;
+    this.#sending = false;
+    this.#paint();
+  }
+
+  #actions(item: MergeControl): HTMLElement[] {
+    if (this.#sending || this.#retry || !this.#live) return [];
+    const { wish, workId } = item;
+    if (wish && ["merged", "verifying"].includes(wish.stage)) return [];
+    if (
+      wish &&
+      ["waiting", "checking", "sending"].includes(wish.stage) &&
+      (this.#allowed || this.#canLift)
+    ) {
+      return [
+        action("Cancel merge", () => {
+          const idempotencyKey = randomHex(16);
+          this.#run((signal) =>
+            this.#viewer.change(
+              "merge.withdraw",
+              { workId, requestId: wish.requestId, idempotencyKey },
+              signal,
+            ),
+          );
+        }),
+      ];
+    }
+    if (item.releases?.length && this.#canLift)
+      return item.releases.map((release) =>
+        action("Lift hold", () => {
+          const request = {
+            workId: release.workId,
+            expectedEvidenceRevision: release.evidenceRevision,
+            idempotencyKey: randomHex(16),
+          };
+          this.#run((signal) =>
+            this.#viewer.change("work.release", request, signal),
+          );
+        }),
+      );
+    const shown =
+      wish?.stage !== "needs-person" && this.#allowed && confirmation(item);
+    if (shown) return [action("Merge", () => this.#open(shown))];
+    if (item.button === "merge" && this.#allowed)
+      return [
+        h(
+          "p",
+          "",
+          "The full comparison is unavailable. Review this pull request on GitHub.",
+        ),
+      ];
+    const url = this.#target?.url;
+    if (
+      url &&
+      this.#allowed &&
+      (item.unavailable === "held" ||
+        item.unavailable === "no-merge-identity" ||
+        item.unavailable === "too-many-protected-paths" ||
+        item.wish?.stage === "needs-person")
+    )
+      return [
+        sourceLink(
+          item.unavailable === "held"
+            ? "Remove the hold label on GitHub"
+            : "View on GitHub",
+          url,
+        ),
+      ];
+    return [];
+  }
+
+  #paint(): void {
+    const key = JSON.stringify([
+      this.#item,
+      this.#note,
+      this.#sending,
+      this.#live,
+      !!this.#retry,
+      this.#allowed,
+      this.#canLift,
+      this.#target?.url,
+    ]);
+    if (key === this.#paintKey) return;
+    this.#paintKey = key;
+    this.root.hidden = !this.#target || (!this.#allowed && !this.#canLift);
+    const item = this.#item;
+    const offline = this.#stamp
+      ? `Can’t reach the Hub. Last update on ${this.#stamp}. Merge controls are off.`
+      : "Waiting for the Hub.";
+    const [title, message] =
+      this.#live && item ? status(item) : ["Checking again", offline];
+    const heading = h(
+      "strong",
+      "",
+      this.#sending || this.#retry ? "Checking the Hub" : title,
+    );
+    heading.tabIndex = -1;
+    heading.dataset.tone =
+      title === "Ready" || title === "Merged"
+        ? "ready"
+        : title === "On hold"
+          ? "stopped"
+          : "pending";
+    heading.dataset.focus = "merge-status";
+    heading.dataset.mergeStatus = "";
+    replaceWithFocus(
+      this.root,
+      heading,
+      h("p", "", this.#note || message),
+      ...(item ? this.#actions(item) : []),
+      ...(this.#retry && !this.#sending && this.#live
+        ? [
+            action("Check request", () => {
+              if (this.#retry) this.#run(this.#retry);
+            }),
+          ]
+        : []),
+    );
+  }
+}

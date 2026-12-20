@@ -3123,6 +3123,78 @@
             }
           ]
         },
+        "comparison": {
+          "type": "object",
+          "required": ["baseSha", "files", "checks"],
+          "properties": {
+            "baseSha": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "previousPath": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  }
+                },
+                "additionalProperties": false
+              },
+              "maxItems": 299
+            },
+            "checks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["name", "required", "status"],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "required": {
+                    "type": "boolean"
+                  },
+                  "status": {
+                    "enum": ["pending", "passed", "failed"],
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "maxItems": 100
+            }
+          },
+          "additionalProperties": false
+        },
+        "releases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["workId", "evidenceRevision"],
+            "properties": {
+              "workId": {
+                "$ref": "common.schema.json#/$defs/subjectId"
+              },
+              "evidenceRevision": {
+                "$ref": "common.schema.json#/$defs/posSeq"
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 20
+        },
         "wish": {
           "$ref": "#/$defs/mergeWish"
         },

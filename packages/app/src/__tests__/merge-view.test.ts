@@ -312,6 +312,35 @@ async function details(...rows: [ViewerRowUpdate, ...ViewerRowUpdate[]]) {
   const fixture = await writesFixture();
   fixture.rows(...rows);
   fixture.hub.row = rows[0];
+  const row = rows[0];
+  fixture.viewer.merge = async () => {
+    const held = row.blockerKinds?.includes("hold");
+    const gated = mergeStatus(row, NOW);
+    return {
+      grantRevision: scope.grantRevision,
+      grantExpiresAtMs: scope.grantExpiresAtMs,
+      serverTimeMs: NOW,
+      items: [
+        {
+          workId: row.workId,
+          repoId: row.repoId,
+          prNumber: row.prNumber ?? 1,
+          evidenceRevision: row.evidenceRevision,
+          button: gated === "ready" ? "merge" : "none",
+          whenReady: "unavailable",
+          waitsFor:
+            gated === "checking"
+              ? ["evidence"]
+              : held
+                ? ["hold"]
+                : gated === "ready"
+                  ? []
+                  : ["checks"],
+          ...(held ? { unavailable: "held" } : {}),
+        },
+      ],
+    };
+  };
   const view = new WorkDetail(
     fixture.viewer,
     new WorkActions(fixture.viewer, fixture.writes),
@@ -324,6 +353,11 @@ async function details(...rows: [ViewerRowUpdate, ...ViewerRowUpdate[]]) {
       "Recommended first",
     );
   show();
+  await until(
+    () =>
+      view.root.querySelector("[data-merge-status]")?.textContent !==
+      "Checking again",
+  );
   const said = (selector: string) =>
     [...view.root.querySelectorAll(selector)].map(
       ({ textContent }) => textContent,
@@ -342,7 +376,7 @@ test("the details of a ready one say what merging it would change", async () => 
   // No approval came, so none is claimed.
   expect(said(".merge-standing > :not(.desktop-command)")).toEqual([
     "Ready",
-    "Checks passed. Merge on GitHub.",
+    "Checks and review passed.",
   ]);
   expect(said(".merge-proof li")).toEqual(["Checks passed", "No open threads"]);
   expect(said(".merge-map li")).toEqual([
@@ -378,11 +412,11 @@ test("the details of one that cannot merge say what it waits for", async () => {
   ]);
   expect(await state({ blockerKinds: ["hold", "conflict"] })).toEqual([
     "On hold",
-    "A person must lift the hold before this can merge. Also in the way: Conflict.",
+    "A person must lift the hold before this can merge.",
   ]);
   expect(
     await state({ readinessExpiresAtMs: NOW, reason: "A check failed." }),
-  ).toEqual(["Checking again", "Waiting for fresh facts."]);
+  ).toEqual(["Waiting", "Waiting for fresh facts from GitHub."]);
   expect(mergeStatus(pull(1, waiting), NOW)).toBe("blocked");
 });
 
@@ -424,14 +458,14 @@ test("the details say how many lines change, and nothing when that is unknown", 
   }
 });
 
-test("the link names the forge it goes to", async () => {
+test("the status has no merge action outside the merge grant", async () => {
   const gitHub = await details(pull(1));
-  expect(gitHub.said(".merge-standing a")).toEqual(["Merge on GitHub"]);
+  expect(gitHub.said(".merge-standing button")).toEqual([]);
   gitHub.view.dispose();
   const other = await details(
     pull(1, { url: "https://forge.example.com/example/app/pull/1" }),
   );
-  expect(other.said(".merge-standing a")).toEqual(["Merge on its own page"]);
+  expect(other.said(".merge-standing button")).toEqual([]);
   other.view.dispose();
 });
 
