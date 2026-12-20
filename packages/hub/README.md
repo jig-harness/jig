@@ -260,8 +260,9 @@ unresolved reservations and their locks. Retain the independent markers
 through the lifetime of every recoverable copy. If the independent store is
 itself restored from a copy older than a purge, recovery repeats each purge
 that the Hub database remembers and the store does not. Recovery stops when
-that fails. A purge that neither copy remembers is lost, so never restore both
-from before it.
+that fails. It also stops with `local-ahead` when the store's copy lacks later
+decisions too. A purge that neither copy remembers is lost, so never restore
+both from before it.
 
 The [storage suite](../../tools/design/hub-storage-recovery.test.ts) forces
 SQLite commit failures, terminates a writer after confirmed append, and
@@ -395,14 +396,19 @@ outside the Hub backup set. The recovered storage reaches it by request ID:
   purge. It returns `undefined` when there is no such request or it had no
   reason. A missing text is `payload-missing` and an altered one is
   `payload-digest-mismatch`. Storage that is not serving, or a log that cannot
-  be reached, is `unavailable`. None of these affects the request: its hold or
-  stop still blocks, and recovery does not read the text.
-- `purgeRequestReason` removes the text for good and answers `not-found` for an
-  unknown request. It changes nothing when there was no reason or it is already
-  removed. The log entry, the digest and the request's effect stay.
+  be reached, is `unavailable`. Any other refusal of the log, such as
+  `stale-fence`, is returned as it is. None of these affects the request: its
+  hold or stop still blocks, and recovery does not read the text.
+- `purgeRequestReason` deletes the text from the independent store and answers
+  `not-found` for an unknown request. It changes nothing when there was no
+  reason or it is already removed. The log entry, the digest and the request's
+  effect stay.
 
 These operations do not check access, so the caller must decide who may read or
-remove a reason. No viewer route serves them.
+remove a reason. No viewer route serves them and no administrator command calls
+them yet, so a removal needs a program that opens the recovered storage. The
+PostgreSQL server can keep deleted bytes in its own write-ahead archives and
+base backups until they expire. Bound how long it retains them.
 
 A digest is not the text, but it can confirm a guess. Someone who holds the log
 or the Hub database can hash a likely short reason and compare. The payload
@@ -411,8 +417,8 @@ after a purge.
 
 The Hub refuses a stored viewer request that has no `reasonDigest` field or
 that holds its reason among its arguments. Recreate a Hub database that holds
-such requests, together with its recovery database. Those databases hold test
-data from before the cutover, and there is no migration for them.
+such requests, together with its recovery database. They count as test data, so
+there is no migration for them.
 
 A reason has at most 256 characters on a retry or stop and 512 on a hold or
 release. A longer one is refused as `invalid-request` with a message that names
