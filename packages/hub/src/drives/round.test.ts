@@ -146,23 +146,75 @@ test("total rounds persist across heads and pending checks spend no rounds", () 
   ).toBe("wait");
 });
 
-test("the local repair limits apply on the failed head", () => {
-  const rounds = [
-    { headSha, kind: "ci.repair" as const, state: "ended" as const },
-    { headSha, kind: "ci.repair" as const, state: "ended" as const },
-  ];
+test("CI repair allowances belong to an exact head and check name", () => {
+  const prior = {
+    headSha,
+    kind: "ci.repair" as const,
+    state: "ended" as const,
+    checkNames: ["test"],
+  };
   const red: DriveFacts = {
     ...facts,
     snapshot: { ...snapshot, failedChecks: [failedCheck] },
     checks: { headSha, state: "red" },
-    rounds,
+    rounds: [prior, prior],
   };
   expect(nextDriveRound(red)).toMatchObject({
     kind: "owner",
     reason: "round-limit",
   });
-  expect(nextDriveRound({ ...red, rounds: rounds.slice(1) })).toMatchObject({
+  expect(nextDriveRound({ ...red, rounds: [prior] })).toMatchObject({
     kind: "ci.repair",
     round: 2,
   });
+  const newCheck = { ...failedCheck, checkName: "lint" };
+  expect(
+    nextDriveRound({
+      ...red,
+      snapshot: { ...red.snapshot, failedChecks: [failedCheck, newCheck] },
+    }),
+  ).toMatchObject({ kind: "ci.repair", round: 3, failedChecks: [newCheck] });
+});
+
+test("one conflict repair exhausts the drive's conflict allowance across heads", () => {
+  expect(
+    nextDriveRound({
+      ...facts,
+      snapshot: { ...snapshot, pr: { ...pr, mergeableState: "dirty" } },
+      rounds: [{ headSha: baseSha, kind: "conflict.resolve", state: "ended" }],
+    }),
+  ).toMatchObject({ kind: "owner", reason: "round-limit" });
+});
+
+test("an unsettled existing drive waits and a parked decision goes to the owner", () => {
+  for (const state of ["driven", "refused", "silent", "unplaced"] as const) {
+    expect(nextDriveRound({ ...facts, drive: { state } }).kind).toBe("wait");
+  }
+  expect(
+    nextDriveRound({ ...facts, drive: { state: "needs-person" } }).kind,
+  ).toBe("owner");
+});
+
+test("allows a draft-skipping reviewer to start when the other facts are green", () => {
+  expect(nextDriveRound({ ...facts, reviews: "draft-skipped" }).kind).toBe(
+    "mark-ready",
+  );
+  expect(
+    nextDriveRound({
+      ...facts,
+      reviews: "draft-skipped",
+      isDraft: false,
+    }).kind,
+  ).toBe("wait");
+});
+
+test("red repair waits for a check log excerpt in its frozen snapshot", () => {
+  const { logExcerpt: _excerpt, ...withoutLog } = failedCheck;
+  expect(
+    nextDriveRound({
+      ...facts,
+      checks: { headSha, state: "red" },
+      snapshot: { ...snapshot, failedChecks: [withoutLog] },
+    }),
+  ).toEqual({ kind: "wait", reason: "check-details-pending" });
 });

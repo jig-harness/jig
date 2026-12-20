@@ -7,6 +7,14 @@ import {
 
 export type DriveTask = "conflict.resolve" | "review.respond" | "ci.repair";
 type Pull = NonNullable<WorkerSnapshotFile["pr"]>;
+type FailedCheck = NonNullable<WorkerSnapshotFile["failedChecks"]>[number];
+type RoundRecord = {
+  readonly headSha: string;
+  readonly state: "active" | "ended";
+} & (
+  | { readonly kind: "review.respond" | "conflict.resolve" }
+  | { readonly kind: "ci.repair"; readonly checkNames: readonly string[] }
+);
 
 export interface DriveFacts {
   /** Identity from the Hub's settled pr-open effect. */
@@ -21,17 +29,13 @@ export interface DriveFacts {
   readonly stopped?: boolean;
   readonly drive?: PrDriveFacts;
   /** Complete includes a current reviewer witness when one is required. */
-  readonly reviews: "complete" | "pending" | "needs-owner";
+  readonly reviews: "complete" | "pending" | "needs-owner" | "draft-skipped";
   readonly checks: {
     readonly headSha: string;
     readonly state: "green" | "red" | "pending" | "needs-owner";
   };
   /** All committed rounds for the PR, across heads, including offers still claimable. */
-  readonly rounds: readonly {
-    readonly headSha: string;
-    readonly kind: DriveTask;
-    readonly state: "active" | "ended";
-  }[];
+  readonly rounds: readonly RoundRecord[];
 }
 
 interface RoundFence {
@@ -43,48 +47,120 @@ export type DriveDecision =
   | { readonly kind: "wait"; readonly reason: string }
   | (RoundFence & { readonly kind: "owner"; readonly reason: string })
   | (RoundFence & { readonly kind: "mark-ready" })
-  | (RoundFence & { readonly kind: DriveTask; readonly round: number });
+  | (RoundFence & {
+      readonly kind: "review.respond" | "conflict.resolve";
+      readonly round: number;
+    })
+  | (RoundFence & {
+      readonly kind: "ci.repair";
+      readonly round: number;
+      readonly failedChecks: FailedCheck[];
+    });
 
 const TOTAL_ROUNDS = 10;
-const CI_ROUNDS_PER_HEAD = 2;
-const CONFLICT_ROUNDS_PER_HEAD = 1;
+const CI_ROUNDS_PER_CHECK_ON_HEAD = 2;
 
-function budgetSpent(facts: DriveFacts, kind: DriveTask, headSha: string) {
-  if (facts.rounds.length >= TOTAL_ROUNDS) return true;
-  if (kind === "review.respond") return false;
-  const onHead = facts.rounds.filter(
-    (round) => round.headSha === headSha && round.kind === kind,
-  ).length;
-  return (
-    onHead >=
-    (kind === "ci.repair" ? CI_ROUNDS_PER_HEAD : CONFLICT_ROUNDS_PER_HEAD)
-  );
+function roundLimit(fence: RoundFence): DriveDecision {
+  return { ...fence, kind: "owner", reason: "round-limit" };
 }
 
 function task(
   facts: DriveFacts,
   fence: RoundFence,
-  kind: DriveTask,
+  kind: "review.respond" | "conflict.resolve",
 ): DriveDecision {
-  return budgetSpent(facts, kind, fence.headSha)
-    ? { ...fence, kind: "owner", reason: "round-limit" }
+  const triedConflict =
+    kind === "conflict.resolve" &&
+    facts.rounds.some((round) => round.kind === "conflict.resolve");
+  return facts.rounds.length >= TOTAL_ROUNDS || triedConflict
+    ? roundLimit(fence)
     : { ...fence, kind, round: facts.rounds.length + 1 };
 }
 
+function repairChecks(facts: DriveFacts, fence: RoundFence): DriveDecision {
+  const failures = facts.snapshot.failedChecks ?? [];
+  if (!failures.length)
+    return { kind: "wait", reason: "check-details-pending" };
+  const repairs = facts.rounds
+    .filter((round) => round.headSha === fence.headSha)
+    .filter((round) => round.kind === "ci.repair");
+  const remaining = failures.filter(
+    ({ checkName }) =>
+      repairs.filter((round) => round.checkNames.includes(checkName)).length <
+      CI_ROUNDS_PER_CHECK_ON_HEAD,
+  );
+  if (facts.rounds.length >= TOTAL_ROUNDS || !remaining.length)
+    return roundLimit(fence);
+  if (!remaining.some((check) => check.logExcerpt?.trim()))
+    return { kind: "wait", reason: "check-details-pending" };
+  return {
+    ...fence,
+    kind: "ci.repair",
+    round: facts.rounds.length + 1,
+    failedChecks: remaining,
+  };
+}
+
 function decideChecks(facts: DriveFacts, fence: RoundFence): DriveDecision {
-  const { snapshot, checks } = facts;
+  const { checks } = facts;
   if (checks.headSha !== fence.headSha || checks.state === "pending")
     return { kind: "wait", reason: "checks-pending" };
   if (checks.state === "needs-owner")
     return { ...fence, kind: "owner", reason: "checks-need-owner" };
-  if (checks.state === "red") {
-    if (!snapshot.failedChecks?.length)
-      return { kind: "wait", reason: "check-details-pending" };
-    return task(facts, fence, "ci.repair");
-  }
+  if (checks.state === "red") return repairChecks(facts, fence);
   return facts.isDraft
     ? { ...fence, kind: "mark-ready" }
     : { ...fence, kind: "owner", reason: "ready" };
+}
+
+const UNSETTLED_DRIVES: ReadonlySet<PrDriveFacts["state"]> = new Set([
+  "driven",
+  "refused",
+  "silent",
+  "unplaced",
+]);
+
+function blockedDrive(
+  drive: PrDriveFacts | undefined,
+  unresolvedThreads: number | undefined,
+  fence: RoundFence,
+): DriveDecision | undefined {
+  if (drive && UNSETTLED_DRIVES.has(drive.state))
+    return { kind: "wait", reason: "active-round" };
+  const settled = isPrDriveSettled(
+    drive,
+    unresolvedThreads === undefined ? {} : { unresolvedThreads },
+  );
+  if (!settled.met) return { ...fence, kind: "owner", reason: settled.fact };
+  return undefined;
+}
+
+function decideReviews(
+  facts: DriveFacts,
+  fence: RoundFence,
+  openThreads: number | undefined,
+): DriveDecision {
+  const { snapshot } = facts;
+  if (facts.reviews === "needs-owner")
+    return { ...fence, kind: "owner", reason: "review-needs-owner" };
+  const reviewsObserved =
+    facts.reviews === "complete" ||
+    (facts.reviews === "draft-skipped" && facts.isDraft);
+  if (!reviewsObserved || openThreads === undefined)
+    return { kind: "wait", reason: "reviews-pending" };
+  if (
+    snapshot.summaryFindings?.length ||
+    snapshot.reviewPage ||
+    openThreads > 50
+  )
+    return {
+      ...fence,
+      kind: "owner",
+      reason: "review-inventory-outside-first-use",
+    };
+  if (openThreads) return task(facts, fence, "review.respond");
+
+  return decideChecks(facts, fence);
 }
 
 function decide(facts: DriveFacts, pr: Pull): DriveDecision {
@@ -103,33 +179,14 @@ function decide(facts: DriveFacts, pr: Pull): DriveDecision {
     };
 
   const threads = snapshot.threads?.filter((thread) => !thread.resolved);
-  const settled = isPrDriveSettled(facts.drive, {
-    ...(threads && { unresolvedThreads: threads.length }),
-  });
-  if (!settled.met) return { ...fence, kind: "owner", reason: settled.fact };
-
+  const interruption = blockedDrive(facts.drive, threads?.length, fence);
+  if (interruption) return interruption;
   if (pr.mergeableState === "dirty")
     return task(facts, fence, "conflict.resolve");
   if (pr.mergeableState === "unknown")
     return { kind: "wait", reason: "mergeability-pending" };
 
-  if (facts.reviews === "needs-owner")
-    return { ...fence, kind: "owner", reason: "review-needs-owner" };
-  if (facts.reviews !== "complete" || threads === undefined)
-    return { kind: "wait", reason: "reviews-pending" };
-  if (
-    snapshot.summaryFindings?.length ||
-    snapshot.reviewPage ||
-    threads.length > 50
-  )
-    return {
-      ...fence,
-      kind: "owner",
-      reason: "review-inventory-outside-first-use",
-    };
-  if (threads.length) return task(facts, fence, "review.respond");
-
-  return decideChecks(facts, fence);
+  return decideReviews(facts, fence, threads?.length);
 }
 
 export function nextDriveRound(facts: DriveFacts): DriveDecision {
