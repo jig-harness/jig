@@ -171,6 +171,8 @@ export interface RepoState {
   readonly hold?: boolean;
   readonly holdUntilMs?: number;
   readonly stopped?: boolean;
+  /** Stable identities (drive or stage) under a stop; a replacement work ID cannot clear it. */
+  readonly stoppedStableIds?: readonly string[];
   /** Repository-level concurrency cap on emitted offers in one evaluation. */
   readonly maxOffers?: number;
   /** Weight for cross-repository fair turn-sharing (default 1). */
@@ -240,6 +242,8 @@ export interface WorkItemState {
   readonly carriedHold?: boolean;
   /** Operator stop active on this work item. */
   readonly stopped?: boolean;
+  /** Stable identity of the drive or stage, kept when the work ID is replaced. */
+  readonly stableId?: string;
   /** Pending human question and optional recorded answer. */
   readonly question?: string;
   readonly answer?: string;

@@ -149,6 +149,16 @@ function appendHoldReason(
   return minDeadline(deadline, untilMs, nowMs);
 }
 
+function stoppedByIdentity(
+  item: WorkItemState,
+  repo: RepoState | undefined,
+): boolean {
+  return (
+    item.stableId !== undefined &&
+    (repo?.stoppedStableIds ?? []).includes(item.stableId)
+  );
+}
+
 function controlAndHoldReasons(
   item: WorkItemState,
   repo: RepoState | undefined,
@@ -157,7 +167,9 @@ function controlAndHoldReasons(
   const reasons: WaitReason[] = [];
   let deadline: number | null = null;
   if (repo?.stopped === true) reasons.push({ code: "stopped", scope: "repo" });
-  if (item.stopped === true) reasons.push({ code: "stopped", scope: "item" });
+  if (item.stopped === true || stoppedByIdentity(item, repo)) {
+    reasons.push({ code: "stopped", scope: "item" });
+  }
   if (repo !== undefined && isRepoHoldActive(repo, nowMs)) {
     deadline = appendHoldReason(
       reasons,
@@ -188,7 +200,12 @@ function canEmitDecisionDuty(
   hasAuthorityBlocker: boolean,
   ctx: GateContext,
 ): boolean {
-  if (hasAuthorityBlocker || repo?.stopped === true || item.stopped === true)
+  if (
+    hasAuthorityBlocker ||
+    repo?.stopped === true ||
+    item.stopped === true ||
+    stoppedByIdentity(item, repo)
+  )
     return false;
   return (
     ctx.hubUp &&
@@ -414,8 +431,16 @@ function evaluateBudgetOrExclusivityGate(
   heldMap: ReadonlyMap<string, string>,
   attempt: number,
   deadline: number | null,
+  nowMs: number,
 ): GateOutcome | null {
-  if (item.remainingAttempts !== undefined && item.remainingAttempts <= 0) {
+  // A stalled retry takes one unit and the claim it leads to needs one more.
+  const stallAtMs = pickupStallAtMs(item);
+  const retryDue =
+    item.stall?.retryAllowed === true &&
+    stallAtMs !== null &&
+    nowMs >= stallAtMs;
+  const needed = retryDue ? 2 : 1;
+  if (item.remainingAttempts !== undefined && item.remainingAttempts < needed) {
     return {
       eligible: false,
       status: "blocked",
@@ -460,7 +485,13 @@ function evaluateReadyExecutionGates(
     evaluateTriggeredStallGate(item, attempt, deadline, ctx) ??
     evaluateLeaseOrOfferGate(item, attempt, deadline, ctx) ??
     evaluatePendingStallGate(item, attempt, deadline, ctx) ??
-    evaluateBudgetOrExclusivityGate(item, heldMap, attempt, deadline);
+    evaluateBudgetOrExclusivityGate(
+      item,
+      heldMap,
+      attempt,
+      deadline,
+      ctx.nowMs,
+    );
   if (activeOutcome !== null) return activeOutcome;
   return {
     eligible: true,

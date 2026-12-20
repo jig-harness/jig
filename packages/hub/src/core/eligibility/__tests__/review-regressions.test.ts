@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { advanceMemberWait, createOverlapModel } from "../overlap.ts";
 import { affectedWorkIds } from "../affected.ts";
 import { type BatchCandidate, batchPickups } from "../batching.ts";
 import { evaluateEligibility } from "../evaluator.ts";
@@ -175,5 +176,65 @@ describe("review regressions", () => {
     const many = `src/{${Array.from({ length: 70 }, (_, i) => `d${i}`).join(",")}}/x.ts`;
     expect(globReachesDir(many, "src/d69")).toBe(true);
     expect(globsMeet(many, "src/d69/**")).toBe(true);
+  });
+
+  test("the tier-3 timer resets when an item leaves tier 3", () => {
+    const { settings } = createOverlapModel({});
+    const bound = advanceMemberWait(undefined, 3, false, NOW, settings);
+    expect(bound?.tier3SinceMs).toBe(NOW);
+    const cleared = advanceMemberWait(
+      bound ?? undefined,
+      2,
+      false,
+      NOW + 10,
+      settings,
+    );
+    expect(cleared?.tier3SinceMs).toBeNull();
+    const later = NOW + settings.boundPatienceMs + 5_000;
+    const again = advanceMemberWait(
+      cleared ?? undefined,
+      3,
+      false,
+      later,
+      settings,
+    );
+    expect(again?.tier3SinceMs).toBe(later);
+    expect(again?.promotedMs).toBeNull();
+  });
+
+  test("a stop follows the work to a replacement work ID", () => {
+    const repoState = repo({ stoppedStableIds: ["drive-1"] });
+    const res = evaluateEligibility({
+      nowMs: NOW,
+      repos: [repoState],
+      items: [
+        pickup("replacement", { stableId: "drive-1" }),
+        pickup("other", { stableId: "drive-2" }),
+      ],
+    });
+    expect(res.offers.map((o) => o.workId)).toEqual(["acme/app#other"]);
+    expect(
+      res.waiting.find((w) => w.workId === "acme/app#replacement")?.reasons,
+    ).toEqual([{ code: "stopped", scope: "item" }]);
+  });
+
+  test("a stalled retry with one budget unit left is refused, with two it leads to a claim", () => {
+    const stalled = (remainingAttempts: number) =>
+      evaluateEligibility({
+        nowMs: NOW + 20_000,
+        repos: [repo()],
+        items: [
+          pickup("r", {
+            remainingAttempts,
+            stall: {
+              idleSinceMs: NOW,
+              stalledAfterMs: 10_000,
+              retryAllowed: true,
+            },
+          } as Partial<WorkItemState>),
+        ],
+      });
+    expect(stalled(1).offers).toEqual([]);
+    expect(stalled(2).offers).toHaveLength(1);
   });
 });
