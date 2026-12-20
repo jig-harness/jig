@@ -431,5 +431,3 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     release,
   };
 }
-
-export type HostAttempts = ReturnType<typeof hostAttempts>;

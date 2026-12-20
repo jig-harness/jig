@@ -31,7 +31,7 @@ export type Held =
 
 const PHASES = ["claiming", "granted", "launched", "ending"];
 
-export class SlotError extends Error {}
+class SlotError extends Error {}
 
 /** This program is the file's only writer, so only its outline is checked. */
 function isHeld(value: unknown): value is Held {

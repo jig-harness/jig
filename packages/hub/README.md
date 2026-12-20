@@ -263,6 +263,79 @@ held the prior grant has applied the new one. If the command fails with
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
 
+## Run work on a host
+
+An enrolled host's dispatcher follows the Hub's feed and carries out one offer
+at a time. It claims the offer, makes a worktree of the repository at the
+offered commit, freezes the issue in a snapshot, starts the installed
+[harness](../README.md#the-standalone-harness) on one order, and renews the
+lease each minute while the order runs. When the Hub says stop, when the lease
+cannot be renewed in time, or when the dispatcher is asked to end, it cancels
+the order, waits until nothing of it runs, and gives the lease back.
+
+This runs on Linux. Describe the host in a file, with every program by its
+absolute path:
+
+```json
+{
+  "instance": "hub",
+  "harness": {
+    "program": "/home/worker/.jig/harness/jig",
+    "manifestDigest": "sha256:<the installed release's manifest>",
+    "packageDigest": "sha256:<the installed harness program>"
+  },
+  "repositories": { "acme/app": "/srv/jig/clones/app" },
+  "execution": {
+    "model": "<model>",
+    "effort": "high",
+    "procedure": "do-item",
+    "minutes": 120
+  },
+  "git": "/usr/bin/git",
+  "gh": "/usr/bin/gh"
+}
+```
+
+The two digests are in the harness's installation record. Each repository
+names a clone that nobody else works in, whose `origin` is the repository on
+its forge. `state` names another directory than `~/.jig/dispatcher`, and must
+be the one the host was enrolled with. `gh` reads the issue and needs no right
+to write.
+
+The dispatcher and everything it starts run in one systemd user unit:
+
+```sh
+bun --no-env-file --no-install main.js unit --config host.json \
+  > ~/.config/systemd/user/jig-dispatcher.service
+systemctl --user daemon-reload
+systemctl --user enable --now jig-dispatcher
+```
+
+| On the host, with `--config <file>` | What it does |
+| --- | --- |
+| `unit` | Prints the unit. |
+| `pause` | Claims nothing more, also after a restart. An attempt that runs goes on. |
+| `resume` | Claims again. |
+| `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal. |
+
+The unit is the last guard against an agent that cannot be stopped. `systemctl
+--user stop` asks the dispatcher to end its attempt in order, and after that,
+or after a minute, systemd kills every process that is left in the unit,
+whatever group or session it moved to. The same happens when the dispatcher is
+killed or stops because it could not account for a process, and only then does
+systemd start it again. Started outside the unit, the loop has no such guard.
+
+Each step is on disk before it is taken, so a new dispatcher knows what the
+last one may have done. It never continues an attempt: it ends what is left,
+gives the lease back, and the Hub decides on a new attempt. A dispatcher that
+the Hub fenced, because `restart` was run or another machine took its identity,
+ends with exit code 3 and is not started again by itself.
+
+A host refuses an offer, and logs why, when the installed harness is not the
+one the file names or does not verify for managed work, when the repository has
+no clone here, or when the work is not a pickup or needs context bundles or
+connectors.
+
 ## Let a viewer in
 
 A person, a command line or a service sees nothing until an administrator

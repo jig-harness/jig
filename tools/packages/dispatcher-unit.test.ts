@@ -1,0 +1,258 @@
+// What holds the dispatcher's loop together where no hub is involved: the
+// systemd unit that ends whatever the dispatcher leaves, the lease that runs
+// out without an answer, the issue that is not one to work on, and the
+// configuration a person writes.
+import { afterAll, describe, expect, test } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "../../packages/dispatcher/src/enrollment/failure.ts";
+import { parseHostConfig } from "../../packages/dispatcher/src/host/config.ts";
+import type { Grant, Renewal } from "../../packages/dispatcher/src/host/hub.ts";
+import { readIssue } from "../../packages/dispatcher/src/host/issue.ts";
+import { keepLease } from "../../packages/dispatcher/src/host/lease.ts";
+import {
+  endLeftover,
+  nameProcess,
+  ProgramFailed,
+  StillRunning,
+} from "../../packages/dispatcher/src/host/process.ts";
+import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
+import { eventually } from "./dispatcher-host-fixture.ts";
+import { isAlive } from "./harness/session.ts";
+
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), "jig-unit-")));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+const script = (name: string, body: string) => {
+  const file = join(scratch, name);
+  writeFileSync(file, `#!/bin/sh\n${body}\n`);
+  chmodSync(file, 0o755);
+  return file;
+};
+
+const run = (...command: string[]) => {
+  const child = Bun.spawnSync(command);
+  return {
+    exitCode: child.exitCode,
+    stdout: child.stdout.toString(),
+    stderr: child.stderr.toString(),
+  };
+};
+
+const hasUserManager =
+  Bun.which("systemd-run") !== null &&
+  run("systemctl", "--user", "show-environment").exitCode === 0;
+
+describe("the unit", () => {
+  test("starts exactly the command it is given", () => {
+    expect(hostUnit(["/opt/a b/bun", 'x"y', "50%", "$HOME", "a\\b"])).toContain(
+      'ExecStart="/opt/a b/bun" "x\\"y" "50%%" "$$HOME" "a\\\\b"\n',
+    );
+  });
+
+  // The properties are the unit's own; only the command is another.
+  test.skipIf(!hasUserManager)(
+    "ends what left the dispatcher's group when the dispatcher is killed, and starts it again",
+    async () => {
+      const pids = join(scratch, "pids");
+      const program = script(
+        "main",
+        // The second process leaves the session and ignores being asked to end.
+        `setsid sh -c 'trap "" TERM; echo "left $$" >> ${pids}; while :; do sleep 1; done' &\necho "main $$" >> ${pids}\nwhile :; do sleep 1; done`,
+      );
+      const unit = hostUnit([program]);
+      const properties = unit
+        .slice(unit.indexOf("[Service]"), unit.indexOf("[Install]"))
+        .split("\n")
+        .filter((line) => /^(KillMode|Timeout|Restart)/.test(line));
+      expect(properties).toContain("KillMode=mixed");
+      const name = `jig-unit-test-${crypto.randomUUID()}`;
+      const started = run(
+        "systemd-run",
+        "--user",
+        "--quiet",
+        `--unit=${name}`,
+        ...properties.flatMap((property) => ["-p", property]),
+        program,
+      );
+      expectSpawnExit(started, 0, "systemd-run");
+      const seen = (who: string) =>
+        readFileSync(pids, "utf8")
+          .split("\n")
+          .filter((line) => line.startsWith(who))
+          .map((line) => Number(line.split(" ")[1]));
+      writeFileSync(pids, "", { flag: "a" });
+      try {
+        const left = await eventually(
+          "a process that left",
+          () => seen("left")[0],
+        );
+        const main = await eventually(
+          "the main process",
+          () => seen("main")[0],
+        );
+        process.kill(main, "SIGKILL");
+        await eventually("the end of what was left", () => !isAlive(left));
+        // Only then is there a new one.
+        await eventually("a new main process", () => seen("main")[1]);
+      } finally {
+        run("systemctl", "--user", "stop", name);
+      }
+      expect([...seen("main"), ...seen("left")].filter(isAlive)).toEqual([]);
+    },
+    60_000,
+  );
+});
+
+describe("a harness an earlier dispatcher left", () => {
+  const clock = { now: () => 0, sleep: (ms: number) => Bun.sleep(ms) };
+  const start = async (ignores: string) => {
+    const file = join(scratch, "ready");
+    rmSync(file, { force: true });
+    const child = Bun.spawn([
+      script(
+        "left",
+        `${ignores}\ntouch '${file}'\nwhile :; do sleep 0.1; done`,
+      ),
+    ]);
+    await eventually("the process", () => existsSync(file));
+    const name = nameProcess(child.pid);
+    if (!name) throw new ProgramFailed("the process ended");
+    return { child, name };
+  };
+
+  test("is asked to end, and another process under its number is left alone", async () => {
+    const { child, name } = await start("");
+    await endLeftover({ ...name, start: "another" }, 200, clock);
+    expect(isAlive(child.pid)).toBe(true);
+    await endLeftover(name, 5_000, clock);
+    expect(isAlive(child.pid)).toBe(false);
+  });
+
+  test("that has to be killed leaves the rest to the unit", async () => {
+    const { child, name } = await start("trap '' TERM");
+    await expect(endLeftover(name, 300, clock)).rejects.toThrow(StillRunning);
+    await child.exited;
+    expect(isAlive(child.pid)).toBe(false);
+  });
+});
+
+describe("a lease", () => {
+  const clock = {
+    now: () => Temporal.Now.instant().epochMilliseconds,
+    sleep: () => Promise.resolve(),
+  };
+  /** A lease that leaves the cleanup its time for another 50 ms. */
+  const grant = () =>
+    ({ leaseId: "l", endsAtMs: clock.now() + 30_050 }) as Grant;
+
+  async function stopOf(renew: () => Promise<Renewal>, asksNow = false) {
+    const { promise, resolve } = Promise.withResolvers<string>();
+    await using lease = keepLease({ renew }, clock, grant(), resolve);
+    if (asksNow) lease.renewNow();
+    return await promise;
+  }
+
+  test("that the hub does not renew ends the work before it runs out", async () => {
+    const silent = () =>
+      Promise.reject(new EnrollmentFailure("hub-unreachable", "No answer"));
+    expect(await stopOf(silent)).toBe("lease-expired");
+    expect(await stopOf(silent, true)).toBe("lease-expired");
+  });
+
+  test("of a host the hub revoked ends the work at once", async () => {
+    const revoked = () =>
+      Promise.reject(new HubRefusal("credential-revoked", "Revoked"));
+    expect(await stopOf(revoked, true)).toBe("lease-lost");
+  });
+});
+
+describe("an issue", () => {
+  const issue = {
+    number: 12,
+    state: "open",
+    title: "Add it",
+    body: "x".repeat(40_000),
+    repository_url: "https://api.forge.example/repos/Acme/App",
+    labels: [{ name: "b" }, "a"],
+  };
+  const read = (edit: object, itemId = "12") => {
+    const file = join(scratch, "issue.json");
+    writeFileSync(file, JSON.stringify({ ...issue, ...edit }));
+    const gh = script("gh", `exec cat '${file}'`);
+    const signal = new AbortController().signal;
+    return readIssue(gh, "acme/app", itemId, { signal, timeoutMs: 5_000 });
+  };
+
+  test("is read with its labels in order and its end marked where it is cut", async () => {
+    const found = await read({});
+    expect(found).toMatchObject({ labels: ["a", "b"], title: "Add it" });
+    expect(found.body).toHaveLength(32_768);
+    expect(found.body).toEndWith("cut off here.]");
+  });
+
+  test.each<[string, string, object]>([
+    ["that was closed", "closed", { state: "closed" }],
+    ["that is a pull request", "with an issue", { pull_request: {} }],
+    [
+      "that moved",
+      "another repository",
+      { repository_url: "https://api.forge.example/repos/acme/b" },
+    ],
+  ])("%s starts no work", async (_name, reason, edit) => {
+    await expect(read(edit)).rejects.toThrow(reason);
+  });
+
+  test("is asked for only by its number", async () => {
+    await expect(read({}, "../../user")).rejects.toThrow("by its number");
+  });
+});
+
+describe("a configuration", () => {
+  const digest = `sha256:${"a".repeat(64)}`;
+  const config = {
+    instance: "hub",
+    state: "/srv/jig",
+    harness: {
+      program: "/opt/jig",
+      manifestDigest: digest,
+      packageDigest: digest,
+    },
+    repositories: { "acme/app": "/srv/app" },
+    execution: { model: "m", procedure: "do-item", minutes: 60 },
+    git: "/usr/bin/git",
+    gh: "/usr/bin/gh",
+  };
+
+  test("is read as it is written", () => {
+    expect(parseHostConfig(config)).toMatchObject({
+      ...config,
+      attempts: "/srv/jig/attempts",
+      pauseFile: "/srv/jig/hub.paused",
+    });
+  });
+
+  test.each<[string, object]>([
+    ["a program looked up on PATH", { gh: "gh" }],
+    ["an unknown field", { slots: 2 }],
+    ["a repository in another form", { repositories: { app: "/srv/app" } }],
+    ["no time limit", { execution: { model: "m", procedure: "p" } }],
+  ])("with %s is refused", (_name, edit) => {
+    expect(() => parseHostConfig({ ...config, ...edit })).toThrow(
+      EnrollmentFailure,
+    );
+  });
+});
