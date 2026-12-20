@@ -16,6 +16,9 @@ export interface CommittedView {
   readonly rows: ReadonlyMap<string, ViewerRowUpdate>;
   readonly inbox: ReadonlyMap<string, ViewerInboxItem>;
   readonly health: ViewerHealthSummary;
+  /** Set when the Hub serves no feed yet and these rows are its plain list of
+   * the newest work: how much work that list counts in all. */
+  readonly listed?: number;
 }
 
 export class SnapshotAssembly {

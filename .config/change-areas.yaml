@@ -809,6 +809,17 @@ areas:
       profile: area
       ownTests: "bun run test ./tools/packages/ ./tools/design/"
 
+  package-front:
+    title: "Trusted front for a private network"
+    category: library
+    paths: ["packages/front/**"]
+    workspace: ["packages/front"]
+    impliedBy: [package-protocol, packages-shared]
+    deployTier: none
+    validation:
+      profile: area
+      ownTests: "bun run test ./tools/packages/ ./tools/design/"
+
   package-integration:
     title: "Stand-in integration runtime package"
     category: library

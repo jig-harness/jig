@@ -135,14 +135,12 @@ export function checkHistory(
       record: () => undefined,
     };
   const merge = mergeClaim(tx, partition, target, input);
-  // A stale outer revision can supply a historical merge claim without
-  // changing what the current revision says about the pull.
-  if (stale) return { effective: input, record: () => merge?.record() };
   const check = compareHistory(tx, partition, target, input);
   const disputed =
-    merge?.disputed ||
-    check === "disputed" ||
-    isDisputed(tx, partition, input.kind, target);
+    !stale &&
+    (merge?.disputed ||
+      check === "disputed" ||
+      isDisputed(tx, partition, input.kind, target));
   const effective: SourceObservation = disputed
     ? { ...input, coverage: "unknown" }
     : input;
@@ -155,6 +153,8 @@ export function checkHistory(
           "missing retained workflow transition",
         );
       merge?.record();
+      // Keep and validate older events without changing current coverage.
+      if (stale) return;
       const recorded = { partition, target, input };
       if (merge?.disputed) openDispute(tx, recorded, "merge");
       if (check === "disputed") openDispute(tx, recorded, "history");

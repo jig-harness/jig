@@ -41,6 +41,13 @@
         "@jig/protocol": "workspace:*",
       },
     },
+    "packages/front": {
+      "name": "@jig/front",
+      "version": "0.0.0",
+      "dependencies": {
+        "@jig/protocol": "workspace:*",
+      },
+    },
     "packages/harness": {
       "name": "@jig/harness",
       "version": "0.0.0",
@@ -120,6 +127,8 @@
     "@jig/app": ["@jig/app@workspace:packages/app"],
 
     "@jig/dispatcher": ["@jig/dispatcher@workspace:packages/dispatcher"],
+
+    "@jig/front": ["@jig/front@workspace:packages/front"],
 
     "@jig/harness": ["@jig/harness@workspace:packages/harness"],
 
