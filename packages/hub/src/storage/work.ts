@@ -26,7 +26,7 @@ import {
   isSourcePartition,
   quarantined,
 } from "./records.ts";
-import { offerEvidenceMatches } from "./source-reads.ts";
+import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
 import {
   type SourcePosition,
   sourceEvidenceMatches,
@@ -138,7 +138,9 @@ export function targetKey(target: ExclusiveTarget): TargetKey {
 }
 
 /** The stored body of an offer: its exclusive targets and source evidence. */
-export function offerBody(input: Pick<WorkOffer, "targets" | "inputs">) {
+export function offerBody(
+  input: Pick<WorkOffer, "targets" | "inputs"> & { readonly automatic?: true },
+) {
   if (!input.targets.length || !input.inputs.length)
     throw new HubStorageError(
       "invalid-input",
@@ -179,7 +181,12 @@ export function offerBody(input: Pick<WorkOffer, "targets" | "inputs">) {
       "invalid-input",
       "a work offer cannot repeat a target or source input",
     );
-  return { version: 1, targets, inputs } as const;
+  return {
+    version: 1,
+    targets,
+    inputs,
+    ...(input.automatic ? { automatic: true } : {}),
+  } as const;
 }
 
 function storedTargetId(kind: string, id: unknown): id is string {
@@ -194,6 +201,13 @@ function storedTargetId(kind: string, id: unknown): id is string {
   return canonicalJson(parts) === id;
 }
 
+function validOfferFields(body: object): boolean {
+  const count = Object.keys(body).length;
+  return "automatic" in body
+    ? count === 4 && body.automatic === true
+    : count === 3;
+}
+
 export function decodeOffer(body: string): ReturnType<typeof offerBody> {
   const value = parseStoredJson(body);
   if (
@@ -203,7 +217,7 @@ export function decodeOffer(body: string): ReturnType<typeof offerBody> {
     !("targets" in value) ||
     !("inputs" in value) ||
     value.version !== 1 ||
-    Object.keys(value).length !== 3 ||
+    !validOfferFields(value) ||
     !Array.isArray(value.targets) ||
     !value.targets.length ||
     !value.targets.every(
@@ -270,7 +284,12 @@ export function decodeOffer(body: string): ReturnType<typeof offerBody> {
       "invalid-database",
       "invalid stored Hub work offer",
     );
-  return { version: 1, targets, inputs };
+  return {
+    version: 1,
+    targets,
+    inputs,
+    ...("automatic" in value ? { automatic: true } : {}),
+  };
 }
 
 function getOffer(tx: Queries, offerId: string) {
@@ -440,6 +459,8 @@ export function decideWorkClaim(tx: Queries, input: WorkClaim & ClaimEvidence) {
   const body = decodeOffer(offer.payload);
   if (body.inputs.some(({ partition }) => !readHead(tx, partition)))
     return refuse("missing-partition");
+  if (body.automatic && pickupBlocked(tx, body.inputs))
+    return refuse("stale-evidence");
   return claim(tx, input, offer.payload, body, input, input.nowMs);
 }
 

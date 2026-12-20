@@ -24,8 +24,7 @@ import {
   quarantined,
 } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import type { SourceTarget } from "./source-model.ts";
-import { offerEvidenceMatches, readUpToDate } from "./source-reads.ts";
+import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
 import {
   blockingControls,
   decodeOffer,
@@ -168,22 +167,6 @@ function obstacle(
     : unchanged;
 }
 
-/** Whether a dependency of the issue is not known to be closed. A delivery
- * since the last read can have opened it again. */
-const blocked = (tx: Queries, { inputs }: OfferTerms) =>
-  inputs.some(({ partition, target }) =>
-    tx
-      .all<SourceTarget & { state: string | null }>(
-        sql`SELECT e.peer_p AS partition,e.peer AS target,b.source_state AS state
-          FROM item_edge AS e
-          LEFT JOIN source_item AS b ON b.p=e.peer_p AND b.item=e.peer
-          WHERE e.p=${partition} AND e.item=${target} AND e.relation='blocked-by'`,
-      )
-      .some(
-        ({ state, ...peer }) => state !== "closed" || !readUpToDate(tx, peer),
-      ),
-  );
-
 /** The generation of this offer. The evaluator's answer holds only for the
  * generation it looked at. Every offer starts another one. */
 function nextEvaluation(
@@ -239,13 +222,22 @@ function decide(tx: Queries, terms: OfferTerms, nowMs: number): Decision {
   const evaluation = nextEvaluation(tx, terms);
   // A dependency can open again after the evaluator looked. A person's command
   // goes ahead all the same.
-  if (evaluation === undefined || (terms.evaluated && blocked(tx, terms)))
+  if (
+    evaluation === undefined ||
+    (terms.evaluated && pickupBlocked(tx, terms.inputs))
+  )
     return refuse("stale-evidence");
   const expiresAtMs = nowMs + terms.lifetimeMs;
   const stored = insertOffer(
     tx,
     { ...terms, targets, evaluation, expiresAtMs, remaining: 1 },
-    canonicalJson(offerBody({ ...terms, targets })),
+    canonicalJson(
+      offerBody({
+        ...terms,
+        targets,
+        ...(terms.evaluated ? { automatic: true } : {}),
+      }),
+    ),
   );
   if (!stored.ok) return stored;
   if (terms.evaluated) {

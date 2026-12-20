@@ -4,6 +4,8 @@
 import { expect, spyOn, test } from "bun:test";
 import { createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
+import { createIssueLister } from "../../packages/hub/src/intake/index.ts";
+import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import type { IssueSource } from "../../packages/hub/src/program/issue-offers.ts";
 import { canonicalDigest } from "../../packages/protocol/src/effect-journal.ts";
 import {
@@ -25,7 +27,7 @@ import {
   WORK_ID,
 } from "./hub-offers-fixture.ts";
 import { openHost, request } from "./hub-enrollment-fixture.ts";
-import { BASE, REPO_ID } from "./hub-intake-fixture.ts";
+import { BASE, FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import {
   opened,
   openLedger,
@@ -40,6 +42,7 @@ import {
   baseAnswer,
   issueAnswer,
   list,
+  openIssuesAnswer,
   refused,
 } from "./hub-read-fixture.ts";
 
@@ -248,6 +251,70 @@ async function report(
   });
 }
 
+const PICKUP_LABEL = "pickup";
+
+async function evaluate(offers: Offers) {
+  const { hub, scratch, source, inTurn } = offers;
+  return createPickups({
+    storage: hub.hub,
+    clock: { wallMs: scratch.clock.now, sleep: async () => "elapsed" },
+    source,
+    inTurn,
+    label: PICKUP_LABEL,
+    random: randomBytes,
+  }).evaluate(AbortSignal.timeout(5_000));
+}
+
+/** The regular listing pass sees the update without a webhook. */
+async function listPickup(
+  offers: Offers,
+  labels: readonly string[],
+  updatedAt: string,
+) {
+  const { reads, hub, scratch } = offers;
+  reads.answer("JigOpenIssues", () =>
+    openIssuesAnswer({ 12: updatedAt }, undefined, { 12: labels }),
+  );
+  reads.answer("JigIssue", () =>
+    issueAnswer({ updatedAt, labels: list(labels.map((name) => ({ name }))) }),
+  );
+  const lister = createIssueLister({
+    forgeId: FORGE,
+    storage: hub.hub,
+    reader: reads.github,
+    refresher: reads.refresher,
+    nowMs: scratch.clock.now,
+    onDefect: (defect) => reads.defects.push(defect),
+  });
+  const result = await lister.list(String(REPO_ID), AbortSignal.timeout(5_000));
+  expect(result.read).toBe(1);
+  expect(reads.defects).toEqual([]);
+}
+
+test("a listing preserves an hour-old attempt until its pickup label is withdrawn", async () => {
+  await using offers = await openOffers();
+  const { feed, scratch } = offers;
+  await offers.join();
+  await listPickup(offers, [PICKUP_LABEL], "2026-12-16T13:00:00Z");
+  await evaluate(offers);
+  const served = await feed.poll(null);
+  expect(await claim(offers, served, LEASE, 7_200_000)).toMatchObject({
+    ok: true,
+  });
+  scratch.advance(3_600_000);
+  await deliver(offers);
+  await listPickup(offers, [PICKUP_LABEL], "2026-12-16T14:00:00Z");
+  expect(
+    await reserve(offers, served, 1, "git.push", "jig/issue-12-1"),
+  ).toMatchObject({ ok: true });
+  await listPickup(offers, [], "2026-12-16T14:05:00Z");
+  expect(
+    await reserve(offers, served, 1, "forge.write", "jig/issue-12-1"),
+  ).toMatchObject({ code: "stale-evidence" });
+  await evaluate(offers);
+  expect((await feed.poll(null)).events).toEqual([]);
+});
+
 test("completed work and exhausted work are not offered again", async () => {
   for (const [outcome, code] of [
     ["completed", "work-completed"],
@@ -259,6 +326,8 @@ test("completed work and exhausted work are not offered again", async () => {
     const served = await offers.feed.poll(null);
     expect(await claim(offers, served, LEASE)).toMatchObject({ ok: true });
     expect(await report(offers, served, outcome)).toMatchObject({ ok: true });
+    await listPickup(offers, [PICKUP_LABEL], "2026-12-16T13:00:00Z");
+    await evaluate(offers);
     await expect(offers.dispatch()).rejects.toEqual(refusal(code));
     expect((await offers.feed.poll(null)).events).toEqual([]);
   }
@@ -266,7 +335,7 @@ test("completed work and exhausted work are not offered again", async () => {
 
 test("an attempt that published its pull request is not offered again after a failed result", async () => {
   await using offers = await openOffers();
-  const { scratch, feed, dispatch, reads } = offers;
+  const { scratch, feed, dispatch } = offers;
   await offers.join();
   await dispatch();
   const served = await feed.poll(null);
@@ -306,12 +375,8 @@ test("an attempt that published its pull request is not offered again after a fa
     ),
   ).toMatchObject({ state: "applied", reported: true });
   expect(await report(offers, served, "failed")).toMatchObject({ ok: true });
-  expect(
-    await reads.refresher.refresh(
-      { partition: PARTITION, target: TARGET },
-      AbortSignal.timeout(5_000),
-    ),
-  ).toMatchObject({ kind: "refreshed" });
+  await listPickup(offers, [PICKUP_LABEL], "2026-12-16T13:00:00Z");
+  await evaluate(offers);
   await expect(dispatch()).rejects.toEqual(refusal("already-published"));
   expect((await feed.poll(null)).events).toEqual([]);
 });

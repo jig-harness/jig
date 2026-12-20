@@ -244,7 +244,11 @@ test("a dependency holds its issue until it is closed, and again when it reopens
   await pickups.evaluate();
   expect(await pickups.offered()).toEqual([WORK_ID]);
 
+  const offered = await pickups.feed.poll(null);
   await pickups.change(8, { labels: list([]) });
+  expect(await claim(pickups, offered)).toMatchObject({
+    code: "stale-evidence",
+  });
   await pickups.evaluate();
   expect(await pickups.offered()).toEqual([]);
   expect(pickups.reasons(12)).toEqual(["blocked-by"]);
@@ -253,6 +257,26 @@ test("a dependency holds its issue until it is closed, and again when it reopens
   await pickups.change(8, { state: "CLOSED", labels: list([]) });
   await pickups.change(12, { state: "CLOSED" });
   await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([]);
+});
+
+test("a command racing the pickup label yields one offer and one claim", async () => {
+  await using pickups = await openPickups();
+  await pickups.change(12);
+  const [dispatched, evaluated] = await Promise.allSettled([
+    pickups.dispatch(),
+    pickups.evaluate(),
+  ]);
+  expect(evaluated.status).toBe("fulfilled");
+  if (dispatched.status === "rejected")
+    expect(dispatched.reason).toMatchObject({ code: "already-offered" });
+  const served = await pickups.feed.poll(null);
+  expect(served.events).toHaveLength(1);
+  const results = await Promise.all([
+    claim(pickups, served, "lease-first"),
+    claim(pickups, served, "lease-second"),
+  ]);
+  expect(results.filter(({ ok }) => ok)).toHaveLength(1);
   expect(await pickups.offered()).toEqual([]);
 });
 
@@ -430,7 +454,7 @@ test("only a decision or a deadline starts an evaluation", async () => {
     }
     return looks;
   };
-  const running = startPickups({
+  await using running = startPickups({
     ...options(),
     source: { ...source, pickupLabel: LABEL },
     storage,
@@ -443,8 +467,12 @@ test("only a decision or a deadline starts an evaluation", async () => {
   await Bun.sleep(50);
   expect(looks).toBe(quiet);
 
+  const generation = pickups.stored(12).offer?.evaluation ?? 0;
   scratch.advance(OFFER_MS);
-  await until("no new offer", () => pickups.stored(12).offer?.evaluation === 2);
+  await until(
+    "no new offer",
+    () => pickups.stored(12).offer?.evaluation === generation + 1,
+  );
   await running?.[Symbol.asyncDispose]();
   const ended = looks;
   await pickups.change(12);

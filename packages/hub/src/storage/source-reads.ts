@@ -384,6 +384,22 @@ export function readUpToDate(db: Queries, item: SourceTarget): boolean {
   return watermark > 0 && offerEvidenceMatches(db, { ...item, watermark });
 }
 
+/** Whether a dependency of the issue is not known to be closed. A delivery
+ * since the last read can have opened it again. */
+export const pickupBlocked = (tx: Queries, inputs: readonly SourceTarget[]) =>
+  inputs.some(({ partition, target }) =>
+    tx
+      .all<SourceTarget & { state: string | null }>(
+        sql`SELECT e.peer_p AS partition,e.peer AS target,b.source_state AS state
+          FROM item_edge AS e
+          LEFT JOIN source_item AS b ON b.p=e.peer_p AND b.item=e.peer
+          WHERE e.p=${partition} AND e.item=${target} AND e.relation='blocked-by'`,
+      )
+      .some(
+        ({ state, ...peer }) => state !== "closed" || !readUpToDate(tx, peer),
+      ),
+  );
+
 function appendGap(
   tx: Queries,
   { partition, target }: SourceTarget,
