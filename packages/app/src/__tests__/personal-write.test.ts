@@ -526,18 +526,22 @@ test("hosted Dispatch labels a numeric GitHub issue with a closed dependency", a
   };
   delete row.workflowState;
   const { github, writes, hub } = fixture;
-  fixture.rows(row, {
+  const openIssue: ViewerRowUpdate = {
     workId: "issue:github.com:1001:4",
     repoId: REPO,
     issueKey: "4",
     issueRef: closedIssue,
-    state: "closed",
+    state: "waiting",
     evidenceRevision: 1,
     updatedAtMs: NOW,
-  });
+  };
   expect(dispatchFault(row, fixture.state)).toContain("no GitHub pickup label");
   fixture.set({ authority: { ...hello, githubPickupLabel: "jig:pickup" } });
   hub.row = row;
+  fixture.rows(row, openIssue);
+  expect(dispatchFault(row, fixture.state)).toBe("Blocked by 4.");
+  // The feed drops an issue that closes and still names it as a dependency.
+  fixture.rows(row);
 
   github.issueRepo = "wrong/repository";
   expect(await refusal(writes.prepareDispatch(row, signal))).toContain(
@@ -563,6 +567,46 @@ test("hosted Dispatch labels a numeric GitHub issue with a closed dependency", a
       '{"labels":["jig:pickup"]}',
     ],
   ]);
+});
+
+test("hosted Dispatch takes a retried issue and refuses a published one", async () => {
+  const fixture = await writesFixture();
+  fixture.set({ authority: { ...hello, githubPickupLabel: "jig:pickup" } });
+  const { workflowState: _, ...rest } = issue;
+  const retried: ViewerRowUpdate = {
+    ...rest,
+    workId: "issue:github.com:1001:5",
+    issueRef: {
+      trackerInstanceId: "github.com",
+      namespace: "1001",
+      issueId: "5",
+      issueKey: "5",
+    },
+    state: "waiting",
+    issueLabels: [],
+    blockedBy: [],
+    // The row keeps the host of the attempt that failed.
+    hostId: "host-1",
+  };
+  expect(dispatchFault(retried, fixture.state)).toBeUndefined();
+  const pull = {
+    forgeId: "github.com",
+    repoId: REPO,
+    pullId: "8",
+    prNumber: 8,
+    headSha: "a".repeat(40),
+    baseSha: "b".repeat(40),
+    baseRef: "main",
+    evidenceRevision: 1,
+    state: "closed",
+    linkSource: "dispatcher",
+  } as const;
+  expect(
+    dispatchFault({ ...retried, linkedPulls: [pull] }, fixture.state),
+  ).toContain("not waiting");
+  expect(
+    dispatchFault({ ...retried, state: "blocked" }, fixture.state),
+  ).toContain("not waiting");
 });
 
 test("an unconfirmed pickup label write has an uncertain outcome", async () => {

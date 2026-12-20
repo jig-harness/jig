@@ -422,22 +422,37 @@ function sameIssue(a: IssueDependencyRef, b: IssueDependencyRef): boolean {
   );
 }
 
-/** The dependencies the committed view cannot show as finished. */
+/**
+ * The dependencies that still stand in the way. The Hub's feed drops an issue
+ * that closes and still names it here, so for a hosted issue only a row that is
+ * there blocks. GitHub's own list is read before every write and settles the rest.
+ */
 function openDependencies(row: ViewerRowUpdate, state: LiveState): string[] {
   if (!row.blockedBy?.length) return [];
   const hosted = hostedIssue(row);
   const rows = [...(state.view?.rows.values() ?? [])];
   return row.blockedBy
-    .filter(
-      (ref) =>
-        !rows.some(
-          ({ issueRef, workflowState, state }) =>
-            (workflowState === "done" || (hosted && state === "closed")) &&
-            issueRef !== undefined &&
-            sameIssue(issueRef, ref),
-        ),
-    )
+    .filter((ref) => {
+      const known = rows.filter(
+        ({ issueRef }) => issueRef !== undefined && sameIssue(issueRef, ref),
+      );
+      return hosted
+        ? known.some(({ state }) => state !== "closed")
+        : !known.some(({ workflowState }) => workflowState === "done");
+    })
     .map(({ issueKey }) => issueKey);
+}
+
+/**
+ * Whether the Hub could offer this issue. A failed attempt that may be tried
+ * again leaves its host on the row; one that published links its pull request.
+ */
+function hostedWaiting(row: ViewerRowUpdate): boolean {
+  return (
+    row.state === "waiting" &&
+    (!row.hostId || !row.linkedPulls?.length) &&
+    !row.blockerKinds?.includes("human-decision")
+  );
 }
 
 function activeWork(row: ViewerRowUpdate): string | undefined {
@@ -455,9 +470,7 @@ function activeWork(row: ViewerRowUpdate): string | undefined {
   )
     return "Work on this issue has already started.";
   const waiting = hostedIssue(row)
-    ? row.state === "waiting" &&
-      !row.hostId &&
-      !row.blockerKinds?.includes("human-decision")
+    ? hostedWaiting(row)
     : row.workflowState === "queued" || row.workflowState === "backlogged";
   return waiting ? undefined : "This issue is not waiting to start.";
 }
