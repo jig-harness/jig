@@ -439,6 +439,39 @@ async function accessOf(hub: TestHub, token: string) {
   return principal.session.access;
 }
 
+test("a request prepared in a browser session ends with that session", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  await hub.admin.allowViewer(terms);
+  const request = workRequests(hub);
+  const principalId = "front:alice:40example.com";
+  const prepare = async () => {
+    const { token } = await hub.viewers.openSession(principalId);
+    const { signal } = new AbortController();
+    const { instanceId } = hub.pin;
+    const principal = await hub.viewers.auth.session(
+      { instanceId, token },
+      signal,
+      0,
+    );
+    assert(principal?.session);
+    return principal.session.access;
+  };
+  const signedOut = await prepare();
+  expect(await request(signedOut, "first")).toMatchObject({ ok: true });
+  await hub.hub.endSessions(principalId, signedOut.sessionHash);
+  expect(await request(signedOut, "second")).toMatchObject({
+    ok: false,
+    code: "unauthorized",
+  });
+  const lapsed = await prepare();
+  scratch.advance(12 * HOUR);
+  expect(await request(lapsed, "third")).toMatchObject({
+    ok: false,
+    code: "grant-stale",
+  });
+});
+
 test("a request prepared under a revoked grant stays refused after a new grant", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub");

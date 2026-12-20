@@ -196,7 +196,7 @@ under an ID that has no special characters, so `@` appears there as `:40`.
 | On the server | What it does |
 | --- | --- |
 | `viewers hub.json` | Lists the viewers, their grants and their live tokens. |
-| `allow hub.json <viewer> --scope <file>` | Grants exactly this scope for `--days` (90). The prior grant ends with it. |
+| `allow hub.json <viewer> --scope <file>` | Grants exactly this scope for `--days` (90) in place of the prior one. |
 | `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. |
 | `revoke hub.json viewer <viewer>` | Ends the grant with every session and token under it. |
 | `revoke hub.json token <token ID>` | Ends one token and the one it replaced. |
@@ -211,6 +211,10 @@ under an ID that has no special characters, so `@` appears there as `:40`.
 browser, the [CSRF](../../GLOSSARY.md#csrf) token that every write sends as
 `X-Jig-Csrf` beside its `Origin`. On the `auth` listener every `POST` needs it,
 so a browser reads it from `GET /auth/me` first.
+
+A token allows what both it and the viewer's current grant name. Narrowing a
+grant narrows its tokens at once, and widening it again gives them back what
+they were issued for. To end a token for good, revoke it.
 
 A revoked viewer stays out at once. A change it had prepared is refused where
 it would be recorded, also when the viewer has been allowed again since: the

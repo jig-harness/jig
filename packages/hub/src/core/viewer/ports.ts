@@ -135,6 +135,8 @@ export interface ViewerAccess {
   fleetScope: FleetScope;
   teamIds: readonly string[];
   visibleHostIds: readonly string[];
+  /** The stored browser session that vouches for this access, if one does. */
+  sessionHash?: string;
 }
 
 export interface BearerViewerAccess extends ViewerAccess {
@@ -148,8 +150,6 @@ export interface ViewerSession {
   readonly access: ViewerAccess | BearerViewerAccess;
   /** When this person last proved who they are. */
   readonly authenticatedAtMs: number;
-  /** The browser session behind the request. */
-  readonly sessionHash?: string;
   readonly csrfToken?: string;
 }
 

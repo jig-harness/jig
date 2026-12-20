@@ -76,9 +76,10 @@ export function viewerHandlers(
   };
 
   async function endSessions(
-    { access, sessionHash }: ViewerSession,
+    { access }: ViewerSession,
     all: boolean,
   ): Promise<HubReply> {
+    const { sessionHash } = access;
     if (!sessionHash) throw new RequestRefusal("unauthorized");
     accepted(
       await hub.endSessions(access.principalId, ...(all ? [] : [sessionHash])),

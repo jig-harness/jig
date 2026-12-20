@@ -23,6 +23,7 @@ import {
 import { createViewerTokens } from "../core/viewer/tokens.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { HubAuth, ViewerPrincipal } from "../server/types.ts";
+import type { StoredSession } from "../storage/index.ts";
 import { type IdentityContext, secretHash } from "./context.ts";
 import { viewerRefusal, viewerValue } from "./refusals.ts";
 import { frontPrincipal } from "./viewer-names.ts";
@@ -60,6 +61,11 @@ function accessCheck(
     if (!grant.ok) return grant;
     if (!hub.admitsViewer(access.principalId, access.grantRevision))
       return refuse("grant-changed", "The viewer grant changed meanwhile.");
+    if (
+      access.sessionHash !== undefined &&
+      !hub.findSession(access.sessionHash)
+    )
+      return refuse("unauthorized", "The browser session has ended.");
     if (!("tokenId" in access)) return succeed(undefined);
     const token = hub.findToken(String(access.tokenId));
     return token
@@ -101,9 +107,8 @@ export async function viewerSessions(context: IdentityContext) {
 
   async function browser(
     grant: LiveViewerGrant,
-    proof: string,
-    session: Pick<ViewerSession, "authenticatedAtMs" | "sessionHash">,
-    expiresAtMs = grant.expiresAtMs,
+    authenticatedAtMs: number,
+    session?: StoredSession,
   ) {
     const { principalId, principalKind, grantRevision } = grant;
     const visibleHostIds = visibleHosts(hub, grant);
@@ -113,13 +118,23 @@ export async function viewerSessions(context: IdentityContext) {
       principalId,
       principalKind,
       grantRevision,
-      grantExpiresAtMs: Math.min(grant.expiresAtMs, expiresAtMs),
+      grantExpiresAtMs: Math.min(
+        grant.expiresAtMs,
+        session?.expiresAtMs ?? grant.expiresAtMs,
+      ),
+      ...(session ? { sessionHash: session.sessionHash } : {}),
       ...(await effectiveScope(grant, grant, { teamIds: [], visibleHostIds })),
     };
     const csrfToken = createHmac("sha256", csrfKey)
-      .update(JSON.stringify([proof, principalId, grantRevision]))
+      .update(
+        JSON.stringify([
+          session?.sessionHash ?? "front",
+          principalId,
+          grantRevision,
+        ]),
+      )
       .digest("base64url");
-    return principal({ ...session, access, csrfToken });
+    return principal({ access, csrfToken, authenticatedAtMs });
   }
 
   const auth: Required<Pick<HubAuth, "front" | "bearer" | "session">> = {
@@ -129,9 +144,7 @@ export async function viewerSessions(context: IdentityContext) {
       const principalId =
         identity === null ? undefined : frontPrincipal(identity);
       if (!principalId) return undefined;
-      return await browser(currentGrant(principalId), "front", {
-        authenticatedAtMs: now(),
-      });
+      return await browser(currentGrant(principalId), now());
     },
 
     async bearer({ token, path }, signal) {
@@ -149,12 +162,10 @@ export async function viewerSessions(context: IdentityContext) {
       if (!hub.serving()) throw new RequestRefusal("recovery-paused");
       const session = hub.findSession(secretHash(token));
       if (!session) return undefined;
-      const { sessionHash, signedInAtMs, expiresAtMs } = session;
       return await browser(
         currentGrant(session.principalId),
-        sessionHash,
-        { authenticatedAtMs: signedInAtMs, sessionHash },
-        expiresAtMs,
+        session.signedInAtMs,
+        session,
       );
     },
   };
