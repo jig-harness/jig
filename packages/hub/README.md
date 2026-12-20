@@ -522,6 +522,11 @@ checks it finds there, so give `minutes` room for your quick checks as well as
 for the change. `claude-opus-5-5` at `medium` effort with 45 minutes is a good
 start; work that only takes a few lines also goes well at `low`.
 
+A model name that begins with `gpt-` runs on Codex: start with `gpt-6.2-sol` at
+`low` effort and 45 minutes. The harness then uses
+[a Codex sign-in of the hub's own](../README.md#the-agents-isolation), whose
+directory the dispatcher's environment names as `CODEX_HOME`.
+
 The program path and the two digests are in the harness's installation record,
 `~/.jig/harness/installation.json`. Each repository
 names a clone that nobody else works in, whose `origin` is the repository on
@@ -719,8 +724,9 @@ does.
 ## Repair the pull request
 
 Review comments and failed checks on a pull request that an attempt opened get
-a repair round: one more attempt, on the pull request itself. The Hub offers it
-to the host as soon as both are true:
+a repair round: one more attempt, on the pull request itself. So does
+[a conflict with the base branch](#resolve-a-conflict-with-the-base-branch). The
+Hub offers a round for comments and checks as soon as both are true:
 
 - An unresolved review thread, a change request or a required check that failed
   asks for it at the current head.
@@ -758,10 +764,10 @@ replies wait for `approve <id>` together.
   stops at any point. It carries a hidden mark by which the publisher finds it
   again.
 
-After five rounds, or after two in a row that left the head as it was, the Hub
-offers no more and [Work](#follow-the-work) says that a person takes over. A
-round counts once it was claimed, also when its host stopped. A commit that
-someone else pushes lifts the second limit.
+After five rounds for comments and checks, or after two in a row that left the
+head as it was, the Hub offers no more and [Work](#follow-the-work) says that a
+person takes over. A round counts once it was claimed, also when its host
+stopped. A commit that someone else pushes lifts the second limit.
 
 A round replies and leaves the threads open. It also resolves the threads it
 fixed in each repository that `resolveThreads` in `publisher.json` names:
@@ -779,8 +785,51 @@ A thread that somebody wrote to meanwhile stays open. When a reply is refused,
 the attempt ends as `failed` and keeps what the agent proposed, as above.
 
 The host carries out rounds only for a branch that the publisher named, and the
-Hub offers them only while exactly one host is enrolled. It does not repair a
-conflict with the base branch.
+Hub offers them only while exactly one host is enrolled.
+
+### Resolve a conflict with the base branch
+
+Once GitHub says that the pull request conflicts with its base branch, the next
+round resolves that conflict and nothing else. It comes before review comments
+and waits for no check, because GitHub runs no `pull_request` workflow on a pull
+request it cannot merge. While GitHub is still working out whether there is a conflict, the Hub
+offers no such round. It belongs to exactly the two commits that conflict.
+
+The harness starts the merge inside the agent's isolation and leaves the
+conflicts to the agent. The agent keeps what both sides intended, regenerates
+generated files with the repository's own command, and runs the checks that can
+run there. It reports what it is unsure of, and proposes nothing when a conflict
+needs a person's decision.
+
+The publisher makes the commit itself, as one merge of the base commit into the
+head of the pull request. It merges the same two commits again and compares. It
+publishes nothing when:
+
+- a conflict marker is left that neither side had;
+- a file without a conflict is back to what the pull request had, which would
+  undo work that is already on the base branch;
+- the branch or the base branch moved before the push, or the pull request goes
+  to another branch now. The Hub then reads the pull request again. If the new
+  base conflicts too, that is a new round, and if it does not, none is needed.
+
+A push never overwrites a commit on the branch. The base branch is read just
+before the Hub admits the push, so one that moves in that moment leaves a merge
+of the commit before. That merge is valid, and the next read shows whether the
+newer base conflicts.
+
+`proposals` shows what differs from Git's own merge. `merge` is `conflict` for a
+file that Git left in conflict, `outside` for any other file that the agent
+changed, and the change `=` means that Git's version was kept. `side` says that a
+file in conflict is exactly the version of the `branch` or of the `base`, so
+what the other one changed in it is gone. `body` is what the agent says of its
+work. With approval off, nobody is shown this before the push. The message of
+the merge commit gives the number of files `outside` and of files with a `side`.
+
+Conflict rounds have a limit of five of their own. A busy base branch cannot
+start agents without end, and leaves the rounds for comments and checks alone. A
+round that a newer base overtook does not count toward the two in a row that
+left the head as it was.
+
 ## After the merge
 
 Jig never merges. The Hub reads each pull request that one of its attempts
@@ -928,7 +977,7 @@ more than 2,000 open items, the Hub answers a filter or an order with
 | `state` | The work |
 | --- | --- |
 | `queued` | Has a pending offer that has not expired. The Hub still checks the host and the evidence when the offer is claimed. |
-| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`; on a pull request it is the number of the [repair round](#repair-the-pull-request), and `reason` says "Repairing". With `stopped` or `hold` in `blockerKinds`, the attempt was asked to end and its host has not confirmed it. |
+| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`; on a pull request it is the number of the [repair round](#repair-the-pull-request), and `reason` says "Repairing" or "Resolving a conflict". With `stopped` or `hold` in `blockerKinds`, the attempt was asked to end and its host has not confirmed it. |
 | `checking` | Has an attempt without a result whose lease has ended. |
 | `waiting` | Is on hold, has no open offer, or waits after its last attempt. With `human-decision` in `blockerKinds`, the result of a live attempt waits for the approval of the host's owner. |
 | `blocked` | Has no attempts left. |

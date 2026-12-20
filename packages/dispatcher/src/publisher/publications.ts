@@ -34,6 +34,10 @@ export interface PreparedReply {
 export interface PreparedRound {
   readonly prNumber: number;
   readonly replies: readonly PreparedReply[];
+  /** The second parent that the commit must have. */
+  readonly merges?: string;
+  /** The full first-parent comparison shown in a dashboard conflict preview. */
+  readonly comparisonFiles?: readonly string[];
 }
 
 /** One write of a follow-up, as it will be made. */
@@ -81,7 +85,10 @@ export interface Prepared {
    * the one it starts from. */
   readonly patchDigest?: string;
   readonly title: string;
+  /** The text of the pull request. Of a conflict round it is what the agent
+   * says of its work, for whoever approves it. */
   readonly body: string;
+  /** Of a conflict round: what differs from Git's own merge. */
   readonly files: readonly ChangedFile[];
   readonly round?: PreparedRound;
   readonly followup?: PreparedFollowup;
@@ -155,6 +162,9 @@ function isPrepared(value: unknown): value is Prepared {
     return false;
   const prepared = value as unknown as Prepared;
   const { preview } = prepared;
+  const paths =
+    prepared.round?.comparisonFiles ??
+    prepared.files.map(({ path }) => path).sort();
   return (
     prepared.version === 1 &&
     prepared.id === contentId(prepared) &&
@@ -162,8 +172,7 @@ function isPrepared(value: unknown): value is Prepared {
       (preview.commit === prepared.commit &&
         preview.title === prepared.title &&
         preview.body === prepared.body &&
-        JSON.stringify(preview.files) ===
-          JSON.stringify(prepared.files.map(({ path }) => path).sort())))
+        JSON.stringify(preview.files) === JSON.stringify(paths)))
   );
 }
 

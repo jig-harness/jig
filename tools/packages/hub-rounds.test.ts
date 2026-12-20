@@ -465,3 +465,70 @@ test("a hold or stop of the issue, or a label, reaches the round that runs", asy
     expect(await on.renew(lease)).toMatchObject({ stopReason: action });
   }
 });
+
+test("a push lets a conflict round outlive its base only while it counts", async () => {
+  const conflicting = { mergeable: "CONFLICTING" };
+  const later = {
+    ...conflicting,
+    baseRef: { target: { oid: "9".repeat(40), file: null } },
+    updatedAt: "2026-12-16T11:30:00Z",
+  };
+  const refused = {
+    kind: "git-lease-rejected",
+    refusedAtMs: 1,
+    reason: "stale info",
+  } as const;
+  const applied = { ...pushed, observedCommitSha: "7".repeat(40) };
+  for (const [ended, state, renewal] of [
+    [{ refused }, "refused", { stopReason: "round-over" }],
+    [{ applied }, "applied", { status: "renewed" }],
+  ] as const) {
+    await using on = await pullOnHub();
+    await on.read({}, conflicting);
+    expect(await on.offer()).toMatchObject({ ok: true });
+    const lease = await on.claim();
+    assert(typeof lease === "object", String(lease));
+    recordProposal(on.hub, lease);
+    expect(
+      await on.ledger.perform(lease, moved(HEAD), async () => ended),
+    ).toMatchObject({ state });
+    await on.read({}, later);
+    expect(await on.renew(lease)).toMatchObject(renewal);
+  }
+});
+
+test("a conflict round stands only on the two commits it was offered for", async () => {
+  await using on = await pullOnHub();
+  const conflicting = { mergeable: "CONFLICTING" };
+  await on.read({}, { ...checked("SUCCESS"), mergeable: "UNKNOWN" });
+  expect(await on.offer()).toMatchObject({ code: "stale-evidence" });
+  await on.read({ "thread-1": 1 }, conflicting);
+  expect(await on.offer()).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  recordProposal(on.hub, lease);
+  // It answers no thread, and moves the branch only from its own head.
+  for (const effect of [reply("thread-1"), moved("8".repeat(40))])
+    expect(await on.reserve(lease, effect)).toMatchObject({
+      code: "effect-forbidden",
+    });
+
+  // Another base ends it, and the conflict with that one asks for a new round.
+  const later = {
+    ...conflicting,
+    baseRef: { target: { oid: "9".repeat(40), file: null } },
+    updatedAt: "2026-12-16T11:30:00Z",
+  };
+  await on.read({ "thread-1": 1 }, later);
+  expect(await on.reserve(lease, moved(HEAD))).toMatchObject({
+    code: "stale-evidence",
+  });
+  expect(await on.end(lease)).toMatchObject({ ok: true });
+  await on.read({ "thread-1": 1 }, later);
+  expect(await on.offer()).toMatchObject({ ok: true });
+
+  // A base that no longer conflicts leaves nothing to claim.
+  await on.read({}, { ...later, mergeable: "MERGEABLE" });
+  expect(await on.claim()).toBe("stale-evidence");
+  expect(on.due()).toEqual([]);
+});

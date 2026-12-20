@@ -116,24 +116,32 @@ function reviewContent(
         "",
         h("code", "", revealed(path)),
         preview.protectedFiles.includes(path) && " · Protected",
+        preview.round?.outsideConflictFiles?.includes(path) &&
+          " · Edited outside the conflict",
       ),
     ),
   );
   const diff =
     preview.round && !preview.round.patchDigest
       ? h("p", "", "This round only replies to review threads.")
-      : preview.diff === undefined
+      : preview.round?.outsideConflictFiles && preview.diff === ""
         ? h(
             "p",
-            "muted",
-            "The change is not shown: it is too long or not plain text. Read the commit on its host before you approve.",
-          )
-        : h(
-            "details",
             "",
-            h("summary", "", "Change"),
-            h("pre", "command-text", revealed(preview.diff)),
-          );
+            "The merge keeps the pull request’s current file contents.",
+          )
+        : preview.diff === undefined
+          ? h(
+              "p",
+              "muted",
+              "The change is not shown: it is too long or not plain text. Read the commit on its host before you approve.",
+            )
+          : h(
+              "details",
+              "",
+              h("summary", "", "Change"),
+              h("pre", "command-text", revealed(preview.diff)),
+            );
   return [
     h("h3", "", revealed(preview.title)),
     ...(preview.round ? roundContent(preview.round, inputs) : []),

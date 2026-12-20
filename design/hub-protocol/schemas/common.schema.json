@@ -1063,6 +1063,16 @@
             "patchDigest": {
               "$ref": "#/$defs/sha256Digest"
             },
+            "outsideConflictFiles": {
+              "uniqueItems": true,
+              "maxItems": 50,
+              "type": "array",
+              "items": {
+                "minLength": 1,
+                "maxLength": 512,
+                "type": "string"
+              }
+            },
             "replies": {
               "type": "array",
               "items": {

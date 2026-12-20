@@ -23,6 +23,10 @@ export function matchesRoundPreview(
     offered.baseSha === round.baseSha &&
     (offered.baseBranch === undefined ||
       offered.baseBranch === round.baseBranch) &&
+    (offered.task === "conflict.resolve") ===
+      (round.outsideConflictFiles !== undefined) &&
+    (round.outsideConflictFiles?.every((path) => files.includes(path)) ??
+      true) &&
     patchDigest === round.patchDigest &&
     (patchDigest
       ? files.length > 0

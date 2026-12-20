@@ -31,6 +31,7 @@ export function publicationPreviewBytes({
         body,
         resolve,
       ]),
+      ...(round.outsideConflictFiles ? [round.outsideConflictFiles] : []),
     ]);
   return new TextEncoder().encode(JSON.stringify(review));
 }

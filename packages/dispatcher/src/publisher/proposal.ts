@@ -12,6 +12,7 @@ import {
 import { join } from "node:path";
 import type {
   CiProposedReply,
+  ConflictProposedReply,
   FollowupProposedReply,
   PickupProposedReply,
   ReviewProposedReply,
@@ -26,6 +27,7 @@ import { PublicationProblem } from "./problem.ts";
 
 export type Proposal = (
   | PickupProposedReply
+  | ConflictProposedReply
   | ReviewProposedReply
   | CiProposedReply
   | FollowupProposedReply
@@ -36,6 +38,8 @@ export interface RoundClaim {
   readonly prNumber: number;
   readonly branch: string;
   readonly comparisonBaseSha?: string;
+  /** The commit of the base branch that a conflict round merges into it. */
+  readonly merges?: string;
 }
 
 /** What the hub granted, as this host recorded it. */

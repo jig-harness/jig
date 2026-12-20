@@ -28,8 +28,13 @@ import {
   writeOf,
 } from "./followup.ts";
 import { githubForge, type ShownPull } from "./forge.ts";
-import { gitRepository, MOVED as BRANCH_MOVED } from "./git.ts";
-import { COMPARISON_BASE_MOVED, prepareRound } from "./prepare-round.ts";
+import { BASE_MOVED, gitRepository, MOVED as BRANCH_MOVED } from "./git.ts";
+import {
+  comparisonMoved,
+  prepareRound,
+  requireRoundComparison,
+  roundWriteRefusal,
+} from "./prepare-round.ts";
 import { PublicationProblem, Unanswered } from "./problem.ts";
 import {
   digestOf,
@@ -182,8 +187,6 @@ const HELD: Record<"hold" | "hub", Cause> = {
 };
 
 const person = (reason: string) => new PublicationProblem("person", reason);
-const comparisonMoved = (reason: string | undefined) =>
-  reason === BRANCH_MOVED || reason === COMPARISON_BASE_MOVED;
 
 /** What an effect waits for that the hub did not admit. */
 function waitsToStart(
@@ -350,7 +353,7 @@ export function createPublisher(options: PublisherOptions) {
     const branch = attemptBranch(workId, attempt);
     if (branch === baseBranch || branch === defaultBranch)
       throw person("The attempt's branch is a base branch");
-    await git.prepare(baseBranch, baseSha, false);
+    await git.prepare(baseBranch, baseSha);
     const preparedAtMs = now();
     const made = await git.commit({
       baseSha,
@@ -379,13 +382,25 @@ export function createPublisher(options: PublisherOptions) {
     return publication.prepare({ ...content, ...(preview ? { preview } : {}) });
   }
 
-  /** What the remote shows of the push, if it shows that it happened. */
-  async function pushed(prepared: Prepared): Promise<AppliedProof | undefined> {
-    const head = await places(prepared.repo).git.head(prepared.branch);
-    return head === prepared.commit
+  /** What the remote shows of the push, if it shows that it happened. Somebody
+   * may have pushed on top of it since. */
+  async function pushed({
+    repo,
+    branch,
+    baseSha,
+    commit,
+  }: Prepared): Promise<AppliedProof | undefined> {
+    const { git } = places(repo);
+    const head = await git.head(branch);
+    const isThere =
+      head === commit ||
+      (head !== undefined &&
+        head !== baseSha &&
+        (await git.contains(branch, head, commit)));
+    return isThere
       ? {
           kind: "git-push-applied",
-          observedCommitSha: prepared.commit,
+          observedCommitSha: commit,
           observedAtMs: now(),
         }
       : undefined;
@@ -513,13 +528,36 @@ export function createPublisher(options: PublisherOptions) {
     throw person("The issue changed while the attempt worked on it");
   }
 
+  /** Refuse the push of a conflict round unless it is one merge of exactly the
+   * two commits that the round was offered for. */
+  async function requireMerge({ repo, commit, baseSha, round }: Prepared) {
+    if (!round?.merges) return;
+    const parents = await places(repo).git.parents(commit);
+    if (parents.join() !== [baseSha, round.merges].join())
+      throw new PublicationProblem(
+        "failed",
+        "The commit does not merge the base branch into the pull request",
+      );
+  }
+
+  /** Whether the push is there already. Before it is sent, a conflict round
+   * ends here once the base moved on from the commit it merges. */
+  async function pushedOrDue(prepared: Prepared) {
+    const proof = await pushed(prepared);
+    const { repo, baseBranch, round } = prepared;
+    if (proof || !round?.merges) return proof;
+    if ((await places(repo).git.head(baseBranch)) !== round.merges)
+      throw new PublicationProblem("failed", BASE_MOVED);
+    return undefined;
+  }
+
   async function checkRoundBase({ claim }: PublishRequest, prepared: Prepared) {
     const { repo, branch, round } = prepared;
-    if (round && claim.baseBranch !== undefined)
+    if (round && (round.merges || claim.baseBranch !== undefined))
       await places(repo).forge.requireBase(
         round.prNumber,
         branch,
-        claim.baseBranch,
+        prepared.baseBranch,
       );
   }
 
@@ -536,7 +574,7 @@ export function createPublisher(options: PublisherOptions) {
       throw person(
         "The default branch changed after the proposal was prepared",
       );
-    await git.prepare(prepared.baseBranch, prepared.baseSha, false);
+    await git.prepare(prepared.baseBranch, prepared.baseSha);
     const config = await git.publicationPolicy();
     if (
       previewOf(prepared, config, prepared.preview?.diff)?.digest !==
@@ -557,6 +595,8 @@ export function createPublisher(options: PublisherOptions) {
     const { repo, branch, commit, baseSha, round } = prepared;
     const { git } = places(repo);
     const from = round ? baseSha : null;
+    let isSent = false;
+    await requireMerge(prepared);
     await carryOut(
       work,
       {
@@ -573,11 +613,13 @@ export function createPublisher(options: PublisherOptions) {
       },
       `Pushing ${branch}`,
       async () => {
-        const applied = await pushed(prepared);
+        const applied = await (isSent
+          ? pushed(prepared)
+          : pushedOrDue(prepared));
         if (applied) return applied;
         if (round) {
           if (publicationDecisionId)
-            await requireRoundComparison(prepared, baseSha);
+            await requireRoundComparison(prepared, baseSha, places(repo));
           else await checkRoundBase(request, prepared);
         } else if (publicationDecisionId) {
           await checkApprovedBase(request, prepared);
@@ -586,7 +628,11 @@ export function createPublisher(options: PublisherOptions) {
       },
       async () => {
         if (round && publicationDecisionId) {
-          const reason = await roundWriteRefusal(prepared, baseSha);
+          const reason = await roundWriteRefusal(
+            prepared,
+            baseSha,
+            places(repo),
+          );
           if (reason)
             return {
               refused: {
@@ -596,6 +642,7 @@ export function createPublisher(options: PublisherOptions) {
               },
             };
         }
+        isSent = true;
         const result = await git.push(branch, from, commit);
         // Git sends a push again when the connection ends before the answer.
         // The second one is refused, because the first moved the branch.
@@ -682,7 +729,11 @@ export function createPublisher(options: PublisherOptions) {
           const applied = await seen();
           if (!applied) {
             if (publicationDecisionId)
-              await requireRoundComparison(prepared, prepared.commit);
+              await requireRoundComparison(
+                prepared,
+                prepared.commit,
+                places(repo),
+              );
             else await checkRoundBase(work.request, prepared);
           }
         },
@@ -690,7 +741,7 @@ export function createPublisher(options: PublisherOptions) {
           const before = await seen();
           if (before) return { applied: before };
           const reason = publicationDecisionId
-            ? await roundWriteRefusal(prepared, prepared.commit)
+            ? await roundWriteRefusal(prepared, prepared.commit, places(repo))
             : undefined;
           const written = reason ? { refused: reason } : await write();
           return "id" in written
@@ -758,32 +809,6 @@ export function createPublisher(options: PublisherOptions) {
       );
   }
 
-  async function requireRoundComparison(prepared: Prepared, headSha: string) {
-    const round = prepared.preview?.round;
-    if (!round) throw person("The dashboard approval has no round comparison");
-    const { forge } = places(prepared.repo);
-    const current = await forge.roundComparison(round.prNumber);
-    if (current.branch !== prepared.branch || current.headSha !== headSha)
-      throw new PublicationProblem("failed", BRANCH_MOVED);
-    if (
-      current.baseSha !== round.baseSha ||
-      current.baseBranch !== round.baseBranch
-    )
-      throw new PublicationProblem("failed", COMPARISON_BASE_MOVED);
-  }
-
-  /** The reservation can wait for the Hub. Compare again before writing. */
-  async function roundWriteRefusal(prepared: Prepared, headSha: string) {
-    try {
-      await requireRoundComparison(prepared, headSha);
-    } catch (error) {
-      if (!(error instanceof PublicationProblem || error instanceof Unanswered))
-        throw error;
-      return error.message;
-    }
-    return undefined;
-  }
-
   /** A round never opens a pull request. When its push is refused, somebody
    * else's commit is there, and the next round starts from that one. */
   async function publishRound(
@@ -826,7 +851,7 @@ export function createPublisher(options: PublisherOptions) {
       WHAT[write.action],
       async () => {
         if (write.action !== "state-transition") return await seen();
-        await git.prepare(baseBranch, mergeSha, false);
+        await git.prepare(baseBranch, mergeSha);
         if (await git.isReverted(mergeSha, followup.prNumber))
           throw new Reverted();
         return await seen();

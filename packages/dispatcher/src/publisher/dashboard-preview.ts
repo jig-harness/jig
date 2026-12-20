@@ -76,7 +76,7 @@ export function previewOf(
     files: paths,
     protectedFiles,
     ...(round ? { round } : {}),
-    ...(diff && diff.length <= 24_576 && !diff.includes("\uFFFD")
+    ...(diff !== undefined && diff.length <= 24_576 && !diff.includes("\uFFFD")
       ? { diff }
       : {}),
   };

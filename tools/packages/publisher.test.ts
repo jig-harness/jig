@@ -527,8 +527,12 @@ test("a dashboard round reads protection from its own comparison base", async ()
     host.settings(),
     () => TOKEN,
   );
-  await sharedCopy.prepare("managed", comparison, true);
-  await sharedCopy.prepare("main", host.remote.show("rev-parse", "main"), true);
+  await sharedCopy.prepare("managed", comparison, "Managed base moved");
+  await sharedCopy.prepare(
+    "main",
+    host.remote.show("rev-parse", "main"),
+    "Default base moved",
+  );
   expect(await sharedCopy.publicationPolicy(comparison)).toContain(
     "[README.md]",
   );
@@ -821,9 +825,9 @@ test("the token goes to the remote alone, and to no address it redirects to", as
     },
     () => TOKEN,
   );
-  await expect(
-    repository.prepare("main", host.remote.baseSha, false),
-  ).rejects.toThrow("could not be fetched");
+  await expect(repository.prepare("main", host.remote.baseSha)).rejects.toThrow(
+    "could not be fetched",
+  );
   const basic = Buffer.from(`x-access-token:${TOKEN}`).toString("base64");
   expect(seen).toEqual([`remote Basic ${basic}`]);
 });
