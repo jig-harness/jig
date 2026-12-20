@@ -9,6 +9,7 @@ import {
   claimOf,
   DAY,
   DAY_ONE,
+  type Delivery,
   deliveryOf,
   digest,
   DOLLAR,
@@ -378,19 +379,17 @@ test("an old issue leaves a month alone whose first days are no longer kept", as
   ).toEqual([{ state: "Todo", total: 1, count: 1 }]);
 });
 
-test("the history of a deleted issue keeps its repository", async () => {
-  using f = recoveryFixture();
-  const m = await startedHub(f);
-  using hub = m.hub;
-  const reader = await m.grantReader(["owner/repository"]);
-  await m.readIssue(ALPHA, { deliveryHistory: complete(moved("a", NOON)) });
-  await m.readIssue(BETA, { deliveryHistory: complete(moved("b", NOON)) });
-  const { partition, target } = BETA.issue;
+async function deleteIssue(
+  { hub, clock }: MeasuredHub,
+  { issue }: Delivery,
+  kept: Delivery,
+) {
+  const { partition, target } = issue;
   const scan = {
     partition,
     scanBoundaryId: "boundary",
     grantRevision: 1,
-    nowMs: m.clock.ms + 1,
+    nowMs: clock.ms + 1,
   };
   expect(
     await hub.startInventoryScan({
@@ -404,17 +403,27 @@ test("the history of a deleted issue keeps its repository", async () => {
       pageSeq: 1,
       totalPages: 1,
       complete: true,
-      presentIds: [ALPHA.workId],
+      presentIds: [kept.workId],
     }),
   ).toEqual(accepted);
   expect(
     await hub.confirmInventoryDeletion({
       ...scan,
       item: target,
-      captured: hub.captureSourceTarget(BETA.issue),
-      verifiedAtMs: m.clock.ms + 1,
+      captured: hub.captureSourceTarget(issue),
+      verifiedAtMs: clock.ms + 1,
     }),
   ).toEqual(accepted);
+}
+
+test("the history of a deleted issue keeps its repository", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using hub = m.hub;
+  const reader = await m.grantReader(["owner/repository"]);
+  await m.readIssue(ALPHA, { deliveryHistory: complete(moved("a", NOON)) });
+  await m.readIssue(BETA, { deliveryHistory: complete(moved("b", NOON)) });
+  await deleteIssue(m, BETA, ALPHA);
   const seen = () => figures(m, reader, "workflow-transitions");
   const once = [{ state: "Todo", total: 1, count: 1 }];
   expect(seen()).toEqual(once);
@@ -426,8 +435,99 @@ test("the history of a deleted issue keeps its repository", async () => {
   await m.settle();
   expect(seen()).toEqual(once);
   expect(
-    count(f, "observation", `source='tracker-history' AND binding='${target}'`),
+    count(
+      f,
+      "observation",
+      `source='tracker-history' AND binding='${BETA.issue.target}'`,
+    ),
   ).toBe(0);
+});
+
+/** History that carries the repository of a deleted issue. */
+const KEPT = "source='tracker-history' AND boundary IS NOT NULL";
+
+/** Read an issue whose transition was counted 40 days ago and delete it. */
+async function deletedIssue(
+  f: Fixture,
+  facts: Parameters<MeasuredHub["readIssue"]>[1] = {
+    deliveryHistory: complete(moved("entry", NOON)),
+  },
+) {
+  const m = await startedHub(f);
+  await m.readIssue(BETA, facts);
+  m.clock.ms += 40 * DAY;
+  await m.settle();
+  await deleteIssue(m, BETA, ALPHA);
+  const seen = async (repository: string, resolution?: "month") =>
+    figures(
+      m,
+      await m.grantReader([repository]),
+      "workflow-transitions",
+      resolution && MONTH_ONE,
+      resolution,
+    );
+  return { m, facts, seen };
+}
+
+test("a deleted issue that returns elsewhere is not counted twice", async () => {
+  using f = recoveryFixture();
+  const { m, facts, seen } = await deletedIssue(f);
+  using _hub = m.hub;
+  const once = [{ state: "Todo", total: 1, count: 1 }];
+  expect(await seen("owner/other")).toEqual(once);
+  await m.readIssue({ ...BETA, repositoryId: ALPHA.repositoryId }, facts);
+  await m.settle();
+  expect(await seen("owner/repository")).toEqual(once);
+  expect(await seen("owner/other")).toMatchObject([{ kind: "withdrawn" }]);
+  expect(await seen("owner/other", "month")).toMatchObject([
+    { kind: "withdrawn" },
+  ]);
+});
+
+test("a deleted issue that returns unbound leaves its old repository", async () => {
+  using f = recoveryFixture();
+  const { m, facts, seen } = await deletedIssue(f);
+  using _hub = m.hub;
+  await m.readIssue({ ...BETA, repositoryId: "" }, facts);
+  await m.settle();
+  expect(await seen("owner/other")).toMatchObject([{ kind: "withheld" }]);
+  expect(count(f, "observation", KEPT)).toBe(0);
+});
+
+test("a deleted issue that returns to its repository changes nothing", async () => {
+  using f = recoveryFixture();
+  const { m, facts, seen } = await deletedIssue(f, {
+    state: "closed",
+    closedAtMs: NOON,
+    deliveryHistory: {
+      coverage: "complete",
+      events: [
+        // Trimmed by now, unlike the newest scope.
+        moved("entry", NOON),
+        {
+          eventId: "scope",
+          revision: 1,
+          occurredAtMs: NOON,
+          eventKind: "scope",
+          criteriaDigest: digest("c"),
+          requiredPulls: [{ forgeId: "forge", repo: BETA.repo, prNumber: 7 }],
+          actor: "planner",
+        },
+      ],
+    },
+  });
+  using _hub = m.hub;
+  // Only the scope is left of the two: the transition was trimmed.
+  expect(count(f, "observation", KEPT)).toBe(1);
+  const stored = () =>
+    f.db.query("SELECT * FROM period_summary ORDER BY rowid").all();
+  const before = stored();
+  await m.readIssue(BETA, facts);
+  expect(stored()).toEqual(before);
+  await m.settle();
+  expect(await seen("owner/other")).toEqual([
+    { state: "Todo", total: 1, count: 1 },
+  ]);
 });
 
 test("the history of an open item and its current report outlive 28 days", async () => {

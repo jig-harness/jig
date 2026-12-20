@@ -16,8 +16,6 @@ import { type Evidence, fields } from "./model.ts";
 export type Boundary = readonly string[];
 
 const UNKNOWN: Boundary = [];
-/** The answer for an item that has no row. */
-const GONE: Boundary = [];
 
 /** The whole of several boundaries, unknown as soon as one of them is. */
 export function union(parts: readonly Boundary[]): Boundary {
@@ -26,7 +24,8 @@ export function union(parts: readonly Boundary[]): Boundary {
   return [...new Set(parts.flat())].sort((a, b) => (a < b ? -1 : 1));
 }
 
-function ofItem(tx: Queries, partition: string, item: string): Boundary {
+/** The repository of an item, or null when the item has no row. */
+function ofItem(tx: Queries, partition: string, item: string): Boundary | null {
   if (partition.startsWith("repo:")) {
     const key = parseStoredJson(partition.slice("repo:".length));
     const repository = Array.isArray(key) ? key[1] : undefined;
@@ -36,7 +35,7 @@ function ofItem(tx: Queries, partition: string, item: string): Boundary {
     tx,
     sql`SELECT repo FROM source_item WHERE p=${partition} AND item=${item}`,
   );
-  if (!row) return GONE;
+  if (!row) return null;
   return row.repo ? [row.repo] : UNKNOWN;
 }
 
@@ -72,7 +71,9 @@ export function workBoundary(tx: Queries, workId: string | null): Boundary {
   return union(
     offeredInputs(tx, workId).map((inputs) =>
       union(
-        inputs.map(({ partition, target }) => ofItem(tx, partition, target)),
+        inputs.map(
+          ({ partition, target }) => ofItem(tx, partition, target) ?? UNKNOWN,
+        ),
       ),
     ),
   );
@@ -81,7 +82,7 @@ export function workBoundary(tx: Queries, workId: string | null): Boundary {
 /** Let the history of an issue keep its repository when its row is deleted. */
 export function keepRepository(tx: Queries, partition: string, item: string) {
   const boundary = ofItem(tx, partition, item);
-  if (partition.startsWith("tracker:") && boundary.length > 0)
+  if (partition.startsWith("tracker:") && boundary?.length)
     tx.run(sql`UPDATE observation SET boundary=${boundaryKey(boundary)}
       WHERE p=${partition} AND source='tracker-history' AND binding=${item}`);
 }
@@ -104,19 +105,24 @@ export const itemKey = (partition: string, item: string) =>
   `${partition} ${item}`;
 
 /** The repositories of a fact, remembered for the length of one decision. An
- * item may be given another boundary than the one it has now. */
+ * item may be given another boundary than the one it has now, or null for an
+ * item without a row. */
 export function boundaryReader(
   tx: Queries,
-  given: readonly (readonly [itemKey: string, Boundary])[] = [],
+  given: readonly (readonly [itemKey: string, Boundary | null])[] = [],
 ) {
-  const known = new Map<string, Boundary>(given);
-  const remembered = (key: string, read: () => Boundary) => {
-    const found = known.get(key) ?? read();
-    known.set(key, found);
+  const items = new Map<string, Boundary | null>(given);
+  const works = new Map<string | null, Boundary>();
+  const ofInputs = (workId: string | null) => {
+    const found = works.get(workId) ?? workBoundary(tx, workId);
+    works.set(workId, found);
     return found;
   };
-  const ofInputs = (workId: string | null) =>
-    remembered(`work ${workId}`, () => workBoundary(tx, workId));
+  const itemOf = (partition: string, item: string) => {
+    const key = itemKey(partition, item);
+    if (!items.has(key)) items.set(key, ofItem(tx, partition, item));
+    return items.get(key);
+  };
   const ofWork = ({ workId, boundary }: Recorded) =>
     boundary ?? ofInputs(workId);
   return {
@@ -129,11 +135,8 @@ export function boundaryReader(
     ): Boundary {
       const { partition, binding } = fact;
       if (partition === "work") return ofWork(fact);
-      const item = remembered(itemKey(partition, binding), () =>
-        ofItem(tx, partition, binding),
-      );
       // The history of a deleted issue keeps the repository it last had.
-      const own = item === GONE ? (fact.boundary ?? UNKNOWN) : item;
+      const own = itemOf(partition, binding) ?? fact.boundary ?? UNKNOWN;
       return union([own, ...requiredRepositories(fact)]);
     },
   };

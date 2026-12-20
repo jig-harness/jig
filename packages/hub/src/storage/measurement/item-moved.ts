@@ -3,7 +3,7 @@
 // later. Its totals follow it.
 import { sql } from "drizzle-orm/sql";
 import type { Queries } from "../connection.ts";
-import { boundaryReader, itemKey } from "./boundary.ts";
+import { boundaryKey, boundaryReader, itemKey } from "./boundary.ts";
 import { isPurged } from "./erased.ts";
 import { countedAt, readEvidence } from "./model.ts";
 import { changeOf, evidenceChanged } from "./publish.ts";
@@ -16,7 +16,7 @@ interface BoundItem {
 }
 
 /** Count the history of an issue for the repository it belongs to now.
- * `previous` is what its row held before. */
+ * `previous` is the one its row held before, undefined when it had no row. */
 export function itemMoved(
   tx: Queries,
   { partition, item, columns }: BoundItem,
@@ -28,17 +28,26 @@ export function itemMoved(
     tx,
     sql`o.p=${partition} AND o.source='tracker-history' AND o.binding=${item}`,
   );
+  const bound = typeof previous === "string" ? [previous] : [];
   const before = boundaryReader(tx, [
-    [itemKey(partition, item), typeof previous === "string" ? [previous] : []],
+    [itemKey(partition, item), previous === undefined ? null : bound],
   ]);
   const now = boundaryReader(tx);
-  for (const fact of history)
+  const moved = history.filter(
+    (fact) => boundaryKey(before.of(fact)) !== boundaryKey(now.of(fact)),
+  );
+  // The row says it again, so the repository kept from a deletion has ended.
+  if (previous === undefined)
+    tx.run(sql`UPDATE observation SET boundary=NULL
+      WHERE p=${partition} AND source='tracker-history' AND binding=${item}
+        AND boundary IS NOT NULL`);
+  for (const fact of moved)
     if (isPurged(tx, now.of(fact), countedAt(fact))) removeFact(tx, fact);
   evidenceChanged(
     tx,
     partition,
     ["delivery"],
-    history.flatMap((fact) => [changeOf(before, fact), changeOf(now, fact)]),
+    moved.flatMap((fact) => [changeOf(before, fact), changeOf(now, fact)]),
     nowMs,
   );
 }

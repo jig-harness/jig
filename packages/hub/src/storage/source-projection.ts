@@ -369,21 +369,23 @@ function foldItem(
 }
 
 /** Give an issue its repository before its history is read, which is counted
- * for that repository. The kept history follows it. */
+ * for that repository. The kept history follows it. `previous` is the one its
+ * row held, undefined when it had no row. */
 function rebind(
   tx: Queries,
   { columns, ...row }: ItemRow,
   { partition, input }: RecordedObservation,
   { repositoryId }: ReadBinding,
+  previous: unknown,
 ) {
-  if (input.kind !== "tracker" || columns.repo === repositoryId) return;
+  if (input.kind !== "tracker" || previous === repositoryId) return;
   const state = columns.source_state ?? input.observation.state;
   const bound = {
     ...row,
     columns: { ...columns, repo: repositoryId, source_state: state },
   };
   writeRow(tx, bound, decidingRevision(tx, partition));
-  itemMoved(tx, bound, columns.repo, input.observation.observedAtMs);
+  itemMoved(tx, bound, previous, input.observation.observedAtMs);
 }
 
 function projectItem(
@@ -397,13 +399,17 @@ function projectItem(
   if (!stored && !binding && claimsDeletedItem(tx, recorded)) return;
   const row = stored ?? fresh();
   const before = { ...row.columns };
-  if (binding) rebind(tx, row, recorded, binding);
+  if (binding) rebind(tx, row, recorded, binding, stored?.columns.repo);
   const decided = foldItem(tx, row, recorded, binding);
   // Only a trusted read settles that an item a scan missed still exists.
   const trusted = input.trust === "trusted";
   if (trusted) row.unverified = false;
-  if (trusted || decided.length > 0 || judgmentRetired(before, row.columns))
+  if (trusted || decided.length > 0 || judgmentRetired(before, row.columns)) {
     writeRow(tx, row, decidingRevision(tx, partition));
+    // An issue that returns without a binding leaves the repository it had.
+    if (input.kind === "tracker" && !stored && !binding)
+      itemMoved(tx, row, undefined, input.observation.observedAtMs);
+  }
   writeMembers(tx, row, decided, recorded);
 }
 

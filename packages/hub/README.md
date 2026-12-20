@@ -1005,7 +1005,8 @@ facts once it is restored.
   the Hub can no longer tell whether it is new.
 - A charge for work that never merges is kept for good.
 - A correction that lowers a total more than 28 days after its day withdraws the
-  total, also when the Hub still has the evidence.
+  total, also when the Hub still has the evidence. Only the issue history of
+  unknown repositories may shrink, because an issue leaves it once it is bound.
 - A child run, or another claim of a charge, that arrives after the run or claim
   holding its figures was trimmed counts a second time. So does a parent run
   that arrives after its child was trimmed.
