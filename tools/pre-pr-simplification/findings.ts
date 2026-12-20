@@ -12,7 +12,7 @@ import {
   SEVERITIES,
   type Severity,
   rate,
-} from "../../plugin/skills/review/scripts/lens-verdict.ts";
+} from "../../packages/harness/src/skills/review/lens-verdict.ts";
 import type { FrozenCase } from "./cases.ts";
 import type {
   CasePackets,

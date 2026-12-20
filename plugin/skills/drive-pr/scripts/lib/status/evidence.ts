@@ -851,7 +851,6 @@ export interface UnresolvedThread {
  * helper deadline like every other network reach. `null` on any failure.
  */
 export async function unresolvedThreads(
-  listScript: string,
   pr: string,
   botsOnly: boolean,
   timeoutSec: number,
@@ -865,7 +864,6 @@ export async function unresolvedThreads(
     ...(botsOnly ? ["--bots-only"] : []),
   ];
   const r = await runListUnresolvedThreads(args, {
-    scriptPath: listScript,
     timeoutSec,
     stderr: "ignore",
   });

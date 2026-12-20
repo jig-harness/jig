@@ -48,9 +48,12 @@ import {
   checkSourcePartition,
   observationEntity,
   type RecordedObservation,
+  sourceEvidenceMatches,
   sourceKeys,
   type SourceObservation,
   sourceOperations,
+  startedEvidenceMatches,
+  type SourcePosition,
 } from "./source.ts";
 
 const MAX_READS = 100;
@@ -370,10 +373,21 @@ function gapBody(body: Readonly<Record<string, unknown>>): GapBody {
   };
 }
 
-function latestGap(db: Queries, { partition, target }: SourceTarget) {
+export function latestGap(db: Queries, { partition, target }: SourceTarget) {
   const event = latestEvent(db, partition, "coverage-gap", target);
   return event && { ...gapBody(event.body), observedAtMs: event.occurredAtMs };
 }
+
+/** A failed read can hide a hold or a closed issue. Feed offers can resume
+ * after a complete read confirms the same facts. Other offers require the
+ * source position they were recorded with. */
+export const offerEvidenceMatches = (
+  tx: Queries,
+  input: SourcePosition,
+  feedOffer = false,
+) =>
+  (feedOffer ? startedEvidenceMatches : sourceEvidenceMatches)(tx, input) &&
+  !latestGap(tx, input)?.open;
 
 function appendGap(
   tx: Queries,

@@ -23,9 +23,10 @@ procedure.
 
 ### Paths and working directory
 
-`${CLAUDE_SKILL_DIR}` in the commands below stands for the absolute path of the
-directory containing this `SKILL.md`. Claude Code fills it in. In any other
-harness, replace it with that path yourself before running a command.
+`${CLAUDE_SKILL_DIR}` in the commands below stands for the absolute path of the directory containing this `SKILL.md`.
+Claude Code fills it in. In any other harness, replace it with that path yourself before running a command: a shell would expand the unset variable to an empty string.
+The scripts are in the [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness), which `runtime/standalone-harness.ts` finds and checks.
+When it exits `4` with `jig: version-incompatible:`, no script ran: report that message, which says how to repair the installation, and stop.
 
 Run every command from the root of the repository the session worked in.
 Never `cd` into the skill directory.
@@ -33,7 +34,7 @@ Never `cd` into the skill directory.
 ## 0. Is reflection on?
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/reflect.ts" status
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill reflect reflect status
 ```
 
 `{"on": false}` means no configuration layer has a `reflection` section (or it
@@ -45,7 +46,7 @@ and stop. Do not write findings anywhere else.
 ## 1. Gather
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/reflect.ts" gather [--mode <mode>]
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill reflect reflect gather [--mode <mode>]
 ```
 
 Pass `--mode comprehensive` when this skill was invoked with
@@ -68,7 +69,7 @@ Ask yourself, and in an attended session the person:
 Save each finding as `<finding.json>`, then note it:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file <finding.json> -- bun "${CLAUDE_SKILL_DIR}/scripts/journal.ts" note
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file <finding.json> -- bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill reflect journal note
 ```
 
 A finding is one JSON object:
@@ -95,7 +96,7 @@ Two journal entries about **the same incident** (a skill noted it, and you
 noted it again) become one. Keep the earliest and drop the others into it:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/journal.ts" drop <id> --reason "same incident" --merged-into <earliest-id>
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill reflect journal drop <id> --reason "same incident" --merged-into <earliest-id>
 ```
 
 Two incidents of the same problem stay two findings: each is evidence of
@@ -103,7 +104,7 @@ recurrence. Save revised fields such as `class` and `severity` as
 `<revision.json>` and revise a finding instead of noting it again:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file <revision.json> -- bun "${CLAUDE_SKILL_DIR}/scripts/journal.ts" revise <id>
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file <revision.json> -- bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill reflect journal revise <id>
 ```
 
 ## 3. Name the class
@@ -134,7 +135,7 @@ file), not how the product behaves, so step 4 keeps it.
 Drop what is not about the scaffolding or not actionable, with the reason:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/journal.ts" drop <id> --reason "<why>"
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill reflect journal drop <id> --reason "<why>"
 ```
 
 An open finding of the same class and target already in the store does not
@@ -148,7 +149,7 @@ filters.
 ## 5. Escalate or file
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/reflect.ts" plan
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill reflect reflect plan
 ```
 
 For each class this repository owns among the findings to contribute, the plan
@@ -170,7 +171,7 @@ person instead of filing.
 ## 6. Store
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/reflect.ts" contribute [--issue "<class>=<issue>"]... --session '{"model":"<model id>"}'
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill reflect reflect contribute [--issue "<class>=<issue>"]... --session '{"model":"<model id>"}'
 ```
 
 It appends the unsent findings, and an `escalated` decision for every open

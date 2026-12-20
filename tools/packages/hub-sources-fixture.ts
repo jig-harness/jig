@@ -42,7 +42,7 @@ export const SECRETS = {
   github: ["example-forge-secret-new", "example-forge-secret-old"],
   linear: ["example-tracker-secret-new", "example-tracker-secret-old"],
 } as const;
-const TOKENS = {
+export const TOKENS = {
   registry: "reader",
   github: "example-forge-token",
   linear: "example-tracker-token",
@@ -186,9 +186,20 @@ const ANSWERS: Readonly<Record<string, (state: SourceState) => object>> = {
     repositoryAnswer({
       pullRequests: { nodes: [{ number: 7 }], pageInfo: noMore },
     }),
+  JigIssue: ({ issue }) => repositoryAnswer({ issue: issueData(issue) }),
+  JigBase: () =>
+    repositoryAnswer({
+      defaultBranchRef: { target: { oid: pullData().baseRefOid } },
+    }),
+  JigOpenIssues: ({ issue }) =>
+    repositoryAnswer({
+      issues: {
+        nodes: [issueData(issue)],
+        pageInfo: noMore,
+      },
+    }),
   JigIssues: () =>
     repositoryAnswer({ issues: { nodes: [], pageInfo: noMore } }),
-  JigIssue: ({ issue }) => repositoryAnswer({ issue: issueData(issue) }),
   JigCommit: () =>
     repositoryAnswer({
       object: {
@@ -274,6 +285,7 @@ export async function openSources(instanceId: string) {
       );
     if (token !== `Bearer ${TOKENS[source]}`)
       return Response.json({ message: "Bad credentials" }, { status: 401 });
+    if (request.method === "GET") return Response.json({});
     const operation = /^query (\w+)/.exec(JSON.parse(body).query)?.[1] ?? "";
     asked.push(operation);
     if (state.down) return new Response("unavailable", { status: 503 });

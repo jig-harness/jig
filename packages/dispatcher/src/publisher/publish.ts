@@ -11,11 +11,11 @@ import type {
   PublishEffect,
   PublisherEffects,
 } from "./effects.ts";
-import { githubForge } from "./forge.ts";
+import { attemptBranch } from "@jig/protocol/attempt-branch";
+import { githubForge, type ShownPull } from "./forge.ts";
 import { gitRepository } from "./git.ts";
 import { PublicationProblem, Unanswered } from "./problem.ts";
 import {
-  branchFor,
   digestOf,
   type Proposal,
   type PublicationClaim,
@@ -185,7 +185,7 @@ export function createPublisher(options: PublisherOptions) {
     const { patch, title, body } = readProposal(claim, proposal, files);
     const { git, forge } = places(repo);
     const baseBranch = await forge.defaultBranch();
-    const branch = branchFor(claim);
+    const branch = attemptBranch(claim.workId, claim.attempt);
     if (branch === baseBranch)
       throw person("The attempt's branch is the default branch");
     await git.prepare(baseBranch, baseSha);
@@ -225,16 +225,17 @@ export function createPublisher(options: PublisherOptions) {
       : undefined;
   }
 
-  const openedAs = (number: number): AppliedProof => ({
+  const openedAs = ({ number, pullRequest }: ShownPull): AppliedProof => ({
     kind: "forge-write-applied",
     forgeRecordId: String(number),
+    pullRequest,
     observedAtMs: now(),
   });
 
   /** What GitHub shows of the pull request, if it shows one. */
   async function opened(prepared: Prepared): Promise<AppliedProof | undefined> {
-    const number = await places(prepared.repo).forge.find(prepared);
-    return number === undefined ? undefined : openedAs(number);
+    const shown = await places(prepared.repo).forge.find(prepared);
+    return shown && openedAs(shown);
   }
 
   /** Look for an effect whose answer was lost. It may still be on its way, so
@@ -330,7 +331,7 @@ export function createPublisher(options: PublisherOptions) {
       async () => {
         const result = await forge.open(prepared);
         return result.kind === "open"
-          ? { applied: openedAs(result.number) }
+          ? { applied: openedAs(result.shown) }
           : {
               refused: {
                 kind: "forge-http-rejected",

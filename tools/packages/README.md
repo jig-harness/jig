@@ -144,8 +144,8 @@ run under `bun test`, which can read any file at run time; only the imports
 are checked, not what a test reads by path.
 
 `bundledSources` is the one declared exception to "only its own directory": a
-list of repository folders (the harness lists `plugin/shared` and
-`plugin/skills/drive-pr/scripts`) whose code the package bundles from its single
+list of repository folders (the harness lists `plugin/shared`, the plugin's
+manifest and the scripts of three skills) whose code the package bundles from its single
 source, where the skills load it too. A listed folder must exist, lie outside
 `packages/`, and have a glob in `packages/turbo.json`'s `globalDependencies`,
 which the cache policy check requires. The input digest, the typecheck and the
@@ -258,6 +258,8 @@ still denies and records calls to bind a socket.
 | `harness/suite.ts`, `session.ts`, `agent-program.ts`              | Test support: an installed harness, its dispatcher and agent. |
 | `harness/github-estate.ts`, `harness/public-github.ts`                 | Test support: what public GitHub shows a local run.           |
 | `harness/host-commands.test.ts`, `harness/gc/`, `harness/budget/` | The harness's `jig gc` and `jig budget`: parity with the last captured release, and the moved modules' tests. |
+| `harness/skill-commands.test.ts`, `harness/<skill>/` | The moved skills' scripts: parity with the last captured release, and their own suites. |
+| `harness/skill-program.ts`, `harness/guarded-skill-program.ts` | Test support: the `jig skill` command from source, the second with a target that turns managed. |
 | `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures.                 |
 | `start-hub-postgres.sh`                                           | Starts a disposable PostgreSQL primary and synchronous standby. |
 | `hub-server-data.ts`, `hub-server-fixture.ts`, `hub-server-inbox.ts`, `hub-server-install.ts`, `hub-server-wire.ts` | Test support: installed Hub process, its messages, wire requests and fixtures. |
@@ -294,11 +296,12 @@ JIG_RECOVERY_POSTGRES_STANDBY_TEST_URL=postgres://postgres@127.0.0.1:5433/jig_re
 `hub-sources-program.test.ts` sends it signed and forged deliveries, then reads
 the items with the installed harness's `jig hub`, and a
 module loaded before the program (`hub-sources-preload.ts`) answers for GitHub
-and Linear on loopback. The Hub's adapter refuses to start without a connected synchronous standby, so
-both tests need a primary and a standby (a second server that confirms each
+and Linear on loopback. `hub-dispatch-program.test.ts` enrolls a host and offers
+it one issue. The Hub's adapter refuses to start without a connected synchronous standby, so
+the tests need a primary and a standby (a second server that confirms each
 write before it counts as committed), not one server. They skip when
 `JIG_HUB_POSTGRES_TEST_URL` is unset. The `packages` job in CI starts the pair
-and runs both, and fails if the URL is empty.
+and runs them, and fails if the URL is empty.
 
 `start-hub-postgres.sh` starts the pair in Docker with fresh in-memory data and
 prints the owner URL on stdout. It exits 1, with the container logs on stderr,
@@ -309,7 +312,8 @@ for no password and is reachable from this machine only. Locally:
 JIG_HUB_POSTGRES_TEST_URL=$(tools/packages/start-hub-postgres.sh) &&
   export JIG_HUB_POSTGRES_TEST_URL &&
   bun run test --parallel=1 ./tools/packages/hub-program.test.ts \
-    ./tools/packages/hub-sources-program.test.ts
+    ./tools/packages/hub-sources-program.test.ts \
+    ./tools/packages/hub-dispatch-program.test.ts
 ```
 
 Each test clears and provisions the one database, so they cannot run side by

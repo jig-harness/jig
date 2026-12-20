@@ -385,7 +385,8 @@ module hubAdmissionReplay {
     val x = resOf(s, r)
     val handed = x.journal == "handoff-started"
     if (ev == "confirmed-applied")
-      if (x.effectKind == "external-write" and handed and x.state == "possibly-sent")
+      if (x.effectKind == "external-write" and handed and
+          (x.state == "possibly-sent" or x.state == "escalated"))
         settle(s, r, "confirmed-applied", "confirmed-applied")
       else invalidProof(s)
     else if (ev == "definite-refusal")
@@ -421,10 +422,15 @@ module hubAdmissionReplay {
     else unknown(s)
   }
 
+  // The proofs that still settle an escalated effect.
+  pure def settlesEscalated(ev: str): bool =
+    ev == "confirmed-applied" or ev == "runtime-fence"
+
   pure def doReconcile(fault: str, s: State, e: Event): Out = {
     val x = resOf(s, e.reservation)
     if (e.evidence == "operator-resolved") refuse(s, "invalid-request")
-    else if (not(isUncertain(x.state))) invalidProof(s)
+    else if (not(isUncertain(x.state)) and
+        not(x.state == "escalated" and settlesEscalated(e.evidence))) invalidProof(s)
     else if (x.invocation != e.invocation or x.attempt != e.attempt) invalidProof(s)
     else reconcileWith(fault, s, e.reservation, e.evidence)
   }

@@ -7,6 +7,7 @@ import { createHubIdentity } from "../identity/index.ts";
 import type { IntakeDefect } from "../intake/index.ts";
 import type { LogInput } from "../core/log-record.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
+import { hostFeed } from "../offers/feed.ts";
 import { startHub } from "../server.ts";
 import { verifyStored } from "../storage/connection.ts";
 import { inspectDatabase } from "../storage/origin.ts";
@@ -14,6 +15,7 @@ import { isProvisioned, provision } from "../storage/program.ts";
 import { openAdministration } from "./administration-channel.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
+import { createDispatch } from "./dispatch.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
@@ -135,16 +137,6 @@ async function serve(
     repositories,
     now: clock.wallMs,
   });
-  const identity = await createHubIdentity({
-    hub: authority,
-    instance: storage.instance,
-    signingKey: config.signingKey,
-    dashboardOrigin: server.dashboardOrigin,
-    now: clock.wallMs,
-    ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
-    random: randomBytes,
-    ...(sources?.github ? { repositoryOf } : {}),
-  });
   const intake =
     sources && sourceSecrets
       ? connectSources({
@@ -157,6 +149,20 @@ async function serve(
           onDefect: (defect) => logger.log(sourceDefect(defect)),
         })
       : undefined;
+  const identityOptions = {
+    hub: authority,
+    instance: storage.instance,
+    signingKey: config.signingKey,
+    dashboardOrigin: server.dashboardOrigin,
+    now: clock.wallMs,
+    ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
+    ...(intake?.forge ? { forge: intake.forge } : {}),
+    random: randomBytes,
+    ...(sources?.github ? { repositoryOf } : {}),
+    offeredTarget: authority.offeredTarget,
+  };
+  const identity = await createHubIdentity(identityOptions);
+  const hostOffers = hostFeed(identityOptions);
   const views = {
     hub: authority,
     viewers: identity.viewers,
@@ -186,6 +192,7 @@ async function serve(
     },
     handlers: {
       ...identity.handlers,
+      host: { ...identity.handlers.host, ...hostOffers.handlers },
       feed: { ...identity.handlers.feed, ...viewReads },
       auth: { ...identity.handlers.auth, ...viewReads },
       ...(intake ? { webhooks: intake.handlers } : {}),
@@ -204,6 +211,7 @@ async function serve(
   const hub = result.value;
   await using _shutdown = {
     async [Symbol.asyncDispose]() {
+      hostOffers.stop();
       // Reserve time to close both stores and drain the bounded logger.
       const outcome = await hub.stop(Math.floor(config.shutdownMs * 0.8));
       if (!outcome.ok) throw Refusal.listener(outcome.failure);
@@ -217,7 +225,15 @@ async function serve(
       instanceId: storage.instance.instanceId,
       fenceToken: authority.fence.coordinatorFenceToken,
     },
-    identity.administration,
+    {
+      ...identity.administration,
+      dispatch: createDispatch({
+        storage: authority,
+        clock,
+        random: randomBytes,
+        ...(intake?.issues ? { source: intake.issues } : {}),
+      }),
+    },
     () =>
       logger.log({
         level: "error",

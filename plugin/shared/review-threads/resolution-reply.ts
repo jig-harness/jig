@@ -3,9 +3,8 @@ import { fail, failFrom } from "../cli.ts";
 import { decodeJson, isRecord } from "../guards.ts";
 import { ghOrExit } from "./gh.ts";
 import {
-  resolutionFollowUp,
   type ResolutionComment,
-  type TransparentResolutionFollowUp,
+  transparentFollowUp,
 } from "./resolution-follow-up.ts";
 import { parseMs } from "../time.ts";
 
@@ -94,7 +93,6 @@ function latestCommentTimes(
   comments: ResolutionComment[],
   viewer: string,
   latest: LatestComments,
-  transparent: TransparentResolutionFollowUp,
 ) {
   for (const comment of comments) {
     const { author, at } = comment;
@@ -102,7 +100,7 @@ function latestCommentTimes(
     if (
       latest.reply.position >= 0 &&
       isLater(here, latest.reply) &&
-      transparent(comment)
+      transparentFollowUp(comment)
     )
       continue;
     const key =
@@ -113,7 +111,6 @@ function latestCommentTimes(
 }
 
 export async function assertResolutionReply(threadId: string): Promise<void> {
-  const transparent = await resolutionFollowUp();
   let cursor: string | null = null;
   const seen = new Set<string>();
   let latest: LatestComments = {
@@ -127,7 +124,7 @@ export async function assertResolutionReply(threadId: string): Promise<void> {
     if (viewer && viewer !== page.viewer)
       fail(1, "resolve-thread: resolving identity changed during pagination");
     viewer = page.viewer;
-    latest = latestCommentTimes(page.comments, viewer, latest, transparent);
+    latest = latestCommentTimes(page.comments, viewer, latest);
     cursor = page.cursor;
     if (cursor === null) break;
     if (seen.has(cursor))

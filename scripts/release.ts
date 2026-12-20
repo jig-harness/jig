@@ -1,5 +1,5 @@
 // Scope: Jig's release step, through the `changelog` skill's release script
-// (plugin/skills/changelog/scripts) with Jig's values from the `changelog:`
+// (packages/harness/src/skills/changelog) with Jig's values from the `changelog:`
 // section of .config/jig.yaml. After a merge to main it writes the change
 // notes under changes/ into CHANGELOG.md, moves both plugin manifests to the
 // next version when a note asks for a release, and deletes the notes.
@@ -12,7 +12,7 @@
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { cli } from "../lib/cli.ts";
-import { runReleaseCommand } from "../plugin/skills/changelog/scripts/release.ts";
+import { runReleaseCommand } from "../packages/harness/src/skills/changelog/release.ts";
 
 if (import.meta.main)
   cli(() => {

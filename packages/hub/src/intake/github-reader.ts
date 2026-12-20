@@ -11,12 +11,15 @@ import {
   commitFacts,
   type GithubContext,
   issueFacts,
+  issueLabels,
   pullFacts,
 } from "./github-facts.ts";
 import {
+  BASE_QUERY,
   COMMIT_QUERY,
   ISSUE_QUERY,
   ISSUES_QUERY,
+  OPEN_ISSUES_QUERY,
   PULL_QUERY,
   PULLS_QUERY,
 } from "./github-queries.ts";
@@ -47,7 +50,7 @@ import {
   scopeNamespace,
   targetNamespace,
 } from "./targets.ts";
-import { itemNumber, type Json, stableId } from "./values.ts";
+import { instantMs, itemNumber, type Json, stableId } from "./values.ts";
 
 /** One repository this reader may ask about. Its IDs decide; its name only
  * addresses the query and may go out of date. */
@@ -353,7 +356,88 @@ async function listItems(
     : unread("incomplete-read");
 }
 
-export function createGithubReader(options: GithubReaderOptions): SourceReader {
+/** One page of the open issues of a repository, newest change first. */
+export interface ListedIssues {
+  readonly issues: readonly {
+    readonly itemId: string;
+    readonly updatedAtMs: number;
+    /** All its labels, or null when the source did not list them all. */
+    readonly labels: readonly string[] | null;
+  }[];
+  readonly next: string | null;
+}
+
+export interface GithubReader extends SourceReader {
+  openIssues(
+    repositoryId: string,
+    cursor: string | null,
+    signal?: AbortSignal,
+  ): Promise<ReadOutcome<ListedIssues>>;
+  /** The commit at the head of the default branch. */
+  base(
+    repository: GithubRepository,
+    signal?: AbortSignal,
+  ): Promise<ReadOutcome<string>>;
+}
+
+function listedIssue(node: unknown) {
+  const issue = object(node);
+  const number = itemNumber(issue?.number);
+  const updatedAtMs = instantMs(issue?.updatedAt);
+  return !issue || number === undefined || updatedAtMs === undefined
+    ? []
+    : [
+        {
+          itemId: String(number),
+          updatedAtMs,
+          labels: issueLabels(issue) ?? null,
+        },
+      ];
+}
+
+async function listOpenIssues(
+  { pages, repository }: Session,
+  cursor: string | null,
+): Promise<ReadOutcome<ListedIssues>> {
+  const answer = await pages.page({
+    operation: "JigOpenIssues",
+    query: OPEN_ISSUES_QUERY,
+    variables: { ...address(repository), cursor },
+  });
+  if (!answer.ok) return answer;
+  const enclosing = visible(answer.value, repository);
+  if (!enclosing) return unread("not-visible");
+  const nodes = nodesOf(enclosing.issues);
+  const next = nextCursor(enclosing.issues);
+  const issues = nodes?.flatMap(listedIssue);
+  // An issue this answer hides would look closed.
+  return issues &&
+    issues.length === nodes?.length &&
+    next !== undefined &&
+    answerErrors(answer.value).length === 0
+    ? ok({ issues, next })
+    : unread("incomplete-read");
+}
+
+const SHA = /^[a-f0-9]{40}$/;
+
+async function readBase({
+  pages,
+  repository,
+}: Session): Promise<ReadOutcome<string>> {
+  const variables = address(repository);
+  const request = { operation: "JigBase", query: BASE_QUERY, variables };
+  const answer = await pages.page(request);
+  if (!answer.ok) return answer;
+  const found = visible(answer.value, repository);
+  if (!found) return unread("not-visible");
+  const sha = object(object(found.defaultBranchRef)?.target)?.oid;
+  return typeof sha === "string" && SHA.test(sha)
+    ? ok(sha)
+    : unread("invalid-reply");
+}
+
+export function createGithubReader(options: GithubReaderOptions): GithubReader {
   const { forgeId, repositories } = options;
   const issues = trackerPartition(forgeId);
   const byId = new Map(
@@ -398,6 +482,13 @@ export function createGithubReader(options: GithubReaderOptions): SourceReader {
         ? await readTarget(open(repository, signal), parsed)
         : unread("outside-scope");
     },
+    async openIssues(repositoryId, cursor, signal) {
+      const repository = byId.get(repositoryId);
+      return repository
+        ? await listOpenIssues(open(repository, signal), cursor)
+        : unread("outside-scope");
+    },
+    base: (repository, signal) => readBase(open(repository, signal)),
     async list(partition, scope, cursor, signal) {
       const repository = repositoryOf(partition, scopeNamespace(scope));
       return repository

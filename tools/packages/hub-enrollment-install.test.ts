@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openAdministration } from "../../packages/hub/src/program/administration-channel.ts";
+import { createDispatch } from "../../packages/hub/src/program/dispatch.ts";
 import { installEnv } from "./artifact-check.ts";
 import { buildPackage } from "./build-package.ts";
 import {
@@ -72,7 +73,14 @@ test("the installed dispatcher and administration commands carry one host and on
   const open = (fenceToken: number, instanceId: string) =>
     openAdministration(
       { databasePath, instanceId, fenceToken },
-      hub.admin,
+      {
+        ...hub.admin,
+        dispatch: createDispatch({
+          storage: hub.hub,
+          clock: { wallMs: scratch.clock.now },
+          random: randomBytes,
+        }),
+      },
       console.error,
     );
   {

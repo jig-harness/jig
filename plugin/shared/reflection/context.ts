@@ -4,6 +4,7 @@
  * and the harness. Every value a script can measure is measured here; the
  * agent states the rest, and the session block records which is which.
  */
+import { pluginVersion } from "../plugin-version.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -239,7 +240,7 @@ export function pendingDir(repository: string): string {
   return join(jigHome(), "pending", `${readable}-${hash.slice(0, 16)}`);
 }
 
-/** The plugin's version, from its own manifest beside the skills. */
+/** The plugin's version, from its own manifest beside the skills, else the one the program was built with. */
 function jigVersion(scriptDir: string): string | null {
   let dir = scriptDir;
   for (let i = 0; i < 6; i++) {
@@ -256,7 +257,7 @@ function jigVersion(scriptDir: string): string | null {
     if (parent === dir) break;
     dir = parent;
   }
-  return null;
+  return pluginVersion();
 }
 
 type Env = Record<string, string | undefined>;

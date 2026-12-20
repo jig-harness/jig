@@ -69,9 +69,12 @@ import {
   readPosition,
   recoverDatabase,
 } from "./recover.ts";
+import { offerOperations } from "./offers.ts";
+import { operatorOperations } from "./operator-resolution.ts";
 import { resultOperations } from "./result.ts";
 import { settlementOperations } from "./settlement.ts";
 import { sourceItemOperations } from "./source-items.ts";
+import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
 import { sourceOperations } from "./source.ts";
 import { viewerOperations } from "./viewers.ts";
@@ -446,13 +449,14 @@ export async function recoverHubStorage(
   const sources = Object.assign(
     intake,
     sourceReadOperations(read, mutate),
-    sourceItemOperations(read),
+    Object.assign(sourceItemOperations(read), sourceListingOperations(read)),
     inventoryOperations(read, mutate),
   );
   const decisions = Object.assign(
     work,
     Object.assign(
       claimOperations(writer.mutate, now),
+      offerOperations(writer.mutate, read, now),
       resultOperations(writer.mutate, now),
       leaseOperations(writer.mutate, now),
     ),
@@ -483,6 +487,7 @@ export async function recoverHubStorage(
     Object.assign(
       settlementOperations(writer.mutate, read, fence.instanceId, now),
       effectOutcomeOperations(writer.mutate, now),
+      operatorOperations(writer.mutate, read, now),
     ),
     evidenceOperations(
       writer.mutate,

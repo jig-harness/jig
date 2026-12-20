@@ -685,14 +685,6 @@ async function main(
     localHead,
     inheritedHead,
     driveStateScript: join(here, "drive-state.ts"),
-    listThreadsScript: join(
-      here,
-      "..",
-      "..",
-      "resolve-review-comments",
-      "scripts",
-      "list-unresolved-threads.ts",
-    ),
     summaryScript: join(here, "summary-findings.ts"),
     helperTimeoutSec,
   };

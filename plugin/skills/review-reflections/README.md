@@ -56,7 +56,7 @@ The findings the repository it runs in would fix:
 
 ## Script
 
-`scripts/review.ts` (`load`, `reconcile`, `plan`, `escalate`, `record`) is the
+`review.ts` (`load`, `reconcile`, `plan`, `escalate`, `record`) is the
 script half. It reads the store through the same client and configuration as
 `reflect` ([configuration](../../CONFIGURATION.md#reflection)); with
 reflection off it does nothing.

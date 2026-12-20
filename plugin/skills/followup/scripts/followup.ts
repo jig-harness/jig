@@ -65,14 +65,12 @@
  */
 import { formatJson } from "../../../shared/json-out.ts";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fail, failFrom, isDigits, runMain } from "../../../shared/cli.ts";
 import {
   consumerRoot,
   layeredConfig,
   remoteName,
-  siblingSkill,
 } from "../../../shared/consumer.ts";
 import { valueAt } from "../../../shared/config-layers.ts";
 import { swallow } from "../../../shared/errors.ts";
@@ -84,13 +82,7 @@ import {
   type GhRun,
 } from "../../../shared/outbound/github.ts";
 import { failedBy } from "../../../shared/outbound/failure.ts";
-import {
-  ghCall,
-  git,
-  gitIdentityEnv,
-  run,
-  tsArgv,
-} from "../../../shared/proc.ts";
+import { ghCall, git, gitIdentityEnv, run } from "../../../shared/proc.ts";
 import {
   runRepoCommand,
   withDefaultBranchTree,
@@ -164,6 +156,7 @@ import {
   shellArgv,
   validationPlanCommand,
 } from "../../../shared/drive/overlay.ts";
+import { siblingArgv } from "../../../shared/skill-program.ts";
 
 const USAGE = [
   "usage: followup.ts facts <PR>",
@@ -236,13 +229,8 @@ function areasCommand(): { argv: string[]; by: string } {
   const command = validationPlanCommand();
   if (command !== undefined)
     return { argv: shellArgv(command), by: "drive.validation_plan_command" };
-  const resolver = resolve(
-    siblingSkill("change-areas", resolve(import.meta.dir)),
-    "scripts",
-    "resolve.ts",
-  );
   return {
-    argv: tsArgv(resolver, [
+    argv: siblingArgv("change-areas", "resolve", [
       "--files",
       "-",
       "--format",
@@ -848,13 +836,8 @@ async function releaseCommand(args: string[]): Promise<number> {
       : facts.range === null
         ? { notes: [], error: "the facts hold no diff range" }
         : await mergeNotes(local, facts.range, notesDir, integrationRef);
-  const statusScript = resolve(
-    siblingSkill("changelog", resolve(import.meta.dir)),
-    "scripts",
-    "status.ts",
-  );
   const status = await statusInCheckout(local, integrationRef, (checkout) =>
-    run(tsArgv(statusScript, ["--root", checkout, "--json"]), {
+    run(siblingArgv("changelog", "status", ["--root", checkout, "--json"]), {
       cwd: dir,
       timeoutSec: STATUS_TIMEOUT_SEC,
     }),

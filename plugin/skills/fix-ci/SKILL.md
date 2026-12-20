@@ -27,10 +27,10 @@ has a fallback, so it also works in a repository without that file.
 
 ### Paths and working directory
 
-`${CLAUDE_SKILL_DIR}` in the commands below stands for the absolute path of the
-directory containing this `SKILL.md`. Claude Code fills it in. In any other
-harness, replace it with that path yourself before running a command: a shell
-would expand the unset variable to an empty string.
+`${CLAUDE_SKILL_DIR}` in the commands below stands for the absolute path of the directory containing this `SKILL.md`.
+Claude Code fills it in. In any other harness, replace it with that path yourself before running a command: a shell would expand the unset variable to an empty string.
+The scripts are in the [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness), which `runtime/standalone-harness.ts` finds and checks.
+When it exits `4` with `jig: version-incompatible:`, no script ran: report that message, which says how to repair the installation, and stop.
 
 Run every command from the root of the repository whose CI failed. Never `cd`
 into the skill directory: the scripts find the repository and its
@@ -59,10 +59,10 @@ after each fix, not just the whole plan, before moving on.
 
 ## Scripts
 
-### `scripts/consumer-config.ts`
+### `consumer-config.ts`
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/consumer-config.ts"
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill fix-ci consumer-config
 ```
 
 Prints the values this procedure uses:
@@ -78,7 +78,7 @@ Prints the values this procedure uses:
 Exit 2 means the configuration file exists but is invalid: report the message
 and stop.
 
-### `scripts/parse-ci-log.ts`
+### `parse-ci-log.ts`
 
 Fetches the failed run's log with `gh` and sorts its errors into categories,
 in fix-priority order. With a pull request it also reads every failing commit
@@ -91,11 +91,11 @@ status in state `error` whose description says the build was aborted is no
 failure and is left out.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/parse-ci-log.ts"                # latest failure on the current branch
-bun "${CLAUDE_SKILL_DIR}/scripts/parse-ci-log.ts" 12345678       # a specific run
-bun "${CLAUDE_SKILL_DIR}/scripts/parse-ci-log.ts" --pr 318       # latest failure on a pull request
-bun "${CLAUDE_SKILL_DIR}/scripts/parse-ci-log.ts" --branch feature/x  # latest failure on a branch
-bun "${CLAUDE_SKILL_DIR}/scripts/parse-ci-log.ts" --log ci.log   # a saved log, no fetch
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill fix-ci parse-ci-log                # latest failure on the current branch
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill fix-ci parse-ci-log 12345678       # a specific run
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill fix-ci parse-ci-log --pr 318       # latest failure on a pull request
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill fix-ci parse-ci-log --branch feature/x  # latest failure on a branch
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill fix-ci parse-ci-log --log ci.log   # a saved log, no fetch
 ```
 
 | Priority | Category | What it catches |
@@ -160,7 +160,7 @@ failed. Exit 2 is a usage error, including a detached `HEAD` with no run ID,
 `--pr` or `--branch` to say which run to read, or an invalid `ci.log_command`
 or `JIG_FIX_CI_LOG_COMMAND_TIMEOUT_SEC`.
 
-### `scripts/probe-base.ts`
+### `probe-base.ts`
 
 Runs a failing check again on a freshly fetched base, in a throwaway
 [worktree](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), so a test
@@ -170,9 +170,9 @@ The command after `--` is spawned as given, with the worktree as its working
 directory; the checkout you run it from is never touched.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/probe-base.ts" --base main --expect "total rounds to cents" --junit probe.xml -- bun test src/cart/total.test.ts --reporter=junit --reporter-outfile=probe.xml
-bun "${CLAUDE_SKILL_DIR}/scripts/probe-base.ts" --base develop --remote upstream --timeout 300 --setup "uv sync" --expect test_total_rounds --junit probe.xml -- uv run pytest tests/test_total.py --junitxml=probe.xml
-bun "${CLAUDE_SKILL_DIR}/scripts/probe-base.ts" --base main --expect "TS2322: Type 'string' is not assignable" -- bunx tsc --noEmit
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill fix-ci probe-base --base main --expect "total rounds to cents" --junit probe.xml -- bun test src/cart/total.test.ts --reporter=junit --reporter-outfile=probe.xml
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill fix-ci probe-base --base develop --remote upstream --timeout 300 --setup "uv sync" --expect test_total_rounds --junit probe.xml -- uv run pytest tests/test_total.py --junitxml=probe.xml
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill fix-ci probe-base --base main --expect "TS2322: Type 'string' is not assignable" -- bunx tsc --noEmit
 ```
 
 A command that fails on the base proves only that something failed there
@@ -229,8 +229,8 @@ commit probed, the expected text, the `evidence` the verdict rests on
 ## Step 0: Parse the CI errors
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/consumer-config.ts"
-bun "${CLAUDE_SKILL_DIR}/scripts/parse-ci-log.ts" <run-id-or-options>
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill fix-ci consumer-config
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill fix-ci parse-ci-log <run-id-or-options>
 ```
 
 Read the JSON. If `errors_found` is 0:
@@ -399,7 +399,7 @@ failure belongs to rather than pick one. Use the repository's default branch
 only when that branch has no pull request.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/probe-base.ts" --base <base> --setup "<install_command>" --expect "<the failing test's name from the CI log>" --junit probe.xml -- <the repository's test command> <failing test file> <the runner's flag writing a JUnit report to probe.xml>
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill fix-ci probe-base --base <base> --setup "<install_command>" --expect "<the failing test's name from the CI log>" --junit probe.xml -- <the repository's test command> <failing test file> <the runner's flag writing a JUnit report to probe.xml>
 ```
 
 A test is probed with `--junit` and its name: a verdict from the output
@@ -511,7 +511,7 @@ plan does not run the tests, run them too.
 
 If any check fails:
 
-- run `bun "${CLAUDE_SKILL_DIR}/scripts/parse-ci-log.ts" --log "<saved output>"` on the failing output, or read it
+- run `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill fix-ci parse-ci-log --log "<saved output>"` on the failing output, or read it
   directly, to categorize what remains;
 - fix it;
 - verify again;

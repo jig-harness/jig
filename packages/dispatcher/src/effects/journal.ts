@@ -31,6 +31,7 @@ import {
   journalGenesis,
   journalLinkDigest,
 } from "@jig/protocol/effect-journal";
+import { isPlace, type Place } from "./runtime.ts";
 
 type Reported = EffectReconcileRequest["payload"];
 export type AppliedProof = Extract<
@@ -75,6 +76,8 @@ export interface EffectTry {
   readonly started: AppliedProof | null;
   /** Why it did not start, in the hub's words or this host's. */
   readonly code: string | null;
+  /** Where a launch was handed over, so that its end can be proved later. */
+  readonly place: Place | null;
   /** The hub has recorded this outcome. */
   readonly reported: boolean;
 }
@@ -90,8 +93,13 @@ interface Row {
   proof: string | null;
   started: string | null;
   code: string | null;
+  place: string | null;
   reported: number;
 }
+
+/** The code of an uncertain effect that the owner has decided on the hub. */
+export const DECIDED = "operator-resolved";
+const OPEN = `reported=0 OR step='running' OR (step='uncertain' AND code<>'${DECIDED}')`;
 
 export class EffectJournalError extends Error {
   readonly code: "held" | "damaged" | "out-of-order";
@@ -106,10 +114,10 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS effect_try (
   try_id INTEGER PRIMARY KEY, work_id TEXT NOT NULL, attempt INTEGER NOT NULL, slot TEXT NOT NULL,
   incarnation TEXT NOT NULL, request TEXT NOT NULL, reservation TEXT UNIQUE, invocation TEXT UNIQUE,
-  step TEXT NOT NULL, proof TEXT, started TEXT, code TEXT, reported INTEGER NOT NULL DEFAULT 0
+  step TEXT NOT NULL, proof TEXT, started TEXT, code TEXT, place TEXT, reported INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 CREATE INDEX IF NOT EXISTS tries_of ON effect_try(work_id,attempt,slot,try_id);
-CREATE INDEX IF NOT EXISTS open_tries ON effect_try(try_id) WHERE reported=0 OR step='running';
+CREATE INDEX IF NOT EXISTS open_tries ON effect_try(try_id) WHERE ${OPEN};
 CREATE TABLE IF NOT EXISTS entry (
   incarnation TEXT NOT NULL, seq INTEGER NOT NULL, body TEXT NOT NULL,
   invocation TEXT NOT NULL, kind TEXT NOT NULL,
@@ -152,6 +160,7 @@ const decode = (row: Row): EffectTry => ({
   started:
     row.started === null ? null : stored(row.started, isAppliedProof, "start"),
   code: row.code,
+  place: row.place === null ? null : stored(row.place, isPlace, "place"),
   reported: row.reported === 1,
 });
 
@@ -322,13 +331,14 @@ export function openEffectJournal(
       readonly proof?: Proof;
       readonly started?: AppliedProof;
       readonly code?: string;
+      readonly place?: Place;
     } = {},
   ): EffectTry {
-    const { proof, started } = changes;
+    const { proof, started, place } = changes;
     const moved = db
       .query(
         `UPDATE effect_try SET step=?,reservation=coalesce(?,reservation),invocation=coalesce(?,invocation),
-          proof=coalesce(?,proof),started=coalesce(?,started),code=coalesce(?,code),reported=0 WHERE try_id=? AND step=?`,
+          proof=coalesce(?,proof),started=coalesce(?,started),code=coalesce(?,code),place=coalesce(?,place),reported=0 WHERE try_id=? AND step=?`,
       )
       .run(
         to,
@@ -337,6 +347,7 @@ export function openEffectJournal(
         proof ? canonicalText(proof) : null,
         started ? canonicalText(started) : null,
         changes.code ?? null,
+        place ? canonicalText(place) : null,
         from.tryId,
         from.step,
       );
@@ -367,11 +378,11 @@ export function openEffectJournal(
         .all(workId, attempt, slot ?? null)
         .map(decode);
     },
-    /** Every effect whose end the hub has not recorded, oldest first. */
+    /** Every effect whose end the hub does not know yet, oldest first. */
     unsettled: (): EffectTry[] =>
       db
         .query<Row, []>(
-          "SELECT * FROM effect_try WHERE reported=0 OR step='running' ORDER BY try_id",
+          `SELECT * FROM effect_try WHERE ${OPEN} ORDER BY try_id`,
         )
         .all()
         .map(decode),
@@ -424,10 +435,10 @@ export function openEffectJournal(
     },
     /** The spent marker. Once this returns, the effect may have happened, and
      * nothing in this file can ever hand it over again. */
-    spend(effect: EffectTry, atMs: number): EffectTry {
+    spend(effect: EffectTry, atMs: number, place?: Place): EffectTry {
       checkIntact();
       const spent = atomically(() => {
-        const next = move(effect, "handed-over");
+        const next = move(effect, "handed-over", place ? { place } : {});
         const { reservationId, invocationId } = started(next);
         append(
           next.incarnation,
