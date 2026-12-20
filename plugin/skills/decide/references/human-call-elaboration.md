@@ -99,7 +99,7 @@ wrap can split one sentence over several lines. The linter still measures it
 as one sentence.
 
 ```bash
-bun "<skill-dir>/scripts/ste-lint/ste-lint.ts" draft.md
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide ste-lint draft.md
 # Add --json for machine-readable output.
 ```
 
@@ -120,7 +120,7 @@ ratchet that counts its findings over documents a repository names and
 refuses only a rise in a document's count (the linter's README, § Advisory
 only).
 Provenance and licence of the upstream linter it derives from:
-`<skill-dir>/scripts/ste-lint/README.md`.
+[the linter's README](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/decide/ste-lint/README.md).
 
 ## Where the elaboration format applies
 

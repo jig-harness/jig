@@ -645,6 +645,18 @@ jobs:
             grep -qE "^\(pass\) $walk \[[0-9.]+ms\]$" "$RUNNER_TEMP/hub-program.out" \
               || { echo "::error::this PostgreSQL walkthrough did not run and pass: $walk"; exit 1; }
           done
+      - name: Run every Hub retry case on PostgreSQL
+        if: ${{ !cancelled() && steps.hub-postgres.outcome == 'success' }}
+        env:
+          JIG_HUB_POSTGRES_TEST_URL: ${{ steps.hub-postgres.outputs.url }}
+          JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
+          JIG_SELECTION_AUDIT_PRODUCER: packages (linux)
+        run: |
+          : "${JIG_HUB_POSTGRES_TEST_URL:?the PostgreSQL setup step gave no URL}"
+          set -o pipefail
+          report="$RUNNER_TEMP/hub-retry.out"
+          bun run test ./tools/packages/hub-retry.test.ts 2>&1 | tee "$report"
+          bun tools/packages/hub-retry-cases.ts "$report"
       # Its own step, so a failed walkthrough does not skip it. These cases run
       # against the same server, each in a database of its own.
       - name: Run the Hub's start from its checkpoint on PostgreSQL

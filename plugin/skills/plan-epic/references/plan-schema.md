@@ -10,7 +10,7 @@
 - [Execution Plan pickup contract](#execution-plan-pickup-contract)
 
 `plan.json` is everything `/jig:plan-epic` cannot derive mechanically. The
-parser (`scripts/lib/plan.ts`) is strict: an unknown key, a malformed issue
+parser ([`plan.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/plan-epic/lib/plan.ts)) is strict: an unknown key, a malformed issue
 key or a missing reason is an error, never ignored. Issue keys are the keys of
 any tracker: `ENG-12` on Linear and Jira, `#12` on GitHub Issues.
 

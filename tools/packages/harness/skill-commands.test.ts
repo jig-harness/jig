@@ -3,7 +3,7 @@
 // release: every script of each skill is there and refuses as it did, each
 // skill's local work gives the same result in an equal repository, the skill
 // itself reads the same, and the plugin holds no script of any of them.
-import movedReviewDeliveryPaths from "../../../plugin/skills/audit/scripts/lib/moved-review-delivery-paths.json";
+import movedReviewDeliveryPaths from "../../../packages/harness/src/skills/audit/lib/moved-review-delivery-paths.json";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   existsSync,
