@@ -72,16 +72,19 @@ export interface ViewerTokenTransaction {
   activeCount(nowMs: number): number;
   listAfter(after: string, limit: number): readonly ViewerTokenRecord[];
   spent(operation: "issue" | "refresh", key: string): boolean;
+  /** A `sessionHash` names the browser session that must still be open. */
   issue(
     record: ViewerTokenRecord,
     key: string,
     signal: AbortSignal,
+    sessionHash?: string,
   ): Awaitable<ViewerResult<undefined>>;
   rotate(
     prior: ViewerTokenRecord,
     successor: ViewerTokenRecord,
     key: string,
     signal: AbortSignal,
+    sessionHash?: string,
   ): Awaitable<ViewerResult<undefined>>;
   revoke(
     tokenIds: readonly string[],

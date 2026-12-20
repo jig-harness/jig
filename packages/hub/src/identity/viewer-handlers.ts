@@ -35,9 +35,15 @@ function sessionOf({ principal }: HubRequest): ViewerSession {
 }
 
 function tokenActor({ access, authenticatedAtMs }: ViewerSession): TokenActor {
-  return "tokenHash" in access
-    ? { bearer: access }
-    : { session: { principalId: access.principalId, authenticatedAtMs } };
+  if ("tokenHash" in access) return { bearer: access };
+  const { principalId, sessionHash } = access;
+  return {
+    session: {
+      principalId,
+      authenticatedAtMs,
+      ...(sessionHash ? { sessionHash } : {}),
+    },
+  };
 }
 
 export function viewerHandlers(

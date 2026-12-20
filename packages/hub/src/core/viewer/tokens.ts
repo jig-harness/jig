@@ -35,6 +35,8 @@ const MAX_ACTIVE = 20;
 export interface TokenSession {
   principalId: string;
   authenticatedAtMs: number;
+  /** The stored session that vouches for this one, if one does. */
+  sessionHash?: string;
 }
 
 /** A person's own session, or the server's administrator for that viewer. */
@@ -223,6 +225,7 @@ export function createViewerTokens(
           record,
           payload.idempotencyKey,
           signal,
+          "session" in issuer ? issuer.session.sessionHash : undefined,
         );
         return commit.ok ? succeed(issued(secret, record, now)) : commit;
       });
@@ -320,6 +323,7 @@ export function createViewerTokens(
             record,
             payload.idempotencyKey,
             signal,
+            session.sessionHash,
           );
           return commit.ok ? succeed(issued(secret, record, now)) : commit;
         },

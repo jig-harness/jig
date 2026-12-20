@@ -180,6 +180,9 @@ export async function openHub(
     get admin() {
       return running.identity.administration;
     },
+    get handlers() {
+      return running.identity.handlers;
+    },
     get viewers() {
       return running.identity.viewers;
     },

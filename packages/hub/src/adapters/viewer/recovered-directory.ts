@@ -23,6 +23,8 @@ export function viewerDecisionFailure(
       return refuse("hub-busy", "The Hub directory is locked.");
     case "grant-unavailable":
       return refuse("grant-changed", "The viewer grant changed meanwhile.");
+    case "credential-revoked":
+      return refuse("unauthorized", "The browser session has ended.");
     default:
       return refuse(
         "recovery-paused",
@@ -115,13 +117,13 @@ export function createRecoveredViewerDirectory(hub: RecoveredHubStorage) {
       listAfter: (after, limit) => hub.tokensAfter(principalId, after, limit),
       spent: (operation, key) =>
         hub.tokenKeySpent(principalId, `${operation}:${key}`),
-      issue: (record, key, signal) =>
+      issue: (record, key, signal, sessionHash) =>
         store(principalId, signal, () =>
-          hub.admitToken(record, `issue:${key}`),
+          hub.admitToken(record, `issue:${key}`, { sessionHash }),
         ),
-      rotate: (prior, successor, key, signal) =>
+      rotate: (prior, successor, key, signal, sessionHash) =>
         store(principalId, signal, () =>
-          hub.admitToken(successor, `refresh:${key}`, prior),
+          hub.admitToken(successor, `refresh:${key}`, { prior, sessionHash }),
         ),
       revoke: (tokenIds, revokedAtMs, signal) =>
         store(principalId, signal, () =>

@@ -211,6 +211,29 @@ function holdsGrant(
   );
 }
 
+function openSession(
+  tx: Queries,
+  sessionHash: string,
+  nowMs: number,
+): StoredSession | undefined {
+  const row = first<TokenRow>(
+    tx,
+    sql`SELECT ${TOKEN_COLUMNS} FROM credential WHERE p='directory' AND kind='viewer-session'
+      AND secret_hash=${sessionHash} AND revoked_ms IS NULL AND expires_ms>${nowMs}`,
+  );
+  if (!row) return undefined;
+  const { signedInAtMs } = parseStoredJson(row.scope_body) as Pick<
+    StoredSession,
+    "signedInAtMs"
+  >;
+  return {
+    sessionHash,
+    principalId: row.subject,
+    signedInAtMs,
+    expiresAtMs: storedInteger(row.expires_ms, "credential.expires_ms"),
+  };
+}
+
 function grantOperations(mutate: RecoveryMutation, clock: () => number) {
   return {
     /** Grant a viewer exactly these terms. The prior revision ends with it. */
@@ -252,16 +275,25 @@ function grantOperations(mutate: RecoveryMutation, clock: () => number) {
 function tokenDecisions(mutate: RecoveryMutation, clock: () => number) {
   return {
     /** Store a new token, and end its predecessor's use after the grace it
-     * carries. The caller decided both under `record.grantRevision`. */
+     * carries. The caller decided both under `record.grantRevision`, and in
+     * the browser session `sessionHash` if it names one. */
     admitToken(
       record: ViewerTokenRecord,
       requestKey: string,
-      prior?: ViewerTokenRecord,
+      {
+        prior,
+        sessionHash,
+      }: {
+        readonly prior?: ViewerTokenRecord;
+        readonly sessionHash?: string | undefined;
+      } = {},
     ) {
       return mutate("directory", [], (tx) => {
         const { principalId, grantRevision } = record;
         if (!holdsGrant(tx, principalId, grantRevision, clock()))
           return refuse("grant-unavailable");
+        if (sessionHash && !openSession(tx, sessionHash, clock()))
+          return refuse("credential-revoked");
         if (prior && !recordRotation(tx, prior))
           return refuse("grant-unavailable");
         insertToken(tx, record, requestKey);
@@ -356,25 +388,8 @@ function viewerReads(read: Queries, clock: () => number) {
         sql`subject=${principalId} AND json_extract(scope_body,'$.requestKey')=${requestKey} LIMIT 1`,
       ).length > 0,
 
-    findSession: (sessionHash: string): StoredSession | undefined =>
-      readQuery(() => {
-        const row = first<TokenRow>(
-          read,
-          sql`SELECT ${TOKEN_COLUMNS} FROM credential WHERE p='directory' AND kind='viewer-session'
-            AND secret_hash=${sessionHash} AND revoked_ms IS NULL AND expires_ms>${clock()}`,
-        );
-        if (!row) return undefined;
-        const { signedInAtMs } = parseStoredJson(row.scope_body) as Pick<
-          StoredSession,
-          "signedInAtMs"
-        >;
-        return {
-          sessionHash,
-          principalId: row.subject,
-          signedInAtMs,
-          expiresAtMs: storedInteger(row.expires_ms, "credential.expires_ms"),
-        };
-      }),
+    findSession: (sessionHash: string) =>
+      readQuery(() => openSession(read, sessionHash, clock())),
   };
 }
 
