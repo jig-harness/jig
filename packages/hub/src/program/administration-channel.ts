@@ -44,7 +44,7 @@ function scopeIn(input: Input): HostScope {
 /** What the commands act on. */
 export type Operations = Administration & { readonly dispatch: Dispatch };
 
-const ISSUE = /^([a-z0-9._-]+\/[a-z0-9._-]+)#([1-9]\d{0,9})$/;
+const ISSUE = /^([a-z0-9._-]+\/[a-z0-9._-]+)#([1-9]\d{0,8})$/;
 
 function issueIn(input: Input): IssueName {
   const [, repo, number] = ISSUE.exec(text(input, "issue").toLowerCase()) ?? [];

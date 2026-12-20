@@ -1,7 +1,7 @@
 // Scope: one issue on its way to a host (OP-HOST-01): the administrator's
 // dispatch decision over the real governed read, storage and refusals, and the
 // feed that serves the offer to its host through the Hub's own listener.
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { createHmac, randomBytes } from "node:crypto";
 import {
   createDispatch,
@@ -94,8 +94,7 @@ async function openOffers({ partition = true } = {}) {
   });
   reads.answer("JigBase", () => baseAnswer());
   reads.answer("JigIssue", () => issueAnswer());
-  const dispatch = (
-    issue: { repo: string; number: string } = ISSUE,
+  const command = (
     change: Partial<IssueSource> = {},
     storage: RecoveredHubStorage = hub.hub,
   ) =>
@@ -111,7 +110,13 @@ async function openOffers({ partition = true } = {}) {
         reader: reads.github,
         ...change,
       },
-    })(issue);
+    });
+  // The Hub has one command, which its callers share.
+  const shared = command();
+  const dispatch = (
+    issue: { repo: string; number: string } = ISSUE,
+    ...own: Parameters<typeof command>
+  ) => (own.length === 0 ? shared : command(...own))(issue);
   return {
     scratch,
     hub,
@@ -294,6 +299,15 @@ test("the command names each reason not to offer, and records nothing then", asy
           labels: list([{ name: "jig:hold" }]),
         }),
     ],
+    [
+      "source-unread",
+      "JigIssue",
+      () =>
+        issueAnswer({
+          updatedAt: "2026-12-16T10:02:00Z",
+          labels: list([{ name: "ready" }], "more"),
+        }),
+    ],
   ] as const) {
     reads.answer(operation, answer);
     const number = code === "not-found" ? "13" : "12";
@@ -356,9 +370,88 @@ test("a delivery during the read leads to another read", async () => {
   await expect(dispatch(ISSUE, {}, overtaken(3))).rejects.toEqual(
     refusal("stale-evidence"),
   );
+  reads.answer("JigIssue", async () => {
+    await deliver(offers);
+    return issueAnswer();
+  });
+  await expect(dispatch()).rejects.toEqual(refusal("stale-evidence"));
+  reads.answer("JigIssue", () => issueAnswer());
   await dispatch(ISSUE, {}, overtaken(2));
   expect((await feed.poll(null)).events).toHaveLength(1);
   expect(reads.defects).toEqual([]);
+});
+
+test("a second command for the issue does not end the first one's offer", async () => {
+  await using offers = await openOffers();
+  const { reads, dispatch, feed } = offers;
+  await offers.join();
+  // Only the first base answer is late, so the second command could overtake.
+  const late = Promise.withResolvers<void>();
+  let asked = 0;
+  reads.answer("JigBase", async () => {
+    asked += 1;
+    if (asked === 1) await late.promise;
+    return baseAnswer();
+  });
+  const both = [dispatch(), dispatch()];
+  await Bun.sleep(50);
+  late.resolve();
+  const [first, second] = await Promise.allSettled(both);
+  expect(second).toMatchObject({ reason: { code: "already-offered" } });
+  expect((await feed.poll(null)).events).toMatchObject([
+    {
+      payload: {
+        offerId: first?.status === "fulfilled" && first.value.offerId,
+      },
+    },
+  ]);
+});
+
+test("a claim made while the base is read is left alone", async () => {
+  await using offers = await openOffers();
+  const { reads, dispatch, feed } = offers;
+  await offers.join();
+  reads.answer("JigBase", async () => {
+    reads.answer("JigBase", () => baseAnswer());
+    await createOffer();
+    return baseAnswer();
+  });
+  /** What another way of offering does between the check and the read. */
+  async function createOffer() {
+    await dispatch(ISSUE, {});
+    expect(await claim(offers, await feed.poll(null))).toMatchObject({
+      ok: true,
+    });
+  }
+  const before = () =>
+    reads.requests.filter(({ operation }) => operation === "JigIssue").length;
+  await expect(dispatch()).rejects.toEqual(refusal("already-claimed"));
+  expect(before()).toBe(1);
+});
+
+test("an offer does not leave under a grant that ended before its reply was signed", async () => {
+  await using offers = await openOffers();
+  const { hub, feed, dispatch } = offers;
+  const { hostId } = await offers.join();
+  await dispatch();
+  const open = hub.hub.openOffers;
+  let changed: Promise<unknown> | undefined;
+  using _spy = spyOn(hub.hub, "openOffers").mockImplementation((position) => {
+    const found = open(position);
+    changed ??= hub.admin.changeGrant({
+      hostId,
+      scope: { repositories: [], queues: ["default"] },
+      ownerEligible: false,
+      actor: "operator",
+    });
+    return found;
+  });
+  expect(await feed.ask(null)).toMatchObject({
+    status: 403,
+    payload: { code: "grant-stale" },
+  });
+  await changed;
+  expect((await feed.poll(null)).events).toEqual([]);
 });
 
 test("a held poll answers when an offer comes, when the Hub stops, and when the host is revoked", async () => {

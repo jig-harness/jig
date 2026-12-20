@@ -372,7 +372,8 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
   expect(script).toContain("pipefail");
   // The files share one database.
   expect(script).toContain("bun run test --parallel=1 ");
-  expect(script).toContain('grep -q "^(pass) $walk \\["');
+  // The whole line, so a longer name does not stand in for one that is gone.
+  expect(script).toContain('grep -qE "^\\(pass\\) $walk \\[[0-9.]+ms\\]$"');
   for (const [file, name] of [
     [
       "hub-program.test.ts",

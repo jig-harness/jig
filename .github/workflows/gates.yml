@@ -640,7 +640,7 @@ jobs:
             "open Relay, try login and work, stop during a held request and restart" \
             "take signed deliveries on the installed Hub, read their items and hold what it cannot read" \
             "offer one issue to the enrolled host on the installed Hub, also after a restart"; do
-            grep -q "^(pass) $walk \[" "$RUNNER_TEMP/hub-program.out" \
+            grep -qE "^\(pass\) $walk \[[0-9.]+ms\]$" "$RUNNER_TEMP/hub-program.out" \
               || { echo "::error::this PostgreSQL walkthrough did not run and pass: $walk"; exit 1; }
           done
       # Its own step, so a failed walkthrough does not skip it. These cases run

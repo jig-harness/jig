@@ -204,7 +204,7 @@ bun main.js dispatch hub.json example-owner/sample#12
 
 The Hub reads the issue from GitHub at that moment, stores one offer, and
 prints its work ID, its offer ID and the host. The host finds the offer in its
-feed. Nothing is stored when the command refuses, and it names the reason:
+feed. A refusal stores no offer and names the reason:
 
 | Refusal | Why |
 | --- | --- |
@@ -224,13 +224,15 @@ evidence, and when the host starts a new process or gets another grant. Run
 `dispatch` again then: each offer allows one attempt.
 
 A cursor belongs to one host of one Hub. After a changed grant or a restored
-Hub, the reply sets `reset` and starts again from the first open offer, so it
-then holds every offer the host can still claim.
+Hub, the reply sets `reset` and the feed starts again from the first open
+offer. The host follows the new cursor until a batch is empty, and has then seen
+every offer it can still claim.
 
 The [offer suite](../../tools/packages/hub-offers.test.ts) covers each refusal
 and each way an offer ends. The
 [installed walkthrough](../../tools/packages/hub-dispatch-program.test.ts)
-enrolls a host and offers it an issue through the installed programs.
+enrolls a host and offers it an issue through the installed programs. The test
+asks for the feed itself, because the installed dispatcher does not yet.
 
 Not yet there: offers made without the command, a choice between several hosts,
 feed events other than `work.offered`, and `host.ack` and `host.resync`.

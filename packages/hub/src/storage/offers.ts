@@ -155,7 +155,7 @@ function decide(tx: Queries, terms: OfferTerms, nowMs: number): Decision {
   if (!stored.ok) return stored;
   // Each offer allows one attempt, also after an earlier one has ended.
   tx.run(sql`UPDATE work_order SET remaining=1
-    WHERE p='work' AND work_id=${workId} AND remaining<1`);
+    WHERE p='work' AND work_id=${workId} AND remaining<>1`);
   announce(tx, terms, {
     offerId,
     workId,

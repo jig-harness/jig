@@ -278,7 +278,7 @@ export async function guardHostFrame(
         boot: claim.payload.incarnation,
         grantRevision: claim.payload.grantRevision,
       }
-    : undefined;
+    : reply.grant;
   const late = () =>
     correlation.deadlineAtMs !== undefined &&
     context.now() >= correlation.deadlineAtMs;

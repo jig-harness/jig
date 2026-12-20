@@ -68,9 +68,11 @@ const event = ({ ...payload }: OfferedWork) => ({
 async function pause(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return;
   const { promise, resolve } = Promise.withResolvers<void>();
-  const timer = setTimeout(resolve, ms);
-  signal.addEventListener("abort", () => resolve(), { once: true });
+  const end = () => resolve();
+  const timer = setTimeout(end, ms);
+  signal.addEventListener("abort", end);
   await promise;
+  signal.removeEventListener("abort", end);
   clearTimeout(timer);
 }
 
@@ -125,6 +127,8 @@ export function hostFeed(options: HubIdentityOptions) {
     });
     return {
       due: offers.length > 0 || resetReason !== undefined,
+      // An offer must not leave under a grant that ended since this look.
+      ...(offers.length > 0 ? { grant: { hostId, boot, grantRevision } } : {}),
       payload: {
         cursor: cursors.encode({
           hostId,
@@ -148,11 +152,12 @@ export function hostFeed(options: HubIdentityOptions) {
     const signal = AbortSignal.any([request.signal, stopping.signal]);
     const endsAt = performance.now() + message.payload.waitMs;
     for (;;) {
-      const { due, payload } = look(request, message);
+      const { due, payload, ...held } = look(request, message);
       const left = endsAt - performance.now();
       if (due || left <= 0 || signal.aborted)
         return {
           status: 200,
+          ...held,
           message: {
             kind: "host.batch",
             v: 1,

@@ -77,8 +77,8 @@ function checkRead(result: RefreshResult): void {
     case "absent":
       throw new RefusedCommand("not-found", "the repository has no such issue");
     case "unread":
-      throw result.reason === "not-visible"
-        ? new RefusedCommand("not-found", "GitHub shows no such issue")
+      throw result.reason === "stale-evidence"
+        ? refused(result.reason)
         : unread(result.reason);
     case "refused":
       throw refused(result.code);
@@ -151,12 +151,16 @@ export function createDispatch(options: DispatchOptions) {
     const item = storage.sourceItem(partition, target);
     if (item?.state !== "open")
       throw new RefusedCommand("closed", "the issue is not open");
+    // The item keeps its last known labels when a read could not see them all.
+    const { issueLabels } = item.families;
+    if (!issueLabels || issueLabels.coverage === "unknown")
+      throw unread("the issue's labels are not all visible");
     if (item.labels.includes(HOLD_LABEL))
       throw new RefusedCommand("held", `the issue has the label ${HOLD_LABEL}`);
     return { title: item.title, watermark };
   }
 
-  return async function dispatch({ repo, number }: IssueName) {
+  async function offer({ repo, number }: IssueName) {
     const { source, repository } = await boundRepository(options.source, repo);
     const { forgeId } = source;
     const { repositoryId } = repository;
@@ -174,14 +178,19 @@ export function createDispatch(options: DispatchOptions) {
       target: canonicalJson([partition, target]),
       targets: [exclusive],
     };
-    // Reading the issue again would end an offer or an attempt it rests on.
-    const free = storage.offerObstacle(work);
-    if (!free.ok) throw refused(free.code);
+    /** Reading the issue again would end an offer or an attempt that rests on
+     * it, so each read comes right after this check. */
+    function checkFree() {
+      const free = storage.offerObstacle(work);
+      if (!free.ok) throw refused(free.code);
+    }
 
+    checkFree();
     const signal = AbortSignal.timeout(READ_MS);
     const base = await source.reader.base(repository, signal);
     if (!base.ok) throw unread(base.failure.code);
     for (let tries = 1; ; tries += 1) {
+      checkFree();
       checkRead(await source.refresher.refresh({ partition, target }, signal));
       const { title, watermark } = startable(partition, target);
       const offerId = random(16).toString("hex");
@@ -209,6 +218,15 @@ export function createDispatch(options: DispatchOptions) {
       if (offered.code !== "stale-evidence" || tries === MAX_TRIES)
         throw refused(offered.code);
     }
+  }
+
+  let last: Promise<unknown> = Promise.resolve();
+  /** One command at a time: the read of a second one for the same issue would
+   * end the offer the first one has just made. */
+  return function dispatch(issue: IssueName) {
+    const turn = last.then(() => offer(issue));
+    last = turn.catch(() => undefined);
+    return turn;
   };
 }
 
