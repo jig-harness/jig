@@ -1,3 +1,4 @@
+import { SettingsProblem } from "../publisher/settings.ts";
 // Scope: the host's loop. It first settles what an earlier process left, then
 // follows the feed and carries out one offer at a time. The feed is followed
 // while an attempt runs, because that is how a stop arrives at once.
@@ -159,10 +160,28 @@ export async function runHost(
   }
 
   let nextRecovery = clock.now() + RECOVER_MS;
-  async function recoverIfIdle() {
-    if (current || clock.now() < nextRecovery) return;
-    await ports.ledger?.recover();
-    nextRecovery = clock.now() + RECOVER_MS;
+  async function serviceIdle(isFree: boolean) {
+    if (current !== undefined) return;
+    if (clock.now() >= nextRecovery) {
+      await ports.ledger?.recover();
+      nextRecovery = clock.now() + RECOVER_MS;
+    }
+    if (isFree) await mergeWhileIdle();
+  }
+
+  async function mergeWhileIdle() {
+    try {
+      await ports.mergeTick?.(ending);
+    } catch (error) {
+      log("merge-publisher-waiting", {
+        reason:
+          error instanceof HubRefusal
+            ? error.code
+            : error instanceof SettingsProblem
+              ? error.message
+              : "unanswered",
+      });
+    }
   }
 
   async function follow() {
@@ -172,7 +191,7 @@ export async function runHost(
       const isFree = !current && !config.isPaused();
       // Offers that passed while the host took none may still be open.
       if (isFree && !wasFree) cursor = null;
-      await recoverIfIdle();
+      await serviceIdle(isFree);
       wasFree = isFree;
       poll = new AbortController();
       const signal = AbortSignal.any([ending, poll.signal]);

@@ -1,5 +1,6 @@
+import { mergeReadFingerprint } from "@jig/protocol/merge-readiness";
 // The extra fields of the governed pull read. Head checks, mergeability and
-// default-branch policy are selected in the same response as the pull.
+// base-branch policy are selected in the same response as the pull.
 import type {
   MergePolicy,
   PullCheck,
@@ -116,7 +117,12 @@ function dashboardMerge(root: Json): Pick<MergePolicy, "dashboardMerge"> {
   const paths =
     merge?.protected_paths === undefined ? [] : strings(merge.protected_paths);
   if (!paths || paths.length > 200) return {};
-  return { dashboardMerge: { protectedGlobs: paths, checkRequired: true } };
+  return {
+    dashboardMerge: {
+      protectedGlobs: paths,
+      checkRequired: merge?.check !== "none",
+    },
+  };
 }
 
 function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
@@ -279,6 +285,7 @@ export function readReadiness(
   const parsedPolicy = readPolicy(policy);
   const mergeSha = commitSha(object(pull.mergeCommit)?.oid);
   return {
+    fingerprint: mergeReadFingerprint(pull),
     threadsComplete: completeThreads(pull.reviewThreads),
     checks: rollup === null ? [] : checks.complete ? checks.values : null,
     policy: parsedPolicy,
