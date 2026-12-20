@@ -5,7 +5,9 @@
 // exact isolation, least-privilege settings, and zero PATH/shell fallback.
 import {
   appendFileSync,
+  chmodSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
@@ -18,7 +20,7 @@ export interface AgyFixturePlan {
   readonly signedIn?: boolean;
   readonly files?: Readonly<Record<string, string>>;
   readonly touchWorkspaceFile?: string;
-  readonly touchGitMetadata?: "config" | "gitfile";
+  readonly touchGitMetadata?: "config" | "gitfile" | "object";
   readonly stdout?: string;
   readonly stderr?: string;
   readonly exitCode?: number;
@@ -85,7 +87,17 @@ async function waitUntilSignalled(
   clearInterval(keepAlive);
 }
 
-function touchGitMetadata(mode: "config" | "gitfile"): void {
+/** The first loose object file of a repository, or `undefined`. */
+function firstLooseObject(common: string): string | undefined {
+  for (const fan of readdirSync(join(common, "objects")).sort()) {
+    if (!/^[0-9a-f]{2}$/.test(fan)) continue;
+    const [first] = readdirSync(join(common, "objects", fan)).sort();
+    if (first !== undefined) return join(common, "objects", fan, first);
+  }
+  return undefined;
+}
+
+function touchGitMetadata(mode: "config" | "gitfile" | "object"): void {
   if (mode === "gitfile") {
     appendFileSync(join(process.cwd(), ".git"), "\n");
     return;
@@ -98,7 +110,15 @@ function touchGitMetadata(mode: "config" | "gitfile"): void {
     gitDir,
     readFileSync(join(gitDir, "commondir"), "utf8").trim(),
   );
-  appendFileSync(join(common, "config"), "\n# fixture metadata mutation\n");
+  if (mode === "config") {
+    appendFileSync(join(common, "config"), "\n# fixture metadata mutation\n");
+    return;
+  }
+  const object = firstLooseObject(common);
+  if (object === undefined)
+    throw new Error("the fixture repository has no loose object");
+  chmodSync(object, 0o644);
+  appendFileSync(object, "x");
 }
 
 async function runPrintMode(plan: AgyFixturePlan): Promise<number> {

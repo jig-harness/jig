@@ -697,7 +697,7 @@ describe.skipIf(
     });
 
     // 7b. Git metadata mutation in the shared repository or the worktree's .git file
-    for (const mode of ["config", "gitfile"] as const) {
+    for (const mode of ["config", "gitfile", "object"] as const) {
       planAgy(agyDir, {
         version: "1.6.0",
         signedIn: true,

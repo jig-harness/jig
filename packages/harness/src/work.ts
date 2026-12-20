@@ -147,7 +147,8 @@ async function verifyReadOnlyWorkspace(
   if (metadataBefore === undefined) return undefined;
   // The worktree scan skips `.git`: its files, refs, config and hooks, and
   // those of the repository it shares, are compared as a whole.
-  const after = gitMetadataDigest(prepared.workspace);
+  const after = await gitMetadataDigest(prepared.workspace, checkpoint);
+  if (!("ok" in after)) return after;
   if (!after.ok || after.value !== metadataBefore)
     return refuse(
       "effect-forbidden",
@@ -207,9 +208,13 @@ async function attemptOrder(
   // that the run can be compared with it.
   const metadataBefore =
     TOOLS[prepared.value.tool.id].readOnly === true
-      ? gitMetadataDigest(prepared.value.workspace)
+      ? await gitMetadataDigest(prepared.value.workspace, checkpoint)
       : undefined;
-  if (metadataBefore !== undefined && !metadataBefore.ok) return metadataBefore;
+  if (
+    metadataBefore !== undefined &&
+    !("ok" in metadataBefore && metadataBefore.ok)
+  )
+    return metadataBefore;
   // The handoff revalidates what the scan captured after the last yield and
   // starts the agent in the same turn, with no await in between.
   const drift = verified.value.confirm(checkpoint);
@@ -223,7 +228,9 @@ async function attemptOrder(
     session,
     checkpoint,
     end.failure !== undefined,
-    metadataBefore?.value,
+    metadataBefore !== undefined && "ok" in metadataBefore
+      ? metadataBefore.value
+      : undefined,
   );
   if (workspaceEnding !== undefined) return workspaceEnding;
   return answerOf(order, prepared.value, session, end, startedAtMs);
