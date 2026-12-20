@@ -117,8 +117,8 @@ out still work.
 2. Try signing in with `GET /auth/login` on the auth listener. Expect
    `not-found`: sign-in through an identity provider comes after the cutover.
 3. Request an item with `POST /feed/work/show` on the same dashboard
-   origin as Relay. An anonymous request returns `unauthorized`. #3554 supplies
-   the work item for an authorized viewer.
+   origin as Relay. An anonymous request returns `unauthorized`. A
+   [viewer](#let-a-viewer-in) gets the [work item](#follow-the-work).
 4. Send SIGTERM or press Ctrl+C. The Hub withdraws readiness, stops
    accepting requests and drains pending work within `shutdownMs` before
    closing storage and flushing the log.
@@ -248,6 +248,50 @@ they were issued for. To end a token for good, revoke it.
 A revoked viewer stays out at once. A change it had prepared is refused where
 it would be recorded, also when the viewer has been allowed again since: the
 new grant has a higher revision.
+
+### Follow the work
+
+A viewer with `work.read` follows the issues and pull requests of its
+repositories before any host has joined. With the installed
+[harness](../harness/README.md) and a `human-cli` token:
+
+```sh
+jig hub work list --repo acme/app
+jig hub work show issue:github.com:1001:12
+```
+
+`work.list` gives one page of the open work and of everything with an open
+attempt, newest change first: 50 rows, or `--limit` up to 200. `hasMore` and
+`totalEstimate` say what the page leaves out. The only filter is the
+repository. The Hub refuses another filter, an order or a page cursor rather
+than ignore it.
+
+| Work ID | Names |
+| --- | --- |
+| `issue:<tracker>:<namespace>:<item ID>` | An issue. On GitHub the namespace is the repository's stable ID and the item ID the issue number. |
+| `pull:<forge>:<repository ID>:<number>` | A pull request. |
+
+| `state` | The work |
+| --- | --- |
+| `queued` | Has an offer that a host may still claim. |
+| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`. |
+| `checking` | Has an attempt without a result whose lease has ended. |
+| `waiting` | Is on hold, has no open offer, or waits after its last attempt. |
+| `blocked` | Has no attempts left. |
+| `stopped` | Was stopped, also while an attempt is still open. |
+| `merged`, `closed` | Ended at its source. |
+
+`reason` says why in a sentence, with the time the offer or lease ends and how
+the last attempt ended. The host shows only to a viewer who may see the fleet.
+A fact the source never stated is left out of the row. A history that was not
+delivered in full says so: in `approvalHistory.coverage` for a pull request
+whose approval is known, and in the `reason` of `work.show` otherwise.
+
+The Hub shows items of the repositories in its `sources.github`
+configuration. An item of another repository, one bound to none and one that
+does not exist all give the same `not-found`. An item whose source ID has
+characters outside letters, digits, `.`, `_` and `-` has no work ID and is not
+shown.
 
 ## Starting the server
 

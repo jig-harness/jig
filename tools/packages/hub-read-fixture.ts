@@ -288,31 +288,28 @@ export const review = (
   ...overrides,
 });
 
-export function issueAnswer(
+export function issueData(overrides: Record<string, unknown> = {}) {
+  return {
+    number: 12,
+    title: "Sample issue",
+    url: "https://forge.example/example-owner/sample/issues/12",
+    state: "OPEN",
+    stateReason: null,
+    updatedAt: "2026-12-16T10:00:00Z",
+    closedAt: null,
+    author: person(501),
+    assignees: list([]),
+    labels: list([]),
+    parent: null,
+    blockedBy: list([]),
+    ...overrides,
+  };
+}
+
+export const issueAnswer = (
   overrides: Record<string, unknown> = {},
   errors?: unknown,
-) {
-  return success(
-    repositoryData({
-      issue: {
-        number: 12,
-        title: "Sample issue",
-        url: "https://forge.example/example-owner/sample/issues/12",
-        state: "OPEN",
-        stateReason: null,
-        updatedAt: "2026-12-16T10:00:00Z",
-        closedAt: null,
-        author: person(501),
-        assignees: list([]),
-        labels: list([]),
-        parent: null,
-        blockedBy: list([]),
-        ...overrides,
-      },
-    }),
-    errors,
-  );
-}
+) => success(repositoryData({ issue: issueData(overrides) }), errors);
 
 export const commitAnswer = (
   contexts: readonly unknown[] | null,
