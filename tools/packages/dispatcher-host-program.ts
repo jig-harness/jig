@@ -13,6 +13,7 @@ import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/st
 import type { LaunchLedger } from "../../packages/dispatcher/src/host/attempt.ts";
 import { follow } from "../../packages/dispatcher/src/host/cli.ts";
 import { readHostConfig } from "../../packages/dispatcher/src/host/config.ts";
+import { isInUnit } from "../../packages/dispatcher/src/host/process.ts";
 
 const file = process.argv[2] as string;
 const calls = join(dirname(file), "calls.jsonl");
@@ -25,11 +26,12 @@ const { hostId } = openEnrollmentState(state, instanceId).current();
 
 await follow(config, (hub, { now }) => {
   /** When the loop recovers, nothing of an earlier process runs any more. The
-   * ledger asks of this process's own launch too, and that one may run. */
+   * ledger asks of this process's own launch too, and that one may run. In the
+   * unit the ledger proves the end itself, so it is told nothing here. */
   const observe: LedgerOptions["observe"] = async (effect) => {
     const { started, incarnation, invocationId } = effect;
     const { incarnation: current } = hub.self();
-    if (incarnation === current) return undefined;
+    if (isInUnit() || incarnation === current) return undefined;
     const atMs = now();
     if (started?.kind === "launch-started")
       return {
