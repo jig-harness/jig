@@ -289,6 +289,7 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
               method: request.method,
               headers,
               body: request.body,
+              signal: request.signal,
             });
           },
         });
@@ -301,106 +302,110 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
               const context = await browser.newContext({
                 ignoreHTTPSErrors: true,
               });
-              const page = await context.newPage();
-              const button = (name: string) =>
-                page.getByRole("button", { name, exact: true });
-              const detail = page.locator(".publication-review");
-              const work = `${origin}/#work/${encodeURIComponent(PULL)}`;
-              const openReview = async () => {
-                const loaded =
-                  page.url() === work
-                    ? await page.reload()
-                    : await page.goto(work);
-                expect(loaded?.status()).toBe(200);
-                await button("Review result").click({ timeout: 20_000 });
-              };
-              review.open("PRRT_browser", "Please clarify the sample.");
-              review.check("FAILURE");
-              planAnswer(world, "PRRT_browser", "Clarified it.", {
-                text: "The sample, clarified.\n",
-              });
-              await world.tell();
-              await world.waiting(PULL, "approval");
-              await openReview();
-              expect(await detail.innerText()).toContain("Clarified it.");
-              expect(await detail.innerText()).toContain("gates");
-              expect(await detail.innerText()).toContain(forge.head(BRANCH));
-              await detail.getByText("Change", { exact: true }).click();
-              expect(await detail.locator("pre").innerText()).toContain(
-                "+The sample, clarified.",
-              );
-              await page.route(
-                "**/feed/work/publication/decide",
-                async (route) => {
-                  const first = await route.fetch();
-                  const duplicate = await route.fetch();
-                  expect(first.ok()).toBe(true);
-                  expect(duplicate.ok()).toBe(true);
-                  expect((await duplicate.json()).payload.requestId).toBe(
-                    (await first.json()).payload.requestId,
-                  );
-                  await route.fulfill({ response: first });
-                },
-                { times: 1 },
-              );
-              await detail.getByRole("checkbox").check();
-              await button("Approve result").click();
-              await world.event("released", PULL);
-              expect(forge.pushes).toBe(2);
-              expect(review.replies()).toEqual([
-                replyOf("PRRT_browser", "Clarified it."),
-              ]);
+              try {
+                const page = await context.newPage();
+                const button = (name: string) =>
+                  page.getByRole("button", { name, exact: true });
+                const detail = page.locator(".publication-review");
+                const work = `${origin}/#work/${encodeURIComponent(PULL)}`;
+                const openReview = async () => {
+                  const loaded =
+                    page.url() === work
+                      ? await page.reload()
+                      : await page.goto(work);
+                  expect(loaded?.status()).toBe(200);
+                  await button("Review result").click({ timeout: 20_000 });
+                };
+                review.open("PRRT_browser", "Please clarify the sample.");
+                review.check("FAILURE");
+                planAnswer(world, "PRRT_browser", "Clarified it.", {
+                  text: "The sample, clarified.\n",
+                });
+                await world.tell();
+                await world.waiting(PULL, "approval");
+                await openReview();
+                expect(await detail.innerText()).toContain("Clarified it.");
+                expect(await detail.innerText()).toContain("gates");
+                expect(await detail.innerText()).toContain(forge.head(BRANCH));
+                await detail.getByText("Change", { exact: true }).click();
+                expect(await detail.locator("pre").innerText()).toContain(
+                  "+The sample, clarified.",
+                );
+                await page.route(
+                  "**/feed/work/publication/decide",
+                  async (route) => {
+                    const first = await route.fetch();
+                    const duplicate = await route.fetch();
+                    expect(first.ok()).toBe(true);
+                    expect(duplicate.ok()).toBe(true);
+                    expect((await duplicate.json()).payload.requestId).toBe(
+                      (await first.json()).payload.requestId,
+                    );
+                    await route.fulfill({ response: first });
+                  },
+                  { times: 1 },
+                );
+                await detail.getByRole("checkbox").check();
+                await button("Approve result").click();
+                await world.event("released", PULL);
+                expect(forge.pushes).toBe(2);
+                expect(review.replies()).toEqual([
+                  replyOf("PRRT_browser", "Clarified it."),
+                ]);
 
-              review.open("PRRT_reply", "What about the example?");
-              review.check("SUCCESS");
-              planAnswer(world, "PRRT_reply", "It still applies.");
-              await world.tell();
-              await world.waiting(PULL, "approval");
-              await openReview();
-              expect(await detail.innerText()).toContain(
-                "This round only replies",
-              );
-              await button("Approve result").click();
-              await world.event("released", PULL, 2);
-              expect(forge.pushes).toBe(2);
-              expect(review.replies().at(-1)).toEqual(
-                replyOf("PRRT_reply", "It still applies."),
-              );
+                review.open("PRRT_reply", "What about the example?");
+                review.check("SUCCESS");
+                planAnswer(world, "PRRT_reply", "It still applies.");
+                await world.tell();
+                await world.waiting(PULL, "approval");
+                await openReview();
+                expect(await detail.innerText()).toContain(
+                  "This round only replies",
+                );
+                await button("Approve result").click();
+                await world.event("released", PULL, 2);
+                expect(forge.pushes).toBe(2);
+                expect(review.replies().at(-1)).toEqual(
+                  replyOf("PRRT_reply", "It still applies."),
+                );
 
-              review.check("FAILURE");
-              planRepair(world, "The checks pass now.\n");
-              await world.tell();
-              await world.waiting(PULL, "approval");
-              await openReview();
-              expect(await detail.innerText()).toContain(
-                "Repair the failed checks",
-              );
-              await detail.getByRole("checkbox").check();
-              await button("Approve result").click();
-              await world.event("released", PULL, 3);
-              expect(forge.pushes).toBe(3);
-              expect(forge.show(`${BRANCH}:README.md`)).toBe(
-                "The checks pass now.",
-              );
+                review.check("FAILURE");
+                planRepair(world, "The checks pass now.\n");
+                await world.tell();
+                await world.waiting(PULL, "approval");
+                await openReview();
+                expect(await detail.innerText()).toContain(
+                  "Repair the failed checks",
+                );
+                await detail.getByRole("checkbox").check();
+                await button("Approve result").click();
+                await world.event("released", PULL, 3);
+                expect(forge.pushes).toBe(3);
+                expect(forge.show(`${BRANCH}:README.md`)).toBe(
+                  "The checks pass now.",
+                );
 
-              review.check("FAILURE");
-              planRepair(world, "This repair became stale.\n");
-              await world.tell();
-              await world.waiting(PULL, "approval");
-              await openReview();
-              const moved = forge.commit(BRANCH, "A different head.");
-              await detail.getByRole("checkbox").check();
-              await button("Approve result").click();
-              const finished = await world.event("finished", PULL, 4);
-              expect(finished?.reason).toContain("branch moved");
-              await page.reload();
-              await detail
-                .getByText(
-                  "The pull request’s head or base moved. This round can no longer publish.",
-                )
-                .waitFor();
-              expect(forge.head(BRANCH)).toBe(moved);
-              expect(forge.pushes).toBe(3);
+                review.check("FAILURE");
+                planRepair(world, "This repair became stale.\n");
+                await world.tell();
+                await world.waiting(PULL, "approval");
+                await openReview();
+                const moved = forge.commit(BRANCH, "A different head.");
+                await detail.getByRole("checkbox").check();
+                await button("Approve result").click();
+                const finished = await world.event("finished", PULL, 4);
+                expect(finished?.reason).toContain("branch moved");
+                await page.reload({ waitUntil: "domcontentloaded" });
+                await detail
+                  .getByText(
+                    "The pull request’s head or base moved. This round can no longer publish.",
+                  )
+                  .waitFor({ timeout: 10_000 });
+                expect(forge.head(BRANCH)).toBe(moved);
+                expect(forge.pushes).toBe(3);
+              } finally {
+                await context.close();
+              }
             },
             {
               overrides: {
