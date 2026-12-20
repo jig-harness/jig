@@ -97,8 +97,8 @@ function fakePublisher(remoteHead = headSha) {
 
 test("reserve the existing branch push, then reserve a reply and its resolution", async () => {
   const { publisher, effects, writes, pushCalls } = fakePublisher();
-  expect(await publishDriveRound(request, publisher)).toBe(true);
-  expect(await publishDriveRound(request, publisher)).toBe(true);
+  expect(await publishDriveRound(request, publisher)).toBe("published");
+  expect(await publishDriveRound(request, publisher)).toBe("published");
   expect(pushCalls).toEqual([23]);
   expect(effects).toMatchObject([
     {
@@ -127,10 +127,12 @@ test("reserve the existing branch push, then reserve a reply and its resolution"
 
 test("a stale branch prevents publication and an unsettled reply prevents resolution", async () => {
   const stale = fakePublisher("f".repeat(40));
-  expect(await publishDriveRound(request, stale.publisher)).toBe(false);
+  expect(await publishDriveRound(request, stale.publisher)).toBe("incomplete");
   expect(stale.writes).toEqual([]);
   const { patch: _patch, ...replyOnly } = request;
-  expect(await publishDriveRound(replyOnly, stale.publisher)).toBe(false);
+  expect(await publishDriveRound(replyOnly, stale.publisher)).toBe(
+    "incomplete",
+  );
   expect(stale.effects).toHaveLength(2);
   expect(stale.effects[1]?.target).toMatchObject({ action: "reply-thread" });
 });
@@ -149,9 +151,9 @@ test("reply-only publication leaves a human-owned thread untouched", async () =>
       },
       publisher,
     ),
-  ).toBe(false);
+  ).toBe("owner");
   expect(effects).toEqual([]);
-  expect(await publishDriveRound(replyOnly, publisher)).toBe(true);
+  expect(await publishDriveRound(replyOnly, publisher)).toBe("published");
   expect(effects).toHaveLength(2);
 });
 
@@ -168,11 +170,11 @@ test("a mismatched thread revision is rejected before the push", async () => {
       },
       publisher,
     ),
-  ).toBe(false);
+  ).toBe("incomplete");
   expect(effects).toEqual([]);
 });
 
-test("a fixed thread without its verified reply stops publication", async () => {
+test("a valid fixed outcome without a reply can still publish its patch", async () => {
   const { publisher, effects } = fakePublisher();
   expect(
     await publishDriveRound(
@@ -185,6 +187,23 @@ test("a fixed thread without its verified reply stops publication", async () => 
       },
       publisher,
     ),
-  ).toBe(false);
-  expect(effects).toEqual([]);
+  ).toBe("published");
+  expect(effects.map(({ effectKind }) => effectKind)).toEqual(["git.push"]);
+});
+
+test("publishing a partial fix still hands a human outcome to the owner", async () => {
+  const { publisher, effects } = fakePublisher();
+  expect(
+    await publishDriveRound(
+      {
+        ...request,
+        review: {
+          outcomes: [{ ...thread, disposition: "needs-human" }],
+          replies: [],
+        },
+      },
+      publisher,
+    ),
+  ).toBe("owner");
+  expect(effects.map(({ effectKind }) => effectKind)).toEqual(["git.push"]);
 });

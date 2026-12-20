@@ -218,3 +218,17 @@ test("red repair waits for a check log excerpt in its frozen snapshot", () => {
     }),
   ).toEqual({ kind: "wait", reason: "check-details-pending" });
 });
+
+test("a check without an excerpt is left out when another check can be repaired", () => {
+  const { logExcerpt: _excerpt, ...withoutLog } = failedCheck;
+  expect(
+    nextDriveRound({
+      ...facts,
+      checks: { headSha, state: "red" },
+      snapshot: {
+        ...snapshot,
+        failedChecks: [failedCheck, { ...withoutLog, checkName: "lint" }],
+      },
+    }),
+  ).toMatchObject({ kind: "ci.repair", failedChecks: [failedCheck] });
+});

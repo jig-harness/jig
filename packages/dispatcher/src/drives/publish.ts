@@ -109,7 +109,8 @@ function assignedReplies(
   }
   if (
     review.outcomes.some(
-      (outcome) => agreesToReply(outcome) && !seen.has(outcome.threadId),
+      (outcome) =>
+        outcome.disposition === "replied" && !seen.has(outcome.threadId),
     )
   )
     return;
@@ -153,36 +154,49 @@ async function settleThread(
   return result?.kind === "forge-write-applied";
 }
 
+async function pushPatch(
+  publisher: DrivePublisher,
+  frozen: PinnedPull,
+  patch: NonNullable<DrivePublication["patch"]>,
+): Promise<boolean> {
+  const { pr, repo, authorityGeneration } = frozen;
+  if (patch.expectedHeadSha !== pr.headSha || patch.commitSha === pr.headSha)
+    return false;
+  const target = {
+    repo,
+    branch: pr.branch,
+    expectedHeadSha: pr.headSha,
+    expectedNewHeadSha: patch.commitSha,
+    patchDigest: patch.patchDigest,
+    bindingAuthorityGeneration: authorityGeneration,
+  };
+  const proof = await publisher.perform(
+    { effectKind: "git.push", target },
+    () => publisher.pushExisting(target, pr.prNumber),
+  );
+  return (
+    proof?.kind === "git-push-applied" &&
+    proof.observedCommitSha === patch.commitSha
+  );
+}
+
 export async function publishDriveRound(
   request: DrivePublication,
   publisher: DrivePublisher,
-) {
+): Promise<"published" | "owner" | "incomplete"> {
   const { frozen, patch } = request;
-  const { pr, repo, authorityGeneration } = frozen;
+  const { pr } = frozen;
   const replies = assignedReplies(request);
-  if (!replies || (!patch && replies.length === 0)) return false;
+  if (!replies) return "incomplete";
+  const needsOwner = request.review?.outcomes.some(
+    ({ disposition }) =>
+      disposition === "needs-human" || disposition === "deferred",
+  );
+  if (!patch && replies.length === 0)
+    return needsOwner ? "owner" : "incomplete";
 
-  if (patch) {
-    if (patch.expectedHeadSha !== pr.headSha || patch.commitSha === pr.headSha)
-      return false;
-    const target = {
-      repo,
-      branch: pr.branch,
-      expectedHeadSha: pr.headSha,
-      expectedNewHeadSha: patch.commitSha,
-      patchDigest: patch.patchDigest,
-      bindingAuthorityGeneration: authorityGeneration,
-    };
-    const proof = await publisher.perform(
-      { effectKind: "git.push", target },
-      () => publisher.pushExisting(target, pr.prNumber),
-    );
-    if (
-      proof?.kind !== "git-push-applied" ||
-      proof.observedCommitSha !== patch.commitSha
-    )
-      return false;
-  }
+  if (patch && !(await pushPatch(publisher, frozen, patch)))
+    return "incomplete";
 
   for (const reply of replies)
     if (
@@ -193,6 +207,6 @@ export async function publishDriveRound(
         reply,
       ))
     )
-      return false;
-  return true;
+      return "incomplete";
+  return needsOwner ? "owner" : "published";
 }
