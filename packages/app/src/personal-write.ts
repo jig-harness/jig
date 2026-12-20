@@ -754,7 +754,7 @@ export class PersonalWrites {
     );
     if (earlier === "same")
       refuse("You already sent this answer. Nothing was sent again.");
-    await this.#currentQuestion(item, signal, false);
+    await this.#currentQuestion(item, signal, confirm);
     const at = utcText(this.#viewer.state.now);
     return {
       kind: "answer",

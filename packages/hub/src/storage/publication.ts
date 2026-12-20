@@ -84,7 +84,7 @@ export function publicationOf(
     return { state: "opened", pullNumber: number, ...approvedBy };
   if (proposal === null) return undefined;
   const { approvalId } = parseStoredJson(proposal) as { approvalId?: unknown };
-  // The host asks for the push only once its owner has approved.
+  // The host asks for its first write only once its owner has approved.
   const asked = first(
     db,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}

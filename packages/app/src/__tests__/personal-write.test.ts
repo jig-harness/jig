@@ -251,6 +251,33 @@ test("an answer is withdrawn when anything it was confirmed against changes", as
   }
 });
 
+test("a withdrawal during the GitHub checks prevents the confirmed write", async () => {
+  const { writes, github, viewer, hub } = await writesFixture();
+  const prepared = await writes.prepareAnswer(question, wait, signal);
+  viewer.inboxItem = async () => {
+    const item = hub.item;
+    hub.item = undefined;
+    return item;
+  };
+  expect(await refusal(writes.send(prepared, signal))).toContain(
+    "The question changed",
+  );
+  expect(github.writes).toEqual([]);
+});
+
+test("an unusable success receipt leaves the answer uncertain", async () => {
+  const { writes, github } = await writesFixture();
+  const prepared = await writes.prepareAnswer(question, wait, signal);
+  github.onWrite = () => Response.json({}, { status: 201 });
+  expect(await refusal(writes.send(prepared, signal))).toContain(
+    "may or may not have been made",
+  );
+  expect(writes.outcome(prepared.subject)?.state).toBe("unknown");
+  await writes.reconcile(prepared.subject);
+  expect(writes.outcome(prepared.subject)?.state).toBe("sent");
+  expect(github.writes).toHaveLength(1);
+});
+
 test("a lost reply blocks another send until GitHub is read back", async () => {
   const { writes, github } = await writesFixture();
   const prepared = await writes.prepareAnswer(question, wait, signal);
@@ -770,7 +797,12 @@ test("an outcome never reaches the next person, nor holds the credential", async
   const door = vault.accountFor(REPO)?.door;
   github.onWrite = () => {
     writes.bind({ instanceId: "hub", principalId: "next" });
-    return Response.json({}, { status: 201 });
+    return Response.json(
+      {
+        html_url: `https://github.com/${REPO}/pull/8#issuecomment-1`,
+      },
+      { status: 201 },
+    );
   };
   await writes.send(prepared, signal);
   expect(github.writes).toHaveLength(1);
