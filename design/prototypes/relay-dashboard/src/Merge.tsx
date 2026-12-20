@@ -1,3 +1,4 @@
+import RepoIcon from "./RepoIcon";
 import { useState } from "react";
 import {
   Check,
@@ -10,7 +11,7 @@ import {
   FlaskConical,
   ShieldCheck,
 } from "lucide-react";
-import { ID, type PageProps } from "./shared";
+import { shownPriority, ID, type PageProps } from "./shared";
 import {
   assess,
   candidates,
@@ -133,6 +134,34 @@ export function Impact({
   );
 }
 
+function RankReason({
+  first,
+  compare,
+}: {
+  first: Candidate;
+  compare?: Candidate;
+}) {
+  if (!compare) return "in this view.";
+  const firstLabel = shownPriority(first.priority);
+  const otherLabel = shownPriority(compare.priority);
+  if (firstLabel && otherLabel && firstLabel !== otherLabel)
+    return (
+      <>
+        on issue priority ({firstLabel.toLowerCase()} before{" "}
+        {otherLabel.toLowerCase()}).
+      </>
+    );
+  if (firstLabel !== otherLabel) return "in this view.";
+  if (first.blocked.length !== compare.blocked.length)
+    return (
+      <>
+        on waiting pickups. {first.blocked.length} pickups depend on it vs{" "}
+        {compare.blocked.length} for <ID item={compare} kind="pr" />.
+      </>
+    );
+  return "on change size and waiting time.";
+}
+
 function Reason({
   first,
   selected,
@@ -152,30 +181,12 @@ function Reason({
       </h3>
       <p>
         <ID item={first} kind="pr" /> ranks first{" "}
-        {compare ? (
-          first.priority !== compare.priority ? (
-            <>
-              on issue priority ({first.priority.toLowerCase()} before{" "}
-              {compare.priority.toLowerCase()}).
-            </>
-          ) : first.blocked.length !== compare.blocked.length ? (
-            <>
-              on waiting pickups. Both changes are{" "}
-              {first.priority.toLowerCase()}, but {first.blocked.length} pickups
-              depend on it vs {compare.blocked.length} for{" "}
-              <ID item={compare} kind="pr" />.
-            </>
-          ) : (
-            <>on change size and waiting time.</>
-          )
-        ) : (
-          "in this view."
-        )}
+        <RankReason first={first} compare={compare} />
         {alternative &&
           assess(selected, [first, selected]).overlaps.length > 0 && (
             <>
               {" "}
-              Picking <ID item={selected} kind="pr" /> first puts the larger
+              Picking <ID item={selected} kind="pr" /> first puts the other
               change through another check.
             </>
           )}
@@ -193,8 +204,9 @@ function Reason({
         <p>
           Compare issue priority first, then the number of pickups waiting for
           each merge. Break ties by changed lines in high-risk areas, then total
-          additions and deletions, then longest ready. Unknown values sort last
-          in each comparison.
+          additions and deletions, then longest ready. Reported values sort
+          first in each comparison. A missing risk assessment does not establish
+          zero risk.
         </p>
         <p>
           A file in several high-risk areas counts once. Risk helps order
@@ -209,17 +221,20 @@ function Risk({ pick }: { pick: Candidate }) {
   return (
     <details className="mg-risk">
       <summary>
-        {pick.sensitive ?? "Unknown"} high-risk lines of {pick.churn} changed{" "}
+        {pick.sensitive !== null && <>{pick.sensitive} high-risk lines of </>}
+        {pick.churn} changed lines{" "}
         <span>
           +{pick.plus} −{pick.minus}
         </span>
       </summary>
-      <p>
-        {pick.high.length
-          ? `High risk · ${pick.high.join(", ")}`
-          : "No flagged area in this revision."}{" "}
-        Each file counts once.
-      </p>
+      {pick.sensitive !== null && (
+        <p>
+          {pick.high.length
+            ? `High risk · ${pick.high.join(", ")}`
+            : "No flagged area in this revision."}{" "}
+          Each file counts once.
+        </p>
+      )}
       {pick.files?.map((f) => (
         <div key={f.name}>
           <code>{f.name}</code>
@@ -304,7 +319,6 @@ export default function Merge({
           <div className="mg-row mg-label">
             <span>Pick</span>
             <span>Change</span>
-            <span>Priority</span>
             <span>Waits</span>
             <span>{sim ? "After preview" : "High-risk / total lines"}</span>
             <span />
@@ -333,10 +347,15 @@ export default function Merge({
                     {r.title}
                   </a>
                   <div>
+                    <RepoIcon repo={r.repo} />
                     {r.repo} · <ID kind="pr" item={r} /> · <ID item={r} />
+                    {shownPriority(r.priority) && (
+                      <span className={`mg-pri mg-${r.priority}`}>
+                        {shownPriority(r.priority)}
+                      </span>
+                    )}
                   </div>
                 </div>
-                <span className={`mg-pri mg-${r.priority}`}>{r.priority}</span>
                 <span className="mg-holds">
                   {r.blocked.length}
                   <small> waiting</small>
@@ -353,8 +372,14 @@ export default function Merge({
                   ) : (
                     <>
                       <div>
-                        <b>{r.sensitive ?? "?"}</b> / {r.churn}
-                        <small> risk / total</small>
+                        {r.sensitive === null ? (
+                          <>{r.churn} lines</>
+                        ) : (
+                          <>
+                            <b>{r.sensitive}</b> / {r.churn}
+                            <small> risk / total</small>
+                          </>
+                        )}
                       </div>
                       <div className="mg-bar">
                         <i
@@ -365,14 +390,16 @@ export default function Merge({
                               "%",
                           }}
                         />
-                        <b
-                          style={{
-                            width:
-                              (100 * (r.sensitive ?? 0)) /
-                                Math.max(...rows.map((x) => x.churn)) +
-                              "%",
-                          }}
-                        />
+                        {r.sensitive !== null && (
+                          <b
+                            style={{
+                              width:
+                                (100 * r.sensitive) /
+                                  Math.max(...rows.map((x) => x.churn)) +
+                                "%",
+                            }}
+                          />
+                        )}
                       </div>
                     </>
                   )}
@@ -391,7 +418,8 @@ export default function Merge({
             <div className="mg-over">
               <span>{pickLabel(sim, rows[0] === pick, manual)}</span>
               <span>
-                {pick.host} · {pick.repo}
+                {pick.host} · <RepoIcon repo={pick.repo} />
+                {pick.repo}
               </span>
             </div>
             <h2>{pick.title}</h2>

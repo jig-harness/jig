@@ -68,7 +68,7 @@
 	color: var(--muted);
 }
 .rq-grid {
-	--cols: 86px minmax(0, 1fr) 145px 110px 76px;
+	--cols: minmax(0, 1fr) 145px 110px 76px;
 	background: var(--panel);
 	border: 1px solid var(--line);
 	border-radius: 13px;
@@ -104,6 +104,7 @@
 	letter-spacing: -0.015em;
 }
 .rq-priority {
+	margin-inline-start: 10px;
 	font-weight: 650;
 	color: var(--mint);
 }
@@ -161,7 +162,7 @@
 		width: 100%;
 	}
 	.rq-grid {
-		--cols: 72px minmax(0, 1fr) 128px 90px 64px;
+		--cols: minmax(0, 1fr) 128px 90px 64px;
 	}
 	.rq-line {
 		gap: 9px;

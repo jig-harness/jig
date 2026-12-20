@@ -30,8 +30,8 @@ Open the command palette with **Ctrl+K**, **⌘K**, **?** or the search button i
 Search for a page, title, issue number or pull request number. Use the arrow keys
 to choose a result, Enter to open it and Escape to dismiss the palette.
 
-- Press **g** then **w**, **m**, **i**, **q** or **h** to jump to Work, Merge, Inbox, Queue or Health.
-- Press **j** or **k** to focus the next or previous visible row. Enter opens a focused link.
+- Press **g** then **w**, **m**, **i**, **q**, **h** or **a** to jump to Work, Merge, Inbox, Queue, Health or Account.
+- Press **j** or **k** to focus the next or previous visible row. In the side-by-side layouts for Work, Merge and Inbox, the detail pane follows keyboard navigation. Queue and Account move focus only. On narrow screens the list stays open until you press Enter to follow a link.
 - Press **/** to search the current list or open the palette where there is no search field.
 - Press **Escape** to leave search or a detail view. Letter shortcuts pause while typing and can be turned off in the palette.
 
@@ -53,7 +53,24 @@ event and its age at the sample snapshot. It cannot establish that an agent
 is running. These proposed fields need authorized item reports before
 live use. The current viewer contract does not guarantee them.
 
-Try desktop and phone widths, including 390 and 320 pixels. The phone moves navigation to the bottom. The upper-right theme control offers System, Light and Dark. System follows device changes. Browser storage retains a preference where supported. The optional theme query overrides it for that visit.
+Try desktop and phone widths, including 390 and 320 pixels. The phone moves navigation to the bottom. The profile menu under your initials offers System, Light and Dark. System follows device changes. Browser storage retains a preference where supported. The optional theme query overrides it for that visit.
+
+## Explore Account
+
+Open the initials in the header to change appearance, visit **Account** or
+sign out. Choose a sample sign-in method to return. Open
+`index.html?auth=managed` to see the organization-managed session. All
+sign-ins use fictional identities. This demo embeds its data and provides
+no access control.
+
+- **Session and access** shows the viewer’s identity. The accounts listed on Work rows belong to agents.
+- **Personal accounts** simulates adding an account and checking its availability. No provider receives a request.
+- **Repositories** lets you search by owner and name. Open a repository to preview pausing new pickups for yourself. Existing work continues. Removing a repository from your list preserves its pickup setting and access. Use **Undo** or restore it from **Removed**. Sign-out or reload resets these changes.
+
+On Work, filter by **studio** to see a repository without priorities or change
+areas. Compare it with the mixed list. Missing line counts stay blank and
+reported zeroes remain visible. Repository icons are local examples.
+Use a browser with HTML popover support for the pickers.
 
 ## Implementation handoff
 

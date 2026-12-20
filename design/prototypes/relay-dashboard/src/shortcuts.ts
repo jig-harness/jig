@@ -4,6 +4,7 @@ export const destinations = {
   i: "Inbox",
   q: "Queue",
   h: "Health",
+  a: "Account",
 } as const;
 
 type Key = Pick<KeyboardEvent, "key"> &

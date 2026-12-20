@@ -1,6 +1,10 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
+import picker from "./src/picker.css" with { type: "text" };
+import repoIcon from "./src/repo-icon.css" with { type: "text" };
+import personal from "./src/personal.css" with { type: "text" };
+import profile from "./src/profile.css" with { type: "text" };
 import { cli } from "../../../lib/cli.ts";
 import activity from "./src/activity.css" with { type: "text" };
 import commands from "./src/commands.css" with { type: "text" };
@@ -24,7 +28,20 @@ export async function buildPage() {
     for (const log of result.logs) console.error(log);
     return null;
   }
-  const styles = [base, health, inbox, merge, work, activity, queue, commands];
+  const styles = [
+    base,
+    health,
+    inbox,
+    merge,
+    work,
+    activity,
+    queue,
+    commands,
+    profile,
+    personal,
+    repoIcon,
+    picker,
+  ];
   const encoded = async (path: string) =>
     Buffer.from(await Bun.file(path).arrayBuffer()).toString("base64");
   const script = (await result.outputs[0].text()).replaceAll(

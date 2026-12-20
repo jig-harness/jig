@@ -1,3 +1,4 @@
+import Picker from "./Picker";
 import { useState } from "react";
 import { ChartNoAxesColumn, ChevronDown } from "lucide-react";
 import type { Scope, Host } from "./shared";
@@ -83,14 +84,14 @@ export default function Activity({ scope }: { scope: Scope }) {
         <section>
           <div className="act-top">
             <h3>Last 24 hours</h3>
-            <select
+            <Picker
               aria-label="Host metric"
               value={metric}
               onChange={(e) => setMetric(e.target.value)}
             >
               <option>Attempts</option>
               <option>Slot use</option>
-            </select>
+            </Picker>
           </div>
           <div className="act-chart" aria-live="polite">
             {rows.map(({ name, age, metrics }, i) => (
@@ -166,7 +167,7 @@ export default function Activity({ scope }: { scope: Scope }) {
         <section>
           <div className="act-top">
             <h3>Epic progress</h3>
-            <select
+            <Picker
               aria-label="Select epic"
               value={epic}
               onChange={(e) => setEpic(e.target.value)}
@@ -174,7 +175,7 @@ export default function Activity({ scope }: { scope: Scope }) {
               {Object.keys(epics).map((name) => (
                 <option key={name}>{name}</option>
               ))}
-            </select>
+            </Picker>
           </div>
           <div aria-live="polite">
             <div className="act-note">

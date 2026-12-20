@@ -9,6 +9,7 @@ test("go to requires the prefix and drops unknown destinations", () => {
     i: "#inbox",
     q: "#queue",
     h: "#health",
+    a: "#account",
   })) {
     expect(shortcut({ key })).toBeNull();
     expect(shortcut({ key }, true)).toBe(page);

@@ -1,6 +1,11 @@
+import Picker from "./Picker";
+import { resetRepos } from "./RepoControls";
+import { shownPriority, hasDiff } from "./shared";
+import { resetPersonalAccounts } from "./PersonalAccounts";
+import { Account } from "./Account";
 import Commands from "./Commands";
 import Queue, { queueItems } from "./Queue";
-import { ThemeSelector } from "./theme";
+import { Profile, SignIn, type Provider } from "./Profile";
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
 import {
@@ -9,7 +14,6 @@ import {
   GitMerge,
   Inbox as InboxIcon,
   Activity,
-  ChevronDown,
   Network,
   FlaskConical,
 } from "lucide-react";
@@ -17,9 +21,9 @@ import { Logo } from "./Logo";
 import { items, route, visible } from "./model";
 import { ready, holds } from "./mergeData";
 import { ID, type Scope } from "./shared";
-import Work from "./Work";
+import Work, { resetFilters } from "./Work";
 import Merge from "./Merge";
-import Inbox, { useInbox } from "./Inbox";
+import Inbox, { useInbox, resetAnswers } from "./Inbox";
 import Health from "./Health";
 
 function RecordView({ page, selected }: { page: string; selected?: number }) {
@@ -44,11 +48,12 @@ function RecordView({ page, selected }: { page: string; selected?: number }) {
             <ID item={row} kind="pr" />
           </div>
           <p>
-            {row.priority} priority · {row.host} · {row.state}
+            {shownPriority(row.priority) && row.priority + " priority · "}
+            {row.host} · {row.state}
           </p>
           <p>{row.reason}</p>
           <p>
-            {row.pr && row.revision !== "Unknown"
+            {hasDiff(row)
               ? "Revision " +
                 row.revision +
                 " · +" +
@@ -88,7 +93,7 @@ function RecordView({ page, selected }: { page: string; selected?: number }) {
     </article>
   );
 }
-function App() {
+function App({ provider, end }: { provider: Provider; end: () => void }) {
   const [view, setView] = useState(() => route(location.hash));
   const [scope, setScope] = useState<Scope>("All");
   const [order, setOrder] = useState(ready.map((x) => x.issue));
@@ -123,8 +128,9 @@ function App() {
     work: <Work {...props} status={status} open={open} />,
     merge: <Merge {...props} />,
     inbox: <Inbox {...props} />,
-    queue: <Queue scope={scope} selected={selected} />,
+    queue: <Queue scope={scope} view={view} />,
     health: <Health {...props} />,
+    account: <Account provider={provider} />,
   };
   return (
     <>
@@ -158,28 +164,29 @@ function App() {
             <span className="app-badge">
               <FlaskConical size={15} /> Sample data
             </span>
-            <Commands />
-            <label className="app-menu">
-              <Network size={16} />
-              <select
-                aria-label="Dispatch scope"
-                value={scope}
-                onChange={(e) => {
-                  setScope(e.target.value as Scope);
-                  if (selected)
-                    location.hash = ["issue", "pr"].includes(page)
-                      ? "work"
-                      : page;
-                }}
-              >
-                <option value="All">All dispatches</option>
-                <option>Cedar</option>
-                <option>Elm</option>
-                <option value="Pine">Pine · stale</option>
-              </select>
-              <ChevronDown size={16} />
-            </label>
-            <ThemeSelector />
+            <Commands preview={setView} />
+            {page !== "account" && (
+              <div className="scope-control">
+                <Picker
+                  leading={<Network size={16} />}
+                  aria-label="Dispatch scope"
+                  value={scope}
+                  onChange={(e) => {
+                    setScope(e.target.value as Scope);
+                    if (selected)
+                      location.hash = ["issue", "pr"].includes(page)
+                        ? "work"
+                        : page;
+                  }}
+                >
+                  <option value="All">All dispatches</option>
+                  <option>Cedar</option>
+                  <option>Elm</option>
+                  <option value="Pine">Pine · stale</option>
+                </Picker>
+              </div>
+            )}
+            <Profile provider={provider} end={end} />
           </div>
         </div>
       </header>
@@ -190,4 +197,42 @@ function App() {
   );
 }
 const root = document.getElementById("root");
-if (root) createRoot(root).render(<App />);
+if (root) createRoot(root).render(<Session />);
+
+function Session() {
+  const [provider, set] = useState<Provider | null>(() => {
+    if (new URLSearchParams(location.search).get("auth") === "managed")
+      return "Managed";
+    if (location.hash === "#signed-out") return null;
+    try {
+      if (sessionStorage.getItem("relay-demo-out")) return null;
+    } catch {
+      // A browser may deny storage for local files. The URL still reflects sign-out.
+    }
+    return "GitHub";
+  });
+  function change(next: Provider | null) {
+    try {
+      if (next) sessionStorage.removeItem("relay-demo-out");
+      else sessionStorage.setItem("relay-demo-out", "1");
+    } catch {
+      // A browser may deny storage for local files. The URL still reflects sign-out.
+    }
+    resetFilters();
+    resetRepos();
+    resetPersonalAccounts();
+    resetAnswers();
+    try {
+      history.replaceState(null, "", next ? "#work" : "#signed-out");
+    } catch {
+      location.hash = next ? "work" : "signed-out";
+    }
+    window.scrollTo(0, 0);
+    set(next);
+  }
+  return provider ? (
+    <App provider={provider} end={() => change(null)} />
+  ) : (
+    <SignIn start={change} />
+  );
+}
