@@ -264,6 +264,60 @@ export interface HookPlaces {
 const BUNFIG_TEXT =
   "# Trusted startup for the Codex turn-budget hook. No checkout preloads.\n";
 
+/** One file of the hook: where it is, the text it holds, and what writing it did. */
+interface HookFile {
+  readonly path: string;
+  readonly text: string;
+  readonly wrote: string;
+}
+
+/** The hook's files that differ from this release's form, in the order they are written; reading can throw. */
+function staleFiles(
+  places: HookPlaces,
+  home: string,
+): Outcome<HookFile[], "unreadable"> {
+  const directory = places.directory ?? hookDirectory(home);
+  const hooksFile = join(home, "hooks.json");
+  const shim = join(directory, SHIM);
+  const guard = join(places.pluginHooks, "turn-budget-guard.ts");
+  const read = readDocument(hooksFile);
+  if (!read.ok) return read;
+  const document = withHook(read.value, hookCommand(shim));
+  if (document === null)
+    return failed(
+      "unreadable",
+      `${hooksFile} has hooks the entry cannot be added to (hooks.PreToolUse is not a list)`,
+    );
+  const files: HookFile[] = [
+    {
+      path: shim,
+      text: readFileSync(join(places.pluginHooks, "codex-shim.ts"), "utf8"),
+      wrote: `copied the shim to ${shim}`,
+    },
+    {
+      path: join(directory, BUNFIG),
+      text: BUNFIG_TEXT,
+      wrote: `wrote ${join(directory, BUNFIG)}`,
+    },
+    {
+      path: join(directory, GUARD),
+      text: `export * from ${JSON.stringify(pathToFileURL(guard).href)};\n`,
+      wrote: `linked ${join(directory, GUARD)} to ${guard}`,
+    },
+    {
+      path: join(directory, POINTER),
+      text: `${guard}\n`,
+      wrote: `pointed ${join(directory, POINTER)} at ${guard}`,
+    },
+    {
+      path: hooksFile,
+      text: render(document),
+      wrote: `registered the hook in ${hooksFile}; approve it once with /hooks in Codex`,
+    },
+  ];
+  return ok(files.filter(({ path, text }) => readOptional(path) !== text));
+}
+
 /**
  * Registers the guard in the Codex home's `hooks.json`, and writes what its
  * command runs: the shim, and the pointer to this plugin copy's guard.
@@ -277,55 +331,36 @@ export function refreshCodexHook(places: HookPlaces): MachineResult {
     detail: string,
   ): MachineResult => ({ target, outcome, detail });
   const home = places.codexHome ?? codexHome();
-  const directory = places.directory ?? hookDirectory(home);
-  const { pluginHooks } = places;
   if (!existsSync(home)) return result("skipped", `no Codex home at ${home}`);
   try {
-    const hooksFile = join(home, "hooks.json");
-    const shim = join(directory, SHIM);
-    const pointer = join(directory, POINTER);
-    const guard = join(pluginHooks, "turn-budget-guard.ts");
-    const read = readDocument(hooksFile);
-    if (!read.ok) return result("failed", read.failure.reason);
-    const document = withHook(read.value, hookCommand(shim));
-    if (document === null)
-      return result(
-        "failed",
-        `${hooksFile} has hooks the entry cannot be added to (hooks.PreToolUse is not a list)`,
-      );
-    const wrote: string[] = [];
-    const source = join(pluginHooks, "codex-shim.ts");
-    const text = readFileSync(source, "utf8");
-    if (readOptional(shim) !== text) {
-      writeAtomically(shim, text);
-      wrote.push(`copied the shim to ${shim}`);
-    }
-    if (readOptional(join(directory, BUNFIG)) !== BUNFIG_TEXT) {
-      writeAtomically(join(directory, BUNFIG), BUNFIG_TEXT);
-      wrote.push(`wrote ${join(directory, BUNFIG)}`);
-    }
-    const guardModule = `export * from ${JSON.stringify(pathToFileURL(guard).href)};\n`;
-    if (readOptional(join(directory, GUARD)) !== guardModule) {
-      writeAtomically(join(directory, GUARD), guardModule);
-      wrote.push(`linked ${join(directory, GUARD)} to ${guard}`);
-    }
-    if (readOptional(pointer) !== `${guard}\n`) {
-      writeAtomically(pointer, `${guard}\n`);
-      wrote.push(`pointed ${pointer} at ${guard}`);
-    }
-    if (readOptional(hooksFile) !== render(document)) {
-      writeAtomically(hooksFile, render(document));
-      wrote.push(
-        `registered the hook in ${hooksFile}; approve it once with /hooks in Codex`,
-      );
-    }
-    return wrote.length === 0
+    const stale = staleFiles(places, home);
+    if (!stale.ok) return result("failed", stale.failure.reason);
+    for (const { path, text } of stale.value) writeAtomically(path, text);
+    return stale.value.length === 0
       ? result("unchanged", "the entry, its shim and its pointer are current")
-      : result("refreshed", wrote.join("; "));
+      : result("refreshed", stale.value.map(({ wrote }) => wrote).join("; "));
   } catch (error) {
     return result(
       "failed",
       error instanceof Error ? error.message : String(error),
+    );
+  }
+}
+
+/** The state of the hook for a check, which writes nothing: no Codex home, the files that are missing or differ, or why they cannot be read. */
+export function codexHookState(
+  places: HookPlaces,
+): { readonly kind: "absent" } | Outcome<string[], "unreadable"> {
+  const home = places.codexHome ?? codexHome();
+  if (!existsSync(home)) return { kind: "absent" };
+  try {
+    const stale = staleFiles(places, home);
+    return stale.ok ? ok(stale.value.map(({ path }) => path)) : stale;
+  } catch (error) {
+    return failed(
+      "unreadable",
+      error instanceof Error ? error.message : String(error),
+      error,
     );
   }
 }

@@ -181,6 +181,9 @@ test("the doctor's version rule and the tool lists it reads", () => {
     enabled: true,
   });
   expect(codexLoaded({ installed: [] }, "/c")).toBeNull();
+  // A listing of another shape says nothing of the plugin, so it is refused.
+  expect(() => claudeLoaded({})).toThrow("did not print a list");
+  expect(() => codexLoaded([], "/c")).toThrow("did not print its installed");
 });
 
 describe.skipIf(
@@ -298,5 +301,67 @@ describe.skipIf(
     expect(existsSync(m.command)).toBe(false);
     expect(ran.stdout).toContain("jig command: skipped");
     expect(existsSync(join(m.codexHome, "hooks.json"))).toBe(false);
+  });
+
+  test("a trial install neither takes over nor removes another home's command, and one that owns the command removes it", async () => {
+    const m = makeMachine(suite, "trial-owner");
+    await installMachine(suite, m);
+    const script = readFileSync(m.command, "utf8");
+    const trial = { JIG_HOME: join(m.home, "trial-jig") };
+    const inTrial = (program: string, args: string[]) =>
+      runAs(suite, m, program, args, trial, m.work);
+    const release = join(suite.release, buildName());
+
+    const taking = await inTrial(
+      release,
+      installFor(suite, m, suite.release, ["--bun", m.bun]),
+    );
+    expectSpawnExit(taking, 2, "a trial install over the user's command");
+    expect(taking.stderr).toContain("belongs to another Jig home");
+    expect(existsSync(trial.JIG_HOME)).toBe(false);
+
+    expectSpawnExit(
+      await inTrial(release, installFor(suite, m, suite.release)),
+      0,
+      "a trial install beside it",
+    );
+    const removed = await inTrial(programOf(m), [
+      "uninstall",
+      "--machine",
+      "--yes",
+    ]);
+    expectSpawnExit(removed, 0, "a trial uninstall");
+    expect(removed.stdout).toContain("belongs to another Jig home and stays");
+    expect(readFileSync(m.command, "utf8")).toBe(script);
+
+    // With no command of the user's, a trial may own it, and then removes it.
+    rmSync(m.command);
+    expectSpawnExit(
+      await inTrial(
+        release,
+        installFor(suite, m, suite.release, ["--bun", m.bun]),
+      ),
+      0,
+    );
+    expect(readFileSync(m.command, "utf8")).toContain(trial.JIG_HOME);
+    expectSpawnExit(
+      await inTrial(programOf(m), ["uninstall", "--machine", "--yes"]),
+      0,
+    );
+    expect(existsSync(m.command)).toBe(false);
+  });
+
+  test("a command's place that cannot be read refuses the install before anything is written", async () => {
+    const m = makeMachine(suite, "unreadable-place");
+    writeFileSync(join(m.home, ".local"), "a file");
+    const ran = await runAs(
+      suite,
+      m,
+      join(suite.release, buildName()),
+      installFor(suite, m, suite.release, ["--bun", m.bun]),
+    );
+    expectSpawnExit(ran, 2, "installing over a file");
+    expect(ran.stderr).toContain("cannot be read");
+    expect(existsSync(m.recordFile)).toBe(false);
   });
 });

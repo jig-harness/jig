@@ -49,11 +49,12 @@ GitHub HTTPS before registration. Other transports use `setup.ts` directly.
 
 A fresh default install follows `stable`, or `latest` if no stable branch
 exists. A rerun may update the selected channel. The standalone harness's
-`jig install` and `jig upgrade` install the tested plugin set; a bootstrap
-does not introduce another plugin copy or an update owner. Installed
+`jig install` and `jig upgrade` record and check the tested plugin copies; a
+bootstrap does not introduce another plugin copy or an update owner. Installed
 plugin/version and channel are reported afterward. No scheduler is activated
-and no shell profile is edited. Run the harness's `jig install` and check it
-with `jig doctor` afterward.
+and no shell profile is edited. Once the harness is installed,
+`jig gc install --yes` schedules collection and `jig doctor` checks the
+machine.
 
 ## Missing prerequisites
 

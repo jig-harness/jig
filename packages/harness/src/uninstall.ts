@@ -7,8 +7,8 @@ import { consumerRoot } from "../../../plugin/shared/consumer.ts";
 import { exclusiveInstallLock } from "../../../plugin/shared/gc-lock.ts";
 import { removeCodexHook } from "./codex-hook.ts";
 import { install as gcInstall } from "./gc/install.ts";
-import { isDefaultHome } from "./machine-files.ts";
-import { removeCommand } from "./path-command.ts";
+import { jobNotToRemove } from "./gc/refresh-job.ts";
+import { isDefaultHome, removeCommand } from "./path-command.ts";
 import { harnessDir } from "./record.ts";
 
 /** What `jig uninstall` was asked to do. */
@@ -21,43 +21,58 @@ export interface UninstallArguments {
 const staysNote = (home: string): string =>
   `The installed harness stays in ${harnessDir(home)}; remove that folder yourself once nothing runs from it.`;
 
-/** Runs `jig uninstall` for the Jig home `home`. */
+/** Removes the `gc` job and its entries, or says why this home leaves them. */
+async function uninstallJob(confirm: boolean): Promise<number> {
+  const kept = await jobNotToRemove();
+  if (kept !== null) {
+    console.log(`The gc job: ${kept}`);
+    return 0;
+  }
+  return gcInstall({
+    repository: consumerRoot(),
+    program: null,
+    confirm,
+    uninstall: true,
+    machine: true,
+  });
+}
+
+/** Removes the Codex hook, which only the user's own Jig home has. */
+async function uninstallHook(confirm: boolean, home: string): Promise<number> {
+  if (!isDefaultHome(home)) {
+    console.log("The Codex hook: it belongs to another Jig home and stays");
+    return 0;
+  }
+  const hook = await exclusiveInstallLock(async () =>
+    removeCodexHook({ confirm }),
+  );
+  console.log(hook.message);
+  return hook.failed ? 1 : 0;
+}
+
+/** Runs `jig uninstall` for the Jig home `home`; a step that fails does not stop the others, and the first failure is the exit. */
 export async function uninstallMain(
   args: UninstallArguments,
   home: string,
 ): Promise<number> {
   if (!args.machine) {
     console.log(
-      "Nothing to remove without --machine: jig uninstall --machine --yes removes the gc job and its entries, the jig command with its launcher copies, and the Codex hook.",
+      "Nothing to remove without --machine: jig uninstall --machine --yes removes the gc job and its entries, the jig command with its launcher copies, and the Codex hook. To remove one repository from collection, run jig gc install --uninstall --repo <path> --yes.",
     );
     console.log(staysNote(home));
     return 0;
   }
+  const { confirm } = args;
   console.log("== the gc job ==");
-  const job = await gcInstall({
-    repository: consumerRoot(),
-    program: null,
-    confirm: args.confirm,
-    uninstall: true,
-    machine: true,
-  });
-  if (job !== 0) return job;
-  if (!isDefaultHome(home)) {
-    console.log(
-      "A trial install under another Jig home leaves the jig command and the Codex hook alone.",
-    );
-    return 0;
-  }
+  const job = await uninstallJob(confirm);
   console.log("== the jig command ==");
-  const command = removeCommand(home, { confirm: args.confirm });
+  const command = await exclusiveInstallLock(async () =>
+    removeCommand(home, { confirm }),
+  );
   console.log(command.message);
   console.log("== the Codex hook ==");
-  const hook = await exclusiveInstallLock(async () =>
-    removeCodexHook({ confirm: args.confirm }),
-  );
-  console.log(hook.message);
-  if (!args.confirm)
-    console.log("Preview only. Repeat with --yes to remove it.");
+  const hook = await uninstallHook(confirm, home);
+  if (!confirm) console.log("Preview only. Repeat with --yes to remove it.");
   console.log(staysNote(home));
-  return command.failed || hook.failed ? 1 : 0;
+  return [job, command.failed ? 1 : 0, hook].find((code) => code !== 0) ?? 0;
 }

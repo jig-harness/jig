@@ -120,12 +120,17 @@ it schedules the installed harness program (`gc --scheduled`), so it refuses
 when the installation does not verify; `--uninstall` withdraws authority and
 does not check. Installing a new harness release moves an installed job to the
 new program, keeping its schedule and environment, and says on standard error
-what to run when it cannot. The `jig` command on `PATH` (`~/.local/bin/jig`) is a short script that runs
-a minimal launcher copy under `<jig home>/harness/launcher` (the files
-`launcher-copy.ts` embeds), which verifies and starts the installed program.
-`jig install` and `jig upgrade` refresh, together, the gc job's program, that
-command's launcher copy and the Codex hook; a foreign file at the command's
-path is never overwritten, and a trial home leaves the command and hook alone.
+what to run when it cannot.
+
+The `jig` command on `PATH` (`~/.local/bin/jig`) is a short script that runs a
+minimal launcher copy under `<jig home>/harness/launcher/<digest>/` (the files
+the harness embeds), which verifies and starts the installed program.
+`jig install` and `jig upgrade` have the program they just installed refresh,
+together, the gc job's program, that command's script and launcher copy, and
+the Codex hook, so each is the new release's. A file at the command's path
+that Jig did not write is never overwritten. An install into another Jig home
+(`JIG_HOME`) leaves the user's own job, command and hook alone; with `--bun` it
+writes the command only where there is none or its own.
 `jig` with no arguments prints its identity; `jig help`, `jig <command> --help`
 and `jig completion <shell>` exit 0, and an unknown command or option exits 2.
 Collection's
@@ -133,7 +138,9 @@ code and its [README](harness/src/gc/README.md) live in `harness/src/gc/`,
 the budget report in `harness/src/budget/`.
 
 Every other command ends with one of these codes, and says why on standard error as
-`jig: <code>: <reason>`:
+`jig: <code>: <reason>`. Two differ at exit 1: `jig doctor` means a check other
+than the installed set's failed, and `jig upgrade` means the new set is in
+force but a machine file could not be refreshed:
 
 | Code | Meaning |
 | --- | --- |

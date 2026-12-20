@@ -1,10 +1,10 @@
 /**
- * The entry point of the `jig` command on `PATH`. Installing the command
- * copies this file, with the trusted `bunfig.toml`, to a fixed place under the
- * state directory and points the command's script there, so the script names
- * no plugin release. Each run asks the agent tool which copy of the plugin is
- * installed now and runs that copy's `jig.ts` with the arguments after `--`;
- * a plugin update therefore reaches the command without a new install.
+ * The launcher of the `jig` commands and timers earlier plugin releases
+ * wrote. Each runs a copy of this file, with a trusted `bunfig.toml`, from a
+ * fixed place under the state directory. A run asks the agent tool which copy
+ * of the plugin is installed now and runs that copy's `jig.ts` with the
+ * arguments after `--`. Nothing writes a new copy: the standalone harness's
+ * `jig install` replaces them (`standalone-harness.ts`).
  *
  * It runs alone, from that copy with `released-copy.ts`: Bun's built-ins and
  * `node:` modules only. Copies written by earlier releases keep running, so

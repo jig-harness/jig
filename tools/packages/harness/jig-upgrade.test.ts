@@ -13,12 +13,13 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import {
   LAUNCHER_ENTRY,
   launcherDirectory,
+  launcherRoot,
   staleLauncherFiles,
 } from "../../../packages/harness/src/launcher-copy.ts";
 import { HOOK_NAMES } from "../../../packages/harness/src/codex-hook.ts";
@@ -30,7 +31,7 @@ import {
   runAs,
   scheduleJob,
 } from "./jig-fixture.ts";
-import { buildName } from "./release.ts";
+import { buildName, makeRelease } from "./release.ts";
 import { releaseWith, startSuite, type Suite } from "./suite.ts";
 
 /** Polls until `found` returns a value, or the deadline passes. */
@@ -136,6 +137,72 @@ describe.skipIf(
     ).toEqual(["unchanged", "unchanged", "unchanged"]);
   });
 
+  test("a successor whose launcher differs brings its own launcher and leaves one copy in use", async () => {
+    const m = makeMachine(suite, "new-launcher");
+    await installMachine(suite, m);
+    const earlier = launcherDirectory(m.jigHome);
+    const entry = (directory: string) =>
+      readFileSync(join(directory, LAUNCHER_ENTRY), "utf8");
+    const [from, to] = [
+      "The launcher of the standalone harness",
+      "The next launcher of the standalone harness",
+    ];
+    expect(entry(earlier)).toContain(from);
+    const release = join(suite.scratch, "releases", "new-launcher-4");
+    await makeRelease({
+      root: resolve(import.meta.dir, "..", "..", ".."),
+      out: release,
+      key: suite.key,
+      sequence: 4,
+      tools: suite.manifest.tools,
+      edit: (bundle) => {
+        expect(bundle).toContain(from);
+        return bundle.replaceAll(from, to);
+      },
+    });
+
+    const ran = await runAs(suite, m, programOf(m), [
+      "upgrade",
+      "--release",
+      release,
+    ]);
+    expectSpawnExit(ran, 0, "upgrading to a changed launcher");
+    expect(ran.stdout).toContain("jig command: refreshed");
+    const script = readFileSync(m.command, "utf8");
+    const used = /'([^']+)\/plugin\/runtime\/standalone-harness\.ts'/.exec(
+      script,
+    )?.[1];
+    if (used === undefined) throw new Error(`no launcher in ${script}`);
+    expect(used).not.toBe(earlier);
+    expect(entry(used)).toContain(to);
+
+    // The command starts the successor through it, whose doctor finds it current.
+    const checked = await runAs(
+      suite,
+      m,
+      "/bin/sh",
+      [m.command, "doctor", "--json"],
+      {},
+      m.work,
+    );
+    const { checks } = JSON.parse(checked.stdout) as {
+      checks: { id: string; status: string; detail: string }[];
+    };
+    for (const id of ["harness", "command", "codex-hook"])
+      expect(checks.find((check) => check.id === id)).toMatchObject({
+        status: "pass",
+      });
+    // The copy an earlier start may still read goes with the next refresh.
+    expect(readdirSync(launcherRoot(m.jigHome)).sort()).toEqual(
+      [earlier, used].map((path) => basename(path)).sort(),
+    );
+    expectSpawnExit(
+      await runAs(suite, m, programOf(m), ["upgrade", "--release", release]),
+      0,
+    );
+    expect(readdirSync(launcherRoot(m.jigHome))).toEqual([basename(used)]);
+  }, 300_000);
+
   test("a release signed by another key, and one with a lower sequence, are refused with the earlier set in force", async () => {
     const m = makeMachine(suite, "refused");
     await installMachine(suite, m);
@@ -196,6 +263,7 @@ describe.skipIf(
     );
     child.kill("SIGKILL");
     await child.exited;
+    expect(child.signalCode).toBe("SIGKILL");
     await expectEarlierSet(m, bytes);
     // The interrupted install left its lock: the next one says so and changes nothing.
     const lock = join(harnessDir, "install.lock");

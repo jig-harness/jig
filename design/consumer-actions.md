@@ -133,7 +133,7 @@ record for that release by hand with `jig reconcile --record <file>`; nothing
 automates the past.
 
 The record's integrity is the plugin's: it arrives with the plugin the machine
-installed, through the channel `jig doctor` already checks. The check refuses
+installed, through its agent tool's marketplace. The check refuses
 a record whose schema it does not know or whose ids do not match their text,
 and says so; it does not sign the record (see [Left out](#left-out)). For the
 installed plugin's record it also refuses versions above the installed one.
@@ -150,8 +150,7 @@ Derive, don't declare: the check finds what it can without a hint.
   repository that is `deprecated`, and a field added `since` a later version
   than the repository reconciled with, which the audit already lists. No note
   needs a hint for these.
-- **The plugin source** comes from the agent settings of the host
-  (`jig doctor` already reads it).
+- **The plugin source** comes from the agent settings of the host.
 - **Instructions and runbooks** cannot be derived: whether a repository's
   prose describes the old behaviour is visible only to a phrase a note author
   names. This is the one place a note carries a `text:` hint.

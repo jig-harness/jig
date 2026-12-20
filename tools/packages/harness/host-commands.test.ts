@@ -19,8 +19,8 @@ import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import {
-  recordedProgram,
   runningHere,
+  stillRecorded,
 } from "../../../packages/harness/src/installed.ts";
 import { recordPath } from "../../../packages/harness/src/record.ts";
 import { git } from "../../plugin/artifact.ts";
@@ -312,17 +312,21 @@ describe.skipIf(
     });
   });
 
-  test("an installer that is not the recorded program still finds the program recorded", () => {
-    // An upgrade runs the old harness to record the new one.
+  test("a program that is not the recorded one is told from a record that cannot be read", () => {
     const at = {
       recordPath: recordPath(join(installed.home, ".jig")),
       caller: { cwd: ROOT, uid: process.getuid?.() },
       running: runningHere(),
     };
-    expect(recordedProgram(at)).toBe(program);
+    expect(stillRecorded(at, program)).toEqual({ ok: true, value: true });
+    expect(stillRecorded(at, `${program}-other`)).toEqual({
+      ok: true,
+      value: false,
+    });
+    // A record that cannot be read is a refusal, never a newer install.
     expect(
-      recordedProgram({ ...at, recordPath: `${at.recordPath}.none` }),
-    ).toBe(undefined);
+      stillRecorded({ ...at, recordPath: `${at.recordPath}.none` }, program).ok,
+    ).toBe(false);
   });
 
   // macOS schedules with launchd, which this fixture does not stub.

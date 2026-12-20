@@ -16,17 +16,20 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { errnoCode } from "../../../plugin/shared/errors.ts";
 import { shellWords } from "../../../plugin/shared/shell-words.ts";
 import {
   LAUNCHER_CONFIG,
   LAUNCHER_ENTRY,
   launcherDirectory,
+  launcherRoot,
+  pruneLauncherCopies,
   staleLauncherFiles,
   writeLauncherCopy,
 } from "./launcher-copy.ts";
 import { insideCheckout } from "./outside-checkout.ts";
-import { type Outcome, ok, refuse } from "./refusal.ts";
+import { errorName, type Outcome, ok, refuse } from "./refusal.ts";
 
 /** The line that marks the script as one an install wrote. */
 export const MARKER = "jig: written by jig install";
@@ -38,6 +41,10 @@ export interface MachineResult {
   readonly outcome: "refreshed" | "unchanged" | "skipped" | "failed";
   readonly detail: string;
 }
+
+/** Whether `home` is the user's own `~/.jig`, which the command and the Codex hook belong to. */
+export const isDefaultHome = (home: string): boolean =>
+  resolve(home) === join(homedir(), ".jig");
 
 /** Where the command is written: `~/.local/bin/jig`, or `jig.cmd` on Windows. */
 export function commandPath(
@@ -108,6 +115,8 @@ export type CommandState =
       readonly text: string;
       /** The Bun the script names; null when the script cannot be read. */
       readonly bun: string | null;
+      /** The launcher the script runs; null when the script cannot be read. */
+      readonly launcher: string | null;
       /** Whether the script runs the launcher copy in this form. */
       readonly current: boolean;
     };
@@ -149,9 +158,24 @@ export function readCommand(
     kind: "ours",
     text,
     bun,
+    launcher: found?.[3] ?? null,
     current: expected?.ok === true && expected.value === text,
   };
 }
+
+/** Whether `home` may rewrite or remove the command: the user's own home takes over any Jig wrote, another home only its own. */
+function belongsTo(
+  state: Extract<CommandState, { kind: "ours" }>,
+  home: string,
+): boolean {
+  return (
+    isDefaultHome(home) ||
+    state.launcher?.startsWith(`${launcherRoot(home)}${sep}`) === true
+  );
+}
+
+const anotherHome = (path: string): string =>
+  `${path} belongs to another Jig home`;
 
 /** Why `bun` may not be the Bun the command runs, or `undefined`. */
 export function bunProblem(bun: string): string | undefined {
@@ -160,24 +184,40 @@ export function bunProblem(bun: string): string | undefined {
     const stat = statSync(bun);
     if (!stat.isFile() || (stat.mode & 0o111) === 0)
       return `--bun ${bun} is not a program`;
-  } catch {
-    return `--bun ${bun} does not exist`;
+  } catch (error) {
+    return errnoCode(error) === "ENOENT"
+      ? `--bun ${bun} does not exist`
+      : `--bun ${bun} cannot be read (${errorName(error)})`;
   }
   return insideCheckout(bun)
     ? `--bun ${bun} is inside a git checkout, where a branch change could replace it`
     : undefined;
 }
 
-/** Refuses a file at the command's path that Jig did not write, before anything is installed. */
+/** Refuses a file at the command's path that this home may not replace, before anything is installed. */
 export function checkCommandPath(
   home: string,
   platform: NodeJS.Platform = process.platform,
 ): Outcome<void> {
   const path = commandPath(platform);
-  return readCommand(path, launcherDirectory(home), platform).kind === "foreign"
+  let state: CommandState;
+  try {
+    state = readCommand(path, launcherDirectory(home), platform);
+  } catch (error) {
+    return refuse(
+      "invalid-request",
+      `${path} cannot be read (${errorName(error)}), so the jig command cannot be written`,
+    );
+  }
+  if (state.kind === "foreign")
+    return refuse(
+      "invalid-request",
+      `${path} exists and Jig did not write it; move it aside, then install again`,
+    );
+  return state.kind === "ours" && !belongsTo(state, home)
     ? refuse(
         "invalid-request",
-        `${path} exists and Jig did not write it; move it aside, then install again`,
+        `${anotherHome(path)}; install without --bun to leave it`,
       )
     : ok(undefined);
 }
@@ -223,11 +263,18 @@ function refreshDetail(
     .join("; ");
 }
 
+/** The launcher copy the script of `state` runs, or "" when it names none. */
+const earlierCopy = (state: CommandState): string =>
+  state.kind === "ours" && state.launcher?.endsWith(join(sep, LAUNCHER_ENTRY))
+    ? state.launcher.slice(0, -join(sep, LAUNCHER_ENTRY).length)
+    : "";
+
 /**
  * Brings the command to this release's form: the launcher copy from this
  * harness and the script that runs it, keeping the Bun the script names (or
- * `bun`, when given). A file Jig did not write, or no command and no `bun`,
- * is left alone.
+ * `bun`, when given). A file Jig did not write, a command of another Jig
+ * home, or no command and no `bun`, is left alone. The copy the earlier
+ * script ran stays until the next refresh, for a start under way.
  */
 export function refreshCommand(
   home: string,
@@ -245,6 +292,8 @@ export function refreshCommand(
     const state = readCommand(path, directory, platform);
     if (state.kind === "foreign")
       return result("skipped", `${path} was not written by Jig`);
+    if (state.kind === "ours" && !belongsTo(state, home))
+      return result("skipped", anotherHome(path));
     const chosen = bun ?? (state.kind === "ours" ? state.bun : null);
     if (state.kind === "absent" && bun === undefined)
       return result("skipped", "not installed");
@@ -257,11 +306,14 @@ export function refreshCommand(
     if (!text.ok) return result("failed", text.reason);
     const stale = staleLauncherFiles(directory);
     const changed = state.kind !== "ours" || state.text !== text.value;
-    if (stale.length === 0 && !changed)
+    if (stale.length === 0 && !changed) {
+      pruneLauncherCopies(home, [directory]);
       return result("unchanged", "its launcher copy and script are current");
+    }
     // The copy lands before the script that names it.
     if (stale.length > 0) writeLauncherCopy(home);
     if (changed) writeScript(path, text.value);
+    pruneLauncherCopies(home, [directory, earlierCopy(state)]);
     return result(
       "refreshed",
       refreshDetail(path, directory, stale.length > 0, changed),
@@ -271,7 +323,7 @@ export function refreshCommand(
   }
 }
 
-/** The removal's preview, then, with `confirm`, the script and both launcher copies. */
+/** The removal's preview, then, with `confirm`, the script and the launcher copies; a command of another Jig home stays. */
 export function removeCommand(
   home: string,
   options: { confirm: boolean },
@@ -281,18 +333,22 @@ export function removeCommand(
   try {
     const state = readCommand(path, launcherDirectory(home), platform);
     const verb = options.confirm ? "removed" : "would be removed";
+    const remove = state.kind === "ours" && belongsTo(state, home);
     const line =
       state.kind === "absent"
-        ? `The jig command: ${path} does not exist`
-        : state.kind === "ours"
-          ? `The jig command: ${path} ${verb}, with its launcher copies`
-          : `The jig command: ${path} was not written by Jig and stays`;
+        ? `${path} does not exist`
+        : remove
+          ? `${path} ${verb}, with its launcher copies`
+          : state.kind === "ours"
+            ? `${anotherHome(path)} and stays`
+            : `${path} was not written by Jig and stays`;
     if (options.confirm) {
-      if (state.kind === "ours") rmSync(path, { force: true });
-      rmSync(launcherDirectory(home), { recursive: true, force: true });
-      rmSync(earlierLauncherDirectory(), { recursive: true, force: true });
+      if (remove) rmSync(path, { force: true });
+      rmSync(launcherRoot(home), { recursive: true, force: true });
+      if (isDefaultHome(home))
+        rmSync(earlierLauncherDirectory(), { recursive: true, force: true });
     }
-    return { message: line, failed: false };
+    return { message: `The jig command: ${line}`, failed: false };
   } catch (error) {
     return {
       message: `The jig command: could not be removed (${message(error)})`,

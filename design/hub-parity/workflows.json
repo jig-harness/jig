@@ -539,7 +539,7 @@
       "result": "an isolated one-shot worker answer",
       "failures": ["role refused", "timeout"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under tools/packages/harness/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; neither this plugin nor the harness has this one, which `main`'s release keeps until the cutover.",
       "cases": ["local-work"]
     },
     {
@@ -563,7 +563,7 @@
       "result": "each brief's answer, or its patch in patch mode, in a manifest",
       "failures": ["role refused", "timeout", "blocked brief"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under tools/packages/harness/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; neither this plugin nor the harness has this one, which `main`'s release keeps until the cutover.",
       "cases": ["local-work"]
     },
     {
@@ -574,7 +574,7 @@
       "result": "whether the host admits the role, without spawning a worker",
       "failures": ["role not configured", "checkout refused"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under tools/packages/harness/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; neither this plugin nor the harness has this one, which `main`'s release keeps until the cutover.",
       "cases": ["local-work"]
     },
     {
@@ -746,7 +746,7 @@
       "result": "a configuration check for CI",
       "failures": ["invalid configuration"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under tools/packages/harness/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; neither this plugin nor the harness has this one, which `main`'s release keeps until the cutover.",
       "cases": ["local-work"]
     },
     {
@@ -810,7 +810,7 @@
       "result": "its output, or the run taken over",
       "failures": ["the run ended"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under tools/packages/harness/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; neither this plugin nor the harness has this one, which `main`'s release keeps until the cutover.",
       "cases": ["local-work"]
     },
     {
@@ -857,7 +857,7 @@
       "result": "spend by account, stage and model",
       "failures": ["no usage"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under tools/packages/harness/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; neither this plugin nor the harness has this one, which `main`'s release keeps until the cutover.",
       "cases": ["local-work"]
     },
     {

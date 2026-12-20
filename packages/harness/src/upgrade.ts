@@ -2,13 +2,13 @@
 // release. The installed set must verify first, or nothing is changed and the
 // answer is exit 4 with the reinstall instructions. The key, git, gh, forges
 // and tools come from the record; the successor goes through the same
-// verified, atomic path an install does, and the machine files follow once
-// the record is in force.
+// verified, atomic path an install does, and has its own program refresh the
+// machine files once the record is in force.
 import { install } from "./install.ts";
 import type { InstallationRecord } from "./record.ts";
-import { readInstalled, recordedProgram, type Place } from "./installed.ts";
+import { type Place, readInstalled } from "./installed.ts";
 import type { InstallPlace } from "./install.ts";
-import { formatResult, refreshMachineFiles } from "./machine-files.ts";
+import { printResults, refreshThroughInstalled } from "./machine-files.ts";
 import {
   bunProblem,
   checkCommandPath,
@@ -68,7 +68,7 @@ function printReport(report: UpgradeReport, json: boolean): void {
   );
   for (const tool of report.tools)
     console.log(`${tool.id}: ${tool.pluginRoot} (${tool.program})`);
-  for (const job of report.jobs) console.log(formatResult(job));
+  printResults(report.jobs);
 }
 
 /** Runs `jig upgrade`: 0 on success, 1 when a machine file could not be refreshed, 4 when the installed set or the plugin is not the tested one. */
@@ -93,12 +93,7 @@ export async function upgradeMain(
   const record = install(upgradeRequest(was, args), place);
   if (!record.ok) return refused(record);
   const now = record.value;
-  const jobs = await refreshMachineFiles({
-    home: place.home,
-    record: now,
-    bun: args.bun,
-    stillCurrent: () => recordedProgram(at) === now.harness.path,
-  });
+  const jobs = await refreshThroughInstalled(now, args.bun);
   printReport(reportOf(was, now, jobs), args.json);
   return jobs.some((job) => job.outcome === "failed") ? 1 : EXIT.done;
 }

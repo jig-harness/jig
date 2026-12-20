@@ -1,7 +1,8 @@
 // Scope: the doctor's checks of what is installed beside the record: the
-// project- and local-scope installs of the plugin in Claude Code, and the
-// `jig` command on PATH with its Bun and launcher copy.
+// project- and local-scope installs of the plugin in Claude Code, the `jig`
+// command on PATH with its Bun and launcher copy, and the Codex hook.
 import { spawnSync } from "node:child_process";
+import { join } from "node:path";
 import {
   claudeUserInstall,
   directoryState,
@@ -9,9 +10,15 @@ import {
 } from "../../../plugin/runtime/harness.ts";
 import { PLUGIN_ID, json } from "../../../plugin/runtime/harness-command.ts";
 import type { DoctorCheck } from "./gc/last-run.ts";
+import { codexHookState } from "./codex-hook.ts";
 import { check, message } from "./doctor-tool.ts";
 import { launcherDirectory, staleLauncherFiles } from "./launcher-copy.ts";
-import { commandPath, readCommand } from "./path-command.ts";
+import {
+  type CommandState,
+  commandPath,
+  isDefaultHome,
+  readCommand,
+} from "./path-command.ts";
 import type { InstallationRecord } from "./record.ts";
 
 /** The Bun Jig tests with: `mise.toml`'s, kept equal by `bun run pins`. */
@@ -94,9 +101,9 @@ export function scopesCheck(record: InstallationRecord): DoctorCheck {
   }
 }
 
-/** The fix for a command that is not as this harness writes it. */
-const installFix = (record: InstallationRecord, bun: string): string =>
-  `${record.harness.path} install --release <release folder> --trust-key <key file> --git ${record.programs.git} … --bun ${bun}`;
+/** The fix for a machine file that is not as this harness writes it: the installed release again, which changes nothing else. */
+const repairFix = (record: InstallationRecord, bun?: string): string =>
+  `${record.harness.path} upgrade --release <the folder of release ${record.sequence}>${bun === undefined ? "" : ` --bun ${bun}`}`;
 
 /** The Bun the command runs: it exists and is at least the tested version. */
 function bunCheck(bun: string | null, fix: string): DoctorCheck {
@@ -108,7 +115,12 @@ function bunCheck(bun: string | null, fix: string): DoctorCheck {
     timeout: 30_000,
   });
   if (asked.error !== undefined || asked.status !== 0)
-    return check(id, "fail", `${bun} does not run`, fix);
+    return check(
+      id,
+      "fail",
+      `${bun} does not run: ${asked.error?.message ?? (asked.stderr.trim().slice(-300) || `exit ${asked.status ?? asked.signal}`)}`,
+      fix,
+    );
   const version = asked.stdout.trim();
   return compareVersions(version, TESTED_BUN) >= 0
     ? check(id, "pass", `Bun ${version} at ${bun}`)
@@ -127,13 +139,26 @@ export function commandChecks(
 ): DoctorCheck[] {
   const path = commandPath();
   const directory = launcherDirectory(home);
-  const state = readCommand(path, directory);
+  let state: CommandState;
+  try {
+    state = readCommand(path, directory);
+  } catch (error) {
+    return [
+      check("bun", "skip", `${path} cannot be read`),
+      check(
+        "command",
+        "fail",
+        `${path} cannot be read: ${message(error)}`,
+        `make ${path} readable to this user, or remove it`,
+      ),
+    ];
+  }
   if (state.kind === "absent")
     return [
       check("bun", "skip", "the jig command is not installed"),
       check("command", "skip", "the jig command is not installed"),
     ];
-  const fix = installFix(
+  const fix = repairFix(
     record,
     state.kind === "ours" ? (state.bun ?? "<bun>") : "<bun>",
   );
@@ -170,4 +195,31 @@ export function commandChecks(
           fix,
         ),
   ];
+}
+
+/** The Codex turn-budget hook: its entry, shim and pointer are as this harness writes them for the recorded plugin. */
+export function hookCheck(
+  home: string,
+  record: InstallationRecord,
+): DoctorCheck {
+  const id = "codex-hook";
+  const codex = record.tools.find((tool) => tool.id === "codex");
+  if (codex === undefined)
+    return check(id, "skip", "codex is not among the recorded tools");
+  if (!isDefaultHome(home))
+    return check(id, "skip", "another Jig home's installs leave it alone");
+  const state = codexHookState({
+    pluginHooks: join(codex.pluginRoot, "hooks"),
+  });
+  if ("kind" in state) return check(id, "skip", "there is no Codex home");
+  if (!state.ok)
+    return check(id, "fail", state.failure.reason, repairFix(record));
+  return state.value.length === 0
+    ? check(id, "pass", "the entry, its shim and its pointer are current")
+    : check(
+        id,
+        "fail",
+        `${state.value.join(" and ")} ${state.value.length === 1 ? "differs" : "differ"} from what this harness writes`,
+        repairFix(record),
+      );
 }

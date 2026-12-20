@@ -9,8 +9,8 @@
  * release. The standalone harness's `jig install` and `jig upgrade` therefore
  * register this entry in Codex's own `hooks.json` instead: its command line
  * names this file under the user's state directory and never changes, so one
- * approval stands across releases, while the guard it runs is whichever copy
- * the plugin installed last.
+ * approval stands across releases, while the guard it runs is the plugin copy
+ * the harness recorded last.
  *
  * Which copy. The harness's `jig install` and `jig upgrade` copy this file to
  * `~/.local/state/jig/hooks/<home key>/` beside `turn-budget-guard.path`, one
@@ -56,7 +56,7 @@ async function inProcessExit(guard: string): Promise<number | null> {
     // rejection with no actionable message, so the cause and the fix are
     // named here and the command path follows.
     console.error(
-      `jig turn-budget guard: cannot import ${guard} in-process (${messageOf(error)}); run \`jig doctor\``,
+      `jig turn-budget guard: cannot import ${guard} in-process (${messageOf(error)}); run \`jig doctor\`, which names the fix`,
     );
   }
   return null;
@@ -69,7 +69,7 @@ async function main(): Promise<number> {
     guard = readFileSync(pointer, "utf8").trim();
   } catch (error) {
     console.error(
-      `jig turn-budget guard: cannot read ${pointer} (${messageOf(error)}); run \`jig doctor\``,
+      `jig turn-budget guard: cannot read ${pointer} (${messageOf(error)}); run \`jig doctor\`, which names the fix`,
     );
     return 1;
   }
@@ -99,7 +99,7 @@ async function main(): Promise<number> {
   );
   if (result.exitCode === null) {
     console.error(
-      `jig turn-budget guard: ${guard} did not run (${result.signalCode ?? "no exit status"}); run \`jig doctor\``,
+      `jig turn-budget guard: ${guard} did not run (${result.signalCode ?? "no exit status"}); run \`jig doctor\`, which names the fix`,
     );
     return 1;
   }

@@ -66,7 +66,7 @@ export function exitCodeOf(code: RefusalCode): number {
 }
 
 export const REINSTALL =
-  "jig: install the tested set again: use the plugin launcher with --release <directory> --trust-key <file> -- install, followed by the installer options for the tested set (see packages/README.md)";
+  "jig: install the tested set again: use the plugin launcher with --release <directory> --trust-key <file> -- install, followed by the installer options for the tested set (see plugin/RECORDS.md)";
 
 /** The lines a person reads on standard error. */
 export const guidance = (refusal: Refusal): string =>

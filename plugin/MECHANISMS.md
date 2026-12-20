@@ -185,9 +185,8 @@ development and shipped as a version.
 
 - **Deterministic.** The plugin has no `jig` command: `jig` is the standalone
   harness's, one command-line parser over `install`, `uninstall`, `upgrade`,
-  `doctor`, `status`, `receipts`, `gc`, `budget` and the rest,
-  which refuses a malformed command line with exit
-  2. `jig install` records the signed set (harness program, release manifest,
+  `doctor`, `status`, `receipts`, `gc`, `budget` and the rest, which refuses a
+  malformed command line with exit 2. `jig install` records the signed set (harness program, release manifest,
   trusted key, and for each agent tool its program and plugin tree) and, with
   `--bun`, writes `~/.local/bin/jig`. The command runs a private launcher copy
   under `~/.jig/harness/launcher/`: the closure of
@@ -203,15 +202,15 @@ development and shipped as a version.
   files: the collection job, the `jig` command and the Codex turn-budget hook.
   No timer upgrades anything. `jig doctor` checks the installed set, each
   tool's program and plugin (including the copy the tool itself loads), Claude
-  Code's scoped installs, Bun, the `jig` command, the collection job and the
+  Code's scoped installs, Bun, the `jig` command, the Codex hook, the collection job and the
   repository's configuration fit, and names a fix for each failure; it changes
   nothing. `runtime/launcher.ts` and `runtime/released-copy.ts` remain only
   for launcher copies and jobs earlier releases wrote.
 - **Reasoned.** None. A person installs, checks and upgrades; no session is
   involved.
 - **If it fails.** A start whose installed set does not verify stops with exit
-  4 and the reinstall instructions, and `jig doctor` names the check that
-  fails and its fix. A person reads it. A defect is a Jig change.
+  4, the reason and the reinstall instructions; the installed program's own
+  `doctor` names every check that fails and its fix. A person reads it. A defect is a Jig change.
 
 ### Resource collection (`jig gc`)
 
@@ -877,4 +876,4 @@ stops a model. A team that runs passes unattended should know which:
   hashing and Bun opening the files reaches that run, as does one made while
   the job runs, since a job reads files from the copy after it starts (modules
   it loads later, the skill scripts a tick starts). Only the next launch
-  refuses the copy. The `jig` command a person runs is not checked.
+  refuses the copy.

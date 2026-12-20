@@ -155,7 +155,7 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
         "Installs the signed successor release folder over the installed one. The installed set must verify first; the signing key, git, gh, forges and tools come from its record. Every plugin tree must be the one the successor's manifest tests, or nothing changes and the exit is 4. Then the gc job, the jig command and the Codex hook are refreshed.",
       ],
     },
-    reason: `${LIFECYCLE}: a marketplace channel never carries the tested plugin digest, so an upgrade takes the successor release folder and the recorded key`,
+    reason: `${LIFECYCLE}: a marketplace channel never carries the tested plugin digest, so an upgrade takes the successor release folder and the recorded key; it updates no plugin, so Claude Code's project- and local-scope installs are no longer refreshed or removed either: doctor names each stale one`,
   },
   {
     edit: {
@@ -195,6 +195,26 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     reason: LIFECYCLE,
   },
 ];
+
+/**
+ * The commands whose own help has nothing of the release's left: the text the
+ * harness prints instead, and why. `jig install` scheduled the components'
+ * timers; it now installs a signed release.
+ */
+export const REPLACED_HELP: Readonly<
+  Record<string, { readonly help: string; readonly reason: string }>
+> = {
+  install: {
+    help: "Install a signed release folder: --release DIRECTORY --trust-key FILE --git PATH [--gh PATH] [--tool ID=ROOT,PROGRAM]... [--forge HOST=API]... [--dependencies NAME]... [--bun PATH].\nUsage: jig install\n\n",
+    reason:
+      "install records the signed harness and the tested plugin copies; `jig gc install` schedules collection, `--bun` writes the command, and `--repo`, `--no-upgrade`, `--env`, `--yes` and the component operands are retired",
+  },
+  uninstall: {
+    help: "Remove what install wrote.\nUsage: jig uninstall [--machine] [--yes]\n\nWith --machine, previews removing (and with --yes as well, removes) the gc job and its entries, the jig command with its launcher copies, and the Codex hook. The installed harness folder stays.\n\n  --machine                   Remove the gc job and its entries, the jig command with its launcher copies, and the Codex hook.\n  --yes                       Make the change the preview shows. Without it, only the preview.\n\n",
+    reason:
+      "uninstall acts on the machine only; `jig gc install --uninstall --repo PATH --yes` removes one repository from collection",
+  },
+};
 
 /** The captured text as the harness prints it: each declared edit applied; the edits that applied are counted in `used`. */
 export function declared(

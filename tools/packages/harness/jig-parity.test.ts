@@ -16,6 +16,7 @@ import {
   type Difference,
   declared,
   JIG_DIFFERENCES,
+  REPLACED_HELP,
 } from "./jig-differences.ts";
 import {
   installMachine,
@@ -84,6 +85,23 @@ describe.skipIf(
         expectSpawnExit(refusal, want.refusal?.exit as number);
         expect(refusal.stderr || refusal.stdout).toBe(
           declared(want.refusal?.output ?? "", used),
+        );
+      });
+
+    for (const [name, { help }] of Object.entries(REPLACED_HELP))
+      test(`jig ${name} --help is the declared replacement of the captured one, and an unknown argument is still refused`, async () => {
+        const want = frozen.record.workflows.find(
+          (w) => w.id === `cli:${name}`,
+        );
+        if (want === undefined)
+          throw new Error(`${frozen.record.tag} captured no ${name}`);
+        const printed = await run([name, "--help"]);
+        expectSpawnExit(printed, want.result.exit as number);
+        expect(printed.stdout).toBe(help);
+        expect(want.result.output).not.toBe(help);
+        expectSpawnExit(
+          await run([name, UNKNOWN_ARGUMENT]),
+          want.refusal?.exit as number,
         );
       });
 

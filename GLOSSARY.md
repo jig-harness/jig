@@ -3175,6 +3175,17 @@ make, use the entry's term instead.
   that does not match it is refused
   ([its form](plugin/RECORDS.md#the-standalone-harness-installation)).
 
+- **Installed set** — what one *installation record* pins together: the
+  *standalone harness*'s program, its *release manifest*, and each agent tool's
+  program and plugin copy. A *signed successor* is a release signed with the
+  same key and a higher sequence number; `jig upgrade` installs nothing else
+  over an installed set.
+- **Harness machine files** — the files outside the *installed set* that name
+  its program and that every install and upgrade refreshes: the collection
+  job, the `jig` command with its launcher copy, and the Codex turn-budget
+  hook. Not the [machine file](plugin/CONFIGURATION.md#the-machines-dispatch-file),
+  a person's own configuration.
+
 <a id="spki-der"></a>
 
 - **SPKI DER (SubjectPublicKeyInfo in the Distinguished Encoding Rules)** —

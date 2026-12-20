@@ -82,7 +82,13 @@ export async function configFitCheck(
     "config-fit.ts",
   );
   const config = `--config=${emptyConfig(pluginRoot)}`;
+  // The program behaves as Bun only with this variable.
+  const asBun =
+    process.platform === "win32"
+      ? "with BUN_BE_BUN=1 in the environment:"
+      : "BUN_BE_BUN=1";
   const report = [
+    asBun,
     shellQuote(process.execPath),
     "--no-env-file",
     shellQuote(config),
@@ -93,11 +99,13 @@ export async function configFitCheck(
     [process.execPath, "--no-env-file", config, script, "--offline", "--json"],
     { cwd: root, timeoutSec: 120, env: bunChildEnv() },
   );
-  const unread = (why: string) =>
-    failure(
-      `the configuration-fit check ${result.timedOut ? "did not finish within 120s" : `exited ${result.code}`}: ${(result.stderr || result.stdout).trim().slice(-500) || why}`,
+  const unread = (why: string) => {
+    const tail = (result.stderr || result.stdout).trim().slice(-500);
+    return failure(
+      `the configuration-fit check ${result.timedOut ? "did not finish within 120s" : `exited ${result.code}`}: ${why}${tail === "" ? "" : `; it printed: ${tail}`}`,
       report,
     );
+  };
   // The check exits 1 when its report holds configuration errors; the report is then the answer.
   if (
     result.timedOut ||

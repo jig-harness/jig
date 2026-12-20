@@ -6,7 +6,11 @@ import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { isMapping } from "../../../plugin/shared/config-layers.ts";
-import { json, PLUGIN_ID } from "../../../plugin/runtime/harness-command.ts";
+import {
+  HarnessError,
+  json,
+  PLUGIN_ID,
+} from "../../../plugin/runtime/harness-command.ts";
 import { toolDrift, programDigest, type Installed } from "./installed.ts";
 import { insideCheckout } from "./outside-checkout.ts";
 import type { InstalledTool } from "./record.ts";
@@ -25,20 +29,29 @@ export interface LoadedCopy {
   readonly enabled: boolean;
 }
 
-/** The user-scope entry of `claude plugin list --json`. */
+/** The refusal of a listing whose shape is not the tool's known one: it says nothing of the plugin. */
+const unknownShape = (tool: string, what: string): HarnessError =>
+  new HarnessError(`${tool} plugin list --json ${what}`);
+
+/** The user-scope entry of `claude plugin list --json`; null when it lists none. */
 export function claudeLoaded(list: unknown): LoadedCopy | null {
-  const entry = Array.isArray(list)
-    ? list.find(
-        (plugin) => plugin?.id === PLUGIN_ID && plugin?.scope === "user",
-      )
-    : undefined;
-  if (!isMapping(entry)) return null;
-  const folder = entry.readFromFolder;
+  if (!Array.isArray(list))
+    throw unknownShape("claude", "did not print a list of plugins");
+  const entry: unknown = list.find(
+    (plugin) => plugin?.id === PLUGIN_ID && plugin?.scope === "user",
+  );
+  if (entry === undefined) return null;
+  const { readFromFolder, installPath, enabled } = entry as Record<
+    string,
+    unknown
+  >;
   const directory =
-    typeof folder === "string" && folder !== "" ? folder : entry.installPath;
-  return typeof directory === "string" && directory !== ""
-    ? { directory, enabled: entry.enabled === true }
-    : null;
+    typeof readFromFolder === "string" && readFromFolder !== ""
+      ? readFromFolder
+      : installPath;
+  if (typeof directory !== "string" || directory === "")
+    throw unknownShape("claude", `lists ${PLUGIN_ID} without its folder`);
+  return { directory, enabled: enabled === true };
 }
 
 /** The entry of `codex plugin list --json`: Codex keeps each version in its own cache folder. */
@@ -47,33 +60,20 @@ export function codexLoaded(
   codexHome = process.env.CODEX_HOME || join(homedir(), ".codex"),
 ): LoadedCopy | null {
   const installed = isMapping(list) ? list.installed : undefined;
-  const entry = Array.isArray(installed)
-    ? installed.find((plugin) => plugin?.pluginId === PLUGIN_ID)
-    : undefined;
-  return isMapping(entry) &&
-    typeof entry.version === "string" &&
-    entry.version !== ""
-    ? {
-        directory: join(
-          codexHome,
-          "plugins",
-          "cache",
-          "jig",
-          "jig",
-          entry.version,
-        ),
-        enabled: entry.enabled === true,
-      }
-    : null;
+  if (!Array.isArray(installed))
+    throw unknownShape("codex", "did not print its installed plugins");
+  const entry: unknown = installed.find(
+    (plugin) => plugin?.pluginId === PLUGIN_ID,
+  );
+  if (entry === undefined) return null;
+  const { version, enabled } = entry as Record<string, unknown>;
+  if (typeof version !== "string" || version === "")
+    throw unknownShape("codex", `lists ${PLUGIN_ID} without its version`);
+  return {
+    directory: join(codexHome, "plugins", "cache", "jig", "jig", version),
+    enabled: enabled === true,
+  };
 }
-
-const same = (a: string, b: string): boolean => {
-  try {
-    return realpathSync(a) === realpathSync(b);
-  } catch {
-    return a === b;
-  }
-};
 
 /** One doctor check, with its fix only when it has one. */
 export const check = (
@@ -144,21 +144,43 @@ export function pluginCheck(
       id,
       "fail",
       `${tool.id} does not list ${PLUGIN_ID} for this user`,
-      REINSTALL_FIX,
+      `install the plugin in ${tool.id} at the version this release was tested with, then ${REINSTALL_FIX}`,
     );
   if (!loaded.enabled)
     return check(
       id,
       "fail",
       `${tool.id} lists ${PLUGIN_ID} but it is disabled`,
+      tool.id === "claude-code"
+        ? `${tool.program} plugin enable ${PLUGIN_ID}`
+        : `set enabled = true under [plugins."${PLUGIN_ID}"] in Codex's config.toml`,
+    );
+  return loadedCheck(id, tool, loaded.directory);
+}
+
+/** Whether the folder the tool loads is the recorded one, whichever links name them. */
+function loadedCheck(
+  id: string,
+  tool: InstalledTool,
+  directory: string,
+): DoctorCheck {
+  let same: boolean;
+  try {
+    same = realpathSync(directory) === realpathSync(tool.pluginRoot);
+  } catch (error) {
+    return check(
+      id,
+      "fail",
+      `${tool.id} names ${directory} as the plugin's folder, which cannot be read: ${message(error)}`,
       REINSTALL_FIX,
     );
-  return same(loaded.directory, tool.pluginRoot)
+  }
+  return same
     ? check(id, "pass", `${tool.pluginRoot}, the copy ${tool.id} loads`)
     : check(
         id,
         "fail",
-        `${tool.id} loads ${loaded.directory}, not the recorded ${tool.pluginRoot}; a marketplace update installed another version`,
+        `${tool.id} loads ${directory}, not the recorded ${tool.pluginRoot}; a marketplace update installed another version`,
         REINSTALL_FIX,
       );
 }

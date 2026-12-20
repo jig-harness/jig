@@ -27,5 +27,5 @@ release: minor
   Linux, refuses managed Claude Code orders, advertises no owner duty without
   a typed output contract, and offers no local run; Windows and other
   platforms without that walk refuse managed reads. No release of the harness
-  is published yet and no skill starts it, so Jig runs as before.
+  is published yet and no skill starts it.
   **Consumer action:** none.

@@ -254,7 +254,9 @@ test.skipIf(POSIX)(
     const result = s.start();
     expectSpawnExit(result, 1);
     expect(stderrOf(result)).toContain("refused no-release-record");
-    expect(s.refusal().reason).toContain("jig upgrade");
+    expect(s.refusal().reason).toContain(
+      "update the marketplace and the plugin",
+    );
     expect(s.runs()).toEqual([]);
   },
 );

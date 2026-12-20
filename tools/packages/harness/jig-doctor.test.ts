@@ -6,24 +6,28 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { scopesCheck } from "../../../packages/harness/src/doctor-command.ts";
 import type { InstallationRecord } from "../../../packages/harness/src/record.ts";
 import {
   installMachine,
+  type Machine,
   makeMachine,
   programOf,
   runAs,
+  scheduleJob,
 } from "./jig-fixture.ts";
 import { startSuite, type Suite } from "./suite.ts";
 
@@ -101,6 +105,64 @@ describe.skipIf(
     expect(check).toMatchObject({ status: "fail" });
     expect(check?.detail).toContain(bun);
     expect(check?.fix).toContain(`--bun ${bun}`);
+  }, 120_000);
+
+  const checksOf = async (m: Machine) => {
+    const ran = await runAs(
+      suite,
+      m,
+      programOf(m),
+      ["doctor", "--json"],
+      {},
+      m.work,
+    );
+    const { checks } = JSON.parse(ran.stdout) as { checks: Check[] };
+    return { ran, of: (id: string) => checks.find((c) => c.id === id) };
+  };
+
+  test("an agent program that is not the recorded one answers 4 and is never run", async () => {
+    const m = makeMachine(suite, "agent-replaced");
+    await installMachine(suite, m);
+    const ranFile = join(m.home, "replaced-ran");
+    writeFileSync(m.agent, `#!/bin/sh\ntouch '${ranFile}'\necho '{}'\n`);
+    const { ran, of } = await checksOf(m);
+    expectSpawnExit(ran, 4, "doctor over a replaced agent program");
+    expect(of("program:codex")).toMatchObject({ status: "fail" });
+    expect(of("plugin:codex")).toMatchObject({ status: "skip" });
+    expect(existsSync(ranFile)).toBe(false);
+  }, 120_000);
+
+  test("a command file that cannot be read is a failed check, beside every other one", async () => {
+    const m = makeMachine(suite, "unreadable-command");
+    await installMachine(suite, m);
+    // A symbolic link loop in its place cannot be followed, whoever asks.
+    const bin = dirname(m.command);
+    rmSync(bin, { recursive: true });
+    symlinkSync(bin, bin);
+    const { ran, of } = await checksOf(m);
+    expectSpawnExit(ran, 1, "doctor over an unreadable command");
+    expect(of("command")).toMatchObject({ status: "fail" });
+    expect(of("command")?.detail).toContain("cannot be read");
+    expect(of("harness")).toMatchObject({ status: "pass" });
+  }, 120_000);
+
+  test("a Codex hook that was changed, and a job that runs another harness, each fail", async () => {
+    const m = makeMachine(suite, "stale-files");
+    await installMachine(suite, m);
+    await scheduleJob(m);
+    const healthy = await checksOf(m);
+    expect(healthy.of("codex-hook")).toMatchObject({ status: "pass" });
+    expect(healthy.of("gc:program")).toMatchObject({ status: "pass" });
+    writeFileSync(join(m.codexHome, "hooks.json"), "{}\n");
+    writeFileSync(
+      m.crontab,
+      readFileSync(m.crontab, "utf8").replaceAll(programOf(m), "/bin/sh"),
+    );
+    const { ran, of } = await checksOf(m);
+    expectSpawnExit(ran, 1, "doctor over stale machine files");
+    expect(of("codex-hook")?.detail).toContain("hooks.json");
+    expect(of("codex-hook")?.fix).toContain("upgrade --release");
+    expect(of("gc:program")?.detail).toContain("not the installed harness");
   }, 120_000);
 });
 

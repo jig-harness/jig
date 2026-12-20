@@ -1,24 +1,27 @@
-// Scope: the minimal launcher's copy on this machine, under
-// `<jig home>/harness/launcher`. The `jig` command runs it, never the plugin
-// cache or a checkout, so a plugin update or a branch change cannot change
-// what starts the harness. An install writes the copy whole: staged beside it,
-// then swapped in, so a failure keeps the earlier copy.
+// Scope: the minimal launcher's copies on this machine, under
+// `<jig home>/harness/launcher/<digest>`. The `jig` command runs one, never the
+// plugin cache or a checkout, so a plugin update or a branch change cannot
+// change what starts the harness. Each folder is named by what it holds: an
+// install writes the new one whole beside the copy in use, and the command's
+// script, replaced in one rename, is what selects it.
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { swallow } from "../../../plugin/shared/errors.ts";
+import { errnoCode, swallow } from "../../../plugin/shared/errors.ts";
 import { dirname, join } from "node:path";
 import { LAUNCHER_SOURCES } from "./launcher-sources.ts";
 import { harnessDir } from "./record.ts";
 
-/** The name an unfinished copy carries, which the installer's own clean-up removes. */
-const STAGING = ".staging-launcher-";
+/** The name an unfinished copy carries; the next install removes it. */
+const STAGING = ".staging-";
 
 /** The launcher's files, relative to the copy's directory. */
 export const LAUNCHER_FILES: readonly string[] = Object.keys(LAUNCHER_SOURCES);
@@ -29,9 +32,20 @@ export const LAUNCHER_ENTRY = "plugin/runtime/standalone-harness.ts";
 /** The startup configuration the launcher is started with: none from a checkout. */
 export const LAUNCHER_CONFIG = "plugin/runtime/bunfig.toml";
 
-/** Where the launcher copy of the Jig home `home` is. */
-export const launcherDirectory = (home: string): string =>
+/** The digest that names the copy of this harness's launcher files. */
+const digest = (): string =>
+  createHash("sha256")
+    .update(JSON.stringify(Object.entries(LAUNCHER_SOURCES).sort()))
+    .digest("hex")
+    .slice(0, 16);
+
+/** The folder that holds the launcher copies of the Jig home `home`. */
+export const launcherRoot = (home: string): string =>
   join(harnessDir(home), "launcher");
+
+/** Where this harness's launcher copy is in the Jig home `home`. */
+export const launcherDirectory = (home: string): string =>
+  join(launcherRoot(home), digest());
 
 /** The files of the copy in `directory` that differ from this harness's, a missing one included. */
 export function staleLauncherFiles(directory: string): string[] {
@@ -48,15 +62,14 @@ export function staleLauncherFiles(directory: string): string[] {
 }
 
 /**
- * Writes the copy whole. Every file is written under a staging name first;
- * the directory is swapped in only when all are there, and the earlier one is
- * put back if the swap fails.
+ * Writes this harness's copy whole: every file under a staging name first,
+ * then one rename. A copy already there holds damaged files, so it goes first.
  */
 export function writeLauncherCopy(home: string): void {
   const directory = launcherDirectory(home);
-  mkdirSync(dirname(directory), { recursive: true, mode: 0o700 });
-  const staged = mkdtempSync(join(dirname(directory), STAGING));
-  const earlier = `${staged}.earlier`;
+  const root = launcherRoot(home);
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const staged = mkdtempSync(join(root, STAGING));
   try {
     for (const name of LAUNCHER_FILES) {
       const target = join(staged, name);
@@ -64,21 +77,28 @@ export function writeLauncherCopy(home: string): void {
       writeFileSync(target, LAUNCHER_SOURCES[name] ?? "", { mode: 0o444 });
     }
     chmodSync(staged, 0o700);
-    let hadEarlier = true;
-    try {
-      renameSync(directory, earlier);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      hadEarlier = false;
-    }
-    try {
-      renameSync(staged, directory);
-    } catch (error) {
-      if (hadEarlier) renameSync(earlier, directory);
-      throw error;
-    }
+    rmSync(directory, { recursive: true, force: true });
+    renameSync(staged, directory);
   } finally {
     rmSync(staged, { recursive: true, force: true });
-    rmSync(earlier, { recursive: true, force: true });
+  }
+}
+
+/** Removes every copy but those in `keep`, an unfinished one included. */
+export function pruneLauncherCopies(
+  home: string,
+  keep: readonly string[],
+): void {
+  const root = launcherRoot(home);
+  let names: string[];
+  try {
+    names = readdirSync(root);
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT") return;
+    throw error;
+  }
+  for (const name of names) {
+    const path = join(root, name);
+    if (!keep.includes(path)) rmSync(path, { recursive: true, force: true });
   }
 }

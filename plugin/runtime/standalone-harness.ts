@@ -28,8 +28,8 @@
  * program runs, so its own installer is never the only check of itself. That
  * start has no handshake, because no record names the release yet.
  *
- * `launcher.ts` beside this file is another program: it runs the installed
- * plugin's own `jig` command and scheduled jobs.
+ * `launcher.ts` beside the plugin's copy of this file is another program: it
+ * serves only the `jig` commands and timers earlier plugin releases wrote.
  *
  *   bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
  *     <plugin>/runtime/standalone-harness.ts [--operation <operation,…>] \

@@ -285,8 +285,11 @@ bun --no-env-file --config=<plugin folder>/runtime/bunfig.toml \
   <plugin folder>/runtime/standalone-harness.ts \
   --release <release> --trust-key <key file> -- \
   install --release <release> --trust-key <key file> \
-  --git <git program> --tool codex=<plugin folder>,<codex program>
+  --git <git program> --tool codex=<plugin folder>,<codex program> \
+  --bun <bun program>
 ```
+
+`--bun` also writes the `jig` command, which later installs and upgrades use.
 
 Run it from another folder than the release's: the launcher, like the
 harness, uses no file below the working directory or in a checkout, and none

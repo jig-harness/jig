@@ -130,14 +130,10 @@ export function readRecord(
   return bytes.ok ? parseRecord(bytes.value.toString("utf8")) : bytes;
 }
 
-/**
- * The program the installation record names. It is read as the record stands,
- * so an installer that is not that program (an upgrade runs the old one) still
- * finds the program it has just recorded.
- */
-export function recordedProgram(at: Place): string | undefined {
+/** Whether the installation record still names `program`; a record that cannot be read is neither. */
+export function stillRecorded(at: Place, program: string): Outcome<boolean> {
   const record = readRecord(at.recordPath, at.caller);
-  return record.ok ? record.value.harness.path : undefined;
+  return record.ok ? ok(record.value.harness.path === program) : record;
 }
 
 /** The installed set when every byte of it is the tested one. */

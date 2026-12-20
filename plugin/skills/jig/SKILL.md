@@ -87,7 +87,7 @@ configuration is valid by `CONFIGURATION.md`. Otherwise it goes elsewhere:
 | A configuration error (the message names the field and where it was set)               | Fix the configuration in the repository                                                                |
 | The repository's own gate, test or code failing                                        | The repository's own tracker                                                                           |
 | A tool the README's "Requirements" lists is missing                                    | Install it                                                                                             |
-| A plugin copy that is out of date, a scheduled job that does not run                   | `jig doctor` suggests the fix (the harness's `jig install` or `jig upgrade` installs the tested set); a crash its receipts show is a bug    |
+| A plugin copy that is out of date, a scheduled job that does not run                   | `jig doctor` suggests the fix (the harness's `jig install` and `jig upgrade` check the plugin, and never update it); a crash its receipts show is a bug |
 | A lesson about how the instructions, skills or gates fit this repository, not a defect | `/jig:reflect`, where the configuration has a `reflection` section                                     |
 | A question, or an idea not yet a defect                                                | [Discussions](https://github.com/jig-harness/jig/discussions)                                          |
 | A security vulnerability                                                               | A [private advisory](https://github.com/jig-harness/jig/security/advisories/new), never a public issue |

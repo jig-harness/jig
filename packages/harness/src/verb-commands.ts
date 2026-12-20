@@ -42,7 +42,7 @@ export const uninstallCommand = command(
   }),
   {
     brief: message`Remove what install wrote.`,
-    description: message`Previews, and with --machine --yes removes, the gc job and its entries, the jig command with its launcher copies, and the Codex hook. The installed harness folder stays.`,
+    description: message`With --machine, previews removing (and with --yes as well, removes) the gc job and its entries, the jig command with its launcher copies, and the Codex hook. The installed harness folder stays.`,
   },
 );
 

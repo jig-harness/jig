@@ -18,15 +18,20 @@ import manifest from "../package.json";
 import { altersRuntime, MANAGED_MARK } from "./agent-env.ts";
 import { installRequest } from "./install-args.ts";
 import { type InstallPlace, install } from "./install.ts";
-import { formatResult, refreshMachineFiles } from "./machine-files.ts";
+import {
+  printResults,
+  REFRESH_COMMAND,
+  refreshMachineFiles,
+  refreshThroughInstalled,
+} from "./machine-files.ts";
 import { bunProblem, checkCommandPath } from "./path-command.ts";
 import {
   driftedTools,
   managedProblem,
   type Place,
   readInstalled,
-  recordedProgram,
   runningHere,
+  stillRecorded,
 } from "./installed.ts";
 import { PROTOCOL } from "./manifest.ts";
 import { jigHome, recordPath } from "./record.ts";
@@ -91,17 +96,35 @@ async function installCommand(args: readonly string[]): Promise<number> {
   print(`jig: installed harness ${harness.version}, release ${sequence}`);
   print(harness.path);
   // The machine files name this release's program, which a later install prunes.
+  printResults(await refreshThroughInstalled(record.value, request.value.bun));
+  return EXIT.done;
+}
+
+/** Refreshes the machine files from this program, the installed one, and prints the results as JSON. */
+async function refreshCommand(args: readonly string[]): Promise<number> {
+  if (process.env[MANAGED_MARK] !== undefined)
+    return refused(
+      refuse("effect-forbidden", "a managed worker refreshes nothing"),
+    );
+  const [option, bun, ...rest] = args;
+  if (
+    rest.length > 0 ||
+    (option !== undefined && (option !== "--bun" || bun === undefined))
+  )
+    return refused(
+      refuse("invalid-request", `usage: jig ${REFRESH_COMMAND} [--bun <path>]`),
+    );
+  const at = place();
+  const installed = readInstalled(at);
+  if (!installed.ok) return refused(installed);
+  const { record } = installed.value;
   const results = await refreshMachineFiles({
-    home: at.home,
-    record: record.value,
-    bun: request.value.bun,
-    stillCurrent: () => recordedProgram(place()) === harness.path,
+    home: installPlace().home,
+    record,
+    bun,
+    stillCurrent: () => stillRecorded(at, record.harness.path),
   });
-  for (const result of results) {
-    if (result.outcome === "failed")
-      process.stderr.write(`jig: ${formatResult(result)}\n`);
-    else print(formatResult(result));
-  }
+  print(JSON.stringify(results));
   return EXIT.done;
 }
 
@@ -179,6 +202,8 @@ const COMMANDS: Readonly<
   "reap-state": (args) => runHostCommand("reap-state", args),
   gc: (args) => runHostCommand("gc", args),
   budget: (args) => runHostCommand("budget", args),
+  // Internal: what an install or an upgrade has the program it installed do.
+  [REFRESH_COMMAND]: refreshCommand,
   install: installCommand,
   verify: verifyCommand,
   version: () => {

@@ -73,7 +73,7 @@ else { console.error("crontab: the scheduler is read-only"); process.exit(1); }
 function refresh(
   f: ReturnType<typeof setup>,
   program: string,
-  current = "() => true",
+  current = "() => ({ ok: true, value: true })",
 ): { target: string; outcome: string; detail: string } {
   const result = Bun.spawnSync(
     [
@@ -180,7 +180,11 @@ onLinux(
     expectSpawnExit(result, 0);
     const before = readFileSync(store, "utf8");
     expect(
-      refresh(f, join(f.root, "older-harness"), "() => false").outcome,
+      refresh(
+        f,
+        join(f.root, "older-harness"),
+        "() => ({ ok: true, value: false })",
+      ).outcome,
     ).toBe("skipped");
     expect(readFileSync(store, "utf8")).toBe(before);
     expect(before).toContain(program);
@@ -224,14 +228,11 @@ onLinux(
   },
 );
 
-onLinux(
-  "with no job installed a refresh says nothing and writes nothing",
-  () => {
-    const { f, store } = cronMachine();
-    expect(refresh(f, join(f.root, "next-harness")).outcome).toBe("skipped");
-    expect(existsSync(store)).toBe(false);
-  },
-);
+onLinux("with no job installed a refresh is skipped and writes nothing", () => {
+  const { f, store } = cronMachine();
+  expect(refresh(f, join(f.root, "next-harness")).outcome).toBe("skipped");
+  expect(existsSync(store)).toBe(false);
+});
 
 onLinux("a job of another Jig home stays as it is", () => {
   const { f, store } = cronMachine();
@@ -244,6 +245,27 @@ onLinux("a job of another Jig home stays as it is", () => {
   expect(refresh(f, join(f.root, "next-harness")).outcome).toBe("skipped");
   expect(readFileSync(store, "utf8")).toBe(job);
 });
+
+onLinux(
+  "a record that cannot be read fails the refresh and leaves the job",
+  () => {
+    const { f, store } = cronMachine();
+    const job = jobFiles("cron", {
+      command: [join(f.root, "older-harness"), "gc", "--scheduled"],
+      env: {},
+      spec: gcJobSpec(),
+    }).crontab as string;
+    writeFileSync(store, job);
+    const refreshed = refresh(
+      f,
+      join(f.root, "next-harness"),
+      '() => ({ ok: false, code: "incompatible-version", reason: "not readable" })',
+    );
+    expect(refreshed.outcome).toBe("failed");
+    expect(refreshed.detail).toContain("not readable");
+    expect(readFileSync(store, "utf8")).toBe(job);
+  },
+);
 
 onLinux("a machine with no scheduler program has no job to move", () => {
   const { f } = cronMachine();

@@ -5,7 +5,7 @@
 // `plugin:<tool>`) make the exit 4, with the reinstall instructions: the set
 // that would run is not the tested one.
 import { dirname } from "node:path";
-import { commandChecks, scopesCheck } from "./doctor-command.ts";
+import { commandChecks, hookCheck, scopesCheck } from "./doctor-command.ts";
 import { configFitCheck } from "./doctor-fit.ts";
 import { pluginCheck, programCheck, REINSTALL_FIX } from "./doctor-tool.ts";
 import { gcChecks, gcStatus } from "./gc/status.ts";
@@ -58,10 +58,16 @@ function toolChecks(
     return [
       skip("program:*", "no agent tool is recorded; managed work is refused"),
     ];
-  return installed.record.tools.flatMap((tool) => [
-    programCheck(tool),
-    pluginCheck(tool, installed),
-  ]);
+  // A program that is not the pinned one is never run, not even to list its plugins.
+  return installed.record.tools.flatMap((tool) => {
+    const program = programCheck(tool);
+    return [
+      program,
+      program.status === "fail"
+        ? skip(`plugin:${tool.id}`, `${tool.program} does not verify`)
+        : pluginCheck(tool, installed),
+    ];
+  });
 }
 
 /** The first recorded plugin that verifies against the manifest, for the checks that run its scripts. */
@@ -87,16 +93,23 @@ async function checksOf(at: Place, home: string): Promise<DoctorCheck[]> {
         fix: REINSTALL_FIX,
       };
   const why = "the installed harness does not verify";
+  const tools = toolChecks(at, installed, why);
+  const claude = tools.find((check) => check.id === "program:claude-code");
   return [
     harness,
-    ...toolChecks(at, installed, why),
-    installed === undefined
-      ? skip("plugin:claude:scopes", why)
-      : scopesCheck(installed.record),
+    ...tools,
     ...(installed === undefined
-      ? [skip("bun", why), skip("command", why)]
-      : commandChecks(home, installed.record)),
-    ...(await gcChecks(await gcStatus())),
+      ? ["plugin:claude:scopes", "bun", "command", "codex-hook"].map((id) =>
+          skip(id, why),
+        )
+      : [
+          claude?.status === "fail"
+            ? skip("plugin:claude:scopes", "claude-code does not verify")
+            : scopesCheck(installed.record),
+          ...commandChecks(home, installed.record),
+          hookCheck(home, installed.record),
+        ]),
+    ...(await gcChecks(await gcStatus(), installed?.record.harness.path)),
     await configFitCheck(verifiedPluginRoot(installed)),
   ];
 }

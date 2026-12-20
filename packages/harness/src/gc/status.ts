@@ -11,6 +11,7 @@ import {
   fixtureRegistryCheck,
   stateInodeCheck,
 } from "../../../../plugin/shared/fixture-health.ts";
+import { jigHome } from "../record.ts";
 import { gcConfiguration } from "./config.ts";
 import { gcJobSpec } from "./job-spec.ts";
 import { lastRunCheck } from "./last-run.ts";
@@ -72,8 +73,8 @@ export function gcStatus(): Promise<ComponentStatus> {
   return scheduledStatus("gc", job(), lastRun());
 }
 
-/** The program the installed job runs, named in its command; null when none is installed. */
-async function jobProgramCheck(): Promise<DoctorCheck> {
+/** Whether the installed job's program exists and, for this Jig home's job, is the installed harness. */
+async function jobProgramCheck(harness?: string): Promise<DoctorCheck> {
   const id = "gc:program";
   const scheduler = detectScheduler();
   if (!scheduler.ok)
@@ -92,6 +93,17 @@ async function jobProgramCheck(): Promise<DoctorCheck> {
         }
       : { id, status: "skip", detail: "no job installed" };
   const [program] = installed.command;
+  if (
+    harness !== undefined &&
+    program !== harness &&
+    jigHome(installed.env.JIG_HOME) === jigHome(process.env.JIG_HOME)
+  )
+    return {
+      id,
+      status: "fail",
+      detail: `the job runs ${program ?? "nothing"}, not the installed harness ${harness}`,
+      fix: `${harness} gc install --yes`,
+    };
   return program !== undefined && existsSync(program)
     ? { id, status: "pass", detail: program }
     : {
@@ -102,16 +114,17 @@ async function jobProgramCheck(): Promise<DoctorCheck> {
       };
 }
 
-/** The checks that say why collection would not run, given the job's status. */
+/** The checks that say why collection would not run, given the job's status and the installed harness, when it verifies. */
 export async function gcChecks(
   status: ComponentStatus,
+  harness?: string,
 ): Promise<DoctorCheck[]> {
   return [
     machineFileCheck(),
     fixtureRegistryCheck(),
     stateInodeCheck(),
     admissionTokenCheck(),
-    await jobProgramCheck(),
+    await jobProgramCheck(harness),
     lastRunCheck("gc", status.lastRun),
   ];
 }

@@ -17,6 +17,7 @@ import {
   commandText,
   readCommand,
 } from "../../../../packages/harness/src/path-command.ts";
+import { LAUNCHER_ENTRY } from "../../../../packages/harness/src/launcher-copy.ts";
 import { shellWords } from "../../../../plugin/shared/shell-words.ts";
 import type { JobSpec } from "../../../../packages/harness/src/gc/scheduler/job-spec.ts";
 import {
@@ -143,6 +144,7 @@ test.each(["linux", "win32"] as NodeJS.Platform[])(
         kind: "ours",
         text: text.value,
         bun,
+        launcher: join(launcher, LAUNCHER_ENTRY),
         current: true,
       });
       // The same Bun with a launcher elsewhere is not the current form.

@@ -1,6 +1,6 @@
 /**
  * The plugin artifact the channels install holds none of the host commands
- * (resource collection, the turn budget, install, uninstall, upgrade, doctor
+ * (resource collection, the budget report, install, uninstall, upgrade, doctor
  * and the `jig` command's own entry point): the standalone harness runs them.
  * Nothing the artifact ships imports a file of theirs.
  */
@@ -29,6 +29,7 @@ const ABSENT = [
   "runtime/upgrade-stamp.ts",
   "runtime/scheduled-upgrade.ts",
   "runtime/refresh.ts",
+  "runtime/job-status.ts",
   "runtime/path-command.ts",
   "runtime/launcher-call.ts",
   "runtime/launcher-files.ts",

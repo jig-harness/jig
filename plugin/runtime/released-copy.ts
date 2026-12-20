@@ -468,7 +468,7 @@ async function currentVersion(git: Git, head: string): Promise<string | null> {
 }
 
 const FIX =
-  "run jig upgrade, which updates the marketplace and the plugin together";
+  "update the marketplace and the plugin together through the agent tool";
 
 /** What fixes a copy whose files differ: an update keeps a copy of the same version. */
 const reinstall = (directory: string, tool: string): string =>

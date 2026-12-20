@@ -73,6 +73,39 @@ describe.skipIf(
     expectSpawnExit(missing, 2, "a run that has no receipt");
   }, 120_000);
 
+  test("uninstall under another Jig home leaves this home's job, command and hook", async () => {
+    const before = readFileSync(m.crontab, "utf8");
+    const ran = await runAs(
+      suite,
+      m,
+      programOf(m),
+      ["uninstall", "--machine", "--yes"],
+      { JIG_HOME: join(m.home, "trial-jig") },
+      m.repo,
+    );
+    expectSpawnExit(ran, 0, "a trial uninstall");
+    expect(ran.stdout).toContain("the job belongs to another Jig home");
+    expect(readFileSync(m.crontab, "utf8")).toBe(before);
+    expect(existsSync(m.command)).toBe(true);
+    expect(existsSync(join(m.codexHome, "hooks.json"))).toBe(true);
+  }, 120_000);
+
+  test("uninstall on a machine without a scheduler still removes the command and the hook", async () => {
+    const bare = makeMachine(suite, "no-scheduler");
+    await installMachine(suite, bare);
+    const ran = await runAs(
+      suite,
+      bare,
+      programOf(bare),
+      ["uninstall", "--machine", "--yes"],
+      { PATH: join(bare.home, "nothing") },
+      bare.work,
+    );
+    expectSpawnExit(ran, 0, "uninstalling without a scheduler");
+    expect(ran.stdout).toContain("no scheduler on this machine");
+    expect(existsSync(bare.command)).toBe(false);
+  }, 120_000);
+
   test("uninstall previews, then removes the job, the command and the hook and leaves the installed set", async () => {
     const hook = join(m.codexHome, "hooks.json");
     const program = programOf(m);

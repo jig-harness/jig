@@ -8,6 +8,7 @@ import { exclusiveInstallLock } from "../../../../plugin/shared/gc-lock.ts";
 import { altersRuntime } from "../agent-env.ts";
 import type { MachineResult } from "../path-command.ts";
 import { jigHome } from "../record.ts";
+import type { Outcome } from "../refusal.ts";
 import { gcJobSpec } from "./job-spec.ts";
 import { jobPresent, readInstalledJob } from "./scheduler/installed-job.ts";
 import {
@@ -51,29 +52,57 @@ const result = (
   detail: string,
 ): MachineResult => ({ target: TARGET, outcome, detail });
 
+/** This machine's scheduler, or null when there is none to hold a job. */
+function presentScheduler() {
+  const scheduler = detectScheduler();
+  return !scheduler.ok || (scheduler.value === "cron" && !Bun.which("crontab"))
+    ? null
+    : scheduler.value;
+}
+
+/**
+ * Why a removal leaves the machine's job alone: there is no scheduler, or the
+ * job belongs to another Jig home. `null` when this home may remove it.
+ */
+export async function jobNotToRemove(): Promise<string | null> {
+  const scheduler = presentScheduler();
+  if (scheduler === null) return "no scheduler on this machine, so no job";
+  const read = await snapshotScheduler(scheduler, gcJobSpec());
+  // What cannot be read is for the removal itself to report.
+  const installed = read.ok ? readInstalledJob(read.value) : null;
+  return installed !== null && !sameHome(installed.env)
+    ? "the job belongs to another Jig home and stays"
+    : null;
+}
+
 /**
  * What became of the installed job when it is moved to `program`: skipped
  * when there is no job, it belongs to another Jig home, or `program` is no
  * longer the installed harness (checked under the lock); failed with what to
- * run when it could not be rewritten.
+ * run when the record or the job could not be read, or the job rewritten.
  */
 export async function refreshGcJob(
   program: string,
-  stillCurrent: () => boolean,
+  stillCurrent: () => Outcome<boolean>,
 ): Promise<MachineResult> {
   const again = `run ${program} gc install --yes to write it again`;
   const failure = (why: string) => result("failed", `${why}; ${again}`);
   try {
-    const scheduler = detectScheduler();
+    const scheduler = presentScheduler();
     // With no scheduler program there is no job to move.
-    if (!scheduler.ok || (scheduler.value === "cron" && !Bun.which("crontab")))
+    if (scheduler === null)
       return result("skipped", "no scheduler on this machine");
     return await exclusiveInstallLock(async () => {
       // An install that a newer one replaced while this waited leaves the job to it.
-      if (!stillCurrent())
+      const current = stillCurrent();
+      if (!current.ok)
+        return failure(
+          `the installation record is refused (${current.reason})`,
+        );
+      if (!current.value)
         return result("skipped", "a newer install owns the job");
       const spec = gcJobSpec();
-      const read = await snapshotScheduler(scheduler.value, spec);
+      const read = await snapshotScheduler(scheduler, spec);
       if (!read.ok)
         return failure(`the job could not be read (${read.failure.reason})`);
       const installed = readInstalledJob(read.value);
@@ -86,7 +115,7 @@ export async function refreshGcJob(
       if (installed.schedule === null)
         return failure("the installed job's schedule cannot be read");
       const { schedule, description, timerDescription } = installed;
-      const files = jobFiles(scheduler.value, {
+      const files = jobFiles(scheduler, {
         command: [program, ...argumentsOf(installed.command)],
         env: keptEnvironment(installed.env),
         spec: {
