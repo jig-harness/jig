@@ -8,6 +8,7 @@ type Code =
   | "foreign-database"
   | "relay-incompatible"
   | "recovery-unavailable"
+  | "hub-unreachable"
   | "insecure-secret-file";
 
 // Keep the original error for diagnosis. Only closed codes and the server's

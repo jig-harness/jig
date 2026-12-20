@@ -1,9 +1,12 @@
+import { randomBytes } from "node:crypto";
 import { createJsonLinesWriter } from "../adapters/json-lines-writer.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
+import { createHostIdentity } from "../identity/index.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { startHub } from "../server.ts";
 import { openHubStorage } from "../storage/index.ts";
 import { isProvisioned, provision } from "../storage/program.ts";
+import { openAdministration } from "./administration-channel.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
@@ -69,6 +72,19 @@ async function serve(
     clock,
     logger,
   );
+  const { authority } = anchor;
+  // A stop between a revocation and its last partition left work to finish.
+  const resumed = await authority.resumeGrants();
+  if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
+  const identity = createHostIdentity({
+    hub: authority,
+    instance: storage.instance,
+    signingKey: config.signingKey,
+    dashboardOrigin: server.dashboardOrigin,
+    quarantine: anchor.recovery,
+    now: clock.wallMs,
+    random: randomBytes,
+  });
   using stop = termination(config.shutdownMs);
   const result = await startHub({
     ...server,
@@ -83,12 +99,15 @@ async function serve(
         ...(traceId ? { traceId } : {}),
         fields: { phase, ...(listener ? { listener } : {}) },
       }),
-    authority: anchor.authority,
+    authority,
+    auth: identity.auth,
+    handlers: { host: identity.handlers },
     recoveryEpoch: anchor.recovery.recoveryEpoch,
     startup: {
       packageDigest,
       expectedPackageDigest,
       expectedManifestDigest,
+      compatiblePackageDigests: config.compatiblePackageDigests,
       schemaVersion: anchor.schemaVersion,
       recovery: anchor.recovery,
     },
@@ -102,6 +121,20 @@ async function serve(
       if (!outcome.ok) throw Refusal.listener(outcome.failure);
     },
   };
+  await using _administration = await openAdministration(
+    {
+      databasePath: storage.databasePath,
+      instanceId: storage.instance.instanceId,
+      fenceToken: authority.fence.coordinatorFenceToken,
+    },
+    identity.administration,
+    () =>
+      logger.log({
+        level: "error",
+        event: "hub.defect",
+        fields: { phase: "administration" },
+      }),
+  );
   for (const [listener, url] of Object.entries(hub.listeners)) {
     logger.log({
       level: "info",
@@ -109,7 +142,12 @@ async function serve(
       fields: { listener, port: Number(url.port || 80) },
     });
   }
-  console.log(JSON.stringify({ listeners: hub.listeners }));
+  console.log(
+    JSON.stringify({
+      listeners: hub.listeners,
+      keyFingerprint: identity.keyFingerprint,
+    }),
+  );
   await stop.requested;
 }
 
@@ -142,7 +180,7 @@ export async function run(command: "start" | "provision", args: string[]) {
         },
         "hub.stopped": {},
         "hub.defect": {
-          phase: { codes: ["request", "clock", "startup"] },
+          phase: { codes: ["request", "clock", "startup", "administration"] },
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
         },
         "hub.recovery": { kind: { codes: ["deadline", "database-error"] } },

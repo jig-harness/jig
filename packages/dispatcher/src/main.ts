@@ -1,9 +1,10 @@
-// Scope: stand-in for the dispatcher run on each execution host. It routes one
-// built-in work order and prints the result, so the build checks have a self-
-// contained artifact to install and run. Real code replaces it
-// (packages/README.md).
+// Scope: the dispatcher of an execution host. Its enrollment commands join,
+// inspect and leave a hub. Routing is still a stand-in: it routes one built-in
+// work order and prints the result, so the build checks have a self-contained
+// artifact to install and run (packages/README.md).
 import { readFileSync } from "node:fs";
 import { MESSAGE_KINDS, PROTOCOL_VERSION, type WorkOrder } from "@jig/protocol";
+import { enroll, isEnrollment } from "./enrollment/cli.ts";
 import {
   parseAntigravityFixtureScenario,
   runAntigravityFixtureScenario,
@@ -63,7 +64,8 @@ function runAntigravityFixtureFlag(fixturePath: string | undefined): void {
   );
 }
 
-if (steps === undefined)
+if (isEnrollment(steps)) await enroll(steps, process.argv.slice(3));
+else if (steps === undefined)
   console.log(
     JSON.stringify({
       package: "@jig/dispatcher",
