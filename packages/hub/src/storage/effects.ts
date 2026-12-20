@@ -371,6 +371,23 @@ function withinClaim(
   return branch === undefined || refs.includes(`refs/heads/${branch}`);
 }
 
+/** An attempt writes only to the repository it was offered, whatever else its
+ * host may reach. An offer that no feed announced names no repository. */
+function withinOffer(
+  tx: Queries,
+  { workId, attempt, target }: EffectReservation,
+): boolean {
+  if (!("repo" in target)) return true;
+  const offered = first<{ repo: string }>(
+    tx,
+    sql`SELECT json_extract(s.delta,'$.repo') AS repo FROM attempt_recovery AS r
+      JOIN stream_delta AS s ON s.p=r.p AND s.audience='dispatcher'
+        AND json_extract(s.delta,'$.offerId')=r.offer_id
+      WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt}`,
+  );
+  return !offered || offered.repo === target.repo.toLowerCase();
+}
+
 export const opensPullRequest = (
   target: EffectTarget,
 ): target is Extract<EffectTarget, { action: "pr-open" }> =>
@@ -400,7 +417,7 @@ function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
 }
 
 /** An effect that its proof or its owner says was made. */
-const MADE = sql`(status='confirmed-applied' OR (status='operator-resolved'
+export const madeEffect = sql`(status='confirmed-applied' OR (status='operator-resolved'
   AND json_extract(evidence,'$.operatorDecision.decision')='applied'))`;
 
 /** What the owner found never made may be asked for again exactly as it was
@@ -416,7 +433,7 @@ function replacesAnother(tx: Queries, request: EffectReservation): boolean {
       AND status='operator-resolved' AND json_extract(evidence,'$.operatorDecision.decision')='absent'
       AND digest<>${effectDigest} AND NOT EXISTS (
         SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
-          AND digest=missing.digest AND ${MADE}) LIMIT 1`,
+          AND digest=missing.digest AND ${madeEffect}) LIMIT 1`,
   );
 }
 
@@ -429,7 +446,7 @@ export function pushedHead(
   return first<{ head: string }>(
     tx,
     sql`SELECT json_extract(target_body,'$.expectedNewHeadSha') AS head FROM effect
-      WHERE p='work' AND work_id=${workId} AND effect_kind='git.push' AND ${MADE}
+      WHERE p='work' AND work_id=${workId} AND effect_kind='git.push' AND ${madeEffect}
       AND json_extract(target_body,'$.repo')=${repo} AND json_extract(target_body,'$.branch')=${headBranch}
       ORDER BY consumed_ms DESC LIMIT 1`,
   )?.head;
@@ -522,7 +539,7 @@ export function effectOperations(
           );
           if (expiresAtMs <= nowMs) return conflict("lease-lost");
           const claimed = claimedTargets(tx, workId, attempt, nowMs);
-          if (!withinClaim(claimed, target))
+          if (!withinClaim(claimed, target) || !withinOffer(tx, request))
             return conflict("effect-forbidden");
           const targets = asked ?? claimed;
           if (
