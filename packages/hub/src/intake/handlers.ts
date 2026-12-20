@@ -33,6 +33,10 @@ export interface WebhookHandlerOptions extends WorkNotice {
   readonly scope: SourceScope;
   /** The stable ID of the forge whose webhook secret the listener checks. */
   readonly forgeId: string;
+  readonly linear?: {
+    readonly organizationId: string;
+    readonly teamIds: readonly string[];
+  };
 }
 
 const RETRY_MS = 2_000;
@@ -133,6 +137,21 @@ async function itemsOf(
   return places.flatMap((place) => (place === null ? [] : [itemIn(place)]));
 }
 
+function configuredConcerns<
+  Concern extends { readonly subject: SourceSubject },
+>(
+  options: WebhookHandlerOptions,
+  concerns: readonly Concern[],
+): readonly Concern[] {
+  const { linear } = options;
+  return concerns.filter(
+    ({ subject }) =>
+      subject.kind !== "tracker" ||
+      linear === undefined ||
+      linear.teamIds.includes(subject.trackerNamespace),
+  );
+}
+
 type DeliveryMapper = (payload: Json, bodyDigest: string) => DeliveryMapping;
 
 const digestOf = (body: string | Uint8Array) =>
@@ -175,15 +194,22 @@ async function intake(
   const { message, rawBody } = request;
   const payload = object(message);
   if (!payload) throw new RequestRefusal("invalid-request");
+  if (
+    source === "linear" &&
+    options.linear &&
+    payload.organizationId !== options.linear.organizationId
+  )
+    throw new RequestRefusal("unauthorized");
   const bodyDigest = eventDigest(source, payload, rawBody);
   const mapped = map(payload, bodyDigest);
   if (mapped.kind === "invalid") throw new RequestRefusal("invalid-request");
   if (mapped.kind === "unscoped") return REPLY.ignored;
   if (mapped.kind === "untracked") {
-    await served(options, [mapped]);
+    const concerns = configuredConcerns(options, [mapped]);
+    if (concerns.length > 0) await served(options, concerns);
     return REPLY.ignored;
   }
-  const items = await itemsOf(options, mapped);
+  const items = configuredConcerns(options, await itemsOf(options, mapped));
   if (items.length === 0) return REPLY.ignored;
   const kept = new Set<Kept>();
   for (const item of await served(options, items))

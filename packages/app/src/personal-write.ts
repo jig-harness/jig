@@ -356,7 +356,10 @@ function isPickup(value: unknown): value is Pickup {
 }
 
 /** GitHub intake uses the repository database ID and the issue number. */
-export function hostedIssue(row: ViewerRowUpdate): boolean {
+export function hostedIssue(row: {
+  readonly workId: string;
+  readonly issueRef?: ViewerRowUpdate["issueRef"];
+}): boolean {
   const ref = row.issueRef;
   return (
     !!ref &&

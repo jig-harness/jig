@@ -105,6 +105,16 @@ function sourceDefect({ stage, partition, cause }: IntakeDefect): LogInput {
   };
 }
 
+/** Say whether GitHub is asked to send the deliveries this Hub missed again. */
+function logDeliveryRepair(logger: BoundedLogger, { sources }: Config) {
+  if (sources?.github)
+    logger.log({
+      level: "info",
+      event: "hub.delivery-repair",
+      fields: { state: sources.github.app ? "on" : "off" },
+    });
+}
+
 async function serve(
   config: Config,
   clock: ReturnType<typeof createSystemClock>,
@@ -204,12 +214,19 @@ async function serve(
     }),
   };
   using stop = termination(config.shutdownMs);
+  let webhookRefusals = 0;
   const result = await startHub({
     ...server,
     relay,
     reservations: reserved.servers,
     signingKey: config.signingKey,
     now: clock.wallMs,
+    onWebhookRefusal: (code, status) =>
+      logger.log({
+        level: "warn",
+        event: "hub.webhook.refused",
+        fields: { code, status, count: ++webhookRefusals },
+      }),
     onDefect: ({ phase, listener, traceId }) =>
       logger.log({
         level: "error",
@@ -314,6 +331,7 @@ async function serve(
       fields: { listener, port: Number(url.port || 80) },
     });
   }
+  logDeliveryRepair(logger, config);
   console.log(
     JSON.stringify({
       listeners: hub.listeners,
@@ -349,7 +367,13 @@ export async function run(command: "start" | "provision", args: string[]) {
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
           port: "finite",
         },
+        "hub.delivery-repair": { state: { codes: ["on", "off"] } },
         "hub.stopped": {},
+        "hub.webhook.refused": {
+          code: "identifier",
+          status: "finite",
+          count: "finite",
+        },
         "hub.defect": {
           phase: {
             codes: [
@@ -365,7 +389,9 @@ export async function run(command: "start" | "provision", args: string[]) {
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
         },
         "hub.source": {
-          stage: { codes: ["delivery", "drain", "read", "refresh", "scope"] },
+          stage: {
+            codes: ["delivery", "drain", "read", "refresh", "repair", "scope"],
+          },
           family: { labels: ["repository", "tracker", "work"] },
           fault: "identifier",
           detail: "identifier",

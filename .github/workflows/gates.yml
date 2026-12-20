@@ -548,15 +548,18 @@ jobs:
           # history (a pull request's own base, main's for a push), which a
           # shallow checkout does not have.
           fetch-depth: 0
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
-      - name: Cache Bun packages
+      - &packages-mise
+        uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - &packages-bun-cache
+        name: Cache Bun packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('mise.toml', 'bun.lock') }}
           restore-keys: |
             bun-${{ runner.os }}-
-      - name: Install locked dependencies, scripts off
+      - &packages-install
+        name: Install locked dependencies, scripts off
         id: install
         run: bun install --frozen-lockfile --ignore-scripts
       # Turborepo caches deterministic outputs (generate, typecheck, build)
@@ -605,7 +608,8 @@ jobs:
       # standby, which the adapter requires before it starts. The script fails
       # unless the standby is synchronous, so the test never runs without one.
       # Both steps run after a failed boundary check so one run reports both.
-      - name: Start PostgreSQL primary and synchronous standby
+      - &hub-postgres
+        name: Start PostgreSQL primary and synchronous standby
         id: hub-postgres
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         # The script's deadlines bound its waits, not a Docker call that hangs.
@@ -619,7 +623,8 @@ jobs:
       # The first run starts the dispatcher's own unit and an isolated agent.
       # The runner's user has no login session, so lingering keeps a service
       # manager running.
-      - name: Allow the dispatcher's unit and isolated agents
+      - &hub-agents
+        name: Allow the dispatcher's unit and isolated agents
         if: ${{ !cancelled() && steps.hub-postgres.outcome == 'success' }}
         run: |
           set -euo pipefail
@@ -726,6 +731,41 @@ jobs:
           path: ${{ runner.temp }}/selection-audit-results
           if-no-files-found: ignore
           retention-days: 7
+
+  # The Hub's recovery gate takes over three minutes, so it runs only after a
+  # merge, beside the other jobs. A pull request still runs its suites on the
+  # log in a file, in the gate set. With an address set, the command itself
+  # fails when a case is skipped or a suite is missing.
+  recovery-gate:
+    name: recovery gate (linux)
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *packages-mise
+      - *packages-bun-cache
+      - *packages-install
+      - *hub-postgres
+      - *hub-agents
+      - name: Run the Hub's recovery gate on PostgreSQL
+        # The command stops a hung suite before this limit, so the evidence and
+        # the verdict are written. A whole run takes about three minutes.
+        timeout-minutes: 8
+        env:
+          JIG_REQUIRE_CONFINEMENT: "1"
+          JIG_HUB_POSTGRES_TEST_URL: ${{ steps.hub-postgres.outputs.url }}
+        run: |
+          : "${JIG_HUB_POSTGRES_TEST_URL:?the PostgreSQL setup step gave no URL}"
+          bun tools/packages/hub-recovery-gate.ts --within 420 --archive "$RUNNER_TEMP/hub-recovery-gate"
+      - name: Upload the recovery gate's evidence
+        if: ${{ !cancelled() && steps.hub-postgres.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hub-recovery-gate
+          path: ${{ runner.temp }}/hub-recovery-gate
+          if-no-files-found: warn
+          retention-days: 30
 
   # Only mirrors skip area resolution while the hold is off.
   mirror-runner:

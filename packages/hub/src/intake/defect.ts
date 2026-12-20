@@ -7,7 +7,13 @@ import { safeToken, scrub } from "../core/redact.ts";
 export interface IntakeDefect {
   /** The step that failed: keeping a delivery, telling the work partition,
    * reading a source, refreshing a target or verifying a source binding. */
-  readonly stage: "delivery" | "drain" | "read" | "refresh" | "scope";
+  readonly stage:
+    | "delivery"
+    | "drain"
+    | "read"
+    | "refresh"
+    | "repair"
+    | "scope";
   readonly partition: string;
   /** The closed code of a refusal, or the kind of error that was thrown. */
   readonly cause: string;

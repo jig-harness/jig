@@ -87,8 +87,8 @@ JIG_REQUIRE_LEAN=1 bun tools/formal/check-formal.ts --check
 ```
 
 Replay the recorded Lean and Quint cases through the contract subject and the
-real storage, and prove each seeded fault is caught (test readiness only; no
-Hub handler exists):
+real storage, and prove each seeded fault is caught. The replay does not call
+the server's request handlers, so a pass is no evidence for them:
 
 ```sh
 bun tools/formal/check-hub-replay.ts
