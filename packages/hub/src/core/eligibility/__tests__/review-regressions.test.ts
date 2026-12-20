@@ -270,6 +270,44 @@ describe("review regressions", () => {
     ).toEqual(["acme/app#far", "acme/app#lead", "acme/app#member"]);
   });
 
+  test("repository-wide and non-pickup controls expand to competitors too", () => {
+    const shared = {
+      kind: "tracker-assignment" as const,
+      sourceInstanceId: "acme/app",
+      workspaceId: "acme/app",
+      itemId: "shared",
+    };
+    const items = [
+      pickup("r", {
+        actionKind: "review.respond",
+        stableId: "d",
+        exclusiveTargets: [shared],
+      }),
+      pickup("rival", { repo: "zeta/other", exclusiveTargets: [shared] }),
+      pickup("unrelated", { repo: "zeta/other" }),
+    ];
+    const repos = [repo(), repo({ repo: "zeta/other" })];
+    const want = ["acme/app#r", "zeta/other#rival"];
+    expect(
+      affectedWorkIds(
+        { repos, items },
+        { kind: "control-changed", repo: "acme/app", targetId: "d" },
+      ),
+    ).toEqual(want);
+    expect(
+      affectedWorkIds(
+        { repos, items },
+        { kind: "control-changed", repo: "acme/app" },
+      ),
+    ).toEqual(want);
+    expect(
+      affectedWorkIds(
+        { repos, items, limits: { maxOffers: 1 } },
+        { kind: "control-changed", repo: "acme/app" },
+      ),
+    ).toHaveLength(3);
+  });
+
   test("a stop on a pickup refreshes its non-pickup, global-cap and exclusive-target competitors", () => {
     const shared = {
       kind: "tracker-assignment" as const,

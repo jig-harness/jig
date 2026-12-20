@@ -453,27 +453,22 @@ function controlChangedWorkIds(
   event: Extract<SourceChangeEvent, { kind: "control-changed" }>,
 ): string[] {
   const items = state.items;
-  if (event.targetId === undefined) return repoWorkIds(items, event.repo);
-  const hit = items.filter(
-    (item) =>
-      item.repo === event.repo &&
-      (item.workId === event.targetId ||
-        item.itemId === event.targetId ||
-        item.stableId === event.targetId),
-  );
-  if (hit.length === 0) return [];
-  if (hit.every((item) => item.actionKind !== "pickup")) {
-    return hit.map((item) => item.workId);
-  }
-  // A stop can withdraw a pickup's pending offer. Its batch members, the
-  // repository's capacity competitors, and the work waiting on its exclusive
-  // targets or footprint can all change, and a global cap reaches every repository.
+  const repoItems = items.filter((item) => item.repo === event.repo);
+  const named = (item: WorkItemState): boolean =>
+    item.workId === event.targetId ||
+    item.itemId === event.targetId ||
+    item.stableId === event.targetId;
+  if (event.targetId !== undefined && !repoItems.some(named)) return [];
+  // A stop or hold can withdraw offers, including a batch's, and free the
+  // repository's capacity, the exclusive targets of every batch member and
+  // footprints. Refresh the whole repository, every competitor of any of its
+  // work, and every item under a global offer cap.
   if (state.limits?.maxOffers !== undefined) {
     return items.map((item) => item.workId);
   }
   const repoState = state.repos.find((r) => r.repo === event.repo);
-  const affected = new Set<string>(repoWorkIds(items, event.repo));
-  for (const item of hit) {
+  const affected = new Set<string>(repoItems.map((item) => item.workId));
+  for (const item of repoItems) {
     addReleasedFootprintAndTargets(
       items,
       repoState,
