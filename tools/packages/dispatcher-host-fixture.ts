@@ -158,12 +158,12 @@ export function unitProperties(): string[] {
 /** Poll until `read` finds something. */
 export async function eventually<T>(
   what: string,
-  read: () => T | undefined | false,
+  read: () => T | undefined | false | Promise<T | undefined | false>,
   waitMs = WAIT_MS,
 ): Promise<T> {
   const until = performance.now() + waitMs;
   for (;;) {
-    const found = read();
+    const found = await read();
     if (found !== undefined && found !== false) return found;
     assert(performance.now() < until, `never saw: ${what}`);
     await Bun.sleep(20);

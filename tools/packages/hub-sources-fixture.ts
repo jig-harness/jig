@@ -338,6 +338,24 @@ export async function openSources(instanceId: string) {
     /** The source queries so far, by operation name. */
     asked,
     state,
+    /** What GitHub says of one pull request, beside the sample's fields. */
+    showPull(read: () => Parameters<typeof pullData>[0] & { number: number }) {
+      const policy = {
+        __typename: "Blob",
+        oid: "c".repeat(40),
+        text: "ci:\n  required_checks: [gates]\n",
+        isTruncated: false,
+      };
+      answers.JigPullReadiness = () =>
+        repositoryAnswer({ policy, pullRequest: pullData(read()) });
+      answers.JigPulls = () =>
+        repositoryAnswer({
+          pullRequests: {
+            nodes: [{ number: read().number }],
+            pageInfo: noMore,
+          },
+        });
+    },
     /** The issues that are open at GitHub from now on. */
     open(issues: readonly Parameters<typeof issueData>[0][]) {
       const all = issues.map(issueData);

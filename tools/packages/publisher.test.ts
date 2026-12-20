@@ -91,7 +91,7 @@ test("an attempt becomes one branch and one draft pull request", async () => {
         branch: BRANCH,
         expectedHeadSha: null,
         expectedNewHeadSha: host.remote.show("rev-parse", BRANCH),
-        patchDigest: proposal.patchDigest,
+        patchDigest: digestOf(host.patch()),
         bindingAuthorityGeneration: 1,
       },
     },
@@ -361,6 +361,42 @@ test("a branch that exists is never moved", async () => {
   ).toMatchObject({ state: "person" });
   expect(host.remote.show("rev-parse", BRANCH)).toBe(host.remote.baseSha);
   expect(host.forge.pulls).toEqual([]);
+});
+
+test("a round whose reply is refused has not done its work", async () => {
+  await using host = publisherScratch();
+  host.remote.git("push", "--quiet", "origin", `HEAD:refs/heads/${BRANCH}`);
+  const replies = [{ threadId: "thread-1", threadRevision: 1, body: "Done." }];
+  const text = JSON.stringify({ replies });
+  writeFileSync(join(host.files, "replies.json"), text);
+  const {
+    patchDigest: _patch,
+    artifacts: _files,
+    ...proposal
+  } = host.propose("");
+  const answer = {
+    ...proposal,
+    artifacts: [
+      {
+        artifactId: "replies",
+        kind: "review-reply",
+        relativePath: "replies.json",
+        digest: digestOf(text),
+        sizeBytes: Buffer.byteLength(text),
+      },
+    ],
+    threadOutcomes: [
+      { threadId: "thread-1", threadRevision: 1, disposition: "replied" },
+    ],
+  } as Proposal;
+  expect(
+    await host
+      .start(trusting)
+      .publish(
+        host.request(answer, { round: { prNumber: 41, branch: BRANCH } }),
+      ),
+  ).toEqual({ state: "failed", reason: "1 of 1 replies were refused" });
+  expect(host.effects.handOvers).toEqual(["forge.write"]);
 });
 
 test("a push that git sent twice, because its answer was lost, counts once", async () => {
@@ -664,9 +700,9 @@ test("the token goes to the remote alone, and to no address it redirects to", as
     },
     () => TOKEN,
   );
-  await expect(repository.prepare("main", host.remote.baseSha)).rejects.toThrow(
-    "could not be fetched",
-  );
+  await expect(
+    repository.prepare("main", host.remote.baseSha, false),
+  ).rejects.toThrow("could not be fetched");
   const basic = Buffer.from(`x-access-token:${TOKEN}`).toString("base64");
   expect(seen).toEqual([`remote Basic ${basic}`]);
 });
@@ -679,6 +715,7 @@ test("the owner's settings are read whole or not at all", async () => {
     committer: { name: "Jig", email: "jig@example.test" },
   };
   expect(parseSettings(JSON.stringify(good))).toEqual({
+    resolveThreads: [],
     ...good,
     approval: true,
     forge: { api: "https://api.github.com", git: "https://github.com" },

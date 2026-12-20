@@ -20,6 +20,9 @@ export interface PublisherSettings {
   /** A private file that holds the forge token and nothing else. */
   readonly tokenFile: string;
   readonly committer: { readonly name: string; readonly email: string };
+  /** Those of them whose review threads a repair round may resolve once it has
+   * replied. In every other one it only replies. */
+  readonly resolveThreads: readonly string[];
   /** Wait for the owner's approval of each pull request. On unless turned off. */
   readonly approval: boolean;
   /** Both addresses of one GitHub server, so that the repository it describes
@@ -32,7 +35,14 @@ export class SettingsProblem extends Error {
 }
 
 const GITHUB = "https://github.com";
-const FIELDS = ["repositories", "tokenFile", "committer", "approval", "server"];
+const FIELDS = [
+  "repositories",
+  "resolveThreads",
+  "tokenFile",
+  "committer",
+  "approval",
+  "server",
+];
 const SLUG = /^[a-z0-9-]{1,39}\/(?!\.{1,2}$)[a-z0-9._-]{1,100}$/;
 const PERSON = /^[^\p{Cc}<>]{1,128}$/u;
 
@@ -72,6 +82,7 @@ export function parseSettings(text: string): PublisherSettings {
   if (unknown !== undefined) return fail("field");
   const {
     repositories,
+    resolveThreads = [],
     tokenFile,
     approval = true,
     server = GITHUB,
@@ -82,6 +93,11 @@ export function parseSettings(text: string): PublisherSettings {
     !repositories.every((one) => typeof one === "string" && SLUG.test(one))
   )
     return fail("repositories");
+  if (
+    !Array.isArray(resolveThreads) ||
+    !resolveThreads.every((one) => repositories.includes(one))
+  )
+    return fail("resolveThreads");
   if (typeof tokenFile !== "string" || !isAbsolute(tokenFile))
     return fail("tokenFile");
   if (typeof approval !== "boolean") return fail("approval");
@@ -95,6 +111,7 @@ export function parseSettings(text: string): PublisherSettings {
     return fail("committer");
   return {
     repositories,
+    resolveThreads,
     tokenFile,
     approval,
     committer: { name, email },
