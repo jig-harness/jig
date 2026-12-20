@@ -3,6 +3,9 @@
 // and the administration that only the server's own account reaches.
 import { effectHandlers } from "../effects/handlers.ts";
 import { administration } from "./administration.ts";
+import type { HubHandler } from "../server/types.ts";
+import { controlHandlers, type RepositoryOfWork } from "../work/controls.ts";
+import { resultHandlers } from "../work/results.ts";
 import { hostAuth } from "./authentication.ts";
 import { type HubIdentityOptions, identityContext } from "./context.ts";
 import { hostHandlers } from "./hosts.ts";
@@ -13,16 +16,25 @@ import { viewerSessions } from "./viewer-sessions.ts";
 import { leaseHandlers, type OfferedTarget } from "../work/leases.ts";
 
 export interface HubHandlerOptions extends HubIdentityOptions {
+  /** Without it no viewer can see a work item, so none can stop one. */
+  readonly repositoryOf?: RepositoryOfWork;
   /** What an offer asks for. Without it this Hub grants no claim. */
   readonly offeredTarget?: (offerId: string) => OfferedTarget | undefined;
 }
 
 export async function createHubIdentity({
+  repositoryOf = () => undefined,
   offeredTarget = () => undefined,
   ...options
 }: HubHandlerOptions) {
   const context = identityContext(options);
   const viewers = await viewerSessions(context);
+  const { feed, auth } = viewerHandlers(context, viewers);
+  const controls: Readonly<Record<string, HubHandler>> = controlHandlers(
+    context,
+    viewers,
+    repositoryOf,
+  );
   return {
     auth: { ...hostAuth(context), ...viewers.auth },
     handlers: {
@@ -31,8 +43,10 @@ export async function createHubIdentity({
         ...hostHandlers(context),
         ...leaseHandlers({ ...context, offeredTarget }),
         ...effectHandlers(context),
+        ...resultHandlers(context),
       },
-      ...viewerHandlers(context, viewers),
+      auth: { ...auth, ...controls },
+      feed: { ...feed, ...controls },
     },
     administration: {
       ...administration(context),

@@ -199,7 +199,12 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     }
     const { workId, attempt } = grant;
     try {
-      await untilAnswered(() => hub.release(grant, reason), shutdown);
+      await untilAnswered(async () => {
+        // The worker may have exited while the Hub was unreachable. Replay its
+        // journaled proof before releasing the lease and its targets.
+        await ports.ledger?.recover();
+        await hub.release(grant, reason);
+      }, shutdown);
       log("released", { workId, attempt, reason });
     } catch (error) {
       // A fenced process leaves the lease to the one that comes after it.

@@ -25,6 +25,7 @@ const REFUSALS = {
     "The source revision conflicts with existing evidence",
   ],
   "incarnation-fenced": [409, "The caller incarnation is not active"],
+  "lease-lost": [409, "The caller does not hold this lease"],
   "lease-expired": [409, "The lease has lapsed"],
   "offer-expired": [409, "The offer has expired, was claimed or was withdrawn"],
   "attempt-closed": [409, "The attempt is closed"],

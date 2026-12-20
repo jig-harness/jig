@@ -99,6 +99,7 @@ describe.skipIf(
         "performed",
         "exited",
         "finish",
+        "recover",
       ]);
       const [reserved, finish] = ["perform", "finish"].map((name) =>
         world.calls().find(({ call }) => call === name),
@@ -217,6 +218,32 @@ describe.skipIf(
         [1, "settled"],
         [2, "settled"],
       ]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a Hub outage at worker exit keeps the proposal and settles the launch",
+    async () => {
+      planAgent(suite, STAYS);
+      await using world = await openExecutionHost(suite, "outage");
+      const loop = world.start();
+      await loop.event("following");
+      await world.offer();
+      await agentEvent(suite, "staying");
+      const port = Number(new URL(world.hub.pin.hubUrl).port);
+      await world.hub.restart(port, "reconcile", async () => {
+        for (const pid of agentPids(suite)) process.kill(pid, "SIGTERM");
+        await eventually("the saved proposal", () =>
+          world.calls().find(({ call }) => call === "finish"),
+        );
+      });
+      await loop.event("released");
+      expect(launchesOf(world)).toEqual([[1, "settled"]]);
+      expect(agentPids(suite)).toHaveLength(1);
+      expect(
+        world.calls().filter(({ call }) => call === "finish"),
+      ).toMatchObject([{ answer: { kind: "proposed" } }]);
     },
     SLOW,
   );

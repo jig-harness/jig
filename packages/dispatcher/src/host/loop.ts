@@ -10,6 +10,7 @@ import { endLeftover } from "./process.ts";
 import type { Held, Offer } from "./slot.ts";
 
 const RETRY_MS = 5_000;
+const RECOVER_MS = 60_000;
 
 type Feed = Awaited<ReturnType<HostPorts["hub"]["feed"]>>;
 
@@ -103,6 +104,13 @@ export async function runHost(
       current = takeOne(fresh);
   }
 
+  let nextRecovery = clock.now() + RECOVER_MS;
+  async function recoverIfIdle() {
+    if (current || clock.now() < nextRecovery) return;
+    await ports.ledger?.recover();
+    nextRecovery = clock.now() + RECOVER_MS;
+  }
+
   async function follow() {
     let cursor: string | null = null;
     let wasFree = false;
@@ -110,6 +118,7 @@ export async function runHost(
       const isFree = !current && !config.isPaused();
       // Offers that passed while the host took none may still be open.
       if (isFree && !wasFree) cursor = null;
+      await recoverIfIdle();
       wasFree = isFree;
       poll = new AbortController();
       const signal = AbortSignal.any([ending, poll.signal]);
