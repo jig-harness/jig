@@ -21,6 +21,7 @@ import {
   REPO_PARTITION,
   SECRETS,
   sourcesConfig,
+  until,
 } from "./hub-sources-fixture.ts";
 import { LOCATION } from "./source-bindings/github-registry.ts";
 
@@ -158,7 +159,13 @@ test("an owner without a configured registry is bound by the conventional one", 
     OWNER_TOKEN,
   );
   await using _running = hub.intake.start();
-  await hub.pass(() => hub.added.length === 2, 60_000);
+  // The initial binding starts immediately. Let its loopback requests finish
+  // without advancing the scripted clock that sets their deadlines.
+  await until(
+    "the initial source binding",
+    () => hub.added.length >= 2 || hub.defects.length > 0,
+    3_000,
+  );
   expect(hub.added).toEqual([REPO_PARTITION, ISSUE_PARTITION]);
   expect(hub.registry.fake.operations()).toContain(
     "GET repos/example-owner/.jig-hub-authority",

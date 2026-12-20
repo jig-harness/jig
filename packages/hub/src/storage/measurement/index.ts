@@ -34,7 +34,6 @@ import {
   readRows,
   readTotals,
 } from "./reads.ts";
-import { foldWorkResult, type WorkResult } from "./report.ts";
 import { expireTotals, trimEvidence } from "./retention.ts";
 import {
   foldReviewPage,
@@ -42,11 +41,6 @@ import {
   type ReviewPage,
   type ReviewResponse,
 } from "./review.ts";
-
-interface ReportedResult {
-  readonly hostId: string;
-  readonly result: WorkResult;
-}
 
 /** The attempt a host speaks for, if it held that attempt's lease. */
 function heldAttempt(
@@ -93,26 +87,6 @@ const settled = (tx: Queries, decide: () => void): Decision =>
 
 function recording(mutate: RecoveryMutation, clock: () => number) {
   return {
-    /** Keep what a host measured on an attempt it held. The payload has passed
-     * the contract's validator. */
-    recordWorkMeasurements({ hostId, result }: ReportedResult) {
-      identifier(hostId);
-      return mutate("work", [], (tx): Decision => {
-        const held = heldAttempt(tx, hostId, result);
-        if (!held.ok) return held;
-        const { target, generation } = held;
-        return settled(tx, () =>
-          foldWorkResult(tx, {
-            hostId,
-            target,
-            generation,
-            result,
-            receivedAtMs: clock(),
-          }),
-        );
-      });
-    },
-
     /** Count a charge whose account and work the caller has verified. */
     confirmCharge(charge: ConfirmedCharge) {
       checkCharge(charge);

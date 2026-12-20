@@ -114,6 +114,12 @@ export async function measuredHub(f: Fixture, clock: Clock = { ms: NOON }) {
   return helpersOf(hub, clock);
 }
 
+/** The end of an attempt takes one evaluation, and the next offer another. */
+const evaluationOf = (attempt: number) => 2 * attempt;
+
+/** Every report has a key of its own, also one that says the same again. */
+let reported = 0;
+
 export function helpersOf(hub: RecoveredHubStorage, clock: Clock) {
   const helpers = {
     hub,
@@ -200,7 +206,7 @@ export function helpersOf(hub: RecoveredHubStorage, clock: Clock) {
           offerId,
           target: work.workId,
           evidenceRevision: attempt,
-          evaluation: attempt,
+          evaluation: evaluationOf(attempt),
           remaining: 5,
           expiresAtMs: FOREVER,
           targets: [
@@ -230,7 +236,7 @@ export function helpersOf(hub: RecoveredHubStorage, clock: Clock) {
           workId: work.workId,
           offerId,
           expectedEvidenceRevision: attempt,
-          evaluationGeneration: attempt,
+          evaluationGeneration: evaluationOf(attempt),
           authorityGeneration: 1,
           id: `wire-${offerId}`,
           idempotencyKey: `claim-${offerId}`,
@@ -240,11 +246,24 @@ export function helpersOf(hub: RecoveredHubStorage, clock: Clock) {
       ).toMatchObject({ ok: true, changed: true });
     },
 
-    report: (work: Delivery, result: Partial<Result> = {}) =>
-      hub.recordWorkMeasurements({
+    report(work: Delivery, result: Partial<Result> = {}) {
+      const { runEvidence, ...sent } = resultOf(work, {
+        completedAtMs: clock.ms,
+        ...result,
+      });
+      reported += 1;
+      return hub.recordWorkResult({
+        id: `report-${reported}`,
+        authorityGeneration: 1,
+        nowMs: clock.ms,
         hostId: runner.hostId,
-        result: resultOf(work, { completedAtMs: clock.ms, ...result }),
-      }),
+        result: {
+          ...sent,
+          ...(runEvidence && { runEvidence }),
+          idempotencyKey: `report-${reported}`,
+        },
+      });
+    },
 
     /** Let upkeep run until it has nothing left to do. */
     async settle() {

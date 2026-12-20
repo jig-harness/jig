@@ -57,7 +57,7 @@ With `"authMode": "front"` or `"both"`, also name a `frontSecretFile`: at least
 32 printable characters that only the trusted front knows. The front sends them
 as `X-Jig-Front-Secret`, with the identity it verified as `X-Jig-Viewer`, and
 drops both headers from what a browser sent. In `front` mode leave out the
-`auth` listener.
+`auth` listener. The [Tailscale front](../front/README.md) is one such front.
 
 Create the database's parent directory with write access for the service
 account. Provision the local database once, then start the foreground process.
@@ -262,6 +262,58 @@ held the prior grant has applied the new one. If the command fails with
 `recovery-paused`, the revocation may already be recorded and is not confirmed:
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
+
+## Publish what an attempt made
+
+An agent must not be able to push, or to choose where its work goes. So an
+attempt ends with two files, a patch and the text of a pull request, and a
+separate part of the dispatcher, the publisher, does the rest with a credential
+the agent never sees. It checks both files against what the harness measured,
+makes the patch one commit on the commit the attempt started from, pushes it as
+the new branch `jig/issue-<number>-<attempt>` and opens one draft pull request
+to the default branch. The host names the branch; the name the agent proposes
+is not used.
+
+The publisher never pushes to another repository, to the default branch or to
+a branch that exists, and it never forces a push. Each of its two steps is
+recorded before it starts. After a crash it looks for a step that may have
+happened, and does not repeat one. If it cannot find it, a person decides.
+
+The dispatcher does not start attempts yet, so nothing calls the publisher
+on an installed host yet. Its settings are one private file (`chmod 600`),
+`publisher.json` in the dispatcher's directory:
+
+```json
+{
+  "repositories": ["acme/app"],
+  "tokenFile": "/home/builder/.jig/forge-token",
+  "committer": { "name": "Builder", "email": "builder@example.com" }
+}
+```
+
+`tokenFile` is a private file that holds one GitHub token. Give the token write
+access to the contents and pull requests of these repositories and nothing
+else. `server`, such as `https://github.example.com`, names a GitHub Enterprise
+server.
+
+Unless the settings say `"approval": false`, the publisher waits for the
+owner of the host before each push. A push can start the repository's CI with
+the new code, so look at the changed files first:
+
+| On the host | What it does |
+| --- | --- |
+| `proposals` | Lists what waits: repository, branches, title, text, changed files, and a command that shows the commit. |
+| `approve <id>` | Approves exactly that commit and text. |
+
+The host reports the proposal, the tokens used and the end of the attempt to
+the Hub with `work.result`. The Hub gives a repeated report the answer it gave
+first. It keeps the report of an attempt that is already over, but that report
+changes nothing about the work. An attempt that a person must look at ends as
+`refused` and holds its work until someone releases it.
+
+A comment on the issue while the attempt runs does not stop it. A change to the
+facts the Hub keeps about the issue, such as its state, labels or assignee,
+does.
 
 ## Let a viewer in
 
@@ -916,15 +968,14 @@ access and recovery using generated counterexamples.
 
 To compare two ways of working later, the Hub has to record the facts now. It
 keeps what its hosts and sources report about runs, reviews, checks, merges and
-cost, and stores daily and monthly totals of them. No view shows them yet: the
-operations below are what the request handlers are to call. The
+cost, and stores daily and monthly totals of them. No view shows them yet. The
 [fact matrix](../../design/hub-storage/fact-matrix.md) names every fact and
 the ones that nobody reports.
 
 | Facts | Recorded by |
 | --- | --- |
 | Workflow steps, required pull requests, reviews, merges and check states | The [source intake](#signed-source-intake), with the read that found them |
-| Runs, with their tokens, applied context, learning signals, check receipts and reported charges | `recordWorkMeasurements`, or `foldWorkResult` in a decision that accepts the result |
+| Runs, with their tokens, applied context, learning signals, check receipts and reported charges | `recordWorkResult`, with the [report of an attempt](#publish-what-an-attempt-made) |
 | Confirmed charges | `confirmCharge`, for a caller that has verified the account and the work |
 | Findings and threads of a review | `recordReviewPage` |
 | What a worker proposed for each finding and thread | `recordReviewResponse` |
@@ -993,8 +1044,9 @@ facts once it is restored.
 
 ### Limits of the measurements
 
-- Nothing calls the recording operations for hosts and reviews yet, so a
-  running Hub measures only what its sources report.
+- Nothing calls the recording operations for reviews yet, and the dispatcher
+  does not start attempts yet. So a running Hub measures what its sources
+  report, and runs as soon as a host sends them.
 - No producer of bills exists, so confirmed spend stays withheld. Reported
   charges are a measure of their own.
 - A source account is not mapped to a Hub principal. The fact keeps the account

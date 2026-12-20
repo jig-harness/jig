@@ -345,6 +345,61 @@ function observationMatchesDelta(
   }
 }
 
+/** The facts of the trusted, complete read committed at this watermark,
+ * without the time and revision at which it was read. */
+function trackerFacts(
+  tx: Queries,
+  p: string,
+  target: string,
+  watermark: number,
+): string | undefined {
+  const obligation = first<{ delta: string }>(
+    tx,
+    sql`SELECT delta FROM invalidation
+    WHERE p=${p} AND target=${target} AND watermark=${watermark}`,
+  );
+  const delta = decodeSourceDelta(parseStoredJson(obligation?.delta));
+  if (
+    delta?.kind !== "tracker" ||
+    delta.trust !== "trusted" ||
+    delta.coverage !== "complete" ||
+    !backedByTrustedObservation(tx, p, target, delta)
+  )
+    return undefined;
+  return first<{ facts: string }>(
+    tx,
+    sql`SELECT json_remove(details,'$.observation.observedAtMs','$.observation.sourceRevision') AS facts
+    FROM observation WHERE p=${p} AND source='tracker' AND binding=${target}
+      AND event_id IN (${observationEntity("trusted", delta.entity)},${delta.entity})
+      AND revision=${delta.sourceRevision}
+    ORDER BY (event_id=${delta.entity}) LIMIT 1`,
+  )?.facts;
+}
+
+/**
+ * Whether work that has started may go on. The source must be as fully read as
+ * for an offer, but a newer read of the same tracker item that states the same
+ * facts, as after a comment, changes nothing the work was admitted on.
+ */
+export function startedEvidenceMatches(
+  tx: Queries,
+  input: SourcePosition,
+): boolean {
+  if (sourceEvidenceMatches(tx, input)) return true;
+  const { partition, target, watermark } = input;
+  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
+  if (
+    current <= watermark ||
+    !sourceEvidenceMatches(tx, { partition, target, watermark: current })
+  )
+    return false;
+  const admitted = trackerFacts(tx, partition, target, watermark);
+  return (
+    admitted !== undefined &&
+    admitted === trackerFacts(tx, partition, target, current)
+  );
+}
+
 export function sourceEvidenceMatches(
   tx: Queries,
   input: SourcePosition,

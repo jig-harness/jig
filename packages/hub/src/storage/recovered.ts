@@ -68,6 +68,7 @@ import {
   readPosition,
   recoverDatabase,
 } from "./recover.ts";
+import { resultOperations } from "./result.ts";
 import { settlementOperations } from "./settlement.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { sourceReadOperations } from "./source-reads.ts";
@@ -449,7 +450,10 @@ export async function recoverHubStorage(
   );
   const decisions = Object.assign(
     work,
-    claimOperations(writer.mutate, now),
+    Object.assign(
+      claimOperations(writer.mutate, now),
+      resultOperations(writer.mutate, now),
+    ),
     controlOperations(writer.mutate, read, writer.serving, now, (failure) =>
       diagnose(options.onFailure, failure, appliedEntry(read, "work")),
     ),

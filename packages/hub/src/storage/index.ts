@@ -77,6 +77,11 @@ export { burnAttestationBytes } from "@jig/protocol/effect-journal";
 export type { BurnTip } from "./burn.ts";
 export type { BurnSettlement, EffectSettlement } from "./settlement.ts";
 export type { EffectEvidence } from "./evidence.ts";
+export type {
+  HostWorkResult,
+  WorkResult,
+  WorkResultReceipt,
+} from "./result.ts";
 export type { RequestReason } from "./request-reason.ts";
 export type {
   StoredViewerRequest,
@@ -115,5 +120,4 @@ export type {
   MeasuredValue,
   PeriodQuery,
 } from "./measurement/reads.ts";
-export { type AcceptedResult, foldWorkResult } from "./measurement/report.ts";
 export type { ReviewPage, ReviewResponse } from "./measurement/review.ts";

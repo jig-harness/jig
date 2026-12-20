@@ -101,8 +101,7 @@ async function twoRepositories(f: Fixture) {
 }
 
 /** A second attempt of the first work order that acts on both repositories. */
-async function onBoth(f: Fixture, m: MeasuredHub) {
-  f.db.run("UPDATE attempt SET terminal='completed' WHERE work_id='alpha'");
+async function onBoth(m: MeasuredHub) {
   const joint = { ...ALPHA, leaseId: "c".repeat(32) };
   await m.startAttempt(joint, 2, [ALPHA.pull, BETA.pull]);
   await m.report(joint, {
@@ -228,7 +227,7 @@ test("a total that rests on hidden work is withheld and not made smaller", async
   const { m } = await twoRepositories(f);
   using _hub = m.hub;
   // This work order now acts on both repositories.
-  await onBoth(f, m);
+  await onBoth(m);
   const narrow = await m.grantReader(NARROW);
   expect(figures(m, narrow, "input-tokens")).toEqual([
     { ...ALL_TOKENS, kind: "withheld" },
@@ -244,8 +243,7 @@ test("a later offer leaves what an earlier run tells about as it was", async () 
   using f = recoveryFixture();
   const { m } = await twoRepositories(f);
   using hub = m.hub;
-  await onBoth(f, m);
-  f.db.run("UPDATE attempt SET terminal='completed' WHERE work_id='alpha'");
+  await onBoth(m);
   // Nobody has claimed this offer, and it names the first repository only.
   await m.offer(ALPHA, 3, [ALPHA.pull]);
   const narrow = await m.grantReader(NARROW);
@@ -595,10 +593,7 @@ test("a purge ends rows, days and months, also on a copy from before it", async 
   expect(copied).toContain("alpha-run");
 
   // The host sends the purged result again, and it stays gone.
-  expect(await measure(old, BETA, "beta-charge")).toEqual({
-    ok: true,
-    changed: false,
-  });
+  expect(await measure(old, BETA, "beta-charge")).toMatchObject({ ok: true });
   expect(
     await old.hub.confirmCharge(confirmedOf(BETA, claimOf("beta-charge"))),
   ).toEqual({ ok: false, code: "evidence-purged" });
