@@ -623,11 +623,17 @@ write and checks both parents on read-back. If the base moves between the read
 and the write, read-back can detect it after the merge.
 
 An unanswered send stays in Verifying. The publisher reads the pull request
-and its merge commit to settle it. A contradictory result keeps the repository
-paused for a person. After checking the result on GitHub, a Hub administrator
-can release the repository by running `jig hub resolve-effect CONFIG REQUEST_ID
+and its merge commit to settle it. A contradictory result keeps that base
+branch paused for a person. After checking the result on GitHub, a Hub
+administrator can release the branch by running `jig hub resolve-effect CONFIG REQUEST_ID
 --merge-contradiction --checked "what GitHub showed"`. This records the
 acknowledgment and never authorizes another send for that wish.
+
+Merges into one base branch go one at a time. After a merge the next request
+needs a fresh read of the new base. If someone resets the branch to a commit
+that a dashboard merge already replaced, its pull requests keep waiting for
+fresh facts. Any new commit on the branch frees them, such as one merge on
+GitHub.
 
 Unless the settings say `"approval": false`, the publisher waits for the
 owner of the host before each push. A push can start the repository's CI with

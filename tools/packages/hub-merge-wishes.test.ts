@@ -1252,4 +1252,22 @@ test("an uncertain merge blocks only its base and the next press needs the new c
   expect(changed?.button).toBe("merge");
   const reconfirmed = await add(9, "main", newBase);
   expect(await reserve(reconfirmed)).toMatchObject({ status: 200 });
+
+  // A base reset to the commit that a merge here replaced stays blocked. Any
+  // new commit on the branch frees it.
+  const twelfth = "pull:github.com:1001:12";
+  const buttonAt = async (base: string) => {
+    scratch.advance(1);
+    await keep(hub, scratch.clock.now(), {
+      prNumber: 12,
+      base,
+      paths: ["widget.ts"],
+    });
+    return (await show(hub, headers, [twelfth])).items[0];
+  };
+  expect(await buttonAt(BASE)).toMatchObject({
+    button: "none",
+    waitsFor: ["evidence"],
+  });
+  expect((await buttonAt("e".repeat(40)))?.button).toBe("merge");
 });
