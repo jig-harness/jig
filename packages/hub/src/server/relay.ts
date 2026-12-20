@@ -1,5 +1,6 @@
 import type { IncomingMessage } from "node:http";
 import type { DispatchContext } from "./dispatch.ts";
+import { quarantineEnd } from "./quarantine.ts";
 import { RequestRefusal } from "./refusal.ts";
 import type { ReplyFrame } from "./reply.ts";
 import type { HubListener, HubOptions } from "./types.ts";
@@ -46,13 +47,10 @@ async function readiness(context: DispatchContext, peer: string | undefined) {
 /** A quarantined Hub serves, so it stays ready; this says why it admits no
  * work, and until when. */
 function holdNotice(context: DispatchContext): string {
-  const { active, endsAtMs } = context.quarantine();
-  if (!active) return "";
-  const until =
-    endsAtMs === null
-      ? "restored effects are settled or escalated"
-      : Temporal.Instant.fromEpochMilliseconds(endsAtMs).toString();
-  return `\nquarantine-active until ${until}`;
+  const state = context.quarantine();
+  return state.active
+    ? `\nquarantine-active until ${quarantineEnd(state)}`
+    : "";
 }
 
 function viewerAsset(

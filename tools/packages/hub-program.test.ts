@@ -31,15 +31,30 @@ import { sendRequest } from "./hub-server-wire.ts";
 
 test("the installed Hub checks the entire configuration before opening storage", async () => {
   await withProgram(async ({ config, run }) => {
+    const front = (name: string, secret: string) => {
+      const frontSecretFile = `${config.databasePath}.${name}`;
+      writeFileSync(frontSecretFile, secret, { mode: 0o600 });
+      return { authMode: "both", frontSecretFile };
+    };
+    const trusted = front("front", "f".repeat(32));
     for (const override of [
       { authMode: undefined },
+      { authMode: "both" },
+      { ...trusted, authMode: "hub" },
+      { ...trusted, frontSecretFile: "front" },
       { unexpected: true },
       { listeners: { ...config.listeners, extra: {} } },
     ]) {
       run("start", override, "invalid-configuration");
       run("provision", override, "invalid-configuration");
     }
+    const short = front("short", "f".repeat(31));
+    run("start", short, "invalid-configuration");
+    chmodSync(trusted.frontSecretFile, 0o640);
+    run("start", trusted, "insecure-secret-file");
+    chmodSync(trusted.frontSecretFile, 0o600);
     run("start", {}, "unprovisioned-database");
+    run("start", trusted, "unprovisioned-database");
     run(
       "provision",
       { databasePath: `${config.databasePath}/missing.sqlite` },
@@ -173,7 +188,9 @@ test.skipIf(!postgres)(
           const endsAtMs = Date.parse(until?.[1] ?? "");
           expect(endsAtMs - clock.now()).toBeGreaterThan(holdMs - 60_000);
           expect(endsAtMs - clock.now()).toBeLessThanOrEqual(holdMs);
-          expect(await enrollment(host).refusedJoin()).toMatch(held503);
+          const programs = enrollment(host);
+          expect(await programs.refusedJoin()).toMatch(held503);
+          await programs.refusedGrants();
           // A second start on the same ports and database refuses before it
           // moves the fence, so the running hub still signs and reports ready.
           const fence = await readFenceToken(postgres ?? "");
@@ -302,7 +319,9 @@ test.skipIf(!postgres)(
         clock.set(0);
         await ready(feed);
         // A host enrolled on a database that already served one Hub.
-        await enrollment(host).walk();
+        const programs = enrollment(host);
+        await programs.walk();
+        await programs.walkViewer(new URL(feed).origin);
       });
       await serve(async ({ host }) => {
         const programs = enrollment(host);
