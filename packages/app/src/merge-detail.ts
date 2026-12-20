@@ -210,7 +210,7 @@ export function mergeImpact(
         ? h(
             "p",
             "",
-            `Recheck ${branch} of ${row.repoId} after the merge. The Hub does not report which files a change touches yet.`,
+            `${known ? "" : "The live view does not follow this pull request, so there may be more. "}Recheck ${branch} of ${row.repoId} after the merge. The Hub does not report which files a change touches yet.`,
           )
         : undefined,
     ),

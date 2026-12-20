@@ -203,6 +203,10 @@ function sizeOf({ additions, deletions }: ViewerRowUpdate) {
       );
 }
 
+/** Passing over rows with a held key asks the Hub only where it rests. */
+const STEADY_MS = 150;
+const steady = () => new Promise((resolve) => setTimeout(resolve, STEADY_MS));
+
 export class WorkDetail {
   readonly root = h("aside", "work-detail");
   readonly #body = h("div", "detail-body");
@@ -221,6 +225,8 @@ export class WorkDetail {
   #route: Route = { section: "work" };
   #pick = "";
   #id: string | undefined;
+  /** When the last details were asked for. */
+  #asked = Number.NEGATIVE_INFINITY;
   #key = "";
 
   constructor(viewer: LiveViewer, actions: WorkActions) {
@@ -289,8 +295,14 @@ export class WorkDetail {
   #request(id: string): void {
     const controller = new AbortController();
     this.#showSignal = controller;
-    void this.#viewer
-      .show(id, controller.signal)
+    const asked = performance.now();
+    const held = asked - this.#asked < STEADY_MS;
+    this.#asked = asked;
+    void (held ? steady() : Promise.resolve())
+      .then(() => {
+        controller.signal.throwIfAborted();
+        return this.#viewer.show(id, controller.signal);
+      })
       .then((show) => {
         if (controller.signal.aborted) return;
         this.#showSignal = undefined;

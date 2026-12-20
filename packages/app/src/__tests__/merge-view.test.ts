@@ -156,6 +156,11 @@ test("an issue ranks only the pull requests that answer it", () => {
   // The most urgent one counts, whichever comes first.
   expect(rankOf("second", "third")).toBe(2);
   expect(rankOf("elsewhere")).toBeUndefined();
+  // A key that went to another issue says nothing of this one.
+  const moved = { ...link("first"), issueId: "I_99" };
+  expect(
+    candidate(pull(1, { linkedIssues: [moved] }), "ready", all).priority,
+  ).toBeUndefined();
 });
 
 test("what is ready is suggested in order, and the rest is tracked below", async () => {
@@ -449,4 +454,11 @@ test("what stands beside one the live view does not follow is unknown", () => {
   expect(impact.querySelector(".merge-after")?.textContent).toContain(
     "The live view does not follow this pull request.",
   );
+  // One that is known does not make the list complete.
+  const partly = h(
+    "div",
+    "",
+    ...mergeImpact(pull(1), new Map([["w2", pull(2)]]), NOW),
+  );
+  expect(partly.textContent).toContain("so there may be more.");
 });

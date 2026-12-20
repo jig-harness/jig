@@ -26,7 +26,8 @@ function answers(pull: ViewerRowUpdate, issue: ViewerRowUpdate): boolean {
     return linked.some(
       (link) =>
         link.trackerInstanceId === issueRef.trackerInstanceId &&
-        link.namespace === issueRef.namespace,
+        link.namespace === issueRef.namespace &&
+        link.issueId === issueRef.issueId,
     );
   return (
     repoId === pull.repoId && (!!linked?.length || pull.issueKey === issueKey)
