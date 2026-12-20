@@ -7,6 +7,7 @@ import type { WorkRequest } from "../viewer/work-requests.ts";
 import type {
   BridgeFailureCode,
   ChatActionAttribution,
+  ChatActionReceipt,
   SlackActionPayload,
   SlackBridgeConfig,
   SlackDecisionAction,
@@ -46,6 +47,28 @@ export function escapeSlackReply(text: string): string {
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
+}
+
+// The same limit the viewer commands state: the Hub signals no host yet, so a
+// hold or stop must not read as if it interrupted anything.
+const RUNNING = "It does not interrupt work that is already running.";
+const RECORDED_NOTES: Record<SlackWorkAction["kind"], string> = {
+  "work.hold": `The hold blocks new work until someone releases it. ${RUNNING}`,
+  "work.stop": `The stop blocks new work until a person releases it. ${RUNNING}`,
+  "work.release":
+    "The Hub may consider this work again. It may not start at once.",
+  "work.retry": "The Hub checks this work again. It may not start at once.",
+};
+
+/** The private reply to a person whose action the Hub recorded. */
+export function recordedReply(
+  result: ChatActionReceipt,
+  workId: string,
+): string {
+  const recorded = `Recorded request ${escapeSlackReply(result.receipt.requestId)} for ${escapeSlackReply(workId)}.`;
+  return result.kind === "work-request"
+    ? `${recorded} ${RECORDED_NOTES[result.requestKind]}`
+    : recorded;
 }
 
 function validToken(value: unknown): value is string {

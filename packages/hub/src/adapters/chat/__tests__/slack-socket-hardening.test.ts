@@ -133,6 +133,44 @@ describe("Slack Socket Mode connection resilience", () => {
     }
   });
 
+  test("a start that fails leaves no reconnect running behind it", async () => {
+    let opens = 0;
+    const server: ReturnType<typeof Bun.serve> = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        if (new URL(request.url).pathname !== "/api/apps.connections.open")
+          return new Response("no upgrade", { status: 400 });
+        opens += 1;
+        return Response.json({
+          ok: true,
+          url: `ws://127.0.0.1:${server.port}/socket`,
+        });
+      },
+    });
+    const events: string[] = [];
+    try {
+      const result = await startSlackSocketModeClient({
+        appToken: TOKEN,
+        bridge,
+        apiBaseUrl: `http://127.0.0.1:${server.port}/api`,
+        allowLoopbackHttp: true,
+        reconnectDelayMs: 1,
+        maxReconnectAttempts: 2,
+        onDiagnostic: (event) => events.push(`${event.phase}:${event.code}`),
+      });
+      expect(result.ok).toBe(false);
+      // A stray loop would ask for a second socket URL at once.
+      await Bun.sleep(100);
+      expect(opens).toBe(1);
+      expect(events.filter((event) => event.startsWith("disconnect"))).toEqual(
+        [],
+      );
+    } finally {
+      server.stop(true);
+    }
+  });
+
   test("a socket that never completes its handshake fails startup instead of hanging", async () => {
     const silent = Bun.listen({
       hostname: "127.0.0.1",

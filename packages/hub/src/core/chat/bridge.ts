@@ -29,6 +29,7 @@ import {
   checkRepoScope,
   escapeSlackReply,
   mapViewerFailure,
+  recordedReply,
   toViewerAccess,
   toWorkRequest,
   validateActionShape,
@@ -360,7 +361,7 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
       {
         ok: true,
         requestId: result.receipt.requestId,
-        text: `Recorded request ${escapeSlackReply(result.receipt.requestId)} for ${escapeSlackReply(envelope.action.workId)}.`,
+        text: recordedReply(result, envelope.action.workId),
       },
       signal,
       options.onDiagnostic,

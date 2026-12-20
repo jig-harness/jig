@@ -447,29 +447,6 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
       "INSERT INTO partition_head VALUES ('directory', 'directory', 0, NULL, NULL), ('work', 'work', 0, NULL, NULL)",
     );
     const clock = createScriptedClock({ wallMs: 1_700_000_000_000 });
-    let seq = 0;
-    let lastDigest = EMPTY_RECOVERY_CHECKPOINT.digest;
-    const fence: RecoveryFence = {
-      instanceId: "hub-ssrf-1",
-      coordinatorFenceToken: 1,
-      recoveryEpoch: 1,
-    };
-    const recovery: RecoveryLogPort = {
-      async append(input) {
-        seq += 1;
-        const digest = digestBytes(
-          new TextEncoder().encode(`${lastDigest}:${seq}:${input.opId}`),
-        );
-        lastDigest = digest;
-        return { ok: true, value: { seq, digest } };
-      },
-      async readTail() {
-        return {
-          ok: true,
-          value: { entries: [], head: { seq, digest: lastDigest } },
-        };
-      },
-    };
     const linkStore = createSqliteChatLinkStore(db);
     await linkStore.upsertLink(
       {
@@ -482,25 +459,22 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
       },
       new AbortController().signal,
     );
-    const workStore = createSqliteViewerWorkStore({
-      database: db,
-      recovery,
-      fence: () => fence,
-      nowMs: () => clock.wallMs(),
-      withWriters: async (_s, task) => task(),
-      verifyAccess: () => succeed(undefined),
-      readWork: () =>
-        succeed({
-          repoId: "sample/widgets",
-          evidenceRevision: 5,
-          activeAttempt: null,
-          held: false,
-          humanStopped: false,
-          remainingRetries: 3,
-        }),
-      applyControl: () => undefined,
-      pause: () => undefined,
-    });
+    const { store } = createScriptedWorkStore(
+      new Map([
+        [
+          "work-9",
+          {
+            repoId: "sample/widgets",
+            evidenceRevision: 5,
+            activeAttempt: null,
+            held: false,
+            humanStopped: false,
+            remainingRetries: 3,
+          },
+        ],
+      ]),
+      () => clock.wallMs(),
+    );
     const bridge = createSlackActionBridge({
       membershipVerifier: FULL_MEMBER,
       config: {

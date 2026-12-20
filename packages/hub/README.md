@@ -401,7 +401,10 @@ Slack actions (`OP-EXT-02`, `chat.slack.action`) are built as separate paths:
   `buttons`, `attachments`). Deduplicates delivery once per
   `(destination, occurrence)` in the Hub's `pending_delivery` table and sends
   through `governedCall` under the circuit breaker, shared outbound budget, and
-  a 5-second default deadline without storing or returning the webhook URL.
+  a 5-second default deadline without storing or returning the webhook URL. It
+  posts only to Slack's webhook hosts and follows no redirect. A post whose
+  outcome is unknown is not sent again, but a Hub that dies between a post and
+  its stored receipt sends that one notice again.
 - **Slack Socket Mode action bridge (`createSlackActionBridge`,
   `createSqliteChatLinkStore`, `createSqliteInteractionJournal`,
   `startSlackSocketModeClient`).** Opens an outbound Socket Mode WebSocket via
@@ -411,6 +414,10 @@ Slack actions (`OP-EXT-02`, `chat.slack.action`) are built as separate paths:
   `ChatActorDirectory` port. Admits each interaction durably before acknowledging
   within Slack's 3-second budget and turns each verified interaction—including
   redeliveries—into one checked Hub request receipt (`OP-VIEW-09`–`OP-VIEW-12`
-  or the named bridge decision port under ADR-0022). Live directory grants,
+  or the named bridge decision port under ADR-0022). The recorded request names
+  the linked principal as its actor, and its retry key names the workspace and
+  the interaction. The private reply states the limits a viewer command states:
+  a hold or stop does not interrupt running work. The links and the interaction
+  journal are not in the recovery log yet. Live directory grants,
   source-raised notices, owner-duty notice routing (`OP-HOST-10`), and program
   mounting plug into these ports as their upstream waves land.

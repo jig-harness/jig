@@ -1,9 +1,10 @@
 // Scope: outbound HTTPS Slack Incoming Webhook transport adapter for OP-EXT-01.
-// Enforces TLS (with an explicit loopback-only opt-in for local fake-Slack
+// Posts only to Slack's webhook hosts over TLS (with an explicit loopback-only opt-in for local fake-Slack
 // tests), forbids HTTP redirects, bounds every request by the governed deadline,
 // maps HTTP 429 `Retry-After` to `quota-wait` (deferring the occurrence in
 // `pending_delivery` without tripping the circuit breaker), and never returns
 // the secret webhook URL in any result, diagnostic, or error.
+import { LOOPBACK_HOSTS, SLACK_HOOK_HOSTS } from "./slack-hosts.ts";
 import { assertReadOnlyPayload } from "../../core/chat/notify-render.ts";
 import type {
   SlackWebhookSendResult,
@@ -21,7 +22,6 @@ export interface SlackWebhookTransportOptions {
   }) => void;
 }
 
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "[::1]", "localhost"]);
 /** Upper bound on honoured `Retry-After` delays (1 hour) to avoid overflow or unbounded deferral. */
 const MAX_RETRY_AFTER_MS = 3_600_000;
 
@@ -57,7 +57,7 @@ function parseWebhookUrl(
   if (!URL.canParse(raw)) return null;
   const parsed = new URL(raw);
   if (parsed.username !== "" || parsed.password !== "") return null;
-  if (parsed.protocol === "https:") {
+  if (parsed.protocol === "https:" && SLACK_HOOK_HOSTS.has(parsed.hostname)) {
     return { url: parsed.toString(), host: parsed.host };
   }
   if (

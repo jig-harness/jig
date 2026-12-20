@@ -11,6 +11,7 @@ import type {
   SlackInteractionResponder,
 } from "../../core/chat/bridge-types.ts";
 import { type Outcome, failed, ok } from "../../core/outcome.ts";
+import { LOOPBACK_HOSTS, SLACK_HOOK_HOSTS } from "./slack-hosts.ts";
 
 function parseJson(body: string): unknown {
   try {
@@ -55,11 +56,6 @@ const DEFAULT_SLACK_API = "https://slack.com/api";
 const DEFAULT_OPEN_TIMEOUT_MS = 10_000;
 const DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "[::1]", "localhost"]);
-const SLACK_RESPONSE_HOSTS = new Set([
-  "hooks.slack.com",
-  "hooks.slack-gov.com",
-]);
 
 function safeErrorCode(error: unknown): string {
   if (error instanceof Error) {
@@ -113,10 +109,7 @@ function allowedResponseUrl(
   if (!URL.canParse(raw)) return null;
   const parsed = new URL(raw);
   if (parsed.username !== "" || parsed.password !== "") return null;
-  if (
-    parsed.protocol === "https:" &&
-    SLACK_RESPONSE_HOSTS.has(parsed.hostname.toLowerCase())
-  ) {
+  if (parsed.protocol === "https:" && SLACK_HOOK_HOSTS.has(parsed.hostname)) {
     return parsed.toString();
   }
   if (
@@ -452,6 +445,8 @@ export async function startSlackSocketModeClient(
     options.handshakeTimeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS,
   );
   let reconnecting = false;
+  /** The caller holds a handle only after the first open, so only then may a loss reconnect. */
+  let opened = false;
   let socket: WebSocket | null = null;
   const inFlight = new Set<Promise<unknown>>();
 
@@ -500,7 +495,7 @@ export async function startSlackSocketModeClient(
   }
 
   function scheduleReconnect(reason: string): void {
-    if (stopped || reconnecting) return;
+    if (stopped || reconnecting || !opened) return;
     reconnecting = true;
     report("disconnect", reason);
     trackTask(
@@ -630,7 +625,7 @@ export async function startSlackSocketModeClient(
     }
     socket = ws;
 
-    const opened =
+    const handshake =
       Promise.withResolvers<Outcome<void, SlackSocketModeErrorCode>>();
     const handshakeTimer = setTimeout(() => {
       report("connect", "handshake-timeout");
@@ -640,21 +635,22 @@ export async function startSlackSocketModeClient(
       } catch {
         // Socket already closed.
       }
-      opened.resolve(failed("dependency-unavailable"));
+      handshake.resolve(failed("dependency-unavailable"));
     }, handshakeTimeoutMs);
     ws.addEventListener("open", () => {
       clearTimeout(handshakeTimer);
-      opened.resolve(ok(undefined));
+      opened = true;
+      handshake.resolve(ok(undefined));
     });
     ws.addEventListener("error", () => {
       clearTimeout(handshakeTimer);
       report("connect", "socket-error");
-      opened.resolve(failed("dependency-unavailable"));
+      handshake.resolve(failed("dependency-unavailable"));
     });
     ws.addEventListener("close", () => {
       clearTimeout(handshakeTimer);
       // A close before open settles the pending attempt (no-op once settled).
-      opened.resolve(failed("dependency-unavailable"));
+      handshake.resolve(failed("dependency-unavailable"));
       if (!stopped && socket === ws && !reconnecting) {
         scheduleReconnect("socket-closed");
       }
@@ -663,11 +659,15 @@ export async function startSlackSocketModeClient(
       handleMessage(ws, String(event.data));
     });
 
-    return opened.promise;
+    return handshake.promise;
   }
 
   const connected = await connect();
-  if (!connected.ok) return connected;
+  if (!connected.ok) {
+    stopped = true;
+    controller.abort();
+    return connected;
+  }
 
   return ok({
     async stop() {
