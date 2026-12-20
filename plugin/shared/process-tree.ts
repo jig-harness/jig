@@ -224,7 +224,10 @@ function operation(control: ProcessTreeControl = {}) {
     remaining,
     snapshot,
     pause,
-    kill: control.kill ?? process.kill.bind(process),
+    kill:
+      control.kill ??
+      ((pid: number, signal?: NodeJS.Signals | number) =>
+        process.kill(pid, signal)),
     registry:
       control.registrySnapshot ??
       ((dir: string) => {

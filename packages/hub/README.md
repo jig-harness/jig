@@ -179,7 +179,7 @@ signing key, authentication adapters and operation handlers. Before calling
 it, the supervisor must measure the installed package independently of the
 approved package digest, supply the digest of the verified release manifest,
 read the database schema version and verify the local and external recovery
-checkpoints and quarantine status. Startup compares that evidence before
+checkpoints. Startup compares that evidence before
 binding any listener. `startHub` returns an [Outcome](../../docs/adr/ADR-0012-failures-as-values.md)
 with a running server in `value` on success or a `failure` with `code` and
 `reason`. A bind failure closes every listener opened during that startup.
@@ -278,6 +278,38 @@ then replays missing decisions in their original order under one SQLite writer
 lock. A restore also advances the epoch and records the quarantine deadline.
 The supervisor completes the [restore sequence](../../design/hub-protocol/ordering-and-recovery.md#restore-fence-recovery-epoch-and-reopening-predicate)
 before reopening admissions.
+
+Storage and the server answer from one quarantine rule, evaluated on each
+request. With the recovered storage as `startHub`'s `authority`, admissions
+stay closed until the deadline has passed and every restored effect has a
+disposition. A restored effect is one consumed before the deadline. It holds
+admissions while it is possibly started, possibly sent or running, and
+settling or escalating it releases them without a restart. An unconsumed
+reservation expires within the quarantine, and an effect consumed after
+reopening never closes admissions again. A backup written under a faster clock
+moves the deadline past its latest outstanding effect or reservation, so
+admissions wait for that time.
+
+Only the host that consumed an effect can settle or escalate it, and only
+while its grant is enabled and unexpired. A restored effect of a host whose
+grant was revoked or has expired therefore holds admissions until a newer
+enabled grant is applied and that host settles or escalates it. A restored
+effect of a host that never returns holds them until an administrator can
+resolve it, which this package does not yet offer. Until admissions reopen,
+the Hub also refuses every other host operation that does not settle, release
+or report, including credential refresh and a leave. Do not edit the
+database to release an effect.
+
+`epoch.current` reports the same state. It gives no end time once only a
+restored effect holds admissions. During the quarantine the Hub answers
+`lease.renew` itself, with `quarantine-active` for every lease, and extends
+none. Without an `authority`, the server applies only the deadline in the
+startup evidence.
+
+The Hub does not check the last condition of the restore sequence, verified
+source authority. Before opening any listener, the supervisor must advance the
+[authority generation](../../GLOSSARY.md#authority-generation) and verify it
+for every bound repository and tracker.
 
 The database must be newly provisioned and migrated, with every partition at
 sequence zero, or already opened by `recoverHubStorage`. Recovery cannot verify

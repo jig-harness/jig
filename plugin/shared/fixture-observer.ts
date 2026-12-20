@@ -1,10 +1,10 @@
 /** Bounded Jig ownership probes inspect membership without becoming fixture workload. */
-const key = Symbol.for("jig.fixture-observer");
-const globals = globalThis as typeof globalThis & {
-  [key: symbol]: { depth: number } | undefined;
-};
-const state = globals[key] ?? { depth: 0 };
-globals[key] = state;
+declare global {
+  /** One count for every copy of this module in the process. */
+  var __jigFixtureObserver: { depth: number } | undefined;
+}
+globalThis.__jigFixtureObserver ??= { depth: 0 };
+const state = globalThis.__jigFixtureObserver;
 
 export function fixtureObserverActive(): boolean {
   return state.depth !== 0;

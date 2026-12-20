@@ -423,6 +423,9 @@ describe.skipIf(
           `import * as extra from "${module}";\nconsole.log(extra);\n`,
         ),
       ).toContain(`imports ${module}`);
+    expect(EXTRA_MODULES.get("@jig/harness")?.modules).toEqual(
+      expect.arrayContaining(["async_hooks", "bun:sqlite"]),
+    );
     // The Hub may hold a listening socket; the harness may not.
     expect(
       problems(

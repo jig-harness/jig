@@ -40,7 +40,6 @@ function pinEvidence(
   recovered: RecoveredHubStorage,
   partitions: Partitions,
   quarantineEndsAtMs: number,
-  nowMs: number,
 ): HubStartupEvidence["recovery"] {
   let evidence: HubStartupEvidence["recovery"] | undefined;
   for (const { p, applied_seq, entry_digest } of partitions) {
@@ -62,7 +61,6 @@ function pinEvidence(
         anchor: head,
         recoveryEpoch: recovered.fence.recoveryEpoch,
         quarantineEndsAtMs,
-        quarantineActive: quarantineEndsAtMs > nowMs,
       };
   }
   if (!evidence || !partitions.some(({ p }) => p === "work"))
@@ -123,12 +121,7 @@ export async function connectRecovery(
         return reader.startupSnapshot();
       },
     );
-    const evidence = pinEvidence(
-      recovered,
-      partitions,
-      quarantineEndsAtMs,
-      clock.wallMs(),
-    );
+    const evidence = pinEvidence(recovered, partitions, quarantineEndsAtMs);
     const authority = recovered;
     return {
       schemaVersion,

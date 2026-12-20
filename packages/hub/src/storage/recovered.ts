@@ -24,6 +24,7 @@ import {
   orderedPartitions,
   readHead,
   refuse,
+  readQuery,
   storageFailure,
   storedInteger,
   unchanged,
@@ -42,7 +43,11 @@ import {
   type RequestNonce,
 } from "./hosts.ts";
 import { joinOperations } from "./joins.ts";
-import { hostGrantMatches, type CheckedHost } from "./records.ts";
+import {
+  hostGrantMatches,
+  type CheckedHost,
+  quarantineState,
+} from "./records.ts";
 import {
   advanceHead,
   applyPurgeMarkers,
@@ -382,6 +387,8 @@ export async function recoverHubStorage(
       addPartition: writer.addPartition,
       serving: writer.serving,
       partitionHead: (partition: string) => readHead(read, partition),
+      /** The committed quarantine state at the storage clock. */
+      quarantine: () => readQuery(() => quarantineState(read, now())),
       fence,
       sign: writer.sign,
       ready: writer.ready,

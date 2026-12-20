@@ -1,6 +1,6 @@
 // Failures are values, and a throw is a defect (ADR-0012,
 // `docs/adr/ADR-0012-failures-as-values.md`). In resource collection
-// (`plugin/gc/`), code that can fail in a way its caller handles returns an `Outcome`
+// (`packages/harness/src/gc/`), code that can fail in a way its caller handles returns an `Outcome`
 // (`plugin/shared/outcome.ts`), so the only throws left are these three:
 //
 // - `throw new Defect(…)`: a bug or a broken invariant, which the boundary
@@ -17,7 +17,8 @@
 // other value is, and a call that throws on the code's behalf (`fail` in
 // `plugin/shared/cli.ts`) is not seen.
 //
-// Scope: every TypeScript file under `plugin/gc/`, outside `__tests__/` and `vendor/`.
+// Scope: every TypeScript file under `packages/harness/src/gc/`, outside `__tests__/` and `vendor/` and
+// outside `scheduler/`, whose edge functions turn their throws into `Outcome`s.
 //
 // Exit 1 on a finding, 2 when it cannot check: none of the directories there, or
 // a file in scope unreadable or not TypeScript that parses.
@@ -37,14 +38,18 @@ const REMEDY =
   "return an Outcome (plugin/shared/outcome.ts) for a failure the caller handles, throw a Defect for a bug, or throw new ExitError(USAGE_EXIT, …) for a refused command line (docs/adr/ADR-0012-failures-as-values.md)";
 
 /** The directories under the rule. */
-export const SCOPE = ["plugin/gc/"];
+export const SCOPE = ["packages/harness/src/gc/"];
 
 /** Whether the check reads a repository path. */
 export function inScope(path: string): boolean {
   if (!SCOPE.some((dir) => path.startsWith(dir))) return false;
   if (!/\.[cm]?tsx?$/.test(path)) return false;
   const parts = path.split("/");
-  return !parts.includes("__tests__") && !parts.includes("vendor");
+  return (
+    !parts.includes("__tests__") &&
+    !parts.includes("vendor") &&
+    !parts.includes("scheduler")
+  );
 }
 
 /** One `throw` the rule does not allow: where it is, and its text. */

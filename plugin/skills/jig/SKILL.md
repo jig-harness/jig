@@ -42,7 +42,7 @@ version's tag, `https://github.com/jig-harness/jig/blob/v<version>/…`.
 | Which version is installed                                            | `jig doctor`, which reports the plugin in each tool and the channel it follows; or `version` in `<plugin>/.claude-plugin/plugin.json` (or `.codex-plugin/plugin.json`) |
 | What a version changed                                                | `CHANGELOG.md` at the version's tag                                                                                                                                    |
 | What a practice module says (M0, M7, …) or what a term means          | `modules/` and `GLOSSARY.md` at the version's tag                                                                                                                      |
-| The `jig` command, and the machine tools (`jig gc`, `jig budget`)     | `<plugin>/README.md`: "The `jig` command" (install, upgrade, doctor, status), then the sections named after each tool                                                  |
+| The `jig` command, and the machine tools (`jig gc`, `jig budget`)     | `<plugin>/README.md`: "The `jig` command" (install, upgrade, doctor), then the sections named after each tool                                                  |
 | A skill missing, a configuration error, old behaviour after an update | `jig doctor`, which names the command that fixes each failure, then `<plugin>/README.md`, section "Troubleshooting"                                                    |
 | Where a piece of work stands, and what waits on a person              | The drive ledger comment on its pull request, and `bun <plugin>/skills/drive-pr/scripts/drives.ts` for the drives of this clone                                        |
 
@@ -106,7 +106,7 @@ filing is publishing: a person confirms every report before it is filed.
    command is on `PATH`, and treat its output as evidence, not a verdict:
    its fix is a suggestion, not a diagnosis. A failure is setup only once
    the cause is established (an out-of-date copy, a missing tool); a failed
-   run whose receipts (`jig receipts`) show a crash, and any failure the
+   run whose receipts (`jig gc receipts`) show a crash, and any failure the
    suggested fix does not clear, belongs in the report.
 2. **Look for it** among Jig's issues, open and closed:
 
