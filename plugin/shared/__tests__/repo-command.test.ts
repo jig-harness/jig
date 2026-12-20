@@ -36,7 +36,12 @@ afterAll(() => {
 
 async function runner(args: string[], env: Record<string, string> = {}) {
   const child = Bun.spawn(["bun", RUNNER, ...args], {
-    env: { ...process.env, JIG_USER_LAYER: "off", ...env },
+    env: {
+      ...process.env,
+      JIG_USER_LAYER: "off",
+      DRIVE_PR_BASE_BRANCH: "",
+      ...env,
+    },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -203,6 +208,131 @@ describe("defaultBranchSetting", () => {
   });
 });
 
+/**
+ * Give `dir` a branch `branch` on its remote (`origin/<branch>`), one commit
+ * after the default branch, whose `.config/jig.yaml` is `config`; the
+ * working tree and the local branch stay as they are.
+ */
+function remoteBranch(dir: string, branch: string, config: string): void {
+  const index = join(dir, ".git", "remote-branch-index");
+  const env = {
+    ...process.env,
+    GIT_INDEX_FILE: index,
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@example.com",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@example.com",
+  };
+  const out = (args: string[], stdin?: string) => {
+    const r = Bun.spawnSync(["git", ...args], {
+      cwd: dir,
+      env,
+      stdin: stdin === undefined ? "ignore" : Buffer.from(stdin),
+      stderr: "pipe",
+    });
+    if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+    return r.stdout.toString().trim();
+  };
+  out(["read-tree", "refs/remotes/origin/main"]);
+  const blob = out(["hash-object", "-w", "--stdin"], config);
+  out([
+    "update-index",
+    "--add",
+    "--cacheinfo",
+    `100644,${blob},.config/jig.yaml`,
+  ]);
+  const tree = out(["write-tree"]);
+  const commit = out([
+    "commit-tree",
+    tree,
+    "-p",
+    "refs/remotes/origin/main",
+    "-m",
+    branch,
+  ]);
+  out(["update-ref", `refs/remotes/origin/${branch}`, commit]);
+  rmSync(index, { force: true });
+}
+
+describe("the branch the work merges into", () => {
+  const PREFLIGHT = ["setting", "do_item", "preflight_command"] as const;
+  const read = (dir: string, env: Record<string, string> = {}) =>
+    runner([PREFLIGHT[0], dir, PREFLIGHT[1], PREFLIGHT[2]], env);
+
+  it("reads the base the caller names, not the default branch or the working tree", async () => {
+    const dir = clone(
+      "do_item:\n  preflight_command: check-main\n",
+      "do_item:\n  preflight_command: check-head\n",
+    );
+    remoteBranch(dir, "next", "do_item:\n  preflight_command: check-next\n");
+    expect(await read(dir, { RUNNER_BASE: "next" })).toEqual({
+      ok: true,
+      value: "check-next",
+    });
+  });
+
+  it("reads the base DRIVE_PR_BASE_BRANCH names when the caller names none", async () => {
+    const dir = clone("do_item:\n  preflight_command: check-main\n");
+    remoteBranch(dir, "next", "do_item:\n  preflight_command: check-next\n");
+    expect(await read(dir, { DRIVE_PR_BASE_BRANCH: "next" })).toEqual({
+      ok: true,
+      value: "check-next",
+    });
+  });
+
+  it("reads the repository.base_branch the default branch declares, never the working tree's", async () => {
+    const dir = clone(
+      "repository:\n  base_branch: next\ndo_item:\n  preflight_command: check-main\n",
+      "repository:\n  base_branch: main\n",
+    );
+    remoteBranch(dir, "next", "do_item:\n  preflight_command: check-next\n");
+    expect(await read(dir)).toEqual({ ok: true, value: "check-next" });
+  });
+
+  it("reads the base the default branch's base_rules choose for the item's labels", async () => {
+    const dir = clone(
+      [
+        "pull_requests:",
+        "  base_rules:",
+        "    - when: {labels: [program]}",
+        "      base: next",
+        "do_item:",
+        "  preflight_command: check-main",
+        "",
+      ].join("\n"),
+    );
+    remoteBranch(dir, "next", "do_item:\n  preflight_command: check-next\n");
+    expect(await read(dir, { RUNNER_LABELS: "program" })).toEqual({
+      ok: true,
+      value: "check-next",
+    });
+    expect(await read(dir, { RUNNER_LABELS: "other" })).toEqual({
+      ok: true,
+      value: "check-main",
+    });
+    // A reader with no item stays on the default branch.
+    expect(await read(dir)).toEqual({ ok: true, value: "check-main" });
+  });
+
+  it("fails rather than read the default branch when the known base cannot be read", async () => {
+    const dir = clone("do_item:\n  preflight_command: check-main\n");
+    const out = await read(dir, { RUNNER_BASE: "missing" });
+    expect(out.ok).toBe(false);
+    expect(out.failure.reason).toContain("origin/missing");
+    const declared = clone(
+      "repository:\n  base_branch: missing\ndo_item:\n  preflight_command: check-main\n",
+    );
+    expect((await read(declared)).ok).toBe(false);
+  });
+
+  it("fails for a base that is not a branch name", async () => {
+    const dir = clone("do_item:\n  preflight_command: check-main\n");
+    const out = await read(dir, { RUNNER_BASE: "../x" });
+    expect(out.ok).toBe(false);
+    expect(out.failure.reason).toContain("is not a branch name");
+  });
+});
+
 describe("defaultBranchSettings", () => {
   it("reads settings from repository.remote when it is not origin", async () => {
     const dir = clone(
@@ -248,7 +378,7 @@ describe("defaultBranchSettings", () => {
   });
 });
 
-describe("withDefaultBranchTree", () => {
+describe("withPolicyTree", () => {
   /** A clone whose default branch commit holds `note.txt`; returns it and that commit. */
   function noted(): { dir: string; commit: string } {
     const dir = clone("do_item: {}\n");

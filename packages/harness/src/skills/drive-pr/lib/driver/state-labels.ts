@@ -45,7 +45,7 @@ import {
   ownWriteLine,
   writeOwnState,
 } from "../../../../shared/pr-labels/write.ts";
-import { defaultBranchLabels } from "../../../../shared/pr-labels/default-branch.ts";
+import { baseBranchLabels } from "../../../../shared/pr-labels/default-branch.ts";
 import { labelForge } from "../../../../shared/pr-labels/forge.ts";
 import {
   type ParkLike,
@@ -108,7 +108,8 @@ export type ItemTracker = Parameters<typeof projectBlocked>[0] & {
 
 /** Where the label calls go: the repository's setting and its forge; by default the checkout's repository on the forge. */
 export interface LabelSource {
-  settings(): ReturnType<typeof defaultBranchLabels>;
+  /** The labels setting of the branch pull request `pr` merges into. */
+  settings(pr: number): ReturnType<typeof baseBranchLabels>;
   forge(slug: string): OwnForge;
   /** The tracker, when the repository names `issue_tracker.states.blocked`; `null` otherwise. */
   items?(): ItemTracker | null;
@@ -162,7 +163,7 @@ async function pullRequestFacts(
 }
 
 const FORGE_SOURCE: LabelSource = {
-  settings: () => defaultBranchLabels(process.cwd()),
+  settings: (pr) => baseBranchLabels(process.cwd(), { pr }),
   forge: labelForge,
   items: checkoutItems,
   pullRequest: pullRequestFacts,
@@ -282,7 +283,7 @@ export async function labelDrive(
       "stopped" in moment &&
       projected !== "unknown" &&
       projected.state === "converged";
-    const settings = await source.settings();
+    const settings = await source.settings(Number(pr));
     if (!settings.ok) {
       console.error(
         `labels: PR #${pr}'s state label is not written: dispatch.labels does not read (${settings.failure.reason})`,

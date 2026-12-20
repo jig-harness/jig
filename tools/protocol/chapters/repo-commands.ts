@@ -179,7 +179,7 @@ const FIELDS: Readonly<Record<string, FieldSpec>> = {
     nullable: true,
     required: true,
     identifies: false,
-    description: `For a command, whether it runs under the command store's rules: read from the default branch alone, run without the tracker and forge tokens, and failed past ${REPO_COMMAND_MAX_OUTPUT_BYTES} bytes of standard output; null for an exit.`,
+    description: `For a command, whether it runs under the command store's rules: read from the branch the work merges into alone, run without the tracker and forge tokens, and failed past ${REPO_COMMAND_MAX_OUTPUT_BYTES} bytes of standard output; null for an exit.`,
   },
   deadlineSec: {
     type: "integer",

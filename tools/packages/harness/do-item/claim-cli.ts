@@ -23,8 +23,17 @@ export const FIXTURE = join(
   "preflight-fixture.ts",
 );
 
-/** Make `dir` a clone whose default branch (`origin/HEAD`) holds `config` as `.config/jig.yaml`. */
-function defaultBranch(dir: string, config: string, fetchable: boolean): void {
+/**
+ * Make `dir` a clone whose default branch (`origin/HEAD`) holds `config` as
+ * `.config/jig.yaml`, and whose remote has each of `bases` (a branch name and
+ * the `.config/jig.yaml` it holds) beside it.
+ */
+function defaultBranch(
+  dir: string,
+  config: string,
+  fetchable: boolean,
+  bases: Record<string, string> = {},
+): void {
   const git = (...args: string[]) => {
     const r = Bun.spawnSync(["git", ...args], {
       cwd: dir,
@@ -47,6 +56,13 @@ function defaultBranch(dir: string, config: string, fetchable: boolean): void {
   if (fetchable) git("remote", "add", "origin", ".");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  for (const [name, held] of Object.entries(bases)) {
+    git("checkout", "-q", "-b", name);
+    writeFileSync(join(dir, ".config", "jig.yaml"), held);
+    git("commit", "-q", "-am", name);
+    git("update-ref", `refs/remotes/origin/${name}`, "HEAD");
+    git("checkout", "-q", "main");
+  }
 }
 
 /** Run `tracker.ts claim #5` (or `comment #5`) against a GraphQL endpoint answering as `world` does. */
@@ -61,6 +77,8 @@ export async function cli(
     env?: Record<string, string>;
     /** The default branch's `.config/jig.yaml` additions; absent, the clone names no default branch. */
     committed?: string;
+    /** Branches on the remote beside the default branch, each with its `.config/jig.yaml` additions. */
+    bases?: Record<string, string>;
     /** Arguments after `claim #5` (or command args when `command` is set). */
     args?: string[];
     /** Command to run instead of `claim`: e.g. `comment`. */
@@ -91,6 +109,12 @@ export async function cli(
       dir,
       base + extra.committed,
       extra.command === "start" && extra.unfetchable !== true,
+      Object.fromEntries(
+        Object.entries(extra.bases ?? {}).map(([name, held]) => [
+          name,
+          base + held,
+        ]),
+      ),
     );
   try {
     const child = Bun.spawn(

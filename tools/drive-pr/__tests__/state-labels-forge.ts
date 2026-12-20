@@ -1,7 +1,7 @@
 /**
  * A forge for the drive's own state label, in front of another fake `gh`:
  * it serves the repository, its default branch's `.config/jig.yaml`, the pull
- * request's labels and head, and the label edits, and passes every other
+ * request's base (the default branch), labels and head, and the label edits, and passes every other
  * call to the `gh` it stands in front of.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -31,6 +31,8 @@ const read = () => JSON.parse(fs.readFileSync(file, "utf8"));
 const out = (v) => { process.stdout.write(JSON.stringify(v)); process.exit(0); };
 if (args[0] === "repo" && args[1] === "view" && args.at(-1) === "nameWithOwner,defaultBranchRef")
   out({ nameWithOwner: "example/project", defaultBranchRef: { name: "main" } });
+if (args[0] === "api" && (args[1] ?? "").startsWith("repos/example/project/pulls/"))
+  out({ base: { ref: "main" } });
 if (args[0] === "api" && args[1] === "repos/example/project/contents/.config/jig.yaml?ref=main")
   out({ encoding: "base64", content: fs.readFileSync(path.join(dir, "jig.yaml")).toString("base64") });
 if (args[0] === "pr" && args[1] === "view" && args.at(-2) === "--json" && args.at(-1) === "labels,headRefOid") {

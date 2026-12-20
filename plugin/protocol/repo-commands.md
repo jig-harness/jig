@@ -20,12 +20,16 @@ never reads as success.
 
 A command under the **command store's rules** is held to more, since a
 claim or a CI repair runs it without a person watching: its text is read
-from `.config/jig.yaml` as the default branch holds it (fetched first, else
-the last fetched copy), never from another branch's working tree, a user's
-file or an environment variable; it runs without the tracker and
+from `.config/jig.yaml` as the branch the work merges into holds it on the
+remote (fetched first, else the last fetched copy), never from a working
+tree under review or a user's file. That branch is the base
+`DRIVE_PR_BASE_BRANCH` names, else the base the default branch chooses (a
+`pull_requests.base_rules` entry matching the item's labels, then
+`repository.base_branch`), else the default branch; a known base that
+cannot be read fails the read. It runs without the tracker and
 [forge](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) tokens in its environment; and more than 64 KiB of standard output fails
 the run. That is not containment: it runs as the same user, so what bounds
-it is the review of the default branch that names it.
+it is the review of the branch that names it.
 
 Each setting, its default and what a skill does without it:
 [the configuration reference](../CONFIGURATION.md); how to write one:
@@ -75,7 +79,7 @@ command runs as long as the step that runs it lets it.
 | `drive.load_guard_command` | yes | Nothing: it runs from the repository root before a round's heavy checks. | Exit 0 once the machine can take the checks; any other exit is a warning that the round's heavy checks may be refused. |
 | `drive.dependency_install` | yes | Nothing on standard input. Each command runs in its lockfile's directory in the merged worktree. | Exit 0 when the pinned dependencies are available without changing the dependency inputs. Any other exit stops the round before validation. |
 | `workspace.setup` | yes | Nothing on standard input. Each command runs with `/bin/sh` from the top of an attempt's new worktree, in order, before its agent starts. It finds the system's programs, the worktree and an empty home directory that the commands share, and reaches only the package registries of the repository's lockfiles and those the host allows. No variable, file or sign-in of the host's user is there, and no Git repository. | Exit 0 once the worktree is prepared. Any other exit, or a list that runs past its deadline, starts no agent and gives the work back. |
-| `ci.log_command` | yes | One JSON object, `{"context", "target_url"}`, the failing commit status's context and the page it links to (null when it links to none), on standard input. It runs in a temporary copy of the default branch's files, not in the pull request's working tree. | Exit 0 and the status's failed log on standard output, at most 64 KiB of it. |
+| `ci.log_command` | yes | One JSON object, `{"context", "target_url"}`, the failing commit status's context and the page it links to (null when it links to none), on standard input. It runs in a temporary copy of the files of the branch the work merges into, not in the pull request's working tree. | Exit 0 and the status's failed log on standard output, at most 64 KiB of it. |
 | `do_item.preflight_command` | yes | The item's JSON, as `do-item get_issue` prints it, on standard input. It runs from the repository root before a claim takes its lock or writes anything. | Exit 0 lets the claim go on. |
 | `followup.arms` | yes | The follow-up's merge facts as one JSON object on standard input (`followup followup facts` prints the same object). Each entry's `check_command` runs from the repository root, as the integration branch's configuration names it. | Exit 0 and one verdict JSON object on standard output, `{"verdict": "owed"\|"not-owed"\|"pending"\|"unread", "items": [...], "evidence": "..."}`, at most 64 KiB. A run past its deadline, any other exit, or output that is not such an object records the arm `unread` with the reason, never `not-owed`. |
 | `descar.lint_command` | yes | The paths of the documents to check, as arguments. | The scars it finds, which descar's steps read. |

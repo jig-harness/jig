@@ -25,8 +25,9 @@
 import type { Outcome } from "../../../../../../plugin/shared/outcome.ts";
 import { readTimeoutEnv } from "../../../../../../plugin/shared/proc.ts";
 import {
-  defaultBranchSetting,
+  type MergeTarget,
   oneLine,
+  policySettingAt,
   runRepoCommand,
 } from "../../../../../../plugin/shared/repo-command.ts";
 import {
@@ -62,8 +63,9 @@ export interface PreflightOverridden {
 }
 
 /**
- * The command the claim runs: the default branch's setting. When the
- * default branch cannot be read, a working tree that sets the command
+ * The command the claim runs: the setting of the branch the item's work
+ * merges into (`policySettingAt`; the default branch when no base is known).
+ * When that branch cannot be read, a working tree that sets the command
  * refuses the claim (the command it names is not the reviewed one, and
  * running none would skip the repository's rules); one that sets none
  * claims with no check, as before the setting existed.
@@ -71,12 +73,18 @@ export interface PreflightOverridden {
 export async function claimPreflightCommand(
   root: string,
   workingTree: Record<string, unknown> | null,
+  target: MergeTarget = {},
 ): Promise<Outcome<string | null, "unreadable">> {
-  const read = await defaultBranchSetting(root, "do_item", "preflight_command");
+  const read = await policySettingAt(
+    root,
+    "do_item",
+    "preflight_command",
+    target,
+  );
   if (read.ok)
     return {
       ok: true,
-      value: asCommand(read.value, ", as the default branch sets it"),
+      value: asCommand(read.value.value, `, as ${read.value.ref} sets it`),
     };
   if (preflightCommandOf(workingTree) === null)
     return { ok: true, value: null };
@@ -84,7 +92,7 @@ export async function claimPreflightCommand(
     ok: false,
     failure: {
       code: "unreadable",
-      reason: `${FIELD} is read from the default branch, which could not be read: ${read.failure.reason}`,
+      reason: `${FIELD} is read from the branch the work merges into, which could not be read: ${read.failure.reason}`,
     },
   };
 }

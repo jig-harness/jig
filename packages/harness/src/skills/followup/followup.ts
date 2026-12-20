@@ -95,7 +95,7 @@ import {
 } from "../../../../../plugin/shared/proc.ts";
 import {
   runRepoCommand,
-  withDefaultBranchTree,
+  withPolicyTree,
 } from "../../../../../plugin/shared/repo-command.ts";
 import {
   type ArmPlan,
@@ -125,6 +125,7 @@ import {
   gatherFacts,
   integrationBranchOf,
   remoteDefaultBranch,
+  settlingBranch,
   PR_VIEW_FIELDS,
   prViewOf,
   type PrView,
@@ -159,6 +160,10 @@ import {
 } from "./lib/archive-reference-read.ts";
 import { parsePostMerge } from "../../shared/pickup/post-merge.ts";
 import { runSibling } from "../self.ts";
+import {
+  pullPolicyBranch,
+  repoTarget,
+} from "../../shared/drive/default-branch.ts";
 import { openTracker } from "../../shared/tracker/index.ts";
 import { failureExit } from "../../shared/pickup/failure-exit.ts";
 import { trackerConfigFrom } from "../../../../../plugin/shared/tracker/config.ts";
@@ -370,7 +375,9 @@ async function factsCommand(args: string[]): Promise<number> {
     stop(1, `PR #${pr} names no base branch`);
   // The integration branch is established apart from the pull request: the
   // remote's default branch names it, and that branch's configuration may name
-  // another.  The pull request's base is then checked against its policy.
+  // another.  The pull request's base replaces it only where the forge takes
+  // changes into that base by pull request only; otherwise the base is checked
+  // against the integration branch's policy.
   const defaulted =
     (await integrationBranchOf({}, remote, local)) ??
     (await remoteDefaultBranch(remote, local));
@@ -380,8 +387,20 @@ async function factsCommand(args: string[]): Promise<number> {
       `the remote's default branch is unknown, so the integration branch cannot be established; run git remote set-head ${remote} --auto`,
     );
   const bootstrap = await settingsFor(dir, remote, defaulted);
-  const integration =
+  const chosen =
     (await integrationBranchOf(bootstrap.values, remote, local)) ?? defaulted;
+  // A merge into a base the forge takes changes into by pull request only
+  // is settled there, under that base's own settings.
+  const settling = await settlingBranch(
+    viewed.value.baseRefName,
+    chosen,
+    async () => {
+      const repo = await repoTarget(dir);
+      return repo.ok ? pullPolicyBranch(repo.value, pr) : repo;
+    },
+  );
+  if (!settling.ok) stop(1, settling.failure.reason);
+  const integration = settling.value;
   const read =
     integration === defaulted
       ? bootstrap
@@ -703,7 +722,7 @@ async function checkAnswer(
   const id = commit.stdout.trim();
   const ran =
     commit.code === 0 && id !== ""
-      ? await withDefaultBranchTree(dir, id, (tree) =>
+      ? await withPolicyTree(dir, id, (tree) =>
           runCheck(
             { ...arm, checkCommand: command },
             loaded.facts,

@@ -458,6 +458,21 @@ resolve_pr_view_hooks() {
   return 0
 }
 
+# The policy branch's reads, \`gh api <path>\` and nothing else: the pull
+# request's base as \`pr-view.json\` names it (else the default branch), and
+# that base's rules, which take changes by pull request only.
+if [ "$#" -eq 2 ] && [ "$1" = "api" ]; then
+  case "$2" in
+    repos/*/rules/branches/*)
+      echo '[{"type":"pull_request"}]'
+      exit 0 ;;
+    repos/*/pulls/*[0-9])
+      jq -c '{base: {ref: (.baseRefName // "main")}}' "$F/pr-view.json" 2>/dev/null \
+        || echo '{"base":{"ref":"main"}}'
+      exit 0 ;;
+  esac
+fi
+
 # REST pull read: \`gh api -i repos/{owner}/{repo}/pulls/<N>\`.
 rest_pr=""
 if [ "\${1:-}" = "api" ]; then

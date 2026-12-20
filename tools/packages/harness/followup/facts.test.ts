@@ -3,7 +3,9 @@ import {
   areasFromPlan,
   itemOf,
   parsePrView,
+  settlingBranch,
 } from "../../../../packages/harness/src/skills/followup/lib/facts.ts";
+import { failed, ok, type Outcome } from "../../../../plugin/shared/outcome.ts";
 
 describe("change-area plan facts", () => {
   test("refuses a parseable but incomplete plan", () => {
@@ -171,5 +173,41 @@ describe("the forge's closing references", () => {
     expect(
       parsePrView(view({ closingIssuesReferences: [{ number: 12 }] }))?.closing,
     ).toBeNull();
+  });
+});
+
+describe("the branch a follow-up settles into", () => {
+  const asked: string[] = [];
+  const forge =
+    (branch: string | null) =>
+    async (): Promise<Outcome<{ branch: string }, "unreadable">> => {
+      asked.push(branch ?? "unreadable");
+      return branch === null
+        ? failed("unreadable", "the rules did not read")
+        : ok({ branch });
+    };
+
+  test("is the pull request's base when the forge names it the policy branch", async () => {
+    expect(await settlingBranch("next", "main", forge("next"))).toEqual(
+      ok("next"),
+    );
+  });
+
+  test("stays the integration branch when the base takes direct pushes", async () => {
+    expect(await settlingBranch("layer", "main", forge("main"))).toEqual(
+      ok("main"),
+    );
+  });
+
+  test("asks the forge nothing for a pull request into the integration branch", async () => {
+    asked.length = 0;
+    expect(await settlingBranch("main", "main", forge("next"))).toEqual(
+      ok("main"),
+    );
+    expect(asked).toEqual([]);
+  });
+
+  test("fails when the forge cannot say", async () => {
+    expect((await settlingBranch("next", "main", forge(null))).ok).toBe(false);
   });
 });

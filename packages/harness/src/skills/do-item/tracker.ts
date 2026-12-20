@@ -39,7 +39,9 @@
  * another claim landed first. The reason is printed on stderr and in the
  * JSON on stdout. Claim lock contention exits 12 with `"why": "lock"` and no write.
  *
- * Where the repository's default branch sets `do_item.preflight_command`,
+ * Where the branch the item's work merges into (the base the default
+ * branch's `pull_requests.base_rules` choose for its labels, else the
+ * integration branch) sets `do_item.preflight_command`,
  * `claim` first runs it, before the claim lock and any write, with the
  * issue's `get_issue.ts` JSON on standard input: exit 0 goes on; exit 3
  * refuses (exit 3 here, the command's first line of output the reason,
@@ -171,7 +173,7 @@ import {
 } from "./lib/preflight.ts";
 import {
   type ClaimSettings,
-  claimSettingsFromDefaultBranch,
+  claimSettingsFromBase,
 } from "../../shared/pickup/claim-settings.ts";
 import { claimWithMarkerFor } from "../../shared/pickup/claim-token.ts";
 import {
@@ -214,6 +216,12 @@ import {
   TrackerRequestError,
 } from "../../../../../plugin/shared/tracker/port.ts";
 import { labelsAsConfig } from "../../../../../plugin/shared/tracker-labels.ts";
+import {
+  failed,
+  ok,
+  type Outcome,
+} from "../../../../../plugin/shared/outcome.ts";
+import type { MergeTarget } from "../../../../../plugin/shared/repo-command.ts";
 
 const USAGE = `usage:
   jig skill do-item tracker children <issue-key>
@@ -429,6 +437,33 @@ interface Operation {
 }
 
 /**
+ * The item's labels, read once, for a claim whose repository routes items
+ * to bases by label: its settings come from the base the item's work
+ * merges into. An item that cannot be read leaves that base unknown, so
+ * the read fails rather than fall back to the default branch.
+ */
+function itemTarget(
+  tracker: ReturnType<typeof openTracker>,
+  key: string,
+): MergeTarget {
+  let labels: Promise<Outcome<readonly string[], "unreadable">> | undefined;
+  const read = async (): Promise<Outcome<readonly string[], "unreadable">> => {
+    try {
+      const issue = await tracker.getIssue(key);
+      return issue === null
+        ? failed("unreadable", `${key} was not found, so its base is unknown`)
+        : ok(issue.labels);
+    } catch (error) {
+      return failed(
+        "unreadable",
+        `${key} could not be read, so its base is unknown: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  };
+  return { itemLabels: () => (labels ??= read()) };
+}
+
+/**
  * `claim`: apply the repository's start rules before taking the lock, then
  * write the claim under it.
  */
@@ -444,13 +479,15 @@ async function claim(
   // A post-merge policy the issue link cannot honour is refused before the claim writes.
   parsePostMerge(overlay);
   const root = consumerRoot();
-  const read = await claimSettingsFromDefaultBranch(root, overlay);
+  const target = itemTarget(tracker, normalized);
+  const read = await claimSettingsFromBase(root, overlay, target);
   if (!read.ok) return unreadablePreflight(normalized, read.failure.reason);
   const settings = read.value;
   const rules = await startRules(tracker, root, overlay, normalized, shape, {
     applies: !workBatch,
     overrideBlockers,
     claimFrom: settings.claimFrom,
+    target,
   });
   if ("refusal" in rules) return rules.refusal;
   const result = await withClaimLock(
@@ -499,6 +536,7 @@ async function startRules(
     applies: boolean;
     overrideBlockers: string | undefined;
     claimFrom: ClaimSettings["claimFrom"];
+    target: MergeTarget;
   },
 ): Promise<BlockerGate> {
   const gate = {
@@ -509,7 +547,7 @@ async function startRules(
         claimFrom: options.claimFrom ?? null,
       }),
   };
-  const command = await claimPreflightCommand(root, overlay);
+  const command = await claimPreflightCommand(root, overlay, options.target);
   if (!command.ok)
     return { refusal: unreadablePreflight(key, command.failure.reason) };
   const preflight =

@@ -8,7 +8,7 @@
  * GraphQL points. The check runs are read after the workflow runs, so a job
  * a finished workflow run created is in them.
  */
-import { defaultBranchLabels } from "../../../shared/pr-labels/default-branch.ts";
+import { baseBranchLabels } from "../../../shared/pr-labels/default-branch.ts";
 import { commandLabel } from "../../../../../../plugin/shared/pr-labels/projection.ts";
 import type { ParkedDecision } from "../../../../../../plugin/shared/decisions/park.ts";
 import { currentMs } from "../../../../../../plugin/shared/time.ts";
@@ -113,9 +113,9 @@ export async function parkZeroWorkflowRuns(
   const { requiredChecks: required, holdLabel } = policy;
   const missing = await readZeroRunChecks(head, required, observedAt);
   if (typeof missing === "string") return missing;
-  // The hold label is the default branch's `dispatch.labels`, whatever this
-  // pull request's own configuration says.
-  const labels = await defaultBranchLabels(process.cwd());
+  // The hold label is the `dispatch.labels` of the branch this pull request
+  // merges into, whatever its own configuration says.
+  const labels = await baseBranchLabels(process.cwd(), { pr: Number(pr) });
   if (!labels.ok) return zeroRunUnread(labels.failure.reason);
   const live = await readPrSnapshot(
     pr,

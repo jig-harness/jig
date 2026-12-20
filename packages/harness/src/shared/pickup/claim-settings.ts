@@ -18,7 +18,10 @@ import {
   JigError,
   type Outcome,
 } from "../../../../../plugin/shared/outcome.ts";
-import { defaultBranchSettings } from "../../../../../plugin/shared/repo-command.ts";
+import {
+  type MergeTarget,
+  policySettings,
+} from "../../../../../plugin/shared/repo-command.ts";
 import { doItemSection } from "../../../../../plugin/shared/pickup/overlay.ts";
 import {
   CANONICAL_STATES,
@@ -99,23 +102,26 @@ export function claimSettingsOf(
 }
 
 /**
- * The claim settings a claim applies: the default branch's, like
- * `do_item.preflight_command`, so a branch cannot widen its own allowed
- * states, switch off the marker or drop the override label. When the
- * default branch cannot be read, a working tree that sets any of them
+ * The claim settings a claim applies: those of the branch the item's work
+ * merges into (`policySettings`; the default branch when no base is
+ * known), like `do_item.preflight_command`, so a branch cannot widen its
+ * own allowed states, switch off the marker or drop the override label.
+ * When that branch cannot be read, a working tree that sets any of them
  * refuses the claim; one that sets none claims with the defaults.
  */
-export async function claimSettingsFromDefaultBranch(
+export async function claimSettingsFromBase(
   root: string,
   workingTree: Record<string, unknown> | null,
+  target: MergeTarget = {},
 ): Promise<Outcome<ClaimSettings, "unreadable">> {
   // One read answers every field, so a restriction read is never dropped
   // because a second read failed.
-  const read = await defaultBranchSettings(root, "do_item", [
-    "claim_from",
-    "claim_marker",
-    "override_label",
-  ]);
+  const read = await policySettings(
+    root,
+    "do_item",
+    ["claim_from", "claim_marker", "override_label"],
+    target,
+  );
   if (read.ok)
     return {
       ok: true,
@@ -134,7 +140,7 @@ export async function claimSettingsFromDefaultBranch(
     ok: false,
     failure: {
       code: "unreadable",
-      reason: `do_item.claim_from, do_item.claim_marker and do_item.override_label are read from the default branch, which could not be read: ${read.failure.reason}`,
+      reason: `do_item.claim_from, do_item.claim_marker and do_item.override_label are read from the branch the work merges into, which could not be read: ${read.failure.reason}`,
     },
   };
 }

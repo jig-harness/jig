@@ -589,6 +589,25 @@ describe("tracker.ts claim", () => {
       expect(out.writes).toEqual([]);
     });
 
+    it("runs the command of the base the default branch routes the item to", async () => {
+      const routed =
+        "pull_requests:\n  base_rules:\n    - when: {labels: [program]}\n      base: next\n";
+      const bases = {
+        next: preflight(`bun ${JSON.stringify(FIXTURE)} refuse`),
+      };
+      const out = await cli(["program"], [], undefined, {
+        committed: routed,
+        bases,
+      });
+      expectSpawnExit(out, 3);
+      expect(JSON.parse(out.stdout)).toMatchObject({ why: "preflight" });
+      expect(out.writes).toEqual([]);
+      // An item no rule routes stays on the default branch, which sets none.
+      const other = await cli([], [], undefined, { committed: routed, bases });
+      expectSpawnExit(other, 0);
+      expect(JSON.parse(other.stdout).outcome).toBe("claimed");
+    });
+
     it("carries the item's updatedAt on a refusal, for the dispatcher's hold", async () => {
       const out = await run("refuse");
       expectSpawnExit(out, 3);
@@ -609,7 +628,7 @@ describe("tracker.ts claim", () => {
         overlay: preflight(`bun ${FIXTURE} ok`),
       });
       expectSpawnExit(out, 3);
-      expect(out.stderr).toContain("read from the default branch");
+      expect(out.stderr).toContain("read from the branch the work merges into");
       expect(out.writes).toEqual([]);
     });
   });

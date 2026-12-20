@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  claimSettingsFromDefaultBranch,
+  claimSettingsFromBase,
   claimSettingsOf,
 } from "../../../../packages/harness/src/shared/pickup/claim-settings.ts";
 
@@ -111,23 +111,23 @@ describe("do_item.override_label", () => {
   it("is read from the default branch, never the working tree", async () => {
     const dir = clone("do_item:\n  override_label: started-early\n");
     expect(
-      await claimSettingsFromDefaultBranch(dir, {
+      await claimSettingsFromBase(dir, {
         do_item: { override_label: "other" },
       }),
     ).toMatchObject({ ok: true, value: { overrideLabel: "started-early" } });
     const unset = clone("do_item:\n  claim_marker: true\n");
     expect(
-      await claimSettingsFromDefaultBranch(unset, {
+      await claimSettingsFromBase(unset, {
         do_item: { override_label: "other" },
       }),
     ).toMatchObject({ ok: true, value: { overrideLabel: null } });
   });
 });
 
-describe("claimSettingsFromDefaultBranch", () => {
+describe("claimSettingsFromBase", () => {
   it("keeps the restriction the default branch sets, whatever the working tree sets", async () => {
     const dir = clone("do_item:\n  claim_from: [todo]\n");
-    const out = await claimSettingsFromDefaultBranch(dir, {
+    const out = await claimSettingsFromBase(dir, {
       do_item: { claim_from: ["backlog"], claim_marker: true },
     });
     expect(out).toEqual({
@@ -138,12 +138,12 @@ describe("claimSettingsFromDefaultBranch", () => {
 
   it("never drops a restriction when the other field is unset or unusable", async () => {
     const unset = clone("do_item:\n  claim_from: [todo]\n");
-    expect(await claimSettingsFromDefaultBranch(unset, null)).toEqual({
+    expect(await claimSettingsFromBase(unset, null)).toEqual({
       ok: true,
       value: { claimFrom: ["todo"], claimMarker: false, overrideLabel: null },
     });
     const bad = clone("do_item:\n  claim_from: [todo]\n  claim_marker: 3\n");
-    await expect(claimSettingsFromDefaultBranch(bad, null)).rejects.toThrow(
+    await expect(claimSettingsFromBase(bad, null)).rejects.toThrow(
       "do_item.claim_marker",
     );
   });
@@ -155,12 +155,12 @@ describe("claimSettingsFromDefaultBranch", () => {
       { claim_marker: true },
       { override_label: "started-early" },
     ]) {
-      const out = await claimSettingsFromDefaultBranch(dir, {
+      const out = await claimSettingsFromBase(dir, {
         do_item: section,
       });
       expect(out.ok).toBe(false);
     }
-    expect(await claimSettingsFromDefaultBranch(dir, null)).toEqual({
+    expect(await claimSettingsFromBase(dir, null)).toEqual({
       ok: true,
       value: { claimFrom: null, claimMarker: false, overrideLabel: null },
     });
