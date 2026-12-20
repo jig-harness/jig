@@ -20,6 +20,7 @@ import { hubResults } from "../../packages/dispatcher/src/publisher/results.ts";
 import {
   parseSettings,
   readSettings,
+  tokenFileOf,
 } from "../../packages/dispatcher/src/publisher/settings.ts";
 import { enrollmentScratch, openHub } from "./hub-enrollment-fixture.ts";
 import { claimedWork, repositories } from "./hub-work-result-fixture.ts";
@@ -907,6 +908,56 @@ test("the token goes to the remote alone, and to no address it redirects to", as
   expect(seen).toEqual([`remote Basic ${basic}`]);
 });
 
+test("each owner of the repositories has its own token file", () => {
+  const settings = (changed: object) =>
+    parseSettings(
+      JSON.stringify({
+        repositories: [REPO, "other/widgets"],
+        committer: { name: "Jig", email: "jig@example.test" },
+        ...changed,
+      }),
+    );
+  const tokenFiles = { sample: "/private/sample", other: "/private/other" };
+  const read = settings({ tokenFiles });
+  expect(read.tokenFiles).toEqual(tokenFiles);
+  expect(tokenFileOf(read, "other/widgets")).toBe("/private/other");
+  expect(tokenFileOf(read, REPO)).toBe("/private/sample");
+  // A repository the settings do not list has no token, whoever its owner.
+  expect(() => tokenFileOf(read, "other/gadgets")).toThrow(
+    "name no token for other/gadgets",
+  );
+  for (const [changed, problem] of [
+    [{ tokenFile: "/private/token" }, "one file serves one owner"],
+    [{ tokenFiles: { sample: "/private/sample" } }, "no file for other"],
+    [
+      { tokenFiles: { ...tokenFiles, third: "/private/third" } },
+      "an owner without a repository",
+    ],
+    [
+      { tokenFiles, tokenFile: "/private/token" },
+      "name tokenFile or tokenFiles",
+    ],
+  ] as const)
+    expect(() => settings(changed)).toThrow(problem);
+});
+
+test("a publication never opens another owner's token file", async () => {
+  await using host = publisherScratch();
+  const other = join(host.root, "other-owner-token");
+  const start = host.start({
+    settings: {
+      approval: false,
+      repositories: [REPO, "other/widgets"],
+      tokenFile: undefined,
+      tokenFiles: { sample: host.tokenFile, other },
+    },
+  });
+  // The other owner's file does not even exist.
+  expect(await start.publish(host.request(host.propose(host.patch())))).toEqual(
+    published,
+  );
+});
+
 test("the owner's settings are read whole or not at all", async () => {
   await using host = publisherScratch();
   const good = {
@@ -914,9 +965,11 @@ test("the owner's settings are read whole or not at all", async () => {
     tokenFile: "/private/token",
     committer: { name: "Jig", email: "jig@example.test" },
   };
+  const { tokenFile, ...rest } = good;
   expect(parseSettings(JSON.stringify(good))).toEqual({
     resolveThreads: [],
-    ...good,
+    ...rest,
+    tokenFiles: { sample: tokenFile },
     approval: true,
     forge: { api: "https://api.github.com", git: "https://github.com" },
   });

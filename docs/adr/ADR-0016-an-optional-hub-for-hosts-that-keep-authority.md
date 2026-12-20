@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.13"
-last_updated: 2026-12-20
+version: "1.14"
+last_updated: 2026-12-21
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -398,8 +398,8 @@ the sweep and the alarms, and Effect stays declined.
 - One more resident service where the hub runs, upgraded with the plugin.
 - One public path, a tunnel or a platform route to keep, and webhook
   secrets to hold and rotate.
-- One organization identity (a GitHub App) with read access to every
-  enrolled repository, with no repository contents but the changed code that
+- One forge identity (a GitHub App, installed on each GitHub owner the hub
+  serves) with read access to every enrolled repository, with no repository contents but the changed code that
   pull-request diffs and patches expose, and one tracker application,
   kept in one place under an OS user of the hub's own.
 - A person runs the hub: its setup, upgrades before its hosts, daily
@@ -454,6 +454,25 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2026-12-21 · One person's several GitHub owners are one hub's scope (v1.14)
+
+Touches *Costs* above and the scope that
+[design/hub-enterprise-auth.md](../../design/hub-enterprise-auth.md#left-out)
+leaves out. A hub serves one person or one organization. A person whose
+work spans several GitHub owners, such as an employer's organization and
+their own, reached through different GitHub accounts, is still one person:
+one hub with one runner pool serves all of those owners. That is not a
+multi-tenant hub, which serves unrelated organizations or several people
+and stays out of scope.
+
+What keeps the owners apart is the credential, not the hub. Each owner has
+its own: an installation of the hub's one GitHub App on that owner, or a
+token of that owner. A read, a registry read or a publication for a
+repository uses its owner's credential and no other, each credential is its
+own budget and breaker, and a repository whose owner has no credential is
+refused when the configuration is read. Agent runs hold no forge credential
+of any owner. The hub admits only the owners its configuration lists.
 
 ### 2026-12-20 · The recovery log is a SQLite file by default (v1.13)
 

@@ -1,0 +1,126 @@
+// Scope: one credential per GitHub owner. Each owner's repositories and
+// registry are read with that owner's token file and counted against that
+// owner's breaker and budget, so one owner's hold or ended token never stops
+// another's reads, and no request for one owner carries another's token.
+import type { GitHubApi } from "../adapters/source-bindings/github-calls.ts";
+import type {
+  GithubReader,
+  GithubRepository,
+} from "../intake/github-reader.ts";
+import { scopeNamespace, targetNamespace } from "../intake/targets.ts";
+import {
+  ownerTokenFile,
+  readToken,
+  registryTokenFile,
+  type SourcesConfig,
+} from "./sources-config.ts";
+
+/** The breaker and budget key of one owner's registry or reads. A shared
+ * registry credential keeps the one key it always had. */
+export function ownerKey(
+  config: Pick<SourcesConfig, "registryTokenFile">,
+  base: string,
+  ownerId: string,
+): string {
+  return config.registryTokenFile === undefined ? `${base}.${ownerId}` : base;
+}
+
+/** Every key that one kind of read takes, one per credential. */
+export function ownerKeys(config: SourcesConfig, base: string): string[] {
+  if (config.registryTokenFile !== undefined) return [base];
+  return (config.github?.owners ?? []).map(({ ownerId }) =>
+    ownerKey(config, base, ownerId),
+  );
+}
+
+/** The registry API of each owner, made once, and every one made so far by
+ * its key. */
+export function registryApis<Api extends { readonly api: GitHubApi }>(
+  config: SourcesConfig,
+  key: string,
+  make: (options: { key: string; token: () => string | undefined }) => Api,
+): ((ownerId: string) => Api) & { made(): [string, Api][] } {
+  const made = new Map<string, Api>();
+  const of = (ownerId: string) => {
+    const keyOf = ownerKey(config, key, ownerId);
+    let one = made.get(keyOf);
+    if (!one) {
+      const file = registryTokenFile(config, ownerId);
+      one = make({ key: keyOf, token: () => readToken(file) });
+      made.set(keyOf, one);
+    }
+    return one;
+  };
+  return Object.assign(of, { made: () => [...made] });
+}
+
+/** The token of the owner of a configured repository. */
+export function readsOf(
+  config: SourcesConfig,
+  ownerId: string,
+): () => string | undefined {
+  const file = ownerTokenFile(config.github?.owners ?? [], ownerId);
+  return () => readToken(file);
+}
+
+/** One reader per owner, as one. Every request goes to the reader of the
+ * repository's owner, and one that no owner reads goes to none. */
+export function byOwner(
+  readers: ReadonlyMap<string, GithubReader>,
+  repositories: readonly GithubRepository[],
+): GithubReader {
+  const all = [...readers.values()];
+  const [first] = all;
+  if (!first || all.length === 1) return first as GithubReader;
+  const ownerOf = new Map(
+    repositories.map(({ repositoryId, ownerId }) => [repositoryId, ownerId]),
+  );
+  const readerOf = (partition: string, namespace: string | null) =>
+    all.find((reader) => reader.subjectOf(partition, namespace)) ?? first;
+  const ofRepository = (repositoryId: string) =>
+    readers.get(ownerOf.get(repositoryId) ?? "") ?? first;
+  return {
+    subjectOf: (partition, namespace) =>
+      readerOf(partition, namespace).subjectOf(partition, namespace),
+    read: (target, signal) =>
+      readerOf(target.partition, targetNamespace(target)).read(target, signal),
+    list: (partition, scope, cursor, signal, openOnly) =>
+      readerOf(partition, scopeNamespace(scope)).list(
+        partition,
+        scope,
+        cursor,
+        signal,
+        openOnly,
+      ),
+    openIssues: (repositoryId, cursor, signal) =>
+      ofRepository(repositoryId).openIssues(repositoryId, cursor, signal),
+    base: (repository, signal) =>
+      ofRepository(repository.repositoryId).base(repository, signal),
+  };
+}
+
+/** A REST reader that sends `repos/<owner>/…` with that owner's API, and
+ * refuses a repository of an owner this Hub does not read. */
+export function forgeByOwner(
+  repositories: readonly GithubRepository[],
+  apiOf: (ownerId: string) => Pick<GitHubApi, "rest">,
+): Pick<GitHubApi, "rest"> {
+  const owners = new Map(
+    repositories.map(({ owner, ownerId }) => [owner.toLowerCase(), ownerId]),
+  );
+  return {
+    rest(request) {
+      const [, owner = ""] = /^repos\/([^/]+)\//.exec(request.path) ?? [];
+      const ownerId = owners.get(owner.toLowerCase());
+      return ownerId === undefined
+        ? Promise.resolve({
+            ok: false,
+            failure: {
+              code: "unauthorized",
+              reason: "no configured owner reads this repository",
+            },
+          })
+        : apiOf(ownerId).rest(request);
+    },
+  };
+}

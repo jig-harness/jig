@@ -1,6 +1,7 @@
 // Scope: `renew-tokens`, which a timer of the host starts. It trades the key
 // of a GitHub App for installation tokens that last an hour, and replaces the
-// files that the Hub and the host's publisher read them from. Only this
+// files that the Hub and the host's publisher read them from. Each owner that
+// installed the App is an installation of its own, with its own files. Only this
 // program ever has the key: systemd hands it to the unit as a credential, and
 // neither the key nor a token is in anything it prints.
 import { Database, SQLiteError } from "bun:sqlite";
@@ -42,10 +43,14 @@ interface TokenRequest {
   readonly permissions: Permissions;
 }
 
-interface RenewalConfig {
-  readonly appId: string;
+interface Installation {
   readonly installationId: string;
   readonly tokens: readonly TokenRequest[];
+}
+
+interface RenewalConfig {
+  readonly appId: string;
+  readonly installations: readonly Installation[];
 }
 
 /** Why a token was not renewed, in words that are safe to print. */
@@ -79,11 +84,9 @@ function tokenRequest(value: unknown): TokenRequest {
   };
 }
 
-function readConfig(file: string): RenewalConfig {
-  const value: unknown = JSON.parse(readFileSync(file, "utf8"));
-  exact(value, ["appId", "installationId", "tokens"]);
+function installation(value: unknown): Installation {
+  exact(value, ["installationId", "tokens"]);
   return {
-    appId: contractId(value.appId, "appId"),
     installationId: contractId(value.installationId, "installationId"),
     tokens: list(
       value.tokens,
@@ -93,6 +96,29 @@ function readConfig(file: string): RenewalConfig {
       ({ file }) => file,
     ),
   };
+}
+
+/** One installation, or `installations` with one per owner. A file belongs to
+ * one installation only. */
+function readConfig(file: string): RenewalConfig {
+  const { appId, installations, ...one } = Object(
+    JSON.parse(readFileSync(file, "utf8")),
+  ) as Record<string, unknown>;
+  if (installations !== undefined) exact(one, []);
+  const listed =
+    installations === undefined
+      ? [installation(one)]
+      : list(
+          installations,
+          "installations",
+          MOST,
+          installation,
+          ({ installationId }) => installationId,
+        );
+  const files = listed.flatMap(({ tokens }) => tokens.map(({ file }) => file));
+  if (new Set(files).size !== files.length)
+    fail("A token file belongs to one installation");
+  return { appId: contractId(appId, "appId"), installations: listed };
 }
 
 function readKey(): KeyObject {
@@ -122,7 +148,8 @@ function appToken(appId: string, key: KeyObject): string {
 
 /** Ask GitHub for one token. No text of its answer is ever repeated. */
 async function ask(
-  { appId, installationId }: RenewalConfig,
+  appId: string,
+  installationId: string,
   { repositories, permissions }: TokenRequest,
   key: KeyObject,
 ): Promise<Required<StoredToken>> {
@@ -215,8 +242,8 @@ function reasonOf(error: unknown): string {
   return `The file cannot be replaced (${typeof code === "string" ? code : "defect"})`;
 }
 
-/** Renew every token of the configuration. One that fails leaves its file as
- * it is, and the others go on. */
+/** Renew every token of every installation. One that fails leaves its file as
+ * it is, and the others go on, also those of the other installations. */
 export async function renewTokens(args: readonly string[]): Promise<void> {
   let config: RenewalConfig;
   try {
@@ -229,30 +256,33 @@ export async function renewTokens(args: readonly string[]): Promise<void> {
     process.exitCode = 1;
     return;
   }
-  for (const request of config.tokens) {
-    const { file } = request;
-    try {
-      const key = readKey();
-      using _turn = takeTurn(file);
-      const token = await ask(config, request, key);
-      replace(file, tokenText(token));
-      console.log(
-        JSON.stringify({
-          event: "github-token-renewed",
-          file,
-          endsAt: String(token.endsAt),
-        }),
-      );
-    } catch (error) {
-      console.error(
-        JSON.stringify({
-          event: "github-token-renewal-failed",
-          file,
-          reason: reasonOf(error),
-          currentTokenEndsAt: endOf(file),
-        }),
-      );
-      process.exitCode = 1;
+  for (const { installationId, tokens } of config.installations)
+    for (const request of tokens) {
+      const { file } = request;
+      try {
+        const key = readKey();
+        using _turn = takeTurn(file);
+        const token = await ask(config.appId, installationId, request, key);
+        replace(file, tokenText(token));
+        console.log(
+          JSON.stringify({
+            event: "github-token-renewed",
+            installationId,
+            file,
+            endsAt: String(token.endsAt),
+          }),
+        );
+      } catch (error) {
+        console.error(
+          JSON.stringify({
+            event: "github-token-renewal-failed",
+            installationId,
+            file,
+            reason: reasonOf(error),
+            currentTokenEndsAt: endOf(file),
+          }),
+        );
+        process.exitCode = 1;
+      }
     }
-  }
 }

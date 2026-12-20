@@ -659,12 +659,33 @@ file (`chmod 600`), `publisher.json` in the dispatcher's directory:
 }
 ```
 
-`tokenFile` is a private file that holds one GitHub token. Give the token write
+`tokenFile` is a private file that holds one GitHub token, for repositories
+of one owner. Give the token write
 access to the contents, pull requests and issues of these repositories and
 nothing else. The issues are for [the follow-up of a merge](#after-the-merge).
 The publisher reads the file again for each request, so a timer can
 [renew it](#renewing-the-github-tokens). `server`, such as `https://github.example.com`, names a GitHub Enterprise
 server.
+
+Repositories of several owners need a token for each owner, because a
+fine-grained token or an App installation belongs to one owner. Name them in
+`tokenFiles` in place of `tokenFile`, by owner in lower case:
+
+```json
+{
+  "repositories": ["acme/app", "acme-labs/tools"],
+  "tokenFiles": {
+    "acme": "/home/builder/.jig/acme-token",
+    "acme-labs": "/home/builder/.jig/acme-labs-token"
+  },
+  "committer": { "name": "Builder", "email": "builder@example.com" }
+}
+```
+
+Each push, pull request and comment uses the token of its repository's owner,
+and the publisher opens no other owner's file for it. Settings with an owner
+that has no file, a file for an owner with no repository, or one `tokenFile`
+for several owners are refused, and the dispatcher does not start.
 
 Unless the settings say `"approval": false`, the publisher waits for the
 owner of the host before each push. A push can start the repository's CI with
@@ -1207,8 +1228,36 @@ the Hub reads only the other.
   [renew a token that expires](#renewing-the-github-tokens). Read
   access to the repositories and teams is enough, and for the registry token
   read access to its metadata and contents, given an attestation.
+- **`owners`** in `github` takes the place of `tokenFile` when the
+  repositories belong to more than one GitHub owner, such as one person's
+  organizations reached through different accounts. Each entry names an
+  owner's `ownerId` and the `tokenFile` of that owner's credential, such as the
+  token of the App's installation on that owner. Leave out
+  `registryTokenFile` then: each owner's file also reads that owner's registry,
+  so give its token read access to `.jig-hub-authority` as well. A request for
+  one owner's repository or registry carries only that owner's token, and
+  each owner has its own breaker and budget, so one owner's outage or spent
+  hour holds none of the other's reads. A configuration with a repository or
+  a named registry of an owner that has no entry is refused at startup, naming
+  the owner's ID. One `tokenFile` serves the repositories of one owner only.
+  Up to 20 owners. A webhook delivery about a repository of an owner that is
+  not listed is refused, and an installation event is ignored; neither
+  leaves anything in storage.
+
+  ```json
+  "github": {
+    "webhookSecretFiles": ["/run/secrets/github-webhook"],
+    "owners": [
+      { "ownerId": "9001", "tokenFile": "/var/lib/jig-tokens/hub/example-owner" },
+      { "ownerId": "9002", "tokenFile": "/var/lib/jig-tokens/hub/second-owner" }
+    ],
+    "callsPerHour": 2000,
+    "repositories": ["…"]
+  }
+  ```
+
 - **`callsPerHour`** is the most requests the Hub sends to that source in an
-  hour of its clock. Verifying the bindings has its own budget of 4,500. A
+  hour of its clock, for each owner's credential. Verifying the bindings has its own budget of 4,500. A
   restart or a restore does not start the hour again. After a jump of the clock
   the next hour starts only when its time can be trusted. Allow for the hourly
   scan, which reads each open pull request of a GitHub repository.
@@ -1299,7 +1348,10 @@ Set it up as root, on the machine that runs the Hub and the dispatcher:
 3. **The tokens to renew**, in `/etc/jig/github-tokens.json`. Each is limited to
    the repositories and permissions its reader needs, which the App must have.
    Every repository is named without its owner, and belongs to the one
-   installation:
+   installation. For the repositories of several owners, install the App on
+   each owner and list one entry per installation, each with its own files,
+   in `"installations": [{ "installationId": …, "tokens": [ … ] }]` in place of
+   `installationId` and `tokens`. A file belongs to one installation:
 
    ```json
    {
@@ -1377,11 +1429,13 @@ Set it up as root, on the machine that runs the Hub and the dispatcher:
    `systemctl enable --now jig-renew-tokens.timer`, name the new files in
    `hub.json` and `publisher.json`, and restart the Hub and the dispatcher
    once. `registryTokenFile` and `github.tokenFile` may be the same
-   file. Keep the personal tokens until this has run for a day: naming their
+   file; with `github.owners` each owner's file is both. Keep the personal tokens until this has run for a day: naming their
    files again is the way back.
 
-A renewal that fails prints `github-token-renewal-failed` with the file, the
-reason and `currentTokenEndsAt`, and the unit counts as failed. Watch
+A renewal that fails prints `github-token-renewal-failed` with the
+installation, the file, the reason and `currentTokenEndsAt`, and the unit
+counts as failed. The other files are renewed all the same, those of other
+installations too. Watch
 `systemctl --failed`, or name a unit that tells you in `OnFailure=`.
 `GitHub answered 401` means a wrong App ID or key, 404 a wrong installation,
 and 422 a repository or permission that the installation does not have. To see

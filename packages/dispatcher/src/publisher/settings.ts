@@ -18,8 +18,10 @@ import {
 export interface PublisherSettings {
   /** The only repositories this host publishes to, `owner/name` in lower case. */
   readonly repositories: readonly string[];
-  /** A private file that holds the forge token and nothing else. */
-  readonly tokenFile: string;
+  /** For each owner of those repositories (lower case), the private file that
+   * holds that owner's forge token and nothing else. No owner's token is ever
+   * sent to another owner's repository. */
+  readonly tokenFiles: Readonly<Record<string, string>>;
   readonly committer: { readonly name: string; readonly email: string };
   /** Those of them whose review threads a repair round may resolve once it has
    * replied. In every other one it only replies. */
@@ -41,6 +43,7 @@ const FIELDS = [
   "repositories",
   "resolveThreads",
   "tokenFile",
+  "tokenFiles",
   "committer",
   "approval",
   "dashboardApproval",
@@ -48,6 +51,8 @@ const FIELDS = [
 ];
 const SLUG = /^[a-z0-9-]{1,39}\/(?!\.{1,2}$)[a-z0-9._-]{1,100}$/;
 const PERSON = /^[^\p{Cc}<>]{1,128}$/u;
+
+const ownerOf = (repo: string) => repo.slice(0, repo.indexOf("/"));
 
 function fail(field: string): never {
   throw new SettingsProblem(`The publisher settings have an invalid ${field}`);
@@ -57,6 +62,32 @@ function record(value: unknown, field: string): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : fail(field);
+}
+
+const filePath = (value: unknown): value is string =>
+  typeof value === "string" && isAbsolute(value);
+
+/** One `tokenFile` serves the repositories of one owner. `tokenFiles` names a
+ * file for each owner, and an owner without one is refused by name. */
+function tokenFilesOf(
+  { tokenFile, tokenFiles }: Record<string, unknown>,
+  repositories: readonly string[],
+): Readonly<Record<string, string>> {
+  const owners = [...new Set(repositories.map(ownerOf))];
+  if ((tokenFile === undefined) === (tokenFiles === undefined))
+    return fail("tokenFile: name tokenFile or tokenFiles");
+  if (tokenFile !== undefined) {
+    if (!filePath(tokenFile)) return fail("tokenFile");
+    if (owners.length !== 1)
+      return fail("tokenFile: one file serves one owner, name tokenFiles");
+    return { [owners[0] ?? ""]: tokenFile };
+  }
+  const files = record(tokenFiles, "tokenFiles");
+  const missing = owners.find((owner) => !filePath(files[owner]));
+  if (missing !== undefined) return fail(`tokenFiles: no file for ${missing}`);
+  if (Object.keys(files).some((owner) => !owners.includes(owner)))
+    return fail("tokenFiles: an owner without a repository");
+  return files as Record<string, string>;
 }
 
 /** The server's two addresses. Plain HTTP never leaves this machine. */
@@ -86,7 +117,6 @@ export function parseSettings(text: string): PublisherSettings {
   const {
     repositories,
     resolveThreads = [],
-    tokenFile,
     approval = true,
     dashboardApproval,
     server = GITHUB,
@@ -102,8 +132,7 @@ export function parseSettings(text: string): PublisherSettings {
     !resolveThreads.every((one) => repositories.includes(one))
   )
     return fail("resolveThreads");
-  if (typeof tokenFile !== "string" || !isAbsolute(tokenFile))
-    return fail("tokenFile");
+  const tokenFiles = tokenFilesOf(settings, repositories);
   if (typeof approval !== "boolean") return fail("approval");
   if (dashboardApproval !== undefined && typeof dashboardApproval !== "boolean")
     return fail("dashboardApproval");
@@ -118,7 +147,7 @@ export function parseSettings(text: string): PublisherSettings {
   return {
     repositories,
     resolveThreads,
-    tokenFile,
+    tokenFiles,
     approval,
     ...(dashboardApproval === true ? { dashboardApproval } : {}),
     committer: { name, email },
@@ -168,7 +197,18 @@ function readToken(path: string, forMs = 0): string {
   return stored.token;
 }
 
-/** How the publisher uses its token file. */
+/** The file of the token for a repository's owner. Only a listed repository
+ * has one. */
+export function tokenFileOf(settings: PublisherSettings, repo: string): string {
+  const file = settings.tokenFiles[ownerOf(repo)];
+  if (file === undefined || !settings.repositories.includes(repo))
+    throw new SettingsProblem(
+      `The publisher settings name no token for ${repo}`,
+    );
+  return file;
+}
+
+/** How the publisher uses its token files. */
 export const tokenUse = {
   /** The token while it has not ended, and a check that it lasts long enough
    * for a write to begin. */

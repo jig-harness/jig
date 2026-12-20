@@ -1,0 +1,313 @@
+// Scope: one Hub that reads the repositories of two GitHub owners, each with
+// its own credential: which file each request reads its token from, what a
+// configuration without an owner's credential is refused with, and that one
+// owner's spent quota holds none of the other's reads.
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createScriptedClock } from "../../packages/hub/src/core/__tests__/scripted-clock.ts";
+import { connectSources } from "../../packages/hub/src/program/sources.ts";
+import { readSources } from "../../packages/hub/src/program/sources-config.ts";
+import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
+import {
+  githubDelivery,
+  openIntakeStorage,
+  pullEvent,
+} from "./hub-intake-fixture.ts";
+import { openSources, SECRETS, sourcesConfig } from "./hub-sources-fixture.ts";
+import { LOCATION } from "./source-bindings/github-registry.ts";
+
+const INSTANCE = "test-hub";
+/** The token of the owner the registry fake binds. It reads the registry. */
+const FIRST = "admin";
+const SECOND = "second-owner-token";
+const OTHER = {
+  owner: "other-owner",
+  ownerId: "9999",
+  name: "sample",
+  repositoryId: "1003",
+};
+
+const directories: string[] = [];
+afterEach(() => {
+  for (const directory of directories.splice(0))
+    rmSync(directory, { recursive: true, force: true });
+});
+
+type Sources = ReturnType<typeof sourcesConfig>;
+
+/** Both owners' repositories, each owner with its own token file. */
+function twoOwners(sources: Sources, cwd: string) {
+  const { tokenFile: _, ...github } = sources.github;
+  const { registryTokenFile: _shared, ...rest } = sources;
+  const first = join(cwd, "first-owner-token");
+  const second = join(cwd, "second-owner-token");
+  writeFileSync(first, `${FIRST}\n`, { mode: 0o600 });
+  writeFileSync(second, `${SECOND}\n`, { mode: 0o600 });
+  return {
+    files: { first, second },
+    sources: {
+      ...rest,
+      registries: [],
+      linear: undefined,
+      github: {
+        ...github,
+        owners: [
+          { ownerId: LOCATION.ownerId, tokenFile: first },
+          { ownerId: OTHER.ownerId, tokenFile: second },
+        ],
+        repositories: [...github.repositories, OTHER],
+      },
+    },
+  };
+}
+
+async function open() {
+  const apis = await openSources(INSTANCE);
+  const cwd = mkdtempSync(join(tmpdir(), "jig-hub-owners-"));
+  directories.push(cwd);
+  const { files, sources } = twoOwners(sourcesConfig(cwd, apis.registry), cwd);
+  const opened = openIntakeStorage();
+  const clock = createScriptedClock({
+    wallMs: Temporal.Now.instant().epochMilliseconds,
+  });
+  const sent: { url: string; credential: string | null }[] = [];
+  const storage = {
+    ...opened.storage,
+    fence: { instanceId: INSTANCE, coordinatorFenceToken: 1, recoveryEpoch: 1 },
+    serving: () => true,
+    addPartition: async () => ({ ok: true, changed: true }),
+  } as unknown as RecoveredHubStorage;
+  const intake = connectSources({
+    config: readSources(sources),
+    secrets: SECRETS,
+    instanceId: INSTANCE,
+    storage,
+    clock,
+    fetch: (url, init) => {
+      const credential = new Headers(init.headers).get("authorization");
+      sent.push({ url, credential });
+      const { host, pathname, search } = new URL(url);
+      return fetch(
+        new URL(
+          `/${host}${pathname}${search}`,
+          apis.start.env.JIG_TEST_SOURCES_URL,
+        ),
+        init,
+      );
+    },
+    onDefect: () => undefined,
+  });
+  const forge = intake.forge;
+  if (!forge) throw new Error("no forge reader");
+  // Every owner's pull request answers; the registry fake has no such route.
+  apis.state.app = async (request) =>
+    request.url.includes("/pulls/") ? Response.json({}) : undefined;
+  return {
+    ...apis,
+    clock,
+    db: opened.db,
+    files,
+    sent,
+    intake,
+    /** Read one pull request of `owner/sample`. */
+    read: (owner: string) =>
+      forge.rest({
+        path: `repos/${owner}/sample/pulls/1`,
+        signal: AbortSignal.timeout(5_000),
+        deadlineAt: clock.wallMs() + 5_000,
+      }),
+    async [Symbol.asyncDispose]() {
+      await apis[Symbol.asyncDispose]();
+      opened[Symbol.dispose]();
+    },
+  };
+}
+
+/** A signed delivery as the listener hands it on. */
+const delivered = (event: Record<string, unknown>) => {
+  const { body } = githubDelivery(event, { secret: SECRETS.github[0] });
+  return {
+    rawBody: new TextEncoder().encode(body),
+    message: JSON.parse(body),
+    signal: new AbortController().signal,
+  } as never;
+};
+
+const credentialsTo = (
+  sent: readonly { url: string; credential: string | null }[],
+  owner: string,
+) =>
+  new Set(
+    sent
+      .filter(({ url }) => url.includes(`/repos/${owner}/`))
+      .map(({ credential }) => credential),
+  );
+
+const repositoryOf = (owner: string, ownerId: string, id: string) => ({
+  id: Number(id),
+  name: "sample",
+  full_name: `${owner}/sample`,
+  owner: { id: Number(ownerId), login: owner },
+});
+
+const deliverySecond = () =>
+  delivered(
+    pullEvent({
+      repository: repositoryOf(OTHER.owner, OTHER.ownerId, OTHER.repositoryId),
+    }),
+  );
+
+describe("two owners in one Hub", () => {
+  test("each owner's reads open only that owner's token file", async () => {
+    await using hub = await open();
+    // Without the second owner's file, the first owner reads on.
+    rmSync(hub.files.second);
+    await hub.read(LOCATION.owner);
+    expect(credentialsTo(hub.sent, LOCATION.owner)).toEqual(
+      new Set([`Bearer ${FIRST}`]),
+    );
+    expect(credentialsTo(hub.sent, OTHER.owner)).toEqual(new Set());
+
+    // And without the first owner's file, the second owner does.
+    writeFileSync(hub.files.second, `${SECOND}\n`, { mode: 0o600 });
+    rmSync(hub.files.first);
+    hub.sent.length = 0;
+    await hub.read(OTHER.owner);
+    // The registry of the second owner is read with its token too.
+    await (async () => hub.intake.handlers.github?.(deliverySecond()))().catch(
+      () => undefined,
+    );
+    expect(credentialsTo(hub.sent, OTHER.owner)).toEqual(
+      new Set([`Bearer ${SECOND}`]),
+    );
+    expect(
+      hub.sent.some(({ url }) =>
+        url.includes(`/repos/${OTHER.owner}/.jig-hub-authority`),
+      ),
+    ).toBe(true);
+    expect(
+      hub.sent.every(({ credential }) => credential !== `Bearer ${FIRST}`),
+    ).toBe(true);
+  });
+
+  test("a delivery or installation event of an unlisted account keeps nothing", async () => {
+    await using hub = await open();
+    const rows = () =>
+      hub.db.query("SELECT count(*) AS n FROM event_record").get() as {
+        n: number;
+      };
+    const before = rows();
+    const github = hub.intake.handlers.github;
+    const stranger = repositoryOf("stranger", "7777", "5555");
+    // Its delivery is refused, so a replay anywhere writes nothing.
+    await expect(
+      (async () =>
+        await github?.(delivered(pullEvent({ repository: stranger }))))(),
+    ).rejects.toThrow("not authenticated");
+    expect(
+      await github?.(
+        delivered({
+          action: "created",
+          installation: {
+            id: 1,
+            account: { id: 7777, login: "stranger" },
+          },
+          repositories: [{ id: 5555, name: "sample" }],
+        }),
+      ),
+    ).toMatchObject({ message: { result: "ignored" } });
+    expect(rows()).toEqual(before);
+    expect(hub.sent).toEqual([]);
+  });
+
+  test("a repository of an owner the Hub does not read sends nothing", async () => {
+    await using hub = await open();
+    const answer = await hub.read("stranger");
+    expect(answer).toMatchObject({ ok: false });
+    expect(hub.sent).toEqual([]);
+  });
+
+  test("one owner's held reads hold none of the other owner's", async () => {
+    await using hub = await open();
+    hub.state.app = async (request) =>
+      request.headers.get("authorization") === `Bearer ${SECOND}`
+        ? new Response("unavailable", { status: 503 })
+        : request.url.includes("/pulls/")
+          ? Response.json({})
+          : undefined;
+    // An outage that outlasts its repeat holds the second owner's reads.
+    let answered = false;
+    const failing = hub.read(OTHER.owner).finally(() => {
+      answered = true;
+    });
+    for (let passed = 0; !answered && passed < 30_000; passed += 1_000) {
+      await hub.clock.advance(1_000);
+      await Bun.sleep(5);
+    }
+    expect(await failing).toMatchObject({ ok: false });
+    expect(hub.sent.length).toBe(2);
+    const held = hub.sent.length;
+    expect(await hub.read(OTHER.owner)).toMatchObject({ ok: false });
+    expect(hub.sent.length).toBe(held);
+    // The first owner's read still goes out and is answered.
+    expect(await hub.read(LOCATION.owner)).toMatchObject({ ok: true });
+    expect(hub.sent.slice(held).map(({ credential }) => credential)).toEqual([
+      `Bearer ${FIRST}`,
+    ]);
+  });
+});
+
+describe("a configuration of several owners", () => {
+  const configOf = (change: (sources: Sources) => unknown) => {
+    const cwd = mkdtempSync(join(tmpdir(), "jig-hub-owners-"));
+    directories.push(cwd);
+    const sources = sourcesConfig(cwd);
+    return () => readSources(change(sources));
+  };
+
+  test("is refused for a repository whose owner has no token file, naming the owner", () => {
+    const read = configOf((sources) => {
+      const { sources: two } = twoOwners(sources, directories.at(-1) ?? "");
+      return {
+        ...two,
+        github: { ...two.github, owners: two.github.owners.slice(0, 1) },
+      };
+    });
+    expect(read).toThrow(`No token file for GitHub owner ${OTHER.ownerId}`);
+  });
+
+  test("is refused when one tokenFile would read two owners' repositories", () => {
+    const read = configOf((sources) => ({
+      ...sources,
+      github: {
+        ...sources.github,
+        repositories: [...sources.github.repositories, OTHER],
+      },
+    }));
+    expect(read).toThrow("One tokenFile reads one owner's repositories");
+  });
+
+  test("is refused with a shared registry token beside the owners", () => {
+    const read = configOf((sources) => ({
+      ...twoOwners(sources, directories.at(-1) ?? "").sources,
+      registryTokenFile: sources.registryTokenFile,
+    }));
+    expect(read).toThrow("leave out registryTokenFile");
+  });
+
+  test("is refused for a named registry of an owner without a token file", () => {
+    const read = configOf((sources) => {
+      const { sources: two } = twoOwners(sources, directories.at(-1) ?? "");
+      return {
+        ...two,
+        registries: sources.registries.map((registry) => ({
+          ...registry,
+          ownerId: "4242",
+        })),
+      };
+    });
+    expect(read).toThrow("No token file for GitHub owner 4242");
+  });
+});

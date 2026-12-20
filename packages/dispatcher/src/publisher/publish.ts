@@ -58,7 +58,7 @@ import {
   type TrackerWrite,
   type Waiting,
 } from "./publications.ts";
-import { type PublisherSettings, tokenUse } from "./settings.ts";
+import { type PublisherSettings, tokenFileOf, tokenUse } from "./settings.ts";
 import { githubThreads, type ThreadPlace, type Written } from "./threads.ts";
 import { pushEffect, savedApproval } from "./recovery.ts";
 import {
@@ -144,18 +144,22 @@ const OUTCOMES = {
 export function createPublisher(options: PublisherOptions) {
   const { instanceId, directory, settings, effects, now, sleep } = options;
   const publications = openPublications(directory);
-  const token = tokenUse.of(settings.tokenFile);
-  const places = (repo: string) => ({
-    git: gitRepository(
-      repositoryDirectory(directory, repo),
-      repo,
-      settings,
-      token,
-    ),
-    forge: githubForge(settings.forge.api, repo, token),
-    threads: githubThreads(settings.forge.api, repo, token),
-    tracker: githubTracker(settings.forge.api, repo, token),
-  });
+  /** The token of the repository's owner, and no other owner's. */
+  const tokenOf = (repo: string) => tokenUse.of(tokenFileOf(settings, repo));
+  const places = (repo: string) => {
+    const token = tokenOf(repo);
+    return {
+      git: gitRepository(
+        repositoryDirectory(directory, repo),
+        repo,
+        settings,
+        token,
+      ),
+      forge: githubForge(settings.forge.api, repo, token),
+      threads: githubThreads(settings.forge.api, repo, token),
+      tracker: githubTracker(settings.forge.api, repo, token),
+    };
+  };
   const allowed = ({ repo, forge }: Prepared) =>
     settings.repositories.includes(repo) &&
     forge.api === settings.forge.api &&
@@ -974,6 +978,7 @@ export function createPublisher(options: PublisherOptions) {
             prepared.branch !== attemptBranch(claim.workId, claim.attempt)
           )
             throw person(publicationRefusals["destination-changed"]);
+          const token = tokenOf(claim.repo);
           const work = { request, publication, pause, effects, token };
           await pause.answered(() => approvedHead(claim, prepared));
           for (;;) {
@@ -1015,7 +1020,16 @@ export function createPublisher(options: PublisherOptions) {
      */
     publish: (request: PublishRequest) =>
       finish(request, (publication, pause) =>
-        carry({ request, publication, pause, effects, token }, request),
+        carry(
+          {
+            request,
+            publication,
+            pause,
+            effects,
+            token: { lasts: () => tokenOf(request.claim.repo).lasts() },
+          },
+          request,
+        ),
       ),
 
     canResume(

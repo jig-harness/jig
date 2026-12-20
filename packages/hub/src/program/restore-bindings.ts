@@ -10,11 +10,8 @@ import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import { createBindingScope } from "../intake/index.ts";
 import { Refusal } from "./failure.ts";
 import { bindings, governance, KEYS } from "./sources.ts";
-import {
-  configuredSubjects,
-  readToken,
-  type SourcesConfig,
-} from "./sources-config.ts";
+import { registryApis } from "./source-owners.ts";
+import { configuredSubjects, type SourcesConfig } from "./sources-config.ts";
 
 export interface RestoreBindingsOptions {
   readonly config: SourcesConfig;
@@ -50,17 +47,18 @@ export async function verifyBindings({
   log,
 }: RestoreBindingsOptions): Promise<readonly string[]> {
   const governed = governance({ config, clock });
-  const { api } = createRegistryApi({
-    fetch,
-    clock,
-    budget: governed.budget,
-    requestId: randomUUID,
-    governed,
-    key: KEYS.registry,
-    token: () => readToken(config.registryTokenFile),
-  });
+  const registry = registryApis(config, KEYS.registry, (owner) =>
+    createRegistryApi({
+      fetch,
+      clock,
+      budget: governed.budget,
+      requestId: randomUUID,
+      governed,
+      ...owner,
+    }),
+  );
   const scope = createBindingScope({
-    registries: bindings(config, api, clock.wallMs),
+    registries: bindings(config, (owner) => registry(owner).api, clock.wallMs),
     instanceId,
   });
   const refused: string[] = [];

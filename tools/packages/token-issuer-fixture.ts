@@ -9,12 +9,13 @@ import { PRELOAD } from "./hub-sources-fixture.ts";
 
 const APP = "Iv23exampleapp";
 const INSTALLATION = "4711";
-const PATH = `/app/installations/${INSTALLATION}/access_tokens`;
+const PATH = /\/app\/installations\/(\d+)\/access_tokens$/;
 
 interface Issued {
   readonly token: string;
   readonly endsAtMs: number;
   readonly asked: unknown;
+  readonly installationId: string;
 }
 
 const nowMs = () => Temporal.Now.instant().epochMilliseconds;
@@ -32,6 +33,8 @@ export function tokenIssuer() {
     lifeMs: 3_600_000,
     /** Answer with this status in place of a token. */
     refuses: undefined as number | undefined,
+    /** Only this installation is refused, when one is named. */
+    refusing: undefined as string | undefined,
     /** Leave the token out of the answer. */
     forgets: false,
     /** Runs when a token is made, before the answer says so. */
@@ -64,15 +67,20 @@ export function tokenIssuer() {
       issued.some((one) => one.token === token && one.endsAtMs > nowMs()),
     /** Undefined for a request that asks for no token. */
     async answer(request: Request): Promise<Response | undefined> {
-      if (!new URL(request.url).pathname.endsWith(PATH)) return undefined;
+      const [, installationId = ""] =
+        PATH.exec(new URL(request.url).pathname) ?? [];
+      if (!installationId) return undefined;
       const asked: unknown = await request.json();
-      if (state.refuses)
+      if (
+        state.refuses &&
+        (state.refusing === undefined || state.refusing === installationId)
+      )
         return new Response("a-private-detail", { status: state.refuses });
       if (!isSigned(request.headers.get("authorization")))
         return Response.json({}, { status: 401 });
       const endsAtMs = nowMs() + state.lifeMs;
       const token = `ghs_example${issued.length + 1}`;
-      issued.push({ token, endsAtMs, asked });
+      issued.push({ token, endsAtMs, asked, installationId });
       await state.made();
       const expires_at =
         Temporal.Instant.fromEpochMilliseconds(endsAtMs).toString();
@@ -92,13 +100,19 @@ interface Asked {
   readonly permissions: object;
 }
 
+/** The tokens of each installation, one per owner. */
+export type Installations = readonly {
+  readonly installationId: string;
+  readonly tokens: readonly Asked[];
+}[];
+
 /** Runs the installed command as its unit does: the key in a directory that
  * only the unit's variable names. `cwd` holds the Hub's package. */
 export function tokenRenewer(
   cwd: string,
   { pem }: Pick<TokenIssuer, "pem">,
   sourcesUrl: string,
-  tokens: readonly Asked[],
+  tokens: readonly Asked[] | { readonly installations: Installations },
 ) {
   const config = join(cwd, "renewal", "github-token.json");
   const key = join(cwd, "renewal", "credentials", "app-key");
@@ -106,7 +120,11 @@ export function tokenRenewer(
   writeFileSync(key, pem, { mode: 0o600 });
   writeFileSync(
     config,
-    JSON.stringify({ appId: APP, installationId: INSTALLATION, tokens }),
+    JSON.stringify(
+      Array.isArray(tokens)
+        ? { appId: APP, installationId: INSTALLATION, tokens }
+        : { appId: APP, ...tokens },
+    ),
   );
   const env = {
     ...installEnv(join(cwd, "renewal"), join(cwd, "renewal", "denied.log")),

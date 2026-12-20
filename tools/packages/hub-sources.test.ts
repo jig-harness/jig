@@ -248,11 +248,18 @@ describe("a registry with a signed checkpoint", () => {
     const hub = await open((sources) => {
       const ownerId = ownerOf(LOCATION.ownerId);
       const [repository] = sources.github.repositories;
+      const { tokenFile, ...github } = sources.github;
+      const { registryTokenFile, ...shared } = sources;
       return {
-        ...sources,
+        ...shared,
         ...(named ? {} : { registries: [], linear: undefined }),
         github: {
-          ...sources.github,
+          ...github,
+          // Each owner reads with its own token, its registry too.
+          owners: [
+            { ownerId: LOCATION.ownerId, tokenFile: registryTokenFile },
+            { ownerId: "9999", tokenFile },
+          ],
           repositories: [
             repository,
             { ...repository, ownerId: "9999", repositoryId: "1003" },

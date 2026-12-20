@@ -115,6 +115,66 @@ test("each file gets a token of its own rights, privately, with its end", async 
   ]);
 });
 
+test("each installation renews its own files, and one that fails leaves the other's renewed", async () => {
+  const second = join(cwd, crypto.randomUUID());
+  mkdirSync(second, { mode: 0o700 });
+  const otherFile = join(second, "hub");
+  writeFileSync(otherFile, `${PERSONAL}\n`, { mode: 0o600 });
+  const asked = (file: string) => ({
+    file,
+    repositories: ["sample"],
+    permissions: { issues: "read" },
+  });
+  const both = tokenRenewer(cwd, issuer, server.url.href, {
+    installations: [
+      { installationId: "4711", tokens: [asked(hubFile)] },
+      { installationId: "4712", tokens: [asked(otherFile)] },
+    ],
+  });
+  issuer.refuses = 403;
+  issuer.refusing = "4711";
+  const ran = await both.renew();
+  expectSpawnExit(ran, 1);
+  expectNoSecret(ran);
+  // The first installation's file keeps the token in use.
+  expect(held(hubFile)?.token).toBe(PERSONAL);
+  expect(issuer.issued.map(({ installationId }) => installationId)).toEqual([
+    "4712",
+  ]);
+  expect(held(otherFile)?.token).toBe(issuer.issued[0]?.token ?? "");
+  expect(
+    [...rows(ran.stdout), ...rows(ran.stderr)].map(
+      ({ event, installationId }) => [event, installationId],
+    ),
+  ).toEqual([
+    ["github-token-renewed", "4712"],
+    ["github-token-renewal-failed", "4711"],
+  ]);
+
+  issuer.refuses = undefined;
+  expectSpawnExit(await both.renew(), 0);
+  expect(held(hubFile)?.token).toBe(issuer.issued[1]?.token ?? "");
+});
+
+test("a token file belongs to one installation", async () => {
+  const twice = tokenRenewer(cwd, issuer, server.url.href, {
+    installations: ["4711", "4712"].map((installationId) => ({
+      installationId,
+      tokens: [
+        {
+          file: hubFile,
+          repositories: ["sample"],
+          permissions: { issues: "read" },
+        },
+      ],
+    })),
+  });
+  const ran = await twice.renew();
+  expectSpawnExit(ran, 1);
+  expect(issuer.issued).toEqual([]);
+  expect(held(hubFile)?.token).toBe(PERSONAL);
+});
+
 test("a failed renewal leaves the token in use, and says when it ends", async () => {
   issuer.refuses = 403;
   const first = await renewer.renew();
@@ -133,6 +193,7 @@ test("a failed renewal leaves the token in use, and says when it ends", async ()
     expect(readFileSync(hubFile, "utf8")).toBe(before);
     expect(rows(ran.stderr)[0]).toEqual({
       event: "github-token-renewal-failed",
+      installationId: "4711",
       file: hubFile,
       reason: `GitHub answered ${refuses}`,
       currentTokenEndsAt: String(held(hubFile)?.endsAt),

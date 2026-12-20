@@ -86,7 +86,7 @@ export function hostEffects(
 ): Effects {
   const { instance: instanceId, state } = config;
   const settings = readSettings(config.publisherFile);
-  storedToken(settings.tokenFile);
+  for (const file of Object.values(settings.tokenFiles)) storedToken(file);
   if (settings.dashboardApproval) hub.enablePublicationEvents();
   const decisions = new Map<string, WorkPublicationApprovedEvent>();
   const keyOf = ({ workId, attempt }: { workId: string; attempt: number }) =>
