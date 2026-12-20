@@ -37,13 +37,13 @@ import {
   ghRepoEnv,
 } from "../../../../../../plugin/shared/drive/proc.ts";
 
-export const COHORT_SCHEMA = "merged-pr-cohort/v1";
+const COHORT_SCHEMA = "merged-pr-cohort/v1";
 
 /** The query's name, which the cost ledger records the listing under. */
-export const COHORT_QUERY_NAME = "ConflictRatesCohort";
+const COHORT_QUERY_NAME = "ConflictRatesCohort";
 
 /** The pull requests a page asks for: the forge charges about two points for a page this size. */
-export const COHORT_PAGE = 50;
+const COHORT_PAGE = 50;
 
 /**
  * The most pull requests one listing reads, about 40 points of the forge's
@@ -180,7 +180,7 @@ function commitsOf(node: Record<string, unknown>): CohortCommit[] | null {
 }
 
 /** One pull request of a page, or null when it does not read. */
-export function cohortPrOf(node: unknown): CohortPr | null {
+function cohortPrOf(node: unknown): CohortPr | null {
   if (!isRecord(node) || typeof node.number !== "number") return null;
   const { createdAt, mergedAt, headRefOid, baseRefName } = node;
   if (!instant(createdAt) || !instant(mergedAt) || !text(baseRefName))

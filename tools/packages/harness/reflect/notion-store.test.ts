@@ -4,6 +4,7 @@
  * view of the events, a status changed by hand, repair, the cache, paging,
  * retries, and a repository reflecting into a database `init` created.
  */
+import { scriptArgv } from "../skill-argv.ts";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -30,14 +31,6 @@ import { finding, Machine } from "./scratch.ts";
 const NOTION_STORE = join(
   import.meta.dir,
   "../../../../packages/harness/src/skills/reflect/notion-store.ts",
-);
-const REFLECT = join(
-  import.meta.dir,
-  "../../../../packages/harness/src/skills/reflect",
-);
-const REVIEW = join(
-  import.meta.dir,
-  "../../../../packages/harness/src/skills/review-reflections",
 );
 
 let dir: string;
@@ -739,26 +732,26 @@ describe("reflecting into Notion", () => {
       );
       const repo = m.repository("web", "git@github.com:example/web.git");
       const script = (
-        dir: string,
+        skill: string,
         name: string,
         args: string[],
         stdin?: string,
       ) =>
-        run(tsArgv(join(dir, name), args), {
+        run([process.execPath, ...scriptArgv(skill, name), ...args], {
           cwd: repo.root,
           env: machineEnv,
           timeoutSec: 60,
           ...(stdin === undefined ? {} : { stdin }),
         });
       const noted = await script(
-        REFLECT,
+        "reflect",
         "journal.ts",
         ["note"],
         JSON.stringify(finding()),
       );
       expect(noted.stderr).toBe("");
       const id = (JSON.parse(noted.stdout) as { id: string }).id;
-      const contributed = await script(REFLECT, "reflect.ts", ["contribute"]);
+      const contributed = await script("reflect", "reflect.ts", ["contribute"]);
       expect(contributed.stderr).toBe("");
       expect(contributed.code).toBe(0);
       const stored = JSON.parse(contributed.stdout) as {
@@ -766,7 +759,7 @@ describe("reflecting into Notion", () => {
       };
       expect(stored.stored.map((s) => s.id)).toEqual([id]);
       expect(stored.stored[0]?.ref).toStartWith("https://www.notion.so/");
-      const loaded = await script(REVIEW, "review.ts", ["load"]);
+      const loaded = await script("review-reflections", "review.ts", ["load"]);
       expect(loaded.code).toBe(0);
       const groups = (
         JSON.parse(loaded.stdout) as {

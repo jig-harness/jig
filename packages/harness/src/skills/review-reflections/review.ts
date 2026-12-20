@@ -114,7 +114,7 @@ function print(value: unknown): void {
 }
 
 /** The tools this repository is: the name in each plugin manifest it holds. */
-export function toolsOf(root = consumerRoot()): string[] {
+function toolsOf(root = consumerRoot()): string[] {
   const names = new Set<string>();
   for (const base of [root, join(root, "plugin")])
     for (const manifest of [".claude-plugin", ".codex-plugin"]) {
@@ -127,10 +127,7 @@ export function toolsOf(root = consumerRoot()): string[] {
 }
 
 /** The owners whose findings a review here acts on. */
-export function ownersInScope(
-  repository: string,
-  tools: readonly string[],
-): string[] {
+function ownersInScope(repository: string, tools: readonly string[]): string[] {
   return [`repository:${repository}`, ...tools.map((tool) => `tool:${tool}`)];
 }
 

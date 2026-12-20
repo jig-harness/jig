@@ -164,10 +164,10 @@ development and shipped as a version.
   [validation plan](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md):
   `drive.validation_plan_command` reads the changed files and prints the
   checks they owe, and without one the plan is the gate command alone.
-  `harness:skills/change-areas/resolve.ts` prints such a plan from the
+  `jig skill change-areas resolve` of the standalone harness prints such a plan from the
   repository's
   [change-area catalog](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
-  and `harness:skills/change-areas/check.ts` checks the catalog itself. No
+  and its `check` checks the catalog itself. No
   state of its own beyond the catalog file. Refuses: a failing check fails
   the run; the catalog check exits 2 on a schema error.
 - **Reasoned.** The implementer runs the gates before the first push; a drive
@@ -754,7 +754,7 @@ stops a model. A team that runs passes unattended should know which:
   cannot create.
 - **Resolving a thread (direct mutation outside the hook and push verification
   are accepted risks).**
-  `harness:skills/resolve-review-comments/resolve-thread.ts` refuses resolution
+  `shared/review-threads/resolve-thread.ts` refuses resolution
   without a reply from the resolving login after the last substantive reviewer
   comment (and when the owning pull request is closed, merged or unreadable).
   The drive's canonical transparent bot follow-up after that reply requires no

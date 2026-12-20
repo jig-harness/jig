@@ -1,3 +1,4 @@
+import { scriptArgv } from "../skill-argv.ts";
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -566,12 +567,9 @@ describe("refusals", () => {
 });
 
 describe("the command", () => {
-  const script = join(
-    import.meta.dir,
-    "../../../../packages/harness/src/skills/changelog/convert.ts",
-  );
+  const script = scriptArgv("changelog", "convert");
   const run = (cwd: string, ...args: string[]) => {
-    const result = spawnSync(process.execPath, [script, ...args], {
+    const result = spawnSync(process.execPath, [...script, ...args], {
       cwd,
       env: cleanEnv({ JIG_HOME: temporary("jig-home-") }),
     });
@@ -895,10 +893,7 @@ describe("authors in Common Changelog", () => {
 });
 
 describe("the command's exit codes", () => {
-  const script = join(
-    import.meta.dir,
-    "../../../../packages/harness/src/skills/changelog/convert.ts",
-  );
+  const script = scriptArgv("changelog", "convert");
   test("an invalid configuration at the base exits 2", () => {
     const root = repository({
       ...files(),
@@ -906,7 +901,7 @@ describe("the command's exit codes", () => {
     });
     git(root, "checkout", "-qb", "work");
     commit(root, { "src/x.ts": "y\n" }, "work");
-    const result = spawnSync(process.execPath, [script, "--base", "main"], {
+    const result = spawnSync(process.execPath, [...script, "--base", "main"], {
       cwd: root,
       env: cleanEnv({ JIG_HOME: temporary("jig-home-") }),
     });

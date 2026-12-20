@@ -377,10 +377,7 @@ function causeCounts(summary: PathSummary): string {
 }
 
 /** The finding a hotspot becomes, as a note for the journal. */
-export function hotspotNote(
-  report: HotspotReport,
-  summary: PathSummary,
-): FindingNote {
+function hotspotNote(report: HotspotReport, summary: PathSummary): FindingNote {
   const cause = summary.topCause;
   const merges = plural(summary.merges, "merge");
   const description = [

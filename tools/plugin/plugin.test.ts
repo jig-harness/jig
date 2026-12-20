@@ -726,11 +726,16 @@ areas:
   writeFileSync(join(consumer, "src", "main.ts"), "export const x = 1;\n");
   mkdirSync(join(consumer, "docs"));
   writeFileSync(join(consumer, "docs", "guide.md"), "# Guide\n");
-  const scriptsDir = join(harnessSkills, "change-areas");
+  const changeAreas = (script: string) => [
+    join(harnessSkills, "..", "main.ts"),
+    "skill",
+    "change-areas",
+    script,
+  ];
 
   const resolved = spawnSync(
     process.execPath,
-    [join(scriptsDir, "resolve.ts"), "--files", "-", "--format", "json"],
+    [...changeAreas("resolve"), "--files", "-", "--format", "json"],
     { cwd: consumer, env, encoding: "utf8", input: "docs/guide.md\n" },
   );
   expectSpawnExit({ ...resolved, exitCode: resolved.status }, 0);
@@ -741,7 +746,7 @@ areas:
     validation: { profiles: ["shallow"] },
   });
 
-  const checked = spawnSync(process.execPath, [join(scriptsDir, "check.ts")], {
+  const checked = spawnSync(process.execPath, changeAreas("check"), {
     cwd: consumer,
     env,
     encoding: "utf8",
@@ -1082,7 +1087,13 @@ if (query.includes("viewer { login }")) {
         writeFileSync(log, "");
         const result = spawnSync(
           process.execPath,
-          [join(scripts, script), "PRRT_plugin"],
+          [
+            join(harnessSkills, "..", "main.ts"),
+            "skill",
+            skill,
+            script.replace(/\.ts$/, ""),
+            "PRRT_plugin",
+          ],
           {
             cwd: consumer,
             env: { ...childEnv, TEST_PR_STATE: state },

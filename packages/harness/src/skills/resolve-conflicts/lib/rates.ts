@@ -99,7 +99,7 @@ export interface Rates {
   limits: string[];
 }
 
-export const RATES_LIMITS = [
+const RATES_LIMITS = [
   "A pull request counts as conflicted when a replayed merge or a live conflict event names it or lies in its history; as clean only when the replay reached its head, replayed every merge of its history and the forge records no force-push. Every other one is unknown and counts toward no rate.",
   "A conflict resolved during a rebase, a cherry-pick or a revert in another clone leaves nothing to replay or record here.",
   "A rate counts pull requests, not conflicts: one that met a conflict on any path counts as conflicted for every path it changed.",
@@ -189,7 +189,7 @@ export function mapFirstParents(
 }
 
 /** How one pull request met its merge, by M11's rule. */
-export function observe(
+function observe(
   pr: CohortPr,
   evidence: ConflictEvidence,
   ancestry: Ancestry,

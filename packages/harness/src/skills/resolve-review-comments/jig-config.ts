@@ -40,7 +40,7 @@ import { offHoursConfig } from "../../../../../plugin/shared/autonomy.ts";
 const USAGE = "usage: jig-config.ts [<field>] [--json]";
 
 /** Every leaf field under `prefix`, as path segments. */
-export function leafFields(value: unknown, prefix: string[]): string[][] {
+function leafFields(value: unknown, prefix: string[]): string[][] {
   if (
     !isMapping(value) ||
     (prefix.length > 0 && Object.keys(value).length === 0)
@@ -51,7 +51,7 @@ export function leafFields(value: unknown, prefix: string[]): string[][] {
   );
 }
 
-export interface FieldReport {
+interface FieldReport {
   value: unknown;
   layer: string;
   source: string;
@@ -71,7 +71,7 @@ function under(path: readonly string[], prefix: readonly string[]): boolean {
 }
 
 /** The report for every field at or under `field` (all when empty). */
-export function report(
+function report(
   config: LayeredConfig,
   field = "",
 ): Record<string, FieldReport> {

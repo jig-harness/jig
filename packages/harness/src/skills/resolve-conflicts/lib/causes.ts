@@ -165,10 +165,7 @@ function lcsPairs<T>(a: readonly T[], b: readonly T[]): [number, number][] {
  * Pairs of matching indexes `[i, j]` (a[i] === b[j]) of a longest common
  * subsequence of `a` and `b`, in order; null when the inputs are too large.
  */
-export function align<T>(
-  a: readonly T[],
-  b: readonly T[],
-): [number, number][] | null {
+function align<T>(a: readonly T[], b: readonly T[]): [number, number][] | null {
   const [head, tail] = sharedEnds(a, b);
   const middleA = a.slice(head, a.length - tail);
   const middleB = b.slice(head, b.length - tail);
@@ -443,7 +440,7 @@ function movedNumbers(
  * of lines that side added to the file, or by the net number of lines it
  * added above the base line the number names.
  */
-export function isTally(r: Region, ctx: RegionContext): boolean {
+function isTally(r: Region, ctx: RegionContext): boolean {
   const { base, ours, theirs } = ctx.file;
   if (base === null || ours === null || theirs === null || !sameShape(r))
     return false;
@@ -471,7 +468,7 @@ export function isTally(r: Region, ctx: RegionContext): boolean {
  * because it did not exist, not because lines were added at one place, so
  * its regions are not `append`.
  */
-export function isAppend(r: Region, ctx: RegionContext): boolean {
+function isAppend(r: Region, ctx: RegionContext): boolean {
   return r.base.length === 0 && ctx.inBase;
 }
 

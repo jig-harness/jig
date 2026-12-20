@@ -423,4 +423,4 @@ release step, but have no template yet.
 The commands are `check.ts`, `lint.ts`, `status.ts`, `release.ts`, `convert.ts`, `tag.ts`
 and `release-access.ts` ([reference](references/scripts.md)), run by the
 standalone harness from the repository's root; each prints the plugin version it ran as. Their tests are in
-[`__tests__/`](https://github.com/jig-harness/jig/tree/main/tools/packages/harness/changelog).
+Jig's repository, beside the standalone harness's other tests.

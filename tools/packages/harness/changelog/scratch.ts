@@ -3,6 +3,7 @@
  * and manifests under git, and a way to run the skill's commands in one from
  * outside this repository, the way the plugin cache does.
  */
+import { Defect } from "../../../../plugin/shared/outcome.ts";
 import { afterAll } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -69,7 +70,7 @@ export function gitAt(
     env: cleanEnv(extra),
   });
   if (result.status !== 0)
-    throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
+    throw new Defect(`git ${args.join(" ")}: ${result.stderr}`);
   return result.stdout;
 }
 
@@ -131,7 +132,7 @@ export function resolvedFor(
   section: Record<string, unknown> = {},
 ): Resolved {
   const config = parseChangelogSection({ file: "CHANGELOG.md", ...section });
-  if (config === null) throw new Error("the section sets no file");
+  if (config === null) throw new Defect("the section sets no file");
   return resolve(root, config, workingTree(root));
 }
 

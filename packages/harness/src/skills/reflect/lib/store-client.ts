@@ -45,7 +45,7 @@ export const EXIT = {
 } as const;
 
 /** Operations that read the whole store get five times the deadline. */
-export function deadlineFor(op: Operation, timeoutSec: number): number {
+function deadlineFor(op: Operation, timeoutSec: number): number {
   return op === "list" || op === "diagnose" ? timeoutSec * 5 : timeoutSec;
 }
 
@@ -79,7 +79,7 @@ function isOwnStore(command: readonly string[]): boolean {
     .every((word, index) => command[index] === word);
 }
 
-export class StoreError extends Error {
+class StoreError extends Error {
   readonly code: number;
   constructor(code: number, message: string) {
     super(message);
@@ -158,11 +158,6 @@ export class Store {
     this.command = command;
     this.timeoutSec = timeoutSec;
     this.cwd = cwd;
-  }
-
-  /** The same store under another deadline. */
-  within(timeoutSec: number): Store {
-    return new Store(this.command, timeoutSec, this.cwd);
   }
 
   static configured(settings: ReflectionSettings): Store {

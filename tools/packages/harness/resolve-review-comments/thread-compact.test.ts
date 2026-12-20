@@ -1,7 +1,8 @@
+import { scriptArgv } from "../skill-argv.ts";
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { spawnSync } from "../../../../plugin/shared/guarded-git-spawn.ts";
@@ -535,9 +536,9 @@ if (args[0] === "api" && args[1] === "graphql") {
 process.exit(1);
 `,
       );
-      const script = resolve(
-        import.meta.dir,
-        "../../../../packages/harness/src/skills/resolve-review-comments/list-unresolved-threads.ts",
+      const script = scriptArgv(
+        "resolve-review-comments",
+        "list-unresolved-threads",
       );
       const env = {
         ...process.env,
@@ -546,7 +547,7 @@ process.exit(1);
       const run = (extra: string[]) => {
         const res = spawnSync(
           process.execPath,
-          [script, "42", "--no-alerts", ...extra],
+          [...script, "42", "--no-alerts", ...extra],
           {
             env,
             timeout: 15_000,

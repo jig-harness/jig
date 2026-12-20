@@ -111,7 +111,7 @@ export function setup(root: string, ...files: string[]): SetupState {
     ...(files.length ? ["--files", ...files] : []),
   ]);
   expectSpawnExit(result, 0);
-  const state = JSON.parse(result.stdout) as SetupState;
+  const state: SetupState = JSON.parse(result.stdout);
   sessions.push(state.session);
   return state;
 }

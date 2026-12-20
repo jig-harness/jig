@@ -28,6 +28,7 @@
  * every check passed; 1 a check failed; 2 usage.
  */
 import { MAX_BUFFER_BYTES, tsArgv } from "../../../../../plugin/shared/proc.ts";
+import { bunChildEnv } from "../../../../../plugin/shared/bun-child.ts";
 import { fail, runMain } from "../../../../../plugin/shared/cli.ts";
 import {
   last,
@@ -519,7 +520,7 @@ export async function main(argv: string[]): Promise<number> {
   const results = await runConformance(
     commandOf(last(args, "command")),
     countOf(last(args, "timeout"), 60, MAX_TIMEOUT_SEC),
-    undefined,
+    bunChildEnv(),
     countOf(last(args, "bulk"), BULK_EVENTS, MAX_BULK),
   );
   for (const result of results)

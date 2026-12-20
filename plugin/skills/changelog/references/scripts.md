@@ -6,11 +6,22 @@ release step, the [consumer-actions record](https://github.com/jig-harness/jig/b
 the release-access check. They read the repository's `changelog:`
 section of `.config/jig.yaml` ([the configuration
 reference](../../../CONFIGURATION.md#changelog)), so none takes the notes folder,
-the changelog or the version files as a flag. Run them with Bun, with the
-consumer repository as the working directory; they need no Jig checkout and no
-dependencies, and are tested from a copy of the plugin
-(`tools/plugin/plugin.test.ts`). A repository without `changelog.file` in its own
+the changelog or the version files as a flag. The installed standalone harness
+runs them (`jig skill changelog <script>`), with the consumer repository as the
+working directory; they need no Jig checkout and no dependencies. A repository without `changelog.file` in its own
 file gets `not configured` from each, and nothing is written.
+
+## Contents
+
+- [A note](#a-note)
+- [The release step](#the-release-step)
+- [The consumer-actions record](#the-consumer-actions-record)
+- [The branch check](#the-branch-check)
+- [The whole-changelog check](#the-whole-changelog-check)
+- [Converting a branch](#converting-a-branch)
+- [The status report](#the-status-report)
+- [The tag plan](#the-tag-plan)
+- [The release-access check](#the-release-access-check)
 
 Without a change note, each pull request would add its entry at the top of the
 changelog's Unreleased section and, when it ships a release, bump the version.
@@ -559,6 +570,7 @@ action from its own checkout for the release and the tags, `scripts/release.ts`
 runs the release step locally, `scripts/check-changelog.ts` runs the check in
 `bun run gates`, all reading Jig's own `changelog:` section, and
 `scripts/check-branch-protection.ts` reads main's rulesets through
-`github-rules.ts`. The self-tests are in [`../__tests__/`](https://github.com/jig-harness/jig/tree/main/tools/packages/harness/changelog).
+`github-rules.ts`. The self-tests are in Jig's
+repository, beside the standalone harness's other tests.
 The practice is
 [M12's change records](https://github.com/jig-harness/jig/blob/main/modules/M12-parallel-agent-ergonomics/README.md).

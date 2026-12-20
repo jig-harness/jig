@@ -4,6 +4,8 @@
  * as a consumer would, spawned with an explicit working directory and
  * environment.
  */
+import { Defect } from "../../../../plugin/shared/outcome.ts";
+import { scriptArgv } from "../skill-argv.ts";
 import { afterAll } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,11 +26,6 @@ import {
 } from "../../../../plugin/shared/change-areas/resolve.ts";
 
 export const FIXTURE = join(import.meta.dir, "fixtures/catalog.yaml");
-const SCRIPTS = join(
-  import.meta.dir,
-  "../../../../packages/harness/src/skills/change-areas",
-);
-
 export const fixture = (): Catalog => loadCatalog(FIXTURE);
 
 /** The resolution of `files` against `catalog` (the fixture by default). */
@@ -109,7 +106,7 @@ function cleanEnv(extra: Record<string, string> = {}): Record<string, string> {
 export function git(root: string, ...args: string[]): string {
   const result = spawnSync("git", ["-C", root, ...args], { env: cleanEnv() });
   if (result.status !== 0)
-    throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
+    throw new Defect(`git ${args.join(" ")}: ${result.stderr}`);
   return result.stdout;
 }
 
@@ -144,7 +141,10 @@ export function run(
 ) {
   const result = spawnSync(
     process.execPath,
-    [isAbsolute(script) ? script : join(SCRIPTS, script), ...args],
+    [
+      ...(isAbsolute(script) ? [script] : scriptArgv("change-areas", script)),
+      ...args,
+    ],
     {
       cwd: root,
       env: cleanEnv(env),

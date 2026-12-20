@@ -77,7 +77,7 @@ export type { LinearClient } from "../../../../../plugin/shared/tracker/linear-d
  * Bound the whole workflow, including retries and backoff. The adapter also
  * caps each request, while the workflow checks this signal before each call.
  */
-export const RUN_DEADLINE_MS = 5 * 60_000;
+const RUN_DEADLINE_MS = 5 * 60_000;
 
 /**
  * Consumer-declared taxonomy: live workspace groups are also validated before

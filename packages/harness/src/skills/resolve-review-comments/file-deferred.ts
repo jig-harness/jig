@@ -861,7 +861,7 @@ export async function missingEntries(
 }
 
 /** The issue explicitly linked by the pull request, independent of its tracker. */
-export function originatingFromBody(body: string): string | undefined {
+function originatingFromBody(body: string): string | undefined {
   const keys = issueKeysOrNull();
   for (const rawLine of body.split("\n")) {
     const line = rawLine.trimStart();

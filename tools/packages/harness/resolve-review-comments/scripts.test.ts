@@ -1304,8 +1304,8 @@ describe("no script mutates anything at import time", () => {
   const entries = readdirSync(SCRIPTS).filter((f) => f.endsWith(".ts"));
 
   it("sweeps a non-empty script set", () => {
-    expect(entries).toContain("unresolve-thread.ts");
-    expect(entries).toContain("resolve-thread.ts");
+    expect(entries).toContain("reply-to-thread.ts");
+    expect(entries).toContain("dismiss-alert.ts");
   });
 
   for (const rel of entries) {

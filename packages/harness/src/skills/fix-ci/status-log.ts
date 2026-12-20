@@ -31,15 +31,12 @@ import {
   runRepoCommand,
   withDefaultBranchTree,
 } from "../../../../../plugin/shared/repo-command.ts";
-
+// The command's deadline and its log-gone exit live in the table of repository commands.
 import {
   DEFAULT_LOG_COMMAND_SECONDS,
   LOG_COMMAND_TIMEOUT_ENV,
   LOG_GONE_EXIT,
 } from "../../../../../plugin/shared/repo-commands.ts";
-
-// The command's deadline and its log-gone exit live in the table of repository commands.
-export { DEFAULT_LOG_COMMAND_SECONDS, LOG_COMMAND_TIMEOUT_ENV, LOG_GONE_EXIT };
 
 const FIELD = "ci.log_command";
 

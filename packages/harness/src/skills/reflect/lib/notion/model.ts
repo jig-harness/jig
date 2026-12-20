@@ -60,7 +60,7 @@ export const HIDDEN_PROPERTIES = [
   PROPERTY.key,
 ];
 
-export const STATUS_LABELS = [
+const STATUS_LABELS = [
   "Inbox",
   "Approved",
   "Implemented",
@@ -158,7 +158,7 @@ export interface RichTextItem {
 }
 
 /** Text as rich text; null when it needs more items than Notion takes. */
-export function exactRichText(text: string): RichTextItem[] | null {
+function exactRichText(text: string): RichTextItem[] | null {
   const pieces = chunks(text);
   if (pieces.length > MAX_ITEMS) return null;
   return pieces.map((content) => ({ type: "text", text: { content } }));
@@ -279,7 +279,7 @@ export function decisionBlocks(decision: DecisionEvent): Block[] {
 
 // ── Pages and properties ────────────────────────────────────────────────────
 
-export function statusLabel(status: Status): StatusLabel {
+function statusLabel(status: Status): StatusLabel {
   return status === "open"
     ? "Inbox"
     : ((status.charAt(0).toUpperCase() + status.slice(1)) as StatusLabel);

@@ -43,7 +43,7 @@ export interface PathCauses {
  * so no generated entry is looked up again. An invalid changelog
  * configuration leaves the version rule off rather than stop a record.
  */
-export function liveSetup(root: string): PathSetup {
+function liveSetup(root: string): PathSetup {
   let versionFiles: PathSetup["versionFiles"] = [];
   try {
     versionFiles = releaseVersionFiles(root);
@@ -119,7 +119,7 @@ function markedTree(
 }
 
 /** The causes of one path of the operation in progress. */
-export function pathCauses(
+function pathCauses(
   git: Git,
   path: string,
   entry: PathEntry,

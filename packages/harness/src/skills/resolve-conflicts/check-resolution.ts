@@ -93,13 +93,13 @@ import {
   type Snapshot,
 } from "../../../../../plugin/shared/conflicts/snapshot.ts";
 
-export interface Finding {
+interface Finding {
   path: string;
   line?: number;
   message: string;
 }
 
-export interface CheckResult {
+interface CheckResult {
   exit: 0 | 1 | 4;
   problems: Finding[];
   notes: Finding[];
@@ -357,7 +357,7 @@ function changedRequirements(
   return found;
 }
 
-export function checkResolution(
+function checkResolution(
   root: string,
   snapshot: Snapshot,
   catalog: CatalogGenerated,
@@ -439,7 +439,7 @@ export function checkResolution(
  * decision, then its cause when `causes` has one, then the command and the
  * reason.
  */
-export function messageSection(
+function messageSection(
   snapshot: Snapshot,
   causes: ReadonlyMap<string, PathCauses> = new Map(),
 ): string {

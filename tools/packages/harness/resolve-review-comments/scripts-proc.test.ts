@@ -8,6 +8,7 @@
  * are end-to-end by necessity — run with `--timeout 30000`.
  */
 
+import { scriptArgv } from "../skill-argv.ts";
 import { describe, expect, it } from "bun:test";
 import { spawn } from "../../../../plugin/shared/guarded-git-spawn.ts";
 import {
@@ -298,16 +299,20 @@ describe.skipIf(process.platform === "win32")(
       writeFileSync(join(fix.dir, "graphql-slow"), "");
       const started = join(fix.dir, "graphql-started");
 
-      const child = spawn(process.execPath, [join(SCRIPTS, script), "PRRT_x"], {
-        cwd: repoDir,
-        stdio: ["ignore", "ignore", "ignore"],
-        env: {
-          ...gitCleanEnv(),
-          PATH: `${binDir}${delimiter}${process.env.PATH}`,
-          RRC_FIX: fix.dir,
-          GH_CALL_TIMEOUT: "60",
+      const child = spawn(
+        process.execPath,
+        [...scriptArgv("resolve-review-comments", script), "PRRT_x"],
+        {
+          cwd: repoDir,
+          stdio: ["ignore", "ignore", "ignore"],
+          env: {
+            ...gitCleanEnv(),
+            PATH: `${binDir}${delimiter}${process.env.PATH}`,
+            RRC_FIX: fix.dir,
+            GH_CALL_TIMEOUT: "60",
+          },
         },
-      });
+      );
       const ended = new Promise<void>((resolve) => {
         child.on("close", () => resolve());
       });

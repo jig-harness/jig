@@ -14,8 +14,8 @@
 # same reviewer's other rules, count in neither the numerator nor the
 # denominator. A finding is real when its thread ended accepted, deferred or
 # wont-fix, and false when it ended rejected; moot findings do not count.
-# The per-thread record comes from
-# packages/harness/src/skills/resolve-review-comments/list-unresolved-threads.ts
+# The per-thread record comes from the standalone harness's
+# jig skill resolve-review-comments list-unresolved-threads
 # <PR> --include-resolved, one line per thread with its author and replies:
 # keep the threads the candidate opened, and take each one's outcome from its
 # last reply that opens with an outcome token and comes from an owner, member

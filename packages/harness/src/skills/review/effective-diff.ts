@@ -41,7 +41,7 @@ export class EffectiveDiffError extends Error {
 }
 
 /** Default maximum bytes of raw patch text included in an effective diff. */
-export const DEFAULT_MAX_DIFF_BYTES = 200_000;
+const DEFAULT_MAX_DIFF_BYTES = 200_000;
 
 /**
  * Lockfiles and generated/minified/vendored bundles excluded from lens diff
@@ -283,7 +283,7 @@ export function isExcludedDiffPath(
  * are literal repository-relative paths, so they are compared exactly and a
  * backslash in a Git path is a character of that path, not a separator.
  */
-export function isGeneratedDiffPath(
+function isGeneratedDiffPath(
   path: string,
   generated: readonly string[],
 ): boolean {
@@ -416,7 +416,7 @@ function headerPath(line: string): string | null {
 }
 
 /** Split a unified diff into whole per-file sections starting with `diff --git `. */
-export function splitDiffSections(
+function splitDiffSections(
   diff: string,
 ): Array<{ path: string; text: string }> {
   if (!diff) return [];

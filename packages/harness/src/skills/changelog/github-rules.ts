@@ -50,7 +50,7 @@ export function ghApi(cwd: string = process.cwd()): GhApi {
 }
 
 /** What GitHub says about a branch could not be read, or does not read as protection. */
-export class RulesReadError extends Error {}
+class RulesReadError extends Error {}
 
 /** The value at a dotted `path` of `root`; throws when a parent is not an object. */
 export function field(root: Json, path: string): unknown {

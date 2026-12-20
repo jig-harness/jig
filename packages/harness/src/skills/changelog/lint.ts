@@ -188,7 +188,7 @@ export function changelogPath(root: string, file: string): string {
  * is not a regular file (a device, a pipe), is refused, so the check never
  * reads what it would then refuse. A path that does not exist reads as null.
  */
-export function repositoryReader(root: string): FileReader {
+function repositoryReader(root: string): FileReader {
   const base = topLevel(root);
   return (file) => {
     if (!existsSync(resolve(base, file))) return null;
@@ -261,11 +261,7 @@ function report(result: LintResult, env: Env): void {
 }
 
 /** Lint the changelog of the repository at `root` and report; the exit status. */
-export function runLint(
-  root: string,
-  json: boolean,
-  env: Env = process.env,
-): number {
+function runLint(root: string, json: boolean, env: Env = process.env): number {
   // The configuration first, then every file it names through the checked
   // reader: resolving the format and the version files reads them too.
   const config = loadChangelogConfig(root, env);

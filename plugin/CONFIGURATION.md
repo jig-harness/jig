@@ -276,8 +276,8 @@ an error.
 | `calibration` | any | no | Notes for people; not read |
 
 The [test fixture](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
-[`review-triage.yaml`](https://github.com/jig-harness/jig/blob/main/tools/packages/harness/resolve-review-comments/fixtures/review-triage.yaml)
-is a complete example.
+`review-triage.yaml`, beside the `resolve-review-comments` tests in Jig's
+repository, is a complete example.
 
 ## `repository`
 

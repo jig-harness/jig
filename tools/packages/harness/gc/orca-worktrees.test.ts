@@ -4,6 +4,7 @@
  * collection runs through Orca (remove hook, park, `orca worktree rm`). The
  * fixture and its fakes are in `orca-fixture.ts`.
  */
+import { scriptArgv } from "../skill-argv.ts";
 import { describe, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -17,7 +18,7 @@ import {
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 import { dump } from "../../../../plugin/shared/yaml.ts";
@@ -39,14 +40,7 @@ const FINDING_TITLE = "The setup step assumed a running database";
 /** Note one reflection finding in the checkout's journal, through the reflect skill's own command. */
 function noteFinding(f: ReturnType<typeof setup>): void {
   const result = Bun.spawnSync(
-    [
-      process.execPath,
-      resolve(
-        import.meta.dir,
-        "../../../../packages/harness/src/skills/reflect/journal.ts",
-      ),
-      "note",
-    ],
+    [process.execPath, ...scriptArgv("reflect", "journal"), "note"],
     {
       cwd: f.tree,
       env: {

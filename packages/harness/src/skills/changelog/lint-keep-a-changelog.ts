@@ -313,7 +313,7 @@ function versionLinkFindings(
  * `<tag>...HEAD` (or `..HEAD`), the tag ending in the version with nothing
  * that could make it a longer number before it.
  */
-export function comparesWithHead(url: string, version: string): boolean {
+function comparesWithHead(url: string, version: string): boolean {
   const endpoint = url.split(/[?#]/)[0]?.split("/").at(-1) ?? "";
   const base = /^(.+?)\.{2,3}HEAD$/.exec(endpoint)?.[1];
   if (!base?.endsWith(version)) return false;

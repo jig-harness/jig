@@ -168,7 +168,7 @@ export function provenance(root: string, inputs: Inputs): Provenance {
 }
 
 /** Full stage-0 index, with modes; unmerged paths are checked separately. */
-export function stagedEntries(root: string): Map<string, Stage> {
+function stagedEntries(root: string): Map<string, Stage> {
   const result = new Map<string, Stage>();
   for (const record of splitNul(git(root, ["ls-files", "--stage", "-z"]))) {
     const match = record.match(/^(\d+) ([0-9a-f]+) 0\t(.*)$/s);

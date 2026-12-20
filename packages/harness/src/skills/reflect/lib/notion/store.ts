@@ -60,7 +60,7 @@ import {
 import { currentMs, parseMs } from "../../../../../../../plugin/shared/time.ts";
 
 /** A page or database: its id and the link people open. */
-export interface Link {
+interface Link {
   id: string;
   url: string;
 }
@@ -214,7 +214,7 @@ const SETTLED_MS = 5 * 60_000;
  */
 const SAVE_EVERY_MS = 10_000;
 
-export function cachePath(database: string): string {
+function cachePath(database: string): string {
   return join(jigHome(), "cache", "notion", `${compactId(database)}.json`);
 }
 
@@ -404,7 +404,7 @@ function byAge(a: PageRead, b: PageRead): number {
   return a.id < b.id ? -1 : 1;
 }
 
-export function allCopies(pages: readonly PageRead[]): Copy[] {
+function allCopies(pages: readonly PageRead[]): Copy[] {
   return pages.flatMap((page) => page.copies);
 }
 
@@ -424,7 +424,7 @@ export interface Synced {
  * from the hidden one the store last wrote was changed by hand: it is left
  * as it is, and the rest is updated.
  */
-export async function syncProperties(
+async function syncProperties(
   api: NotionApi,
   page: Link,
   key: string,

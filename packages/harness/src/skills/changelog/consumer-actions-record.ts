@@ -113,7 +113,7 @@ function add(release: RecordedRelease, declared: Declared): void {
  * is not indented, so a paragraph, a link reference definition or the file's
  * comparison links after the list never become part of its last item.
  */
-export function releasedItems(text: string): string[] {
+function releasedItems(text: string): string[] {
   const items: string[][] = [];
   let open = false;
   let blank = false;
@@ -289,7 +289,7 @@ export function recordUpdate(
 }
 
 /** Write or check the record of the repository at `root`; the exit status. */
-export function runRecord(root: string, mode: "write" | "check"): number {
+function runRecord(root: string, mode: "write" | "check"): number {
   console.log(banner("consumer-actions-record"));
   const resolved = loadResolved(root);
   const path = resolved?.config.consumerActionsRecord ?? null;

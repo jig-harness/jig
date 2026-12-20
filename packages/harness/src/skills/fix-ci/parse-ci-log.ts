@@ -82,9 +82,6 @@ import {
 } from "./status-log.ts";
 
 export {
-  type Category,
-  type CiError,
-  type ParseResult,
   PRIORITY,
   parseCiErrors,
 } from "../../../../../plugin/shared/ci-log.ts";
@@ -100,7 +97,7 @@ function reading(log: string, runId: string): string {
 }
 
 /** One failing commit status as printed, with what became of its log. */
-export interface StatusEntry extends FailingStatus {
+interface StatusEntry extends FailingStatus {
   log: "read" | "gone" | "unread";
   reason?: string;
   /**
@@ -186,7 +183,7 @@ export type Runner = (argv: string[]) => Promise<CommandResult>;
 /** `gh` lookups get the shared default deadline; a log download gets longer. */
 // Git runs without inherited location variables: an exported `GIT_DIR`
 // would read another tree's branch and attach record.
-export const defaultRunner: Runner = (argv) =>
+const defaultRunner: Runner = (argv) =>
   run(argv, {
     timeoutSec: argv[1] === "run" && argv[2] === "view" ? 300 : 30,
     ...(argv[0] === "git" ? { env: gitIdentityEnv() } : {}),
@@ -222,7 +219,7 @@ export interface StatusLogs {
   ): Promise<Outcome<StatusLog[]>>;
 }
 
-export const defaultStatusLogs: StatusLogs = {
+const defaultStatusLogs: StatusLogs = {
   async settings() {
     // The working tree's file says only whether a command is set at all:
     // the one that runs is the default branch's.

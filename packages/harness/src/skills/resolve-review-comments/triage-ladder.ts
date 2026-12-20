@@ -405,4 +405,4 @@ export async function main(): Promise<number> {
 
 if (import.meta.main) runMain("triage-ladder", main);
 
-export { interpretRoundResult, readRound };
+export { interpretRoundResult };

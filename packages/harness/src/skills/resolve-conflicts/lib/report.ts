@@ -155,7 +155,7 @@ export interface Report {
 const SHALLOW_LIMIT =
   "This clone is shallow: a merge whose history its boundary cuts is skipped, so the results are partial. Fetch the full history (git fetch --unshallow) for a complete report.";
 
-export const LIMITS = [
+const LIMITS = [
   "It sees only merge commits that still exist: a conflict resolved during a rebase, a cherry-pick or a revert, or on a branch deleted after a squash merge, leaves nothing to replay.",
   "It sees the merges this clone's refs reach; another clone, or one with more refs fetched, can reach more.",
   "It counts a conflict once for each merge that meets it again.",
@@ -215,7 +215,7 @@ function add(map: Partial<Record<Cause, number>>, cause: Cause, n = 1): void {
 }
 
 /** The most frequent cause; a tie goes to the earlier one in cause order. */
-export function mostFrequentCause(map: Partial<Record<Cause, number>>): Cause {
+function mostFrequentCause(map: Partial<Record<Cause, number>>): Cause {
   let best: Cause = "overlap";
   let most = -1;
   for (const cause of CAUSES)

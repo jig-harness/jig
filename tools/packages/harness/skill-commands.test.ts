@@ -450,7 +450,15 @@ profiles:
         ],
       };
     });
-    expect(after).toEqual(before);
+    // The plugin holds its lenses in its shared folder, so `file` says so.
+    const placed = before.map((one) => ({
+      ...one,
+      stdout: one.stdout.replace(
+        "skills/review/lenses/",
+        "shared/review-lenses/lenses/",
+      ),
+    }));
+    expect(after).toEqual(placed);
     expect(after[0]?.stdout).toContain("jig.swallowed-failure");
   });
 

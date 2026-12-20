@@ -31,7 +31,7 @@ export { GitHubApiError };
  * GitHub asks for at least a second between requests that create content;
  * closer ones risk its secondary rate limit.
  */
-export const DEFAULT_INTERVAL_MS = 1000;
+const DEFAULT_INTERVAL_MS = 1000;
 
 /** Attempts at one request, the first included. */
 const MAX_ATTEMPTS = 4;
@@ -41,7 +41,7 @@ const MAX_ATTEMPTS = 4;
  * store deadline, so a run that keeps being refused ends as unavailable
  * rather than being stopped part-way.
  */
-export const MAX_TOTAL_WAIT_MS = 60_000;
+const MAX_TOTAL_WAIT_MS = 60_000;
 
 /** GitHub's advice when a secondary rate limit names no wait: a minute. */
 const RATE_LIMIT_WAIT_MS = 60_000;
@@ -59,7 +59,7 @@ export function exitCodeOf(error: unknown): 1 | 3 {
  * secondary rate limit, or any refusal that said how long to wait. Nothing
  * was done, so even a write may be sent again.
  */
-export function isRateLimited(error: unknown): boolean {
+function isRateLimited(error: unknown): boolean {
   return (
     error instanceof GitHubApiError &&
     (error.retryAfterSec !== null ||

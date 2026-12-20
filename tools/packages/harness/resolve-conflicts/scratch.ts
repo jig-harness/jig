@@ -4,6 +4,8 @@
  * that carries no variable able to route git at this repository, and with
  * the user's own git configuration replaced by a fixed one.
  */
+import { Defect } from "../../../../plugin/shared/outcome.ts";
+import { scriptArgv } from "../skill-argv.ts";
 import {
   mkdirSync,
   mkdtempSync,
@@ -15,11 +17,6 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "../../../../plugin/shared/guarded-git-spawn.ts";
-
-const SCRIPTS = join(
-  import.meta.dir,
-  "../../../../packages/harness/src/skills/resolve-conflicts",
-);
 
 export interface Run {
   code: number;
@@ -79,7 +76,7 @@ export class Scratch {
   git(...args: string[]): string {
     const r = this.run("git", args);
     if (r.code !== 0)
-      throw new Error(`git ${args.join(" ")} exited ${r.code}: ${r.stderr}`);
+      throw new Defect(`git ${args.join(" ")} exited ${r.code}: ${r.stderr}`);
     return r.stdout;
   }
 
@@ -109,11 +106,11 @@ export class Scratch {
 
   /** Run one of this skill's scripts (or a script at an absolute path). */
   script(name: string, args: string[] = [], cwd = this.root): Run {
-    const path =
+    const start =
       name.startsWith("/") || /^[A-Za-z]:/.test(name)
-        ? name
-        : join(SCRIPTS, name);
-    return this.run(process.execPath, [path, ...args], cwd);
+        ? [name]
+        : scriptArgv("resolve-conflicts", name);
+    return this.run(process.execPath, [...start, ...args], cwd);
   }
 
   snapshot(): Record<string, unknown> {
@@ -176,7 +173,7 @@ export function mergeConflict(s: Scratch, style = "diff3"): void {
   });
   s.git("checkout", "-q", "feature");
   const merge = s.gitTry("-c", `merge.conflictStyle=${style}`, "merge", "main");
-  if (merge.code === 0) throw new Error("the fixture merge did not conflict");
+  if (merge.code === 0) throw new Defect("the fixture merge did not conflict");
 }
 
 /** The resolution that keeps both sides' changes. */

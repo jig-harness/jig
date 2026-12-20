@@ -769,7 +769,7 @@ export function checkBranch(
 }
 
 /** Run the check and report it; the exit status for the command line. */
-export function runCheck(
+function runCheck(
   root: string,
   explicitBase: string | null,
   env: Record<string, string | undefined> = process.env,

@@ -338,7 +338,7 @@ interface Setup extends PathSetup {
  * Replay one two-parent merge. `unrelated` when its parents share no commit
  * (in a full clone), as the original merge must have allowed.
  */
-export function replayMerge(
+function replayMerge(
   git: Git,
   merge: MergeCommit,
   setup: Setup,

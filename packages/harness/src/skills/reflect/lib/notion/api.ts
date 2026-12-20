@@ -20,13 +20,13 @@ import { currentMs } from "../../../../../../../plugin/shared/time.ts";
 /** The API version every request names, and the tests run against. */
 export const NOTION_VERSION = "2026-03-11";
 
-export const DEFAULT_API = "https://api.notion.com";
+const DEFAULT_API = "https://api.notion.com";
 
 /**
  * Notion allows an average of three requests a second on most plans, so
  * requests start at least this far apart within one run.
  */
-export const DEFAULT_INTERVAL_MS = 340;
+const DEFAULT_INTERVAL_MS = 340;
 
 const MAX_ATTEMPTS = 6;
 const MAX_RETRY_WAIT_MS = 60_000;
@@ -60,13 +60,6 @@ export interface ApiOptions {
   token: string;
   base?: string;
   intervalMs?: number;
-}
-
-export interface NotionList {
-  results: unknown[];
-  has_more: boolean;
-  next_cursor: string | null;
-  request_status?: unknown;
 }
 
 /** Stops a write the harness cannot prove may be published (`shared/outbound/publication.ts`). */

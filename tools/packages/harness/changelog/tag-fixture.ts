@@ -1,3 +1,4 @@
+import { Defect } from "../../../../plugin/shared/outcome.ts";
 import type {
   CommitCheck,
   Hosting,
@@ -85,7 +86,7 @@ export function plan(
 ): TagPlan {
   const sources: PlanSources = { hosting, tags: () => new Set(tagged) };
   const result = planTags(root, sources, env());
-  if (result === null) throw new Error("not configured");
+  if (result === null) throw new Defect("not configured");
   return result;
 }
 

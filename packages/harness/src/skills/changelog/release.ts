@@ -615,7 +615,7 @@ function summary(options: ReleaseOptions, result: ReleaseResult): string {
 }
 
 /** Run the release step and report it; the exit status for the command line. */
-export async function runRelease(
+async function runRelease(
   options: ReleaseOptions,
   json: boolean,
 ): Promise<number> {

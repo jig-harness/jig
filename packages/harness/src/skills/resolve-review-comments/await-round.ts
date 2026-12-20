@@ -317,7 +317,7 @@ async function checkState(
 
   let raw: CheckRun[];
   try {
-    raw = JSON.parse(r.stdout) as CheckRun[];
+    raw = JSON.parse(r.stdout);
     if (!Array.isArray(raw)) throw new Error("not an array");
   } catch {
     return { state: pendingExit ? "pending" : "error", missing: [] };

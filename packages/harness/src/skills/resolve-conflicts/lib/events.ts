@@ -41,8 +41,8 @@ import {
 } from "../../../../../../plugin/shared/conflicts/snapshot.ts";
 import { isoFromMs, parseMs } from "../../../../../../plugin/shared/time.ts";
 
-export const EVENT_TYPE = "merge_conflict";
-export const EVENTS_FILE = "conflict-events.jsonl";
+const EVENT_TYPE = "merge_conflict";
+const EVENTS_FILE = "conflict-events.jsonl";
 
 /** What started the resolution, when the environment says. */
 export type EventSource = Attribution["source"];
@@ -191,7 +191,7 @@ export function attributionOf(env: NodeJS.ProcessEnv): Attribution {
  * operation was mapped; a snapshot without one is attributed from `env`. A
  * path whose cause cannot be derived keeps its event, with no cause.
  */
-export function buildEvents(
+function buildEvents(
   root: string,
   snapshot: Snapshot,
   commit: string,
@@ -240,7 +240,7 @@ export function buildEvents(
 }
 
 /** The live record cannot be written where it belongs. */
-export class LiveRecordError extends Error {
+class LiveRecordError extends Error {
   override name = "LiveRecordError";
 }
 
@@ -362,12 +362,12 @@ export function recordConcluded(
 }
 
 /** Where the snapshots of operations whose record could not be written wait. */
-export function pendingDir(root: string): string {
+function pendingDir(root: string): string {
   return join(dirname(snapshotPath(root)), "pending");
 }
 
 /** A snapshot whose events could not be recorded, with the commit its operation concluded with when that was found. */
-export interface Pending {
+interface Pending {
   commit: string | null;
   snapshot: Snapshot;
 }

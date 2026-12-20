@@ -87,7 +87,7 @@ function proposed(
   );
 }
 
-export function select(opts: Options): Selection {
+function select(opts: Options): Selection {
   const files = nulSeparated(readFileSync(opts.files, "utf8"));
   const diff = diffLines(readFileSync(opts.diff, "utf8"), new Set(files));
   const review = readConfig().review;

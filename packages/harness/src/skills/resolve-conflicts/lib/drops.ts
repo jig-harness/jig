@@ -20,7 +20,7 @@ import {
 } from "../../../../../../plugin/shared/conflicts/git.ts";
 import type { SideName } from "../../../../../../plugin/shared/conflicts/operation.ts";
 
-export interface AddedLine {
+interface AddedLine {
   /** 1-based line number in the side's version of the file. */
   line: number;
   text: string;
@@ -48,7 +48,7 @@ function lines(text: string): string[] {
  * base (both sides added the file) every line counts as added; without a
  * side blob (the side deleted the file) it added nothing.
  */
-export function addedLines(
+function addedLines(
   root: string,
   baseBlob: string | null,
   sideBlob: string | null,

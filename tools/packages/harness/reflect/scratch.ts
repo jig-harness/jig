@@ -4,6 +4,8 @@
  * guarded spawn with an explicit environment that carries no variable able
  * to route git at this repository, and with a fixed git configuration.
  */
+import { Defect } from "../../../../plugin/shared/outcome.ts";
+import { scriptArgv } from "../skill-argv.ts";
 import {
   mkdirSync,
   mkdtempSync,
@@ -14,15 +16,6 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "../../../../plugin/shared/guarded-git-spawn.ts";
-
-const REFLECT = join(
-  import.meta.dir,
-  "../../../../packages/harness/src/skills/reflect",
-);
-const REVIEW = join(
-  import.meta.dir,
-  "../../../../packages/harness/src/skills/review-reflections",
-);
 
 export interface Run {
   code: number;
@@ -134,7 +127,7 @@ export class Repo {
   git(...args: string[]): string {
     const r = this.machine.run("git", args, this.root);
     if (r.code !== 0)
-      throw new Error(`git ${args.join(" ")} exited ${r.code}: ${r.stderr}`);
+      throw new Defect(`git ${args.join(" ")} exited ${r.code}: ${r.stderr}`);
     return r.stdout;
   }
 
@@ -152,17 +145,17 @@ export class Repo {
     return this.git("rev-parse", "HEAD").trim();
   }
 
-  /** Run a script of `reflect` (or, with `dir`, another skill's). */
+  /** Run a script of `reflect` (or of `skill`). */
   script(
     name: string,
     args: string[] = [],
     stdin?: string,
-    dir = REFLECT,
+    skill = "reflect",
     env?: Record<string, string>,
   ): Run {
     return this.machine.run(
       process.execPath,
-      [join(dir, name), ...args],
+      [...scriptArgv(skill, name), ...args],
       this.root,
       stdin,
       env,
@@ -170,7 +163,7 @@ export class Repo {
   }
 
   review(args: string[], stdin?: string): Run {
-    return this.script("review.ts", args, stdin, REVIEW);
+    return this.script("review.ts", args, stdin, "review-reflections");
   }
 
   /** `script`, failing the test with its stderr unless it exits 0; parsed stdout. */
@@ -178,11 +171,11 @@ export class Repo {
     name: string,
     args: string[] = [],
     stdin?: string,
-    dir = REFLECT,
+    skill = "reflect",
   ): unknown {
-    const r = this.script(name, args, stdin, dir);
+    const r = this.script(name, args, stdin, skill);
     if (r.code !== 0)
-      throw new Error(
+      throw new Defect(
         `${name} ${args.join(" ")} exited ${r.code}: ${r.stderr}`,
       );
     return JSON.parse(r.stdout);

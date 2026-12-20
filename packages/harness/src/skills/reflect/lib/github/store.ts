@@ -40,7 +40,7 @@ import {
 import { type Repository, stringOr } from "./repository.ts";
 
 /** Author associations of people who can write to the repository. */
-export const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 /** Issues per page; each brings its first `COMMENT_PAGE` comments along. */
 const ISSUE_PAGE = 25;
@@ -275,7 +275,7 @@ export async function readStore(
   return issues;
 }
 
-export function allCopies(issues: readonly IssueRead[]): Copy[] {
+function allCopies(issues: readonly IssueRead[]): Copy[] {
   return issues.flatMap((issue) => issue.copies);
 }
 

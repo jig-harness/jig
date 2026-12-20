@@ -17,11 +17,6 @@ import {
 import type { FindingEvent } from "../../../../plugin/shared/reflection/events.ts";
 import { Machine, type Repo, type Run } from "./scratch.ts";
 
-const RESOLVE = join(
-  import.meta.dir,
-  "../../../../packages/harness/src/skills/resolve-conflicts",
-);
-
 let m: Machine;
 let branches = 0;
 beforeEach(() => {
@@ -112,7 +107,12 @@ let reports = 0;
 function historyReport(repo: Repo, range: string[] = ["--all"]): string {
   const file = join(m.dir, `merge-conflicts-${++reports}.json`);
   const out = succeeded(
-    repo.script("history.ts", [...range, "--json"], undefined, RESOLVE),
+    repo.script(
+      "history.ts",
+      [...range, "--json"],
+      undefined,
+      "resolve-conflicts",
+    ),
     "history.ts",
   );
   writeFileSync(file, out);

@@ -40,10 +40,10 @@ const DAY_MS = 86_400_000;
  * of its first weeks unreplayed, and stays unknown unless a conflict is
  * found.
  */
-export const REPLAY_LOOKBACK_MS = 30 * DAY_MS;
+const REPLAY_LOOKBACK_MS = 30 * DAY_MS;
 
 /** The exit of a cohort that did not read in full: nothing was written. */
-export const COHORT_UNREAD_EXIT = 3;
+const COHORT_UNREAD_EXIT = 3;
 
 const OID = /^[0-9a-f]{40,64}$/;
 
@@ -183,7 +183,7 @@ export function commitFiles(git: Git, commit: string): string[] | null {
  * The clone's live conflict events; `complete` is false when the record is
  * there but does not read. A clone with no record has no live evidence.
  */
-export function readLiveEvents(root: string): {
+function readLiveEvents(root: string): {
   events: LiveEvent[];
   complete: boolean;
 } {
@@ -214,7 +214,7 @@ export function readLiveEvents(root: string): {
 }
 
 /** Where the replay starts: the window's start, or the cohort's earliest branch time within `REPLAY_LOOKBACK_MS` before it. */
-export function replayStart(
+function replayStart(
   prs: readonly CohortPr[],
   since: number | null,
 ): number | null {
@@ -229,7 +229,7 @@ export function replayStart(
 }
 
 /** Write `text` to `path` through a temporary file renamed into place, so a reader never sees half of it. */
-export function writeWhole(path: string, text: string): void {
+function writeWhole(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
   const temporary = `${path}.${crypto.randomUUID()}.tmp`;
   try {

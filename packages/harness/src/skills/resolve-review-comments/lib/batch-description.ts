@@ -78,7 +78,7 @@ export function keyComponentError(
 }
 
 /** How `isSafeKeyComponent`'s rule reads in a refusal message. */
-export const SAFE_KEY_COMPONENT_DESCRIPTION =
+const SAFE_KEY_COMPONENT_DESCRIPTION =
   "letters, digits, and any of . _ : @ + / - (no whitespace, and nothing that could open or close an HTML comment)";
 
 /**

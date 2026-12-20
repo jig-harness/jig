@@ -3,6 +3,7 @@
 // checkout is proven unmanaged first, as at the launch of a run; with
 // `JIG_TEST_BECOMES_MANAGED` set it is managed from then on, before the script
 // does anything.
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import { join } from "node:path";
 import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import { unmanagedGuard } from "../../../packages/harness/src/local/publication.ts";
@@ -49,11 +50,11 @@ const launch = await guard({
   repositories: ["acme/app"],
   nodes: [],
 });
-if (launch !== null) throw new Error("the fixture is not unmanaged at launch");
+if (launch !== null) throw new Defect("the fixture is not unmanaged at launch");
 if (process.env.JIG_TEST_BECOMES_MANAGED !== undefined)
   seed(registry, trees.slice(2), registry.refs.get("refs/heads/main") ?? null);
 
 guardPublications(guard);
 const call = await scriptCall(process.argv.slice(2));
-if (!call.ok) throw new Error(call.reason);
+if (!call.ok) throw new Defect(call.reason);
 process.exitCode = await runScript(call.value);

@@ -39,7 +39,7 @@ export const COMMENT_MARK = "<!-- jig-reflection-events -->";
 export const UNFILED_KEY = "(decisions about findings this store lacks)";
 
 /** The info string of the code block that holds one event. */
-export const RECORD_INFO = "json jig-reflection-event";
+const RECORD_INFO = "json jig-reflection-event";
 
 const CHANGE_MARK = /^<!-- jig-reflection-change: (\S+) -->$/m;
 
@@ -47,7 +47,7 @@ const CHANGE_MARK = /^<!-- jig-reflection-change: (\S+) -->$/m;
  * GitHub takes a comment or a description of at most 65,536 characters; a
  * body stays under this many bytes, which is never more characters.
  */
-export const MAX_BODY_BYTES = 65_000;
+const MAX_BODY_BYTES = 65_000;
 
 /** GitHub's limit on an issue title, in characters. */
 const MAX_TITLE = 256;
@@ -57,7 +57,7 @@ const bytes = (text: string): number => Buffer.byteLength(text);
 // ── Prose ───────────────────────────────────────────────────────────────────
 
 /** Text that mentions nobody and links nothing: `@` and `#` are broken up. */
-export function quiet(text: string): string {
+function quiet(text: string): string {
   return text.replace(/([@#])/g, "$1​");
 }
 

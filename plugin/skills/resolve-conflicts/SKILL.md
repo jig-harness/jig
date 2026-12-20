@@ -1013,7 +1013,7 @@ the paths that conflicted in at least `resolve_conflicts.hotspot_min_merges`
 merges (3 by default); each cause's count and remedy; per week, the
 conflicted merges by cause; how often each cause was right when a sample of
 regions was checked by hand
-([cause-accuracy.json](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/resolve-conflicts/cause-accuracy.json)); and its
+(`cause-accuracy.json` in the standalone harness); and its
 limits. It sees only merge commits that still exist: a conflict resolved
 during a rebase, a cherry-pick or a revert, or on a branch deleted after a
 squash merge, leaves nothing to replay (the [live record](#the-live-record)

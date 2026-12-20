@@ -54,7 +54,7 @@ function optionalText(value: unknown, field: string): string | undefined {
   return value;
 }
 
-export interface FixCiConfig {
+interface FixCiConfig {
   configuration: string | null;
   gatesCommand: string | undefined;
   validationPlanCommand: string | undefined;
@@ -63,7 +63,7 @@ export interface FixCiConfig {
 }
 
 /** Read the values from every configuration layer; an unset value has its default. */
-export function fixCiConfig(): FixCiConfig {
+function fixCiConfig(): FixCiConfig {
   let overlay: Record<string, unknown>;
   try {
     overlay = readConfig();

@@ -171,7 +171,7 @@ export interface TagPlan {
 const REMOTE_TIMEOUT_MS = 60_000;
 
 /** Refuse a shallow clone, whose history does not reach the releasing commits. */
-export function refuseShallow(root: string): void {
+function refuseShallow(root: string): void {
   if (git(root, ["rev-parse", "--is-shallow-repository"]).trim() !== "false")
     throw new ChangelogError(
       `${root} is a shallow clone, so the commit that released each version cannot be told: fetch the full history (\`git fetch --unshallow origin\`, or \`fetch-depth: 0\` in CI)`,
@@ -182,7 +182,7 @@ export function refuseShallow(root: string): void {
  * The tag names on origin, read from origin itself, so this clone's tags (one
  * whose push failed among them) count for nothing.
  */
-export function originTags(root: string, prefix: string): Set<string> {
+function originTags(root: string, prefix: string): Set<string> {
   const listing = git(
     root,
     ["ls-remote", "--tags", "origin", ...(prefix ? [`${prefix}*`] : [])],
@@ -203,7 +203,7 @@ export function originTags(root: string, prefix: string): Set<string> {
  * file against their first parent can be the first to hold a heading, so only
  * those are read.
  */
-export function releasingCommits(
+function releasingCommits(
   root: string,
   ref: string,
   file: string,
@@ -241,10 +241,7 @@ export function releasingCommits(
  * `ci.required_checks` as the repository's `.config/jig.yaml` at `ref` sets
  * it; undefined when unset. An empty list is a deliberate "none".
  */
-export function configuredChecks(
-  root: string,
-  ref: string,
-): string[] | undefined {
+function configuredChecks(root: string, ref: string): string[] | undefined {
   return overlayAt(root, ref, (parsed) => {
     const value = parsed ? valueAt(parsed, "ci.required_checks") : undefined;
     if (value === undefined || value === null) return undefined;
@@ -350,7 +347,7 @@ export function judgeCheck(
 }
 
 /** A version's state from its required checks' verdicts, with a sentence saying why. */
-export function stateOf(verdicts: readonly CheckVerdict[]): {
+function stateOf(verdicts: readonly CheckVerdict[]): {
   state: Exclude<TagState, "imported" | "manual">;
   detail: string;
 } {
@@ -514,7 +511,7 @@ export function planTags(
  * is still `pending` or `rerun`, then list the `ready` tags oldest first.
  * A `failed`, `imported` or `manual` older version holds nothing back.
  */
-export function settle(plan: TagPlan): void {
+function settle(plan: TagPlan): void {
   let waiting: TagEntry | undefined;
   for (const v of plan.versions) {
     if (v.waitsFor !== undefined) {
@@ -549,7 +546,7 @@ export function newestTag(tags: Set<string>, prefix: string): string | null {
 /**
  * Every released version without a tag on origin, oldest first.
  */
-export function owedVersions(
+function owedVersions(
   released: readonly string[],
   tagged: Set<string>,
   prefix: string,
@@ -628,10 +625,7 @@ function entryFor(
  * records what was asked. A version whose re-run was refused fails, with the
  * reason: it stays untagged for a person, and the other versions' plan holds.
  */
-export async function rerunCancelled(
-  plan: TagPlan,
-  hosting: Hosting,
-): Promise<void> {
+async function rerunCancelled(plan: TagPlan, hosting: Hosting): Promise<void> {
   const runs = new Set(
     plan.versions.flatMap((v) => (v.state === "rerun" ? v.rerun : [])),
   );
@@ -655,7 +649,7 @@ export async function rerunCancelled(
 }
 
 /** The plan as a person reads it. */
-export function describePlan(plan: TagPlan): string[] {
+function describePlan(plan: TagPlan): string[] {
   const lines = [
     banner("tag"),
     `integration branch: ${plan.branch} (${plan.ref})`,

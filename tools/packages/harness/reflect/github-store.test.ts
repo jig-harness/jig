@@ -5,6 +5,7 @@
  * ignored, exhaustive and failing reads, retries, and a repository
  * reflecting into the store through its setting.
  */
+import { scriptArgv } from "../skill-argv.ts";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,10 +37,6 @@ import { finding, Machine } from "./scratch.ts";
 const GITHUB_STORE = join(
   import.meta.dir,
   "../../../../packages/harness/src/skills/reflect/github-store.ts",
-);
-const REFLECT = join(
-  import.meta.dir,
-  "../../../../packages/harness/src/skills/reflect",
 );
 
 let dir: string;
@@ -466,7 +463,7 @@ describe("reflecting into GitHub", () => {
       );
       const repo = m.repository("web", "git@github.com:example/web.git");
       const script = (name: string, args: string[], stdin?: string) =>
-        run(tsArgv(join(REFLECT, name), args), {
+        run([process.execPath, ...scriptArgv("reflect", name), ...args], {
           cwd: repo.root,
           env: machineEnv,
           timeoutSec: 60,

@@ -87,7 +87,7 @@ import {
 import { currentIso } from "../../../../../plugin/shared/time.ts";
 
 /** At most this many commits per side and path; the rest is `truncated`. */
-export const INTENT_CAP = 20;
+const INTENT_CAP = 20;
 const DEFAULT_MARKER_SIZE = 7;
 
 export interface Unmerged {

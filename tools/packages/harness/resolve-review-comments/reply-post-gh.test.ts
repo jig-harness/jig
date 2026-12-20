@@ -6,6 +6,7 @@
  * no drive round could answer a thread. The runner is proven in a child, the
  * only place the pass-guard environment may be set.
  */
+import type { replyGh } from "../../../../packages/harness/src/skills/resolve-review-comments/reply-to-thread.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -50,6 +51,8 @@ writeGh(
 );
 writeGh(realDir, "cat > /dev/null\necho REAL-GH", join(scratch, "real-ran"));
 
+type Reply = Awaited<ReturnType<typeof replyGh>>;
+
 describe("replyGh", () => {
   test("posts through the real gh outside the pass-guard shim directory", () => {
     const program = `import { replyGh } from ${JSON.stringify(REPLY_TO_THREAD)};
@@ -72,7 +75,9 @@ process.stdout.write(JSON.stringify([r.code, r.stdout.trimEnd(), r.stderr.trimEn
     });
     expectSpawnExit(child, 0);
     // The post reached the real binary and never the shim's refusal.
-    expect(JSON.parse(child.stdout.toString())).toEqual([0, "REAL-GH", ""]);
+    const posted: [Reply["code"], Reply["stdout"], Reply["stderr"]] =
+      JSON.parse(child.stdout.toString());
+    expect(posted).toEqual([0, "REAL-GH", ""]);
     expect(existsSync(join(scratch, "real-ran"))).toBe(true);
     expect(existsSync(join(scratch, "shim-ran"))).toBe(false);
   });

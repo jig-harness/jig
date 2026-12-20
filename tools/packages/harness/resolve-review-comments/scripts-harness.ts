@@ -5,6 +5,8 @@
  * that stub with. A test file calls `useStubForge()` once at top level.
  */
 
+import { Defect } from "../../../../plugin/shared/outcome.ts";
+import { scriptArgv } from "../skill-argv.ts";
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll } from "bun:test";
 import { spawnSync } from "../../../../plugin/shared/guarded-git-spawn.ts";
@@ -46,7 +48,7 @@ export function checkedSpawn(
 ) {
   const result = spawnSync(command, args, options);
   if (result.status !== 0) {
-    throw new Error(
+    throw new Defect(
       `${command} fixture setup exited ${result.status}: ${result.stderr || result.error?.message || ""}`,
     );
   }
@@ -585,7 +587,7 @@ export function runScript(
   }
   const r = spawnSync(
     process.execPath,
-    [...(opts.start ?? [join(SCRIPTS, script)]), ...args],
+    [...(opts.start ?? scriptArgv("resolve-review-comments", script)), ...args],
     {
       encoding: "utf8",
       cwd: opts.cwd ?? repoDir,
@@ -621,7 +623,7 @@ function driveState(args: string[]): string {
     env: { ...gitCleanEnv(), DRIVE_PR_STATE_DIR: driveStateDir() },
   });
   if (r.status !== 0)
-    throw new Error(
+    throw new Defect(
       `drive-state.ts ${args[0]} exited ${r.status}: ${r.stderr}`,
     );
   return (r.stdout ?? "").trim();

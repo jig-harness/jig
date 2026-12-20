@@ -245,7 +245,7 @@ const TEXT_CONFLICTS = new Set(["contents", "add/add"]);
  * regions; `overlap` for a text conflict whose regions could not be read,
  * which settles nothing.
  */
-export function pathLevelCause(
+function pathLevelCause(
   conflicted: ConflictedPath,
   derived: boolean,
   binary: boolean,

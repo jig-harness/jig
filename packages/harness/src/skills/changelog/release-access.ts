@@ -564,7 +564,7 @@ function describe(report: AccessReport): string[] {
   return lines;
 }
 
-export const EXIT: Record<Verdict, number> = { pass: 0, fail: 1, unknown: 3 };
+const EXIT: Record<Verdict, number> = { pass: 0, fail: 1, unknown: 3 };
 
 /** What the command line asked for. */
 export interface AccessOptions {

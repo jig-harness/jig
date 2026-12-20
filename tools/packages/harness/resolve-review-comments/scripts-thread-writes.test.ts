@@ -8,11 +8,11 @@
  * scripts.test.ts — run with `--timeout 30000`.
  */
 
+import { scriptArgv } from "../skill-argv.ts";
 import { describe, expect, it } from "bun:test";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  SCRIPTS,
   type Fixture,
   thread,
   writeFixture,
@@ -163,10 +163,10 @@ describe.skipIf(process.platform === "win32")(
         import { writeFileSync, appendFileSync } from "node:fs";
         import { spawnSync } from "node:child_process";
         appendFileSync(${JSON.stringify(join(fix.dir, "passes.log"))}, "pass\\n");
-        const listed = spawnSync(process.execPath, [${JSON.stringify(join(SCRIPTS, "list-unresolved-threads.ts"))}, process.argv[2]], { encoding: "utf8" });
+        const listed = spawnSync(process.execPath, [...${JSON.stringify(scriptArgv("resolve-review-comments", "list-unresolved-threads"))}, process.argv[2]], { encoding: "utf8" });
         if (listed.status !== 0) process.exit(1);
         writeFileSync(${JSON.stringify(join(fix.dir, "state"))}, "MERGED");
-        const wrote = spawnSync(process.execPath, [${JSON.stringify(join(SCRIPTS, script))}, "PRRT_x"], { input: ${JSON.stringify(body)}, encoding: "utf8" });
+        const wrote = spawnSync(process.execPath, [...${JSON.stringify(scriptArgv("resolve-review-comments", script))}, "PRRT_x"], { input: ${JSON.stringify(body)}, encoding: "utf8" });
         process.stderr.write(wrote.stderr);
         if (wrote.status !== 0) process.exit(wrote.status ?? 1);
         writeFileSync(${JSON.stringify(followup)}, "unexpected follow-up");

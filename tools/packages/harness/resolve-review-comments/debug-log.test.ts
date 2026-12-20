@@ -5,6 +5,7 @@
  * the command-line boundary (`shared/cli.ts`) reports them. Each case runs a
  * shipped script in a subprocess with a fake `gh` first on its `PATH`.
  */
+import { scriptArgv } from "../skill-argv.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -21,10 +22,7 @@ import {
 } from "../../../../plugin/shared/guarded-git-spawn.ts";
 import { STDERR_TAIL_BYTES } from "../../../../plugin/shared/proc.ts";
 
-const SCRIPT = join(
-  import.meta.dir,
-  "../../../../packages/harness/src/skills/resolve-review-comments/resolve-thread.ts",
-);
+const SCRIPT = scriptArgv("resolve-review-comments", "resolve-thread");
 const FIRST_LINE = "first line of the error output";
 const LAST_LINE = "gh: last line of the error output";
 
@@ -61,7 +59,7 @@ function runScript(extra: Record<string, string>, ghDir = bin) {
       !key.startsWith("DRIVE_PR_")
     )
       env[key] = value;
-  const r = spawnSync(process.execPath, [SCRIPT, "PRRT_x"], {
+  const r = spawnSync(process.execPath, [...SCRIPT, "PRRT_x"], {
     cwd: dir,
     env: {
       ...env,

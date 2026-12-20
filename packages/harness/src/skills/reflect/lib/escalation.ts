@@ -117,7 +117,7 @@ export interface TrackerLookup {
 }
 
 /** How long one tracker call may take. */
-export const TRACKER_DEADLINE_MS = 60_000;
+const TRACKER_DEADLINE_MS = 60_000;
 
 /**
  * `work`'s result, or a rejection naming `what` once the deadline passes

@@ -7,6 +7,7 @@
  * the base recorded. A pull request whose base was not squash-merged, or
  * whose forge cannot be read, merges as `git merge` does.
  */
+import { scriptArgv } from "../skill-argv.ts";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -597,10 +598,7 @@ describe("the exempt entry point inside a guarded drive pass", () => {
             [
               "--preload",
               writeLeakPreload(leak),
-              join(
-                import.meta.dir,
-                "../../../../packages/harness/src/skills/resolve-conflicts/start-merge.ts",
-              ),
+              ...scriptArgv("resolve-conflicts", "start-merge"),
               ...argv,
             ],
             s.root,

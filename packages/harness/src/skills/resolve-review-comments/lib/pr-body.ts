@@ -27,7 +27,7 @@ import { SECTION_ANCHOR } from "../../../../../../plugin/shared/review-threads/d
 const WRITE_ATTEMPTS = 3;
 
 /** The forge could not read or write the body, or it kept moving. */
-export class PrBodyError extends Error {
+class PrBodyError extends Error {
   override name = "PrBodyError";
 }
 
@@ -97,7 +97,7 @@ const URL_CHAR = /[\w/%#?&=+~-]/;
  * Whether `body` links the `## Deferred` section of the pull request at
  * `prUrl`: the exact url and anchor, not part of a longer url on either side.
  */
-export function linksSection(body: string, prUrl: string): boolean {
+function linksSection(body: string, prUrl: string): boolean {
   const link = `${prUrl}#${SECTION_ANCHOR}`;
   for (let i = body.indexOf(link); i !== -1; i = body.indexOf(link, i + 1)) {
     const before = body[i - 1] ?? "";
