@@ -63,9 +63,10 @@ owner keeps its binding:
   lowercase hex SHA-256 of `` `${trackerInstanceId}\n${trackerNamespace}` ``;
 - `org-default.json` at the root, an optional declaration that the owner's
   repositories were never enrolled;
-- `checkpoint.json` at the root, an optional signed snapshot of every subject
-  record and the namespace declaration at a named commit, bounding how much
-  history each verification reads.
+- [`checkpoint.json`](../../../../../GLOSSARY.md#checkpoint) at the root,
+  an optional signed snapshot of every subject record and the namespace
+  declaration at a named commit, bounding how much history each
+  verification reads.
 
 An ID that is empty, longer than 256 characters, or holds a path separator,
 `..` or a control character is refused, so a key cannot leave its directory.
@@ -128,15 +129,16 @@ A tracker namespace with no record under a declaration proves nothing: the
 declaration covers repositories only. A missing registry branch, a denied
 lookup or an unprotected registry never proves absence.
 
-## Checkpoints: authority and continuity proof
+## Checkpoints: authority and [continuity proof](../../../../../GLOSSARY.md#continuity-proof)
 
 Because any hub instance with write access to the registry branch can append
 binding commits, a checkpoint cannot be trusted merely because it lives on the
 protected branch.
 
-**Checkpoint authority.** Only the registry owner's checkpoint authority may
-sign `checkpoint.json`, identified by one or more
-[Ed25519](../../../../../GLOSSARY.md) public keys supplied
+**[Checkpoint authority](../../../../../GLOSSARY.md#checkpoint-authority).**
+Only the registry owner's checkpoint authority may sign `checkpoint.json`.
+The reader identifies the authority by one or more
+[Ed25519](../../../../../GLOSSARY.md#ed25519) public keys supplied
 out-of-band in `createSourceBindings({ …, checkpointKeys })` alongside the
 trusted registry location—never from the repository checkout or an unsigned
 file in the registry. Each key carries a stable `keyId` and a 32-byte raw

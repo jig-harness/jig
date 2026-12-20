@@ -75,7 +75,7 @@ import {
   MAX_CHURN_ROUNDS,
   MIN_CHURN_ROUNDS,
 } from "../../../../packages/harness/src/skills/drive-pr/lib/state/churn.ts";
-import { DEFAULT_HOTSPOT_MIN_MERGES } from "../../../../plugin/shared/conflicts/classify.ts";
+import { DEFAULT_HOTSPOT_MIN_MERGES } from "../../../../packages/harness/src/shared/conflicts/classify.ts";
 import { SKILL_NAME_PATTERN } from "../../../../plugin/shared/ci-status.ts";
 import { DEFAULT_REMOTE } from "../../../../plugin/shared/consumer.ts";
 import {

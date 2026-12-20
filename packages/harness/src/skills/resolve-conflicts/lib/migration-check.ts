@@ -2,14 +2,14 @@ import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
-import { readBlob } from "../../../../../../plugin/shared/conflicts/git.ts";
+import { readBlob } from "../../../shared/conflicts/git.ts";
 import {
   duplicateSequences,
   type MigrationPlan,
   sources,
 } from "./migration-plan.ts";
 import { sameStage } from "./provenance.ts";
-import type { Stage } from "../../../../../../plugin/shared/conflicts/snapshot.ts";
+import type { Stage } from "../../../shared/conflicts/snapshot.ts";
 
 type Tree = ReadonlyMap<string, Stage>;
 type Problem = { path: string; message: string };

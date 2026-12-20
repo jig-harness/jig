@@ -6,7 +6,7 @@ import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 import {
   parseObligations,
   runObligations,
-} from "../../../../plugin/shared/conflicts/obligations.ts";
+} from "../../../../packages/harness/src/shared/conflicts/obligations.ts";
 import { CONFIG_COMBINED, mergeConflict, Scratch } from "./scratch.ts";
 
 /**
@@ -74,7 +74,7 @@ test("runtime reads layered configuration and bounds a command with a deadline",
   scratch = new Scratch();
   const module = join(
     import.meta.dir,
-    "../../../../plugin/shared/conflicts/obligations.ts",
+    "../../../../packages/harness/src/shared/conflicts/obligations.ts",
   );
   scratch.write(
     "probe.ts",
@@ -108,7 +108,7 @@ test("runtime rejects malformed obligations with the configuration source", () =
   scratch = new Scratch();
   const module = join(
     import.meta.dir,
-    "../../../../plugin/shared/conflicts/obligations.ts",
+    "../../../../packages/harness/src/shared/conflicts/obligations.ts",
   );
   scratch.write(
     "probe.ts",
@@ -254,7 +254,7 @@ test("a missing shell is reported as a failed command", () => {
   scratch = new Scratch();
   const module = join(
     import.meta.dir,
-    "../../../../plugin/shared/conflicts/obligations.ts",
+    "../../../../packages/harness/src/shared/conflicts/obligations.ts",
   );
   scratch.write(
     "probe.ts",

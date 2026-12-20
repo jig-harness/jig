@@ -1,10 +1,14 @@
 /** Repository checks applied to the entire resolved staged diff, including clean merges. */
 import { RESOLVE_CONFLICTS_KEYS } from "./migration-config.ts";
-import { fail } from "../cli.ts";
-import { withSource } from "../consumer.ts";
-import { isRecord } from "../guards.ts";
+import { fail } from "../../../../../plugin/shared/cli.ts";
+import { withSource } from "../../../../../plugin/shared/consumer.ts";
+import { isRecord } from "../../../../../plugin/shared/guards.ts";
 import { stagedConfig } from "./staged-config.ts";
-import { readTimeoutEnv, run, type RunResult } from "../proc.ts";
+import {
+  readTimeoutEnv,
+  run,
+  type RunResult,
+} from "../../../../../plugin/shared/proc.ts";
 
 export interface ObligationEntry {
   check: string;

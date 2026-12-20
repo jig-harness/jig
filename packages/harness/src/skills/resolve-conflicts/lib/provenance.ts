@@ -1,19 +1,12 @@
 /** Reconstruct Git's automatic result from committed inputs, never the index. */
 import { DecodeError } from "../../../../../../plugin/shared/guards.ts";
 import { indexAttributesGit } from "./attributes.ts";
-import {
-  git,
-  gitRaw,
-  splitNul,
-} from "../../../../../../plugin/shared/conflicts/git.ts";
+import { git, gitRaw, splitNul } from "../../../shared/conflicts/git.ts";
 import {
   type Operation,
   recordedMergeBase,
-} from "../../../../../../plugin/shared/conflicts/operation.ts";
-import type {
-  Snapshot,
-  Stage,
-} from "../../../../../../plugin/shared/conflicts/snapshot.ts";
+} from "../../../shared/conflicts/operation.ts";
+import type { Snapshot, Stage } from "../../../shared/conflicts/snapshot.ts";
 
 type Inputs = Pick<Snapshot, "operation" | "sides">;
 export interface Provenance {
