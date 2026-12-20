@@ -33,6 +33,7 @@ import {
   PLUGIN_DIR,
   writeWorkingArtifact,
 } from "../tools/plugin/artifact.ts";
+import { outsidePluginLayout } from "../tools/plugin/layout.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
 
 const RULE = "plugin-as-installed";
@@ -419,6 +420,15 @@ export async function checkPlugin(
       );
     const findings = await charge(() => [
       ...manifestFindings(built.files),
+      ...built.written
+        .filter((path) => outsidePluginLayout(out, path))
+        .map((path) =>
+          finding(
+            path,
+            "the plugin artifact ships a harness command or executable skill file",
+            "keep the executable in the standalone harness and invoke it through the plugin launcher",
+          ),
+        ),
       ...linkFindings(out, built.written),
       ...(validated.kind === "skipped" ? [] : validated.findings),
     ]);
@@ -437,7 +447,7 @@ export async function checkPlugin(
         env,
       );
     console.log(
-      `${RULE}: OK — manifests and marketplaces agree; every relative link in its Markdown resolves inside it${validated.kind === "checked" ? "; claude plugin validate --strict passes on the artifact" : ""}`,
+      `${RULE}: OK — the artifact matches the plugin layout; manifests and marketplaces agree; every relative link in its Markdown resolves inside it${validated.kind === "checked" ? "; claude plugin validate --strict passes on the artifact" : ""}`,
     );
     return 0;
   } finally {

@@ -10,7 +10,7 @@ import {
   HarnessError,
   json,
   PLUGIN_ID,
-} from "../../../plugin/runtime/harness-command.ts";
+} from "./plugin-tools/harness-command.ts";
 import { toolDrift, programDigest, type Installed } from "./installed.ts";
 import { insideCheckout } from "./outside-checkout.ts";
 import type { InstalledTool } from "./record.ts";

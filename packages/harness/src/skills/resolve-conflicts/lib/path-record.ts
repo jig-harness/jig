@@ -27,14 +27,11 @@ import {
   type GeneratedEntry,
   type PathClass,
   regenerateFor,
-} from "../../../../../../plugin/shared/conflicts/classify.ts";
-import { parseRegionLines } from "../../../../../../plugin/shared/conflicts/markers.ts";
-import type {
-  ConflictedPath,
-  Git,
-} from "../../../../../../plugin/shared/conflicts/replay.ts";
+} from "../../../shared/conflicts/classify.ts";
+import { parseRegionLines } from "../../../shared/conflicts/markers.ts";
+import type { ConflictedPath, Git } from "../../../shared/conflicts/replay.ts";
 import type { PathRecord, RegionRecord } from "./report.ts";
-import { kindOf } from "../../../../../../plugin/shared/conflicts/snapshot.ts";
+import { kindOf } from "../../../shared/conflicts/snapshot.ts";
 
 /** What the cause rules read beyond a path's three versions. */
 export interface PathSetup {

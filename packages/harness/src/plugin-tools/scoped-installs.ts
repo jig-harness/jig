@@ -32,9 +32,9 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { swallow } from "../shared/errors.ts";
-import { isRecord } from "../shared/guards.ts";
-import { currentIso } from "../shared/time.ts";
+import { swallow } from "../../../../plugin/shared/errors.ts";
+import { isRecord } from "../../../../plugin/shared/guards.ts";
+import { currentIso } from "../../../../plugin/shared/time.ts";
 import {
   code,
   commandTimeoutMs,

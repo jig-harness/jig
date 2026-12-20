@@ -1,3 +1,10 @@
 ### Added
 
-- Signed Ed25519 checkpoints (`checkpoint.json`) for the hosted hub's protected [source-binding](../packages/hub/src/core/source-bindings/README.md) registry, bounding `mode.verify` reads to the commits after the latest verifiable checkpoint with no lifetime commit limit while enforcing out-of-band checkpoint authority, continuity across checkpoints, and rewrite detection for remembered heads.
+- The hosted Hub's protected [source-binding](../GLOSSARY.md#source-binding)
+  registry supports [Ed25519](../GLOSSARY.md#ed25519)-signed
+  [checkpoints](../GLOSSARY.md#checkpoint) in `checkpoint.json`. Verification
+  reads only the commits after the latest verifiable checkpoint, removing the
+  lifetime commit limit. It checks the configured
+  [checkpoint authority](../GLOSSARY.md#checkpoint-authority), the
+  [continuity proof](../GLOSSARY.md#continuity-proof) and the ancestry of
+  remembered heads.
