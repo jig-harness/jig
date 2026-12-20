@@ -1,48 +1,21 @@
 /**
- * The entry point of every scheduled job and of the `jig` command on `PATH`.
- * Installing a job copies this file, with the trusted `bunfig.toml`, to a
- * fixed place under that component's state directory and points the job
- * there (`jig install` does the same for the `jig` command), so neither names
- * a plugin release. Each run asks the agent tool which copy of the plugin is
+ * The entry point of the `jig` command on `PATH`. Installing the command
+ * copies this file, with the trusted `bunfig.toml`, to a fixed place under the
+ * state directory and points the command's script there, so the script names
+ * no plugin release. Each run asks the agent tool which copy of the plugin is
  * installed now and runs that copy's `jig.ts` with the arguments after `--`;
- * a plugin update therefore reaches them without a new install.
- *
- * Before anything from the copy runs, the launcher checks that it is a
- * released one (`released-copy.ts`, copied beside this file); a copy that is
- * not is refused with a named reason, kept in `refusal.json` beside the
- * launcher for `jig doctor`. The `jig` command a person runs is not checked.
- *
- * Before a job runs, the launcher runs the installed copy's
- * `jig upgrade --scheduled` with the agent tools the job recorded, under its
- * own deadline, then asks again which copy is installed, so the job runs the
- * copy the upgrade installed. The upgrade's code is the installed copy's,
- * never the launcher's, and the copy it leaves is checked again before the
- * job runs. An upgrade that fails, runs past its deadline or is withheld
- * never stops the job by itself: the job runs on the copy that is there, and
- * gets the upgrade's line of JSON in `JIG_SCHEDULED_UPGRADE` for its receipt.
- * A copy that fails the check does stop it.
- *
- * The `jig` command's script sets `JIG_LAUNCHER_ROLE=command`: that is not a
- * timer's job, and it does not upgrade.
+ * a plugin update therefore reaches the command without a new install.
  *
  * It runs alone, from that copy with `released-copy.ts`: Bun's built-ins and
  * `node:` modules only. Copies written by earlier releases keep running, so
- * what it passes to `jig.ts` (`--config=<plugin>/gc/bunfig.toml`, then the
- * arguments) stays.
+ * the startup file they name (`<plugin>/gc/bunfig.toml`) stays beside the one this
+ * copy names (`<plugin>/runtime/bunfig.toml`).
  *
  *   bun --no-env-file --config=<dir>/bunfig.toml <dir>/launcher.ts \
- *     [--claude=<program>] [--codex=<program>] -- gc --scheduled
+ *     [--claude=<program>] [--codex=<program>] -- <arguments>
  */
 import { spawn } from "node:child_process";
-import {
-  existsSync,
-  lstatSync,
-  readlinkSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, sep } from "node:path";
 import {
@@ -540,15 +513,13 @@ export function parseLauncherArguments(argv: string[]): {
 }
 
 /**
- * How long one collection may run: the machine heavy-run lock's wait
+ * How long one run may take: the machine heavy-run lock's wait
  * (`LOCK_TIMEOUT`, whole seconds, zero included; an hour unless set) and two
  * hours of work after it. A job that sets `JIG_LAUNCHER_DEADLINE_SEC` (whole
  * seconds) names its own bound instead. A value too large to represent as a
  * finite number is not a bound and falls back to the default.
  */
-export function collectionDeadlineMs(
-  env: NodeJS.ProcessEnv = process.env,
-): number {
+export function runDeadlineMs(env: NodeJS.ProcessEnv = process.env): number {
   const own = env.JIG_LAUNCHER_DEADLINE_SEC ?? "";
   const named = Number(own) * 1000;
   if (/^[1-9][0-9]*$/.test(own) && Number.isFinite(named)) return named;
@@ -560,14 +531,13 @@ export function collectionDeadlineMs(
 }
 
 /**
- * Runs the collector to its exit. The scheduler bounds nothing, so the
- * launcher does: past the deadline, or when the launcher itself is told to
- * stop, the collector's process group gets `SIGTERM` and, `graceMs` later,
- * `SIGKILL`, and the run fails whatever status the collector exits with.
+ * Runs the command to its exit, bounded: past the deadline, or when the
+ * launcher itself is told to stop, the command's process group gets `SIGTERM` and, `graceMs` later,
+ * `SIGKILL`, and the run fails whatever status it exits with.
  */
-export async function runCollector(
+export async function runCommand(
   command: string[],
-  deadlineMs = collectionDeadlineMs(),
+  deadlineMs = runDeadlineMs(),
   graceMs = 30_000,
   env?: NodeJS.ProcessEnv,
 ): Promise<number> {
@@ -577,277 +547,21 @@ export async function runCollector(
     announce: "the run",
     ...(env === undefined ? {} : { env }),
   });
-  // A stopped run did not finish, even when the collector exits 0 on SIGTERM.
+  // A stopped run did not finish, even when the command exits 0 on SIGTERM.
   return stopped ? code || 1 : (code ?? 1);
 }
 
-/** Who started the launcher, when it is not a timer: `command` (the `jig` command). */
+/** Set by the `jig` command scripts earlier releases wrote; dropped from the run's environment. */
 const ROLE = "JIG_LAUNCHER_ROLE";
-/** The scheduled upgrade's line, passed to the job (`upgrade-record.ts`). */
-const UPGRADE_RESULT = "JIG_SCHEDULED_UPGRADE";
-/** How long the scheduled upgrade may run before the job goes on without it. */
-const UPGRADE_DEADLINE_MS = 30 * 60_000;
 
 /** The installed `entry`, run by this Bun with its own trusted startup file. */
 function entryCommand(entry: string): string[] {
   return [
     process.execPath,
     "--no-env-file",
-    `--config=${join(dirname(entry), "gc", "bunfig.toml")}`,
+    `--config=${join(dirname(entry), "runtime", "bunfig.toml")}`,
     entry,
   ];
-}
-
-/**
- * The longest result line passed to a job: the system bounds one environment
- * value (128 KiB on Linux), and a longer one would stop the job starting.
- */
-const RESULT_LIMIT = 8 * 1024;
-/** The longest detail a scheduled upgrade's own result carries, kept whole when wrapped. */
-const DETAIL_LIMIT = 2000;
-/** The outcomes a result may name (`upgrade-record.ts`). */
-const OUTCOMES = ["withheld", "skipped", "unchanged", "updated", "failed"];
-
-/** `text`, cut to `limit` characters, saying how much was cut. */
-function clip(text: string, limit = 1000): string {
-  return text.length <= limit
-    ? text
-    : `${text.slice(0, limit)} … (${text.length - limit} more characters)`;
-}
-
-/** The last `limit` characters of `text`, saying how much was cut from its start. */
-function tail(text: string, limit: number): string {
-  return text.length <= limit
-    ? text
-    : `(${text.length - limit} earlier characters) … ${text.slice(-limit)}`;
-}
-
-/** `text` cut to `limit` characters from both ends, saying how much was cut between. */
-function ends(text: string, limit: number): string {
-  if (text.length <= limit) return text;
-  const head = Math.ceil(limit / 2);
-  const rest = limit - head;
-  return `${text.slice(0, head)} … (${text.length - limit} characters) … ${rest > 0 ? text.slice(-rest) : ""}`;
-}
-
-/** A result line for an upgrade that printed none that reads, saying why. */
-function failedUpgrade(detail: string, limit?: number): string {
-  const at = Temporal.Now.instant().toString({ fractionalSecondDigits: 3 });
-  let keep = limit ?? 1000;
-  // The line is bounded as serialized, whatever the detail holds: JSON escapes
-  // a control character into six bytes, so a character count alone is no bound.
-  // Each shrink keeps the detail's beginning and its diagnostic tail.
-  for (;;) {
-    const text = JSON.stringify({
-      outcome: "failed",
-      detail: ends(detail, keep),
-      at,
-    });
-    if (Buffer.byteLength(text, "utf8") <= RESULT_LIMIT || keep <= 16)
-      return text;
-    keep = Math.floor(keep / 2);
-  }
-}
-
-/** Whether `value` is a result as `upgrade-record.ts`'s `isScheduledUpgrade` reads one. */
-function isResult(value: unknown): value is { detail: string } {
-  const result = value as Record<string, unknown> | null;
-  return (
-    typeof result === "object" &&
-    result !== null &&
-    !Array.isArray(result) &&
-    OUTCOMES.includes(result.outcome as string) &&
-    typeof result.detail === "string" &&
-    typeof result.at === "string" &&
-    ["undefined", "string"].includes(typeof result.from) &&
-    ["undefined", "string"].includes(typeof result.to)
-  );
-}
-
-/**
- * The result line the upgrade printed last (with its detail), or a failed one when that line
- * is JSON but not a result or too long to pass on; null when its last line is
- * not JSON at all.
- */
-function resultLine(stdout: string): { text: string; detail: string } | null {
-  const line = stdout.trim().split("\n").at(-1) ?? "";
-  let value: unknown;
-  try {
-    value = JSON.parse(line);
-  } catch (error) {
-    // Not the result line: an installed copy too old for --scheduled, or one that crashed.
-    console.error(
-      `jig launcher: the scheduled upgrade printed no result (${(error as Error).message})`,
-    );
-    return null;
-  }
-  if (!isResult(value))
-    return {
-      text: failedUpgrade(
-        `jig upgrade --scheduled printed a result that does not read: ${line}`,
-      ),
-      detail: line,
-    };
-  const text = JSON.stringify(value);
-  const bytes = Buffer.byteLength(text, "utf8");
-  return {
-    text:
-      bytes <= RESULT_LIMIT
-        ? text
-        : failedUpgrade(
-            `jig upgrade --scheduled printed a result of ${bytes} bytes, more than the ${RESULT_LIMIT} a job is passed: ${value.detail}`,
-          ),
-    detail: value.detail,
-  };
-}
-
-/** What the supervised upgrade came to, as its result line. */
-function upgradeResult(outcome: Outcome, deadlineMs: number): string {
-  const { code, stopped, stdout, stderr } = outcome;
-  if (stopped === "deadline")
-    return failedUpgrade(
-      `jig upgrade --scheduled ran past ${deadlineMs / 1000}s`,
-    );
-  if (stopped === "output")
-    return failedUpgrade("jig upgrade --scheduled printed more than 4 MiB");
-  if (stopped) throw new LauncherStopped(`received ${stopped}`);
-  const said = clip(stderr.trim().split("\n").at(-1) ?? "", 500);
-  const printed = resultLine(stdout);
-  if (printed === null)
-    return failedUpgrade(
-      `jig upgrade --scheduled exited ${code} without a result${said ? `: ${said}` : ""}`,
-    );
-  if (code === 0) return printed.text;
-  // The result's detail keeps its diagnostic tail, as the upgrade bounded it.
-  const context = `jig upgrade --scheduled exited ${code} after printing a result: `;
-  return failedUpgrade(
-    context + tail(printed.detail, DETAIL_LIMIT),
-    context.length + DETAIL_LIMIT + 64,
-  );
-}
-
-/**
- * Runs the installed copy's `jig upgrade --scheduled` and returns the line of
- * JSON it printed, or, when it printed none, one that says the upgrade
- * failed and why. Only a stop signal to the launcher ends the launch.
- */
-async function scheduledUpgrade(
-  entry: string,
-  programs: { claude?: string; codex?: string },
-  env: NodeJS.ProcessEnv,
-  deadlineMs = UPGRADE_DEADLINE_MS,
-): Promise<string> {
-  const upgrade = [
-    ...entryCommand(entry),
-    "upgrade",
-    "--scheduled",
-    ...Object.entries(programs).map(
-      ([name, program]) => `--${name}-program=${program}`,
-    ),
-  ];
-  let outcome: Outcome;
-  try {
-    outcome = await supervise(upgrade, {
-      deadlineMs,
-      graceMs: 10_000,
-      captureBytes: 4 * 1024 * 1024,
-      announce: "the scheduled upgrade",
-      env,
-    });
-  } catch (error) {
-    return failedUpgrade(
-      `jig upgrade --scheduled did not start: ${(error as Error).message}`,
-    );
-  }
-  process.stderr.write(outcome.stderr);
-  return upgradeResult(outcome, deadlineMs);
-}
-
-/** The latest refusal, beside the launcher, for `jig doctor` to read. */
-const REFUSAL_RECORD = join(dirname(import.meta.path), "refusal.json");
-
-/** Writes the refusal record whole or not at all: a temporary file beside it, then a rename. */
-function writeRefusal(text: string): void {
-  const temporary = `${REFUSAL_RECORD}.${process.pid}.tmp`;
-  try {
-    writeFileSync(temporary, text);
-    renameSync(temporary, REFUSAL_RECORD);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
-}
-
-/**
- * Whether the copy may run: a released one clears the refusal record; any
- * other is refused on stderr and in the record. A record that cannot be
- * written is said, never a reason to run the copy.
- */
-async function mayRun(
-  copy: InstalledCopy,
-  rest: string[],
-  signal: AbortSignal,
-): Promise<boolean> {
-  const refusal = await checkCopy(copy, signal);
-  try {
-    if (refusal === null) rmSync(REFUSAL_RECORD, { force: true });
-    else {
-      console.error(`jig launcher: refused ${refusal.code}: ${refusal.reason}`);
-      writeRefusal(
-        `${JSON.stringify({
-          ...refusal,
-          copy: dirname(copy.entry),
-          job: rest,
-          at: Temporal.Now.instant().toString({ fractionalSecondDigits: 3 }),
-        })}\n`,
-      );
-    }
-  } catch (error) {
-    console.error(`jig launcher: ${(error as Error).message}`);
-  }
-  return refusal === null;
-}
-
-/**
- * The jobs the plugin is upgraded before: collection's run, whose receipt
- * records the upgrade. Any other job runs without one.
- */
-const UPGRADED_JOBS = [["gc", "--scheduled"]];
-
-/** Whether the job `rest` names runs the scheduled upgrade first. */
-export function upgradesFirst(rest: readonly string[]): boolean {
-  return UPGRADED_JOBS.some((job) =>
-    job.every((word, index) => rest[index] === word),
-  );
-}
-
-/**
- * Runs the scheduled upgrade; returns the copy to run the job on: the one
- * installed after it, whatever the upgrade reported (another timer's upgrade
- * can move it while this one is withheld), or, when the lookup fails, the one the job started
- * with, so a failed upgrade never stops it. The copy is checked again
- * whatever the upgrade came to, since the upgrade ran for as long as it
- * took; null when `allowed` refuses it.
- */
-async function upgraded(
-  copy: InstalledCopy,
-  programs: { claude?: string; codex?: string },
-  env: NodeJS.ProcessEnv,
-  list: PluginList,
-  allowed: (copy: InstalledCopy) => Promise<boolean>,
-): Promise<InstalledCopy | null> {
-  const result = await scheduledUpgrade(copy.entry, programs, env);
-  env[UPGRADE_RESULT] = result;
-  const moved = await installedCopy(
-    programs,
-    list,
-    undefined,
-    process.env,
-  ).catch((error) => {
-    if (error instanceof LauncherStopped) throw error;
-    console.error(`jig launcher: ${error.message}; running ${copy.entry}`);
-    return copy;
-  });
-  return (await allowed(moved)) ? moved : null;
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -859,22 +573,11 @@ async function main(argv: string[]): Promise<number> {
   try {
     const { programs, rest } = parseLauncherArguments(argv);
     const env = { ...process.env };
-    const role = env[ROLE];
     delete env[ROLE];
-    delete env[UPGRADE_RESULT];
-    // Only a job's copy is checked, not the `jig` command a person runs.
-    const allowed = async (copy: InstalledCopy) =>
-      role === "command" || (await mayRun(copy, rest, stopped.signal));
-    let copy = await installedCopy(programs, list, undefined, process.env);
-    if (!(await allowed(copy))) return 1;
-    if (!role && upgradesFirst(rest)) {
-      const moved = await upgraded(copy, programs, env, list, allowed);
-      if (moved === null) return 1;
-      copy = moved;
-    }
-    return await runCollector(
+    const copy = await installedCopy(programs, list, undefined, process.env);
+    return await runCommand(
       [...entryCommand(copy.entry), ...rest],
-      collectionDeadlineMs(),
+      runDeadlineMs(),
       30_000,
       env,
     );

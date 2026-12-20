@@ -29,9 +29,10 @@ import {
   repoPartition,
   trackerPartition,
 } from "./records.ts";
-
-type SourceTrust = "connector" | "trusted";
-type SourceCoverage = "complete" | "partial" | "unknown";
+import { recordProvenance } from "./source-events.ts";
+import { reportedFamilies } from "./source-facts.ts";
+import type { SourceCoverage, SourceTrust } from "./source-model.ts";
+import { projectObservation, retireJudgments } from "./source-projection.ts";
 
 interface SourceObservationFields {
   readonly trust: SourceTrust;
@@ -74,6 +75,13 @@ function sourceCoverage(coverage: unknown): SourceCoverage {
       "invalid source observation coverage",
     );
   return coverage;
+}
+
+/** One observation accepted at a new source revision. */
+export interface RecordedObservation {
+  readonly partition: string;
+  readonly target: string;
+  readonly input: SourceObservation;
 }
 
 export interface SourcePosition {
@@ -142,7 +150,7 @@ export function sourceKeys(input: SourceObservation): {
   }
 }
 
-function addInvalidation(
+export function addInvalidation(
   tx: Queries,
   partition: string,
   target: string,
@@ -163,7 +171,7 @@ function addInvalidation(
   );
 }
 
-function checkSourcePartition(partition: string): string {
+export function checkSourcePartition(partition: string): string {
   if (!isSourcePartition(partition))
     throw new HubStorageError(
       "invalid-input",
@@ -268,7 +276,7 @@ function decodeSourceDelta(value: unknown): SourceDelta | undefined {
 
 // Legacy rows use the unprefixed entity. New rows order revisions per
 // provenance while invalidations continue to order all writes by watermark.
-function observationEntity(trust: SourceTrust, entity: string): string {
+export function observationEntity(trust: SourceTrust, entity: string): string {
   return `${trust}:${entity}`;
 }
 
@@ -432,7 +440,36 @@ export function comparePriorObservation(
   return prior.same_content === 1n ? "repeat" : "conflict";
 }
 
-export function sourceOperations<Result>(db: Queries, mutate: Mutate<Result>) {
+/** Commit one observation by itself: its item, its provenance and the
+ * obligation to tell the work partition. */
+function commitObservation(
+  tx: Queries,
+  recorded: RecordedObservation,
+  delta: string,
+) {
+  const { partition, target, input } = recorded;
+  const { sourceRevision, observedAtMs } = input.observation;
+  recordProvenance(tx, {
+    partition,
+    target,
+    kind: input.kind,
+    trust: input.trust,
+    coverage: input.coverage,
+    sourceRevision,
+    observedAtMs,
+    factFamilies: reportedFamilies(input),
+  });
+  projectObservation(tx, recorded);
+  addInvalidation(tx, partition, target, delta);
+}
+
+/** `commit` settles a recorded observation in the same decision. A trusted
+ * read replaces it to commit several answers under one obligation. */
+export function sourceOperations<Result>(
+  db: Queries,
+  mutate: Mutate<Result>,
+  commit = commitObservation,
+) {
   return {
     nextSourceInvalidation(partition: string): SourcePosition | undefined {
       const p = checkSourcePartition(partition);
@@ -457,9 +494,10 @@ export function sourceOperations<Result>(db: Queries, mutate: Mutate<Result>) {
       });
     },
 
-    // A connector hint or webhook delivery keeps work ineligible until the
-    // source integration records a trusted read bound to the current
-    // watermark. Capturing and binding that read belong to that integration.
+    // A connector hint or webhook delivery keeps work ineligible until a
+    // trusted read bound to the current watermark is committed.
+    // `captureSourceTarget` takes that watermark and `recordTrustedRead`
+    // refuses the read once it moved; this write alone checks no watermark.
     recordSourceObservation(input: SourceObservation) {
       const { partition, target, entity } = sourceKeys(input);
       const trust = sourceTrust(input.trust);
@@ -514,7 +552,7 @@ export function sourceOperations<Result>(db: Queries, mutate: Mutate<Result>) {
         if (approvalBody)
           tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
             VALUES (${partition},'approval',${key},${sourceRevision},${target},${observedAtMs},${approvalBody})`);
-        addInvalidation(tx, partition, target, canonicalJson(delta));
+        commit(tx, { partition, target, input }, canonicalJson(delta));
         return changed;
       });
     },
@@ -553,6 +591,7 @@ export function sourceOperations<Result>(db: Queries, mutate: Mutate<Result>) {
         }
         tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
           VALUES (${partition},'delivery',${identity},1,${target},${input.receivedAtMs},${body})`);
+        retireJudgments(tx, partition, target);
         addInvalidation(
           tx,
           partition,

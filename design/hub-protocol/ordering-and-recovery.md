@@ -286,6 +286,45 @@ the final one as `invalid-request`. Withhold all assembled-history conclusions
 until every page and the final marker are present. The marker confirms delivery
 of that snapshot only; every paged slice remains `coverage: "partial"`.
 
+The digest covers neither the head nor the base commit. Accept an unchanged
+history reported again at a new commit, including when the commit moved
+between two of its pages, and record each event once.
+
+Keep the pages of each reporting credential apart. One credential's pages
+never count against, displace or contradict another's, although its newer
+report of the pull supersedes them as below. For each credential, retain at
+most:
+
+| Scope | Pages | Page content |
+| --- | --- | --- |
+| One pull request | 1,024 | 8 MiB |
+| One source partition | 4,096 | 32 MiB |
+
+Past a bound, keep the snapshots that received a page most recently and fit,
+and drop the others whole. Dropping is chosen over refusing the batch because a
+refused page would stop the connector's other reports. A dropped snapshot, or
+one larger than the bound, never yields an assembled history until all its
+pages arrive again within the bound. The observations that carried its pages
+stand with their `partial` coverage.
+
+Release the pages of a snapshot when:
+
+- it completes and its events are recorded; or
+- a newer connector observation of the pull that does not belong to the same
+  snapshot supersedes it. A page that arrives after that observation is
+  held within the same bounds, and is released when its snapshot turns out
+  to be complete but superseded.
+
+Release each page that the Hub received more than 24 hours before a later batch
+that it records for the partition, whatever the age of its snapshot's other
+pages. Release it before retaining that batch's pages, so that a leftover page
+cannot refuse its history's reports for longer than that. An incomplete
+snapshot delivered over a longer time needs a fresh copy of its released pages.
+
+Of a snapshot only partly older than the superseding observation, release the
+older pages and keep the newer ones, which a fresh copy of the others can
+still complete.
+
 Fence each trusted read against newer observations and grant changes.
 A delayed response cannot replace a newer decision. Keep unconfirmed
 claims separate and request a governed refresh. They cannot overwrite

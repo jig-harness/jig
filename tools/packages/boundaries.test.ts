@@ -86,3 +86,33 @@ test("a line or area named __proto__ is kept as a key, not a prototype", () => {
   expect(areas[key]?.paths).toEqual(["packages/a/**"]);
   expect(Object.getPrototypeOf(areas)).toBe(Object.prototype);
 });
+
+test("a package's bundled sources are repository folders it declares, none by default", () => {
+  const manifest = (extra: Record<string, unknown>) =>
+    JSON.stringify({ name: "@jig/x", ...extra });
+  expect(
+    parsePackage(manifest({ bundledSources: ["plugin/shared"] }), "packages/x")
+      .bundledSources,
+  ).toEqual(["plugin/shared"]);
+  expect(parsePackage(manifest({}), "packages/x").bundledSources).toEqual([]);
+  expect(() =>
+    parsePackage(manifest({ bundledSources: "plugin/shared" }), "packages/x"),
+  ).toThrow(SnapshotError);
+  expect(() =>
+    parsePackage(manifest({ bundledSources: null }), "packages/x"),
+  ).toThrow(SnapshotError);
+  for (const path of [
+    "",
+    ".",
+    "/plugin/shared",
+    "../plugin/shared",
+    "plugin/../plugin/shared",
+    "plugin//shared",
+    "plugin/shared/",
+    "./plugin/shared",
+    "plugin\\shared",
+  ])
+    expect(() =>
+      parsePackage(manifest({ bundledSources: [path] }), "packages/x"),
+    ).toThrow(SnapshotError);
+});

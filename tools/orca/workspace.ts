@@ -58,7 +58,7 @@ import {
 import {
   type RemovalSteps,
   removeThroughOrca,
-} from "../../plugin/gc/worktree-removal.ts";
+} from "../../packages/harness/src/gc/worktree-removal.ts";
 import { ok } from "../../plugin/shared/outcome.ts";
 import { KICKOFF_KEY } from "../herdr/kickoff.ts";
 import { PARK_TIMEOUT_MS, parkJournal } from "../herdr/lifecycle.ts";

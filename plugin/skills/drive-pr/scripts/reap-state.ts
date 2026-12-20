@@ -55,7 +55,7 @@
  */
 
 import { formatJson } from "../../../shared/json-out.ts";
-import { readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { reapTraceDays } from "../../../shared/trace.ts";
 import { fail, isDigits, runMain } from "../../../shared/drive/cli.ts";
@@ -375,120 +375,137 @@ function reportNoStateDir(
   return traceDays.failures.length === 0 ? 0 : 1;
 }
 
-async function main(): Promise<number> {
-  const args = parseArgs(process.argv.slice(2));
+/** The state directory's entries; `null` when it does not exist yet. */
+function entriesIn(stateDir: string | null): string[] | null {
+  return stateDir === null || !existsSync(stateDir)
+    ? null
+    : readdirSync(stateDir);
+}
+
+/** Deletes each family judged retirable; one refused at deletion is reported as kept, with its reason. */
+function retireAll(
+  stateDir: string,
+  verdicts: Verdict[],
+  failures: string[],
+): { verdicts: Verdict[]; removed: number } {
+  let removed = 0;
+  const settled = verdicts.map((v): Verdict => {
+    if (v.action !== "retire") return v;
+    const done = retire(stateDir, v.family);
+    removed += done.removed;
+    failures.push(...done.failed.map((f) => `${v.family.id}: ${f}`));
+    return done.kept === undefined
+      ? v
+      : { ...v, action: "keep", reason: `kept at deletion — ${done.kept}` };
+  });
+  return { verdicts: settled, removed };
+}
+
+/** Judges every family in `names`, deletes what may go under `--delete`, and prints the report; the exit status. */
+async function reap(
+  args: Args,
+  stateDir: string,
+  names: string[],
+  traceDays: ReturnType<typeof reapTraceDays>,
+): Promise<number> {
+  const failures = [...traceDays.failures];
+  // Importing is a write, so only a run that acts does it; a dry run reads
+  // the import record as it is.
+  if (args.del) driveDb(stateDir);
+  const { families, unrecognised } = classify(names, basename(stateDir));
+  const prs = [...families.keys()]
+    .filter((id) => id.startsWith("pr:"))
+    .map((id) => id.slice("pr:".length));
+  const lifecycles = await prLifecycles(prs);
+  const minAgeMs = args.minAgeDays * DAY_MS;
+  const judged = [...families.values()].map((family) =>
+    judgeFamily(stateDir, family, lifecycles, minAgeMs),
+  );
+  const { verdicts, removed } = args.del
+    ? retireAll(stateDir, judged, failures)
+    : { verdicts: judged, removed: 0 };
+  const retired = verdicts.filter((v) => v.action === "retire");
+  const report = {
+    stateDir,
+    exists: true,
+    entries: names.length,
+    families: families.size,
+    retire: retired.map(reportEntry).sort(byId),
+    keep: verdicts
+      .filter((v) => v.action === "keep")
+      .map(reportEntry)
+      .sort(byId),
+    untouched: { unrecognised: unrecognised.length },
+    applied: args.del,
+    entriesRetirable: retired.reduce((n, v) => n + v.family.names.length, 0),
+    entriesRemoved: removed,
+    traceDays: traceDays.days,
+    failures,
+  };
+  if (args.json) console.log(formatJson(report));
+  else {
+    console.log(
+      `reap-state.ts: ${names.length} entries in ${stateDir}, ${families.size} families`,
+    );
+    for (const v of verdicts.filter(
+      (v) => v.action === "retire" || v.bytes !== undefined,
+    ))
+      console.log(familyLine(v, args.del));
+    console.log(
+      `  kept ${report.keep.length} family/families; untouched: ${unrecognised.length} unrecognised entry/entries`,
+    );
+    console.log(
+      `  ${args.del ? "expired" : "would expire"} ${traceDays.days.length} trace day(s)`,
+    );
+    if (!args.del)
+      console.log("  DRY RUN — nothing changed. Pass --delete to act.");
+    for (const f of failures) console.log(`  FAILED ${f}`);
+  }
+  return failures.length === 0 ? 0 : 1;
+}
+
+/** Runs the reaper on `argv` (the arguments after the program), printing its report; the exit status. */
+export async function reapStateMain(argv: readonly string[]): Promise<number> {
+  const args = parseArgs(argv);
   const stateDir = args.del
     ? await resolveStateDir()
     : await peekResolvedStateDir();
   const traceDays = reapTraceDays(args.del);
-  const failures = [...traceDays.failures];
-  let names: string[] | null = null;
-  if (stateDir !== null) {
-    try {
-      names = readdirSync(stateDir);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
-        console.error(
-          `reap-state.ts: cannot enumerate ${stateDir}: ${e instanceof Error ? e.message : String(e)}`,
-        );
-        return 1;
-      }
-    }
+  let names: string[] | null;
+  try {
+    names = entriesIn(stateDir);
+  } catch (e) {
+    console.error(
+      `reap-state.ts: cannot enumerate ${stateDir}: ${e instanceof Error ? e.message : String(e)}`,
+    );
+    return 1;
   }
   if (stateDir === null || names === null)
     return reportNoStateDir(args, stateDir, traceDays);
+  if (!args.del) return reap(args, stateDir, names, traceDays);
 
-  const lock = args.del
-    ? createLock(stateDir, "reap-state", "reap-state.ts (delete)", "reap-state")
-    : null;
-  if (lock !== null) {
-    try {
-      await lock.acquire(3);
-    } catch (e) {
-      if (!(e instanceof LockAcquireTimeoutError)) throw e;
-      console.error(
-        "reap-state.ts: another --delete run holds the reaper's lock; not racing it.",
-      );
-      return 1;
-    }
+  const lock = createLock(
+    stateDir,
+    "reap-state",
+    "reap-state.ts (delete)",
+    "reap-state",
+  );
+  try {
+    await lock.acquire(3);
+  } catch (e) {
+    if (!(e instanceof LockAcquireTimeoutError)) throw e;
+    console.error(
+      "reap-state.ts: another --delete run holds the reaper's lock; not racing it.",
+    );
+    return 1;
   }
   try {
-    // Importing is a write, so only a run that acts does it; a dry run reads
-    // the import record as it is.
-    if (args.del) driveDb(stateDir);
-    const clone = basename(stateDir);
-    const { families, unrecognised } = classify(names, clone);
-    const prs = [...families.keys()]
-      .filter((id) => id.startsWith("pr:"))
-      .map((id) => id.slice("pr:".length));
-    const lifecycles = await prLifecycles(prs);
-    const minAgeMs = args.minAgeDays * DAY_MS;
-    let verdicts = [...families.values()].map((family) =>
-      judgeFamily(stateDir, family, lifecycles, minAgeMs),
-    );
-    let removed = 0;
-    if (args.del) {
-      // A family refused at deletion is reported as kept, with its reason.
-      verdicts = verdicts.map((v) => {
-        if (v.action !== "retire") return v;
-        const done = retire(stateDir, v.family);
-        removed += done.removed;
-        failures.push(...done.failed.map((f) => `${v.family.id}: ${f}`));
-        return done.kept === undefined
-          ? v
-          : {
-              ...v,
-              action: "keep",
-              reason: `kept at deletion — ${done.kept}`,
-            };
-      });
-    }
-    const retired = verdicts.filter((v) => v.action === "retire");
-    const report = {
-      stateDir,
-      exists: true,
-      entries: names.length,
-      families: families.size,
-      retire: retired.map(reportEntry).sort(byId),
-      keep: verdicts
-        .filter((v) => v.action === "keep")
-        .map(reportEntry)
-        .sort(byId),
-      untouched: { unrecognised: unrecognised.length },
-      applied: args.del,
-      entriesRetirable: verdicts
-        .filter((v) => v.action === "retire")
-        .reduce((n, v) => n + v.family.names.length, 0),
-      entriesRemoved: args.del ? removed : 0,
-      traceDays: traceDays.days,
-      failures,
-    };
-    if (args.json) {
-      console.log(formatJson(report));
-    } else {
-      console.log(
-        `reap-state.ts: ${names.length} entries in ${stateDir}, ${families.size} families`,
-      );
-      for (const v of verdicts.filter(
-        (v) => v.action === "retire" || v.bytes !== undefined,
-      ))
-        console.log(familyLine(v, args.del));
-      console.log(
-        `  kept ${report.keep.length} family/families; untouched: ${unrecognised.length} unrecognised entry/entries`,
-      );
-      console.log(
-        `  ${args.del ? "expired" : "would expire"} ${traceDays.days.length} trace day(s)`,
-      );
-      if (!args.del)
-        console.log("  DRY RUN — nothing changed. Pass --delete to act.");
-      for (const f of failures) console.log(`  FAILED ${f}`);
-    }
-    return failures.length === 0 ? 0 : 1;
+    return await reap(args, stateDir, names, traceDays);
   } finally {
-    lock?.dispose();
+    lock.dispose();
   }
 }
 
 if (import.meta.main) {
-  runMain("reap-state.ts", main);
+  runMain("reap-state.ts", () => reapStateMain(process.argv.slice(2)));
 }

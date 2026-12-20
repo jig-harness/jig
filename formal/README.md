@@ -94,7 +94,10 @@ Formalizing these models surfaced concrete constraints that prose alone hid:
   evidence, and an administrator's absent decision needs that evidence as
   well as a verified sender exclusion for an external write that never
   launched. Reopening the restore fence is refused until every allocated
-  reservation is settled, abandoned or escalated.
+  reservation is settled, abandoned or escalated. The Hub's storage also
+  reopens past a reservation that expired unconsumed: the model has no
+  expiry of its own for a reservation, and `effect.consume` refuses an
+  expired one, so it can never start an effect.
 - **Render-time expiry enforcement (`ParkSettlement/GrantRevocation.lean`)**:
   enforcing `clock < expiry` at render/read time (not only on grant-change
   callbacks) guarantees bounded revocation even when an offline client resumes

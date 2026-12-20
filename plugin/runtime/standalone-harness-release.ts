@@ -43,6 +43,10 @@ const operation = s.string({ pattern: OPERATION.source, maxLength: 64 });
 const label = s.string({ minLength: 1, maxLength: 128 });
 /** A path, or the name or address of a forge. */
 const location = s.string({ minLength: 1, maxLength: 4096 });
+/** A directory name an installation accepts as installed dependencies. */
+const dependencyDir = s.string({
+  pattern: /^(?!\.{1,2}$)(?!\.[gG][iI][tT]$)[A-Za-z0-9._-]{1,64}$/.source,
+});
 const sequence = s.integer({ minimum: 1 });
 const toolId = s.enum([CLAUDE_CODE_RUNTIME, CODEX_RUNTIME]);
 
@@ -118,6 +122,9 @@ const RECORD = s.object(
     forges: s.array(
       s.object({ host: location, apiBase: location }, CLOSED),
       MOST,
+    ),
+    dependencyDirs: s.optional(
+      s.array(dependencyDir, { ...MOST, uniqueItems: true }),
     ),
   },
   CLOSED,

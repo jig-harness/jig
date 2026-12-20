@@ -60,6 +60,10 @@ directory and the container; an interrupted parent can leave its own.
   `FOR UPDATE` in the order the SQLite writer checks them, under read
   committed isolation.
 
+The candidate layouts write the item rows themselves, so an observation in a
+run commits only its invalidation. The package's own item projection is left
+out, and no timing here includes its cost.
+
 ## The layouts
 
 Both layouts start from the same relational tables (`source_item`,

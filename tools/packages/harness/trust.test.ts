@@ -332,6 +332,27 @@ describe("an installation record", () => {
     expect(reasonOf(outcome)).toContain(at);
   });
 
+  test("reads the dependency directories it names and omits none it was not given", () => {
+    const named = { ...record, dependencyDirs: ["node_modules", ".venv"] };
+    expect(parseRecord(recordText(named))).toEqual({ ok: true, value: named });
+    expect(recordText(record)).not.toContain("dependencyDirs");
+  });
+
+  test.each([
+    ["a path", ["a/b"]],
+    ["a parent", [".."]],
+    ["the current directory", ["."]],
+    ["the git directory in any letter case", [".Git"]],
+    ["a name with a space", ["a b"]],
+    ["a name too long", ["a".repeat(65)]],
+    ["an empty name", [""]],
+    ["a name twice", ["node_modules", "node_modules"]],
+  ])("with %s as a dependency directory is refused", (_name, dirs) => {
+    expect(reasonOf(read({ dependencyDirs: dirs }))).toMatch(
+      /dependencyDirs|twice/,
+    );
+  });
+
   test("sits in JIG_HOME when that is set to something", () => {
     expect(jigHome("/state/jig")).toBe("/state/jig");
     expect(jigHome("  ")).toEndWith(".jig");

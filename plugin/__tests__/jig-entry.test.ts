@@ -3,7 +3,6 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { gcJobSpec } from "../gc/job-spec.ts";
 import { parseCommandLine } from "../jig.ts";
 
 const entry = resolve(import.meta.dir, "../jig.ts");
@@ -26,12 +25,13 @@ function jig(...args: string[]) {
   });
 }
 
-test("a gc usage error exits 2 and says why", () => {
-  const result = jig("gc", "--bogus");
-  expectSpawnExit(result, 2);
-  expect(result.stderr.toString()).toContain(
-    "Unexpected option or subcommand: `--bogus`",
-  );
+test("gc and budget are not commands of the plugin", () => {
+  for (const name of ["gc", "budget", "status", "receipts", "run"]) {
+    const result = jig(name, "--help");
+    expectSpawnExit(result, 2);
+    expect(result.stdout.toString()).toBe("");
+    expect(result.stderr.toString()).toContain(name);
+  }
 });
 
 test("dispatch is not a command", () => {
@@ -42,61 +42,35 @@ test("dispatch is not a command", () => {
   expect(jig("--help").stdout.toString()).not.toContain("dispatch");
 });
 
-const VERBS = [
-  "install",
-  "uninstall",
-  "upgrade",
-  "doctor",
-  "status",
-  "receipts",
-  "run",
-];
+const VERBS = ["install", "uninstall", "upgrade", "doctor"];
 
 test.each([
-  [["--help"], [...VERBS, "gc", "completion"]],
-  [["help"], [...VERBS, "gc", "completion"]],
-  [
-    ["gc", "--help"],
-    ["--collect", "--scheduled", "--kind"],
-  ],
-  [
-    ["help", "gc"],
-    ["--collect", "--kind", "--json"],
-  ],
-  [
-    ["gc", "install", "--help"],
-    ["--repo", "--yes", "--uninstall"],
-  ],
+  [["--help"], [...VERBS, "completion"]],
+  [["help"], [...VERBS, "completion"]],
   [
     ["install", "--help"],
-    ["--repo", "--yes", "COMPONENT", "gc"],
+    ["--yes", "--no-upgrade"],
   ],
   [
     ["uninstall", "--help"],
-    ["--machine", "--yes", "COMPONENT"],
+    ["--machine", "--yes"],
   ],
-  [
-    ["status", "--help"],
-    ["--json", "COMPONENT"],
-  ],
-  [
-    ["help", "receipts"],
-    ["COMPONENT", "DATE|RUN-ID"],
-  ],
-  [["run", "--help"], ["COMPONENT"]],
   [
     ["upgrade", "--help"],
     ["--claude", "--codex", "--channel", "--source", "--jobs-only", "--json"],
   ],
-  [
-    ["help", "doctor"],
-    ["COMPONENT", "--json"],
-  ],
+  [["help", "doctor"], ["--json"]],
 ])("jig %p prints help naming its commands and exits 0", (args, names) => {
   const result = jig(...args);
   expectSpawnExit(result, 0);
   for (const name of names) expect(result.stdout.toString()).toContain(name);
   expect(result.stderr.toString()).toBe("");
+});
+
+test("help names no command the plugin lacks", () => {
+  const help = jig("--help").stdout.toString();
+  for (const name of ["status", "receipts", "COMPONENT", "--repo", "--env"])
+    expect(help).not.toContain(name);
 });
 
 test.each(["bash", "zsh", "fish", "pwsh", "nu"])(
@@ -110,20 +84,11 @@ test.each(["bash", "zsh", "fish", "pwsh", "nu"])(
 
 test.each([
   [[], "No matching command"],
-  [["gc", "--collect", "--scheduled"], "cannot be used together"],
-  [["gc", "--kind", "bogus"], '"bogus"'],
-  [["gc", "--repo", "--json"], "Expected a path"],
-  [["gc", "--json", "--json"], "cannot be used multiple times"],
-  [["gc", "--yes"], "`--yes`"],
-  [["gc", "install", "--json"], "cannot be used together"],
-  [["gc", "install", "--machine"], "`--uninstall`"],
-  [["gc", "receipts", "nope"], '"nope"'],
-  [["gc", "receipts", "2026-10-31", "extra"], "`extra`"],
-  [["install", "bogus"], '"bogus"'],
+  [["install", "bogus"], "`bogus`"],
+  [["install", "gc"], "`gc`"],
+  [["install", "--repo"], "`--repo`"],
   [["install", "--machine"], "`--machine`"],
-  [["receipts"], "COMPONENT"],
-  [["status", "--yes"], "`--yes`"],
-  [["run", "--json"], "`--json`"],
+  [["uninstall", "--env"], "`--env`"],
   [["upgrade", "--channel", "beta"], '"beta"'],
   [["upgrade", "--claude", "--codex"], "cannot be used together"],
   [["upgrade", "--source"], "`--source`"],
@@ -132,7 +97,7 @@ test.each([
     ["upgrade", "--channel", "latest", "--source", "/src/jig"],
     "has no channels",
   ],
-  [["doctor", "bogus"], '"bogus"'],
+  [["doctor", "bogus"], "`bogus`"],
   [["doctor", "--yes"], "`--yes`"],
 ])("jig %p is refused with exit 2 and the reason", (args, reason) => {
   const result = jig(...args);
@@ -141,127 +106,17 @@ test.each([
   expect(result.stderr.toString()).toContain(reason);
 });
 
-test("bare gc parses as a report", async () => {
-  expect(await parseCommandLine(["gc"])).toEqual({
-    component: "gc",
-    args: {
-      action: "collect",
-      mode: undefined,
-      repository: undefined,
-      kind: undefined,
-      json: false,
-    },
-  });
-});
-
-test("the installed gc job's command line parses as the scheduled run", async () => {
-  expect(await parseCommandLine(gcJobSpec().args)).toMatchObject({
-    component: "gc",
-    args: { action: "collect", mode: "scheduled" },
-  });
-});
-
 test.each([
+  [["install"], { verb: "install", noUpgrade: false, confirm: false }],
   [
-    ["gc", "install"],
-    {
-      component: "gc",
-      args: {
-        action: "install",
-        repository: undefined,
-        confirm: false,
-        uninstall: undefined,
-      },
-    },
-  ],
-  [
-    ["gc", "install", "--uninstall", "--machine", "--yes"],
-    {
-      component: "gc",
-      args: {
-        action: "install",
-        repository: undefined,
-        confirm: true,
-        uninstall: { uninstall: true, machine: true },
-      },
-    },
-  ],
-  [
-    ["gc", "receipts"],
-    { component: "gc", args: { action: "receipts", query: undefined } },
-  ],
-])("the earlier form jig %p parses as it did", async (args, parsed) => {
-  expect((await parseCommandLine(args)) as unknown).toStrictEqual(parsed);
-});
-
-test("the earlier install and receipts forms stay out of help", () => {
-  const help = [jig("--help"), jig("gc", "--help"), jig("help", "gc")].map(
-    (result) => {
-      expectSpawnExit(result, 0);
-      return result.stdout.toString();
-    },
-  );
-  for (const text of help) {
-    expect(text).not.toMatch(/jig (gc) \[?\(?(install|receipts)/);
-    expect(text).not.toContain(
-      "Register a repository and install the daily job.",
-    );
-    expect(text).not.toContain(
-      "List the receipts of earlier runs, or print one.",
-    );
-  }
-});
-
-test.each([
-  [
-    ["install"],
-    {
-      verb: "install",
-      components: [],
-      repository: undefined,
-      noUpgrade: false,
-      confirm: false,
-    },
-  ],
-  [
-    ["install", "gc", "--yes"],
-    {
-      verb: "install",
-      components: ["gc"],
-      repository: undefined,
-      noUpgrade: false,
-      confirm: true,
-    },
-  ],
-  [
-    ["install", "--no-upgrade"],
-    {
-      verb: "install",
-      components: [],
-      repository: undefined,
-      noUpgrade: true,
-      confirm: false,
-    },
+    ["install", "--no-upgrade", "--yes"],
+    { verb: "install", noUpgrade: true, confirm: true },
   ],
   [
     ["uninstall", "--machine", "--yes"],
-    {
-      verb: "uninstall",
-      components: [],
-      repository: undefined,
-      machine: true,
-      confirm: true,
-    },
+    { verb: "uninstall", machine: true, confirm: true },
   ],
-  [
-    ["status", "gc", "--json"],
-    { verb: "status", components: ["gc"], json: true },
-  ],
-  [
-    ["receipts", "gc", "2026-10-31"],
-    { verb: "receipts", component: "gc", query: "2026-10-31" },
-  ],
-  [["run"], { verb: "run", components: [] }],
+  [["doctor", "--json"], { verb: "doctor", json: true }],
 ])("the lifecycle verb jig %p parses", async (args, parsed) => {
   expect((await parseCommandLine(args)) as unknown).toStrictEqual(parsed);
 });

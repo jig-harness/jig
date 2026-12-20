@@ -38,8 +38,10 @@ import {
   TURBO_JSON,
 } from "./boundaries.ts";
 import {
+  bundledSourceProblems,
   cachePolicyProblems,
   isCacheDir,
+  isRealDirectory,
   packageTurboProblems,
   rootWorkspaceProblems,
 } from "./cache-policy.ts";
@@ -415,6 +417,11 @@ function preflight(root: string): number | undefined {
     ...cachePolicyProblems(
       JSON.parse(readFileSync(turboJson, "utf8")) as unknown,
       Object.fromEntries(packages.map((p) => [p.name, p.scripts])),
+    ),
+    ...bundledSourceProblems(
+      JSON.parse(readFileSync(turboJson, "utf8")) as unknown,
+      packages,
+      (path) => isRealDirectory(root, path),
     ),
     ...packageTurboProblems(
       packages.map((p) => p.dir),

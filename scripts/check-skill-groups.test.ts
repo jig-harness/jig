@@ -44,8 +44,8 @@ describe("where an importer sits", () => {
   test("names the group of a skill script, gc and budget, and shared code", () => {
     expect(placeOf(DRIVE)).toBe("drive-pr");
     expect(placeOf(DO_ITEM)).toBe(placeOf(FOLLOWUP));
-    expect(placeOf("plugin/gc/plan.ts")).toBe("gc");
-    expect(placeOf("plugin/budget/command.ts")).toBe("gc");
+    expect(placeOf("packages/harness/src/gc/plan.ts")).toBe("gc");
+    expect(placeOf("packages/harness/src/budget/command.ts")).toBe("gc");
     expect(placeOf("plugin/shared/__tests__/x.test.ts")).toBe("shared");
     expect(placeOf("plugin/skills/drive-pr/__tests__/x.test.ts")).toBeNull();
     expect(placeOf("plugin/dispatch/a.ts")).toBeNull();
@@ -102,8 +102,8 @@ describe("the edges", () => {
     const findings = judgeEdges([
       { from: "plugin/shared/a.ts", to: DRIVE, line: 2 },
       { from: "plugin/shared/__tests__/a.test.ts", to: DRIVE, line: 3 },
-      { from: "plugin/gc/a.ts", to: DRIVE, line: 4 },
-      { from: "plugin/budget/a.ts", to: DO_ITEM, line: 5 },
+      { from: "packages/harness/src/gc/a.ts", to: DRIVE, line: 4 },
+      { from: "packages/harness/src/budget/a.ts", to: DO_ITEM, line: 5 },
       {
         from: "plugin/shared/a.ts",
         to: "plugin/skills/do-item/SKILL.md",

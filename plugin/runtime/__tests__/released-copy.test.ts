@@ -58,10 +58,10 @@ function scratch(): string {
  */
 function pluginCopy(root: string, name: string, log: string): string {
   const directory = join(root, name);
-  mkdirSync(join(directory, "gc"), { recursive: true });
+  mkdirSync(join(directory, "runtime"), { recursive: true });
   mkdirSync(join(directory, ".in_use"));
   writeFileSync(join(directory, ".in_use", "4242"), "");
-  writeFileSync(join(directory, "gc", "bunfig.toml"), "");
+  writeFileSync(join(directory, "runtime", "bunfig.toml"), "");
   writeFileSync(
     join(directory, "jig.ts"),
     `const fs = require("node:fs");
@@ -89,8 +89,8 @@ interface Scene {
   launcherDirectory: string;
   /** The file naming the copy the fake `claude` reports installed. */
   current: string;
-  /** Runs the launcher for `gc --scheduled`, as a timer does unless `role` says otherwise. */
-  start(role?: string): Spawned;
+  /** Runs the release check and the job it guards, as a timer would meet them. */
+  start(): Spawned;
   refusal(): {
     code: string;
     reason: string;
@@ -120,6 +120,7 @@ function scene(channel = true): Scene {
       resolve(import.meta.dir, "..", name),
       join(launcherDirectory, name),
     );
+
   const current = join(root, "current");
   writeFileSync(current, copy);
   const claude = join(root, "claude");
@@ -135,20 +136,20 @@ function scene(channel = true): Scene {
     clone,
     launcherDirectory,
     current,
-    start: (role) =>
+    start: () =>
       Bun.spawnSync(
         [
           process.execPath,
           "--no-env-file",
           `--config=${join(launcherDirectory, "bunfig.toml")}`,
-          join(launcherDirectory, "launcher.ts"),
+          resolve(import.meta.dir, "fixtures/release-check-driver.ts"),
           `--claude=${claude}`,
           "--",
           "gc",
           "--scheduled",
         ],
         {
-          env: isolatedEnv(root, { JIG_LAUNCHER_ROLE: role }),
+          env: isolatedEnv(root),
           stdout: "pipe",
           stderr: "pipe",
           timeout: 60_000,
@@ -280,7 +281,7 @@ test.skipIf(POSIX)(
         process.execPath,
         "--no-env-file",
         `--config=${join(s.launcherDirectory, "bunfig.toml")}`,
-        join(s.launcherDirectory, "launcher.ts"),
+        resolve(import.meta.dir, "fixtures/release-check-driver.ts"),
         `--claude=${claude}`,
         "--",
         "gc",
@@ -313,20 +314,6 @@ test.skipIf(POSIX)(
   },
 );
 
-test.skipIf(POSIX)(
-  "the jig command's launch is not checked; a woken tick is",
-  () => {
-    const s = scene();
-    appendFileSync(join(s.copy, "jig.ts"), " ");
-    expectSpawnExit(s.start("command"), 0);
-    expect(s.runs()).toEqual(["copy gc --scheduled"]);
-    expect(existsSync(join(s.launcherDirectory, "refusal.json"))).toBe(false);
-    expectSpawnExit(s.start("wake"), 1);
-    expect(s.refusal().code).toBe("modified-copy");
-    expect(s.runs()).toEqual(["copy gc --scheduled"]);
-  },
-);
-
 test.skipIf(POSIX)("a verified run removes an earlier refusal", () => {
   const s = scene();
   const jig = join(s.copy, "jig.ts");
@@ -339,29 +326,6 @@ test.skipIf(POSIX)("a verified run removes an earlier refusal", () => {
   expect(existsSync(join(s.launcherDirectory, "refusal.json"))).toBe(false);
   expect(s.runs()).toEqual(["copy gc --scheduled"]);
 });
-
-test.skipIf(POSIX)(
-  "the copy an upgrade moves the job to is checked before the job runs",
-  () => {
-    const s = scene();
-    const tampered = pluginCopy(s.root, "tampered", s.log);
-    appendFileSync(join(tampered, "jig.ts"), " ");
-    // The released copy's scheduled upgrade installs the tampered one.
-    writeFileSync(
-      join(s.copy, "jig.ts"),
-      `const fs = require("node:fs");
-if (process.argv[2] === "upgrade") { fs.writeFileSync(${JSON.stringify(s.current)}, ${JSON.stringify(tampered)}); console.log(JSON.stringify({ outcome: "updated", detail: "moved", at: "x" })); }
-else fs.appendFileSync(${JSON.stringify(s.log)}, "copy " + process.argv.slice(2).join(" ") + "\\n");
-`,
-    );
-    recordRelease(s.clone, s.copy);
-    const result = s.start();
-    expectSpawnExit(result, 1);
-    expect(stderrOf(result)).toContain("refused modified-copy");
-    expect(s.refusal().copy).toBe(tampered);
-    expect(s.runs()).toEqual([]);
-  },
-);
 
 test.skipIf(POSIX)(
   "a marketplace pinned at a source commit, with no release trailer, runs the copy it holds",
@@ -479,7 +443,7 @@ test.skipIf(POSIX)(
         process.execPath,
         "--no-env-file",
         `--config=${join(s.launcherDirectory, "bunfig.toml")}`,
-        join(s.launcherDirectory, "launcher.ts"),
+        resolve(import.meta.dir, "fixtures/release-check-driver.ts"),
         `--claude=${join(s.root, "claude")}`,
         "--",
         "gc",
@@ -538,26 +502,6 @@ test.skipIf(POSIX || process.platform === "darwin")(
     git("init", "--quiet");
     git("add", "--all");
     expect(copyTreeId(copy)).toBe(git("write-tree"));
-  },
-);
-
-test.skipIf(POSIX)(
-  "the copy is checked again after the scheduled upgrade, whatever the upgrade reports",
-  () => {
-    const s = scene();
-    // The upgrade says nothing changed, and rewrites the copy it ran from.
-    writeFileSync(
-      join(s.copy, "jig.ts"),
-      `const fs = require("node:fs");
-if (process.argv[2] === "upgrade") { fs.appendFileSync(__filename, " "); console.log(JSON.stringify({ outcome: "unchanged", detail: "current", at: "x" })); }
-else fs.appendFileSync(${JSON.stringify(s.log)}, "copy " + process.argv.slice(2).join(" ") + "\\n");
-`,
-    );
-    recordRelease(s.clone, s.copy);
-    const result = s.start();
-    expectSpawnExit(result, 1);
-    expect(s.refusal().code).toBe("modified-copy");
-    expect(s.runs()).toEqual([]);
   },
 );
 
@@ -631,23 +575,5 @@ test.skipIf(POSIX)(
     symlinkSync("/dev/zero", manifest);
     expectSpawnExit(s.start(), 1);
     expect(s.refusal().reason).toContain("not a regular manifest file");
-  },
-);
-
-test.skipIf(POSIX)(
-  "an upgrade that reports nothing changed still runs the copy now installed",
-  () => {
-    const s = scene();
-    const next = pluginCopy(s.root, "next", s.log);
-    writeFileSync(
-      join(s.copy, "jig.ts"),
-      `const fs = require("node:fs");
-if (process.argv[2] === "upgrade") { fs.writeFileSync(${JSON.stringify(s.current)}, ${JSON.stringify(next)}); console.log(JSON.stringify({ outcome: "withheld", detail: "another job's", at: "x" })); }
-`,
-    );
-    recordRelease(s.clone, s.copy);
-    recordRelease(s.clone, next);
-    expectSpawnExit(s.start(), 0);
-    expect(s.runs()).toEqual(["next gc --scheduled"]);
   },
 );

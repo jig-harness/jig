@@ -43,9 +43,10 @@ function installedLauncher(root: string): {
   mkdirSync(dir);
   for (const name of ["launcher.ts", "released-copy.ts", "bunfig.toml"])
     copyFileSync(resolve(import.meta.dir, "..", name), join(dir, name));
+
   return {
     dir,
-    launcher: join(dir, "launcher.ts"),
+    launcher: resolve(import.meta.dir, "fixtures/release-check-driver.ts"),
     config: join(dir, "bunfig.toml"),
   };
 }
@@ -57,8 +58,8 @@ function pluginCopy(
   version = "1.2.3",
 ): string {
   const directory = join(root, rel);
-  mkdirSync(join(directory, "gc"), { recursive: true });
-  writeFileSync(join(directory, "gc", "bunfig.toml"), "");
+  mkdirSync(join(directory, "runtime"), { recursive: true });
+  writeFileSync(join(directory, "runtime", "bunfig.toml"), "");
   writeFileSync(
     join(directory, "jig.ts"),
     `const fs = require("node:fs");
@@ -231,7 +232,6 @@ test.skipIf(POSIX)(
           CLAUDE_CONFIG_DIR: claudeDir,
           CLAUDE_CODE_PLUGIN_CACHE_DIR: undefined,
           CODEX_HOME: join(root, ".codex"),
-          JIG_LAUNCHER_ROLE: undefined,
         },
         stdout: "pipe",
         stderr: "pipe",
@@ -289,7 +289,6 @@ console.log(JSON.stringify({ installed: [{ pluginId: "jig@jig", version: "1.2.3"
           CLAUDE_CONFIG_DIR: join(root, ".claude"),
           CLAUDE_CODE_PLUGIN_CACHE_DIR: undefined,
           CODEX_HOME: codexHome,
-          JIG_LAUNCHER_ROLE: undefined,
         },
         stdout: "pipe",
         stderr: "pipe",
@@ -346,7 +345,6 @@ console.log(JSON.stringify({ installed: [{ pluginId: "jig@jig", version: "1.2.3"
           ...process.env,
           CLAUDE_CONFIG_DIR: join(root, ".claude"),
           CODEX_HOME: codexHome,
-          JIG_LAUNCHER_ROLE: undefined,
         },
         stdout: "pipe",
         stderr: "pipe",
@@ -390,7 +388,6 @@ test.skipIf(POSIX)(
             CLAUDE_CONFIG_DIR: claudeDir,
             CLAUDE_CODE_PLUGIN_CACHE_DIR: undefined,
             CODEX_HOME: join(root, ".codex"),
-            JIG_LAUNCHER_ROLE: undefined,
           },
           stdout: "pipe",
           stderr: "pipe",
@@ -466,7 +463,6 @@ console.log(JSON.stringify([{ id: "jig@jig", scope: "user", installPath: ${JSON.
           CLAUDE_CONFIG_DIR: claudeDir,
           CLAUDE_CODE_PLUGIN_CACHE_DIR: undefined,
           CODEX_HOME: join(root, ".codex"),
-          JIG_LAUNCHER_ROLE: undefined,
         },
         stdout: "pipe",
         stderr: "pipe",
@@ -525,7 +521,6 @@ test.skipIf(POSIX)(
           CLAUDE_CONFIG_DIR: claudeDir,
           CLAUDE_CODE_PLUGIN_CACHE_DIR: undefined,
           CODEX_HOME: join(root, ".codex"),
-          JIG_LAUNCHER_ROLE: undefined,
         },
         stdout: "pipe",
         stderr: "pipe",

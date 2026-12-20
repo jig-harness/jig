@@ -1,14 +1,14 @@
 /**
  * The lifecycle verbs end to end, each run as the installed plugin copy runs,
- * in a child with a scratch home and fake schedulers and agent tools
- * (`lifecycle-fixtures.ts`): what `jig install`, `jig uninstall`, `jig status`
- * and `jig run` write and report, and the `jig` command on `PATH`.
+ * in a child with a scratch home and fake agent tools
+ * (`lifecycle-fixtures.ts`): what `jig install` and `jig uninstall` write and
+ * report, and the `jig` command on `PATH`.
  */
 import { expect, test } from "bun:test";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   statSync,
   writeFileSync,
@@ -16,47 +16,35 @@ import {
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
-import { load } from "../shared/yaml.ts";
-import { SCHEDULERS, machine } from "./lifecycle-fixtures.ts";
+import { machine } from "./lifecycle-fixtures.ts";
 
 const onWindows = skipsOnWindows(
   "powershell",
-  "the platform schedulers the jobs are written for are launchd, systemd and cron",
+  "the fixture machine writes POSIX launcher scripts",
 );
 
-test.skipIf(onWindows).each(SCHEDULERS)(
-  "install writes collection's job and this repository's entry, and uninstall --machine removes the job and the jig command (%s)",
-  (variant) => {
-    const m = machine(variant);
+test.skipIf(onWindows)(
+  "install writes the jig command only with --yes, and uninstall --machine removes it",
+  () => {
+    const m = machine();
     const preview = m.jig(["install"]);
     expectSpawnExit(preview, 0);
-    expect(m.hasJob("jig-gc")).toBe(false);
     expect(existsSync(join(m.home, ".local", "bin", "jig"))).toBe(false);
 
     const result = m.jig(["install", "--yes"]);
     expectSpawnExit(result, 0);
-    expect(m.hasJob("jig-gc")).toBe(true);
-    expect(
-      load(readFileSync(join(m.home, ".jig", "jig.yaml"), "utf8")),
-    ).toMatchObject({
-      gc: { repositories: [{ path: m.repo }] },
-    });
     const command = join(m.home, ".local", "bin", "jig");
     expect(statSync(command).mode & 0o111).not.toBe(0);
+    expect(readFileSync(command, "utf8")).not.toContain("JIG_LAUNCHER_ROLE");
 
-    const status = m.jig(["status", "--json"]);
-    expectSpawnExit(status, 0);
-    expect(JSON.parse(status.stdout.toString())).toMatchObject([
-      { component: "gc", installed: true, schedule: "daily at 04:00" },
-    ]);
+    const nothing = m.jig(["uninstall", "--yes"]);
+    expectSpawnExit(nothing, 0);
+    expect(nothing.stdout.toString()).toContain("--machine");
+    expect(existsSync(command)).toBe(true);
 
     const removed = m.jig(["uninstall", "--machine", "--yes"]);
     expectSpawnExit(removed, 0);
-    expect(m.hasJob("jig-gc")).toBe(false);
-    expect(existsSync(join(m.home, ".local", "bin", "jig"))).toBe(false);
-    expect(
-      existsSync(join(m.home, ".local", "state", "jig", "gc", "launcher")),
-    ).toBe(false);
+    expect(existsSync(command)).toBe(false);
     expect(existsSync(join(m.home, ".local", "state", "jig", "launcher"))).toBe(
       false,
     );
@@ -66,7 +54,7 @@ test.skipIf(onWindows).each(SCHEDULERS)(
 test.skipIf(onWindows)(
   "the jig command runs the plugin copy the agent tool names at each run, so a plugin update reaches it without a new install",
   () => {
-    const m = machine(SCHEDULERS[0]);
+    const m = machine();
     expectSpawnExit(m.jig(["install", "--yes"]), 0);
     const command = join(m.home, ".local", "bin", "jig");
     const run = (...args: string[]) =>
@@ -83,39 +71,23 @@ test.skipIf(onWindows)(
 
     // The update: the agent tool now names another copy of the plugin.
     const next = join(m.root, "next-release");
-    mkdirSync(join(next, "gc"), { recursive: true });
-    writeFileSync(join(next, "gc", "bunfig.toml"), "");
+    mkdirSync(join(next, "runtime"), { recursive: true });
+    writeFileSync(join(next, "runtime", "bunfig.toml"), "");
     writeFileSync(
       join(next, "jig.ts"),
       'console.log("next release: " + process.argv.slice(2).join(" "));\n',
     );
     m.movePlugin(next);
-    const updated = run("status", "--json");
+    const updated = run("doctor", "--json");
     expectSpawnExit(updated, 0);
-    expect(updated.stdout.toString()).toBe("next release: status --json\n");
-  },
-);
-
-test.skipIf(onWindows)(
-  "run gc runs the command collection's timer runs, and writes its receipt",
-  () => {
-    const m = machine(SCHEDULERS[0]);
-    const result = m.jig(["run", "gc"]);
-    expectSpawnExit(result, 0);
-    expect(result.stderr.toString()).toContain(
-      "gc: running jig gc --scheduled",
-    );
-    const receipts = join(m.home, ".local", "state", "jig", "gc");
-    expect(
-      readdirSync(receipts).filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day)),
-    ).toHaveLength(1);
+    expect(updated.stdout.toString()).toBe("next release: doctor --json\n");
   },
 );
 
 test.skipIf(onWindows)(
   "install refuses to replace a jig command it did not write",
   () => {
-    const m = machine(SCHEDULERS[0]);
+    const m = machine();
     const command = join(m.home, ".local", "bin", "jig");
     mkdirSync(join(m.home, ".local", "bin"), { recursive: true });
     writeFileSync(command, "#!/bin/sh\necho mine\n");
@@ -123,6 +95,39 @@ test.skipIf(onWindows)(
     expectSpawnExit(result, 1);
     expect(result.stderr.toString()).toContain("jig install did not write it");
     expect(readFileSync(command, "utf8")).toBe("#!/bin/sh\necho mine\n");
-    expect(m.hasJob("jig-gc")).toBe(false);
+  },
+);
+
+test.skipIf(onWindows).each(["0.111.0", "0.156.0"])(
+  "the jig command release %s installed, with that release's launcher copy, still runs this plugin, and its upgrade refreshes it",
+  (release) => {
+    const m = machine();
+    expectSpawnExit(m.jig(["install", "--yes"]), 0);
+    const launcher = join(
+      m.home,
+      ".local",
+      "state",
+      "jig",
+      "launcher",
+      "launcher.ts",
+    );
+    const current = readFileSync(launcher, "utf8");
+    copyFileSync(
+      join(import.meta.dir, "fixtures", `launcher-${release}.ts`),
+      launcher,
+    );
+    const run = (...args: string[]) =>
+      Bun.spawnSync([join(m.home, ".local", "bin", "jig"), ...args], {
+        cwd: m.repo,
+        env: m.env,
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 60000,
+      });
+    const help = run("--help");
+    expectSpawnExit(help, 0);
+    expect(help.stdout.toString()).toContain("Usage: jig install");
+    expectSpawnExit(run("upgrade", "--jobs-only"), 0);
+    expect(readFileSync(launcher, "utf8")).toBe(current);
   },
 );

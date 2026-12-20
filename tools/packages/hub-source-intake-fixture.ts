@@ -40,6 +40,8 @@ import {
 } from "./hub-server-wire.ts";
 
 export const credentialId = "test-integration";
+/** A second enrolled connector holding the same key and grant. */
+export const otherCredentialId = "other-integration";
 const localhost = { hostname: "127.0.0.1", port: 0 };
 export const grant: IntegrationIntakeGrant = {
   revision: 1,
@@ -111,8 +113,12 @@ export const ci: CiObservation = {
 
 interface IntakeFixture {
   readonly db: ReturnType<typeof fixture>["db"];
-  readonly post: (path: string, body: string) => Promise<ResponseMessage>;
-  readonly report: (batch: Batch) => Promise<ResponseMessage>;
+  readonly post: (
+    path: string,
+    body: string,
+    caller?: string,
+  ) => Promise<ResponseMessage>;
+  readonly report: (batch: Batch, caller?: string) => Promise<ResponseMessage>;
 }
 
 type ResponseMessage = { status: number; body: string };
@@ -162,7 +168,7 @@ export async function withIntake(
         local: EMPTY_RECOVERY_CHECKPOINT,
         anchor: EMPTY_RECOVERY_CHECKPOINT,
         recoveryEpoch: RECOVERY_EPOCH,
-        quarantineActive: false,
+        quarantineEndsAtMs: null,
       },
     },
     signingKey: hubKey.privateKey,
@@ -170,7 +176,7 @@ export async function withIntake(
     ...(onDefect === undefined ? {} : { onDefect }),
     auth: {
       credential: ({ credentialId: caller }) =>
-        caller === credentialId
+        caller === credentialId || caller === otherCredentialId
           ? {
               instanceId: INSTANCE_ID,
               incarnation: INCARNATION,
@@ -194,9 +200,9 @@ export async function withIntake(
   if (!started.ok) throw new Error(started.failure.reason);
   const hub = started.value;
   let sequence = 0;
-  async function post(path: string, body: string) {
+  async function post(path: string, body: string, caller = credentialId) {
     const signed = signedRequest(connector.privateKey, path, body, {
-      credentialId,
+      credentialId: caller,
     });
     const reply = await sendRequest(hub.listeners.host, signed.message);
     verifyHubReply(
@@ -207,7 +213,7 @@ export async function withIntake(
     );
     return { status: reply.status, body: reply.bytes.toString("utf8") };
   }
-  async function report({ kind, observations }: Batch) {
+  async function report({ kind, observations }: Batch, caller?: string) {
     const id = `page-${++sequence}`;
     const request = writeRequest(
       integration,
@@ -216,7 +222,7 @@ export async function withIntake(
       { versions: [1] },
     );
     if (!request.ok) throw new Error(request.reason);
-    const reply = await post(request.wire.path, request.wire.body);
+    const reply = await post(request.wire.path, request.wire.body, caller);
     const decoded = readReply(integration, kind, reply.body);
     if (!decoded.ok) throw new Error(decoded.reason);
     expect(decoded.message).toMatchObject({ replyTo: id });

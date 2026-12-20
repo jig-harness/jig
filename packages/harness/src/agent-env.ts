@@ -90,3 +90,37 @@ export function agentEnv(
     ...FIXED,
   };
 }
+
+/** Variables that load code into, or change, the programs a person's own run starts. */
+const LOADING = /^(?:BUN_.*|NODE_OPTIONS|NODE_PATH|LD_.*|DYLD_.*)$/;
+/** Variables that point gh or the skills at a repository, an API or a working tree other than the proven ones. */
+const REDIRECTING = [
+  "GH_REPO",
+  "GH_HOST",
+  "GIT_CONFIG",
+  "JIG_GITHUB_API_URL",
+  "JIG_GITHUB_GRAPHQL_URL",
+  "DRIVE_PR_WORKTREE",
+  "DRIVE_PR_TARGET",
+];
+
+/** The first variable of `from` that would send gh or the skills somewhere else, or undefined. A shell's own startup file can set it again, so leaving it out would not do. */
+export const redirectingName = (from: Environment): string | undefined =>
+  REDIRECTING.find((name) => from[name]);
+
+/** The person's own environment without the variables that load code. */
+export const personEnv = (from: Environment): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(from).flatMap(([name, value]) =>
+      value === undefined || LOADING.test(name) ? [] : [[name, value]],
+    ),
+  );
+
+/** Variables that change the runtime: the code or options it reads, or what it prints. */
+const ALTERING = /^(?:BUN_.*|NODE_OPTIONS)$/;
+/** Where Bun and its global packages are kept: a shell's settings, which change nothing here. */
+const SHELL_SETTING = /^BUN_INSTALL(?:_.*)?$/;
+
+/** Whether a variable named `name` changes the program that runs, so the harness refuses to start with it. */
+export const altersRuntime = (name: string): boolean =>
+  ALTERING.test(name) && !SHELL_SETTING.test(name);

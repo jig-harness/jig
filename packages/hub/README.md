@@ -39,6 +39,7 @@ in #3572, protect the configuration itself as the source of approval.
   "recoveryOperatorUrlFile": "/run/secrets/hub-operator-url",
   "expectedManifestDigest": "<approved manifest digest>",
   "expectedPackageDigest": "<approved Hub digest>",
+  "compatiblePackageDigests": ["<approved dispatcher digest>"],
   "expectedRelayDigest": "<approved app digest>",
   "authMode": "hub",
   "dashboardOrigin": "http://127.0.0.1:8083",
@@ -65,16 +66,26 @@ manifest. Startup requires an existing matching database. An empty file, or one
 whose provisioning stopped before its instance row, is refused as unprovisioned;
 run `provision` again to finish it. Startup then fences the independent log,
 replays the decisions this database missed and passes the recovered authority
-to the listeners, which sign host replies under that fence. It checks each
+to the listeners, which sign host replies under that fence. A new Hub's first
+start also records a six-minute [quarantine](#opening-recovered-storage) from
+the Hub's clock, and a later start keeps that end time. It checks each
 local partition against the independent log before serving. A database that
 needs a restore, or that disagrees with the log, is refused. A start whose
 listeners cannot bind refuses before it fences the log, so it never stops a
-running Hub; `/ready` answers 503 once another start has fenced the log. Startup prints the bound addresses on standard output
-and writes structured logs to standard error. Probe `GET /ready` directly
+running Hub; `/ready` answers 503 once another start has fenced the log. An
+accepted start first finishes any grant change that a stopped Hub left
+unconfirmed. It prints the bound addresses and the fingerprint of the Hub's key
+on standard output and writes structured logs to standard error. Probe `GET /ready` directly
 on the loopback feed socket. This local startup probe is separate from the
 protocol health route. Only a 200 response means ready. Exclude
 this path from reverse proxy routes, since a local proxy also connects
 from loopback.
+
+A quarantined Hub serves, so `/ready` still answers 200. Its body adds a line:
+`quarantine-active until <time>`, or, when only a restored effect holds
+admissions, that it waits for restored effects to be settled or escalated.
+Until then the Hub refuses admissions with `quarantine-active`, including a
+host's join, so enroll hosts after it ends.
 
 ### Walk through Relay
 
@@ -99,6 +110,68 @@ Docker and prints the URL; the
 [tools README](../../tools/packages/README.md#installed-hub-walkthrough-on-postgresql)
 shows how to run the test and remove the pair. CI's `packages` job runs it.
 
+## Enroll a host
+
+A host must never act on a Hub because it found the address, and a Hub must
+never take work from a host nobody approved. So each side proves itself to the
+other before any credential exists, and an administrator compares the proofs.
+The host needs only the installed [dispatcher build](../README.md), and the
+server needs no agent plugin.
+
+Write the repositories and queues the host asks for to a file:
+
+```json
+{ "repositories": ["acme/app"], "queues": ["engineering"] }
+```
+
+On the host, give the Hub's host address, its instance ID and the key
+fingerprint its startup printed, which you bring over another channel:
+
+```sh
+bun --no-env-file --no-install main.js join --hub https://hub.example \
+  --instance hub --fingerprint "sha256:<hub key fingerprint>" \
+  --scope scope.json --label builder --slots 4
+```
+
+The host makes a fresh signing key, prints a code and two fingerprints, and
+waits. On the server, as the account that runs the Hub, compare both
+fingerprints with the host's screen and approve:
+
+```sh
+bun --no-env-file --no-install main.js joins hub.json
+bun --no-env-file --no-install main.js approve hub.json "<code>" \
+  --key-fingerprint "sha256:<signing key>" \
+  --encryption-key-fingerprint "sha256:<encryption key>" --owner-eligible
+```
+
+A code lives ten minutes, and five mismatched fingerprints end it. The host
+then holds its enrollment in a private file below `~/.jig/dispatcher/`.
+
+| On the server | What it does |
+| --- | --- |
+| `joins hub.json` | Lists the joins that wait for an answer. |
+| `approve hub.json <code> ...` | Approves one. `--scope` names a file with less than was asked; `--host` continues a revoked host's identity. |
+| `hosts hub.json` | Lists the enrolled and revoked hosts. |
+| `grant hub.json <host> --scope <file>` | Replaces what a host may do. Repeat `--owner-eligible` to keep it. |
+| `revoke hub.json host <host>` | Ends the enrollment and its credentials. |
+
+| On the host, with `--instance <id>` | What it does |
+| --- | --- |
+| `status` | Says hello and prints the grant the Hub holds. |
+| `restart` | Starts a new process incarnation and fences the previous one. |
+| `rotate` | Replaces the signing key, in the last 14 of its 90 days. |
+| `leave` | Ends the enrollment and then deletes the key. It also works after a revocation. |
+
+The server commands ask the running Hub through a socket in
+`<databasePath>.admin/`, a directory only its own account can open. They never
+open the database, which would fence the Hub they mean to administer.
+
+A revocation or a changed grant is reported only after every partition that
+held the prior grant has applied the new one. If the command fails with
+`recovery-paused`, the revocation may already be recorded and is not confirmed:
+the prior grant admits nothing, and the next start finishes it. Run the command
+again to see it confirmed.
+
 ## Starting the server
 
 Import `startHub` from `@jig/hub/server` in the workspace or from the
@@ -108,7 +181,7 @@ signing key, authentication adapters and operation handlers. Before calling
 it, the supervisor must measure the installed package independently of the
 approved package digest, supply the digest of the verified release manifest,
 read the database schema version and verify the local and external recovery
-checkpoints and quarantine status. Startup compares that evidence before
+checkpoints. Startup compares that evidence before
 binding any listener. `startHub` returns an [Outcome](../../docs/adr/ADR-0012-failures-as-values.md)
 with a running server in `value` on success or a `failure` with `code` and
 `reason`. A bind failure closes every listener opened during that startup.
@@ -121,8 +194,9 @@ See the [adapter trial](../../design/hub-stack/application/README.md#can-the-ser
 and [wire protocol](../../design/hub-protocol/README.md). The host credential
 adapter must use the active enrollment records. Its nonce store must claim
 each nonce atomically and retain it across restarts through the end of the
-accepted time window. Use a separate webhook verifier for source signatures
-over the original bytes.
+accepted time window. Use the separate
+[webhook verifier](#signed-source-intake) for source signatures over the
+original bytes.
 
 The feed listener accepts browser traffic through a trusted front in
 `front` and `both` modes. In `hub` and `both` modes the auth listener
@@ -154,6 +228,144 @@ dispatch failure into a coded reply and signs it on the host listener. Supply
 `onDefect` to receive original exceptions for private operator diagnostics.
 Request diagnostics carry the same trace ID as the coded reply.
 
+## Signed source intake
+
+A webhook can arrive twice, late, out of order or forged, and the pull
+request it names may have changed again by then. So the Hub takes no fact
+from a webhook. A verified delivery records only that its item must be read
+again, and work that depends on the item waits until a read of the source
+has confirmed its state.
+
+`@jig/hub/intake` exports the parts. The supervisor connects them to the
+Hub's storage, the [source bindings](src/core/source-bindings/README.md), the
+webhook secrets and a transport that adds the source credentials.
+
+`createBindingScope` tells the parts which repositories and teams this Hub
+serves. Every verification sends several requests to the binding registry. Set
+`reuse` to keep a verified answer for a short time, such as 30 seconds. A
+source that moves to another Hub can then be served that much longer. An
+outage is never kept as an answer.
+
+### Receiving webhooks
+
+`createWebhookVerifier` returns the `webhook` adapter for `startHub`'s `auth`.
+It checks the signature over the exact bytes received, before anything parses
+them. A Linear delivery must also carry a signed `webhookTimestamp` within
+five minutes of the Hub's clock, and no header can stand in for it. To rotate
+a secret without losing a delivery, list the new one beside the old one until
+the source has switched.
+
+`createWebhookHandlers` returns the `github` and `linear` handlers for
+`startHub`'s `handlers.webhooks`. A handler derives the item and the event's
+identity from the signed bytes alone. The delivery ID in the headers is
+unsigned, so it is kept only as a hint for diagnosis. Linear signs a new send
+time when it sends an event again, so the identity leaves that time out. When
+an issue changes teams, the Hub reads it again in the team it left as well. An
+event that names an issue and no team, such as a Linear attachment, is looked
+up among the issues the Hub already keeps. The reply says what happened:
+
+| Reply | Meaning |
+| --- | --- |
+| `202 recorded` | The item waits for a read. This is durable before the reply. Linear gets `200 recorded`, because it retries any other status. |
+| `200 duplicate` | The same event was recorded before. |
+| `200 ignored` | The event names no item whose facts the Hub keeps. |
+| `400` | The bytes are signed but do not have the shape the source sends. |
+| `401` | The signature or its time is wrong, or this Hub does not serve the repository or team. |
+| `503` | The source binding or the storage gave no answer. The delivery must be sent again. |
+
+### Reading the sources
+
+`createGithubReader` reads pull requests, issues and the checks of a commit.
+`createLinearReader` reads issues. Every page is a call of its own: the
+[circuit breaker](../../GLOSSARY.md#circuit-breaker), the budget and the
+deadline decide before anything is sent, and the source binding is verified
+again before each page. All pages of one pull request must show the same
+head, base, base branch and update time, or the whole read starts over.
+
+`createSourceRefresher` commits what a reader found. Storage refuses an answer
+when a delivery arrived after the read began, and the refresher then reads
+again. When three reads were overtaken, or a read was refused or failed, the
+known facts stay and a [coverage gap](../../GLOSSARY.md#coverage-gap) records
+the reason and, when it is known, the earliest time to try again.
+
+An answer is kept as the source gave it. A value the source left out or
+failed to give stays absent, which differs from an empty list and from a
+confirmed "none". A list that was cut short or partly hidden makes the read
+partial. It never takes back a known label, reviewer, blocker or link: such a
+list is left out. The last known value then stays, and its coverage becomes
+`unknown` until a read sees the whole list again. The forge's review decision
+is recorded beside the reviews, never computed from them, and it holds for ten
+minutes after the read.
+Linear links a pull request by its web address, so give `createLinearReader`
+the forge and the stable IDs of its repositories. If it cannot name every pull
+request an issue links to, it records none of these links.
+
+### Finding deleted items
+
+`createInventoryScanner` runs one
+[inventory scan](../../GLOSSARY.md#inventory-scan): it lists every pull
+request of a repository, or every issue of a repository or team. Once all
+pages have arrived it reads each missing item directly, and removes the row
+only if the answer shows the repository or team without the item. A refused,
+hidden, moved or failed read keeps the row and marks it unverified. A scan
+that stops before its last page changes no row. One that stops later reports
+why, with the rows it had removed.
+
+### What the supervisor schedules
+
+Nothing in the intake starts by itself. For each source partition:
+
+- Call `drainSourceInvalidations` when the Hub starts. It finishes the
+  notices that a crash left between the source and the work that depends on it.
+- Call the refresher's `refreshPending` after deliveries and at an interval.
+  It leaves out an item until its hold ends. A failure that names no time holds
+  its item for an hour, or for five minutes when the source's quota is spent,
+  when another read would only meet the same answer, such as a hidden item, a
+  broken reply or missing access. A failure that names no time and may pass on
+  its own, such as an unreachable service, a spent budget or a comparison that
+  kept moving, comes back on the next pass. A new delivery for the item ends
+  the hold. A spent quota also ends the pass.
+- Call its `refresh` for an item the Hub has never read, such as the open
+  pull requests of a newly bound repository. Call it as well for a pull request
+  whose approval has expired and is still needed, because an expired approval
+  alone does not ask for a new read.
+- Call the scanner's `scan` for each repository and team at an interval.
+
+A reader never repeats a failed request. Give the transport one retry for a
+transient failure, and have it report whether its attempts are exhausted. A
+source may send a spent rate limit or an unavailable service as an error in an
+HTTP success. The transport must report those as failures, so that the budget
+and the breaker learn of them. Supply `onDefect` to learn why a delivery, a
+binding check, a read or a drain failed. An error message could quote a
+credential, so only the kind of a thrown error is reported. A binding check
+adds the registry's own reason, with anything that looks like a credential
+removed.
+
+### Limits
+
+- The started Hub program does not use the intake. A supervisor has to connect
+  it first.
+- The queries have run against scripted answers only, never against GitHub or
+  Linear themselves.
+- A lost delivery is not repaired by itself. Nothing asks GitHub to send a
+  failed delivery again, nothing compares the Hub with its sources every hour,
+  and a scan does not queue the items it lists for a read.
+- More than 100 checks on a commit, or one check of an unknown state, hide the
+  commit's whole CI state. The Hub records no part of such a set and reads it
+  again every hour.
+- An issue that moves to another visible team leaves a `stale-unverified` row
+  in the old team. The Hub reads it again every hour, and only a scan that finds
+  the issue in no visible team removes it.
+- The last page of a scan marks every row it missed in one transaction, however
+  many there are.
+
+The [webhook suite](../../tools/packages/hub-webhook-intake.test.ts) sends raw
+HTTP to a running Hub over real storage. The
+[read](../../tools/packages/hub-source-read.test.ts),
+[fact](../../tools/packages/hub-source-facts.test.ts) and
+[scan](../../tools/packages/hub-inventory-scan.test.ts) suites script what the
+sources answer.
+
 ## Independent Hub recovery log
 
 A restored Hub database can be missing decisions that were already made.
@@ -168,8 +380,9 @@ for the operator, each with its own connection credentials.
 
 - `append` commits the immutable payload by digest before it references the
   payload. It then locks the coordinator and partition head, verifies the
-  expected fence, epoch, sequence and digest, and commits the decision and new
-  head together.
+  expected fence, epoch, sequence and digest, and commits the decision, its
+  sensitive evidence and the new head together. A refused append keeps none of
+  them, so no evidence stays that no decision names.
 - `advanceFence` compares the current coordinator state and advances its fence.
   A restore also increments the [recovery epoch](../../GLOSSARY.md#recovery-epoch).
   This value is an unsigned integer at rest. The Hub protocol signs the
@@ -204,9 +417,43 @@ path, the pinned instance identity, the independent log and the operator's
 expected fence. Opening advances the fence before inspecting the log. It
 checks the local operation and digest against every retained partition head,
 then replays missing decisions in their original order under one SQLite writer
-lock. A restore also advances the epoch and records the quarantine deadline.
+lock. A restore also advances the epoch and records the quarantine deadline,
+six minutes ahead. The first recovery of a newly provisioned database records
+the same deadline.
 The supervisor completes the [restore sequence](../../design/hub-protocol/ordering-and-recovery.md#restore-fence-recovery-epoch-and-reopening-predicate)
 before reopening admissions.
+
+Storage and the server answer from one quarantine rule, evaluated on each
+request. With the recovered storage as `startHub`'s `authority`, admissions
+stay closed until the deadline has passed and every restored effect has a
+disposition. A restored effect is one consumed before the deadline. It holds
+admissions while it is possibly started, possibly sent or running, and
+settling or escalating it releases them without a restart. An unconsumed
+reservation expires within the quarantine, and an effect consumed after
+reopening never closes admissions again. A backup written under a faster clock
+moves the deadline past its latest outstanding effect or reservation, so
+admissions wait for that time.
+
+Only the host that consumed an effect can settle or escalate it, and only
+while its grant is enabled and unexpired. A restored effect of a host whose
+grant was revoked or has expired therefore holds admissions until a newer
+enabled grant is applied and that host settles or escalates it. A restored
+effect of a host that never returns holds them until an administrator can
+resolve it, which this package does not yet offer. Until admissions reopen,
+the Hub also refuses every other host operation that does not settle, release
+or report, including credential refresh and a leave. Do not edit the
+database to release an effect.
+
+`epoch.current` reports the same state. It gives no end time once only a
+restored effect holds admissions. During the quarantine the Hub answers
+`lease.renew` itself, with `quarantine-active` for every lease, and extends
+none. Without an `authority`, the server applies only the deadline in the
+startup evidence.
+
+The Hub does not check the last condition of the restore sequence, verified
+source authority. Before opening any listener, the supervisor must advance the
+[authority generation](../../GLOSSARY.md#authority-generation) and verify it
+for every bound repository and tracker.
 
 The database must be newly provisioned and migrated, with every partition at
 sequence zero, or already opened by `recoverHubStorage`. Recovery cannot verify
@@ -264,7 +511,12 @@ SQLite and the replay log retain a digest and the minimum settlement records.
 `purgeEffectEvidence` commits a monotonic deletion marker with the removal of
 covered bytes. Recovery loads those markers before serving and preserves
 unresolved reservations and their locks. Retain the independent markers
-through the lifetime of every recoverable copy.
+through the lifetime of every recoverable copy. If the independent store is
+itself restored from a copy older than a purge, recovery repeats each purge
+that the Hub database remembers and the store does not. Recovery stops when
+that fails. It also stops with `local-ahead` when the store's copy lacks later
+decisions too. A purge that neither copy remembers is lost, so never restore
+both from before it.
 
 ### Adding a partition
 
@@ -406,6 +658,44 @@ on the work together. A lost or ambiguous append closes the storage in the same
 turn, so the next decision, signature or request lookup is refused until
 fenced recovery. Recovery replays these requests like any other decision, and
 the receipt and `request.show` answer the same before and after.
+
+The recovery log is permanent, so it does not hold the free text a person
+gives as a request's reason. The log entry and the Hub database keep the
+request's kind, its scope and other arguments, who made it, when, and a SHA-256
+digest of the reason. The text is sensitive evidence in the independent store,
+outside the Hub backup set. The recovered storage reaches it by request ID:
+
+- `readRequestReason` returns the text as `recorded`, or `removed` after a
+  purge. It returns `undefined` when there is no such request or it had no
+  reason. A missing text is `payload-missing` and an altered one is
+  `payload-digest-mismatch`. Storage that is not serving, or a log that cannot
+  be reached, is `unavailable`. Any other refusal of the log, such as
+  `stale-fence`, is returned as it is. None of these affects the request: its
+  hold or stop still blocks, and recovery does not read the text.
+- `purgeRequestReason` deletes the text from the independent store and answers
+  `not-found` for an unknown request. It changes nothing when there was no
+  reason or it is already removed. The log entry, the digest and the request's
+  effect stay.
+
+These operations do not check access, so the caller must decide who may read or
+remove a reason. No viewer route serves them and no administrator command calls
+them yet, so a removal needs a program that opens the recovered storage. The
+PostgreSQL server can keep deleted bytes in its own write-ahead archives and
+base backups until they expire. Bound how long it retains them.
+
+A digest is not the text, but it can confirm a guess. Someone who holds the log
+or the Hub database can hash a likely short reason and compare. The payload
+digest that detects a reused request key also covers the reason. Both remain
+after a purge.
+
+The Hub refuses a stored viewer request that has no `reasonDigest` field or
+that holds its reason among its arguments. Recreate a Hub database that holds
+such requests, together with its recovery database. They count as test data, so
+there is no migration for them.
+
+A reason has at most 256 characters on a retry or stop and 512 on a hold or
+release. A longer one is refused as `invalid-request` with a message that names
+the limit.
 
 A hold or stop blocks new claims and offers for the work and invalidates its
 pending offers. A hold with `holdUntilAtMs` stops blocking once the Hub clock

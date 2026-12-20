@@ -72,8 +72,8 @@ export const SKILL_GROUPS: Readonly<Record<string, readonly string[]>> = {
 
 /** Directories outside `plugin/skills/` that form one group of their own. */
 const DIRECTORY_GROUPS: ReadonlyArray<readonly [string, string]> = [
-  ["plugin/gc/", "gc"],
-  ["plugin/budget/", "gc"],
+  ["packages/harness/src/gc/", "gc"],
+  ["packages/harness/src/budget/", "gc"],
 ];
 
 const SKILL_SCRIPTS = /^plugin\/skills\/([^/]+)\/scripts\//;
