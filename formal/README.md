@@ -184,7 +184,8 @@ bash tools/formal/check-quint.sh
 
 The branch serves host enrollment and viewer identity, webhooks and
 private intake, offers, claims, leases, effect reservation, consumption
-and settlement, work results, and scoped viewer reads and commands.
+and settlement, work results, and scoped viewer reads and commands,
+including retry.
 The joined gate replays its cases through the test-only contract subject
 and real SQLite storage, recovered over a controlled clock with an
 in-memory host and network peer. The [coverage map](../design/hub-controllers/coverage.md)

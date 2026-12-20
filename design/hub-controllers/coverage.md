@@ -38,7 +38,11 @@ How to read the columns:
   the default when none exists for a signature outside cutover Hub coverage
   (not served on a Hub listener, deferred or retired); a signature outside
   cutover Hub coverage that has explicit cases lists them, such as the
-  `OP-HOST-18` absence cases.
+  `OP-HOST-18` absence cases. An `exception:` cell explains a signature
+  whose behavior is covered through its carrying operations. The
+  [installed watch walkthrough](../../tools/packages/hub-sources-program.test.ts)
+  exercises the JSON Lines stream and revocation. The Hub's wire contract
+  for it is snapshot and changes.
 - **Proof** is `lean: hub-admission` when the
   [Lean admission model](../../formal/README.md) covers the operation. The
   model covers part of what the matrix asks of it, and its Quint model stays
@@ -73,19 +77,19 @@ How to read the columns:
 | `OP-SRC-02` | `webhook.linear` | 1 | hub | cutover | `webhooks source-to-hub POST /webhooks/linear` | hub | L1 | S | `linear-stale-signed-body` | owed | owed |
 | `OP-SRC-03` | `source.github.read` | 1 | outbound | cutover | `outbound hub-to-source outbound` | hub | L1 | R | n/a | owed | owed |
 | `OP-SRC-04` | `source.linear.read` | 1 | outbound | cutover | `outbound hub-to-source outbound` | hub | L1 | R | n/a | owed | owed |
-| `OP-SRC-05` | `tracker.observed` | 1 | hub | cutover | `host client-to-hub POST /v1/intake/tracker` | hub | L2 | K | owed | owed | owed |
-| `OP-SRC-06` | `forge.observed` | 1 | hub | cutover | `host client-to-hub POST /v1/intake/forge` | hub | L2 | K | owed | owed | owed |
-| `OP-SRC-07` | `ci.observed` | 1 | hub | cutover | `host client-to-hub POST /v1/intake/ci` | hub | L2 | K | owed | owed | owed |
-| `OP-SRC-08` | `intake.inventory` | 1 | hub | cutover | `host client-to-hub POST /v1/intake/inventory/submit` | hub | L2 | K | owed | owed | owed |
-| `OP-SRC-08` | `intake.inventory.start @ POST /v1/intake/inventory/start` | 1 | hub | cutover | `host client-to-hub POST /v1/intake/inventory/start` | hub | L2 | K | owed | owed | owed |
-| `OP-VIEW-01` | `viewer.hello` | 1 | hub | cutover | `feed client-to-hub POST /feed/hello` `auth client-to-hub POST /feed/hello` | hub | L4 | R | owed | owed | owed |
-| `OP-VIEW-02` | `viewer.snapshot` | 1 | hub | cutover | `feed client-to-hub POST /feed/snapshot` `auth client-to-hub POST /feed/snapshot` `feed client-to-hub POST /mcp (tool hub_snapshot)` | hub | L5 | R | owed | owed | owed |
-| `OP-VIEW-03` | `viewer.changes` | 1 | hub | cutover | `feed client-to-hub POST /feed/changes` `auth client-to-hub POST /feed/changes` | hub | L5 | R | owed | owed | owed |
+| `OP-SRC-05` | `tracker.observed` | 1 | hub | cutover | `host client-to-hub POST /v1/intake/tracker` | hub | L2 | K | `tracker-equal-revision-cannot-replace-facts` | owed | owed |
+| `OP-SRC-06` | `forge.observed` | 1 | hub | cutover | `host client-to-hub POST /v1/intake/forge` | hub | L2 | K | `forge-report-cannot-cross-repository` | owed | owed |
+| `OP-SRC-07` | `ci.observed` | 1 | hub | cutover | `host client-to-hub POST /v1/intake/ci` | hub | L2 | K | `ci-report-requires-granted-provider` | owed | owed |
+| `OP-SRC-08` | `intake.inventory` | 1 | hub | cutover | `host client-to-hub POST /v1/intake/inventory/submit` | hub | L2 | K | `inventory-final-page-cannot-skip-page-one` | owed | owed |
+| `OP-SRC-08` | `intake.inventory.start @ POST /v1/intake/inventory/start` | 1 | hub | cutover | `host client-to-hub POST /v1/intake/inventory/start` | hub | L2 | K | `inventory-start-pins-baseline` | owed | owed |
+| `OP-VIEW-01` | `viewer.hello` | 1 | hub | cutover | `feed client-to-hub POST /feed/hello` `auth client-to-hub POST /feed/hello` | hub | L4 | R | `viewer-hello-requires-shared-version` | owed | owed |
+| `OP-VIEW-02` | `viewer.snapshot` | 1 | hub | cutover | `feed client-to-hub POST /feed/snapshot` `auth client-to-hub POST /feed/snapshot` `feed client-to-hub POST /mcp (tool hub_snapshot)` | hub | L5 | R | `viewer-snapshot-scopes-work-and-inbox` | owed | owed |
+| `OP-VIEW-03` | `viewer.changes` | 1 | hub | cutover | `feed client-to-hub POST /feed/changes` `auth client-to-hub POST /feed/changes` | hub | L5 | R | `viewer-intermediate-part-has-no-cursor` | owed | owed |
 | `OP-VIEW-04` | `work.list` | 1 | hub | cutover | `feed client-to-hub POST /feed/work/list` `auth client-to-hub POST /feed/work/list` `feed client-to-hub POST /mcp (tool hub_work_list)` | hub | L5 | R | `list-hides-foreign-host-count` | owed | owed |
 | `OP-VIEW-05` | `work.show` | 1 | hub | cutover | `feed client-to-hub POST /feed/work/show` `auth client-to-hub POST /feed/work/show` `feed client-to-hub POST /mcp (tool hub_work_show)` | hub | L4 | R | `show-hides-foreign-work` | owed | owed |
-| `OP-VIEW-06` | `feed.watch` | 1 | hub | cutover | `feed hub-to-client POST /feed/snapshot` `auth hub-to-client POST /feed/snapshot` `feed hub-to-client POST /feed/changes` `auth hub-to-client POST /feed/changes` | harness / hub | L5 | R | owed | not required | owed |
-| `OP-VIEW-07` | `feed.receipt.get` | 1 | hub | cutover | `feed client-to-hub POST /feed/receipt/get` `auth client-to-hub POST /feed/receipt/get` `feed client-to-hub POST /mcp (tool hub_receipt_get)` | hub | L5 | R | owed | owed | owed |
-| `OP-VIEW-08` | `feed.thread.get` | 1 | hub | cutover | `feed client-to-hub POST /feed/thread/get` `auth client-to-hub POST /feed/thread/get` `feed client-to-hub POST /mcp (tool hub_thread_get)` | hub | L5 | R | owed | owed | owed |
+| `OP-VIEW-06` | `feed.watch` | 1 | hub | cutover | `feed hub-to-client POST /feed/snapshot` `auth hub-to-client POST /feed/snapshot` `feed hub-to-client POST /feed/changes` `auth hub-to-client POST /feed/changes` | harness / hub | L5 | R | exception: CLI JSON Lines output; snapshot and changes carry the Hub traffic | not required | owed |
+| `OP-VIEW-07` | `feed.receipt.get` | 1 | hub | cutover | `feed client-to-hub POST /feed/receipt/get` `auth client-to-hub POST /feed/receipt/get` `feed client-to-hub POST /mcp (tool hub_receipt_get)` | hub | L5 | R | `receipt-existence-hidden-without-fleet-scope` | owed | owed |
+| `OP-VIEW-08` | `feed.thread.get` | 1 | hub | cutover | `feed client-to-hub POST /feed/thread/get` `auth client-to-hub POST /feed/thread/get` `feed client-to-hub POST /mcp (tool hub_thread_get)` | hub | L5 | R | `thread-existence-hidden-outside-repo` | owed | owed |
 | `OP-VIEW-09` | `work.retry` | 1 | hub | cutover | `feed client-to-hub POST /feed/requests/retry` `auth client-to-hub POST /feed/requests/retry` `feed client-to-hub POST /mcp (tool hub_work_retry)` | hub | R2 | K | `retry-replay-returns-original-receipt` | owed | owed |
 | `OP-VIEW-10` | `work.hold` | 1 | hub | cutover | `feed client-to-hub POST /feed/requests/hold` `auth client-to-hub POST /feed/requests/hold` `feed client-to-hub POST /mcp (tool hub_work_hold)` | hub | R2 | K | `hold-recorded`, `hold-without-operate`, `hold-stale-revision`, `hold-replayed` | owed | owed |
 | `OP-VIEW-11` | `work.release` | 1 | hub | cutover | `feed client-to-hub POST /feed/requests/release` `auth client-to-hub POST /feed/requests/release` `feed client-to-hub POST /mcp (tool hub_work_release)` | hub | R2 | K | `release-service-cannot-clear-human-stop` | owed | owed |
@@ -94,26 +98,26 @@ How to read the columns:
 | `OP-VIEW-14` | `browser.personal.write` | 1 | outbound | cutover | `outbound client-to-source outbound` | hub (UI framing) / external forge and tracker | R2 | A | n/a | owed | owed |
 | `OP-VIEW-15` | `host.capacity` | 1 | hub | cutover | `feed client-to-hub POST /feed/fleet/hosts` `auth client-to-hub POST /feed/fleet/hosts` `feed client-to-hub POST /mcp (tool hub_host_capacity)` | hub | R3 | R | `capacity-hides-hosts-outside-fleet` | owed | owed |
 | `OP-HOST-01` | `host.feed` | 1 | hub | cutover | `host client-to-hub POST /v1/feed` | hub | M1 | R | `offer-outside-host-scope` | owed | owed |
-| `OP-HOST-02` | `host.ack` | 1 | hub | cutover | `host client-to-hub POST /v1/ack` `host client-to-hub POST /v1/feed` | hub | M2 | S | owed | owed | owed |
-| `OP-HOST-03` | `host.status` | 1 | hub | cutover | `host client-to-hub POST /v1/status` | hub | M2 | S | owed | not required | owed |
+| `OP-HOST-02` | `host.ack` | 1 | hub | cutover | `host client-to-hub POST /v1/ack` `host client-to-hub POST /v1/feed` | hub | M2 | S | `host-ack-cannot-rewind-checkpoint` | owed | owed |
+| `OP-HOST-03` | `host.status` | 1 | hub | cutover | `host client-to-hub POST /v1/status` | hub | M2 | S | `host-status-stale-sample-is-atomic` | not required | owed |
 | `OP-HOST-04` | `work.claim` | 1 | hub | cutover | `host client-to-hub POST /v1/work/claim` | hub | M2 | K | `claim-granted`, `claim-superseded-grant`, `claim-outside-scope`, `claim-replayed`, `claim-key-reused`, `claim-stale-revision`, `claim-held-work`, `claim-fenced-incarnation`, `claim-coerced-revision` | lean: hub-admission | owed |
 | `OP-HOST-05` | `lease.renew` | 1 | hub | cutover | `host client-to-hub POST /v1/lease/renew` | hub | M2 | S | `renew-stopped-and-live` | lean: hub-admission | owed |
 | `OP-HOST-06` | `lease.release` | 1 | hub | cutover | `host client-to-hub POST /v1/lease/release` | hub | M2 | S | `release-retains-unsettled-effect` | lean: hub-admission | owed |
 | `OP-HOST-07` | `work.result` | 1 | hub | cutover | `host client-to-hub POST /v1/work/result` | hub | M4 | K | `result-foreign-lease` | owed | owed |
-| `OP-HOST-08` | `world.read` | 1 | hub | cutover | `host client-to-hub POST /v1/read` | hub | M4 | R | owed | owed | owed |
-| `OP-HOST-09` | `owner.lease.acquire` | 1 | hub | cutover | `host client-to-hub POST /v1/owner/acquire` | hub | M5 | K | owed | owed | owed |
-| `OP-HOST-10` | `duty.notice` | 1 | hub | cutover | `host hub-to-client POST /v1/feed` | hub / dispatcher | M5 | K | owed | owed | owed |
-| `OP-HOST-11` | `duty.labels` | 1 | hub | cutover | `host hub-to-client POST /v1/feed` | hub / dispatcher | M5 | K | owed | owed | owed |
-| `OP-HOST-12` | `duty.board` | 1 | hub | cutover | `host hub-to-client POST /v1/feed` | hub / dispatcher | M5 | K | owed | owed | owed |
-| `OP-HOST-13` | `duty.steward` | 1 | hub | cutover | `host hub-to-client POST /v1/feed` | hub / dispatcher | M5 | K | owed | owed | owed |
-| `OP-HOST-14` | `duty.reflection` | 1 | hub | cutover | `host hub-to-client POST /v1/feed` | hub / dispatcher | M5 | K | owed | owed | owed |
-| `OP-HOST-15` | `duty.epic-accept` | 1 | hub | cutover | `host hub-to-client POST /v1/feed` | hub / dispatcher | M5 | K | owed | owed | owed |
-| `OP-HOST-16` | `duty.maintenance` | 1 | hub | cutover | `host hub-to-client POST /v1/feed` | hub / dispatcher | M5 | K | owed | owed | owed |
-| `OP-HOST-17` | `host.gc.candidates` | 1 | hub | cutover | `host client-to-hub POST /v1/gc/candidates` | hub | M5 | R | owed | not required | owed |
+| `OP-HOST-08` | `world.read` | 1 | hub | cutover | `host client-to-hub POST /v1/read` | hub | M4 | R | `world-read-cannot-cross-repository` | owed | owed |
+| `OP-HOST-09` | `owner.lease.acquire` | 1 | hub | cutover | `host client-to-hub POST /v1/owner/acquire` | hub | M5 | K | `owner-lease-rejects-contributor` | owed | owed |
+| `OP-HOST-10` | `duty.notice` | 1 | hub | cutover | `host hub-to-client POST /v1/feed` | hub / dispatcher | M5 | K | `notice-duty-excludes-stale-owner-generation` | owed | owed |
+| `OP-HOST-11` | `duty.labels` | 1 | hub | cutover | `host hub-to-client POST /v1/feed` | hub / dispatcher | M5 | K | `labels-duty-excludes-stale-owner-generation` | owed | owed |
+| `OP-HOST-12` | `duty.board` | 1 | hub | cutover | `host hub-to-client POST /v1/feed` | hub / dispatcher | M5 | K | `board-duty-excludes-stale-owner-generation` | owed | owed |
+| `OP-HOST-13` | `duty.steward` | 1 | hub | cutover | `host hub-to-client POST /v1/feed` | hub / dispatcher | M5 | K | `steward-duty-excludes-stale-owner-generation` | owed | owed |
+| `OP-HOST-14` | `duty.reflection` | 1 | hub | cutover | `host hub-to-client POST /v1/feed` | hub / dispatcher | M5 | K | `reflection-duty-excludes-stale-owner-generation` | owed | owed |
+| `OP-HOST-15` | `duty.epic-accept` | 1 | hub | cutover | `host hub-to-client POST /v1/feed` | hub / dispatcher | M5 | K | `epic-accept-duty-excludes-stale-owner-generation` | owed | owed |
+| `OP-HOST-16` | `duty.maintenance` | 1 | hub | cutover | `host hub-to-client POST /v1/feed` | hub / dispatcher | M5 | K | `maintenance-delivers-all-duty-kinds` | owed | owed |
+| `OP-HOST-17` | `host.gc.candidates` | 1 | hub | cutover | `host client-to-hub POST /v1/gc/candidates` | hub | M5 | R | `gc-candidates-include-only-claimants-own-work` | not required | owed |
 | `OP-HOST-18` | `legacy.retired` | 1 | retired | retired | `host retired retired` | hub / dispatcher | none | R | `retired-claim-route`, `retired-check-route`, `retired-end-route` | not required | owed |
-| `OP-HOST-19` | `host.resync` | 1 | hub | cutover | `host client-to-hub POST /v1/resync` | hub | M1 | R | owed | owed | owed |
-| `OP-HOST-20` | `host.held-state` | 1 | hub | cutover | `host client-to-hub POST /v1/held-state` | hub | M2 | R | owed | owed | owed |
-| `OP-HOST-21` | `work.decline` | 1 | hub | cutover | `host client-to-hub POST /v1/work/decline` | hub | M2 | K | owed | owed | owed |
+| `OP-HOST-19` | `host.resync` | 1 | hub | cutover | `host client-to-hub POST /v1/resync` | hub | M1 | R | `host-resync-rejects-old-grant-page` | owed | owed |
+| `OP-HOST-20` | `host.held-state` | 1 | hub | cutover | `host client-to-hub POST /v1/held-state` | hub | M2 | R | `held-state-keeps-prior-but-excludes-peers` | owed | owed |
+| `OP-HOST-21` | `work.decline` | 1 | hub | cutover | `host client-to-hub POST /v1/work/decline` | hub | M2 | K | `decline-cannot-withdraw-peer-offer` | owed | owed |
 | `OP-WORK-01` | `harness.handshake` | 1 | worker | cutover | `local dispatcher-to-worker stdio` | harness | A4 | R | n/a | not required | owed |
 | `OP-WORK-02` | `pickup.execute` | 1 | worker | cutover | `local dispatcher-to-worker stdio` | harness | M4 | L | n/a | not required | owed |
 | `OP-WORK-03` | `conflict.resolve` | 1 | worker | cutover | `local dispatcher-to-worker stdio` | harness | M5 | L | n/a | not required | owed |
@@ -126,14 +130,14 @@ How to read the columns:
 | `OP-WORK-10` | `worker.cancel` | 1 | worker | cutover | `local dispatcher-to-worker stdio` | harness / dispatcher | M4 | S | n/a | not required | owed |
 | `OP-EFF-01` | `effect.reserve` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/reserve` | hub | M3 | K | `reserve-stale-evidence-is-atomic` | lean: hub-admission | owed |
 | `OP-EFF-02` | `effect.consume` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/consume` | hub | M3 | A | `consume-admits-once`, `consume-merge-receipt-ends-at-deadline`, `consume-replayed`, `consume-expired-reservation`, `consume-past-expiry`, `consume-stale-revision`, `consume-superseded-grant`, `consume-without-proposal` | lean: hub-admission | owed |
-| `OP-EFF-03` | `effect.status` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/status` | hub | M3 | R | owed | owed | owed |
+| `OP-EFF-03` | `effect.status` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/status` | hub | M3 | R | `effect-status-hides-peer-reservation` | owed | owed |
 | `OP-EFF-04` | `effect.reconcile` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/reconcile` | hub | M3 | K | `settle-wrong-push-head` | lean: hub-admission | owed |
 | `OP-EFF-04` | `admin.effect.resolve @ admin-cli` | 1 | admin | cutover | `local admin-cli-to-hub admin-cli` | hub | M3 | K | n/a | lean: hub-admission | owed |
 | `OP-EFF-05` | `merge.delegate` | 1 | outbound | cutover | `host client-to-hub outbound` | dispatcher / hub | M5 | A | n/a | owed | owed |
 | `OP-EFF-06` | `authority.transfer` | 1 | admin | cutover | `local admin-cli-to-hub admin-cli` | hub | A6 | S | n/a | owed | owed |
 | `OP-EFF-07` | `grant.propagate` | 1 | internal | cutover | `internal hub-internal internal` | hub | A6 | S | n/a | lean: hub-admission | owed |
-| `OP-EFF-08` | `effect.abandon` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/abandon` | hub | M3 | K | owed | lean: hub-admission | owed |
-| `OP-EFF-09` | `effect.escalate` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/escalate` | hub | M3 | K | owed | lean: hub-admission | owed |
+| `OP-EFF-08` | `effect.abandon` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/abandon` | hub | M3 | K | `effect-abandon-cannot-clear-consumed` | lean: hub-admission | owed |
+| `OP-EFF-09` | `effect.escalate` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/escalate` | hub | M3 | K | `effect-escalate-keeps-uncertain-lock` | lean: hub-admission | owed |
 | `OP-EXT-01` | `chat.slack.notify` | 1 | outbound | cutover | `outbound hub-to-source outbound` | hub / dispatcher | M6 | K | n/a | owed | owed |
 | `OP-EXT-02` | `chat.slack.action` | 1 | outbound | cutover | `outbound source-to-hub outbound` | hub | M6 | K | n/a | owed | owed |
 | `OP-EXT-03` | `outbound.webhook.deliver` | 1 | outbound | deferred | `outbound hub-to-source outbound` | hub | E1 | K | n/a | deferred | deferred |
@@ -160,7 +164,7 @@ How to read the columns:
 The branch serves enrollment, viewer identity, source webhooks and
 private intake, offers and claims, lease renewal and release, effect
 reservation, consumption and settlement, work results, and scoped Work
-and Merge views and commands. A batch is `merged` when its tracked
+and Merge views and commands, including retry. A batch is `merged` when its tracked
 delivery is complete. An `open` batch may already serve some operations.
 The case gate applies to the cutover Hub rows of merged batches.
 A deferred batch builds post-cutover extensions. `E7` is an epic of its own. `OP-EFF-06` is work for
