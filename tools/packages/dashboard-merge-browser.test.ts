@@ -194,6 +194,7 @@ test("Chromium confirms the shown comparison and waits for GitHub proof", async 
       viewport: { width: 1440, height: 900 },
     });
     const wishKeys: string[] = [];
+    let showHeld: Promise<void> | undefined;
     await page.route(`${ORIGIN}/**`, async (route) => {
       const request = route.request();
       const path =
@@ -202,6 +203,7 @@ test("Chromium confirms the shown comparison and waits for GitHub proof", async 
       headers.set("X-Forwarded-Host", new URL(ORIGIN).host);
       headers.set("Tailscale-User-Login", "alice@example.com");
       try {
+        if (path === "/feed/merge/show") await showHeld;
         const response = await fetch(`http://localhost${path}`, {
           unix: path.startsWith("/feed/") ? feed.path : assets.path,
           headers,
@@ -257,6 +259,21 @@ test("Chromium confirms the shown comparison and waits for GitHub proof", async 
     expect(writes).toHaveLength(0);
     await page.keyboard.press("Escape");
     await page.setViewportSize({ width: 390, height: 844 });
+    // Closing the confirmation while its last read is out sends nothing.
+    await merge.click();
+    let answer = () => {};
+    showHeld = new Promise((resolve) => {
+      answer = resolve;
+    });
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Merge", exact: true })
+      .click();
+    await page.keyboard.press("Escape");
+    showHeld = undefined;
+    answer();
+    await Bun.sleep(500);
+    expect(wishKeys).toHaveLength(0);
     await merge.click();
     dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: "Merge", exact: true }).click();
