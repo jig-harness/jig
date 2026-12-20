@@ -68,7 +68,13 @@ export type HubStorage = ReturnType<typeof openHubStorage>;
 
 export { type HubRecoveryOptions, rehearseRecovery } from "./recover.ts";
 export { recoverHubStorage, type RecoveredHubStorage } from "./recovered.ts";
-export type { OfferedWork, OfferPosition, OfferTerms } from "./offers.ts";
+export type {
+  OfferedWork,
+  OfferPosition,
+  OfferTerms,
+  PickupRecord,
+} from "./offers.ts";
+export type { KeptPickup, PickupIssue, PickupWork } from "./pickups.ts";
 export type { KeyedWorkClaim, WorkClaimReceipt } from "./claim.ts";
 export type {
   AdmissionReceipt,
