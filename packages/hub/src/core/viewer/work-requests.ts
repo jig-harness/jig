@@ -43,7 +43,6 @@ export interface ScopedWork {
   activeAttempt: number | null;
   held: boolean;
   humanStopped: boolean;
-  remainingRetries: number;
 }
 
 export interface RequestKey {
@@ -147,15 +146,8 @@ function precondition(request: WorkRequest, work: ScopedWork, now: number) {
       "stale-revision",
       "The work evidence changed. Read the current work before making a new request.",
     );
-  if (request.kind === "work.retry") {
-    if (work.held || work.humanStopped)
-      return refuse("work-stopped", "The work is held or stopped.");
-    if (work.remainingRetries <= 0)
-      return refuse(
-        "budget-exhausted",
-        "The work has no remaining retry budget.",
-      );
-  }
+  if (request.kind === "work.retry" && (work.held || work.humanStopped))
+    return refuse("work-stopped", "The work is held or stopped.");
   if (
     request.kind === "work.hold" &&
     request.payload.holdUntilAtMs !== undefined &&

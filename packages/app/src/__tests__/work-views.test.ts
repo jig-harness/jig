@@ -39,6 +39,8 @@ function setup(
       inbox: new Map(),
     },
     phase: "live",
+    confirmedAtMs: NOW,
+    current: true,
     problem: undefined,
     diagnostic: undefined,
     dataVersion: 1,
@@ -342,12 +344,47 @@ test("a plain list shows where each item is and asks for nothing more", () => {
       [...row.querySelectorAll(".tag")].map((tag) => tag.textContent),
     ),
   ).toEqual([
-    ["Backlogged", "Running"],
+    ["Running", "Backlogged"],
     ["Waiting"],
-    ["Backlogged", "Stopped"],
+    ["Stopped", "Backlogged"],
   ]);
   expect(rows[0]?.textContent).toContain("Attempt 1 is running.");
   expect(rows[1]?.textContent).toContain("Draft");
-  expect(list.root.textContent).not.toMatch(/Dispatch|Host unavailable/);
+  expect(list.root.textContent).not.toMatch(/Dispatch|On a host/);
   expect(list.root.querySelector("form")?.hidden).toBe(true);
+});
+
+test("a later page that has emptied gives way to the one before it", async () => {
+  const pages = new Map<string | undefined, ViewerRowUpdate[]>([
+    [undefined, [first]],
+    ["page-two", [second]],
+  ]);
+  const { viewer, batch, starts } = setup((cursor) => ({
+    items: pages.get(cursor) ?? [],
+    page: cursor ? {} : { hasMore: true, nextCursor: "page-two" },
+  }));
+  const list = new WorkList(viewer, "work", () => undefined);
+  const next = control(list.root, "Next");
+  await until(() => !next.disabled);
+  next.click();
+  await until(() => !!list.root.textContent?.includes(second.title));
+  pages.delete("page-two");
+  list.update(batch(new Map([[first.workId, first]])), undefined);
+  await until(() => !!list.root.textContent?.includes(first.title));
+  expect(starts).toEqual([undefined, "page-two", "page-two", undefined]);
+  expect(list.root.querySelector(".list-summary")?.textContent).toContain(
+    "Page 1",
+  );
+  list.dispose();
+});
+
+test("an empty first page says there is no open work, not that nothing matched", async () => {
+  const { viewer } = setup(() => ({
+    items: [],
+    page: { hasMore: false, nextCursor: null, totalEstimate: 0 },
+  }));
+  const list = new WorkList(viewer, "work", () => undefined);
+  await until(() => !!list.root.textContent?.includes("Page 1 · About 0"));
+  expect(list.root.textContent).toContain("No open work in your repositories.");
+  list.dispose();
 });

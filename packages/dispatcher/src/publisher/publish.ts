@@ -460,7 +460,9 @@ export function createPublisher(options: PublisherOptions) {
   async function propose({ request, pause }: Work, prepared: Prepared) {
     const { claim, proposal } = request;
     const result: WorkResult = {
-      idempotencyKey: `proposal:${prepared.id}`,
+      // The owner may turn the approval off while a proposal waits for it. That
+      // is another report, and a key stands for one report.
+      idempotencyKey: `proposal:${prepared.id}${settings.approval ? "" : ":unasked"}`,
       workId: claim.workId,
       attempt: claim.attempt,
       leaseId: claim.leaseId,
@@ -468,6 +470,7 @@ export function createPublisher(options: PublisherOptions) {
       outcome: "proposed",
       evidenceRevision: claim.evidenceRevision,
       patchDigest: prepared.patchDigest,
+      ...(settings.approval ? { approvalId: prepared.id } : {}),
       artifactDigests: proposal.artifacts.map(
         ({ artifactId, kind, digest, sizeBytes }) => ({
           artifactId,

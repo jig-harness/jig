@@ -27,8 +27,10 @@ paging through tables.
   `filter.pullRefs[]` (`{ repoId?, prNumber }`), `filter.epicIds[]` and
   `filter.titleContains`.
 - **Supported lookups:**
-  - Pull request number or repository-qualified pull request reference (for
-    example, `42` or `acme/app#42` → `filter.pullRefs`).
+  - Number, alone or with its repository (for example, `42`, `#42`, `app#42` or
+    `acme/app#42` → `filter.query`). It finds the pull request or the issue of
+    that number, because a forge counts both together and a person need not say
+    which it is. `filter.pullRefs` names a pull request only.
   - Tracker issue key (for example, `ENG-42` → `filter.issueKeys`).
   - Epic identifier (for example, `EPIC-12` → `filter.epicIds`).
   - Case-insensitive substring or token match across issue and pull request

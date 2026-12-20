@@ -138,7 +138,7 @@ A taxonomy is a closed vocabulary in families:
 
 ### The lint
 
-`scripts/check-label-taxonomy.ts` keeps the file honest: unique label
+`skill file-issue check-label-taxonomy` keeps the file honest: unique label
 names, closed non-empty types and statuses, every flag firing something
 with a scope and a rule for when it applies, every group with labels,
 every category with a prefix that no other prefix begins and with labels
@@ -152,7 +152,7 @@ label shows in the tracker, recorded so it does not drift), and no unknown
 key (at the top level or in any entry) or repeated key.
 
 ```bash
-bun <plugin>/skills/file-issue/scripts/check-label-taxonomy.ts [label-taxonomy.yaml]
+bun --no-env-file --config="<plugin>/runtime/bunfig.toml" "<plugin>/runtime/standalone-harness.ts" -- skill file-issue check-label-taxonomy [label-taxonomy.yaml]
 ```
 
 Without a path it reads `TAXONOMY`, else `issue_tracker.taxonomy`, else
@@ -162,13 +162,13 @@ taxonomy; it is cheap enough to run always.
 
 ### The label validator
 
-`scripts/validate-labels.ts` checks one issue's label set against the
+`skill file-issue validate-labels` checks one issue's label set against the
 taxonomy, before the issue is written:
 
 ```bash
-bun <plugin>/skills/file-issue/scripts/validate-labels.ts [--taxonomy <path>] [--json] [--check-tracker] <label>...
-bun <plugin>/skills/file-issue/scripts/validate-labels.ts bug small app
-bun <plugin>/skills/file-issue/scripts/validate-labels.ts --native-type Epic <label>...
+bun --no-env-file --config="<plugin>/runtime/bunfig.toml" "<plugin>/runtime/standalone-harness.ts" -- skill file-issue validate-labels [--taxonomy <path>] [--json] [--check-tracker] <label>...
+bun --no-env-file --config="<plugin>/runtime/bunfig.toml" "<plugin>/runtime/standalone-harness.ts" -- skill file-issue validate-labels bug small app
+bun --no-env-file --config="<plugin>/runtime/bunfig.toml" "<plugin>/runtime/standalone-harness.ts" -- skill file-issue validate-labels --native-type Epic <label>...
 ```
 
 It rejects (exit `3`) an empty label or one with whitespace around its
@@ -245,8 +245,8 @@ report such an issue the next time they read it; the sweep catches the
 ones no pool reads.
 
 ```bash
-bun <plugin>/skills/file-issue/scripts/check-fields.ts check          # report only
-bun <plugin>/skills/file-issue/scripts/check-fields.ts check --yes    # and move them to triage
+bun --no-env-file --config="<plugin>/runtime/bunfig.toml" "<plugin>/runtime/standalone-harness.ts" -- skill file-issue check-fields check          # report only
+bun --no-env-file --config="<plugin>/runtime/bunfig.toml" "<plugin>/runtime/standalone-harness.ts" -- skill file-issue check-fields check --yes    # and move them to triage
 ```
 
 It reads every open issue outside triage through the tracker interface, so
@@ -308,8 +308,8 @@ The sweep is weekly, and asks only about facets. An issue can also be
 checked by itself, as it is opened:
 
 ```bash
-bun <plugin>/skills/file-issue/scripts/check-fields.ts check --issue "<KEY>"                      # report only
-bun <plugin>/skills/file-issue/scripts/check-fields.ts check --issue "<KEY>" --settle 120 --yes   # and move it to triage
+bun --no-env-file --config="<plugin>/runtime/bunfig.toml" "<plugin>/runtime/standalone-harness.ts" -- skill file-issue check-fields check --issue "<KEY>"                      # report only
+bun --no-env-file --config="<plugin>/runtime/bunfig.toml" "<plugin>/runtime/standalone-harness.ts" -- skill file-issue check-fields check --issue "<KEY>" --settle 120 --yes   # and move it to triage
 ```
 
 It reads that one issue and asks whether it has each facet the sweep asks
@@ -409,18 +409,18 @@ The body is written for a reader who arrives after the code has moved
 | File | Role |
 |------|------|
 | `SKILL.md` | The agent's procedure |
-| `scripts/check-label-taxonomy.ts` | The taxonomy lint |
-| `scripts/validate-labels.ts` | The label validator |
-| `scripts/check-fields.ts` | The weekly sweep and the move between stores |
-| `do-item tracker` | The start operation queues a filed issue for the factory identity or a served person after the tracker's creation window |
-| `scripts/lib/sweep.ts` | The sweep's reads, moves and bounds |
-| `scripts/lib/move.ts`, `scripts/lib/move-record.ts` | The move's phases and its record |
-| `scripts/lib/pace.ts` | How the sweep and the move pace their writes and report a failure |
-| `scripts/lib/sections.ts` | The `issue_tracker.facets` sections a move goes between |
+| `skill file-issue check-label-taxonomy` | The taxonomy lint |
+| `skill file-issue validate-labels` | The label validator |
+| `skill file-issue check-fields` | The weekly sweep and the move between stores |
+| `skill do-item tracker` | The start operation queues a filed issue for the factory identity or a served person after the tracker's creation window |
+| [`sweep.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/file-issue/lib/sweep.ts) | The sweep's reads, moves and bounds |
+| [`move.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/file-issue/lib/move.ts), [`move-record.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/file-issue/lib/move-record.ts) | The move's phases and its record |
+| [`pace.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/file-issue/lib/pace.ts) | How the sweep and the move pace their writes and report a failure |
+| [`sections.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/file-issue/lib/sections.ts) | The `issue_tracker.facets` sections a move goes between |
 | `shared/taxonomy/taxonomy.ts` | The schema and the lint's rules |
 | `shared/taxonomy/validate.ts` | The validator's rules |
 | `templates/issue-body.md` | The issue body skeleton |
-| `__tests__/` | The self-tests, with good and bad taxonomy fixtures |
+| [Tests](https://github.com/jig-harness/jig/tree/main/tools/packages/harness/file-issue) | The self-tests, with good and bad taxonomy fixtures |
 
 For a move from custom facet labels, keep the former full facets section in a
 YAML file and pass `check --yes --retired-from former-facets.yaml` to the weekly

@@ -25,6 +25,11 @@ import {
   quarantined,
 } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
+import {
+  hasRetrySlot,
+  retryPublicationObstacle,
+  retrySlotObstacle,
+} from "./retry.ts";
 import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
 import {
   blockingControls,
@@ -135,23 +140,28 @@ function obstacle(
       ),
     );
   if (open || held) return refuse("already-claimed");
-  if (
-    first(
-      tx,
-      sql`SELECT 1 FROM attempt
-    WHERE p='work' AND work_id=${workId} AND terminal='completed'`,
+  if (hasRetrySlot(tx, workId)) {
+    const publication = retryPublicationObstacle(tx, workId);
+    if (publication) return refuse(publication.code);
+  } else {
+    if (
+      first(
+        tx,
+        sql`SELECT 1 FROM attempt
+      WHERE p='work' AND work_id=${workId} AND terminal='completed'`,
+      )
     )
-  )
-    return refuse("work-completed");
-  if (
-    first(
-      tx,
-      sql`SELECT 1 FROM effect
-    WHERE p='work' AND work_id=${workId} AND effect_kind='forge.write'
-      AND ${madeEffect} AND json_extract(target_body,'$.action')='pr-open'`,
+      return refuse("work-completed");
+    if (
+      first(
+        tx,
+        sql`SELECT 1 FROM effect
+      WHERE p='work' AND work_id=${workId} AND effect_kind='forge.write'
+        AND ${madeEffect} AND json_extract(target_body,'$.action')='pr-open'`,
+      )
     )
-  )
-    return refuse("already-published");
+      return refuse("already-published");
+  }
   if (
     first(
       tx,
@@ -310,27 +320,43 @@ export function offerOperations(
      * has changed since, is left out. */
     openOffers(position: OfferPosition): readonly OfferedWork[] {
       const { hostId, boot, grantRevision } = position;
-      const after = safeInteger(position.after, "feed position");
+      const { limit } = position;
+      let after = safeInteger(position.after, "feed position");
       return readQuery(() => {
         const nowMs = now();
-        const pending = read.all<
-          PendingOffer & { stream_seq: bigint; delta: string }
-        >(
-          sql`SELECT o.host_id,o.boot,o.grant_rev,o.payload,s.stream_seq,s.delta
+        const ready: OfferedWork[] = [];
+        while (ready.length < limit) {
+          const size = limit - ready.length;
+          const pending = read.all<
+            PendingOffer & {
+              work_id: string;
+              stream_seq: bigint;
+              delta: string;
+            }
+          >(
+            sql`SELECT o.work_id,o.host_id,o.boot,o.grant_rev,o.payload,s.stream_seq,s.delta
               FROM offer AS o JOIN stream_delta AS s ON s.p=o.p AND s.audience=${AUDIENCE}
                 AND s.binding=o.host_id AND json_extract(s.delta,'$.offerId')=o.offer_id
               WHERE o.p='work' AND o.host_id=${identifier(hostId)} AND o.status='pending'
                 AND o.expires_ms>${nowMs} AND o.boot=${boot} AND o.grant_rev=${grantRevision}
-                AND s.stream_seq>${after} ORDER BY s.stream_seq LIMIT ${position.limit}`,
-        );
-        // A later cursor must never pass an offer that can return after a read.
-        const suspended = pending.findIndex(
-          (offer) => !claimable(read, offer, nowMs),
-        );
-        const ready = suspended < 0 ? pending : pending.slice(0, suspended);
-        return ready.map(({ delta, stream_seq }) =>
-          decodeEvent(delta, stream_seq),
-        );
+                AND s.stream_seq>${after} ORDER BY s.stream_seq LIMIT ${size}`,
+          );
+          for (const offer of pending) {
+            const publication = retrySlotObstacle(read, offer.work_id);
+            after = storedInteger(
+              offer.stream_seq,
+              "stream_delta.stream_seq",
+              1,
+            );
+            // A merged pull request can never reopen. Later offers may pass
+            // this position, but must wait behind one that can still resume.
+            if (publication?.merged) continue;
+            if (publication || !claimable(read, offer, nowMs)) return ready;
+            ready.push(decodeEvent(offer.delta, offer.stream_seq));
+          }
+          if (pending.length < size) break;
+        }
+        return ready;
       });
     },
   };

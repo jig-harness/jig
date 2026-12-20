@@ -109,6 +109,9 @@ function recordProposal(tx: Queries, result: WorkResult, nowMs: number) {
     version: 1,
     evidenceRevision: result.evidenceRevision,
     recordedAtMs: nowMs,
+    ...("approvalId" in result && result.approvalId
+      ? { approvalId: result.approvalId }
+      : {}),
   });
   tx.run(sql`UPDATE attempt SET patch_digest=${result.patchDigest ?? null},proposal=${proposal}
     WHERE p='work' AND work_id=${result.workId} AND attempt_no=${result.attempt}`);

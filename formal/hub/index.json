@@ -1670,9 +1670,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "6164518fcad0204989151e20200be4792ce5f6284c2c54966e7ff17dc5699a22",
+      "specSha256": "483692b6fa59288a3c8d79b45a9ffc0c612d42dbd8422047f391c5b4a2822749",
       "disposition": "modeled",
-      "rules": ["publication", "recovery", "review-pages"]
+      "rules": ["publication", "recovery", "review-pages"],
+      "unchangedReason": "The optional approvalId only tells viewers which approval a proposal waits for. No precondition, transition or effect reads it"
     },
     {
       "id": "OP-HOST-08",

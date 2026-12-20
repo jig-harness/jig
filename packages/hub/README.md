@@ -579,10 +579,19 @@ jig hub work show issue:github.com:1001:12
 ```
 
 `work.list` gives one page of the open work and of everything with an open
-attempt, newest change first: 50 rows, or `--limit` up to 200. `hasMore` and
-`totalEstimate` say what the page leaves out. The only filter is the
-repository. The Hub refuses another filter, an order or a page cursor rather
-than ignore it.
+attempt, newest change first: 50 rows, or `--limit` up to 200. `totalEstimate`
+counts every match, and `nextCursor` asks for the page after this one. A cursor
+serves only the same question by the same viewer under the same grant.
+
+A dashboard, a script or an MCP client can also send each `filter` field and up
+to four `sort` terms of the contract. The values of one field are alternatives,
+and each further field narrows the list. The Hub judges the rows as the viewer
+reads them: a host the viewer may not see matches nothing, and a fact that the
+source never stated sorts last. `query` finds part of a title or an issue key,
+or, for a number such as `42` or `app#42`, that pull request or issue.
+`includeRecentlyDone` adds what closed at its source in the last 14 days. With
+more than 2,000 open items, the Hub answers a filter or an order with
+`hub-busy`.
 
 | Work ID | Names |
 | --- | --- |
@@ -592,15 +601,19 @@ than ignore it.
 | `state` | The work |
 | --- | --- |
 | `queued` | Has a pending offer that has not expired. The Hub still checks the host and the evidence when the offer is claimed. |
-| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`. |
+| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`. With `stopped` or `hold` in `blockerKinds`, the attempt was asked to end and its host has not confirmed it. |
 | `checking` | Has an attempt without a result whose lease has ended. |
-| `waiting` | Is on hold, has no open offer, or waits after its last attempt. |
+| `waiting` | Is on hold, has no open offer, or waits after its last attempt. With `human-decision` in `blockerKinds`, the result of a live attempt waits for the approval of the host's owner. |
 | `blocked` | Has no attempts left. |
-| `stopped` | Was stopped, also while an attempt is still open. |
+| `stopped` | Was stopped, and no attempt has a live lease. |
 | `merged`, `closed` | Ended at its source. |
 
-`reason` says why in a sentence or two. The host of an attempt, when its lease
-ends and how it ended show only to a viewer whose scope has
+`reason` says why in a sentence or two. Where a result waits for approval, it
+gives the command that publishes it. `url` opens the item on GitHub, and once an
+attempt has opened a pull request, the issue and the pull request link to each
+other with `linkSource` `dispatcher`. The host of an attempt, when its lease
+ends, how far its result has come, the pull request it opened and how it ended
+show only to a viewer whose scope has
 `"fleetScope": "all"` and the capability `health.read` or `fleet.read`, and only
 while the host is enrolled.
 A fact the source never stated is left out of the row. A history that was not
