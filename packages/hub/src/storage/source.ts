@@ -91,7 +91,20 @@ export interface WebhookDelivery {
   readonly receivedAtMs: number;
 }
 
-function sourceKeys(input: SourceObservation) {
+function ciEntities(observation: CiObservation) {
+  const { provider, runId, runAttempt, headSha, checkName } = observation;
+  return {
+    entity: canonicalJson([provider, runId, runAttempt, headSha, checkName]),
+    legacyEntity: canonicalJson([provider, runId, runAttempt, checkName]),
+  };
+}
+
+export function sourceKeys(input: SourceObservation): {
+  partition: string;
+  target: string;
+  entity: string;
+  legacyEntity?: string;
+} {
   switch (input.kind) {
     case "tracker": {
       const o = input.observation;
@@ -123,7 +136,7 @@ function sourceKeys(input: SourceObservation) {
       return {
         partition: repoPartition(o.sourceInstanceId, input.repositoryId),
         target: canonicalJson(["commit", o.headSha]),
-        entity: canonicalJson([o.provider, o.runId, o.runAttempt, o.checkName]),
+        ...ciEntities(o),
       };
     }
   }
@@ -140,7 +153,7 @@ function addInvalidation(
     sql`SELECT latest FROM source_fence WHERE p=${partition} AND target=${target}`,
   );
   const previous = prior
-    ? storedInteger(prior.latest, "source_fence.latest")
+    ? storedInteger(prior.latest, "source_fence.latest", 1)
     : 0;
   const watermark = storedInteger(previous + 1, "next source watermark", 1);
   tx.run(sql`INSERT INTO source_fence (p,target,latest) VALUES (${partition},${target},${watermark})
@@ -310,16 +323,16 @@ function observationMatchesDelta(
         fromRepositorySource(value.sourceInstanceId) &&
         matches(value.sourceRevision, ["pull", value.prNumber])
       );
-    case "ci":
+    case "ci": {
+      if (!isCiObservation(value)) return false;
+      const { entity, legacyEntity } = ciEntities(value);
       return (
-        isCiObservation(value) &&
         fromRepositorySource(value.sourceInstanceId) &&
-        matches(
-          value.sourceRevision,
-          ["commit", value.headSha],
-          [value.provider, value.runId, value.runAttempt, value.checkName],
-        )
+        value.sourceRevision === delta.sourceRevision &&
+        JSON.stringify(["commit", value.headSha]) === target &&
+        (delta.entity === entity || delta.entity === legacyEntity)
       );
+    }
   }
 }
 
@@ -387,10 +400,16 @@ export function sourceOperations<Result>(db: Queries, mutate: Mutate<Result>) {
     // source integration records a trusted read bound to the current
     // watermark. Capturing and binding that read belong to that integration.
     recordSourceObservation(input: SourceObservation) {
-      const { partition, target, entity } = sourceKeys(input);
+      const {
+        partition,
+        target,
+        entity,
+        legacyEntity = entity,
+      } = sourceKeys(input);
       const trust = sourceTrust(input.trust);
       const coverage = sourceCoverage(input.coverage);
       const key = observationEntity(trust, entity);
+      const legacyKey = observationEntity(trust, legacyEntity);
       const { sourceRevision, observedAtMs } = input.observation;
       const body = canonicalJson({
         version: 1,
@@ -411,7 +430,8 @@ export function sourceOperations<Result>(db: Queries, mutate: Mutate<Result>) {
         canonicalJson({
           version: 1,
           decision: approval.evidence.forgeDecision,
-          coverage: approval.evidence.coverage,
+          coverage:
+            trust === "connector" ? coverage : approval.evidence.coverage,
           baseRef: approval.evidence.baseRef,
           headSha: approval.headSha,
           baseSha: approval.baseSha,
@@ -459,8 +479,9 @@ export function sourceOperations<Result>(db: Queries, mutate: Mutate<Result>) {
             ELSE 0 END AS same_content
           FROM observation
           WHERE p=${partition} AND source=${input.kind} AND revision>=${sourceRevision}
-            AND (event_id=${key} OR (event_id=${entity}
-              AND CASE WHEN json_valid(details) THEN json_extract(details,'$.trust') END=${trust}))
+            AND (event_id=${key} OR (binding=${target} AND (
+              event_id=${legacyKey} OR ((event_id=${entity} OR event_id=${legacyEntity})
+                AND CASE WHEN json_valid(details) THEN json_extract(details,'$.trust') END=${trust}))))
           ORDER BY revision,(event_id=${key}) DESC LIMIT 1`,
         );
         if (prior) return recordRepeat(prior);

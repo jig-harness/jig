@@ -158,6 +158,8 @@ export function bodyLimit(listener: HubListener, path: string): number {
       return 16 * 1024;
     case "/v1/join":
       return 32 * 1024;
+    case "/v1/intake/ci":
+      return 256 * 1024;
     default:
       return 1024 * 1024;
   }
