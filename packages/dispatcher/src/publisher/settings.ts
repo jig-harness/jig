@@ -17,6 +17,8 @@ export interface PublisherSettings {
   readonly committer: { readonly name: string; readonly email: string };
   /** Wait for the owner's approval of each pull request. On unless turned off. */
   readonly approval: boolean;
+  /** Both addresses of one GitHub server, so that the repository it describes
+   * is the one the push goes to. */
   readonly forge: { readonly api: string; readonly git: string };
 }
 
@@ -24,8 +26,8 @@ export class SettingsProblem extends Error {
   override name = "SettingsProblem";
 }
 
-const GITHUB = { api: "https://api.github.com", git: "https://github.com" };
-const FIELDS = ["repositories", "tokenFile", "committer", "approval", "forge"];
+const GITHUB = "https://github.com";
+const FIELDS = ["repositories", "tokenFile", "committer", "approval", "server"];
 const SLUG = /^[a-z0-9-]{1,39}\/(?!\.{1,2}$)[a-z0-9._-]{1,100}$/;
 const PERSON = /^[^\p{Cc}<>]{1,128}$/u;
 
@@ -39,16 +41,18 @@ function record(value: unknown, field: string): Record<string, unknown> {
     : fail(field);
 }
 
-/** An address without a trailing slash. Plain HTTP never leaves this machine. */
-function address(value: unknown, field: string, protocols: string[]): string {
-  const url = typeof value === "string" ? URL.parse(value) : null;
-  if (!url || url.username || url.password || url.search || url.hash)
-    return fail(field);
+/** The server's two addresses. Plain HTTP never leaves this machine. */
+function forgeOf(server: unknown): PublisherSettings["forge"] {
+  const url = typeof server === "string" ? URL.parse(server) : null;
+  if (!url || url.href !== `${url.origin}/`) return fail("server");
   const local =
     url.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(url.hostname);
-  return local || protocols.includes(url.protocol)
-    ? url.href.replace(/\/$/, "")
-    : fail(field);
+  if (!local && url.protocol !== "https:") return fail("server");
+  const git = url.origin;
+  return {
+    git,
+    api: git === GITHUB ? "https://api.github.com" : `${git}/api/v3`,
+  };
 }
 
 export function parseSettings(text: string): PublisherSettings {
@@ -79,16 +83,12 @@ export function parseSettings(text: string): PublisherSettings {
     !PERSON.test(email)
   )
     return fail("committer");
-  const forge = record(settings.forge ?? GITHUB, "forge");
   return {
     repositories,
     tokenFile,
     approval,
     committer: { name, email },
-    forge: {
-      api: address(forge.api, "forge.api", ["https:"]),
-      git: address(forge.git, "forge.git", ["https:", "file:"]),
-    },
+    forge: forgeOf(settings.server ?? GITHUB),
   };
 }
 

@@ -311,16 +311,18 @@ export function publisherScratch() {
     };
   }
 
-  const settings = (changed: object = {}) =>
-    parseSettings(
+  /** The forge's two halves stand in for one server here: HTTP and a disk. */
+  const settings = (changed: object = {}) => ({
+    ...parseSettings(
       JSON.stringify({
         repositories: [REPO],
         tokenFile,
         committer: { name: "Jig", email: "jig@example.test" },
-        forge: { api: forge.origin, git: `file://${join(root, "remote")}` },
         ...changed,
       }),
-    );
+    ),
+    forge: { api: forge.origin, git: `file://${join(root, "remote")}` },
+  });
 
   /** What runs whenever the publisher waits. */
   let waits: (count: number) => void = () => undefined;

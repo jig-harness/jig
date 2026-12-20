@@ -2,6 +2,7 @@
 // ask of hosts and viewers, the handlers of the identity requests, and the
 // administration that only the server's own account reaches.
 import { administration } from "./administration.ts";
+import type { HubHandler } from "../server/types.ts";
 import { controlHandlers, type RepositoryOfWork } from "../work/controls.ts";
 import { resultHandlers } from "../work/results.ts";
 import { hostAuth } from "./authentication.ts";
@@ -24,6 +25,11 @@ export async function createHubIdentity({
   const context = identityContext(options);
   const viewers = await viewerSessions(context);
   const { feed, auth } = viewerHandlers(context, viewers);
+  const controls: Readonly<Record<string, HubHandler>> = controlHandlers(
+    context,
+    viewers,
+    repositoryOf,
+  );
   return {
     auth: { ...hostAuth(context), ...viewers.auth },
     handlers: {
@@ -32,8 +38,8 @@ export async function createHubIdentity({
         ...hostHandlers(context),
         ...resultHandlers(context),
       },
-      auth,
-      feed: { ...feed, ...controlHandlers(context, viewers, repositoryOf) },
+      auth: { ...auth, ...controls },
+      feed: { ...feed, ...controls },
     },
     administration: {
       ...administration(context),

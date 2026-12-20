@@ -507,13 +507,23 @@ test("the owner's settings are read whole or not at all", async () => {
     tokenFile: { tokenFile: "token" },
     approval: { approval: "no" },
     committer: { committer: { name: "Jig\n", email: "jig@example.test" } },
-    "forge.git": {
-      forge: { api: "https://api.github.com", git: "http://example.test" },
-    },
   }))
     expect(() =>
       parseSettings(JSON.stringify({ ...good, ...changed })),
     ).toThrow(`invalid ${field}`);
+  const forge = (server: string) =>
+    parseSettings(JSON.stringify({ ...good, server })).forge;
+  expect(forge("https://github.example")).toEqual({
+    api: "https://github.example/api/v3",
+    git: "https://github.example",
+  });
+  for (const server of [
+    "http://github.example",
+    "https://name@github.example",
+    "https://github.example/other",
+    "file:///srv",
+  ])
+    expect(() => forge(server)).toThrow("invalid server");
   const file = join(host.root, "publisher.json");
   writeFileSync(file, JSON.stringify(good), { mode: 0o600 });
   expect(readSettings(file)).toMatchObject({ approval: true });

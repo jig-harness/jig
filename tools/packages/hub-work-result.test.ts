@@ -10,6 +10,7 @@ import {
   frame,
   issue,
   refused,
+  signIn,
   terms,
   tokens,
 } from "./hub-viewer-requests.ts";
@@ -61,14 +62,16 @@ test("a viewer who may operate the repository stops, holds and releases its work
   const { report } = await claimedWork(hub, scratch);
   await hub.admin.allowViewer(terms);
   const alice = await browser(hub);
+  const { write: signedIn } = await signIn(hub);
   const send = (
     operation: "hold" | "stop" | "release",
     payload: object,
     headers: Record<string, string> = alice,
+    listener: "feed" | "auth" = "feed",
   ) =>
     ask(
       hub,
-      "feed",
+      listener,
       `/feed/requests/${operation}`,
       headers,
       frame(`work.${operation}`, {
@@ -110,7 +113,9 @@ test("a viewer who may operate the repository stops, holds and releases its work
     status: 200,
     payload: { state: "recorded", grantRevision: 1 },
   });
-  expect((await send("stop", { scope: "attempt" })).payload).toMatchObject({
+  expect(
+    (await send("stop", { scope: "attempt" }, signedIn, "auth")).payload,
+  ).toMatchObject({
     requestId: (stopped.payload as unknown as { requestId: string }).requestId,
   });
   expect(inForce()).toEqual([{ action: "stop" }]);

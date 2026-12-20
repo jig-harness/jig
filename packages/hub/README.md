@@ -293,7 +293,7 @@ on an installed host yet. Its settings are one private file (`chmod 600`),
 
 `tokenFile` is a private file that holds one GitHub token. Give the token write
 access to the contents and pull requests of these repositories and nothing
-else. `forge`, with an `api` and a `git` address, names a GitHub Enterprise
+else. `server`, such as `https://github.example.com`, names a GitHub Enterprise
 server.
 
 Unless the settings say `"approval": false`, the publisher waits for the
