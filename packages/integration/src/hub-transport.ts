@@ -60,6 +60,6 @@ export function createHubTransport({
       signal,
     );
     knownEpoch = client.epoch();
-    return reply.body;
+    return reply;
   };
 }

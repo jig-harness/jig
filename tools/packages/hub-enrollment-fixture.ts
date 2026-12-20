@@ -39,6 +39,7 @@ import {
 import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
 import { recoverHubStorage } from "../../packages/hub/src/storage/index.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
+import { feedReads } from "../../packages/hub/src/viewer/feed-reads.ts";
 import {
   workReadHandlers,
   type WorkReadOptions,
@@ -162,12 +163,14 @@ export async function openHub(
       storage: hub,
       onDefect: (defect) => defects.push(defect),
     });
-    const workReads = workReadHandlers({
+    const views = {
       hub,
       viewers: identity.viewers,
       repositories: options.repositories ?? [],
       now: scratch.clock.now,
-    });
+    };
+    const feed = feedReads(views);
+    const viewReads = { ...workReadHandlers(views), ...feed.handlers };
     const head = EMPTY_RECOVERY_CHECKPOINT;
     const started = await startHub({
       instanceId,
@@ -199,8 +202,8 @@ export async function openHub(
       handlers: {
         ...identity.handlers,
         host: { ...identity.handlers.host, ...connectors.handlers },
-        feed: { ...identity.handlers.feed, ...workReads },
-        auth: { ...identity.handlers.auth, ...workReads },
+        feed: { ...identity.handlers.feed, ...viewReads },
+        auth: { ...identity.handlers.auth, ...viewReads },
       },
       onDefect: ({ cause }) => {
         console.error(cause);
@@ -209,11 +212,12 @@ export async function openHub(
     });
     assert(started.ok, JSON.stringify(started));
     const notices = connectors.start();
-    return { hub, identity, server: started.value, notices, defects };
+    return { hub, identity, feed, server: started.value, notices, defects };
   }
 
   let running = await start();
   async function stop() {
+    running.feed[Symbol.dispose]();
     await running.server.stop(0);
     await running.notices[Symbol.asyncDispose]();
     assert.deepEqual(running.defects, []);
@@ -230,6 +234,9 @@ export async function openHub(
     },
     get handlers() {
       return running.identity.handlers;
+    },
+    get feed() {
+      return running.feed;
     },
     get viewers() {
       return running.identity.viewers;

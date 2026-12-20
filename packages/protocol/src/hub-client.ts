@@ -62,13 +62,7 @@ const unverified = (what: string) =>
     `The reply did not come from the pinned hub: ${what}`,
   );
 
-/** A reply that verified: the hub's answer or its refusal. */
-interface VerifiedReply {
-  readonly status: number;
-  readonly body: string;
-}
-
-function parsed({ body }: VerifiedReply): unknown {
+function parsed(body: string): unknown {
   try {
     return JSON.parse(body);
   } catch {
@@ -77,14 +71,13 @@ function parsed({ body }: VerifiedReply): unknown {
 }
 
 /** The expected message of a reply that verified, or the hub's refusal. */
-function answer<T>(reply: VerifiedReply, isReply: Guard<T>): T {
-  const message = parsed(reply);
+function answer<T>(body: string, isReply: Guard<T>): T {
+  const message = parsed(body);
   if (isErrorEnvelope(message)) {
     const { code, reason, retryMs } = message.payload;
     throw new HubRefusal(code, reason, retryMs);
   }
-  if (reply.status !== 200 || !isReply(message))
-    throw unverified("it is not the expected answer");
+  if (!isReply(message)) throw unverified("it is not the expected answer");
   return message;
 }
 
@@ -132,11 +125,7 @@ export function createHubClient(
   }
 
   /** The body of a reply the pinned key signed for this very request. */
-  function verified(
-    response: Response,
-    bytes: Buffer,
-    nonce: string,
-  ): VerifiedReply {
+  function verified(response: Response, bytes: Buffer, nonce: string): string {
     const field = (name: string) => response.headers.get(name) ?? "";
     const wireKey = field("x-jig-public-key");
     const key = readPublicKey("Ed25519", wireKey);
@@ -173,7 +162,7 @@ export function createHubClient(
       throw unverified("it comes from before the hub's last recovery");
     recoveryEpoch = epoch;
     hubKey = wireKey;
-    return { status: response.status, body: bytes.toString("utf8") };
+    return bytes.toString("utf8");
   }
 
   /** A request the hub answers over a fresh challenge, without a credential. */
@@ -217,7 +206,7 @@ export function createHubClient(
     body: string,
     signer: HostSigner,
     signal?: AbortSignal,
-  ): Promise<VerifiedReply> {
+  ): Promise<string> {
     const nonce = randomToken();
     const createdSec = Math.floor(clock.now() / 1_000);
     const digest = createHash("sha256").update(body).digest("base64");
@@ -257,7 +246,7 @@ export function createHubClient(
     body: string,
     signer: HostSigner,
     signal?: AbortSignal,
-  ): Promise<VerifiedReply> {
+  ): Promise<string> {
     const reply = await signedOnce(path, body, signer, signal);
     const message = parsed(reply);
     if (

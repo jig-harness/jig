@@ -11,6 +11,7 @@
     "./hub-client": "./src/hub-client.ts",
     "./enrollment-file": "./src/enrollment-file.ts",
     "./enrollment-failure": "./src/enrollment-failure.ts",
+    "./effect-journal": "./src/effect-journal.ts",
     "./package-digest": "./src/package-digest.ts",
     "./bindings/browser": "./src/bindings/browser.ts",
     "./bindings/host": "./src/bindings/host.ts",

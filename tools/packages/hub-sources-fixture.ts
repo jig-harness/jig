@@ -73,14 +73,14 @@ export const pullDelivery = (
   });
 
 /** A signed event about an issue of the bound repository. */
-export const issueDelivery = () =>
+export const issueDelivery = (updatedAt = "2026-12-16T10:00:00Z") =>
   githubDelivery(
     {
-      action: "opened",
-      issue: { number: 12, updated_at: "2026-12-16T10:00:00Z" },
+      action: "edited",
+      issue: { number: 12, updated_at: updatedAt },
       repository: repository(REPO_ID),
     },
-    { secret: SECRETS.github[0], deliveryId: "delivery-issue" },
+    { secret: SECRETS.github[0], deliveryId: `delivery-issue-${updatedAt}` },
   );
 
 /** The same event of a repository this Hub does not read. */
@@ -173,8 +173,14 @@ const repositoryAnswer = (fields: object) => ({
   },
 });
 
+interface SourceState {
+  down: boolean;
+  /** What the issue is at its source now, where that is not the sample. */
+  issue: Record<string, unknown>;
+}
+
 /** What each source query answers while a source works. */
-const ANSWERS: Readonly<Record<string, () => object>> = {
+const ANSWERS: Readonly<Record<string, (state: SourceState) => object>> = {
   JigPull: () => repositoryAnswer({ pullRequest: pullData() }),
   JigPulls: () =>
     repositoryAnswer({
@@ -182,7 +188,7 @@ const ANSWERS: Readonly<Record<string, () => object>> = {
     }),
   JigIssues: () =>
     repositoryAnswer({ issues: { nodes: [], pageInfo: noMore } }),
-  JigIssue: () => repositoryAnswer({ issue: issueData() }),
+  JigIssue: ({ issue }) => repositoryAnswer({ issue: issueData(issue) }),
   JigCommit: () =>
     repositoryAnswer({
       object: {
@@ -248,7 +254,7 @@ export async function openSources(instanceId: string) {
   const registry = githubRegistry();
   await bind(registry, instanceId);
   const asked: string[] = [];
-  const state = { down: false };
+  const state: SourceState = { down: false, issue: {} };
 
   async function answer(request: Request): Promise<Response> {
     const { pathname, search } = new URL(request.url);
@@ -271,7 +277,7 @@ export async function openSources(instanceId: string) {
     const operation = /^query (\w+)/.exec(JSON.parse(body).query)?.[1] ?? "";
     asked.push(operation);
     if (state.down) return new Response("unavailable", { status: 503 });
-    return Response.json(ANSWERS[operation]?.() ?? { data: null });
+    return Response.json(ANSWERS[operation]?.(state) ?? { data: null });
   }
 
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: answer });
