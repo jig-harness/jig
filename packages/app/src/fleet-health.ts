@@ -2,7 +2,7 @@ import type {
   HostCapacityEntry,
   HostCapacityReply,
 } from "@jig/protocol/contract";
-import { button, choice, h, notice, replaceWithFocus } from "./dom.ts";
+import { button, choice, h, notice, paint } from "./dom.ts";
 import { holdRefreshDue, nextHoldDeadline } from "./health-model.ts";
 import {
   capacityNow,
@@ -674,9 +674,4 @@ export class FleetHealth {
       Math.min(repaintMs, ...waits),
     );
   }
-}
-
-function paint(node: HTMLElement, children: HTMLElement[]): void {
-  const next = children.map((child) => child.outerHTML).join("");
-  if (node.innerHTML !== next) replaceWithFocus(node, ...children);
 }

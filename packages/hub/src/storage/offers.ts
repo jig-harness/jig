@@ -30,6 +30,7 @@ import {
   retryPublicationObstacle,
   retrySlotObstacle,
 } from "./retry.ts";
+import { settlementOf } from "./pull-settlement.ts";
 import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
 import {
   blockingControls,
@@ -42,6 +43,7 @@ import {
   targetKey,
   type WorkOffer,
 } from "./work.ts";
+import { sourceItemOf } from "./work-id.ts";
 
 /** One `work.offered` event as the feed sends it. */
 export type OfferedWork = WorkOfferedEvent["payload"];
@@ -113,6 +115,24 @@ export function claimable(
     hostGrantMatches(tx, "work", host) &&
     offerStands(tx, offer.work_id, decodeOffer(offer.payload), nowMs)
   );
+}
+
+/** Whether a pending offer is shown to its host now. Later offers may pass one
+ * that can never be claimed, because its pull request was merged. They wait
+ * behind one that can still resume, but not behind a withheld follow-up. A
+ * round whose pull request was merged is passed too, by the follow-up first. */
+function standingOf(
+  tx: Queries,
+  offer: PendingOffer,
+  nowMs: number,
+): "ready" | "passed" | "waits" {
+  const publication = retrySlotObstacle(tx, offer.work_id);
+  if (publication?.merged) return "passed";
+  if (!publication && claimable(tx, offer, nowMs)) return "ready";
+  const { followup } = decodeOffer(offer.payload);
+  const ref = sourceItemOf(offer.work_id);
+  const isMerged = ref && settlementOf(tx, ref)?.outcome === "merged";
+  return followup || isMerged ? "passed" : "waits";
 }
 
 /** Why this work cannot be offered now, whatever its source says. */
@@ -341,16 +361,14 @@ export function offerOperations(
                 AND s.stream_seq>${after} ORDER BY s.stream_seq LIMIT ${size}`,
           );
           for (const offer of pending) {
-            const publication = retrySlotObstacle(read, offer.work_id);
             after = storedInteger(
               offer.stream_seq,
               "stream_delta.stream_seq",
               1,
             );
-            // A merged pull request can never reopen. Later offers may pass
-            // this position, but must wait behind one that can still resume.
-            if (publication?.merged) continue;
-            if (publication || !claimable(read, offer, nowMs)) return ready;
+            const standing = standingOf(read, offer, nowMs);
+            if (standing === "passed") continue;
+            if (standing === "waits") return ready;
             ready.push(decodeEvent(offer.delta, offer.stream_seq));
           }
           if (pending.length < size) break;

@@ -103,6 +103,10 @@ export function openForge(root: string, repo: string, token: string) {
     afterPull: (() => undefined) as Hook,
     /** What answers about the review of a pull request. */
     graphql: undefined as ((request: Request) => Promise<Response>) | undefined,
+    /** What answers about issues and about one pull request. */
+    tracker: undefined as
+      | ((request: Request, path: string) => Promise<Response | undefined>)
+      | undefined,
   };
   const shown = (pull: Pull) => ({
     number: pull.number,
@@ -117,6 +121,11 @@ export function openForge(root: string, repo: string, token: string) {
   async function rest(request: Request, path: string, search: string) {
     if (path === `/repos/${repo}`)
       return Response.json({ full_name: repo, default_branch: "main" });
+    const told = await state.tracker?.(
+      request,
+      path.slice(`/repos/${repo}`.length),
+    );
+    if (told) return told;
     if (path !== `/repos/${repo}/pulls`)
       return Response.json({}, { status: 404 });
     if (request.method === "GET") {
@@ -189,6 +198,26 @@ export function openForge(root: string, repo: string, token: string) {
       git(own, "add", path);
       git(own, "commit", "--quiet", "-m", "A person's change");
       git(own, "push", "--quiet", "origin", `HEAD:refs/heads/${branch}`);
+      return git(own, "rev-parse", "HEAD");
+    },
+    /** A person merges a branch, as GitHub's two buttons do. */
+    merge(branch: string, how: "merge" | "squash") {
+      const own = at("main");
+      const from = `origin/${branch}`;
+      if (how === "merge")
+        git(own, "merge", "--quiet", "--no-ff", "-m", `Merge ${branch}`, from);
+      else {
+        git(own, "merge", "--quiet", "--squash", from);
+        git(own, "commit", "--quiet", "-m", `All of ${branch}`);
+      }
+      git(own, "push", "--quiet", "origin", "HEAD:refs/heads/main");
+      return git(own, "rev-parse", "HEAD");
+    },
+    /** And takes a squashed one back. */
+    revert(sha: string) {
+      const own = at("main");
+      git(own, "revert", "--no-edit", sha);
+      git(own, "push", "--quiet", "origin", "HEAD:refs/heads/main");
       return git(own, "rev-parse", "HEAD");
     },
     /** Name the clone's origin as the host's checkout does. Git on this
