@@ -22,8 +22,10 @@ import {
   REPOSITORY_FAMILY,
   trackerFacts,
 } from "./source-facts.ts";
+import { keepRepository } from "./measurement/boundary.ts";
+import { itemMoved } from "./measurement/item-moved.ts";
 import { commitOf, headChecks } from "./source-checks.ts";
-import { foldHistory } from "./source-history.ts";
+import { foldHistory, foldLanded } from "./source-history.ts";
 import { replaceAssertions } from "./source-links.ts";
 import type {
   FamilyRevision,
@@ -351,6 +353,7 @@ function mergeObservation(
     return stated.filter((facts) => mergeFamily(row, facts, next));
   }
   if (input.kind === "ci") return [];
+  foldLanded(tx, recorded);
   if (approvalChanged(tx, recorded)) row.columns.readiness_expires = null;
   const stated = forgeFacts(input.observation, source);
   doubtOmitted(row, stated, source);
@@ -379,6 +382,27 @@ function foldItem(
   return decided;
 }
 
+/** Give an issue its repository before its history is read, which is counted
+ * for that repository. The kept history follows it. `previous` is the one its
+ * row held, undefined when it had no row. */
+function rebind(
+  tx: Queries,
+  { columns, ...row }: ItemRow,
+  { partition, input }: RecordedObservation,
+  { repositoryId }: ReadBinding,
+  previous: unknown,
+) {
+  if (input.kind !== "tracker" || previous === repositoryId) return;
+  const state = columns.source_state ?? input.observation.state;
+  const bound = {
+    ...row,
+    columns: { ...columns, repo: repositoryId, source_state: state },
+  };
+  if (repositoryId === null) keepRepository(tx, partition, row.item);
+  writeRow(tx, bound, decidingRevision(tx, partition));
+  itemMoved(tx, bound, previous, input.observation.observedAtMs);
+}
+
 function projectItem(
   tx: Queries,
   recorded: RecordedObservation,
@@ -390,12 +414,14 @@ function projectItem(
   if (!stored && !binding && claimsDeletedItem(tx, recorded)) return;
   const row = stored ?? fresh();
   const before = { ...row.columns };
+  if (binding) rebind(tx, row, recorded, binding, stored?.columns.repo);
   const decided = foldItem(tx, row, recorded, binding);
   // Only a trusted read settles that an item a scan missed still exists.
   const trusted = input.trust === "trusted";
   if (trusted) row.unverified = false;
-  if (trusted || decided.length > 0 || judgmentRetired(before, row.columns))
+  if (trusted || decided.length > 0 || judgmentRetired(before, row.columns)) {
     writeRow(tx, row, decidingRevision(tx, partition));
+  }
   writeMembers(tx, row, decided, recorded);
 }
 
