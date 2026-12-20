@@ -21,6 +21,7 @@ export interface ListenerStorageConfig {
 export type StorageRefusal =
   | "busy"
   | "recovery-paused"
+  | "deadline-passed"
   | "quarantine-active"
   | "key-reused"
   | "lease-expired"
