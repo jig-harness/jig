@@ -52,7 +52,13 @@ function waitsOf(issue: EpicIssue, issues: ReadonlyMap<string, EpicIssue>) {
 }
 
 function epicOf({ ref, epicId, parentIssueId }: EpicIssue) {
-  if (epicId) return JSON.stringify([epicId]);
+  if (epicId)
+    return JSON.stringify([
+      "epic",
+      ref.trackerInstanceId,
+      ref.namespace,
+      epicId,
+    ]);
   return parentIssueId
     ? issueIdentity({ ...ref, issueId: parentIssueId })
     : undefined;

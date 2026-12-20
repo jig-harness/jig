@@ -18,6 +18,11 @@ import { relayHref } from "./routes.ts";
 /** Pages of recently closed work one read may take before it counts as partial. */
 const CLOSED_PAGES_MAX = 5;
 const RETRY_MS = 30_000;
+/** Rows that moved on during a read are read again soon, but not for ever. */
+const MOVED_MS = 500;
+const MOVED_MAX = 3;
+/** What closed lately is counted from the time of the read. */
+const AGAIN_MS = 3_600_000;
 /** More children than this get one bar for each state instead of a mark each. */
 const MARKS_MAX = 60;
 
@@ -227,6 +232,8 @@ export class Activity {
   #whole = false;
   #read = false;
   #due = true;
+  #readAtMs = 0;
+  #moved = 0;
   #known: readonly Epic[] = [];
   #epicsFrom: readonly unknown[] = [];
   #signal: AbortController | undefined;
@@ -281,21 +288,25 @@ export class Activity {
   }
 
   update(state: LiveState): void {
-    this.#due ||= issueLeft(this.#state, state);
+    this.#due ||=
+      issueLeft(this.#state, state) || state.now - this.#readAtMs >= AGAIN_MS;
     this.#state = state;
-    if (state.phase !== "live" && this.#signal) {
-      this.#signal.abort();
-      this.#signal = undefined;
-      this.#due = true;
-    }
+    // What closes while the connection is away leaves no trace in the feed.
+    if (state.phase !== "live") this.#stop();
     this.#refresh();
     this.#render();
   }
 
+  /** The browser may wake the same page later, and then it reads again. */
   dispose(): void {
+    this.#stop();
+  }
+
+  #stop(): void {
     this.#signal?.abort();
     this.#signal = undefined;
     clearTimeout(this.#timer);
+    this.#due = true;
   }
 
   /** A Hub without feeds has no epics to count: it lists only open work. */
@@ -308,6 +319,7 @@ export class Activity {
     if (!this.#due || this.#signal || !this.#serves()) return;
     if (this.#state.phase !== "live") return;
     this.#due = false;
+    this.#readAtMs = this.#state.now;
     clearTimeout(this.#timer);
     const controller = new AbortController();
     this.#signal = controller;
@@ -318,24 +330,29 @@ export class Activity {
         this.#closed = rows;
         this.#whole = whole;
         this.#read = true;
+        this.#moved = 0;
         this.#refresh();
         this.#render();
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         this.#signal = undefined;
-        this.#read = true;
-        this.#whole = false;
-        // The rows moved on while they were read. Any other answer can wait.
         const moved =
-          error instanceof ViewerError && error.code === "superseded";
-        this.#due = moved;
-        if (moved) this.#refresh();
-        else
-          this.#timer = setTimeout(() => {
+          error instanceof ViewerError &&
+          error.code === "superseded" &&
+          this.#moved < MOVED_MAX;
+        this.#moved = moved ? this.#moved + 1 : 0;
+        if (!moved) {
+          this.#read = true;
+          this.#whole = false;
+        }
+        this.#timer = setTimeout(
+          () => {
             this.#due = true;
             this.#refresh();
-          }, RETRY_MS);
+          },
+          moved ? MOVED_MS : RETRY_MS,
+        );
         this.#render();
       });
   }

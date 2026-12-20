@@ -159,6 +159,18 @@ test("an epic that nobody can name is left out, unless the tracker names it", ()
   ]);
 });
 
+test("epics of two trackers stay apart though their IDs are equal", () => {
+  const other = part(3, {
+    epicId: "EPIC-4",
+    issueRef: { ...ref(3), trackerInstanceId: "linear.app" },
+  });
+  expect(
+    epicsOf([part(2, { epicId: "EPIC-4" }), other]).map(
+      ({ children }) => children.length,
+    ),
+  ).toEqual([1, 1]);
+});
+
 test("a dependency outside what the viewer sees leaves the list partial", () => {
   const { blockedBy, ...silent } = part(2);
   const partial = (row: ViewerRowUpdate) =>
@@ -239,13 +251,54 @@ test("closures that cannot all be read leave the count partial", async () => {
   refused.view.dispose();
 });
 
-test("rows that move during a read have it made again", async () => {
+test("rows that move during a read have it made again, after a pause", async () => {
   const { view, asked, said } = open(stateOf([epic, part(2)]), (read) => {
     if (read === 1) throw new ViewerError("superseded");
     return { items: [closed(3)] };
   });
-  await until(() => said(".act-note strong")[0] === "2");
+  const started = performance.now();
+  await until(() => said(".act-note strong")[0] === "2", 5000);
+  expect(performance.now() - started).toBeGreaterThan(400);
   expect(asked).toHaveLength(2);
+  view.dispose();
+});
+
+test("rows that never rest leave the count partial", async () => {
+  const { view, asked, said } = open(stateOf([epic, part(2)]), () => {
+    throw new ViewerError("superseded");
+  });
+  expect(said(".act-coverage")).toEqual(["Loading recently closed work…"]);
+  await until(() => said(".act-note b").length === 1, 8000);
+  expect(asked).toHaveLength(4);
+  view.dispose();
+}, 10_000);
+
+test("closures are read again each hour, as old ones drop out", async () => {
+  const state = stateOf([epic, part(2)]);
+  const { view, asked, said } = open(state, (read) => ({
+    items: read > 1 ? [] : [closed(3)],
+  }));
+  await until(() => said(".act-note strong")[0] === "2");
+  view.update({ ...state, now: NOW + 59 * minute });
+  expect(asked).toHaveLength(1);
+  view.update({ ...state, now: NOW + 60 * minute });
+  expect(asked).toHaveLength(2);
+  await until(() => said(".act-note strong")[0] === "1");
+  view.dispose();
+});
+
+test("a page that comes back reads what the browser cut short", async () => {
+  const state = stateOf([epic, part(2)]);
+  const { view, asked, said } = open(state, () => ({ items: [closed(3)] }));
+  // The browser freezes the page, and wakes the same one.
+  view.dispose();
+  view.update(state);
+  expect(asked).toHaveLength(2);
+  await until(() => said(".act-note strong")[0] === "2");
+  // What closed while the connection was away never shows as a lost row.
+  view.update({ ...state, phase: "offline" });
+  view.update(state);
+  expect(asked).toHaveLength(3);
   view.dispose();
 });
 
