@@ -90,24 +90,33 @@ function contentOf(
 /** A sign-in's value, or the shape of one where the harness never sees the value. */
 export type Secret = string | RegExp;
 
-/** Every string a JSON file holds, as its readers decode it; nothing when it is no JSON. */
-function decodedStrings(bytes: Buffer): string {
-  const found: string[] = [];
-  const walk = (value: unknown): void => {
-    if (typeof value === "string") found.push(value);
-    else if (Array.isArray(value)) for (const item of value) walk(item);
-    else if (typeof value === "object" && value !== null)
-      for (const [key, item] of Object.entries(value)) {
-        found.push(key);
-        walk(item);
-      }
-  };
+/**
+ * Every string a JSON file holds, as its readers decode it: an empty list
+ * when it is no JSON, and undefined when it is JSON too deep to read, which
+ * counts as holding a sign-in.
+ */
+function decodedStrings(bytes: Buffer): string[] | undefined {
+  let parsed: unknown;
   try {
-    walk(JSON.parse(bytes.toString("utf8")));
+    parsed = JSON.parse(bytes.toString("utf8"));
   } catch (error) {
+    if (error instanceof RangeError) return undefined;
     swallow(error, "a file that is no JSON has no escapes to decode");
+    return [];
   }
-  return found.join("\n");
+  const found: string[] = [];
+  const left: unknown[] = [parsed];
+  for (
+    let value = left.pop();
+    left.length > 0 || value !== undefined;
+    value = left.pop()
+  ) {
+    if (typeof value === "string") found.push(value);
+    else if (Array.isArray(value)) left.push(...value);
+    else if (typeof value === "object" && value !== null)
+      for (const [key, item] of Object.entries(value)) left.push(key, item);
+  }
+  return found;
 }
 
 /** Discards the attempt's output when any file examined holds the agent's sign-in, written plainly or with JSON escapes. */
@@ -117,12 +126,15 @@ export function isDiscarded(
   secrets: readonly Secret[],
 ): boolean {
   const raw = bytes.toString("latin1");
-  const decoded = decodedStrings(bytes);
-  const isHeld = secrets.some((secret) =>
-    typeof secret === "string"
-      ? bytes.includes(secret) || decoded.includes(secret)
-      : secret.test(raw) || secret.test(decoded),
-  );
+  const strings = decodedStrings(bytes);
+  const decoded = strings?.join("\n") ?? "";
+  const isHeld =
+    (strings === undefined && secrets.length > 0) ||
+    secrets.some((secret) =>
+      typeof secret === "string"
+        ? bytes.includes(secret) || decoded.includes(secret)
+        : secret.test(raw) || secret.test(decoded),
+    );
   if (isHeld) removeAttemptDirectory(outputDir);
   return isHeld;
 }

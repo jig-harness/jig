@@ -334,5 +334,34 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
     });
     const { answer } = await order("escaped", review);
     expect(payloadOf(answer).code).toBe("internal-defect");
+    // Behind a nesting deeper than a recursive walk could follow.
+    const deep = `${"[".repeat(200_000)}${"]".repeat(200_000)}`;
+    planAgent(suite, {
+      files: {
+        ...reviewFiles(false),
+        "notes.json": `[${deep},"${renewal.replaceAll("/", "\\/")}"]`,
+        "jig-result.json": JSON.stringify({
+          schema: "jig-worker-result/v1",
+          summary: "Bounded read-only review complete.",
+          artifacts: [
+            {
+              artifactId: "replies",
+              kind: "review-reply",
+              relativePath: "replies.json",
+            },
+            {
+              artifactId: "notes",
+              kind: "evidence",
+              relativePath: "notes.json",
+            },
+          ],
+          threadOutcomes: [{ ...THREAD, disposition: "replied" }],
+          summaryOutcomes: [],
+        }),
+      },
+      stdout: SUCCESS_STDOUT,
+    });
+    const nested = await order("nested", review);
+    expect(payloadOf(nested.answer).code).toBe("internal-defect");
   }, 60_000);
 });
