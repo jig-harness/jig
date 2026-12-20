@@ -56,13 +56,23 @@ export function readConfig(
   return readSecrets(input as Record<string, unknown>, config);
 }
 
-function readBase(value: unknown) {
+/** The fields that only some Hubs have, apart from those every Hub needs. */
+function splitFields(value: unknown) {
   if (!value || typeof value !== "object")
     throw new ConfigurationError("Missing or unknown configuration field");
   // A Hub that reads no source leaves the field out.
   const { sources, ...input } = value as Record<string, unknown>;
   // Only a Hub that trusts a front needs the secret that proves it.
   const trustsFront = "authMode" in input && input.authMode !== "hub";
+  return {
+    sources: sources === undefined ? undefined : readSources(sources),
+    input,
+    trustsFront,
+  };
+}
+
+function readBase(value: unknown) {
+  const { sources, input, trustsFront } = splitFields(value);
   exact(input, [
     ...(trustsFront ? ["frontSecretFile"] : []),
     "instanceId",
@@ -123,7 +133,7 @@ function readBase(value: unknown) {
     expectedRelayDigest: digest(input.expectedRelayDigest),
     relayPath: path(input.relayPath),
     shutdownMs,
-    sources: sources === undefined ? undefined : readSources(sources),
+    sources,
     server: {
       instanceId,
       authMode,
