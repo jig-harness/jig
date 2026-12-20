@@ -117,7 +117,7 @@ function repairOver(entries: () => readonly Entry[]) {
 test("a delivery is sent again though older entries are out of order", async () => {
   await using repair = repairOver(() => [
     { id: "3", minutesAgo: 10, status: 503 },
-    { id: "0", minutesAgo: 90 },
+    { id: "5", minutesAgo: 90 },
     { id: "4", minutesAgo: 11, status: 503 },
     { id: "2", minutesAgo: 20.1 },
     { id: "1", minutesAgo: 20, status: 503 },
