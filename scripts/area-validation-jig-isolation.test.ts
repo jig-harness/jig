@@ -20,12 +20,12 @@ import { testReach } from "./test-reach.ts";
 
 test("on Jig's catalog an isolated plugin sub-area stays in the area profile without triggering website or drive-pr", () => {
   for (const [file, ownDir] of [
+    ["packages/harness/src/skills/plan-epic/plan-epic.ts", "./tools/packages/"],
+    ["packages/harness/src/skills/fix-ci/parse-ci-log.ts", "./tools/packages/"],
     [
-      "plugin/skills/plan-epic/scripts/plan-epic.ts",
-      "./plugin/skills/plan-epic/",
+      "plugin/skills/followup/references/deferred-threads.md",
+      "./tools/packages/harness/followup/",
     ],
-    ["plugin/skills/fix-ci/scripts/parse-log.ts", "./plugin/skills/fix-ci/"],
-    ["plugin/skills/followup/scripts/followup.ts", "./plugin/skills/followup/"],
   ] as const) {
     const plan = planOf(file);
     expect(plan.validation).toMatchObject({ profiles: ["area"] });

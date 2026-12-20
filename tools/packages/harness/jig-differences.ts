@@ -69,7 +69,10 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     reason:
       "the hub's viewer commands and the worker protocol are the harness's own, which read their arguments themselves",
   },
-  { edit: { line: ["       jig run ", "       jig run"] }, reason: RUN },
+  {
+    edit: { line: ["       jig run ", "       jig run\n       jig skill"] },
+    reason: RUN,
+  },
   ...["dispatch", "ask", "send", "worker"].map(
     (name): Difference => ({
       edit: { line: [`       jig ${name} `, null] },
@@ -108,7 +111,7 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     edit: {
       line: [
         "  run ",
-        "  run                         Run a skill on work no hub manages: [--tool ID] do-item|drive-pr|followup [arguments], or --request with one JSON request on standard input.",
+        "  run                         Run a skill on work no hub manages: [--tool ID] do-item|drive-pr|followup [arguments], or --request with one JSON request on standard input.\n  skill                       Run one script of a skill: [--cwd DIRECTORY] SKILL SCRIPT [arguments].",
       ],
     },
     reason: RUN,
@@ -238,7 +241,7 @@ export const REPLACED_HELP: Readonly<
     refusal: {
       stdout: "",
       stderr:
-        "Usage: jig --help\n       jig install\n       jig uninstall [--machine] [--yes]\n       jig upgrade --release FOLDER [--tool ID=ROOT,PROGRAM...] [--bun PATH] [--json]\n       jig verify\n       jig version\n       jig doctor [--json] [COMPONENT...]\n       jig status [--json] [COMPONENT...]\n       jig receipts COMPONENT [DATE|RUN-ID]\n       jig run\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "Usage: jig --help\n       jig install\n       jig uninstall [--machine] [--yes]\n       jig upgrade --release FOLDER [--tool ID=ROOT,PROGRAM...] [--bun PATH] [--json]\n       jig verify\n       jig version\n       jig doctor [--json] [COMPONENT...]\n       jig status [--json] [COMPONENT...]\n       jig receipts COMPONENT [DATE|RUN-ID]\n       jig run\n       jig skill\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
     },
     reason:
       "uninstall acts on the machine only; `jig gc install --uninstall --repo PATH --yes` removes one repository from collection",

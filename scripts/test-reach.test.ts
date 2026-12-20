@@ -370,11 +370,10 @@ test("bare or under-qualified file names do not cross the workspace-package boun
     [hubMain]: "export const h = 1;\n",
     [pkg("hub/src/unique-pkg.ts")]: "export const u = 1;\n",
     [schema]: "export const s = 1;\n",
-    "plugin/skills/drive-pr/__tests__/bare-main.test.ts":
-      'const p = "main.ts";\np;\n',
-    "plugin/skills/drive-pr/__tests__/src-index.test.ts":
+    "tools/drive-pr/__tests__/bare-main.test.ts": 'const p = "main.ts";\np;\n',
+    "tools/drive-pr/__tests__/src-index.test.ts":
       'const p = "src/index.ts";\np;\n',
-    "plugin/skills/drive-pr/__tests__/bare-unique.test.ts":
+    "tools/drive-pr/__tests__/bare-unique.test.ts":
       'const p = "unique-pkg.ts";\np;\n',
     "website/worker/index.test.ts": 'import "./index.ts";\n',
     "website/worker/index.ts": "export {};\n",
@@ -382,8 +381,8 @@ test("bare or under-qualified file names do not cross the workspace-package boun
     "tools/packages/cwd-main.test.ts": `Bun.spawn(["bun", "main.ts"], { cwd: "${pkg("hub/src")}" });\n`,
     "tools/packages/cwd-root.test.ts": `const at = (d: string, f: string) => d + f;\nat("./${pkg("hub")}/", "src/main.ts");\n`,
     "tools/packages/cwd-other.test.ts": `Bun.spawn(["bun", "main.ts"], { cwd: "${pkg("protocol/src")}" });\n`,
-    "plugin/skills/drive-pr/__tests__/static-import.test.ts": `import "../../../../${pkg("hub/src/main")}";\n`,
-    "plugin/skills/drive-pr/__tests__/dynamic-import.test.ts": `await import("../../../../${pkg("protocol/src/index")}");\n`,
+    "tools/drive-pr/__tests__/static-import.test.ts": `import "../../../${pkg("hub/src/main")}";\n`,
+    "tools/drive-pr/__tests__/dynamic-import.test.ts": `await import("../../../${pkg("protocol/src/index")}");\n`,
     [pkg("hub/src/reverse-bare.test.ts")]:
       'const p = "storage/schema.ts";\np;\n',
     [pkg("hub/src/reverse-full.test.ts")]: `const p = "${schema}";\np;\n`,
@@ -393,13 +392,13 @@ test("bare or under-qualified file names do not cross the workspace-package boun
       `import "../../../${schema.replace(/\.ts$/, "")}";\n`,
   };
   expect(reach(files, hubMain).tests).toEqual([
-    "plugin/skills/drive-pr/__tests__/static-import.test.ts",
+    "tools/drive-pr/__tests__/static-import.test.ts",
     "tools/packages/cwd-main.test.ts",
     "tools/packages/cwd-root.test.ts",
     "tools/packages/full-path.test.ts",
   ]);
   expect(reach(files, protocolIndex).tests).toEqual([
-    "plugin/skills/drive-pr/__tests__/dynamic-import.test.ts",
+    "tools/drive-pr/__tests__/dynamic-import.test.ts",
   ]);
   expect(reach(files, pkg("hub/src/unique-pkg.ts")).tests).toEqual([]);
   expect(reach(files, schema).tests).toEqual([

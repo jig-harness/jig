@@ -9,6 +9,7 @@
         "@jig/hub",
         "@jig/app",
         "@jig/dispatcher",
+        "@jig/front",
         "@jig/integration"
       ]
     },

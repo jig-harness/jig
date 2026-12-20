@@ -23,6 +23,9 @@ import * as port from "../../../plugin/shared/agent-harness/port.ts" with {
 import * as jigHome from "../../../plugin/shared/jig-home.ts" with {
   type: "text",
 };
+import * as skillPluginRoot from "../../../plugin/shared/skill-plugin-root.ts" with {
+  type: "text",
+};
 import * as outcome from "../../../plugin/shared/outcome.ts" with {
   type: "text",
 };
@@ -44,5 +47,6 @@ export const LAUNCHER_SOURCES: Readonly<Record<string, string>> = {
   "plugin/shared/shapes.ts": textOf(shapes),
   "plugin/shared/jig-home.ts": textOf(jigHome),
   "plugin/shared/agent-harness/port.ts": textOf(port),
+  "plugin/shared/skill-plugin-root.ts": textOf(skillPluginRoot),
   "plugin/runtime/bunfig.toml": textOf(bunfig),
 };

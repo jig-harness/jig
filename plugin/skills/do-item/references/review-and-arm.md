@@ -20,7 +20,7 @@ so replace it with that absolute path yourself.
 ## Change note
 
 Only where the repository has opted in. Run
-`bun "<skill-dir>/../changelog/scripts/check.ts" --base <remote>/<base>`
+`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill changelog check --base <remote>/<base>`
 from the repository root, `<base>` being the branch the pull request merges
 into and `<remote>` the repository's git remote (`repository.remote`, else
 `origin`). It reads the configuration the base holds, not the branch's own, so
@@ -34,7 +34,7 @@ readers would notice or a configured path requires one, never edit the
 changelog or a version file, and run the same check with the other gates, so
 that a finding is fixed before the push. A branch that already edited the
 changelog or the version is converted first
-(`bun "<skill-dir>/../changelog/scripts/convert.ts" --base <remote>/<base>`,
+(`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill changelog convert --base <remote>/<base>`,
 the same base as the check, so a stacked branch moves only its own edits), and
 the result reviewed.
 
@@ -49,13 +49,13 @@ change-area catalog emits for the complete workspace change when
 otherwise; do not substitute a fixed command list. `<base>` below is the
 branch the PR will target, as `<remote>/<base>`: the integration branch, the
 release line a base rule names, or the predecessor's branch for a stacked PR
-(the `base` that `bun "<skill-dir>/scripts/pr-plan.ts" open` prints), and `<remote>` the git remote it
+(the `base` that `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item pr-plan open` prints), and `<remote>` the git remote it
 prints (`remote:`: `repository.remote`, else `origin`).
 
 **Skip condition — fewer than 20 non-test lines changed (Tiers 1–3 only):**
 
 ```bash
-bun "<skill-dir>/scripts/changed-lines.ts" <base>
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item changed-lines <base>
 ```
 
 Pass additional excluded git pathspecs after the base to replace the default
@@ -64,6 +64,7 @@ TypeScript test patterns for the repository's languages. If the count is under
 `"Pre-PR review skipped: N non-test lines changed (threshold: 20)."` The skip
 does **not** extend to the catalog's `reviewSkills` or the runbook pass below:
 a one-line change can still touch an area with a mandatory specialist review.
+Run the review tiers when the count is unavailable, including for binary changes.
 
 **Runbook pass — unconditional when operator documentation changes.** If the
 diff adds or changes any prescribed executable command in operator
@@ -135,7 +136,7 @@ snapshot of its own. Create it, with the effective file list and diff, against
 the pull request's base:
 
 ```bash
-bun --no-env-file --config="<skill-dir>/../review/scripts/bunfig.toml" "<skill-dir>/../review/scripts/review.ts" setup --remote "<remote>" --base "<base branch>"
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill review review setup --remote "<remote>" --base "<base branch>"
 ```
 
 `<base branch>` is `<base>` without its `<remote>/` prefix. Then follow
@@ -194,13 +195,13 @@ no push whose pre-push hook may run the full gates unless it can finish
 before the deadline.
 
 Before that push, when `pull_requests.commit_prefix` is set, run
-`bun "<skill-dir>/../drive-pr/scripts/commit-prefix.ts"`: it rewords every
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr commit-prefix`: it rewords every
 unpushed commit whose message lacks the prefix (exit `0`); exit `3` means the
 branch name carries no key, so the prefix cannot be rendered: stop and report
 it.
 
 Then run
-`bun "<skill-dir>/scripts/pr-plan.ts" open --issue-json issue.json` and open
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item pr-plan open --issue-json issue.json` and open
 the PR exactly as it plans ([pr-policy.md](pr-policy.md)). An exit `3` is a
 policy refusal: follow its remedy before opening anything.
 
@@ -324,7 +325,7 @@ and comments, so do not run that flow as well: it would post a second comment
 and move the ticket twice.
 
 **Move the item to `pr_open` (exact; Step 4a and 4b), before arming the
-drive.** Read `bun "<skill-dir>/scripts/tracker.ts" states`. When it maps
+drive.** Read `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker states`. When it maps
 `pr_open` to `null`, skip this block: the tracker comment is posted once,
 after the arm check, as below. Otherwise:
 
@@ -335,7 +336,7 @@ after the arm check, as below. Otherwise:
    marker is the durable association when `pull_requests.issue_link` is
    `none`; a URL or an item-key mention in another comment is not enough.
 2. Then move the item:
-   `bun "<skill-dir>/scripts/tracker.ts" transition "<KEY>" pr_open`
+   `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker transition "<KEY>" pr_open`
    (Linear native: `mcp__linear__save_issue` with the mapped name). A failed
    move is reported, and does not stop the arm.
 3. After the arm check, post the arm outcome and the observability handles as
@@ -348,7 +349,7 @@ claimed.
 
 **Release the implementer's isolated worktree:** After the branch is pushed
 and the PR is open, stop the delegate. When it used a separate worktree, run
-`bun "<skill-dir>/scripts/release-implementer-worktree.ts" --tree "<delegate path>" --branch "<PR head branch>" --remote "<remote>"`
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item release-implementer-worktree --tree "<delegate path>" --branch "<PR head branch>" --remote "<remote>"`
 from this session's tree. Pass only the path returned by that delegate. The
 script verifies a linked tree of this clone, the expected branch, clean
 status, no hidden index flags or git operation, and HEAD ancestry on the live
@@ -372,7 +373,7 @@ path in step 1 and stop after printing.
 
 With clearance or without a checkpoint, a level-1 pickup (a person runs `do-item` on work no dispatcher or hub
 manages) hands its PR to drive-pr's local loop instead of the steps below:
-`bun "<skill-dir>/../drive-pr/scripts/drive-local.ts" <PR>`, started the way
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-local <PR>`, started the way
 step 2's `spawn` starts a command, its exit and log reported as step 3
 reports the driver's. The loop runs the same round tasks a dispatcher would
 and keeps the same mailbox, ledger and lease
@@ -386,7 +387,7 @@ Otherwise:
    carries `hitl` **and** this run did not receive explicit clearance.
 
    ```bash
-   bun "<skill-dir>/../drive-pr/scripts/arm-drive.ts" <PR>
+   bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr arm-drive <PR>
    ```
 
    It reads `do_item.arm_drive` (default `auto`: a terminal tab of this
@@ -434,7 +435,7 @@ Otherwise:
    `drive.ts: driver log unavailable: <reason>` line instead means this driver
    keeps none: say so and include the reason), or, when the arm was refused,
    from the refusing driver's diagnostics or its row in
-   `bun "<skill-dir>/../drive-pr/scripts/drives.ts" --json`. A per-PR lock
+   `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --json`. A per-PR lock
    refusal always names this PR's own driver; a worktree lock refusal can name
    a different PR, so first confirm the diagnostics' `pr` field (or the row's
    `pr`) equals the PR being armed. A log for a different PR is not this PR's
@@ -555,12 +556,12 @@ including when it was worked whole without sub-issues. Report the pending
 scope and authorization checks.
 
 The repository's `do_item.post_merge_state` caps this rule:
-`bun "<skill-dir>/scripts/tracker.ts" post-merge` prints
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker post-merge` prints
 `{ state, closer, closing }`. With `state` other than `done`, move the issue
 to that state instead of `done` and no further (a manual step still parks it
 at `ops_pending`), and put `closing`, the sentence on who closes it, in the
 closing comment. Every post-merge move passes `--post-merge`
-(`bun "<skill-dir>/scripts/tracker.ts" transition "<KEY>" <state> --post-merge`),
+(`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker transition "<KEY>" <state> --post-merge`),
 so the script refuses a move to `done` the setting forbids (exit 3, nothing
 written): report the refusal and leave the issue where it is. On the Linear
 native transport (`mcp__linear__save_issue`), move it to `done` only when that

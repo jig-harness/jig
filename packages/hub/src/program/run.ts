@@ -2,10 +2,12 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createJsonLinesWriter } from "../adapters/json-lines-writer.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
+import { createRecoveredWorkProjection } from "../adapters/viewer/recovered-work-projection.ts";
 import { createHubIdentity } from "../identity/index.ts";
 import type { IntakeDefect } from "../intake/index.ts";
 import type { LogInput } from "../core/log-record.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
+import { hostFeed } from "../offers/feed.ts";
 import { startHub } from "../server.ts";
 import { verifyStored } from "../storage/connection.ts";
 import { inspectDatabase } from "../storage/origin.ts";
@@ -13,12 +15,17 @@ import { isProvisioned, provision } from "../storage/program.ts";
 import { openAdministration } from "./administration-channel.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
+import { createDispatch } from "./dispatch.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
+import { takeTurns } from "./issue-offers.ts";
+import { startPickups } from "./pickups.ts";
 import { reserveListeners } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
 import { connectSources } from "./sources.ts";
+import { feedReads } from "../viewer/feed-reads.ts";
+import { workReadHandlers } from "../viewer/work-reads.ts";
 
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
@@ -111,16 +118,18 @@ async function serve(
   // A stop between a revocation and its last partition left work to finish.
   const resumed = await authority.resumeGrants();
   if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
-  const identity = await createHubIdentity({
-    hub: authority,
-    instance: storage.instance,
-    signingKey: config.signingKey,
-    dashboardOrigin: server.dashboardOrigin,
-    now: clock.wallMs,
-    ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
-    random: randomBytes,
-  });
   const { sources, sourceSecrets } = config;
+  const repositories = (sources?.github?.repositories ?? []).map(
+    ({ repositoryId, owner, name }) => ({
+      repositoryId,
+      repoId: `${owner}/${name}`.toLowerCase(),
+    }),
+  );
+  const { repositoryOf } = createRecoveredWorkProjection({
+    storage: authority,
+    repositories,
+    now: clock.wallMs,
+  });
   const intake =
     sources && sourceSecrets
       ? connectSources({
@@ -133,6 +142,28 @@ async function serve(
           onDefect: (defect) => logger.log(sourceDefect(defect)),
         })
       : undefined;
+  const identityOptions = {
+    hub: authority,
+    instance: storage.instance,
+    signingKey: config.signingKey,
+    dashboardOrigin: server.dashboardOrigin,
+    now: clock.wallMs,
+    ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
+    ...(intake?.forge ? { forge: intake.forge } : {}),
+    random: randomBytes,
+    ...(sources?.github ? { repositoryOf } : {}),
+    offeredTarget: authority.offeredTarget,
+  };
+  const identity = await createHubIdentity(identityOptions);
+  const hostOffers = hostFeed(identityOptions);
+  const views = {
+    hub: authority,
+    viewers: identity.viewers,
+    repositories,
+    now: clock.wallMs,
+  };
+  const feed = feedReads(views);
+  const viewReads = { ...workReadHandlers(views), ...feed.handlers };
   using stop = termination(config.shutdownMs);
   const result = await startHub({
     ...server,
@@ -154,6 +185,9 @@ async function serve(
     },
     handlers: {
       ...identity.handlers,
+      host: { ...identity.handlers.host, ...hostOffers.handlers },
+      feed: { ...identity.handlers.feed, ...viewReads },
+      auth: { ...identity.handlers.auth, ...viewReads },
       ...(intake ? { webhooks: intake.handlers } : {}),
     },
     recoveryEpoch: anchor.recovery.recoveryEpoch,
@@ -170,18 +204,31 @@ async function serve(
   const hub = result.value;
   await using _shutdown = {
     async [Symbol.asyncDispose]() {
+      hostOffers.stop();
       // Reserve time to close both stores and drain the bounded logger.
       const outcome = await hub.stop(Math.floor(config.shutdownMs * 0.8));
       if (!outcome.ok) throw Refusal.listener(outcome.failure);
     },
   };
+  const inTurn = takeTurns();
+  // Ends the held polls before the listeners wait for their requests.
+  using _feed = feed;
   await using _administration = await openAdministration(
     {
       databasePath: storage.databasePath,
       instanceId: storage.instance.instanceId,
       fenceToken: authority.fence.coordinatorFenceToken,
     },
-    identity.administration,
+    {
+      ...identity.administration,
+      dispatch: createDispatch({
+        storage: authority,
+        clock,
+        random: randomBytes,
+        inTurn,
+        source: intake?.issues,
+      }),
+    },
     () =>
       logger.log({
         level: "error",
@@ -189,8 +236,21 @@ async function serve(
         fields: { phase: "administration" },
       }),
   );
-  // Declared last, so a stop ends the reads before the storage closes.
+  // Declared after the Hub, so a stop ends the reads before the storage closes.
   await using _schedule = intake?.start();
+  await using _pickups = startPickups({
+    storage: authority,
+    clock,
+    random: randomBytes,
+    source: intake?.issues,
+    inTurn,
+    onDefect: () =>
+      logger.log({
+        level: "error",
+        event: "hub.defect",
+        fields: { phase: "pickups" },
+      }),
+  });
   for (const [listener, url] of Object.entries(hub.listeners)) {
     logger.log({
       level: "info",
@@ -236,7 +296,9 @@ export async function run(command: "start" | "provision", args: string[]) {
         },
         "hub.stopped": {},
         "hub.defect": {
-          phase: { codes: ["request", "clock", "startup", "administration"] },
+          phase: {
+            codes: ["request", "clock", "startup", "administration", "pickups"],
+          },
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
         },
         "hub.source": {

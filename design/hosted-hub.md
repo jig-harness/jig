@@ -134,17 +134,11 @@ write to refuses the start until the person closes it.
 [Where the plugin keeps its records](../plugin/RECORDS.md#the-standalone-harness-installation)
 gives the form of the record and the manifest.
 
+An upgrade installs only the signed successor of the installed set.
+
 Still owed:
 
-- **The older launcher's deletion.** The `jig` command and its `install`,
-  `uninstall`, `upgrade` and `doctor` run from the harness; the
-  [older launcher](../plugin/runtime/launcher.ts) only remains for timers and
-  scripts earlier releases wrote. Delete it (#3860) with its tests and the
-  startup file `plugin/gc/bunfig.toml` that the launcher copies on machines
-  name. An upgrade installs only the signed successor of the installed set,
-  so a scheduled upgrade resumes only through the signed successor sequence.
-- **A release.** No `harness-v` release is published, and no skill starts
-  the harness yet.
+- **A release.** No `harness-v` release is published.
 - **The dispatcher's check.** Before claiming work, check the same
   selected harness against the dispatcher's work order and result
   versions and the chosen agent plugin's required operations. Hold the

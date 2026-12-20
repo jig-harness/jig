@@ -1,0 +1,218 @@
+// Scope: what this host keeps of each publication: the exact commit and text
+// it will publish, the owner's approval of them, and how it ended. A started
+// publication never changes, so an approval can only mean what was shown.
+import { createHash } from "node:crypto";
+import {
+  closeSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import type { ChangedFile } from "./git.ts";
+import { PublicationProblem } from "./problem.ts";
+import { digestOf, type PublicationClaim } from "./proposal.ts";
+import type { PublisherSettings } from "./settings.ts";
+
+export interface Prepared {
+  readonly version: 1;
+  /** Names the content below. An approval is given to this name. */
+  readonly id: string;
+  readonly workId: string;
+  readonly attempt: number;
+  readonly repo: string;
+  readonly forge: PublisherSettings["forge"];
+  readonly baseBranch: string;
+  readonly baseSha: string;
+  readonly branch: string;
+  readonly commit: string;
+  readonly patchDigest: string;
+  readonly title: string;
+  readonly body: string;
+  readonly files: readonly ChangedFile[];
+  readonly preparedAtMs: number;
+}
+
+export type Ended =
+  | { readonly state: "published"; readonly pullRequest: number }
+  | { readonly state: "failed" | "person"; readonly reason: string }
+  | { readonly state: "stopped"; readonly reason: string };
+
+export interface EndedAt {
+  readonly end: Ended;
+  readonly endedAtMs: number;
+}
+
+/** What a publication waits for, so that its owner can see it. */
+export interface Waiting {
+  readonly for:
+    | "approval"
+    | "release"
+    | "hub"
+    | "forge"
+    | "evidence"
+    | "decision";
+  readonly reason: string;
+  readonly sinceMs: number;
+}
+
+const nameOf = (parts: readonly unknown[]) =>
+  createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 24);
+
+const contentId = (content: Omit<Prepared, "id" | "version">) =>
+  nameOf([
+    content.workId,
+    content.attempt,
+    content.repo,
+    content.forge.api,
+    content.forge.git,
+    content.baseBranch,
+    content.baseSha,
+    content.branch,
+    content.commit,
+    content.patchDigest,
+    content.title,
+    content.body,
+  ]);
+
+const has = <K extends string>(
+  value: unknown,
+  ...names: K[]
+): value is Record<K, unknown> =>
+  typeof value === "object" &&
+  value !== null &&
+  names.every((name) => name in value);
+
+/** The name covers what is published, so no changed record keeps it. */
+const isPrepared = (value: unknown): value is Prepared =>
+  has(value, "version", "id", "files", "forge") &&
+  has(value.forge, "api", "git") &&
+  value.version === 1 &&
+  value.id === contentId(value as unknown as Prepared);
+
+const isApproval = (value: unknown): value is { readonly id: string } =>
+  has(value, "id") && typeof value.id === "string";
+
+const isWaiting = (value: unknown): value is Waiting =>
+  has(value, "for", "reason", "sinceMs");
+
+const isEnded = (value: unknown): value is EndedAt =>
+  has(value, "end", "endedAtMs") &&
+  has(value.end, "state") &&
+  typeof value.endedAtMs === "number";
+
+function syncDirectory(path: string) {
+  const folder = openSync(path, "r");
+  try {
+    fsyncSync(folder);
+  } finally {
+    closeSync(folder);
+  }
+}
+
+/** Where a dispatcher with this state directory keeps its publications. */
+export const publisherDirectory = (state: string) => join(state, "publisher");
+
+/** The publisher's own copy of a repository. */
+export const repositoryDirectory = (directory: string, repo: string) =>
+  join(directory, "repositories", digestOf(repo).slice(-32));
+
+export function openPublications(root: string) {
+  const directory = join(root, "publications");
+
+  function read<T>(
+    folder: string,
+    name: string,
+    valid: (value: unknown) => value is T,
+  ): T | undefined {
+    let text: string;
+    try {
+      text = readFileSync(join(directory, folder, `${name}.json`), "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+    const value: unknown = JSON.parse(text);
+    if (!valid(value))
+      throw new PublicationProblem(
+        "person",
+        `This host's record of the publication is damaged: ${name}`,
+      );
+    return value;
+  }
+
+  function write(folder: string, name: string, value: object) {
+    const place = join(directory, folder);
+    mkdirSync(place, { recursive: true, mode: 0o700 });
+    const next = join(place, `${name}.${process.pid}.next`);
+    const file = openSync(next, "w", 0o600);
+    try {
+      writeFileSync(file, JSON.stringify(value));
+      fsyncSync(file);
+    } finally {
+      closeSync(file);
+    }
+    renameSync(next, join(place, `${name}.json`));
+    syncDirectory(place);
+    syncDirectory(directory);
+  }
+
+  function open(folder: string) {
+    return {
+      folder: join(directory, folder),
+      prepared: () => read(folder, "prepared", isPrepared),
+      prepare(content: Omit<Prepared, "id" | "version">): Prepared {
+        const prepared = { version: 1, id: contentId(content), ...content };
+        write(folder, "prepared", prepared);
+        return prepared as Prepared;
+      },
+      approved: (id: string) => read(folder, "approval", isApproval)?.id === id,
+      approve: (id: string, approvedAtMs: number) =>
+        write(folder, "approval", { id, approvedAtMs }),
+      waitsFor: () => read(folder, "waiting", isWaiting),
+      wait: (waiting: Waiting) => write(folder, "waiting", waiting),
+      goOn: () =>
+        rmSync(join(directory, folder, "waiting.json"), { force: true }),
+      ended: () => read(folder, "ended", isEnded),
+      end(end: Ended, endedAtMs: number): EndedAt {
+        const ended = { end, endedAtMs };
+        write(folder, "ended", ended);
+        return ended;
+      },
+    };
+  }
+
+  return {
+    of: (
+      instanceId: string,
+      { workId, attempt }: Pick<PublicationClaim, "workId" | "attempt">,
+    ) => open(nameOf([instanceId, workId, attempt])),
+    /** Every publication that has not ended, oldest first. */
+    waiting() {
+      let folders: string[];
+      try {
+        folders = readdirSync(directory);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw error;
+      }
+      return folders
+        .flatMap((folder) => {
+          const publication = open(folder);
+          const prepared = publication.prepared();
+          return prepared && !publication.ended()
+            ? [{ publication, prepared }]
+            : [];
+        })
+        .sort((a, b) => a.prepared.preparedAtMs - b.prepared.preparedAtMs);
+    },
+  };
+}
+
+export type Publications = ReturnType<typeof openPublications>;
+export type Publication = ReturnType<Publications["of"]>;

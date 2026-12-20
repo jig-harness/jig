@@ -21,6 +21,9 @@ import { writeWorkingArtifact } from "./artifact.ts";
 const ABSENT = [
   "jig.ts",
   "budget",
+  "gc",
+  "runtime/launcher.ts",
+  "runtime/released-copy.ts",
   "runtime/verbs.ts",
   "runtime/verb-commands.ts",
   "runtime/doctor.ts",
@@ -54,10 +57,8 @@ function sources(directory: string): string[] {
   });
 }
 
-test("the shipped artifact holds no host command and no gc directory beyond its startup file", () => {
+test("the shipped artifact holds no host command or retired launcher", () => {
   for (const name of ABSENT) expect(existsSync(join(plugin, name))).toBe(false);
-  // Only the startup file that launcher copies on machines name.
-  expect(readdirSync(join(plugin, "gc"))).toEqual(["bunfig.toml"]);
 });
 
 test("nothing the artifact ships imports a host command's file", () => {

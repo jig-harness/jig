@@ -3,7 +3,7 @@ import { CommandTokens } from "./command-tokens.ts";
 import { CredentialVault } from "./credential-vault.ts";
 import { CredentialsView } from "./credentials-view.ts";
 import { isPhone, PHONE_QUERY } from "./device.ts";
-import { button, choice, h, link } from "./dom.ts";
+import { button, choice, h, link, timestamp } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
 import { FleetHealth } from "./fleet-health.ts";
 import { InboxView } from "./inbox-view.ts";
@@ -13,6 +13,7 @@ import { SearchPalette } from "./palette.ts";
 import { PersonalWrites } from "./personal-write.ts";
 import { ViewerProtocol } from "./protocol.ts";
 import { relayHref, relayRoute, type Section } from "./routes.ts";
+import { onWake } from "./wake.ts";
 import { WorkActions } from "./work-actions.ts";
 import { WorkDetail } from "./work-detail.ts";
 import { WorkList } from "./work-list.ts";
@@ -68,6 +69,7 @@ const phaseText: Record<LiveState["phase"], string> = {
   connecting: "Connecting",
   "catching-up": "Syncing",
   live: "Live",
+  busy: "Hub busy",
   offline: "Offline",
   unavailable: "Access unavailable",
 };
@@ -101,6 +103,23 @@ const headings: Record<Section, readonly [title: string, hint: string]> = {
   ],
   account: ["Account", "The accounts Relay acts with from this browser."],
 };
+
+/** Rows that nobody confirms now are kept to read, and say how old they are. */
+function staleText({ current, view, confirmedAtMs }: LiveState) {
+  return view && !current && confirmedAtMs !== undefined
+    ? `What you see is from ${timestamp(confirmedAtMs).textContent} and may have changed.`
+    : undefined;
+}
+
+/** What a Hub without feeds shows instead, and what is missing. */
+function listText({ view }: LiveState): string {
+  const { listed = 0, rows } = view ?? {};
+  const part =
+    rows && rows.size < listed
+      ? `Showing the newest ${rows.size} of ${listed} items.`
+      : "Showing all open work.";
+  return `${part} Updated every few seconds. Search, Merge, Inbox and Health appear once this Hub serves its live feeds.`;
+}
 
 function mountRelay(
   root: HTMLElement,
@@ -253,6 +272,8 @@ function mountRelay(
 
   function paintNavigation() {
     const { section, workId } = route;
+    const listed = state.view?.listed !== undefined;
+    for (const node of [merge, health, inbox, find]) node.hidden = listed;
     const inWork = section === "work" || section === "epic";
     current(work, inWork);
     current(merge, section === "merge");
@@ -273,7 +294,7 @@ function mountRelay(
     if (inbox.textContent !== label) inbox.textContent = label;
     const [name, summary] = headings[section];
     if (title.textContent !== name) title.textContent = name;
-    sub.hidden = !inWork;
+    sub.hidden = !inWork || listed;
     if (guidance.textContent !== summary) guidance.textContent = summary;
   }
 
@@ -287,8 +308,19 @@ function mountRelay(
       state.authority?.fleetScope === "all"
         ? state.view?.health.activeHosts
         : undefined;
+    const listed = state.view?.listed;
+    const shown =
+      listed === undefined ||
+      route.section === "work" ||
+      route.section === "account";
+    grid.hidden = !shown;
+    const stale = staleText(state);
+    grid.toggleAttribute("data-stale", stale !== undefined);
     const message = [
       state.problem,
+      stale,
+      listed === undefined ? undefined : listText(state),
+      shown ? undefined : "This page needs them. Open Work instead.",
       sourceCount ? "Source coverage is partial." : undefined,
       activeHosts === undefined
         ? undefined
@@ -298,6 +330,7 @@ function mountRelay(
       .join(" ");
     condition.hidden = !message;
     if (condition.textContent !== message) condition.textContent = message;
+    if (!shown) return;
     refresh();
     detailUpdate();
   }
@@ -360,7 +393,8 @@ function mountRelay(
       if (
         (event.metaKey || event.ctrlKey) &&
         !event.altKey &&
-        event.key.toLowerCase() === "k"
+        event.key.toLowerCase() === "k" &&
+        !find.hidden
       ) {
         event.preventDefault();
         palette.open();
@@ -398,6 +432,10 @@ function mountRelay(
     { signal },
   );
   document.addEventListener("visibilitychange", syncConnection, { signal });
+  onWake(() => {
+    viewer.setActive(false);
+    syncConnection();
+  }, signal);
   document.addEventListener("freeze", leave, { signal });
   document.addEventListener("resume", back, { signal });
   syncConnection();

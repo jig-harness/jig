@@ -47,7 +47,7 @@ test("the configured review command accepts Jig's catalog and runs the full gate
   );
   const result = run(
     root,
-    ".config/jig.yaml\nplugin/skills/drive-pr/scripts/drive.ts\n",
+    ".config/jig.yaml\npackages/harness/src/skills/drive-pr/drive.ts\n",
   );
   expectSpawnExit(result, 0);
   const plan = JSON.parse(result.stdout.toString());
@@ -73,18 +73,21 @@ test("a documentation-only change's plan names no test run", () => {
 });
 
 test("a change to one skill runs that skill's own tests beside the quick gates", () => {
-  const plan = jigPlan("plugin/skills/explain/scripts/sheet.ts");
+  const plan = jigPlan("packages/harness/src/skills/explain/sheet.ts");
   expect(plan.profiles).toEqual(["area"]);
-  // The quick gates hold the typecheck and every generated-file check.
-  // The tests naming its files elsewhere run too, as CI's legs select them.
+  // The quick gates hold the typecheck and every generated-file check. The
+  // harness that holds the script has its own checks, and the tests naming its
+  // files elsewhere run too, as CI's legs select them.
   expect(plan.localChecks).toEqual([
     "bun run gates --fast",
-    "bun run test ./plugin/skills/explain/ ./plugin/shared/__tests__/",
+    "bun run test ./tools/packages/harness/explain/ ./plugin/shared/__tests__/",
+    "bun run test ./tools/packages/ ./tools/design/",
+    "bun run test ./tools/packages/",
     "bun run test ./scripts/area-validation-jig-routing.test.ts ./scripts/validation-plan.test.ts",
   ]);
   expect(plan.verificationChecks).not.toContain("bun run gates");
   expect(plan.verificationChecks).toContain(
-    "bun run test ./plugin/skills/explain/ ./plugin/shared/__tests__/",
+    "bun run test ./tools/packages/harness/explain/ ./plugin/shared/__tests__/",
   );
   // A generator whose source the change touches is owed a run.
   const generated = jigPlan("plugin/shared/repo-commands.ts");
@@ -96,7 +99,7 @@ test("a change to one skill runs that skill's own tests beside the quick gates",
 
 test("a file no area matches, or code no area's own tests cover, runs the full gates", () => {
   for (const file of ["stray-file.xyz", "plugin/gc/bunfig.toml"]) {
-    const plan = jigPlan("plugin/skills/explain/scripts/sheet.ts", file);
+    const plan = jigPlan("packages/harness/src/skills/explain/sheet.ts", file);
     expect(plan.profiles).toContain("deep");
     expect(plan.localChecks).toEqual(["bun run gates"]);
     expect(plan.verificationChecks).toEqual(["bun run gates"]);

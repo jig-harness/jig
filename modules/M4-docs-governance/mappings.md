@@ -21,11 +21,15 @@ The pattern throughout: hooks are the fast, bypassable convenience; CI
 re-runs the same checks and is the authority (see M1).
 
 The recipes name the scripts as `<m4>/…`, where `<m4>` is
-`plugin/skills/docs/scripts` inside a pinned Jig checkout: the gates are the
+`packages/harness/src/skills/docs` inside a pinned Jig checkout: the gates are the
 [`docs` skill](../../plugin/skills/docs/README.md)'s, which also runs them all
-in one pass. A vendored copy keeps the plugin's layout (the skill's folder
-under `skills/`, beside `shared/`; see below for why the frontmatter checker
-needs `shared/`).
+in one pass. A vendored copy keeps Jig's layout (`<m4>` and `plugin/shared/`
+under one root, which both need; see below). It also brings the scar lint's self-test,
+`tools/packages/harness/docs/check-descarring-scars.test.ts`, with what that
+reads: `tools/packages/harness/docs/fixtures/scar-lint/` and
+`lib/test-helpers/expect-spawn-exit.ts`. `<jig>` is the root of that checkout or
+copy, relative to your repository's root (`.jig`, for example), so `<m4>` is
+`<jig>/packages/harness/src/skills/docs` and `<shared>` is `<jig>/plugin/shared`.
 
 ### GitHub Actions
 
@@ -40,14 +44,16 @@ jobs:
     runs-on: ubuntu-latest
     env:
       BASE: origin/${{ github.base_ref }}  # the target branch, passed as data
+      JIG: <jig>                       # the root of the Jig checkout or copy
       M4: <m4>
-      VENDORED: ""                     # a vendored copy: its <m4> and shared/ paths, space-separated
+      SHARED: <shared>                 # plugin/shared: the helpers <m4>'s scripts load
+      VENDORED: ""                     # a vendored copy: its <m4> and <shared> paths, space-separated
     steps:
       - uses: actions/checkout@<full-commit-sha> # v4
         with: { fetch-depth: 0 }        # the merge base, new-doc detection and the scar lint need history
       - name: Select the work
         id: scope
-        run: git diff --quiet "$BASE"...HEAD -- docs/ $VENDORED || echo "docs=true" >> "$GITHUB_OUTPUT"
+        run: git diff --quiet "$BASE"...HEAD -- docs/ "$M4" "$SHARED" "$JIG/tools/packages/harness/docs/check-descarring-scars.test.ts" "$JIG/tools/packages/harness/docs/fixtures/scar-lint" "$JIG/lib/test-helpers/expect-spawn-exit.ts" $VENDORED || echo "docs=true" >> "$GITHUB_OUTPUT"
       - name: Frontmatter valid (blocking)
         if: steps.scope.outputs.docs
         run: |
@@ -55,7 +61,7 @@ jobs:
           list=$(mktemp)
           git diff -z --name-only --diff-filter=A "$BASE"...HEAD -- 'docs/*.md' > "$list"
           export NEW_DOCS="$(tr '\0' '\n' < "$list")"
-          if git diff --quiet "$BASE"...HEAD -- docs/.frontmatter-schema.yaml $VENDORED; then
+          if git diff --quiet "$BASE"...HEAD -- docs/.frontmatter-schema.yaml "$M4" "$SHARED" $VENDORED; then
             git diff -z --name-only --diff-filter=ACMR "$BASE"...HEAD -- 'docs/*.md' > "$list"
             mapfile -d '' files < "$list"
             [ ${#files[@]} -eq 0 ] || bun "$M4/frontmatter-check/frontmatter-check.ts" "${files[@]}"
@@ -70,7 +76,7 @@ jobs:
         run: bun "$M4/index/generate-index.ts" --check
       - name: Scar-lint self-test (blocking)
         if: steps.scope.outputs.docs
-        run: bun test "$M4/../__tests__/check-descarring-scars.test.ts"
+        run: bun test "./$JIG/tools/packages/harness/docs/check-descarring-scars.test.ts"  # without ./ bun skips a dot directory
       - name: Scar-lint scan (advisory)
         if: steps.scope.outputs.docs
         run: |
@@ -85,9 +91,11 @@ The schema is listed with the documents because a change to it changes what
 every document must satisfy: a new path rule or a narrowed enum is checked
 against the whole tree, not only the documents the pull request touches. A
 vendored checker counts the same way, so when you vendor it, set `VENDORED` to
-its `<m4>` and `shared/` paths: that one value feeds both the step that selects
-the work and the comparison that decides on the whole tree. On GitLab, add
-those paths to the job's `changes:` list as well as to `VENDORED`. Renamed
+its `<m4>` and `<shared>` paths: those values feed both the step that selects
+the work and the comparison that decides on the whole tree, and a checkout
+names the same two directories in `M4` and `SHARED`. On GitLab, add those
+paths to the job's `changes:` list as well as to `M4`, `SHARED` and
+`VENDORED`. Renamed
 documents (`R`) are checked at their new path, since a move into another
 subtree can break that subtree's path rules.
 
@@ -110,8 +118,14 @@ docs-governance:
   # any other pipeline, and the stale gate needs it for its range.
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes: ['docs/**/*']    # documents and the schema beside them; a vendored checker's paths too
-  variables: { GIT_DEPTH: 0, M4: <m4>, VENDORED: "" }   # full history: the merge base must be present
+      changes:
+        - 'docs/**/*'
+        - '<m4>/**'
+        - '<shared>/**'
+        - '<jig>/tools/packages/harness/docs/check-descarring-scars.test.ts'
+        - '<jig>/tools/packages/harness/docs/fixtures/scar-lint/**/*'
+        - '<jig>/lib/test-helpers/expect-spawn-exit.ts'
+  variables: { GIT_DEPTH: 0, JIG: <jig>, M4: <m4>, SHARED: <shared>, VENDORED: "" }   # full history: the merge base must be present
   image: <an image with bun and bash>
   script:
     - |
@@ -119,7 +133,7 @@ docs-governance:
       list=$(mktemp)
       git diff -z --name-only --diff-filter=A "$BASE"...HEAD -- 'docs/*.md' > "$list"
       export NEW_DOCS="$(tr '\0' '\n' < "$list")"
-      if git diff --quiet "$BASE"...HEAD -- docs/.frontmatter-schema.yaml $VENDORED; then
+      if git diff --quiet "$BASE"...HEAD -- docs/.frontmatter-schema.yaml "$M4" "$SHARED" $VENDORED; then
         git diff -z --name-only --diff-filter=ACMR "$BASE"...HEAD -- 'docs/*.md' > "$list"
         mapfile -d '' files < "$list"
         [ ${#files[@]} -eq 0 ] || bun "$M4/frontmatter-check/frontmatter-check.ts" "${files[@]}"
@@ -128,7 +142,7 @@ docs-governance:
       fi
     - DIFF_RANGE="$CI_MERGE_REQUEST_DIFF_BASE_SHA...HEAD" bun "$M4/stale-last-updated/stale-last-updated.ts" --ci
     - bun "$M4/index/generate-index.ts" --check
-    - bun test "$M4/../__tests__/check-descarring-scars.test.ts"
+    - bun test "./$JIG/tools/packages/harness/docs/check-descarring-scars.test.ts"
   # advisory scar scan as a separate allow_failure job:
 docs-scars:
   allow_failure: true
@@ -160,15 +174,20 @@ unset base variable turns `$BASE...HEAD` into `...HEAD`) is an error in every
 mode, so run the job only where its base exists: on `pull_request` events, or
 GitLab's merge-request pipelines as above.
 
-The M4 scripts need only `<m4>` (`lib/docs.ts` and `stamp/` are shared inside
-it), except the frontmatter checker: it parses the schema with the js-yaml
-build the plugin vendors, at `../../../../shared/vendor/js-yaml.mjs` from
-`<m4>/frontmatter-check/`. That is why `<m4>` sits in a checkout or a copy
-with the plugin's layout, `skills/docs/scripts/` with `shared/` two levels
-above the skill, and not on its own at the repository root. Without `shared/`
-the checker exits 2 rather than reading the schema another way. The scar
-lint's self-test sits beside `<m4>` in the skill's `__tests__/`, which a Jig
-checkout holds and a plugin install leaves out.
+The M4 scripts need both `<m4>` and the `plugin/shared/` directory: they
+share helpers there (`consumer.ts` and `guards.ts` for `lib/settings.ts`,
+`time.ts` for `lib/docs.ts`, `lib/drafts.ts` and `stale-last-updated.ts`,
+`proc.ts` for `lib/gates.ts` and `docs.ts`, `errors.ts` for `lib/plan.ts`),
+and the frontmatter checker parses the schema with the js-yaml build the
+plugin vendors, at `../../../../../../plugin/shared/vendor/js-yaml.mjs` from
+`<m4>/frontmatter-check/`. A consumer vendoring the scar lint and its
+self-test brings `plugin/shared/` with `<m4>` as well, as a plugin install
+does: that is why `<m4>` and `plugin/shared/` sit under one root,
+`packages/harness/src/skills/docs/` and `plugin/shared/` in a checkout or the
+same pair in a copy, and not on their own at the repository root. Without
+`plugin/shared/` the scripts exit 1 or 2 rather than loading another copy.
+The scar lint's self-test is in `tools/packages/harness/docs/` of a Jig
+checkout.
 
 ## Hook managers (index auto-stage + fast frontmatter feedback)
 
@@ -232,7 +251,7 @@ it could not classify. Per tracker:
 
 | Tracker | Provider |
 |---------|----------|
-| Jig's tracker interface (Linear, GitHub Issues or Jira: the adapter `issue_tracker.adapter` names) | `bun <jig>/plugin/skills/do-item/scripts/tracker.ts issue-states` with `issue_tracker` in `.config/jig.yaml` and the adapter's credential in the environment (`LINEAR_API_KEY` for Linear; a signed-in `gh` for GitHub Issues; `JIRA_EMAIL` and `JIRA_API_TOKEN`, `JIRA_BEARER_TOKEN` or `JIRA_TOKEN_COMMAND` for Jira). It reads the state category of each item through the tracker interface: `completed`, `canceled` and `duplicate` are `closed`, a missing item is `not_found`, and an issue the tracker reports without a category fails the run. Keys are `ENG-123` or `#123` |
+| Jig's tracker interface (Linear, GitHub Issues or Jira: the adapter `issue_tracker.adapter` names) | `bun <jig>/packages/harness/src/skills/do-item/issue-states.ts` from a checkout of Jig, which needs no installed harness, with `issue_tracker` in `.config/jig.yaml` and the adapter's credential in the environment (`LINEAR_API_KEY` for Linear; a signed-in `gh` for GitHub Issues; `JIRA_EMAIL` and `JIRA_API_TOKEN`, `JIRA_BEARER_TOKEN` or `JIRA_TOKEN_COMMAND` for Jira). It reads the state category of each item through the tracker interface: `completed`, `canceled` and `duplicate` are `closed`, a missing item is `not_found`, and an issue the tracker reports without a category fails the run. Keys are `ENG-123` or `#123` |
 | Jira | `GET /rest/api/3/issue/<key>?fields=status`, mapping `status.statusCategory.key` of `done` to `closed` and of `new` or `indeterminate` to `open`, and failing on any other category (an `undefined` one included); a 404 to `not_found`; every other status code fails the provider |
 | A plan file in the repository | A script that reads the item's status from the file; no credential, so it can run in the pull-request check beside the static half |
 

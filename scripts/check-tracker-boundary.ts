@@ -1,6 +1,6 @@
 // The plugin reaches the issue tracker only through the tracker interface:
 // the adapters in `plugin/shared/tracker/`, called
-// through the `Tracker` port or `do-item/scripts/tracker.ts`. Anything else
+// through the `Tracker` port or `jig skill do-item tracker`. Anything else
 // that calls Linear directly is code a second tracker's adapter cannot reach.
 //
 // "Directly" means a token only a direct call uses: Linear's API host, its
@@ -37,10 +37,12 @@
 // run time, is not seen: a new launcher is added to its list.
 //
 // Scope: every code file (TypeScript, JavaScript, shell, Python) under
-// `plugin/` outside the adapters' directory, and every file of the planning
-// skills (`file-issue`, `work-batch`), whose procedures must name the
-// interface's commands rather than a tracker's tools. Tests (`__tests__/`) are out of scope: the plugin ships without
-// them, and they exercise the adapters through fakes. The other skills'
+// `plugin/` outside the adapters' directory and under the standalone harness's
+// skill scripts (`packages/harness/src/skills/`), and every file of the
+// planning skills (`file-issue`, `work-batch`), whose procedures must name the
+// interface's commands rather than a tracker's tools. Tests (`__tests__/`,
+// `tools/packages/`) are out of scope: they ship with neither, and they
+// exercise the adapters through fakes. The other skills'
 // `SKILL.md` files and references are out of scope for now: they name the
 // Linear MCP tools as the harness's own fallback for the operations their
 // scripts do not cover.
@@ -70,6 +72,9 @@ const ALLOW_FILE = "scripts/tracker-boundary-allow.txt";
 
 /** The adapters' directory: the one place that may reach Linear directly. */
 export const ADAPTERS = "plugin/shared/tracker/";
+
+/** The skill scripts that moved into the standalone harness. */
+const HARNESS_SKILLS = "packages/harness/src/skills/";
 
 /** The skills whose every file is checked, documents included. */
 export const PLANNING_SKILLS = [
@@ -348,6 +353,7 @@ function runPattern(code: string): RegExp {
 
 /** Whether the boundary applies to a repository path. */
 export function inScope(path: string): boolean {
+  if (path.startsWith(HARNESS_SKILLS)) return CODE.test(path);
   if (!path.startsWith("plugin/") || path.startsWith(ADAPTERS)) return false;
   if (path.split("/").includes("__tests__")) return false;
   return CODE.test(path) || PLANNING_SKILLS.some((p) => path.startsWith(p));
@@ -393,7 +399,7 @@ export function violations(
           file: path,
           line,
           problem: `names ${token.what}, reaching Linear outside the tracker interface`,
-          remedy: `go through the Tracker port or do-item/scripts/tracker.ts (add the operation to ${ADAPTERS}port.ts and its adapters if it is missing); a procedure names the interface's command, not a tracker's tool`,
+          remedy: `go through the Tracker port or jig skill do-item tracker (add the operation to ${ADAPTERS}port.ts and its adapters if it is missing); a procedure names the interface's command, not a tracker's tool`,
         },
       });
     }

@@ -250,6 +250,8 @@ revision disputes coverage. So does a different merge event ID for
 the same pull. Keep the conflicting observations under retention,
 count at most one merge per canonical pull and withhold affected
 measurements until an authoritative read reconciles the disagreement.
+A repeated claim, and a connector that sends the dropped event again,
+reconcile nothing.
 
 ### Approval replay
 
@@ -408,6 +410,7 @@ stateDiagram-v2
   Uncertain --> Closed : effect.reconcile (confirmed-applied / definite-refusal / confirmed-absent)
   Uncertain --> Escalated : effect.escalate / proof invalid
   Escalated --> Closed : Admin CLI operator-resolved
+  Escalated --> Closed : effect.reconcile (confirmed-applied of a write / runtime-fence of a launch)
 ```
 
 **Successive review launches (`OP-WORK-04`).** Only a paged review may
@@ -552,7 +555,11 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
      - `git.push`: `git-push-applied` where `observedCommitSha === expectedNewHeadSha`
        from the reserved `gitPushTarget` (never an arbitrary SHA).
      - `forge.write`: `forge-write-applied` carrying the created/updated
-       `forgeRecordId`.
+       `forgeRecordId`. The proof of a `pr-open` also names the `pullRequest`
+       it found (`repo`, `baseBranch`, `headBranch`, `headCommitSha`). The Hub
+       compares the names with the reservation, and the commit with the last
+       settled `git.push` of the same work to that branch. It reserves no
+       `pr-open` for a branch without such a push.
      - `tracker.write`: `tracker-write-applied` carrying the observed
        `trackerRevision`.
      - `pr.merge`: `pr-merge-applied` carrying both `mergeCommitSha` and
@@ -561,7 +568,13 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        launch exclusivity held); `launch-exited` (`workerRunId`, `exitCode`,
        `zeroLiveProcesses: true`, `exitedAtMs`) moves `running` → `settled`
        (releasing launch exclusivity while leaving the attempt open for
-       publication).
+       publication). A restarted dispatcher that finds the worker gone without
+       having seen it exit reports `exitCode: 255`. One of two things shows
+       that the worker is gone. The same machine has another boot ID. Or the
+       worker was isolated, so that it could not leave the dispatcher's systemd
+       service, and a later run of that service finds no process but its own in
+       the service's control group (version 2) and the groups below it. Any
+       other worker can leave the control group that it was started in.
   2. **`definite-refusal` (`POST /v1/effect/reconcile`):** For authoritative
      synchronous rejection after local handoff on the **same `invocationId`**
      with transport retries disabled (e.g., `git push --force-with-lease`
@@ -632,7 +645,9 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        runtime handle (`workerRunId`, `runtimeHandleId`), explicit OS isolation
        fence (`fenceKind`: `cgroup-exited | job-object-closed |
        process-group-terminated`) barring future starts under that handle,
-       `observedProcesses: 0`, and `terminalExitObservedAtMs`.
+       `observedProcesses: 0`, and `terminalExitObservedAtMs`. The Hub takes it
+       only from its `currentIncarnation`, which must be a later one than the
+       `previousIncarnation` that launched.
      - **(c) For external writes (`destination-fenced-guarantee`):** Strictly
        Hub-verified destination exclusion (`hubVerifiedAtMs`,
        `hubVerificationDigest` issued via `OP-EFF-03` `effect.status`, with
@@ -655,6 +670,10 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        the observed commit SHA, created PR/comment/issue ID, tracker revision,
        merge SHA or runtime exit) alongside `externalCheckSummary`,
        `operatorId`, `reason` and `resolvedAtMs`—never requires absence proofs.
+       The administrator names the commit or the pull request. The Hub reads it
+       at the destination, shows it, and refuses it with
+       `reconciliation-proof-invalid` unless it fits the reservation as a
+       host's proof must.
      - **`decision: "absent"`:** Establishes **both** verified sender exclusion
        (`senderExclusionProof`: host/process dead or credential revoked so no
        queued write can still depart) **and** authoritative absence plus
@@ -666,6 +685,20 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        revocation plus a point-in-time read alone) alongside
        `externalCheckSummary`, `operatorId`, `reason` and `resolvedAtMs`. When
        either proof is inconclusive, the operator keeps exclusivity held.
+       The same attempt may then reserve the absent write again, under a new
+       reservation with the same `effectDigest`. Until that write is made, the
+       Hub refuses any other write of its kind and action.
+
+     Neither decision applies to a launch. The Hub cannot see the host's
+     processes, so only the host's proof ends one.
+
+An `escalated` effect keeps two ways out besides the operator's decision,
+because each proves the outcome beyond doubt: `confirmed-applied` for the exact
+external write, and `runtime-fence` for a launch. The host therefore keeps
+looking at the destination after it has escalated. The Hub refuses every other
+proof of an escalated effect with `409 reconciliation-proof-invalid`. Finding
+nothing at the destination still proves nothing, so the host never repeats an
+escalated write by itself.
 
 ## Host incarnation restart and fencing
 
@@ -728,13 +761,23 @@ manual administrator re-approval:
 
 **Stop/hold propagation and quarantine/outage handling for running workers:**
 
-- When `work.stop` or `work.hold` commits, the hub immediately pushes
+- When `work.stop` commits, the hub immediately pushes
   `work.stopped` on `host.feed` (`OP-HOST-01`) and returns `status: "work-stopped"`
-  on the host's next `lease.renew` (`OP-HOST-05`). Upon receiving either signal
-  (or `lease-lost` / `lease-expired`), the dispatcher sends `worker.cancel`
+  with `stopReason: "stop"` on the host's next `lease.renew` (`OP-HOST-05`).
+  Upon receiving either signal (or `lease-lost` / `lease-expired`), the dispatcher sends `worker.cancel`
   (`OP-WORK-10`) over `stdin` with a bounded cleanup deadline (default 15s),
   force-kills uncooperative workers on cleanup expiry, retains local capacity
   until verified process exit, and reports `work.result (aborted)`.
+- When `work.hold` commits, the next `lease.renew` extends the lease and answers
+  `status: "work-stopped"` with `stopReason: "hold"` and the new
+  `leaseExpiresAtMs`. The running worker finishes. The hub refuses every
+  `effect.reserve` and `effect.consume` of the attempt until `work.release`, so
+  the publisher waits, also between a push and its pull request, and goes on
+  after the release.
+- An attempt whose `work.result (proposed)` is recorded has no worker any more.
+  Its publication waits for approval or a release as long as it takes, and
+  `lease.renew` from the same incarnation extends its lease also after it ran
+  out during a hub outage. The attempt still holds its exclusive targets.
 - **During 6-minute quarantine or hub outage:** Because quarantine (6 minutes)
   matches/exceeds the 5-minute lease + 60-second drain, any running worker whose
   lease cannot be renewed before `leaseExpiresAtMs` is **not** silently

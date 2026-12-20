@@ -2,7 +2,7 @@
 release: minor
 ---
 
-The `jig` command, `jig install`, `jig uninstall`, `jig upgrade` and `jig doctor` now run from the installed standalone harness, and the plugin ships no `jig` command.
+The `jig` command, `jig install`, `jig uninstall`, `jig upgrade` and `jig doctor` now run from the installed standalone harness, and the plugin ships no `jig` command. The standalone launcher replaces the plugin-cache launcher.
 
 ### Changed
 

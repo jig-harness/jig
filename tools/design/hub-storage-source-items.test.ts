@@ -442,14 +442,17 @@ test("each review is kept once, and silence about one is no withdrawal", () => {
   ];
   expect(kept()).toEqual(both);
   expect(shown()).toEqual(["approved", "complete", 601_000]);
+  // A slice claims nothing about the rest.
+  read({ ...evidence, coverage: "partial", events: [two] });
+  expect(shown()).toEqual(["approved", "partial", 601_000]);
   // A complete history without a kept review disagrees with it. The decision
   // is shown, and nothing can act on it.
   read({ ...evidence, events: [one] });
   expect(shown()).toEqual(["approved", "unknown", null]);
   expect(kept()).toEqual(both);
-  // A slice claims nothing about the rest.
+  // So a slice does not account for what that history left out.
   read({ ...evidence, coverage: "partial", events: [two] });
-  expect(shown()).toEqual(["approved", "partial", 601_000]);
+  expect(shown()).toEqual(["approved", "unknown", null]);
   read(evidence);
   expect(shown()).toEqual(["approved", "complete", 601_000]);
   // A commit the forge can no longer name contradicts nothing.

@@ -13,13 +13,13 @@ const ORCA_GUARD_DIR = "~/.local/state/jig/orca-guard/";
 const ORCA_PLUGIN = "Jig's plugin for Orca";
 const HARNESS_INSTALLER = "the standalone harness's installer (jig install)";
 
-const DRIVE = "skills/drive-pr/scripts/";
+const DRIVE = "harness:skills/drive-pr/";
 const STATE = `${DRIVE}lib/state/`;
 const STATE_DIR = "~/.local/state/jig/drive-pr/<clone>/";
 const DRIVE_DB_FILE = "~/.local/state/jig/drive-pr/state.sqlite";
-/** The drive's database schema version (`skills/drive-pr/scripts/lib/state/db.ts`'s `DRIVE_DB_VERSION`). */
+/** The drive's database schema version (`harness:skills/drive-pr/lib/state/db.ts`'s `DRIVE_DB_VERSION`). */
 const DRIVE_DB = 12;
-const REFLECT = "skills/reflect/scripts/";
+const REFLECT = "harness:skills/reflect/";
 
 /** A file in a drive's per-clone state directory, of one state family. */
 function driveFile(

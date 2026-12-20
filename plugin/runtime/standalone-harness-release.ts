@@ -157,10 +157,11 @@ export interface VerifiedHarness {
   path: string;
   digest: string;
   manifestDigest: string;
+  pluginRoot?: string;
 }
 
 /** Where the installer writes the installation record. */
-function recordPath(env: NodeJS.ProcessEnv): string {
+export function recordPath(env: NodeJS.ProcessEnv): string {
   return join(jigHome(env), "harness", "installation.json");
 }
 
@@ -300,9 +301,8 @@ function buildProblem(manifest: Manifest, digest: string): string | null {
  * updated the plugin into another directory) or when the caller named the
  * harness itself.
  */
-function ownTools(record: InstallationRecord | null): string[] {
-  const own = realpathSync(join(import.meta.dir, ".."));
-  return (record?.tools ?? [])
+function ownTools(record: InstallationRecord, own: string): string[] {
+  return record.tools
     .filter((tool) => {
       const root = attempt("missing", tool.id, () =>
         realpathSync(tool.pluginRoot),
@@ -372,16 +372,23 @@ export function verifyHarness(
   const { value: signed, digest: manifestDigest } = read.value;
   const key = readKey(trustedKey);
   if (!key.ok) return key;
+  const pluginRoot = realpathSync(join(import.meta.dir, ".."));
+  const own = ownTools(record, pluginRoot);
   const problem =
     recordProblem(signed.manifest, manifestDigest, record) ??
     signatureProblem(signed, key.value) ??
     buildProblem(signed.manifest, digest) ??
-    operationsProblem(signed.manifest, ownTools(record), required);
+    operationsProblem(signed.manifest, own, required);
   if (problem !== null) return refused(problem);
   const binary = trustedDigest("the harness", path, cwd);
   if (!binary.ok) return refused(binary.failure.reason, binary.failure.cause);
   return binary.value === digest
-    ? ok({ path, digest, manifestDigest })
+    ? ok({
+        path,
+        digest,
+        manifestDigest,
+        ...(own.length === 0 ? {} : { pluginRoot }),
+      })
     : refused(
         `the harness ${path} has the digest ${binary.value}, and ${digest} is the one that was installed`,
       );

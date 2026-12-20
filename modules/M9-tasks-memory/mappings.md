@@ -18,7 +18,7 @@ is an **option**, not a requirement: pick one row per column. Replace
 
 The label-taxonomy lint and the label validator live in the plugin's
 [`file-issue`](../../plugin/skills/file-issue/README.md) skill
-(`plugin/skills/file-issue/scripts/`), with their self-tests, which Jig's
+(`packages/harness/src/skills/file-issue/`), with their self-tests, which Jig's
 own CI runs. A CI job runs the lint from a pinned Jig checkout (point `JIG`
 at it); it needs Bun and nothing else, the YAML parser being vendored in
 `plugin/shared/`. The required-phases gate stays in this module: point one
@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@<full-commit-sha> # v4
       - uses: actions/checkout@<full-commit-sha> # v4
         with: { repository: jig-harness/jig, ref: <pinned-tag>, path: .jig }
-      - run: bun "$JIG"/plugin/skills/file-issue/scripts/check-label-taxonomy.ts label-taxonomy.yaml
+      - run: bun "$JIG"/packages/harness/src/skills/file-issue/check-label-taxonomy.ts label-taxonomy.yaml
   required-phases:
     runs-on: ubuntu-latest
     env:
@@ -67,7 +67,7 @@ tasks_memory:
     M9: modules/M9-tasks-memory
     JIG: .jig                            # the pinned Jig checkout
   script:
-    - bun "$JIG"/plugin/skills/file-issue/scripts/check-label-taxonomy.ts label-taxonomy.yaml
+    - bun "$JIG"/packages/harness/src/skills/file-issue/check-label-taxonomy.ts label-taxonomy.yaml
     - bun test "$M9"/reference/required-phases/check-formula.test.ts
     - RECORD=item-phases.txt FORMULA=phase-formula.yaml bun "$M9"/reference/required-phases/check-formula.ts
 ```

@@ -24,8 +24,9 @@ release: minor
   the prepared worktree against the order's repository on an installed
   forge, its exact commit objects and a clean index and working tree before
   the agent starts, reads files through a directory-relative walk on
-  Linux, refuses managed Claude Code orders and advertises no owner duty without
-  a typed output contract; Windows and other
+  Linux, runs managed Claude Code orders on Linux alone, in an isolation it
+  checks before each start, refuses managed Codex orders and advertises no
+  owner duty without a typed output contract; Windows and other
   platforms without that walk refuse managed reads. No release of the harness
-  is published yet and no skill starts it, so Jig runs as before.
+  is published yet.
   **Consumer action:** none.

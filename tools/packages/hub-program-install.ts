@@ -122,9 +122,7 @@ export async function readCoordinator(ownerUrl: string) {
   }
 }
 
-export async function withProgram(
-  check: (hub: Awaited<ReturnType<typeof install>>) => Promise<void>,
-) {
+export async function withProgram(check: (hub: Program) => Promise<void>) {
   const cwd = mkdtempSync(join(tmpdir(), "jig-hub-program-"));
   try {
     await check(await install(cwd));
@@ -157,6 +155,8 @@ function logRows(stderr: string): LogRow[] {
     .filter((line) => line !== "")
     .map((line) => JSON.parse(line));
 }
+
+export type Program = Awaited<ReturnType<typeof install>>;
 
 async function install(cwd: string) {
   await prepareProtocol();
@@ -323,12 +323,18 @@ async function install(cwd: string) {
     }
   }
   /** The installed programs of one host that trusts this Hub's key. */
-  const enrollment = (hubUrl: string) =>
-    enrollmentPrograms(cwd, env, clock.preload, {
-      instanceId: config.instanceId,
-      hubUrl: new URL(hubUrl).origin,
-      hubKeyFingerprint,
-    });
+  const enrollment = (hubUrl: string, repository?: string) =>
+    enrollmentPrograms(
+      cwd,
+      env,
+      clock.preload,
+      {
+        instanceId: config.instanceId,
+        hubUrl: new URL(hubUrl).origin,
+        hubKeyFingerprint,
+      },
+      repository,
+    );
   return { cwd, config, run, serve, enrollment, clock, signIn };
 }
 

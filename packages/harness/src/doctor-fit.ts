@@ -1,10 +1,9 @@
-// Scope: the doctor's configuration-fit check on the repository the working
-// directory is in, offline. It runs the audit script of a recorded plugin copy
-// that has just verified, with this program as Bun and a trusted empty
-// startup configuration, so nothing from the repository runs before it.
-import { existsSync } from "node:fs";
+// Scope: the doctor's offline configuration-fit check, run by the
+// installed harness using the audit data for the verified plugin.
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { bunChildEnv } from "../../../plugin/shared/bun-child.ts";
+import { SKILL_PLUGIN_ROOT } from "../../../plugin/shared/skill-plugin-root.ts";
+import { personEnv } from "./agent-env.ts";
 import { shellQuote } from "../../../plugin/shared/cli.ts";
 import { decodeJson, isRecord } from "../../../plugin/shared/guards.ts";
 import { run } from "../../../plugin/shared/proc.ts";
@@ -55,13 +54,7 @@ const failure = (detail: string, fix: string): DoctorCheck => ({
   fix,
 });
 
-/** The trusted empty startup configuration: the null device, or the verified plugin's own file on Windows. */
-const emptyConfig = (pluginRoot: string): string =>
-  process.platform === "win32"
-    ? join(pluginRoot, "runtime", "bunfig.toml")
-    : "/dev/null";
-
-/** The check, from a plugin copy that has just verified; `skip` outside a repository or without one. */
+/** The bundled check, with the audit data from a plugin copy that has just verified; `skip` outside a repository or without one. */
 export async function configFitCheck(
   pluginRoot: string | null,
 ): Promise<DoctorCheck> {
@@ -72,33 +65,19 @@ export async function configFitCheck(
     return {
       id: ID,
       status: "skip",
-      detail: "no recorded plugin verifies, so none is run",
+      detail:
+        "no recorded plugin verifies, so its audit data cannot be checked",
     };
-  const script = join(
-    pluginRoot,
-    "skills",
-    "audit",
-    "scripts",
-    "config-fit.ts",
-  );
-  const config = `--config=${emptyConfig(pluginRoot)}`;
-  // The program behaves as Bun only with this variable.
-  const asBun =
-    process.platform === "win32"
-      ? "with BUN_BE_BUN=1 in the environment:"
-      : "BUN_BE_BUN=1";
-  const report = [
-    asBun,
-    shellQuote(process.execPath),
-    "--no-env-file",
-    shellQuote(config),
-    shellQuote(script),
-    "--offline",
-  ].join(" ");
-  const result = await run(
-    [process.execPath, "--no-env-file", config, script, "--offline", "--json"],
-    { cwd: root, timeoutSec: 120, env: bunChildEnv() },
-  );
+  const check = [process.execPath, "skill", "audit", "config-fit", "--offline"];
+  const report = check.map(shellQuote).join(" ");
+  const result = await run([...check, "--json"], {
+    cwd: root,
+    timeoutSec: 120,
+    env: {
+      ...personEnv(process.env),
+      [SKILL_PLUGIN_ROOT]: realpathSync(pluginRoot),
+    },
+  });
   const unread = (why: string) => {
     const tail = (result.stderr || result.stdout).trim().slice(-500);
     return failure(

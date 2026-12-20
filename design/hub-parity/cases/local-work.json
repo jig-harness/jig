@@ -1252,6 +1252,22 @@
       "duty": "failure",
       "outcome": "failed",
       "result": "the handshake does not match"
+    },
+    {
+      "type": "exercise",
+      "at": 155,
+      "workflow": "cli:skill",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "runs the named script from the installed harness"
+    },
+    {
+      "type": "exercise",
+      "at": 156,
+      "workflow": "cli:skill",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the script is not listed for the skill"
     }
   ],
   "baseline": {

@@ -165,7 +165,7 @@ export const REPO_COMMANDS = {
     runBy: ["do-item", "work-batch", "dispatch"],
     shell: true,
     given:
-      "The item's JSON, as `get_issue.ts` prints it, on standard input. It runs from the repository root before a claim takes its lock or writes anything.",
+      "The item's JSON, as `do-item get_issue` prints it, on standard input. It runs from the repository root before a claim takes its lock or writes anything.",
     answers: "Exit 0 lets the claim go on.",
     commandStore: true,
     deadline: {
@@ -182,7 +182,7 @@ export const REPO_COMMANDS = {
     runBy: ["followup"],
     shell: true,
     given:
-      "The follow-up's merge facts as one JSON object on standard input (`followup.ts facts` prints the same object). Each entry's `check_command` runs from the repository root, as the integration branch's configuration names it.",
+      "The follow-up's merge facts as one JSON object on standard input (`followup followup facts` prints the same object). Each entry's `check_command` runs from the repository root, as the integration branch's configuration names it.",
     answers: `Exit 0 and one verdict JSON object on standard output, \`{"verdict": "owed"|"not-owed"|"pending"|"unread", "items": [...], "evidence": "..."}\`, at most ${REPO_COMMAND_MAX_OUTPUT_BYTES / 1024} KiB. A run past its deadline, any other exit, or output that is not such an object records the arm \`unread\` with the reason, never \`not-owed\`.`,
     commandStore: true,
     deadline: {

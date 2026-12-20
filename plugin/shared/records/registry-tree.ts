@@ -4,7 +4,7 @@
  */
 import { plain, type RecordKind } from "./registry-kind.ts";
 
-const DRIVE = "skills/drive-pr/scripts/";
+const DRIVE = "harness:skills/drive-pr/";
 const STATE = `${DRIVE}lib/state/`;
 
 export const TREE: RecordKind[] = [
@@ -32,7 +32,7 @@ export const TREE: RecordKind[] = [
   {
     name: "intent-chain",
     medium: "tree",
-    owner: "skills/do-item/scripts/intent-chain.ts",
+    owner: "harness:skills/do-item/intent-chain.ts",
     at: ".context/intent-chain/<stem>.md, pickups/<hash>.json, pr.<PR>.md",
     markers: ["refocus-arm"],
     version: 0,
@@ -50,7 +50,7 @@ export const TREE: RecordKind[] = [
   plain(
     "tree",
     "red-team-run",
-    "skills/red-team/scripts/lib/plan.ts",
+    "harness:skills/red-team/lib/plan.ts",
     ".context/red-team/<slug>/plan.json and each persona's files",
     0,
     "A red-team review's plan, and each persona's brief and findings, which every later step of the review reads.",
@@ -58,7 +58,7 @@ export const TREE: RecordKind[] = [
   plain(
     "tree",
     "audit-record",
-    "skills/audit/scripts/record.ts",
+    "harness:skills/audit/record.ts",
     ".config/jig-audit.yaml",
     0,
     "The repository's committed audit: each criterion scored with its evidence, and the team's decisions, against which a new audit is compared.",
@@ -66,7 +66,7 @@ export const TREE: RecordKind[] = [
   plain(
     "tree",
     "facet-move-record",
-    "skills/file-issue/scripts/lib/move-record.ts",
+    "harness:skills/file-issue/lib/move-record.ts",
     "the file `check-fields.ts move --record` names (`.context/facet-move/record.json` in file-issue's procedure)",
     1,
     "A move of the tracker's facets from one store to another: each change added before its write and marked once it lands, so `--restore` can put every value back as it was.",
@@ -74,7 +74,7 @@ export const TREE: RecordKind[] = [
   plain(
     "tree",
     "issue-fields-position",
-    "skills/file-issue/scripts/lib/sweep-position.ts",
+    "harness:skills/file-issue/lib/sweep-position.ts",
     "the file `check-fields.ts check --position` names, kept by the scheduler between runs",
     1,
     "Where the issue-fields sweep left off, so the next run resumes after it; a missing or unreadable file starts again from the oldest issue.",
@@ -114,7 +114,7 @@ export const TREE: RecordKind[] = [
   plain(
     "tree",
     "conflict-events",
-    "skills/resolve-conflicts/scripts/lib/events.ts",
+    "harness:skills/resolve-conflicts/lib/events.ts",
     "<git common dir>/jig/conflict-events.jsonl",
     0,
     "One event per conflicted path a merge, rebase or cherry-pick resolved, shared by every worktree of the clone, from which the history of where merges conflicted is reported.",

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../packages/hub/src/recovery-log/port.ts";
-import { canonicalDigest } from "../../packages/hub/src/storage/burn.ts";
+import { canonicalDigest } from "../../packages/protocol/src/effect-journal.ts";
 import { recoverHubStorage } from "../../packages/hub/src/storage/index.ts";
 import type { LocalBurnAttestation } from "../../packages/protocol/src/contract/entry.ts";
 import {
@@ -23,6 +23,7 @@ import {
   key,
   type Link,
   open,
+  otherEffect,
   recoveryFixture,
   reservationId,
   reserveLaunch,
@@ -40,10 +41,9 @@ async function reserveSecond(
   prior: Link,
 ) {
   const effect = {
-    effectKind: "launch",
+    ...otherEffect,
     workId: consume.workId,
     attempt: consume.attempt,
-    target,
   } as const;
   expect(
     await hub.reserveEffect({
@@ -176,7 +176,7 @@ test("the host's new incarnation settles or escalates the effects of its earlier
         id: "late",
         idempotencyKey: "late",
       }),
-    ).toMatchObject({ ok: false, code: "escalation-required" });
+    ).toMatchObject({ ok: false, code: "reconciliation-proof-invalid" });
   }
 });
 

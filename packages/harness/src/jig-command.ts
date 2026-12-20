@@ -1,7 +1,7 @@
 // Scope: the `jig` command line as a person types it: help, completion, an
 // unknown command or option, and the verbs that manage the installation
 // (`uninstall`, `upgrade`, `doctor`, `status`, `receipts`). The commands that
-// read their own arguments (`install`, `verify`, `version`, `run`, `stdio`,
+// read their own arguments (`install`, `verify`, `version`, `run`, `skill`, `stdio`,
 // `hub`, `gc`, `budget`) run without this frame; the frame still lists them.
 import { MANAGED_MARK } from "./agent-env.ts";
 import { ended, runFrame, USAGE_EXIT } from "./command-frame.ts";
@@ -45,6 +45,7 @@ async function parserFor(argv: readonly string[]) {
     commands.statusCommand,
     commands.receiptsCommand,
     l.run,
+    l.skill,
     own(gcCommand),
     l.hub,
     l.stdio,

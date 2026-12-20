@@ -26,7 +26,9 @@ import {
   approvalSummary,
   approvalTimeline,
   linkedRecords,
+  progress,
   pullFacts,
+  reasonText,
   recordId,
   statusBadges,
 } from "./record-presentation.ts";
@@ -80,15 +82,21 @@ function recordIntroduction(
   route: Route,
   status: MergeStatus,
   now: number,
+  listed: boolean,
 ): HTMLElement {
   const main = h(
     "div",
     "detail-intro",
     h("p", "mono", row.repoId, " · ", recordId(row)),
     h("h2", "", row.title ?? recordId(row)),
-    statusBadges(row, now),
-    row.reason && h("p", "muted", row.reason),
-    row.url && sourceLink("Open source", row.url),
+    statusBadges(row, now, listed),
+    progress(row),
+    row.reason && reasonText(row.reason),
+    row.url &&
+      sourceLink(
+        row.prNumber === undefined ? "Open the issue" : "Open the pull request",
+        row.url,
+      ),
     h("p", "muted", "Updated ", timestamp(row.updatedAtMs)),
   );
   if (row.epicId && route.section !== "epic") {
@@ -104,7 +112,7 @@ function recordIntroduction(
     main.append(
       link("View in Work", relayHref("work", row.workId), "inline-link"),
     );
-  } else if (inMergeQueue(status)) {
+  } else if (!listed && inMergeQueue(status)) {
     main.append(
       link("View in Merge", relayHref("merge", row.workId), "inline-link"),
     );
@@ -411,7 +419,13 @@ export class WorkDetail {
     const detail = this.#show;
     const content = [
       heading,
-      recordIntroduction(row, this.#route, status, this.#state.now),
+      recordIntroduction(
+        row,
+        this.#route,
+        status,
+        this.#state.now,
+        this.#state.view?.listed !== undefined,
+      ),
       recordFacts(row, this.#state, committed, detail),
       linkedRecords(row),
     ];

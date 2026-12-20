@@ -3,7 +3,7 @@
  * opened, how its schema moves forward, and which plugin copies may read it.
  *
  * Each component that keeps machine records in SQLite (the drive's
- * `skills/drive-pr/scripts/lib/state/db.ts`, say) opens its own database through `openDatabase`, never one shared by all, so a
+ * `harness:skills/drive-pr/lib/state/db.ts`, say) opens its own database through `openDatabase`, never one shared by all, so a
  * component's migration never waits on another's. Every connection runs in
  * write-ahead-log mode, so a reader never waits on a writer; waits up to
  * `BUSY_MS` for another connection's transaction to end; and enforces foreign

@@ -8,11 +8,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   appendFileSync,
-  chmodSync,
   cpSync,
   existsSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -136,8 +136,12 @@ describe.skipIf(
       bytes = readFileSync(m.recordFile, "utf8");
       // Run from the release's own copy, after the installed one changed.
       const installed = programOf(m);
-      chmodSync(installed, 0o755);
-      appendFileSync(installed, "tampered");
+      const changed = Buffer.concat([
+        readFileSync(installed),
+        Buffer.from("tampered"),
+      ]);
+      rmSync(installed);
+      writeFileSync(installed, changed, { mode: 0o555 });
     });
 
     const release = () => join(suite.release, buildName());

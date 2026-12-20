@@ -16,25 +16,25 @@ files:
   - path: tools/packages/harness/gc/agent-worktrees.test.ts
     issue: "#3607"
     reason: "GC agent-worktrees suite takes ~88-95 s in CI."
-  - path: plugin/skills/audit/__tests__/config-fit.test.ts
+  - path: tools/packages/harness/audit/config-fit.test.ts
     issue: "#3607"
     reason: "Audit config-fit suite takes ~90-130 s in CI."
-  - path: plugin/skills/drive-pr/__tests__/drive-pr-drive-cancelled-ci.test.ts
+  - path: tools/drive-pr/__tests__/drive-pr-drive-cancelled-ci.test.ts
     issue: "#3605"
     reason: "drive-pr cancelled-ci suite takes ~62-101 s in CI."
-  - path: plugin/skills/drive-pr/__tests__/drive-pr-drive-final-ci.test.ts
+  - path: tools/drive-pr/__tests__/drive-pr-drive-final-ci.test.ts
     issue: "#3605"
     reason: "drive-pr final-ci suite takes ~92-101 s in CI."
-  - path: plugin/skills/drive-pr/__tests__/drive-pr-drive-state-labels.test.ts
+  - path: tools/drive-pr/__tests__/drive-pr-drive-state-labels.test.ts
     issue: "#3605"
     reason: "drive-pr state-labels suite takes ~142-153 s in CI."
-  - path: plugin/skills/drive-pr/__tests__/drive-pr-ready-reviewers.test.ts
+  - path: tools/drive-pr/__tests__/drive-pr-ready-reviewers.test.ts
     issue: "#3605"
     reason: "drive-pr ready-reviewers suite takes ~113-118 s in CI."
-  - path: plugin/skills/drive-pr/__tests__/drive-pr-round.test.ts
+  - path: tools/drive-pr/__tests__/drive-pr-round.test.ts
     issue: "#3605"
     reason: "drive-pr round suite takes ~88-94 s in CI."
-  - path: plugin/skills/resolve-conflicts/__tests__/check-resolution.test.ts
+  - path: tools/packages/harness/resolve-conflicts/check-resolution.test.ts
     issue: "#3606"
     reason: "Resolve-conflicts check-resolution suite takes ~90-92 s in CI."
   - path: tools/design/hub-release-baseline.test.ts

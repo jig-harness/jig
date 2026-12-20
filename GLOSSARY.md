@@ -181,7 +181,7 @@ make, use the entry's term instead.
 - **Blocker override** — a person's recorded decision to start a tracker
   item before the items it is blocked by are finished. A claim refuses an
   item with an open blocker; in an interactive session the person may claim
-  it anyway with a reason (`tracker.ts claim --override-blockers`), which
+  it anyway with a reason (`do-item tracker claim --override-blockers`), which
   clears that refusal alone. The claim states what starting early risks,
   then records who decided, why and which blockers were open, on the item
   and in its pull request. An agent never decides one on its own
@@ -841,18 +841,18 @@ make, use the entry's term instead.
   documents under a path prefix, for a subtree whose vocabulary differs from
   the rest (a runbook directory that must name its service, an archive that
   may hold only archived documents). It can narrow the tree's vocabulary,
-  never widen it ([frontmatter check](plugin/skills/docs/scripts/frontmatter-check/README.md#path-scoped-rules)).
+  never widen it ([frontmatter check](packages/harness/src/skills/docs/frontmatter-check/README.md#path-scoped-rules)).
 - **Orphan document** — a document no other document lists under `related:`
   in its frontmatter. Ordinary Markdown links are not counted, so an orphan
   may still be linked from a page body; it is a candidate for a declared
   relation or for retiring, not proof that nothing leads to it. An *orphan
   report* lists them as a warning, never a failure
-  ([index generator](plugin/skills/docs/scripts/index/README.md#orphan-report)).
+  ([index generator](packages/harness/src/skills/docs/index/README.md#orphan-report)).
 - <a id="sticky-stamping"></a>**Sticky stamping** — how a generator dates the documents it writes: the
   `last_updated` date advances, in UTC, only when the output changed, and
   otherwise keeps the date the file already carries. It keeps generated
   documents honest without rewriting files whose only change is the date
-  ([stamp](plugin/skills/docs/scripts/stamp/README.md)).
+  ([stamp](packages/harness/src/skills/docs/stamp/README.md)).
 - **Codemod** — a one-shot script that rewrites many files mechanically, such
   as bringing every document's frontmatter into line before a validator is
   tightened. Run as survey, plan, then apply, one commit per kind of change
@@ -863,7 +863,7 @@ make, use the entry's term instead.
   **deferral marker** is a configured phrase that makes a block of prose a
   deferral. The static gate checks that a deferral names an item; a scheduled
   check asks the tracker whether the item has closed since
-  ([M4's deferral check](plugin/skills/docs/scripts/deferral-references/README.md)).
+  ([M4's deferral check](packages/harness/src/skills/docs/deferral-references/README.md)).
 - **PRD (product requirements document)** — the document defining *what* a
   feature does for users and why — deliberately separate from *how* (the
   architecture doc).
@@ -3151,7 +3151,8 @@ make, use the entry's term instead.
 
 - **Standalone harness** — the `jig` program installed once on a machine,
   apart from the *plugin* and with its own releases, to carry out work orders
-  for the *dispatcher* and to run a skill for a person on work no hub manages.
+  for the *dispatcher*, to run a skill for a person on work no hub manages and
+  to run the scripts of the skills that have moved out of the plugin.
   Such a run needs no *marketplace*, dispatcher or hub. The plugin's launcher starts
   it only after checking it against the *installation record*. No release is
   published yet. Not the *agent harness*, which runs the model
@@ -4557,7 +4558,7 @@ make, use the entry's term instead.
 - **ETag** — a version tag a web service returns with a resource. Sending it back
   on the next request lets the service answer "not modified" at no quota cost,
   which is how Jig's polling loops watch an idle pull request cheaply
-  ([conditional reads](plugin/skills/drive-pr/scripts/lib/gh-conditional.ts)).
+  ([conditional reads](packages/harness/src/skills/drive-pr/lib/gh-conditional.ts)).
 - **Observed read** — a drive pass's read of a pull-request resource that only
   informs what the pass reports, as opposed to a read that authorizes a write,
   which always asks the service afresh. Within one evaluation every part of the

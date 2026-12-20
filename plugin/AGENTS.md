@@ -44,25 +44,19 @@ here reaches every repository at once.
   `scripts/check-skill-groups.ts` enforces it, and fails too when a skill's
   scripts import another [move group](../GLOSSARY.md#move-group)'s scripts
   (the groups are named in that script).
-- **A skill holds the templates and gates it uses.** Move them from the module
-  into `templates/` or `scripts/` (with `__tests__/`), never copy, and link
-  from the module ([modules/AGENTS.md](../modules/AGENTS.md#the-module-contract)).
+- **A skill holds the templates and gates it uses.** Put templates in
+  `templates/` and move gates with the skill's execution code and tests.
+  Link both from the module
+  ([modules/AGENTS.md](../modules/AGENTS.md#the-module-contract)).
   List skill templates (MIT-0) in root `NOTICE` and copy to [NOTICE](NOTICE)
   (`cp NOTICE plugin/`).
 - **The plugin has no `jig` command.** `jig install`, `uninstall`, `upgrade`,
   `doctor`, `gc`, `budget` and the rest belong to the
-  [standalone harness](../GLOSSARY.md#standalone-harness). `runtime/launcher.ts` and `runtime/released-copy.ts`
-  stay only for timers and scripts earlier releases wrote, so the startup
-  file `gc/bunfig.toml` and the launcher's dropping of `JIG_LAUNCHER_ROLE`
-  keep their meaning—read
-  [CONTRIBUTING.md § Plugin runtime and launcher contract](../CONTRIBUTING.md#plugin-runtime-and-launcher-contract)
-  before changing `runtime/`.
-- **The standalone harness**, a separately installed `jig`, starts only through
-  `runtime/standalone-harness.ts`, which refuses (exit 4) what it cannot
-  verify. It imports only `node:` and small `shared/` modules and never
-  searches `PATH`, uses a shell or downloads
-  ([formats](RECORDS.md#the-standalone-harness-installation)). `launcher.ts` is
-  the other launcher.
+  [standalone harness](../GLOSSARY.md#standalone-harness).
+- **The standalone harness**, a separately installed `jig`, starts through
+  `runtime/standalone-harness.ts`. It imports only `node:` and small
+  `shared/` modules and refuses an unverifiable installation with exit 4.
+  See [the launcher contract](../CONTRIBUTING.md#plugin-runtime-and-launcher-contract).
 - **Failures are values; a throw is a defect**
   ([ADR-0012](../docs/adr/ADR-0012-failures-as-values.md)). Domain code
   returns an `Outcome` (`shared/outcome.ts`) with a stable `code` and a
@@ -86,8 +80,10 @@ here reaches every repository at once.
   tracker adapters, `ghCall` for the forge, and store clients for reflection.
   Every call carries a deadline, list queries set a page size, recurring reads
   reuse per-tick results before sending, and states its measured single-request cost in the pull request.
-- **Skills call each other by sibling path** (`../<skill>/scripts/…`), never
-  through a path in the consumer repository.
+- **Skills call each other by sibling path** (`../<skill>/scripts/…`), or
+  through `runtime/standalone-harness.ts -- skill <skill> <script>` where the
+  standalone harness holds the scripts (in code, `skillArgv` of
+  `shared/skill-program.ts`), never through a path in the consumer repository.
 - **A runtime-specific capability names its fallback**
   ([M0](../modules/M0-instruction-architecture/README.md#invariant)).
   Host-injected tools are always optional; sibling slash commands

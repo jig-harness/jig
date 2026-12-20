@@ -9,7 +9,7 @@ requests and a scoped service token for automated reads.
 
 ```sh
 jig hub work list --repo sample/widgets --json
-jig hub work show w7 --json
+jig hub work show issue:github.com:1001:12 --json
 jig hub snapshot --views inbox,health --json
 jig hub thread get w7 t4 --json
 jig hub receipt get w7 r3 --json
@@ -27,7 +27,8 @@ versioned result on one line for a single call, or a stream of records for
 
 Use `work hold`, `work release`, `work stop` and `work retry` for
 the managed controls formerly sent to a drive. A hold or stop blocks new
-work; it does not interrupt work that is already running. Use the Hub's Work, Inbox
+work. A stop also ends an agent that is already running, within about a minute.
+A hold lets it finish, and nothing is published until the hold is released. Use the Hub's Work, Inbox
 and thread reads to check its current state. Answer a parked question at
 its forge or tracker using the decision the source records. See the
 [workflow mapping](../../design/hub-protocol/catalog.md#complete-surviving-dispatcher-action-parity-mapping).

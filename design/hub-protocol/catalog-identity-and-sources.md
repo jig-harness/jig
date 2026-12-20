@@ -402,7 +402,7 @@ The quota is also the growth bound of ordinary observations, which the Hub
 does not remove yet. An accepted source revision adds one observation, at most
 one approval decision, one invalidation and one row for each new event
 revision. A stale report can add only event revisions the Hub has not seen and
-one dispute for each subject. Small reports can take about six times their
+one dispute for each subject until a trusted read settles it. Small reports can take about six times their
 size once stored and indexed, so plan for up to 400 MiB an hour from a
 credential that spends its whole quota. Incomplete approval histories have
 [their own bounds](ordering-and-recovery.md#approval-replay).
@@ -602,7 +602,7 @@ read supplies neither a merge target nor a way to submit a review.
   Enforce the [observation deadline](../hub-storage/evidence.md#pull-request-approvals)
   at emission. Never reconstruct the decision from
   requests, review counts, threads, checks or an unverified connector report.
-- **Jig.** Read the [existing readiness rules](../../plugin/skills/drive-pr/scripts/lib/merge-ready.ts).
+- **Jig.** Read the [existing readiness rules](../../packages/harness/src/skills/drive-pr/lib/merge-ready.ts).
   Report a qualifying person's effective approval of this exact head in
   `humanHeadApproval`. Verify identity and repository association before
   reporting `present`, and require complete current visibility for `missing`.

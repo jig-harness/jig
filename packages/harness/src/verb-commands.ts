@@ -143,6 +143,10 @@ export const listedCommands = {
     "run",
     message`Run a skill on work no hub manages: [--tool ID] do-item|drive-pr|followup [arguments], or --request with one JSON request on standard input.`,
   ),
+  skill: listed(
+    "skill",
+    message`Run one script of a skill: [--cwd DIRECTORY] SKILL SCRIPT [arguments].`,
+  ),
   stdio: listed(
     "stdio",
     message`Speak the hosted hub's worker protocol on standard input and output.`,
@@ -165,6 +169,7 @@ export const verbCommands = () =>
     statusCommand,
     receiptsCommand,
     listedCommands.run,
+    listedCommands.skill,
   );
 
 export type VerbArguments = InferValue<

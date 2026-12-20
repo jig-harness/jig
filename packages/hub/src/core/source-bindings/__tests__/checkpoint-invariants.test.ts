@@ -47,6 +47,8 @@ describe("checkpoint continuity, history alignment, and concurrency invariants",
     const h3 = await appendFillerCommits(store, 1, "step-3", START_MS + 20);
 
     // Pause Pass A inside record()'s async isAncestor(h1, cp1.atCommit) while Pass C advances #head to h3.
+    // Pass B must record h1 first, or Pass A finds #head still at h0 and never asks; so Pass A's head read waits for it.
+    const passBRecorded = Promise.withResolvers<void>();
     const recordStarted = Promise.withResolvers<void>();
     const releaseRecord = Promise.withResolvers<void>();
     let readRefCalls = 0;
@@ -57,7 +59,10 @@ describe("checkpoint continuity, history alignment, and concurrency invariants",
         // Call 1: seed reader at h0; Call 2: Pass B reads h1; Call 3: Pass A reads h2; Call 4: Pass C reads h3.
         if (readRefCalls === 1) return h0;
         if (readRefCalls === 2) return h1;
-        if (readRefCalls === 3) return h2;
+        if (readRefCalls === 3) {
+          await passBRecorded.promise;
+          return h2;
+        }
         if (readRefCalls === 4) return h3;
         return store.readRef(branch);
       },
@@ -80,7 +85,10 @@ describe("checkpoint continuity, history alignment, and concurrency invariants",
     const passB = reader.verify(REPO);
     const passA = reader.verify(REPO);
     expect(await passB).toMatchObject({ mode: "managed" }); // #head = h1
-    await recordStarted.promise; // Pass A suspended in record() checking isAncestor(h1, cp1.atCommit)
+    passBRecorded.resolve();
+    // Pass A suspended in record() checking isAncestor(h1, cp1.atCommit); one that ends without asking fails here.
+    await Promise.race([recordStarted.promise, passA]);
+    expect(isAncestorCalls).toBe(1);
 
     // Pass C runs while Pass A is suspended and advances #head to h3.
     expect(await reader.verify(REPO)).toMatchObject({ mode: "managed" }); // #head = h3

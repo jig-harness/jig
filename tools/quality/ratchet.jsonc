@@ -121,6 +121,9 @@
     "modules/M15-contracts-errors/reference/lint-rules",
     "modules/M0-instruction-architecture/reference/skill-authoring/check-skill-authoring.ts",
     "scripts/check-voice.ts",
-    "plugin/skills/decide/scripts/ste-lint"
+    // The linter the voice check loads, at its former and its present home, so
+    // the base and the head are measured with the same copy of it.
+    "plugin/skills/decide/scripts/ste-lint",
+    "packages/harness/src/skills/decide/ste-lint"
   ]
 }

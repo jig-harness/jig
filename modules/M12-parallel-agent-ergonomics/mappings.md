@@ -15,15 +15,17 @@ convention. Run the resource-lock script from a pinned Jig checkout, keeping
 `plugin/shared/` at its relative path for the shared lock and process cleanup
 registry. Point one variable at the module in that checkout and build
 paths from it, exactly as the other modules do. The change-note commands
-ship inside the plugin; run them from its installed cache with the consumer
-repository as the working directory.
+ship in the standalone harness: run `jig skill changelog check` or
+`jig skill changelog release` with the consumer repository as the working
+directory. In continuous integration, use the pinned
+[`jig changelog` action](../../plugin/skills/changelog/action.yml).
 
 | Utility | Runs where | Signal it reads |
 |---------|-----------|-----------------|
 | `reference/port-allocator/allocate-port.ts` | worktree-create hook and/or the dev script | worktree id (arg or `WORKTREE_ID`), range via `PORT_BASE`/`PORT_SPAN` |
 | `reference/resource-lock/with-resource-lock.ts` | around heavy local gate commands (build, test, e2e) | lock via `LOCK_NAME`/`--lock`; slots and admission via `LOCK_SLOTS`, `LOCK_STATIC_SLOTS`, `LOCK_TARGET_UTIL`, `LOCK_RUN_COST`, `LOCK_MIN_MEM_GB`; the machine to itself via `--exclusive`; bypass via `CI`/`RESOURCE_LOCK_BYPASS` |
-| [`changelog/scripts/release.ts`](../../plugin/skills/changelog/scripts/release.ts) | on the integration branch after every merge, one run at a time | the repository's `changelog:` configuration (notes directory, changelog, version files) |
-| [`changelog/scripts/check.ts`](../../plugin/skills/changelog/scripts/check.ts) | in the branch gates | the base's `changelog:` configuration, plus `--base` |
+| [`changelog/release.ts`](../../packages/harness/src/skills/changelog/release.ts) | on the integration branch after every merge, one run at a time | the repository's `changelog:` configuration (notes directory, changelog, version files) |
+| [`changelog/check.ts`](../../packages/harness/src/skills/changelog/check.ts) | in the branch gates | the base's `changelog:` configuration, plus `--base` |
 | `reference/quiet-run/quiet-run.ts` | around each gate command an agent runs (a `test:quiet` script, or a runtime hook) | `--name` per part, `--tail` for the lines a green run shows |
 | `reference/worktree-namespace/namespace-for-worktree.ts` | the migration or dev command, and the create hook | the worktree's branch (arg or `WORKTREE_ID`), `--prefix`, `--max-length` |
 | `reference/worktree-namespace/find-stale-namespaces.ts` | the owner's reap command, before any drop | the inventory via `--inventory`, `git worktree list --porcelain` via `--live`, `--owner`, `--production` (required) |
@@ -341,11 +343,11 @@ The invariant: a repository working in parallel measures where its merges
 conflict, and each hotspot is removed at its cause or kept by a recorded
 decision. This works across ecosystems because the evidence is in git.
 
-Run the plugin command from its installed cache, with the repository as the
-working directory (`<skill-dir>` is the installed `resolve-conflicts` skill):
+Run the command of the standalone harness (a separately installed `jig`), with
+the repository as the working directory:
 
 ```sh
-bun <skill-dir>/scripts/history.ts --days 30 --json > <scratch>/merge-conflicts.json
+jig skill resolve-conflicts history --days 30 --json > <scratch>/merge-conflicts.json
 ```
 
 | Source | What it observes | Limit to retain with the report |
@@ -362,7 +364,7 @@ the reported cause: derive counts, move release versions after the merge,
 or keep entries in separate files; an overlapping change still needs a
 decision about the work itself. Record the hotspot's cause, remedy or keep
 decision, reason and revisit condition in the repository's learning loop.
-With Jig's reflection on, `bun <skill-dir>/../reflect/scripts/reflect.ts hotspots <scratch>/merge-conflicts.json`
+With Jig's reflection on, `jig skill reflect reflect hotspots <scratch>/merge-conflicts.json`
 notes each hotspot as a reflection finding whose class is its cause; the
 reflection's escalation and review then record the remedy, or a keep
 decision: a dismissal whose reason says the cause is kept on purpose and

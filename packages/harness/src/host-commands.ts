@@ -67,9 +67,7 @@ export async function runHostCommand(
   }
   try {
     if (name === "reap-state") {
-      const { reapStateMain } = await import(
-        "../../../plugin/skills/drive-pr/scripts/reap-state.ts"
-      );
+      const { reapStateMain } = await import("./skills/drive-pr/reap-state.ts");
       return await reapStateMain(argv);
     }
     const args = await parse<never>(name, argv);

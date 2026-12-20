@@ -41,14 +41,22 @@ export type {
 } from "./read.ts";
 export {
   createGithubReader,
+  type GithubReader,
   type GithubReaderOptions,
   type GithubRepository,
 } from "./github-reader.ts";
+export {
+  createIssueLister,
+  type IssueLister,
+  type IssueListerOptions,
+  type ListingResult,
+} from "./issue-listing.ts";
 export type { LinkedForge } from "./linear-facts.ts";
 export {
   createLinearReader,
   type LinearReaderOptions,
 } from "./linear-reader.ts";
+export { issueTarget, parseTarget } from "./targets.ts";
 export {
   createSourceRefresher,
   type RefreshOptions,

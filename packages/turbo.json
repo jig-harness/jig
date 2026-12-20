@@ -29,9 +29,11 @@
     "plugin/shared/outcome.ts",
     "plugin/shared/yaml.ts",
     "plugin/shared/vendor/js-yaml.mjs",
+    "plugin/.claude-plugin/**",
     "plugin/runtime/**",
     "plugin/shared/**",
-    "plugin/skills/drive-pr/scripts/**"
+    "plugin/skills/audit/**",
+    "plugin/skills/red-team/references/**"
   ],
   "globalEnv": ["JIG_PACKAGES_PLATFORM"],
   "tasks": {

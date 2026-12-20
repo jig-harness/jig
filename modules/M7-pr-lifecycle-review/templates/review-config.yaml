@@ -120,7 +120,7 @@ lenses:
 
 # Higher-tier "semantic" lenses that need full model reasoning ship as seed
 # lenses with Jig's review skill, one lens file each
-# (plugin/skills/review/lenses/<id>.md at a release tag, such as
+# (plugin/shared/review-lenses/lenses/<id>.md at a release tag, such as
 # jig.swallowed-failure for M15's rules on failures); a repository grows the
 # rest locally in the same file format — see
 # https://github.com/jig-harness/jig/blob/main/modules/M7-pr-lifecycle-review/README.md#left-out-by-design

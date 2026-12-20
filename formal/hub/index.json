@@ -1336,9 +1336,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "e6b5088c823771ea5c7cf3361a8edbed095b06201784eaf6671102c48622c032",
+      "specSha256": "a3d88742312f8fb2cac61759616bf8df87e70c0000aad8e3e05eba2090423f17",
       "disposition": "modeled",
-      "rules": ["publication", "recovery", "review-pages"]
+      "rules": ["publication", "recovery", "review-pages"],
+      "unchangedReason": "The bounded models have no escalated state, and they treat a proof as valid or not: which names a valid one compares is below them. The Lean admission model, which has the state, also lets an administrator end a launch, so it proves more than the Hub now allows."
     },
     {
       "id": "OP-EFF-05",
@@ -1386,9 +1387,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "c0b7fb488c3bcd3ca2f9152d323a7505c5ae8ae21c1428cc7b6048a3271bad88",
+      "specSha256": "75a7f97695b431413df4ed4a197165231f8e5c30059826ab16887002fd6d1d7e",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": ["publication"],
+      "unchangedReason": "The bounded models have no escalated state: their settlement always rests on evidence of the exact outcome, which is what the section now also accepts after an escalation. The Lean admission model, which has the state, changes with it."
     },
     {
       "id": "OP-EXT-01",
@@ -1647,9 +1649,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "33a0371d239c2bc9beba4eba08db0eb797794e9f38ad19f7e464906d3dec1fca",
+      "specSha256": "3844dfbbef8c0e562a1bfa63eb7f40aac393c2caf9c0fc9e82e5ef16c5d026da",
       "disposition": "modeled",
-      "rules": ["access"]
+      "rules": ["access"],
+      "unchangedReason": "The bounded access model admits a renewal by its grant revision only, and that check is unchanged; it has neither lease times nor holds. The Lean admission model ends a lease at its expiry. The section now lets the same incarnation renew the lease of a recorded proposal later, while its attempt is still open and still holds its targets, so for the model that lease has not expired yet."
     },
     {
       "id": "OP-HOST-06",
@@ -1667,9 +1670,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "6164518fcad0204989151e20200be4792ce5f6284c2c54966e7ff17dc5699a22",
+      "specSha256": "483692b6fa59288a3c8d79b45a9ffc0c612d42dbd8422047f391c5b4a2822749",
       "disposition": "modeled",
-      "rules": ["publication", "recovery", "review-pages"]
+      "rules": ["publication", "recovery", "review-pages"],
+      "unchangedReason": "The optional approvalId only tells viewers which approval a proposal waits for. No precondition, transition or effect reads it"
     },
     {
       "id": "OP-HOST-08",
@@ -2008,10 +2012,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "6a47e863f77ff025a9bc04461d03837be92ffd22585e38516124202bc072cc8b",
+      "specSha256": "ed3805889b6bcb942939911d55d1a0c6a2311a0f0f4d53bbe69feb5d66e817b4",
       "disposition": "modeled",
       "rules": ["dependency-recovery"],
-      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state; the decisions the models cover are unchanged."
+      "unchangedReason": "Page retention, quota limits and how long a connector's dispute row stays open are storage bounds outside the models' state; the decisions the models cover are unchanged."
     },
     {
       "id": "OP-SRC-05",
@@ -2052,9 +2056,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "775234a15a65ff84df00a96f30c702dfa05360d73633e4116b5c8b7cfcf2344b",
+      "specSha256": "91afea4d367312e2ecfa570bba9433b999f6d2b795c4d6cf550ecf578398adfe",
       "disposition": "modeled",
-      "rules": ["source-intake"]
+      "rules": ["source-intake"],
+      "unchangedReason": "Only the link to the relocated drive readiness implementation changed. The modeled inventory behavior is unchanged."
     },
     {
       "id": "OP-VIEW-01",

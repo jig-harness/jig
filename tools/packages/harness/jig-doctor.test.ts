@@ -49,7 +49,7 @@ describe.skipIf(
   }, 600_000);
   afterAll(() => suite?.stop());
 
-  test("the configuration fit is read by the verified plugin's own check, and an error in it fails with exit 1", async () => {
+  test("the bundled audit checks configuration fit against the verified plugin, and an error in it fails with exit 1", async () => {
     const m = makeMachine(suite, "config-fit");
     await installMachine(suite, m);
     expectSpawnExit(
@@ -78,6 +78,21 @@ describe.skipIf(
     const good = await fit("gc: {kinds: [tool-state]}\n");
     expect(good.check).toMatchObject({ status: "pass" });
     expect(good.check?.detail).toContain("no errors");
+
+    const audit = await runAs(
+      suite,
+      m,
+      m.command,
+      ["skill", "audit", "config-fit", "--offline", "--json"],
+      {},
+      m.repo,
+    );
+    expectSpawnExit(
+      audit,
+      0,
+      "running the audit through the installed command",
+    );
+    expect(JSON.parse(audit.stdout)).toMatchObject({ configured: true });
 
     const bad = await fit("autonomy:\n  level: nonsense\n");
     expectSpawnExit(bad.ran, 1, "doctor over a configuration error");

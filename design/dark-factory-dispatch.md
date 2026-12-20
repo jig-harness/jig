@@ -2945,7 +2945,7 @@ mechanically, so it rests on a wall record for interactive sessions:
   session id at launch and passes it with the launch where the vendor
   accepts one (Claude Code's `--session-id`), as the drive's quota
   adapters do for a pass (`prepareQuotaSpawn` in
-  `plugin/skills/drive-pr/scripts/lib/quota/`), and keeps it on the launch
+  `packages/harness/src/skills/drive-pr/lib/quota/`), and keeps it on the launch
   record. While the session runs, the tick reads that session's own record
   through the same adapters (`detectQuotaBlock`), against the account's
   configuration directory. A wall it finds is written to the account's

@@ -3,7 +3,15 @@ import type {
   WorkListFilter,
   WorkListReply,
 } from "@jig/protocol/contract";
-import { button, h, link, notice, replaceWithFocus, timestamp } from "./dom.ts";
+import {
+  button,
+  h,
+  link,
+  notice,
+  replaceWithFocus,
+  sourceLink,
+  timestamp,
+} from "./dom.ts";
 import { initialQuery, type ListQuery, makeFacets } from "./facets.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import {
@@ -15,7 +23,9 @@ import { diagnostic, ViewerError } from "./protocol.ts";
 import { displayHost, KeysetPages, visibleHosts } from "./query.ts";
 import {
   approvalSummary,
+  progress,
   pullFacts,
+  reasonText,
   recordId,
   recordTitle,
   statusBadges,
@@ -57,13 +67,14 @@ function rowCard(
   selected: string | undefined,
   committed: boolean,
 ): HTMLLIElement {
+  const listed = state.view?.listed !== undefined;
   const title = recordTitle(row, relayHref(section, row.workId));
   if (selected === row.workId) title.setAttribute("aria-current", "true");
   const identity = h(
     "div",
     "record-identity",
     h("span", "mono", row.repoId),
-    h("span", "mono source-id", recordId(row)),
+    h("span", "mono", sourceLink(recordId(row), row.url)),
   );
   const host = h(
     "div",
@@ -74,7 +85,7 @@ function rowCard(
   const facts = h(
     "div",
     "row-facts",
-    statusBadges(row, state.now),
+    statusBadges(row, state.now, listed),
     approvalSummary(row, state, committed),
     pullFacts(row),
   );
@@ -83,7 +94,8 @@ function rowCard(
     "row-main",
     identity,
     title,
-    row.reason && h("p", "muted", row.reason),
+    progress(row),
+    row.reason && reasonText(row.reason),
   );
   if (row.epicId) {
     const epic = h("a", "epic-link", "Epic progress");
@@ -91,7 +103,8 @@ function rowCard(
     epic.dataset.focus = `epic-${row.workId}`;
     main.append(epic);
   }
-  if (section === "work" && committed && isDispatchable(row))
+  // The plain list does not say what a dispatch must check first.
+  if (section === "work" && committed && !listed && isDispatchable(row))
     main.append(dispatchControl(row, state));
   return h(
     "li",
@@ -110,6 +123,7 @@ export class WorkList {
   readonly #next = button("Next");
   readonly #pages = new KeysetPages();
   readonly #facets: ReturnType<typeof makeFacets>;
+  readonly #navigation: HTMLElement;
   readonly #viewer: LiveViewer;
   readonly #section: "work" | "merge";
   readonly #onDefault: (id: string | undefined) => void;
@@ -143,20 +157,20 @@ export class WorkList {
     this.#list = h("div", "results-panel");
     this.#list.tabIndex = -1;
     this.#summary.setAttribute("role", "status");
-    const navigation = h(
+    this.#navigation = h(
       "nav",
       "pagination",
       this.#back,
       this.#summary,
       this.#next,
     );
-    navigation.setAttribute("aria-label", "Work pages");
+    this.#navigation.setAttribute("aria-label", "Work pages");
     this.root = h(
       "section",
       "list-column",
       this.#facets.form,
       this.#list,
-      navigation,
+      this.#navigation,
     );
     this.#back.addEventListener("click", () => {
       this.#pages.back();
@@ -197,10 +211,20 @@ export class WorkList {
     this.#signal = undefined;
   }
 
+  /** A Hub without feeds has one page and no filters: the rows already here. */
+  get #listed(): boolean {
+    return this.#state.view?.listed !== undefined;
+  }
+
   #request(preserve = false): void {
     this.dispose();
     if (this.#state.phase !== "live") return;
     this.#needsRefresh = false;
+    if (this.#listed) {
+      this.#page = undefined;
+      this.#render();
+      return;
+    }
     const controller = new AbortController();
     this.#signal = controller;
     this.#message = undefined;
@@ -226,8 +250,14 @@ export class WorkList {
       )
       .then((page) => {
         if (controller.signal.aborted) return;
-        this.#page = page;
         this.#signal = undefined;
+        // The rows of a later page may be gone by now.
+        if (!page.items.length && this.#pages.index > 1) {
+          this.#pages.back();
+          this.#request(preserve);
+          return;
+        }
+        this.#page = page;
         this.#render();
       })
       .catch((error: unknown) => {
@@ -325,6 +355,8 @@ export class WorkList {
   #emptyMessage(): string {
     if (this.#message) return this.#message;
     if (this.#signal) return "Loading work…";
+    const plain = this.#section === "work" && this.#page && this.#defaultPage();
+    if (this.#listed || plain) return "No open work in your repositories.";
     if (this.#page) {
       return this.#section === "merge"
         ? "No ready or checking pull requests match."
@@ -379,6 +411,8 @@ export class WorkList {
     const state = this.#state;
     const live = state.phase === "live";
     const availableHosts = visibleHosts(state);
+    this.#facets.form.hidden = this.#listed;
+    this.#navigation.hidden = this.#listed;
     this.#facets.update(availableHosts, live);
     const rows = this.#listedRows();
     if (this.#section === "merge") {

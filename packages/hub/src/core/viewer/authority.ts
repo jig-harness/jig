@@ -219,6 +219,9 @@ export function createViewerAuthority(
         );
       return resolveHash(await sha256(credential), audience, signal);
     },
+    /** The same credential under the grant as it is now. */
+    renew: ({ tokenHash, audience }: BearerViewerAccess, signal: AbortSignal) =>
+      resolveHash(tokenHash, audience, signal),
     async recheck(
       previous: BearerViewerAccess,
       signal: AbortSignal,

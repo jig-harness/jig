@@ -490,6 +490,16 @@
       "cases": ["local-work"]
     },
     {
+      "id": "cli:skill",
+      "entryPoint": "jig skill",
+      "inputs": "a skill, a script name and its arguments, optionally with a working directory",
+      "result": "runs the named script from the installed harness",
+      "failures": ["the script is not listed for the skill"],
+      "duties": [],
+      "evidence": "The installed command runs the audit script in the doctor's installed-harness suite. The skill command checks its script table before running anything.",
+      "cases": ["local-work"]
+    },
+    {
       "id": "cli:upgrade",
       "entryPoint": "jig upgrade",
       "inputs": "the installed set and a signed successor release",

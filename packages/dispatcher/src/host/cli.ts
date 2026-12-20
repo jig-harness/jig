@@ -1,0 +1,140 @@
+// Scope: the commands of the host's loop. `run` is what the unit starts, and
+// its events go to standard output as one JSON line each.
+import { realpathSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { measureProgram } from "@jig/protocol/package-digest";
+import { EnrollmentFailure, HubRefusal } from "../enrollment/failure.ts";
+import type { HostClock } from "../enrollment/hub-client.ts";
+import { hostLifecycle } from "../enrollment/lifecycle.ts";
+import { openEnrollmentState } from "../enrollment/state.ts";
+import { SettingsProblem } from "../publisher/settings.ts";
+import { writePrivate } from "../private-file.ts";
+import type { HostPorts } from "./attempt.ts";
+import { type HostConfig, readHostConfig } from "./config.ts";
+import { hostHub } from "./hub.ts";
+import { runHost } from "./loop.ts";
+import { holdAlone, isInUnit, StillRunning } from "./process.ts";
+import { hostEffects } from "./publication.ts";
+import { openSlot } from "./slot.ts";
+import { hostUnit, REPLACED } from "./unit.ts";
+
+const COMMANDS = ["run", "pause", "resume", "unit"] as const;
+type Command = (typeof COMMANDS)[number];
+
+export const isHostCommand = (
+  command: string | undefined,
+): command is Command => COMMANDS.some((name) => name === command);
+
+const clock: HostClock = {
+  now: () => Temporal.Now.instant().epochMilliseconds,
+  sleep,
+};
+
+const log: HostPorts["log"] = (event, details) =>
+  console.log(JSON.stringify({ event, ...details }));
+
+/** What carries out the effects of an attempt, as the process `hub` speaks for. */
+type Effects = (
+  hub: ReturnType<typeof hostHub>,
+  clock: HostClock,
+  hostId: string,
+) => Pick<HostPorts, "ledger" | "finish" | "refuses" | "over">;
+
+/** The name of the agent's sign-in in the unit's environment. */
+const SIGN_IN = "CLAUDE_CODE_OAUTH_TOKEN";
+
+/** Take the agent's sign-in out of this process's environment, which git and
+ * gh inherit. */
+function takeSignIn(): Record<string, string> {
+  const token = process.env[SIGN_IN];
+  delete process.env[SIGN_IN];
+  return token ? { [SIGN_IN]: token } : {};
+}
+
+/** Run the loop until the unit stops it. */
+export async function follow(
+  config: HostConfig,
+  effects: Effects,
+): Promise<void> {
+  const signIn = takeSignIn();
+  const state = openEnrollmentState(config.state, config.instance);
+  const digest = measureProgram(import.meta.dir);
+  using _alone = holdAlone(join(config.state, `${config.instance}.lock`));
+  const hub = hostHub(state, clock);
+  const shutdown = new AbortController();
+  for (const signal of ["SIGTERM", "SIGINT"] as const)
+    process.once(signal, () => shutdown.abort());
+  const isOver = await runHost(
+    {
+      ...effects(hub, clock, state.current().hostId),
+      signIn,
+      config,
+      hub,
+      slot: openSlot(join(config.state, `${config.instance}.attempt.json`)),
+      async takeOver() {
+        const host = hostLifecycle(state, digest, clock);
+        hub.speakAs((await host.restart()).incarnation);
+      },
+      clock,
+      log,
+    },
+    shutdown.signal,
+  );
+  if (!isOver) process.exitCode = REPLACED;
+}
+
+function perform(command: Command, file: string): Promise<void> | void {
+  const config = readHostConfig(file);
+  switch (command) {
+    case "run":
+      if (!isInUnit())
+        throw new EnrollmentFailure(
+          "invalid-arguments",
+          "Only the unit starts the loop, because it ends what the loop cannot",
+        );
+      return follow(config, (hub, time, hostId) =>
+        hostEffects(config, hostId, hub, time, log),
+      );
+    case "pause":
+      writePrivate(config.pauseFile, "");
+      return log("paused");
+    case "resume":
+      rmSync(config.pauseFile, { force: true });
+      return log("resumed");
+    case "unit": {
+      const program = realpathSync(process.argv[1] ?? "");
+      const runtime = [process.execPath, "--no-install", "--no-env-file"];
+      const command = [...runtime, program, "run", "--config", resolve(file)];
+      process.stdout.write(hostUnit(command, join(config.state, "agent.env")));
+    }
+  }
+}
+
+export async function host(command: Command, args: string[]) {
+  try {
+    const { config } = parseArgs({
+      args,
+      options: { config: { type: "string" } },
+    }).values;
+    if (!config)
+      throw new EnrollmentFailure(
+        "invalid-arguments",
+        "Name the configuration file with --config",
+      );
+    await perform(command, config);
+  } catch (error) {
+    console.error(
+      error instanceof EnrollmentFailure || error instanceof HubRefusal
+        ? `${error.code}: ${error.message}`
+        : error instanceof SettingsProblem
+          ? `invalid-settings: ${error.message}`
+          : error instanceof StillRunning
+            ? `still-running: ${error.message}`
+            : error,
+    );
+    // The unit ends whatever this process could not account for.
+    process.exitCode = 1;
+  }
+}
