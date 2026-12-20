@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "The dispatch dashboard's page may post a parked decision's answer: from the browser, to the forge's API, with the fine-grained token the person pasted into that browser for the target repository's owner, one per forge account, which the host never receives; the dashboard's server writes nothing itself, and its one route that leads to a write is a guarded act route on its private socket, off by default, that hands a granted person's confirmed act to `jig send` and marks the answer `via: hub`, never attested; the dispatcher never relays an answer, and the answer is trusted as one `jig send` writes from a terminal while a shared login leaves separating a pass's comment from a person's as an accepted risk"
 lifecycle: permanent
-version: "1.2"
-last_updated: 2026-11-30
+version: "1.3"
+last_updated: 2026-12-21
 owner: maintainers
 decision_date: 2026-11-12
 supersedes: ~
@@ -206,6 +206,11 @@ person's latest answer counts.
   repository adds a mapping per repository and nothing a person can tell
   apart. Owner is the granularity the tokens are chosen by; a repository
   that needs another account than its owner's would reopen it.
+- **A sign-in through a GitHub App** (weighed in v1.3). GitHub's device
+  flow gives the page a token that acts as the person, limited to what
+  both the person and the App may do, which ends after eight hours and
+  renews from a refresh token. Taken as an option beside the pasted token:
+  see [the amendment](#2026-12-21--sign-in-through-the-hubs-github-app-v13).
 - **Copy and paste only.** Rejected: it keeps the host read-only at the
   cost of the slowest step on a phone, and adds no safety a pass holding
   the login does not already bypass.
@@ -280,3 +285,32 @@ device the tailnet grant's capability names, behind same-origin,
 merge, ten sends a minute and one act in flight per target. Browser Send
 stays, and is the way to answer where acts are off. Answers the route
 sends are marked `via: "hub"` and are never attested.
+
+### 2026-12-21 · Sign in through the Hub's GitHub App (v1.3)
+
+Touches the Decision and Alternatives sections. Besides a pasted
+fine-grained token, the page may sign the person in through the GitHub App
+the Hub already uses for its own installation tokens, with GitHub's device
+flow, because the dashboard is private and has no public callback address.
+The result is one more kept credential of the person's account: chosen by
+owner, kept, encrypted and forgotten as a pasted token is.
+
+- **Where the refresh token lives: in the browser,** in the same vault as
+  a pasted token, behind
+  [ADR-0023](ADR-0023-browser-actions-use-a-local-unlock.md)'s local unlock.
+  Keeping it in the front would put a credential that writes as the person
+  on the machine that runs the Hub and its hosts, which this decision keeps
+  free of any: nothing the Hub or a host holds can write as the person.
+- **The front passes the flow on and keeps nothing.** GitHub answers the
+  device-flow and token addresses to no web page, so the page asks its own
+  front, which forwards only the flow's fields, names the App's public
+  client ID itself, and neither stores nor logs a token. The Hub never
+  receives these requests.
+- **No silent fallback.** The page renews the token from its refresh token
+  shortly before it ends, one renewal at a time per account, since GitHub
+  takes each refresh token once. When GitHub refuses the renewal, or
+  answers 401 to the token, the act stops with a message to sign in again;
+  no other kept token answers in its place.
+- **Separate from the Hub's own token.** The Hub's installation token and
+  the person's token come from the same App and serve different acts:
+  neither is used for the other's.

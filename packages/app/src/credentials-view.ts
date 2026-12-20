@@ -1,5 +1,6 @@
-// Scope: the settings for personal GitHub tokens: which are kept, how they
-// are protected, and for how long an unlock lasts.
+// Scope: the settings for personal GitHub tokens: a sign-in through the Hub's
+// GitHub App or a pasted token, which are kept, how they are protected, and
+// for how long an unlock lasts.
 import type {
   Account,
   CredentialVault,
@@ -52,6 +53,8 @@ export class CredentialsView {
   readonly #cannotMerge = h("input");
   readonly #minutes = textInput("number");
   readonly #add = button("Test and keep", "button primary");
+  readonly #signIn = button("Sign in with GitHub", "button");
+  readonly #code = h("div", "sign-in-code");
   readonly #addForm: HTMLFormElement;
   readonly #mergeField: HTMLElement;
   #key = "";
@@ -71,15 +74,19 @@ export class CredentialsView {
       "This token has no access to repository contents, so it cannot merge.",
     );
     this.#add.type = "submit";
+    this.#code.setAttribute("aria-live", "polite");
+    this.#signIn.addEventListener("click", () => void this.#signInFlow());
     this.#addForm = h(
       "form",
       "facet-grid",
       h(
         "p",
         "muted",
-        "Use a fine-grained token with write access to issues and pull requests only. It goes to GitHub and never to the Hub. ",
+        "Sign in through the Hub's GitHub App: GitHub shows you as the author, and the sign-in renews itself. Or use a fine-grained token with write access to issues and pull requests only. Either goes to GitHub and never to the Hub. ",
         sourceLink("Create one on GitHub", NEW_TOKEN),
       ),
+      this.#signIn,
+      this.#code,
       field("GitHub token", this.#token),
       field(
         "Owners it answers for",
@@ -122,6 +129,34 @@ export class CredentialsView {
     this.#cannotMerge.checked = false;
   }
 
+  /** Show the code to enter at GitHub, then keep the sign-in with the owners
+   * and dispatch chosen in the form. */
+  async #signInFlow(): Promise<void> {
+    const code = await this.#vault.startSignIn();
+    if (!code) return;
+    this.#code.replaceChildren(
+      h(
+        "p",
+        "",
+        "Enter ",
+        h("strong", "", code.userCode),
+        " at ",
+        sourceLink("github.com/login/device", code.verificationUri),
+        ", then come back here.",
+      ),
+    );
+    const kept = await this.#vault.finishSignIn(code, {
+      owners: this.#owners.value,
+      dispatchTo: this.#dispatchTo.value,
+      cannotMerge: this.#cannotMerge.checked,
+    });
+    this.#code.replaceChildren();
+    if (!kept) return;
+    this.#owners.value = "";
+    this.#dispatchTo.value = "";
+    this.#cannotMerge.checked = false;
+  }
+
   /** Nothing typed may outlive a lock or the page. */
   clear(): void {
     this.#token.value = "";
@@ -145,6 +180,7 @@ export class CredentialsView {
     this.#addForm.hidden = !writable;
     if (!writable) this.clear();
     this.#add.disabled = state.busy;
+    this.#signIn.disabled = state.busy;
     this.#mergeField.hidden = !phone;
     this.#cannotMerge.required = phone;
     this.#renderStatus(state);

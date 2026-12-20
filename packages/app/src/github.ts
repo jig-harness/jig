@@ -2,6 +2,7 @@
 // read and write goes to the fixed API origin below, built from identities
 // and never from a URL the Hub, a record or a comment carries. A redirect is
 // refused, so the credential reaches no other host.
+import { SignInEnded } from "./github-sign-in.ts";
 import { boundedBody, ViewerError } from "./protocol.ts";
 import { utcText, wallNow } from "./wall-time.ts";
 
@@ -26,7 +27,12 @@ export type GitHubFailure =
   | "invalid"
   | "rejected"
   | "not-assignable"
-  | "server-fault";
+  | "server-fault"
+  | "signed-out";
+
+/** The token of a sign-in that renews itself, asked for before each request.
+ * It throws `SignInEnded` once GitHub no longer accepts the sign-in. */
+export type TokenSource = () => Promise<string>;
 
 export class GitHubError extends Error {
   readonly code: GitHubFailure;
@@ -182,7 +188,7 @@ function target(value: unknown, repo: string): GitHubTarget {
 
 /** One credential's calls. The token leaves only in the header of its own requests. */
 export class GitHubDoor {
-  #token: string | undefined;
+  #token: string | TokenSource | undefined;
   readonly #fetch: GitHubFetch;
   readonly #signal: AbortSignal;
   #balance: Balance | undefined;
@@ -190,7 +196,7 @@ export class GitHubDoor {
   #requests = 0;
 
   constructor(
-    token: string,
+    token: string | TokenSource,
     signal: AbortSignal,
     transport: GitHubFetch = (url, init) => fetch(url, init),
   ) {
@@ -201,6 +207,19 @@ export class GitHubDoor {
       this.#token = undefined;
     });
     this.#fetch = transport;
+  }
+
+  /** The token for the next request, renewed first when it is about to end. */
+  async #bearer(): Promise<string | undefined> {
+    const token = this.#token;
+    if (typeof token !== "function") return token;
+    try {
+      return await token();
+    } catch (cause) {
+      if (cause instanceof SignInEnded)
+        throw new GitHubError("signed-out", { cause });
+      throw new GitHubError("unreachable", { cause });
+    }
   }
 
   /** Requests made since the last call of this method. */
@@ -219,6 +238,9 @@ export class GitHubDoor {
       throw new GitHubError("rate-limited", { retryAtMs: this.#heldUntil });
     this.#signal.throwIfAborted();
     const write = method === "POST";
+    const signedIn = typeof this.#token === "function";
+    const token = await this.#bearer();
+    this.#signal.throwIfAborted();
     this.#requests += 1;
     let response: Response;
     try {
@@ -226,7 +248,7 @@ export class GitHubDoor {
         method,
         headers: {
           accept: "application/vnd.github+json",
-          authorization: `Bearer ${this.#token}`,
+          authorization: `Bearer ${token}`,
           "x-github-api-version": "2022-11-28",
           ...(body ? { "content-type": "application/json" } : {}),
         },
@@ -244,6 +266,9 @@ export class GitHubDoor {
       throw new GitHubError("unreachable", { uncertain: write, cause });
     }
     this.#observe(response);
+    // A sign-in that GitHub took back answers 401, and no other token stands in.
+    if (signedIn && response.status === 401)
+      throw new GitHubError("signed-out");
     if (!response.ok) throw this.#held(refusal(response, write));
     return this.#json(response, write);
   }
@@ -468,6 +493,8 @@ const reasons: Record<GitHubFailure, string> = {
   "not-assignable":
     "GitHub did not assign that account. Check who receives dispatched work for this token.",
   "server-fault": "GitHub could not complete the request.",
+  "signed-out":
+    "GitHub no longer accepts your sign-in. Sign in with GitHub again; nothing was sent.",
 };
 
 /** What a failure means, without GitHub's message or the request. */

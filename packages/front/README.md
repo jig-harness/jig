@@ -160,11 +160,41 @@ what it last knew and says from when that is. It connects again by itself.
 - **The address** must be `dashboardOrigin`, or the answer is `421`.
 - **Requests:** the page's files and `POST /feed/*`. The Hub's readiness probe
   and `/mcp` are not reachable.
+- **Signing in to GitHub:** with `githubAppClientId` in `front.json`, the
+  client ID of the Hub's GitHub App, the page can
+  [sign the person in through the App](#sign-in-to-github-through-the-hubs-app).
+  GitHub answers its two sign-in addresses to no web page, so the front passes
+  `POST /github/device/code` and `POST /github/access-token` on to
+  `https://github.com`, only for a person it knows and from `dashboardOrigin`.
+  It names the App itself, passes only the flow's fields both ways, and keeps
+  and logs nothing. The Hub never sees these requests.
 - **Headers:** a short list. `X-Jig-Front-Secret`, `X-Jig-Viewer`, cookies and
   `Authorization` from a browser are dropped. `Origin` and `X-Jig-Csrf` pass
   unchanged, because the Hub refuses a write without them.
 - **Replies** pass as they arrive, with the Hub's own security and cache
   headers. Closing the page ends its waiting request.
+
+## Sign in to GitHub through the Hub's App
+
+A person can sign in to GitHub on the account page instead of making and
+pasting a token. GitHub's device flow shows a code to enter at
+`github.com/login/device`; the page then holds a token that acts as the person,
+limited to what both the person and the App may do, and a refresh token that
+renews it before it ends after eight hours. Both stay in the browser, encrypted
+behind local unlock like a pasted token. Neither the Hub nor the host ever holds
+them. When the person revokes the App's access on GitHub, or the refresh token
+ends, every act stops and asks to sign in again; no other token stands in.
+
+The owner sets it up once:
+
+1. In the settings of the App the Hub already uses, turn on **Enable Device
+   Flow**, and keep **Expire user authorization tokens** on. The App needs
+   Issues *read and write*, and Pull requests *read and write* for answers on
+   pull requests.
+2. Add `"githubAppClientId": "<the App's client ID>"` to `front.json` and restart
+   the front. The client ID is public; the App's private key stays where it is.
+
+Without it the page offers the pasted token only, which keeps working.
 
 The front does not decide who may see what. That is the Hub's grant, and
 `revoke hub.json viewer <viewer>` ends it at once.
