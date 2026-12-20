@@ -94,17 +94,6 @@ function toRetry(
   return { pending, waiting };
 }
 
-function gapOf(
-  since: number,
-  floor: number,
-  capped: boolean,
-  failures: number,
-) {
-  if (since < floor) return "delivery-log-expired";
-  if (capped) return "delivery-log-page-limit";
-  return failures > 0 ? "redelivery-failed" : undefined;
-}
-
 /** Add a page without counting an overlapping delivery twice or accepting
  * a page that would make the cutoff unsafe. */
 function appendPage(
@@ -123,6 +112,14 @@ function appendPage(
   return "more";
 }
 
+type LogScan =
+  | {
+      readonly kind: "read";
+      readonly entries: readonly DeliveryEntry[];
+      readonly capped: boolean;
+    }
+  | { readonly kind: "held"; readonly waitMs: number | null };
+
 export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
   const { clock, log, serving, repositoryId, onDefect } = options;
   const stopping = new AbortController();
@@ -132,7 +129,7 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
 
   /** Read the log in delivery order, including newer outcomes that may settle
    * an older original. A page limit is an explicit coverage gap. */
-  async function readLog(since: number) {
+  async function readLog(since: number): Promise<LogScan> {
     const entries: DeliveryEntry[] = [];
     const seen = new Set<number>();
     let cursor: string | null = null;
@@ -140,18 +137,19 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
       const result = await log.list(cursor, signal);
       if (!result.ok) {
         report(result.failure.code);
-        return { waitMs: result.failure.waitMs };
+        return { kind: "held", waitMs: result.failure.waitMs };
       }
       const pageEnd = appendPage(entries, seen, result.value.entries, since);
       if (pageEnd === "invalid") {
         report("unordered-delivery-log");
-        return { waitMs: null };
+        return { kind: "held", waitMs: null };
       }
-      if (pageEnd === "reached") return { entries, capped: false };
+      if (pageEnd === "reached")
+        return { kind: "read", entries, capped: false };
       cursor = result.value.next;
-      if (cursor === null) return { entries, capped: false };
+      if (cursor === null) return { kind: "read", entries, capped: false };
     }
-    return { entries, capped: true };
+    return { kind: "read", entries, capped: true };
   }
 
   async function redeliver(
@@ -180,22 +178,25 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
     return undefined;
   }
 
-  /** Advance only after both parts of the inventory are read, if the log
-   * could not account for the whole interval. */
-  let scanThrough: number | undefined;
+  // Freeze the cutoff at the beginning of a full read. New failures keep
+  // coming in while a scan runs or retries settle.
+  let gapScan: { through: number; complete: boolean } | undefined;
 
-  async function finish(cutoff: number, gap: string | undefined) {
-    if (gap !== undefined) {
-      report(gap);
-      scanThrough ??= cutoff;
-      if (!(await options.scanRepository(signal))) return;
-      cutoff = scanThrough;
-      scanThrough = undefined;
+  async function scanGap(cutoff: number, reason: string | undefined) {
+    if (!gapScan && reason !== undefined) {
+      report(reason);
+      gapScan = { through: cutoff, complete: false };
     }
-    if (!signal.aborted && serving()) {
-      if (!(await options.advance(cutoff)).ok)
-        report("repair-checkpoint-refused");
-    }
+    if (gapScan && !gapScan.complete)
+      gapScan.complete = await options.scanRepository(signal);
+  }
+
+  async function advance(since: number, cutoff: number) {
+    if (gapScan && !gapScan.complete) return;
+    if (!gapScan && cutoff - since < CHECKPOINT_MS) return;
+    if (signal.aborted || !serving()) return;
+    if ((await options.advance(cutoff)).ok) gapScan = undefined;
+    else report("repair-checkpoint-refused");
   }
 
   async function pass(): Promise<number | null> {
@@ -206,25 +207,23 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
     const cutoff = now - LOG_SETTLE_MS;
     const floor = now - RETENTION_MS;
     const page = await readLog(Math.max(since, floor));
-    if (!("entries" in page)) return page.waitMs;
-    const failures = collect(page.entries, repositoryId, cutoff);
+    if (page.kind === "held") return page.waitMs;
+
+    const gap =
+      since < floor
+        ? "delivery-log-expired"
+        : page.capped
+          ? "delivery-log-page-limit"
+          : undefined;
+    await scanGap(cutoff, gap);
+    const through = gapScan?.through ?? cutoff;
+    const failures = collect(page.entries, repositoryId, through);
     const { pending, waiting } = toRetry(failures, now, options.lastAttempt);
     if (pending.length > 0) return await redeliver(pending);
     if (waiting) return null;
-
-    const gap = gapOf(since, floor, page.capped, failures.length);
-    if (
-      gap !== undefined ||
-      scanThrough !== undefined ||
-      cutoff - since >= CHECKPOINT_MS
-    )
-      await finish(
-        cutoff,
-        gap ??
-          (scanThrough === undefined
-            ? undefined
-            : "delivery-gap-scan-incomplete"),
-      );
+    if (!gapScan && failures.length > 0)
+      await scanGap(through, "redelivery-failed");
+    await advance(since, through);
     return null;
   }
 
