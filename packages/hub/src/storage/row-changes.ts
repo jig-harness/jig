@@ -7,6 +7,9 @@ import { canonicalJson, parseStoredJson } from "./records.ts";
 const tables = [
   "access_revision",
   "propagation",
+  "credential",
+  "host_profile",
+  "incarnation_history",
   "owner_lease",
   "work_order",
   "offer",

@@ -36,6 +36,12 @@ function digest(value: unknown): string {
     throw new ConfigurationError("Invalid digest");
   return value;
 }
+/** The host packages the release manifest lists beside this Hub. */
+function digests(value: unknown): readonly string[] {
+  if (!Array.isArray(value) || value.length > 64)
+    throw new ConfigurationError("Invalid package digests");
+  return value.map(digest);
+}
 function address(value: unknown, listener: HubListener) {
   exact(value, ["hostname", "port"]);
   const { hostname, port } = value;
@@ -70,6 +76,7 @@ function readBase(input: unknown) {
     "listeners",
     "shutdownMs",
     "expectedPackageDigest",
+    "compatiblePackageDigests",
     "expectedManifestDigest",
     "relayPath",
     "expectedRelayDigest",
@@ -112,6 +119,7 @@ function readBase(input: unknown) {
     },
     expectedManifestDigest,
     expectedPackageDigest: digest(input.expectedPackageDigest),
+    compatiblePackageDigests: digests(input.compatiblePackageDigests),
     expectedRelayDigest: digest(input.expectedRelayDigest),
     relayPath: path(input.relayPath),
     shutdownMs,

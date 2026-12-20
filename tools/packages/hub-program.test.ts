@@ -116,7 +116,7 @@ const postgres = process.env.JIG_HUB_POSTGRES_TEST_URL;
 test.skipIf(!postgres)(
   "open Relay, try login and work, stop during a held request and restart",
   async () => {
-    await withProgram(async ({ config, run, serve }) => {
+    await withProgram(async ({ config, run, serve, enrollment }) => {
       run("provision");
       const anchor = await provisionAnchor(postgres ?? "");
       writeFileSync(config.recoveryUrlFile, anchor.writer);
@@ -263,8 +263,22 @@ test.skipIf(!postgres)(
       // Every start that reaches the listeners fenced the anchor once; the two
       // refused starts above never touched it.
       expect(await readFenceToken(postgres ?? "")).toBe(2);
-      await serve(({ feed }) => ready(feed));
-      expect(await readFenceToken(postgres ?? "")).toBe(3);
+      await serve(async ({ feed, host }) => {
+        await ready(feed);
+        // A host enrolled on a database that already served one Hub.
+        await enrollment(host).walk();
+      });
+      await serve(async ({ host }) => {
+        const programs = enrollment(host);
+        expect(await programs.administer(["hosts"])).toMatchObject([
+          { status: "revoked" },
+        ]);
+        await programs.join();
+        expect(await programs.host("status")).toMatchObject({
+          grantRevision: 1,
+        });
+      });
+      expect(await readFenceToken(postgres ?? "")).toBe(4);
       // Another hub's start moves the fence: this one can no longer decide,
       // so it must stop answering as ready before any request finds out.
       await serve(async ({ feed }) => {
@@ -277,7 +291,7 @@ test.skipIf(!postgres)(
         expect(reply.status).toBe(503);
         expect(reply.bytes.toString()).toBe("not ready");
       });
-      expect(await readFenceToken(postgres ?? "")).toBe(5);
+      expect(await readFenceToken(postgres ?? "")).toBe(6);
       // A local write lock is available again. No acknowledged recovery entry
       // authorizes this checkpoint, so the next start has to refuse it.
       {
@@ -290,5 +304,5 @@ test.skipIf(!postgres)(
       run("start", {}, "recovery-unsafe");
     });
   },
-  45000,
+  90000,
 );
