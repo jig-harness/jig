@@ -11,7 +11,6 @@ import {
 } from "@jig/protocol/worker-files";
 import { prepareWorkspace, removeTree } from "./dependencies.ts";
 import type { Grant } from "./hub.ts";
-import type { Issue } from "./issue.ts";
 import { ProgramFailed, runTool } from "./process.ts";
 import { readSetup } from "./setup.ts";
 import type { Offer } from "./slot.ts";
@@ -33,6 +32,12 @@ export const workspaceDigest = (repo: string, baseSha: string): string =>
       repo,
     }),
   );
+
+/** What an order's snapshot says of the work beside its identity. */
+export type Evidence = Pick<
+  WorkerSnapshotFile,
+  "tracker" | "pr" | "threads" | "failedChecks"
+>;
 
 /** `registries` are those the host's owner added for the repository. */
 export function attemptWorkspace(
@@ -80,7 +85,7 @@ export function attemptWorkspace(
       name: string,
       offer: Offer,
       grant: Grant,
-      issue: Issue,
+      evidence: Evidence,
       now: number,
     ) {
       const snapshot: WorkerSnapshotFile = {
@@ -90,19 +95,22 @@ export function attemptWorkspace(
         evidenceRevision: grant.evidenceRevision,
         authorityGeneration: grant.authorityGeneration,
         observedAtMs: now,
-        tracker: issue,
+        ...evidence,
       };
       if (!isWorkerSnapshotFile(snapshot))
-        throw new ProgramFailed("The issue does not fit a worker's snapshot");
+        throw new ProgramFailed(
+          "The evidence does not fit a worker's snapshot",
+        );
       const body = JSON.stringify(snapshot);
       const snapshotRef = `snapshots/${name}.json`;
       writeFileSync(join(root, snapshotRef), body, { flag: "wx", mode: 0o444 });
-      return {
+      const delivery = {
         mode: "file-ref" as const,
         snapshotDigest: sha256(body),
         evidenceRevision: grant.evidenceRevision,
         snapshotRef,
       };
+      return { snapshot, delivery };
     },
 
     async remove(): Promise<void> {

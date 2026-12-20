@@ -90,6 +90,7 @@ async function keep(
         protectedGlobs: ["sensitive/**"],
       },
     },
+    points: [],
     checks: [],
     mergeable: "MERGEABLE",
     mergeState: "CLEAN",
