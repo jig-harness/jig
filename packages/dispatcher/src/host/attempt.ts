@@ -208,7 +208,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     }
   }
 
-  async function claim(offer: Offer): Promise<Grant | undefined> {
+  async function claim(offer: Offer) {
     const { offerId, workId, evaluationGeneration, grantRevision } = offer;
     const asked = {
       idempotencyKey: `claim:${randomId()}`,
@@ -223,11 +223,13 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
   }
 
   /** Ask for a claim that is on disk, as often as it takes: until the hub
-   * answers, nobody knows whether this host holds the work. */
+   * answers, nobody knows whether this host holds the work. While the hub reads
+   * a source again, as it does after each of its starts, it refuses a claim
+   * that rests on that source and later serves the same offer again. */
   async function askClaim(
     offer: Offer,
     asked: Parameters<HostHub["claim"]>[0],
-  ): Promise<Grant | undefined> {
+  ): Promise<Grant | "refused" | "refused-for-now"> {
     try {
       const grant = await untilAnswered(() => hub.claim(asked), shutdown);
       slot.write({ phase: "granted", offer, grant });
@@ -237,7 +239,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
       if (!(error instanceof HubRefusal) || mayAnswerLater(error)) throw error;
       log("claim-refused", { workId: offer.workId, code: error.code });
       slot.clear();
-      return undefined;
+      return error.code === "stale-revision" ? "refused-for-now" : "refused";
     }
   }
 
@@ -585,16 +587,16 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     async take(
       offer: Offer,
       onRunning: (renewNow: () => void) => void,
-    ): Promise<boolean> {
+    ): Promise<"done" | "refused" | "refused-for-now"> {
       const against = await obstacle(offer);
       const { ledger } = ports;
       if (against || !ledger) {
         log("not-claimed", { workId: offer.workId, reason: against });
-        return false;
+        return "refused";
       }
-      if (shutdown.aborted || config.isPaused()) return false;
+      if (shutdown.aborted || config.isPaused()) return "refused";
       const grant = await claim(offer);
-      if (!grant) return false;
+      if (typeof grant === "string") return grant;
       const ended = new AbortController();
       const { signal } = ended;
       const stop = (why: CancelReason) => {
@@ -619,7 +621,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
         }
       }
       await release(offer, grant, reason);
-      return true;
+      return "done";
     },
 
     askClaim,

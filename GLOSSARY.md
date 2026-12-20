@@ -1017,12 +1017,13 @@ make, use the entry's term instead.
   candidates: the hub deletes one after a direct read confirms it is gone, or
   when the source has signed a snapshot of the whole scope without it.
   See [inventory and scoped reads](design/hub-storage/README.md#inventory-and-scoped-reads).
-- <a id="contract-input-set"></a>**Contract input set** — the versioned
+- <a id="contract-input-set"></a>**Contract input set** — the
   list of reconciled documents, schemas, examples, storage files and
   regression cases that shared validators and clients are generated from,
-  each with its digest, recorded beside the decisions taken on them:
-  deferrals with the measure each withholds, unsupported measures,
-  required workflows and settled conflicts. See
+  with one recorded digest per source file and a digest for the inventory
+  and decisions. The decisions cover deferrals, unsupported measures,
+  required workflows and settled conflicts. The gate derives a snapshot
+  identifier from the recorded digests. See
   [the hosted hub's input set](design/hub-protocol/contract-inputs.json).
 - <a id="contract-freeze-gate"></a>**Contract freeze gate** — the check that
   blocks generating shared contracts until the *contract input set* is

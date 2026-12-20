@@ -13,13 +13,7 @@ import {
 } from "../../design/hub-storage/check-fact-matrix.ts";
 import { EVENT_FAMILIES } from "../../design/hub-storage/families.ts";
 import { isRecord } from "../../lib/record.ts";
-import {
-  baseInputSet,
-  type InputSet,
-  PAGE_CASES,
-  staleFields,
-  versionProblems,
-} from "./hub-freeze-inputs.ts";
+import { type InputSet, PAGE_CASES, staleFields } from "./hub-freeze-inputs.ts";
 import {
   caseIds,
   loadPageCases,
@@ -754,11 +748,7 @@ export function checkConflicts(set: InputSet): string[] {
 }
 
 /** Checks b to g over the tree at `root`. */
-export function checkFreezeInputs(
-  root: string,
-  set: InputSet,
-  env: Record<string, string | undefined> = process.env,
-): string[] {
+export function checkFreezeInputs(root: string, set: InputSet): string[] {
   const registry: unknown = JSON.parse(
     read(root, "design/hub-protocol/schemas/registry.json"),
   );
@@ -776,7 +766,6 @@ export function checkFreezeInputs(
     ...checkPageHandoff(root, set),
     ...checkWorkflows(root, set),
     ...checkConflicts(set),
-    ...versionProblems(set, baseInputSet(root, env)),
     ...staleFields(root, set),
   ];
 }
