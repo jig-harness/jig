@@ -171,7 +171,9 @@ one can use `jig`.
   verify, takes the trusted key and the tools from the installation record,
   and replaces the record only after the signature, the sequence, the
   program's digest and every plugin tree match the new manifest. An
-  interrupted upgrade leaves the earlier set. A plugin that a marketplace
+  interruption before the record changes leaves the earlier set. After
+  the record changes, repeat the upgrade with the same release to finish
+  refreshing the machine files. A plugin that a marketplace
   update changed under it is not the tested one: the upgrade exits 4 and the
   earlier set stays in force. No timer runs an upgrade; run it by hand.
 - **`jig uninstall --machine`** previews removing the collection job and its
@@ -182,9 +184,9 @@ one can use `jig`.
 - **`jig doctor`** checks the installed set and the machine, each check
   passing, failing, warning or skipped with the command that fixes it: the
   installation record, the signed manifest and the program; each tool's
-  program and plugin (including the copy the tool itself loads, which a
-  marketplace update leaves beside the tested one); Claude Code's project-
-  and local-scope installs of the plugin; Bun against the version Jig tests;
+  program and plugin, and the active copy where the tool can list it; Claude
+  Code's project- and local-scope installs of the plugin; the wrapper's Bun
+  path, without executing it;
   the `jig` command and its launcher copy; the Codex hook's entry and files;
   the collection job, the program it runs and its registry; and the audit's
   [configuration fit](skills/audit/README.md#what-it-does) of the repository,

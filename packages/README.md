@@ -110,7 +110,7 @@ published yet, and no skill starts it yet.
 | `jig install ...` | Installs a release after checking its signature, then refreshes the machine files (below). `--bun <path>` names the Bun the `jig` command on `PATH` runs. |
 | `jig uninstall [--machine] [--yes]` | Says what removal would do; with `--machine --yes` it removes the gc job, the `jig` command and the Codex hook. The installed harness stays. |
 | `jig upgrade --release <folder> [--tool id=root,program]... [--bun path] [--json]` | Installs a newer release signed by the recorded key (the key, git, forges, dependency names and tools come from the record), then refreshes the machine files. Refuses with 4 when the installed set does not verify. |
-| `jig doctor [--json]` | Checks the harness, each tool's program and plugin (including which copy the tool loads), Claude scopes, Bun, the `jig` command, the Codex hook, the gc job and the config fit. Exit 0 healthy, 1 failing check, 4 when the installed set is not the tested one. |
+| `jig doctor [--json]` | Checks the harness, each tool's program and plugin (including the active copy where the tool can list it), Claude scopes, Bun, the `jig` command, the Codex hook, the gc job and the config fit. Exit 0 healthy, 1 failing check, 4 when the installed set is not the tested one. |
 | `jig status [--json]` | The daily job's state: where, schedule, next run, last receipt. |
 | `jig receipts gc [<date> or <run id>]` | Lists the collection receipts, or prints one. |
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |

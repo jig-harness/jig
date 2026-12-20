@@ -1,7 +1,6 @@
 // Scope: the doctor's checks of what is installed beside the record: the
 // project- and local-scope installs of the plugin in Claude Code, the `jig`
 // command on PATH with its Bun and launcher copy, and the Codex hook.
-import { spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import {
@@ -128,33 +127,19 @@ export function scopesCheck(record: InstallationRecord): DoctorCheck {
 const repairFix = (record: InstallationRecord, bun?: string): string =>
   `${record.harness.path} upgrade --release <the folder of release ${record.sequence}>${bun === undefined ? "" : ` --bun ${bun}`}`;
 
-/** The Bun the command runs: it is a program at a trusted path and at least the tested version. */
+/** Checks the interpreter path without executing a program named by a script. */
 function bunCheck(bun: string | null, fix: string): DoctorCheck {
   const id = "bun";
   if (bun === null)
     return check(id, "fail", "cannot read the Bun the jig script runs", fix);
   const unsafe = bunProblem(bun);
-  if (unsafe !== undefined) return check(id, "fail", unsafe, fix);
-  const asked = spawnSync(bun, ["--version"], {
-    encoding: "utf8",
-    timeout: 30_000,
-  });
-  if (asked.error !== undefined || asked.status !== 0)
-    return check(
-      id,
-      "fail",
-      `${bun} does not run: ${asked.error?.message ?? (asked.stderr.trim().slice(-300) || `exit ${asked.status ?? asked.signal}`)}`,
-      fix,
-    );
-  const version = asked.stdout.trim();
-  return compareVersions(version, TESTED_BUN) >= 0
-    ? check(id, "pass", `Bun ${version} at ${bun}`)
-    : check(
+  return unsafe === undefined
+    ? check(
         id,
-        "fail",
-        `Bun ${version} at ${bun} is older than ${TESTED_BUN}, the version Jig tests`,
-        fix,
-      );
+        "pass",
+        `the wrapper names an executable at ${bun}; version not probed`,
+      )
+    : check(id, "fail", unsafe, fix);
 }
 
 /** The `jig` command: its script is Jig's, runs this harness's launcher copy, and that copy is current. */
