@@ -333,6 +333,19 @@ test("durable wish survives restart and can be withdrawn after the comparison mo
     stage: "ended",
     endReason: "hub-restored",
   });
+  expect((await firstControl(hub, await browser(hub))).waitsFor).toContain(
+    "evidence",
+  );
+  scratch.advance(1_000);
+  await keep(hub, scratch.clock.now(), { paths: [PROTECTED] });
+  const refreshed = await firstControl(hub, {
+    ...(await browser(hub)),
+    ...DESKTOP,
+  });
+  expect(refreshed).toMatchObject({
+    button: "merge",
+    protectedPaths: { paths: [PROTECTED] },
+  });
 });
 
 test("bounded controls show missing evidence and count protected paths", async () => {

@@ -59,12 +59,18 @@ export interface PullCheck {
 }
 
 export interface PullReadinessFacts {
-  /** Supplied only by a complete governed changed-file read. */
+  /** Null when the governed comparison could not be read in full. */
   readonly changedFiles?: {
     readonly headSha: string;
     readonly baseSha: string;
     readonly paths: readonly string[];
-  };
+    readonly files?: readonly {
+      readonly path: string;
+      readonly previousPath?: string;
+      readonly additions: number;
+      readonly deletions: number;
+    }[];
+  } | null;
   readonly policy: MergePolicy | null;
   readonly checks: readonly PullCheck[] | null;
   readonly mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN" | null;
@@ -74,6 +80,8 @@ export interface PullReadinessFacts {
 }
 
 export interface PullJudgment {
+  readonly changedFiles?: NonNullable<PullReadinessFacts["changedFiles"]>;
+  readonly jigReview?: "satisfied" | "pending" | "none";
   readonly files?: MergeFileEvidence;
   readonly reasons: readonly MergeReason[];
   readonly checks: "queued" | "failed" | "passed" | null;

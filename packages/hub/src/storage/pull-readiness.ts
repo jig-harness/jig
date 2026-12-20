@@ -23,6 +23,14 @@ import type {
 const FAMILY = "pull-readiness";
 const FRESH_MS = 120_000;
 
+const generationOf = (db: Queries) =>
+  Number(
+    first<{ generation: bigint }>(
+      db,
+      sql`SELECT generation FROM instance_root WHERE singleton=1`,
+    )?.generation ?? 0,
+  );
+
 export function recordPullReadiness(
   db: Queries,
   input: TrustedReadCommit,
@@ -61,6 +69,7 @@ export function recordPullReadiness(
     binding: target,
     occurredAtMs: observedAtMs,
     body: {
+      authorityGeneration: generationOf(db),
       evidenceRevision: decidingRevision(db, partition),
       expiresAtMs,
       facts: pullReadiness,
@@ -82,6 +91,7 @@ function recordedVerdict(
   const gap = latestEvent(db, partition, "coverage-gap", target);
   const { expiresAtMs, verdict } = event.body;
   if (
+    event.body.authorityGeneration !== generationOf(db) ||
     event.body.evidenceRevision !== evidenceRevision ||
     verification !== "current" ||
     item.readinessExpiresAtMs !== expiresAtMs ||
@@ -96,7 +106,7 @@ function recordedVerdict(
   const { reasons, checks } = verdict as PullJudgment;
   return {
     checkedAtMs: event.occurredAtMs,
-    ...filesOf(event.body.facts, item),
+    ...fileAndReviewFacts(event.body.facts, item),
     reasons: Array.isArray(reasons)
       ? MERGE_REASONS.filter((reason) => reasons.includes(reason))
       : ["evidence"],
@@ -107,24 +117,36 @@ function recordedVerdict(
   };
 }
 
-function filesOf(
+function fileAndReviewFacts(
   value: unknown,
   item: SourceItemView,
-): Pick<PullJudgment, "files"> {
+): Pick<PullJudgment, "changedFiles" | "files" | "jigReview"> {
   const facts = value as PullReadinessFacts | undefined;
-  const policy = facts?.policy?.dashboardMerge;
+  const policy = facts?.policy;
+  const review = policy
+    ? {
+        jigReview:
+          policy.reviewWitness === null
+            ? ("none" as const)
+            : facts?.reviewedHead
+              ? ("satisfied" as const)
+              : ("pending" as const),
+      }
+    : {};
   const changed = facts?.changedFiles;
   if (
-    !policy ||
     !changed ||
     changed.headSha !== item.headSha ||
     changed.baseSha !== item.baseSha ||
-    !Array.isArray(changed.paths) ||
-    !Array.isArray(policy.protectedGlobs) ||
-    typeof policy.checkRequired !== "boolean"
+    !Array.isArray(changed.paths)
   )
-    return {};
-  return { files: { ...policy, paths: changed.paths } };
+    return review;
+  const dashboard = policy?.dashboardMerge;
+  return {
+    ...review,
+    changedFiles: changed,
+    ...(dashboard ? { files: { ...dashboard, paths: changed.paths } } : {}),
+  };
 }
 
 export const pullJudgment = (

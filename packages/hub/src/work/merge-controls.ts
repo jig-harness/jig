@@ -122,9 +122,7 @@ export function evaluateMergeControls(
   full: boolean,
 ): Controls {
   const paths = protectedPaths(input.files);
-  const waits = new Set<MergeWait>(
-    input.reasons.map((reason) => (reason === "review" ? "approval" : reason)),
-  );
+  const waits = new Set<MergeWait>(input.reasons);
   if (!paths && !input.closed) waits.add("evidence");
   const why = unavailable(input, paths?.paths ?? []);
   const usable = why === undefined || why === "protected-paths";
