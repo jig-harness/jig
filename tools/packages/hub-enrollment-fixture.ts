@@ -135,6 +135,8 @@ export async function openHub(
     readonly dashboardOrigin?: string;
     /** The page's files, as the Hub loads them from the built app. */
     readonly relay?: ReadonlyMap<string, Uint8Array>;
+    /** The label that makes this Hub offer an issue by itself. */
+    readonly githubPickupLabel?: string;
   } = {},
 ) {
   const { dashboardOrigin = ORIGIN } = options;
@@ -189,6 +191,7 @@ export async function openHub(
         : {}),
       ...(options.repositories ? { repositoryOf } : {}),
       offeredTarget: options.offeredTarget ?? hub.offeredTarget,
+      githubPickupLabel: options.githubPickupLabel,
     };
     const identity = await createHubIdentity(identityOptions);
     const hostOffers = hostFeed(identityOptions);

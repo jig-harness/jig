@@ -1,5 +1,5 @@
 // Scope: the two personal writes Relay makes from the browser (OP-VIEW-14):
-// an answer to a parked question and the assignment that dispatches an issue.
+// an answer to a parked question and the tracker change that dispatches an issue.
 // Each is prepared, confirmed by the person and checked again in full just
 // before its one write. Nothing is retried, and a write with no answer is
 // read back before another attempt.
@@ -21,6 +21,7 @@ import {
   GitHubError,
   type GitHubTarget,
   gitHubReason,
+  isGitHubRepositoryId,
   sameLogin,
 } from "./github.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
@@ -97,6 +98,7 @@ export interface PreparedAnswer extends Prepared {
 export interface PreparedDispatch extends Prepared {
   readonly kind: "dispatch";
   readonly row: ViewerRowUpdate;
+  readonly place: Place;
 }
 export type PreparedWrite = PreparedAnswer | PreparedDispatch;
 
@@ -122,7 +124,8 @@ function isPlace(value: unknown): value is Place {
     typeof read.repo === "string" &&
     typeof read.number === "number" &&
     typeof read.id === "string" &&
-    typeof read.pull === "boolean"
+    typeof read.pull === "boolean" &&
+    (read.pickup === undefined || isPickup(read.pickup))
   );
 }
 
@@ -198,7 +201,7 @@ function answerRecord(write: string): string | undefined {
 function attemptPlace(attempt: PreparedWrite): Place | undefined {
   if (attempt.kind === "answer")
     return attempt.item.decision ? placeOf(attempt.item.decision) : undefined;
-  return attempt.row.issueRef ? issuePlace(attempt.row.issueRef) : undefined;
+  return attempt.place;
 }
 
 function recoveryOf(attempt: PreparedWrite): Recovery | undefined {
@@ -243,6 +246,7 @@ function restoredAttempt(recovery: Recovery): PreparedWrite {
     : {
         ...base,
         kind: "dispatch",
+        place: recovery.place,
         row: {} as unknown as ViewerRowUpdate,
       };
 }
@@ -332,7 +336,54 @@ const earlierWarnings = {
     "Your earlier answer came before this question was asked, so it does not count here.",
 };
 
-type Place = { repo: string; number: number; id: string; pull: boolean };
+type Pickup = { repositoryId: string; label: string };
+type Place = {
+  repo: string;
+  number: number;
+  id: string;
+  pull: boolean;
+  pickup?: Pickup;
+};
+function isPickup(value: unknown): value is Pickup {
+  if (typeof value !== "object" || value === null) return false;
+  const { repositoryId, label } = value as Record<string, unknown>;
+  return (
+    isGitHubRepositoryId(repositoryId) &&
+    typeof label === "string" &&
+    label.length > 0 &&
+    Array.from(label).length <= 64
+  );
+}
+
+/** GitHub intake uses the repository database ID and the issue number. */
+export function hostedIssue(row: ViewerRowUpdate): boolean {
+  const ref = row.issueRef;
+  return (
+    !!ref &&
+    ref.trackerInstanceId === "github.com" &&
+    isGitHubRepositoryId(ref.namespace) &&
+    ref.issueId === ref.issueKey &&
+    row.workId === `issue:github.com:${ref.namespace}:${ref.issueId}`
+  );
+}
+
+function dispatchPlace(
+  row: ViewerRowUpdate,
+  label?: string,
+): Place | undefined {
+  const ref = row.issueRef;
+  if (!ref) return undefined;
+  if (!hostedIssue(row)) return issuePlace(ref);
+  const number = issueNumber(ref);
+  if (!label || number === undefined) return undefined;
+  return {
+    repo: row.repoId,
+    number,
+    id: ref.issueId,
+    pull: false,
+    pickup: { repositoryId: ref.namespace, label },
+  };
+}
 
 function refuse(reason: string): never {
   throw new WriteRefusal(reason);
@@ -371,21 +422,37 @@ function sameIssue(a: IssueDependencyRef, b: IssueDependencyRef): boolean {
   );
 }
 
-/** The dependencies the committed view cannot show as done. */
+/**
+ * The dependencies that still stand in the way. The Hub's feed drops an issue
+ * that closes and still names it here, so for a hosted issue only a row that is
+ * there blocks. GitHub's own list is read before every write and settles the rest.
+ */
 function openDependencies(row: ViewerRowUpdate, state: LiveState): string[] {
   if (!row.blockedBy?.length) return [];
+  const hosted = hostedIssue(row);
   const rows = [...(state.view?.rows.values() ?? [])];
   return row.blockedBy
-    .filter(
-      (ref) =>
-        !rows.some(
-          ({ issueRef, workflowState }) =>
-            workflowState === "done" &&
-            issueRef !== undefined &&
-            sameIssue(issueRef, ref),
-        ),
-    )
+    .filter((ref) => {
+      const known = rows.filter(
+        ({ issueRef }) => issueRef !== undefined && sameIssue(issueRef, ref),
+      );
+      return hosted
+        ? known.some(({ state }) => state !== "closed")
+        : !known.some(({ workflowState }) => workflowState === "done");
+    })
     .map(({ issueKey }) => issueKey);
+}
+
+/**
+ * Whether the Hub could offer this issue. A failed attempt that may be tried
+ * again leaves its host on the row; one that published links its pull request.
+ */
+function hostedWaiting(row: ViewerRowUpdate): boolean {
+  return (
+    row.state === "waiting" &&
+    (!row.hostId || !row.linkedPulls?.length) &&
+    !row.blockerKinds?.includes("human-decision")
+  );
 }
 
 function activeWork(row: ViewerRowUpdate): string | undefined {
@@ -402,9 +469,27 @@ function activeWork(row: ViewerRowUpdate): string | undefined {
     row.linkedPulls?.some(({ state }) => state === "open")
   )
     return "Work on this issue has already started.";
-  return row.workflowState === "queued" || row.workflowState === "backlogged"
-    ? undefined
-    : "This issue is not waiting to start.";
+  const waiting = hostedIssue(row)
+    ? hostedWaiting(row)
+    : row.workflowState === "queued" || row.workflowState === "backlogged";
+  return waiting ? undefined : "This issue is not waiting to start.";
+}
+
+function hostedDispatchFault(
+  row: ViewerRowUpdate,
+  state: LiveState,
+): string | undefined {
+  const { authority } = state;
+  if (!authority?.capabilities.includes("work.operate"))
+    return "Your Hub grant does not allow dispatch.";
+  if (!authority.githubPickupLabel)
+    return "The Hub has no GitHub pickup label configured.";
+  if (!row.issueLabels) return "Issue labels are unknown.";
+  if (row.issueLabels.includes("jig:hold"))
+    return "A stop or hold is active on this issue.";
+  return row.issueLabels.includes(authority.githubPickupLabel)
+    ? "This issue already has the pickup label."
+    : undefined;
 }
 
 /** Why the Hub's evidence does not let this issue be dispatched. */
@@ -415,7 +500,10 @@ export function dispatchFault(
   const { issueRef } = row;
   if (!issueRef || issueRef.issueKey !== row.issueKey)
     return "This issue's identity is not verified.";
-  if (!issuePlace(issueRef))
+  const hosted = hostedIssue(row);
+  const hostedFault = hosted ? hostedDispatchFault(row, state) : undefined;
+  if (hostedFault) return hostedFault;
+  if (!dispatchPlace(row, state.authority?.githubPickupLabel))
     return "Dispatch from the browser supports GitHub issues only.";
   if (row.blockedBy === undefined) return "Dependencies are unknown.";
   const open = openDependencies(row, state);
@@ -424,6 +512,7 @@ export function dispatchFault(
     return "A dependency still blocks this issue.";
   const active = activeWork(row);
   if (active) return active;
+  if (hosted) return undefined;
   if (row.assignee === undefined) return "Assignment is unknown.";
   return row.assignee === null
     ? undefined
@@ -731,9 +820,13 @@ export class PersonalWrites {
   async #target(place: Place, account: Account): Promise<GitHubTarget> {
     const live = await (place.pull
       ? account.door.pull(place.repo, place.number)
-      : account.door.issue(place.repo, place.number));
+      : account.door.issue(
+          place.repo,
+          place.number,
+          place.pickup?.repositoryId,
+        ));
     if (
-      !live.ids.includes(place.id) ||
+      (!place.pickup && !live.ids.includes(place.id)) ||
       live.number !== place.number ||
       live.repo.toLowerCase() !== place.repo.toLowerCase()
     )
@@ -790,18 +883,31 @@ export class PersonalWrites {
     const subject = this.dispatchSubject(row);
     const place = this.#eligible(row, row);
     const account = this.#account(place.repo);
-    const to =
-      account.dispatchTo ||
-      refuse("Add who receives dispatched work to this token first.");
+    const { pickup } = place;
+    const to = pickup
+      ? undefined
+      : account.dispatchTo ||
+        refuse("Add who receives dispatched work to this token first.");
     account.door.takeCount();
     const { row: fresh } = await this.#viewer.show(row.workId, signal);
     this.#eligible(fresh, row);
     await this.#actor(account, confirm);
     const live = await this.#target(place, account);
     if (!live.open) refuse("This issue is closed.");
-    if (live.assignees.length)
+    if (
+      pickup &&
+      (live.labels?.includes(pickup.label) || live.labels?.includes("jig:hold"))
+    )
+      refuse("GitHub already shows the pickup label or a hold.");
+    if (!pickup && live.assignees.length)
       refuse(`Already assigned to ${live.assignees.join(", ")}.`);
-    if ((await account.door.openBlockers(place.repo, place.number)) > 0)
+    if (
+      (await account.door.openBlockers(
+        place.repo,
+        place.number,
+        pickup?.repositoryId,
+      )) > 0
+    )
       refuse("GitHub lists an open dependency for this issue.");
     this.#eligible(this.#viewer.state.view?.rows.get(row.workId), row);
     return {
@@ -809,8 +915,9 @@ export class PersonalWrites {
       subject,
       sender: senderOf(account),
       row,
+      place,
       target: `${place.repo} #${place.number}`,
-      write: `Assign ${to}`,
+      write: pickup ? `Add label ${pickup.label}` : `Assign ${to}`,
       warning: undefined,
       requests: account.door.takeCount(),
     };
@@ -828,7 +935,7 @@ export class PersonalWrites {
     const fault = dispatchFault(now, this.#viewer.state);
     if (fault) refuse(fault);
     return (
-      issuePlace(now.issueRef) ??
+      dispatchPlace(now, this.#viewer.state.authority?.githubPickupLabel) ??
       refuse("Dispatch from the browser supports GitHub issues only.")
     );
   }
@@ -894,6 +1001,12 @@ export class PersonalWrites {
     try {
       if (prepared.kind === "answer")
         url = await door.postComment(place.repo, place.number, prepared.write);
+      else if (place.pickup)
+        await door.markForPickup(
+          place.pickup.repositoryId,
+          place.number,
+          place.pickup.label,
+        );
       else await door.assign(place.repo, place.number, dispatchTo);
     } catch (error) {
       // The panel may be gone by now, so the outcome itself keeps the reason.
@@ -912,11 +1025,9 @@ export class PersonalWrites {
 
   #place(prepared: PreparedWrite): Place {
     if (prepared.recovery) return prepared.recovery.place;
-    const place =
-      prepared.kind === "answer"
-        ? prepared.item.decision && placeOf(prepared.item.decision)
-        : prepared.row.issueRef && issuePlace(prepared.row.issueRef);
-    return place ?? refuse("The destination could not be verified.");
+    return (
+      attemptPlace(prepared) ?? refuse("The destination could not be verified.")
+    );
   }
 
   /** Reads the target after a write with no answer, then settles its outcome. */
@@ -953,14 +1064,15 @@ export class PersonalWrites {
     place: Place,
     account: Account,
   ): Promise<{ url?: string } | undefined> {
-    if (attempt.recovery)
-      return await this.#landedSaved(attempt.recovery, place, account);
     if (attempt.kind === "dispatch") {
-      const { assignees } = await this.#target(place, account);
-      return assignees.some((who) => sameLogin(who, attempt.sender.dispatchTo))
-        ? {}
-        : undefined;
+      const { assignees, labels } = await this.#target(place, account);
+      const found = place.pickup
+        ? labels?.includes(place.pickup.label)
+        : assignees.some((who) => sameLogin(who, attempt.sender.dispatchTo));
+      return found ? {} : undefined;
     }
+    if (attempt.recovery?.kind === "answer")
+      return await this.#landedSaved(attempt.recovery, place, account);
     const { item, pick } = attempt;
     const read = answerable(item);
     if ("fault" in read) return refuse(read.fault);
@@ -976,16 +1088,10 @@ export class PersonalWrites {
 
   /** Reads back a restored attempt from its minimal saved recovery record. */
   async #landedSaved(
-    recovery: Recovery,
+    recovery: AnswerRecovery,
     place: Place,
     account: Account,
   ): Promise<{ url?: string } | undefined> {
-    if (recovery.kind === "dispatch") {
-      const { assignees } = await this.#target(place, account);
-      return assignees.some((who) => sameLogin(who, recovery.sender.dispatchTo))
-        ? {}
-        : undefined;
-    }
     const comments = await account.door.comments(
       place.repo,
       place.number,
