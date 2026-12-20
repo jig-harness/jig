@@ -11,6 +11,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   statSync,
 } from "node:fs";
@@ -92,6 +93,29 @@ function prune(dir: string): void {
 
 const foundNothing = ({ pids, directory }: Ended): boolean =>
   pids.length === 0 && directory === null;
+
+/** Reclaims a dead settling lock without ever removing a successor's lock. */
+async function reclaimGoneLock(lock: string): Promise<void> {
+  const reclaim = `${lock}.reclaim`;
+  try {
+    mkdirSync(reclaim);
+  } catch (error) {
+    if (errorName(error) !== "EEXIST") throw error;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return;
+  }
+  try {
+    const current = ifThere(() => readFileSync(lock, "utf8"));
+    const owner =
+      current === undefined
+        ? undefined
+        : parseJson(current, processIdentity, "settling lock");
+    if (owner?.ok && standingOf(owner.value) === "gone")
+      rmSync(lock, { force: true });
+  } finally {
+    rmdirSync(reclaim);
+  }
+}
 
 /** What is on record in `file` already, when it can be read. */
 function earlierIn(file: string): Read<typeof endedRecord> | undefined {
@@ -175,7 +199,7 @@ export async function settleAttempt(
             `attempt ${record.attempt} of ${record.workId} has a settling lock in another pid namespace`,
           );
         if (standing === "gone") {
-          rmSync(lock, { force: true });
+          await reclaimGoneLock(lock);
           continue;
         }
         if (now() >= until)

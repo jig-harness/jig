@@ -16,7 +16,7 @@ export interface AgentLaunch {
   /** Carried by everything the program starts, so that it can be found again. */
   readonly mark: Mark;
   /** Receives the process-group leader before the configured program may run. */
-  readonly started?: (pid: number) => boolean | void;
+  readonly started?: (pid: number) => boolean | void | Promise<boolean | void>;
   /** What the program reads on standard input. */
   readonly input: string;
   /** Optional stderr line redactor applied before forwarding to `process.stderr` or keeping `stderr`. */
@@ -202,13 +202,20 @@ export function startAgent(launch: AgentLaunch): Agent {
       stdio: gate ? ["pipe", "pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe"],
     },
   );
-  const registered = child.pid === undefined || started?.(child.pid) !== false;
+  const registered = Promise.resolve(
+    child.pid === undefined ? true : started?.(child.pid),
+  ).then(
+    (result) => result !== false,
+    () => false,
+  );
   // The pipe is a launch latch, not input to the configured program. An
   // explicit token releases the shell only after the guard has the group's
   // identity; EOF instead leaves the configured program unstarted.
   const gatePipe = child.stdio[3];
   if (gatePipe !== undefined && gatePipe !== null && "end" in gatePipe)
-    gatePipe.end(registered ? "release\n" : undefined);
+    void registered.then((ready) =>
+      gatePipe.end(ready ? "release\n" : undefined),
+    );
   // However the harness ends, by a defect of its own included, what it started ends with it.
   const atExit = (): void => {
     signalGroup(child, "SIGKILL");

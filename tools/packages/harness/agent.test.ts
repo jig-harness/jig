@@ -36,10 +36,14 @@ test.skipIf(
   }
 });
 
-test("a program that is not there fails through the launch gate", async () => {
+test("a program that is not there reports its platform's launch failure", async () => {
   const end = await launch("/nowhere/agent").ended;
-  expect(end).toMatchObject({ code: 127 });
-  expect(end.stderr).toContain("/nowhere/agent");
+  if (process.platform === "linux") {
+    expect(end).toMatchObject({ code: 127 });
+    expect(end.stderr).toContain("/nowhere/agent");
+  } else {
+    expect(end).toMatchObject({ code: null, failure: "ENOENT" });
+  }
 });
 
 test.skipIf(process.platform !== "linux")(

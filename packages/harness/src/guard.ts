@@ -24,7 +24,7 @@ import {
   markOf,
   newMark,
 } from "./marked.ts";
-import { ifThere, standingOf, startOf } from "./proc.ts";
+import { groupExists, standingOf, startOf } from "./proc.ts";
 import {
   errorName,
   EXIT,
@@ -70,7 +70,9 @@ function agentIn(told: string): number | undefined {
   const [, pid, start] = /^(\d+) (\d+)\n/.exec(told) ?? [];
   if (pid === undefined || Number(pid) <= 1) return undefined;
   const since = startOf(Number(pid));
-  return since === Number(start) ? Number(pid) : undefined;
+  if (since !== undefined)
+    return since === Number(start) ? Number(pid) : undefined;
+  return groupExists(Number(pid)) ? Number(pid) : undefined;
 }
 
 /**
@@ -79,13 +81,26 @@ function agentIn(told: string): number | undefined {
  * process no longer shows its mark, and the agent may have died with the
  * harness already.
  */
-function killGroup(mark: Mark, agent: number | undefined): readonly number[] {
+function killGroup(
+  mark: Mark,
+  agent: number | undefined,
+): { readonly dying: readonly number[]; readonly refusal?: Refusal } {
+  const dying = [
+    ...new Set([...(agent === undefined ? [] : [agent]), ...carriers(mark)]),
+  ];
+  if (agent === undefined) return { dying };
   try {
-    return [
-      ...new Set([...(agent === undefined ? [] : [agent]), ...carriers(mark)]),
-    ];
-  } finally {
-    if (agent !== undefined) ifThere(() => process.kill(-agent, "SIGKILL"));
+    process.kill(-agent, "SIGKILL");
+    return { dying };
+  } catch (error) {
+    if (errorName(error) === "ESRCH") return { dying };
+    return {
+      dying,
+      refusal: refuse(
+        "dependency-unavailable",
+        `the attempt's process group could not be ended (${errorName(error)})`,
+      ),
+    };
   }
 }
 
@@ -96,7 +111,7 @@ async function standIn(
   read: Outcome<AttemptRecord>,
   agent: number | undefined,
 ): Promise<Refusal | undefined> {
-  const dying = killGroup(mark, agent);
+  const { dying, refusal: groupRefusal } = killGroup(mark, agent);
   const until = now() + SETTLE_MS;
   if (!read.ok) {
     await endMarked(mark, until, dying);
@@ -105,7 +120,7 @@ async function standIn(
   const settled = await settleAttempt(file, read.value, "guard", until, dying);
   if (!settled.ok) return settled;
   if (settled.value.stays !== undefined) console.error(settled.value.stays);
-  return undefined;
+  return groupRefusal;
 }
 
 /** `jig guard-attempt <record>`: waits for the harness to be gone, then settles the attempt. */
@@ -129,7 +144,7 @@ const KEPT_CHARS = 2_000;
 
 interface Guard {
   /** Tells the guard which process group the agent will lead. */
-  readonly tell: (pid: number, startTicks: number) => boolean;
+  readonly tell: (pid: number, startTicks: number) => Promise<boolean>;
   /** Closes the channel: the attempt is settled and the guard may go. */
   readonly release: () => void;
 }
@@ -178,10 +193,13 @@ function startGuard(file: string, say: (line: string) => void): Outcome<Guard> {
     if ("unref" in guard.stderr && typeof guard.stderr.unref === "function")
       guard.stderr.unref();
     return ok({
-      tell: (pid, startTicks) => {
+      tell: async (pid, startTicks) => {
         try {
-          guard.stdin.write(`${pid} ${startTicks}\n`);
-          return true;
+          return await new Promise<boolean>((resolve) =>
+            guard.stdin.write(`${pid} ${startTicks}\n`, (error) =>
+              resolve(error == null),
+            ),
+          );
         } catch {
           return false;
         }
@@ -202,7 +220,7 @@ export interface GuardedAttempt {
   /** Where the attempt's temporary files go; whoever needs it makes it. */
   readonly directory: string;
   /** Tells the guard which process group the agent will lead. */
-  readonly registered: (pid: number) => boolean;
+  readonly registered: (pid: number) => Promise<boolean>;
   /** Retains the agent's cleanup result before its traces can be removed. */
   readonly started: (agent: Agent) => void;
   /**
@@ -262,12 +280,11 @@ export function guardedAttempt(
   return ok({
     mark,
     directory,
-    registered: (pid) =>
-      recordAgent(file, recorded.value, pid) &&
-      (() => {
-        const start = startOf(pid);
-        return start !== undefined && tell(pid, start);
-      })(),
+    registered: async (pid) => {
+      if (!recordAgent(file, recorded.value, pid)) return false;
+      const start = startOf(pid);
+      return start !== undefined && (await tell(pid, start));
+    },
     started: (it) => {
       agent = it;
     },
