@@ -142,7 +142,8 @@ export function recordAgent(
       { ...record, agent: { ...thisProcess(), pid, startTicks } },
       true,
     );
-  } catch {
+  } catch (error) {
+    void error;
     return false;
   }
 }

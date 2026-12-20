@@ -16,7 +16,9 @@ export interface AgentLaunch {
   /** Carried by everything the program starts, so that it can be found again. */
   readonly mark: Mark;
   /** Receives the process-group leader before the configured program may run. */
-  readonly started?: (pid: number) => boolean | void | Promise<boolean | void>;
+  readonly started?: (
+    pid: number,
+  ) => boolean | undefined | Promise<boolean | undefined>;
   /** What the program reads on standard input. */
   readonly input: string;
   /** Optional stderr line redactor applied before forwarding to `process.stderr` or keeping `stderr`. */

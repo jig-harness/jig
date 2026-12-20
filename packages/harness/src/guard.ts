@@ -200,7 +200,8 @@ function startGuard(file: string, say: (line: string) => void): Outcome<Guard> {
               resolve(error == null),
             ),
           );
-        } catch {
+        } catch (error) {
+          void error;
           return false;
         }
       },
