@@ -45,6 +45,22 @@ export const groupExists = (group: number): boolean =>
     .filter((entry) => /^\d+$/.test(entry))
     .some((entry) => statOf(Number(entry))?.group === group);
 
+/**
+ * Whether the group the recorded leader `identity` led still belongs to the
+ * attempt: the identity is from this boot and pid namespace, its number is
+ * not init's, and either the leader still has its recorded start or no
+ * process has its number while the group still has a member.
+ */
+export function groupSurvives(identity: ProcessIdentity): boolean {
+  if (identity.pid <= 1) return false;
+  if (identity.bootId !== bootId() || identity.pidNamespace !== pidNamespace())
+    return false;
+  const since = startOf(identity.pid);
+  return since === undefined
+    ? groupExists(identity.pid)
+    : since === identity.startTicks;
+}
+
 /** Whether a process is done: gone, or only waiting for its parent to notice. */
 export function isOver(pid: number): boolean {
   const state = statOf(pid)?.state;

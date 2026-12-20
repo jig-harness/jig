@@ -24,7 +24,7 @@ import {
 } from "./attempts.ts";
 import { endMarked, MARK_ID, markOf } from "./marked.ts";
 import {
-  groupExists,
+  groupSurvives,
   ifThere,
   processIdentity,
   standingOf,
@@ -233,17 +233,25 @@ async function heldSettlingLock(
 function endingAgentGroup(
   record: AttemptRecord,
   dying: readonly number[],
-): readonly number[] {
+): { readonly dying: readonly number[]; readonly refusal?: Refusal } {
   const leader = record.agent;
-  if (
-    leader === undefined ||
-    (standingOf(leader) !== "running" && !groupExists(leader.pid))
-  )
-    return dying;
+  if (leader === undefined || !groupSurvives(leader)) return { dying };
   // A guard may have already ended the leader while a child in its group
   // survives. The record owns that group until its settlement removes it.
-  ifThere(() => process.kill(-leader.pid, "SIGKILL"));
-  return [...dying, leader.pid];
+  const ended = [...dying, leader.pid];
+  try {
+    process.kill(-leader.pid, "SIGKILL");
+  } catch (error) {
+    if (errorName(error) !== "ESRCH")
+      return {
+        dying: ended,
+        refusal: refuse(
+          "dependency-unavailable",
+          `the process group of attempt ${record.attempt} of ${record.workId} could not be ended (${errorName(error)})`,
+        ),
+      };
+  }
+  return { dying: ended };
 }
 
 /** Removes the settled attempt's directory and writes down what was ended. */
@@ -283,11 +291,9 @@ async function settleLocked(
   if (current.value === undefined) return ok({ pids: [], directory: null });
   record = current.value;
   const { workId, attempt, mark } = record;
-  const { ended, left } = await endMarked(
-    markOf(mark),
-    until,
-    endingAgentGroup(record, dying),
-  );
+  const ending = endingAgentGroup(record, dying);
+  const { ended, left } = await endMarked(markOf(mark), until, ending.dying);
+  if (ending.refusal !== undefined) return ending.refusal;
   if (left.length > 0)
     return refuse(
       "dependency-unavailable",

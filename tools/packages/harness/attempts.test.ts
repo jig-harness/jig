@@ -31,7 +31,11 @@ import {
   startFailureOf,
 } from "../../../packages/harness/src/parent-death.ts";
 import { removeWritten } from "../../../packages/harness/src/paths.ts";
-import { startOf, thisProcess } from "../../../packages/harness/src/proc.ts";
+import {
+  startOf,
+  thisProcess,
+  type ProcessIdentity,
+} from "../../../packages/harness/src/proc.ts";
 import { selfCommand } from "../../../packages/harness/src/self.ts";
 import { guardsOf, isAlive } from "./session.ts";
 
@@ -204,6 +208,80 @@ describe.skipIf(process.platform !== "linux")("settling an attempt", () => {
     );
     expect(await settle()).toBeUndefined();
     expect(isAlive(child)).toBe(false);
+  });
+
+  test.each<[string, (startTicks: number) => Partial<ProcessIdentity>]>([
+    ["was recorded in an earlier boot", () => ({ bootId: randomUUID() })],
+    [
+      "records a number another leader has now",
+      (startTicks) => ({ startTicks: startTicks + 1 }),
+    ],
+    [
+      "was recorded in another pid namespace",
+      () => ({ pidNamespace: "pid:[1]" }),
+    ],
+  ])("leaves an unrelated group alone when the leader %s", async (_, other) => {
+    const leader = Bun.spawn(["/bin/sleep", "30"], { detached: true, env: {} });
+    loose.push(leader.pid);
+    const startTicks = startOf(leader.pid);
+    expect(startTicks).toBeDefined();
+    const id = randomUUID();
+    const file = recorded(id, RECYCLED);
+    const record = JSON.parse(readFileSync(file, "utf8")) as AttemptRecord;
+    writeFileSync(
+      file,
+      JSON.stringify({
+        ...record,
+        agent: {
+          ...thisProcess(),
+          pid: leader.pid,
+          startTicks,
+          ...other(startTicks ?? 0),
+        },
+      }),
+    );
+    expect(await settle()).toBeUndefined();
+    expect([existsSync(file), isAlive(leader.pid)]).toEqual([false, true]);
+  });
+
+  test("retains the record when the agent's group cannot be signalled", async () => {
+    const leader = Bun.spawn(
+      ["/bin/sh", "-c", "sleep 30 >/dev/null 2>&1 & printf '%s' $!"],
+      { detached: true, stdout: "pipe", env: {} },
+    );
+    const startTicks = startOf(leader.pid);
+    expect(startTicks).toBeDefined();
+    const child = Number(await new Response(leader.stdout).text());
+    loose.push(child);
+    await leader.exited;
+    expect(isAlive(child)).toBe(true);
+    const id = randomUUID();
+    const file = recorded(id, RECYCLED);
+    const record = JSON.parse(readFileSync(file, "utf8")) as AttemptRecord;
+    writeFileSync(
+      file,
+      JSON.stringify({
+        ...record,
+        agent: { ...thisProcess(), pid: leader.pid, startTicks },
+      }),
+    );
+    const original = process.kill.bind(process);
+    const kill = spyOn(process, "kill").mockImplementation((pid, signal) => {
+      if (typeof pid === "number" && pid < 0)
+        throw Object.assign(new Error("not permitted"), { code: "EPERM" });
+      return original(pid, signal);
+    });
+    try {
+      const refusal = await settle(50);
+      expect(refusal).toMatchObject({ code: "dependency-unavailable" });
+      expect(refusal?.reason).toBe(
+        "the process group of attempt 4 of w9 could not be ended (EPERM)",
+      );
+    } finally {
+      kill.mockRestore();
+    }
+    expect([existsSync(file), isAlive(child)]).toEqual([true, true]);
+    expect(said).toEqual([]);
   });
 
   test("refuses a harness in another pid namespace", async () => {
