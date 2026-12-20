@@ -1,5 +1,6 @@
 // Scope: what the host's loop asks of the hub: the feed, a claim, a renewal
-// and a release (OP-HOST-01, OP-HOST-04 to OP-HOST-06). Lease times come back
+// and a release (OP-HOST-01, OP-HOST-04 to OP-HOST-06), and what a repair round
+// answers (OP-HOST-08). Lease times come back
 // on this machine's clock, so a hub whose clock differs changes nothing.
 import {
   type HostBatchReply,
@@ -7,10 +8,12 @@ import {
   isLeaseReleaseReply,
   isLeaseRenewReply,
   isWorkGrantedReply,
+  isWorldReadReply,
   type LeaseReleaseRequest,
   type LeaseRenewReply,
   type WorkClaimRequest,
   type WorkGrantedReply,
+  type WorldReadReply,
 } from "@jig/protocol/contract";
 import {
   EnrollmentFailure,
@@ -68,6 +71,7 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
   const opened = state.current();
   const client = createHubClient(opened, clock, opened.recoveryEpoch);
   let { incarnation } = opened;
+  let publicationEvents = false;
 
   // The key is read each time, because a rotation replaces it. The process is
   // not: one that the hub fenced must not go on under its successor's name.
@@ -87,6 +91,9 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
   return {
     client,
     self,
+    enablePublicationEvents() {
+      publicationEvents = true;
+    },
 
     /** Speak for the process that just became the host's one. */
     speakAs(current: string) {
@@ -100,7 +107,11 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
       const { payload } = await ask(
         "/v1/feed",
         "host.feed",
-        { cursor, waitMs: FEED_WAIT_MS },
+        {
+          cursor,
+          waitMs: FEED_WAIT_MS,
+          ...(publicationEvents ? { publicationEvents: true } : {}),
+        },
         isHostBatchReply,
         { deadlineMs: FEED_DEADLINE_MS, signal },
       );
@@ -117,6 +128,17 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
       );
       const leftMs = payload.leaseExpiresAtMs - payload.serverTimeMs;
       return { ...payload, endsAtMs: askedAtMs + leftMs };
+    },
+
+    /** The pull request, threads and failed checks of a round this host runs. */
+    async world(workId: string): Promise<WorldReadReply["payload"]> {
+      const { payload } = await ask(
+        "/v1/read",
+        "world.read",
+        { workId, include: ["pr", "threads", "ci"] },
+        isWorldReadReply,
+      );
+      return payload;
     },
 
     async renew(grant: Grant): Promise<Renewal> {

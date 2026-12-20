@@ -42,6 +42,7 @@ type DataRoute =
   | "work.list"
   | "work.show"
   | "merge.show"
+  | "work.publication.show"
   | "host.capacity"
   | "receipt.get"
   | "thread.get";
@@ -356,6 +357,15 @@ export class LiveViewer {
       scopeEpoch === this.#scopeEpoch &&
       error instanceof ViewerError &&
       lostAuthority.has(error.code)
+    );
+  }
+
+  publication(workId: string, signal: AbortSignal) {
+    return this.#call(
+      "work.publication.show",
+      { workId },
+      signal,
+      this.#authority?.csrfToken,
     );
   }
 

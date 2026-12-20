@@ -14,16 +14,17 @@ const REVIEWER = `__typename
   ... on Mannequin { login databaseId }
   ... on Team { combinedSlug }`;
 
+/** Whether somebody of the repository wrote a comment or a review. */
+const WRITER = "authorAssociation author { __typename }";
+
 /** One page of a pull request. Each page repeats the compared commits. */
 export const pullQuery = (
   operation: string,
-  extraRepository = "",
   extraPull = "",
 ) => `query ${operation}($owner: String!, $name: String!, $number: Int!, $threads: String, $history: String) {
   repository(owner: $owner, name: $name) {
     databaseId nameWithOwner
     owner { ... on User { databaseId } ... on Organization { databaseId } }
-    ${extraRepository}
     pullRequest(number: $number) {
       ${extraPull}
       number title url state isDraft updatedAt additions deletions changedFiles
@@ -33,7 +34,7 @@ export const pullQuery = (
       labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
       reviewRequests(first: 64) { nodes { requestedReviewer { ${REVIEWER} } } pageInfo { hasNextPage } }
       closingIssuesReferences(first: 64) { nodes { number repository { databaseId } } pageInfo { hasNextPage } }
-      reviewThreads(first: 100, after: $threads) { totalCount nodes { id isResolved } pageInfo { hasNextPage endCursor } }
+      reviewThreads(first: 100, after: $threads) { totalCount nodes { id isResolved comments(last: 50) { totalCount nodes { ${WRITER} } } } pageInfo { hasNextPage endCursor } }
       timelineItems(first: 100, after: $history, itemTypes: [PULL_REQUEST_REVIEW, REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT, REVIEW_DISMISSED_EVENT]) {
         nodes {
           __typename
@@ -50,13 +51,15 @@ export const pullQuery = (
 
 export const PULL_READINESS_QUERY = pullQuery(
   "JigPullReadiness",
-  'policy: object(expression: "HEAD:.config/jig.yaml") { __typename ... on Blob { oid text isTruncated } }',
   `mergeable mergeCommit { oid }
     witnessComments: comments(first: 100) {
       nodes { body updatedAt author { __typename login } }
       pageInfo { hasNextPage }
     }
-    baseRef { target { oid } }
+    latestOpinionatedReviews(first: 100) { nodes { id state body commit { oid } ${WRITER} } pageInfo { hasNextPage } }
+    baseRef { target { oid ... on Commit {
+      file(path: ".config/jig.yaml") { object { __typename ... on Blob { oid text isTruncated } } }
+    } } }
     headRef { target { oid ... on Commit {
       statusCheckRollup {
         contexts(first: 100) {
@@ -94,12 +97,8 @@ const FIELDS = [
   "headRef",
 ] as const;
 
-export function mergeReadFingerprint(
-  pull: Readonly<Record<string, unknown>>,
-  policy: unknown,
-) {
-  return canonicalDigest([
-    policy ?? null,
-    FIELDS.map((field) => pull[field] ?? null),
-  ]);
+/** `baseRef` carries the merge policy of the base branch, so both sides compare
+ * the rules too. */
+export function mergeReadFingerprint(pull: Readonly<Record<string, unknown>>) {
+  return canonicalDigest(FIELDS.map((field) => pull[field] ?? null));
 }

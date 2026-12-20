@@ -27,12 +27,19 @@ import {
   isSourcePartition,
   quarantined,
 } from "./records.ts";
+import { blockingControls } from "./controls-in-force.ts";
+import type { DriveRound } from "../drives/round.ts";
+import { roundHeld, roundRuns, roundStands } from "./drive-rounds.ts";
+import { type Followup, followupStands, issueControls } from "./followup.ts";
+import { retrySlotObstacle } from "./retry.ts";
 import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
 import {
   type SourcePosition,
   sourceEvidenceMatches,
   startedEvidenceMatches,
 } from "./source.ts";
+
+export { blockingControls, controlInForce } from "./controls-in-force.ts";
 
 export type ExclusiveTarget =
   | {
@@ -140,7 +147,13 @@ export function targetKey(target: ExclusiveTarget): TargetKey {
 
 /** The stored body of an offer: its exclusive targets and source evidence. */
 export function offerBody(
-  input: Pick<WorkOffer, "targets" | "inputs"> & { readonly automatic?: true },
+  input: Pick<WorkOffer, "targets" | "inputs"> & {
+    readonly automatic?: true;
+    /** The merge that a follow-up is bound to. */
+    readonly followup?: Followup;
+    /** What a repair of a pull request is bound to. */
+    readonly round?: DriveRound;
+  },
 ) {
   if (!input.targets.length || !input.inputs.length)
     throw new HubStorageError(
@@ -187,6 +200,8 @@ export function offerBody(
     targets,
     inputs,
     ...(input.automatic ? { automatic: true } : {}),
+    ...(input.followup ? { followup: input.followup } : {}),
+    ...(input.round ? { round: input.round } : {}),
   } as const;
 }
 
@@ -203,11 +218,29 @@ function storedTargetId(kind: string, id: unknown): id is string {
 }
 
 function validOfferFields(body: object): boolean {
-  const count = Object.keys(body).length;
-  return "automatic" in body
-    ? count === 4 && body.automatic === true
-    : count === 3;
+  const kind =
+    "round" in body || "followup" in body || "automatic" in body ? 4 : 3;
+  return (
+    Object.keys(body).length === kind &&
+    (!("automatic" in body) || body.automatic === true) &&
+    (!("round" in body) ||
+      (typeof body.round === "object" && body.round !== null)) &&
+    (!("followup" in body) ||
+      (typeof body.followup === "object" && body.followup !== null))
+  );
 }
+
+const offerOptions = (
+  body: object,
+): {
+  readonly automatic?: true;
+  readonly round?: DriveRound;
+  readonly followup?: Followup;
+} => ({
+  ...("automatic" in body ? { automatic: true } : {}),
+  ...("round" in body ? { round: body.round as DriveRound } : {}),
+  ...("followup" in body ? { followup: body.followup as Followup } : {}),
+});
 
 export function decodeOffer(body: string): ReturnType<typeof offerBody> {
   const value = parseStoredJson(body);
@@ -289,7 +322,7 @@ export function decodeOffer(body: string): ReturnType<typeof offerBody> {
     version: 1,
     targets,
     inputs,
-    ...("automatic" in value ? { automatic: true } : {}),
+    ...offerOptions(value),
   };
 }
 
@@ -299,33 +332,6 @@ function getOffer(tx: Queries, offerId: string) {
     sql`SELECT host_id,boot,work_id,grant_rev,evaluation,status,expires_ms,payload
     FROM offer WHERE p='work' AND offer_id=${identifier(offerId)}`,
   );
-}
-
-/** Matches a hold or stop still in force. A stop stays until a person releases
- * it. A hold also ends once the Hub clock reaches its deadline; without a
- * clock it stays until released. */
-export function controlInForce(nowMs?: number) {
-  const deadline = sql`json_extract(arguments,'$.args.holdUntilAtMs')`;
-  const held =
-    nowMs === undefined
-      ? sql`action='hold'`
-      : sql`action='hold' AND (${deadline} IS NULL OR ${deadline}>${nowMs})`;
-  return sql`disposition IS NULL AND (action='stop' OR (${held}))`;
-}
-
-/** The controls that block this work, including those aimed at its target. */
-export function blockingControls(
-  tx: Queries,
-  workId: string,
-  target: string,
-  nowMs?: number,
-): readonly ("hold" | "stop")[] {
-  return tx
-    .all<{ action: "hold" | "stop" }>(
-      sql`SELECT DISTINCT action FROM control_request WHERE p='work' AND target IN (${workId},${target})
-    AND ${controlInForce(nowMs)}`,
-    )
-    .map((row) => row.action);
 }
 
 function workBlocked(
@@ -416,6 +422,23 @@ export function offeredEventRow(tx: Queries, offerId: string) {
   );
 }
 
+/** Whether an offer still says what its source does. One of a round is decided
+ * again, so a newer read that changes nothing does not end it. One of a
+ * follow-up rests on a merge, which no later read changes. */
+export function offerStands(
+  tx: Queries,
+  workId: string,
+  { inputs, round, followup }: ReturnType<typeof decodeOffer>,
+  nowMs: number,
+  feedOffer = true,
+): boolean {
+  if (round) return roundStands(tx, workId, round, nowMs);
+  if (followup) return followupStands(tx, workId, followup, nowMs);
+  return inputs.every((position) =>
+    offerEvidenceMatches(tx, position, feedOffer),
+  );
+}
+
 function claim(
   tx: Queries,
   input: WorkClaim,
@@ -429,11 +452,7 @@ function claim(
   if (quarantined(tx, input.nowMs) || !hostGrantMatches(tx, "work", input))
     return refuse("grant-unavailable");
   const feedOffer = offeredEventRow(tx, input.offerId) !== undefined;
-  if (
-    !body.inputs.every((position) =>
-      offerEvidenceMatches(tx, position, feedOffer),
-    )
-  )
+  if (!offerStands(tx, offer.work_id, body, input.nowMs, feedOffer))
     return refuse("stale-evidence");
   if (!eligibleWork(tx, offer, clock)) return refuse("work-unavailable");
   if (
@@ -476,6 +495,8 @@ export function decideWorkClaim(tx: Queries, input: WorkClaim & ClaimEvidence) {
     return refuse("missing-partition");
   if (body.automatic && pickupBlocked(tx, body.inputs))
     return refuse("stale-evidence");
+  // The pull request of an earlier attempt may have been merged since.
+  if (retrySlotObstacle(tx, offer.work_id)) return refuse("stale-evidence");
   return claim(tx, input, offer.payload, body, input, input.nowMs);
 }
 
@@ -497,15 +518,14 @@ export function currentAttemptEvidence(
     WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt}
       AND work_order.evidence_rev=${expectedRevision}`,
   );
-  return (
-    !!record &&
-    !workBlocked(tx, workId, record.target, nowMs) &&
-    decodeOffer(record.payload).inputs.every(
-      (position) =>
-        readHead(tx, position.partition) !== undefined &&
-        startedEvidenceMatches(tx, position),
-    )
-  );
+  if (!record || workBlocked(tx, workId, record.target, nowMs)) return false;
+  const { inputs, round, followup } = decodeOffer(record.payload);
+  if (!inputs.every(({ partition }) => readHead(tx, partition) !== undefined))
+    return false;
+  if (round)
+    return !roundHeld(tx, workId) && roundRuns(tx, { workId, attempt, round });
+  if (followup) return !issueControls(tx, followup, nowMs).length;
+  return inputs.every((position) => startedEvidenceMatches(tx, position));
 }
 
 const ownerDrainMs = 60_000;

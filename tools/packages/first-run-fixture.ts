@@ -23,7 +23,16 @@ import {
   type Suite,
 } from "./harness/suite.ts";
 import type { Program } from "./hub-program-install.ts";
-import { openSources, readHub, sourcesConfig } from "./hub-sources-fixture.ts";
+import { sendRequest } from "./hub-server-wire.ts";
+import { list } from "./hub-read-fixture.ts";
+import {
+  ISSUE_PARTITION,
+  issueDelivery,
+  openSources,
+  pullDelivery,
+  readHub,
+  sourcesConfig,
+} from "./hub-sources-fixture.ts";
 
 export const REPO = "example-owner/sample";
 const FORGE_TOKEN = "example-publisher-token";
@@ -61,7 +70,12 @@ function systemctl(...args: string[]) {
   return ran.stdout.toString().trim();
 }
 
-export async function openFirstRun(suite: Suite, program: Program) {
+/** `publisher` is what its owner sets beside the least. */
+export async function openFirstRun(
+  suite: Suite,
+  program: Program,
+  publisher: object = {},
+) {
   const { cwd, config, enrollment } = program;
   const at = (...parts: string[]) => join(cwd, ...parts);
   const apis = await openSources(config.instanceId);
@@ -70,7 +84,7 @@ export async function openFirstRun(suite: Suite, program: Program) {
   const forge = openForge(forgeRoot, REPO, FORGE_TOKEN);
   forge.originIs(`https://${FORGE_HOST}/${REPO}.git`);
   apis.state.base = forge.baseSha;
-  const issues: number[] = [];
+  const issues = new Map<number, Record<string, unknown>>();
   const home = await installInto(suite, `first-run-${crypto.randomUUID()}`);
   expectSpawnExit(home.ran, 0, "jig install");
   const { harness, manifest } = home.record();
@@ -87,6 +101,7 @@ export async function openFirstRun(suite: Suite, program: Program) {
     tokenFile: secret("forge-token", `${FORGE_TOKEN}\n`),
     committer: { name: "Jig", email: "jig@example.test" },
     server: forge.server,
+    ...publisher,
   };
   secret("publisher.json", JSON.stringify(settings));
   secret("agent.env", `CLAUDE_CODE_OAUTH_TOKEN=${SIGN_IN}\n`);
@@ -96,7 +111,17 @@ export async function openFirstRun(suite: Suite, program: Program) {
   const env = at("gh.env");
   writeFileSync(
     gh,
-    `#!/bin/sh\n/usr/bin/env >> '${env}'\nfor last; do :; done\nexec /bin/cat "${cwd}/issue-\${last##*/}.json"\n`,
+    `#!/bin/sh
+/usr/bin/env >> '${env}'
+for last; do :; done
+case "$2 $last" in
+  graphql*) exec /bin/cat '${cwd}/threads.json' ;;
+  *"/logs") exec /bin/cat '${cwd}/job.log' ;;
+  *"/pulls/"*|*"/comments?"*|*"/issues?"*)
+    exec /usr/bin/curl -sf -H 'Authorization: Bearer ${FORGE_TOKEN}' "${forge.server}/api/v3/$last" ;;
+esac
+exec /bin/cat "${cwd}/issue-\${last##*/}.json"
+`,
   );
   chmodSync(gh, 0o755);
 
@@ -182,43 +207,74 @@ globalThis.setTimeout = Object.assign(
   let feedUrl = "";
   const programs = () => enrollment(hubUrl, REPO);
   let hubUrl = "";
+  let webhooks = "";
 
   /** Tell the Hub as Relay does, under the owner's own grant. */
-  async function control(route: "hold" | "release" | "stop", issue: number) {
-    const workId = workIdOf(issue);
+  async function control(
+    route: "hold" | "release" | "stop" | "retry",
+    item: Item,
+  ) {
+    const workId = workIdOf(item);
     const revision = readHub(config.databasePath, (db) =>
       db
         .query("SELECT evidence_rev FROM work_order WHERE work_id=?")
         .values(workId),
     ).flat()[0];
-    const response = await fetch(`${feedUrl}/feed/requests/${route}`, {
+    const { status, answer } = await ask(
+      `/feed/requests/${route}`,
+      `work.${route}`,
+      {
+        workId,
+        idempotencyKey: crypto.randomUUID(),
+        ...(route === "stop"
+          ? { scope: "attempt", reason: "Not now" }
+          : { expectedEvidenceRevision: Number(revision) }),
+        ...(route === "hold" ? { reason: "Not now" } : {}),
+      },
+    );
+    assert.equal(status, 200, JSON.stringify(answer));
+  }
+
+  async function ask(path: string, kind: string, payload: object) {
+    const response = await fetch(`${feedUrl}${path}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
-        kind: `work.${route}`,
-        v: 1,
-        id: crypto.randomUUID(),
-        payload: {
-          workId,
-          idempotencyKey: crypto.randomUUID(),
-          ...(route === "stop"
-            ? { scope: "attempt", reason: "Not now" }
-            : { expectedEvidenceRevision: Number(revision) }),
-          ...(route === "hold" ? { reason: "Not now" } : {}),
-        },
-      }),
+      body: JSON.stringify({ kind, v: 1, id: crypto.randomUUID(), payload }),
     });
-    assert.equal(response.status, 200, await response.text());
+    const text = await response.text();
+    return { status: response.status, answer: JSON.parse(text) as unknown };
   }
 
-  const workIdOf = (issue: number) => `issue:github.com:1001:${issue}`;
+  async function deliver(delivery: ReturnType<typeof issueDelivery>) {
+    const answer = await sendRequest(new URL(webhooks), {
+      path: "/webhooks/github",
+      ...delivery,
+      headers: delivery.headers.map(([name, value]) => [
+        name,
+        name === "X-GitHub-Delivery" ? crypto.randomUUID() : value,
+      ]),
+    });
+    assert.equal(answer.status, 202);
+  }
+
+  /** An issue by its number, or other work by its ID. */
+  type Item = number | string;
+  const workIdOf = (item: Item) =>
+    typeof item === "string" ? item : `issue:github.com:1001:${item}`;
   const events = () =>
     existsSync(output) ? parsed(readFileSync(output, "utf8"), isEvent) : [];
 
   return {
+    /** Where the stand-ins of the owner's programs find what they print. */
+    cwd,
+    /** The frozen evidence of the attempt that runs now. */
+    snapshots: () =>
+      [...new Bun.Glob("**/snapshots/*.json").scanSync(state)].map((file) =>
+        readFileSync(join(state, file), "utf8"),
+      ),
     apis,
     forge,
     proposals,
@@ -228,9 +284,49 @@ globalThis.setTimeout = Object.assign(
     sources: sourcesConfig(cwd, apis.registry),
     /** What git and gh were started with. */
     ghEnvironment: () => readFileSync(env, "utf8"),
-    hubIsAt(listeners: { host: string; feed: string }) {
+    hubIsAt(listeners: { host: string; feed: string; webhooks: string }) {
       hubUrl = listeners.host;
       feedUrl = listeners.feed;
+      webhooks = listeners.webhooks;
+    },
+    /** GitHub tells the Hub that something about a pull request changed. */
+    async tellOfPull(number: number) {
+      const delivery = pullDelivery({
+        number,
+        action: "synchronize",
+        pull_request: {
+          id: 70_000 + number,
+          number,
+          head: { sha: forge.baseSha },
+          base: { sha: forge.baseSha, ref: "main" },
+          updated_at: Temporal.Now.instant().toString(),
+        },
+      });
+      await deliver(delivery);
+    },
+    /** A person sets the labels of an issue, and the Hub comes to know it. */
+    async label(issue: number, ...labels: string[]) {
+      const updatedAt = Temporal.Now.instant().toString();
+      const named = list(labels.map((name) => ({ name })));
+      issues.set(issue, { number: issue, updatedAt, labels: named });
+      apis.open([...issues.values()]);
+      await deliver(issueDelivery(updatedAt, issue));
+      await eventually(`the labels of ${issue}`, () => {
+        const known = readHub(config.databasePath, (db) =>
+          db
+            .query<{ label: string }, [string, string]>(
+              "SELECT value_text AS label FROM item_facet WHERE p=? AND item=? AND facet='issue-label'",
+            )
+            .all(ISSUE_PARTITION, JSON.stringify(["1001", String(issue)])),
+        );
+        return known.map(({ label }) => label).join() === labels.join();
+      });
+    },
+    /** What Relay shows of one piece of work, once the Hub knows it. */
+    async work(item: Item) {
+      const payload = { workId: workIdOf(item) };
+      const shown = await ask("/feed/work/show", "work.show", payload);
+      return shown.status === 200 ? shown.answer : undefined;
     },
     /** Enroll the host, and give its owner a token for the controls. */
     async enroll() {
@@ -254,8 +350,8 @@ globalThis.setTimeout = Object.assign(
     },
     /** Write an issue at its source, where the Hub and the host read it. */
     openIssue(issue: number) {
-      issues.push(issue);
-      apis.open(issues.map((number) => ({ number })));
+      issues.set(issue, { number: issue });
+      apis.open([...issues.values()]);
       writeFileSync(
         at(`issue-${issue}.json`),
         JSON.stringify({
@@ -288,7 +384,7 @@ globalThis.setTimeout = Object.assign(
       ]);
     },
     /** The one proposal of an issue, once it waits for `reason`. */
-    waiting: (issue: number, reason: string) =>
+    waiting: (issue: Item, reason: string) =>
       eventually(`issue ${issue} waits for ${reason}`, () =>
         proposals().find(
           ({ workId, waiting }) =>
@@ -297,7 +393,7 @@ globalThis.setTimeout = Object.assign(
       ),
     approve: ({ id }: Proposal, code?: number) =>
       cli(["approve", id, "--state", state], code),
-    event: (name: string, issue?: number, count = 1) =>
+    event: (name: string, issue?: Item, count = 1) =>
       eventually(`event ${name} of ${issue ?? "the host"}`, () => {
         const found = events().filter(
           ({ event, workId }) =>
@@ -307,7 +403,7 @@ globalThis.setTimeout = Object.assign(
         return found.length >= count && found.at(-1);
       }),
     /** Every attempt of an issue, by how it ended. */
-    attempts: (issue: number) =>
+    attempts: (issue: Item) =>
       readHub(config.databasePath, (db) =>
         db
           .query(
@@ -316,7 +412,7 @@ globalThis.setTimeout = Object.assign(
           .values(workIdOf(issue)),
       ).flat(),
     /** Every effect of an issue, by kind and state. */
-    effects: (issue: number) =>
+    effects: (issue: Item) =>
       readHub(config.databasePath, (db) =>
         db
           .query(

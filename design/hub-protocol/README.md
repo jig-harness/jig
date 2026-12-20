@@ -39,7 +39,7 @@ definitions and verified accepted and rejected message fixtures. It refines
 | `schemas/*.schema.json` | Complete strict Draft 2020-12 JSON Schemas derived 1-to-1 from the blueprint |
 | `fixtures/accepted/` and `fixtures/rejected/` | Concrete valid and hostile message fixtures checked against `schemas/*.schema.json` and `traces.md` by [`tools/design/verify-hub-protocol.ts`](../../tools/design/verify-hub-protocol.ts) |
 | [page-admission-cases.json](page-admission-cases.json) | Regression cases for [review page admission](ordering-and-recovery.md#review-page-admission), each decided at `effect.reserve` and again at `effect.consume` by the [reference model](../../tools/design/hub-page-admission.ts) |
-| [contract-inputs.json](contract-inputs.json) | The [contract input set](../../GLOSSARY.md#contract-input-set): every contract input above except this map and the set itself, with its digest and the recorded deferrals, conflicts and regressions, checked by the [contract freeze gate](../../GLOSSARY.md#contract-freeze-gate) |
+| [contract-inputs.json](contract-inputs.json) | The [contract input set](../../GLOSSARY.md#contract-input-set): the reviewed inventory, decisions and required regressions. [Recorded digests](../hub-contract-digests) pin each source file and the decisions for the [contract freeze gate](../../GLOSSARY.md#contract-freeze-gate) |
 
 ## Four-listener topology
 

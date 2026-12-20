@@ -73,11 +73,14 @@ export const pullDelivery = (
   });
 
 /** A signed event about an issue of the bound repository. */
-export const issueDelivery = (updatedAt = "2026-12-16T10:00:00Z") =>
+export const issueDelivery = (
+  updatedAt = "2026-12-16T10:00:00Z",
+  number = 12,
+) =>
   githubDelivery(
     {
       action: "edited",
-      issue: { number: 12, updated_at: updatedAt },
+      issue: { number, updated_at: updatedAt },
       repository: repository(REPO_ID),
     },
     { secret: SECRETS.github[0], deliveryId: `delivery-issue-${updatedAt}` },
@@ -181,11 +184,15 @@ interface SourceState {
   issue: Record<string, unknown>;
   /** The head of the default branch, where that is not the sample's. */
   base?: string;
+  branches?: Record<string, string>;
 }
 
 /** What each source query answers while a source works. */
 const ANSWERS: Readonly<
-  Record<string, (state: SourceState, variables: { number?: number }) => object>
+  Record<
+    string,
+    (state: SourceState, variables: { number?: number; ref?: string }) => object
+  >
 > = {
   JigPull: () => repositoryAnswer({ pullRequest: pullData() }),
   JigPulls: () =>
@@ -193,9 +200,13 @@ const ANSWERS: Readonly<
       pullRequests: { nodes: [{ number: 7 }], pageInfo: noMore },
     }),
   JigIssue: ({ issue }) => repositoryAnswer({ issue: issueData(issue) }),
-  JigBase: ({ base = pullData().baseRefOid }) =>
+  JigBase: ({ base = pullData().baseRefOid, branches }, { ref }) =>
     repositoryAnswer({
-      defaultBranchRef: { target: { oid: base } },
+      defaultBranchRef: { name: "main", target: { oid: base } },
+      ref:
+        ref && branches?.[ref.replace(/^refs\/heads\//, "")]
+          ? { target: { oid: branches[ref.replace(/^refs\/heads\//, "")] } }
+          : null,
     }),
   JigOpenIssues: ({ issue }) =>
     repositoryAnswer({
@@ -325,6 +336,54 @@ export async function openSources(instanceId: string) {
     /** The source queries so far, by operation name. */
     asked,
     state,
+    /** What GitHub says of each pull request, beside the sample's fields. Only
+     * the open ones are listed. */
+    showPulls(
+      read: (number: number) => Record<string, unknown> | undefined,
+      open: () => readonly number[],
+    ) {
+      answers.JigPullReadiness = (_state, { number = 0 }) => {
+        const found = read(number);
+        if (!found) return repositoryAnswer({ pullRequest: null });
+        const pull = pullData({ number, ...found });
+        const baseRef = { target: { oid: pull.baseRefOid, file: null } };
+        return repositoryAnswer({ pullRequest: { ...pull, baseRef } });
+      };
+      answers.JigPulls = () =>
+        repositoryAnswer({
+          pullRequests: {
+            nodes: open().map((number) => ({ number })),
+            pageInfo: noMore,
+          },
+        });
+    },
+    /** What GitHub says of one pull request, beside the sample's fields. */
+    showPull(read: () => Parameters<typeof pullData>[0] & { number: number }) {
+      const policy = {
+        __typename: "Blob",
+        oid: "c".repeat(40),
+        text: "ci:\n  required_checks: [gates]\n",
+        isTruncated: false,
+      };
+      answers.JigPullReadiness = () => {
+        const pull = pullData(read());
+        return repositoryAnswer({
+          pullRequest: {
+            ...pull,
+            baseRef: {
+              target: { oid: pull.baseRefOid, file: { object: policy } },
+            },
+          },
+        });
+      };
+      answers.JigPulls = () =>
+        repositoryAnswer({
+          pullRequests: {
+            nodes: [{ number: read().number }],
+            pageInfo: noMore,
+          },
+        });
+    },
     /** The issues that are open at GitHub from now on. */
     open(issues: readonly Parameters<typeof issueData>[0][]) {
       const all = issues.map(issueData);

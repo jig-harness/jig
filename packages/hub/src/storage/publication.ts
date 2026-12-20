@@ -2,6 +2,12 @@
 // read from what its host reported and from the effects the Hub admitted.
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
+import {
+  approvalGrantCurrent,
+  liveDecision,
+  publicationStarted,
+  proposalRecord,
+} from "./publication-record.ts";
 import { parseStoredJson } from "./records.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
@@ -11,6 +17,10 @@ export type Publication =
   | { readonly state: "waiting"; readonly approvalId: string }
   | { readonly state: "publishing" }
   | { readonly state: "opened"; readonly pullNumber: number };
+
+export type PublicationWithApproval = Publication & {
+  readonly approvedBy?: { readonly actor: string; readonly atMs: number };
+};
 
 /** A pull request that an attempt's host opened for some work. */
 export interface OpenedPull {
@@ -31,6 +41,45 @@ export const openedPullNumber = sql`CASE e.status
 export const openedPullEffect = sql`e.p='work' AND e.effect_kind='forge.write'
   AND json_extract(e.target_body,'$.action')='pr-open' AND ${openedPullNumber} IS NOT NULL`;
 
+/** Matches the effect that opened the pull request of this work ID. */
+export function opensPull(workId: string) {
+  const [kind, forge, repository, number] = workId.split(":");
+  return kind === "pull"
+    ? sql`${openedPullEffect} AND ${openedPullNumber}=${number}
+        AND e.work_id LIKE ${`issue:${forge}:${repository}:%`}`
+    : sql`0`;
+}
+
+/** The base that this pull request was opened against. */
+export const openingBase = (
+  db: Queries,
+  ref: SourceItemRef,
+): string | undefined =>
+  first<{ base: string }>(
+    db,
+    sql`SELECT json_extract(e.target_body,'$.baseBranch') AS base FROM effect AS e
+      WHERE ${opensPull(workIdOf(ref) ?? "")} LIMIT 1`,
+  )?.base;
+
+/** Whether the observed comparison still targets the base we opened. An
+ * external pull request has no managed base to match. */
+export function matchesOpeningBase(
+  db: Queries,
+  ref: SourceItemRef,
+  observedBase: string | null | undefined,
+): boolean {
+  const opening = opensPull(workIdOf(ref) ?? "");
+  return !first(
+    db,
+    sql`SELECT 1 FROM effect AS e WHERE ${opening}
+    AND json_extract(e.target_body,'$.baseBranch') IS NOT ${observedBase ?? null} LIMIT 1`,
+  );
+}
+
+/** An effect that its proof or its owner says was made. */
+export const madeEffect = sql`(status='confirmed-applied' OR (status='operator-resolved'
+  AND json_extract(evidence,'$.operatorDecision.decision')='applied'))`;
+
 const pullNumber = (recordId: string | null) =>
   recordId && /^[1-9]\d{0,14}$/.test(recordId) ? Number(recordId) : undefined;
 
@@ -40,25 +89,38 @@ export function publicationOf(
   workId: string,
   attempt: number,
   proposal: string | null,
-): Publication | undefined {
+  nowMs: number,
+  generation: number,
+): PublicationWithApproval | undefined {
   const opened = first<{ number: string | null }>(
     db,
     sql`SELECT ${openedPullNumber} AS number FROM effect AS e
       WHERE ${openedPullEffect} AND e.work_id=${workId} AND e.attempt_no=${attempt}`,
   );
   const number = pullNumber(opened?.number ?? null);
-  if (number !== undefined) return { state: "opened", pullNumber: number };
+  const decision = proposalRecord(proposal)?.decision;
+  const approvedBy =
+    decision?.state === "approved" &&
+    ((liveDecision(decision, nowMs, generation) &&
+      approvalGrantCurrent(db, decision, nowMs)) ||
+      publicationStarted(db, workId, attempt))
+      ? { approvedBy: { actor: decision.actor, atMs: decision.recordedAtMs } }
+      : {};
+  if (number !== undefined)
+    return { state: "opened", pullNumber: number, ...approvedBy };
   if (proposal === null) return undefined;
   const { approvalId } = parseStoredJson(proposal) as { approvalId?: unknown };
-  // The host asks for the push only once its owner has approved.
+  // The host asks for its first write only once its owner has approved.
   const asked = first(
     db,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
-      AND attempt_no=${attempt} AND effect_kind='git.push' LIMIT 1`,
+      AND attempt_no=${attempt} AND effect_kind<>'launch'
+      AND (json_extract(target_body,'$.publicationDecisionId') IS NULL OR consumed_ms IS NOT NULL)
+      LIMIT 1`,
   );
   return !asked && typeof approvalId === "string" && APPROVAL.test(approvalId)
-    ? { state: "waiting", approvalId }
-    : { state: "publishing" };
+    ? { state: "waiting", approvalId, ...approvedBy }
+    : { state: "publishing", ...approvedBy };
 }
 
 /** The pull requests that attempts opened for this item, or the work for which

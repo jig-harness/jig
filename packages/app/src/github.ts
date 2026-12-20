@@ -58,6 +58,7 @@ export interface GitHubTarget {
   readonly number: number;
   readonly open: boolean;
   readonly assignees: readonly string[];
+  readonly labels?: readonly string[];
 }
 export interface GitHubComment {
   readonly author: string;
@@ -105,6 +106,31 @@ function repoPath(repo: string): string {
   )
     throw new GitHubError("invalid");
   return `/repos/${parts.join("/")}`;
+}
+
+export function isGitHubRepositoryId(value: unknown): value is string {
+  return typeof value === "string" && /^[1-9]\d{0,127}$/.test(value);
+}
+
+function issuePath(
+  repo: string,
+  number: number,
+  repositoryId?: string,
+): string {
+  if (repositoryId !== undefined && !isGitHubRepositoryId(repositoryId))
+    throw new GitHubError("invalid");
+  const path =
+    repositoryId === undefined
+      ? repoPath(repo)
+      : `/repositories/${repositoryId}`;
+  return `${path}/issues/${integer(number)}`;
+}
+
+function labelNames(labels: unknown): string[] {
+  if (!Array.isArray(labels)) throw new GitHubError("invalid");
+  return labels.map((label) =>
+    text(typeof label === "string" ? label : record(label)?.name),
+  );
 }
 
 function headerNumber(headers: Headers, name: string): number | undefined {
@@ -301,15 +327,24 @@ export class GitHubDoor {
     return target(value, text(base?.full_name));
   }
 
-  async issue(repo: string, number: number): Promise<GitHubTarget> {
+  async issue(
+    repo: string,
+    number: number,
+    repositoryId?: string,
+  ): Promise<GitHubTarget> {
     const value = record(
-      await this.#call("GET", `${repoPath(repo)}/issues/${integer(number)}`),
+      await this.#call("GET", issuePath(repo, number, repositoryId)),
     );
     if (!value || "pull_request" in value) throw new GitHubError("not-found");
     const prefix = `${GITHUB_API}/repos/`;
     const address = text(value.repository_url);
     if (!address.startsWith(prefix)) throw new GitHubError("invalid");
-    return target(value, address.slice(prefix.length));
+    return {
+      ...target(value, address.slice(prefix.length)),
+      ...(repositoryId === undefined
+        ? {}
+        : { labels: labelNames(value.labels) }),
+    };
   }
 
   async #pages(path: string): Promise<readonly unknown[]> {
@@ -351,9 +386,13 @@ export class GitHubDoor {
   }
 
   /** How many issues blocking this one are still open. */
-  async openBlockers(repo: string, number: number): Promise<number> {
+  async openBlockers(
+    repo: string,
+    number: number,
+    repositoryId?: string,
+  ): Promise<number> {
     const items = await this.#pages(
-      `${repoPath(repo)}/issues/${integer(number)}/dependencies/blocked_by`,
+      `${issuePath(repo, number, repositoryId)}/dependencies/blocked_by`,
     );
     return items.filter((item) => record(item)?.state !== "closed").length;
   }
@@ -365,7 +404,15 @@ export class GitHubDoor {
   ): Promise<string> {
     const path = `${repoPath(repo)}/issues/${integer(number)}/comments`;
     const answer = record(await this.#call("POST", path, { body }));
-    return commentUrl(answer?.html_url, repo, number);
+    const url = typeof answer?.html_url === "string" ? answer.html_url : "";
+    const item = url.slice(0, url.lastIndexOf("#")).toLowerCase();
+    const base = `https://github.com/${repo.toLowerCase()}`;
+    if (
+      !/#issuecomment-\d+$/.test(url) ||
+      (item !== `${base}/issues/${number}` && item !== `${base}/pull/${number}`)
+    )
+      throw new GitHubError("invalid", { uncertain: true });
+    return url;
   }
 
   /** Adds one assignee; GitHub ignores a login it cannot assign, so read the reply. */
@@ -381,6 +428,22 @@ export class GitHubDoor {
       )
     )
       throw new GitHubError("not-assignable");
+  }
+
+  /** Add the configured label without replacing any of an issue's labels. */
+  async markForPickup(
+    repositoryId: string,
+    number: number,
+    label: string,
+  ): Promise<void> {
+    const path = `${issuePath("", number, repositoryId)}/labels`;
+    const answer = await this.#call("POST", path, { labels: [label] });
+    try {
+      if (labelNames(answer).includes(label)) return;
+    } catch (error) {
+      throw new GitHubError("invalid", { uncertain: true, cause: error });
+    }
+    throw new GitHubError("invalid", { uncertain: true });
   }
 }
 

@@ -1,8 +1,8 @@
 // A viewer may restore one spent claim slot after an attempt ends. The slot
 // and its request are recorded by the same recovered writer.
+import { madeEffect } from "./publication.ts";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, refuse, storedInteger } from "./connection.ts";
-import { madeEffect } from "./effects.ts";
 import { canonicalJson, repoPartition } from "./records.ts";
 import { readUpToDate } from "./source-reads.ts";
 import { sourceItemOf } from "./work-id.ts";
@@ -104,14 +104,24 @@ export function grantRetrySlot(tx: Queries, workId: string) {
     attempt_no: bigint;
     terminal: string | null;
     remaining: bigint;
+    isFollowup: bigint;
   }>(
     tx,
-    sql`SELECT a.attempt_no,a.terminal,w.remaining FROM work_order w JOIN attempt a
-      ON a.p=w.p AND a.work_id=w.work_id WHERE w.p='work' AND w.work_id=${workId}
+    sql`SELECT a.attempt_no,a.terminal,w.remaining,EXISTS (SELECT 1 FROM attempt_recovery AS r
+        JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id WHERE r.p=a.p AND r.work_id=a.work_id
+          AND r.attempt_no=a.attempt_no AND json_extract(o.payload,'$.followup') IS NOT NULL) AS isFollowup
+      FROM work_order w JOIN attempt a ON a.p=w.p AND a.work_id=w.work_id WHERE w.p='work' AND w.work_id=${workId}
       ORDER BY a.attempt_no DESC LIMIT 1`,
   );
+  const isPull = workId.startsWith("pull:");
+  // The Hub itself decides whether a pull request gets another round. Only the
+  // follow-up of its merge can be asked for again.
+  if (isPull && attempt?.isFollowup !== 1n) return refuse("attempts-exhausted");
   if (!attempt) return refuse("retry-no-attempt");
   if (attempt.terminal === null) return refuse("already-claimed");
+  // A merge is followed up once.
+  if (isPull && attempt.terminal === "completed")
+    return refuse("already-published");
   const source = sourceIssue(tx, workId);
   if (source?.closed) return refuse("retry-issue-closed");
   if (source?.held) return refuse("work-held");

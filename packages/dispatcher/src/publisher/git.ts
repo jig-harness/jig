@@ -1,5 +1,5 @@
 // Scope: the publisher's own copy of a repository and its two dealings with
-// the remote: fetching the base branch and creating one new branch. It reads
+// the remote: fetching a branch, and creating one or moving it on. It reads
 // no git configuration and runs no hook of this account or of an agent.
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -13,6 +13,9 @@ const LOCAL_MS = 60_000;
 const REMOTE_MS = 300_000;
 const OUTPUT_BYTES = 64 << 20;
 const BASE = "refs/jig/base";
+/** Why a round publishes nothing once somebody else pushed. */
+export const MOVED =
+  "The pull request's branch moved while the round worked on it";
 const SHA = /^[0-9a-f]{40}$/;
 
 interface Ended {
@@ -34,7 +37,7 @@ export interface ChangedFile {
 }
 
 export type Pushed =
-  | { readonly kind: "created" }
+  | { readonly kind: "pushed" }
   | { readonly kind: "refused"; readonly reason: string };
 
 export function gitRepository(
@@ -112,8 +115,13 @@ export function gitRepository(
   }
 
   return {
-    /** Fetch the base branch, and refuse a base commit it does not contain. */
-    async prepare(baseBranch: string, baseSha: string): Promise<void> {
+    /** Fetch the branch the attempt started from, and refuse a commit that it
+     * does not contain or, for a round, that it has moved on from. */
+    async prepare(
+      baseBranch: string,
+      baseSha: string,
+      isRound: boolean,
+    ): Promise<void> {
       mkdirSync(directory, { recursive: true, mode: 0o700 });
       await done(["init", "--quiet", "--bare", directory]);
       const ref = `refs/heads/${baseBranch}`;
@@ -132,12 +140,41 @@ export function gitRepository(
       ]);
       if (fetched.code !== 0)
         throw new Unanswered("The base branch could not be fetched");
+      if (isRound) {
+        if ((await done(["rev-parse", BASE])) !== baseSha)
+          throw new PublicationProblem("failed", MOVED);
+        return;
+      }
       const within = await git(["merge-base", "--is-ancestor", baseSha, BASE]);
       if (within.code !== 0)
         throw new PublicationProblem(
           "person",
           "The base branch does not contain the commit the attempt started from",
         );
+    },
+
+    /** Whether the fetched base branch has undone a commit: by a later one that
+     * says so, or by the revert of its pull request. */
+    async isReverted(sha: string, prNumber: number): Promise<boolean> {
+      const listed = await done([
+        "log",
+        "-z",
+        "--format=%H%n%B",
+        `${sha}..${BASE}`,
+      ]);
+      const later = listed.split("\0").map((one) => ({
+        sha: one.slice(0, 40),
+        text: one.slice(41).toLowerCase(),
+      }));
+      // A revert can itself be reverted, and so on.
+      const isUndone = (commit: string, alsoSays?: string): boolean =>
+        later.some(
+          (one) =>
+            (one.text.includes(`this reverts commit ${commit}`) ||
+              one.text.split("\n").some((line) => line.trim() === alsoSays)) &&
+            !isUndone(one.sha),
+        );
+      return isUndone(sha, `reverts ${repo}#${prNumber}`);
     },
 
     /** Make the patch one commit on the base. Its index is its own, so no
@@ -192,6 +229,26 @@ export function gitRepository(
       }
     },
 
+    /** Read protection from the fetched base branch. */
+    async publicationPolicy() {
+      const config = await git(["show", `${BASE}:.config/jig.yaml`]);
+      return config.code === 0 ? config.stdout : undefined;
+    },
+
+    /** Show the committed change without running a repository diff driver. */
+    async publicationDiff(baseSha: string, commit: string) {
+      const diff = await git([
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        baseSha,
+        commit,
+        "--",
+      ]);
+      return diff.code === 0 ? diff.stdout : undefined;
+    },
+
     /** The commit a remote branch is at, or undefined when there is none. */
     async head(branch: string): Promise<string | undefined> {
       const ref = `refs/heads/${branch}`;
@@ -202,21 +259,25 @@ export function gitRepository(
       return sha !== undefined && SHA.test(sha) ? sha : undefined;
     },
 
-    /** Create the branch at the commit. The empty expectation makes git and
-     * the remote refuse it when the branch exists, so nothing is ever
-     * overwritten or moved. Throws when the outcome is unknown. */
-    async create(branch: string, sha: string): Promise<Pushed> {
+    /** Put the branch at the commit. Git and the remote refuse it unless the
+     * branch is still at `from`, or does not exist when that is null, so
+     * nobody's work is overwritten. Throws when the outcome is unknown. */
+    async push(
+      branch: string,
+      from: string | null,
+      sha: string,
+    ): Promise<Pushed> {
       const ref = `refs/heads/${branch}`;
       const { code, stdout } = await remote([
         "push",
         "--porcelain",
         "--no-follow-tags",
         "--no-verify",
-        `--force-with-lease=${ref}:`,
+        `--force-with-lease=${ref}:${from ?? ""}`,
         url,
         `${sha}:${ref}`,
       ]);
-      if (code === 0) return { kind: "created" };
+      if (code === 0) return { kind: "pushed" };
       const reason = /^!\t[^\t]*\t\[(?:remote )?rejected\] ?(.*)$/m.exec(
         stdout,
       );

@@ -9,7 +9,6 @@ import type { HubHandler, HubRequest } from "../server/types.ts";
 import type { MergeDecisionScope } from "../storage/merge-pulls.ts";
 import type { MergeCommand } from "../storage/merge-wishes.ts";
 import { checkAuthority } from "../viewer/recovery-authority.ts";
-import { isMergeComputer } from "./merge-controls.ts";
 
 export type MergeOptions = Pick<
   MergeDecisionScope,
@@ -26,11 +25,10 @@ function scopeFor(request: HubRequest, options: MergeOptions) {
     (proof === "session" && !access.sessionHash)
   )
     throw new RequestRefusal("outside-scope");
-  const { userAgent, mobile } = request.browserDevice ?? {};
   return {
     ...options,
     access,
-    computer: isMergeComputer(userAgent ?? undefined, mobile ?? undefined),
+    computer: request.computerBrowser === true,
   };
 }
 

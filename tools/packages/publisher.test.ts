@@ -91,7 +91,7 @@ test("an attempt becomes one branch and one draft pull request", async () => {
         branch: BRANCH,
         expectedHeadSha: null,
         expectedNewHeadSha: host.remote.show("rev-parse", BRANCH),
-        patchDigest: proposal.patchDigest,
+        patchDigest: digestOf(host.patch()),
         bindingAuthorityGeneration: 1,
       },
     },
@@ -112,7 +112,7 @@ test("an attempt becomes one branch and one draft pull request", async () => {
     {
       resultKind: "proposal",
       outcome: "proposed",
-      patchDigest: proposal.patchDigest,
+      patchDigest: digestOf(host.patch()),
       usage: proposal.usage,
     },
     { resultKind: "terminal", outcome: "completed" },
@@ -361,6 +361,51 @@ test("a branch that exists is never moved", async () => {
   ).toMatchObject({ state: "person" });
   expect(host.remote.show("rev-parse", BRANCH)).toBe(host.remote.baseSha);
   expect(host.forge.pulls).toEqual([]);
+});
+
+/** A round that only answers a review thread. */
+function replyingRound(host: ReturnType<typeof publisherScratch>) {
+  host.remote.git("push", "--quiet", "origin", `HEAD:refs/heads/${BRANCH}`);
+  const replies = [{ threadId: "thread-1", threadRevision: 1, body: "Done." }];
+  const text = JSON.stringify({ replies });
+  writeFileSync(join(host.files, "replies.json"), text);
+  const answer = {
+    ...host.propose(""),
+    patchDigest: undefined,
+    artifacts: [
+      {
+        artifactId: "replies",
+        kind: "review-reply",
+        relativePath: "replies.json",
+        digest: digestOf(text),
+        sizeBytes: Buffer.byteLength(text),
+      },
+    ],
+    threadOutcomes: [
+      { threadId: "thread-1", threadRevision: 1, disposition: "replied" },
+    ],
+  } as Proposal;
+  return host.request(answer, { round: { prNumber: 41, branch: BRANCH } });
+}
+
+test("a round whose reply is refused has not done its work", async () => {
+  await using host = publisherScratch();
+  const round = replyingRound(host);
+  expect(await host.start(trusting).publish(round)).toEqual({
+    state: "failed",
+    reason: "1 of 1 replies were refused",
+  });
+  expect(host.effects.handOvers).toEqual(["forge.write"]);
+});
+
+test("Work cannot approve a round, whose replies it does not show", async () => {
+  await using host = publisherScratch();
+  const round = replyingRound(host);
+  host.onWait(() => host.stop.abort());
+  await host.start({ settings: { dashboardApproval: true } }).publish(round);
+  expect(host.reports).toMatchObject([{ approvalId: expect.any(String) }]);
+  expect(host.reports[0]).not.toHaveProperty("publicationPreview");
+  expect(host.effects.handOvers).toEqual([]);
 });
 
 test("a push that git sent twice, because its answer was lost, counts once", async () => {
@@ -633,9 +678,9 @@ test("the token goes to the remote alone, and to no address it redirects to", as
     },
     () => TOKEN,
   );
-  await expect(repository.prepare("main", host.remote.baseSha)).rejects.toThrow(
-    "could not be fetched",
-  );
+  await expect(
+    repository.prepare("main", host.remote.baseSha, false),
+  ).rejects.toThrow("could not be fetched");
   const basic = Buffer.from(`x-access-token:${TOKEN}`).toString("base64");
   expect(seen).toEqual([`remote Basic ${basic}`]);
 });
@@ -648,6 +693,7 @@ test("the owner's settings are read whole or not at all", async () => {
     committer: { name: "Jig", email: "jig@example.test" },
   };
   expect(parseSettings(JSON.stringify(good))).toEqual({
+    resolveThreads: [],
     ...good,
     approval: true,
     forge: { api: "https://api.github.com", git: "https://github.com" },
@@ -700,6 +746,6 @@ test("the hub records the proposal and the end that the publisher reports", asyn
   expect(await started.publish(request)).toEqual(published);
   using db = new Database(hub.config.databasePath, { readonly: true });
   expect(db.query("SELECT terminal, patch_digest FROM attempt").all()).toEqual([
-    { terminal: "completed", patch_digest: request.proposal.patchDigest },
+    { terminal: "completed", patch_digest: digestOf(host.patch()) },
   ]);
 });

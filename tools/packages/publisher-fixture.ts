@@ -129,6 +129,9 @@ function scriptedForge(headOf: (branch: string) => string) {
         path: pathname,
         authorization: request.headers.get("authorization") ?? "",
       });
+      // No thread that a round could answer is there any more.
+      if (pathname === "/graphql")
+        return Response.json({ data: null, errors: [{ type: "NOT_FOUND" }] });
       if (pathname === `/repos/${REPO}`)
         return Response.json({
           full_name: script.name,

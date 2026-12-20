@@ -45,7 +45,13 @@ type Effects = (
   hostId: string,
 ) => Pick<
   HostPorts,
-  "ledger" | "finish" | "refuses" | "over" | "mergeTick" | "mergePrivatePaths"
+  | "ledger"
+  | "finish"
+  | "refuses"
+  | "over"
+  | "mergeTick"
+  | "mergePrivatePaths"
+  | "publicationApproved"
 >;
 
 /** The name of the agent's sign-in in the unit's environment. */

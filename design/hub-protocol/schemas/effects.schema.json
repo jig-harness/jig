@@ -170,6 +170,9 @@
         },
         "bindingAuthorityGeneration": {
           "$ref": "common.schema.json#/$defs/posSeq"
+        },
+        "publicationDecisionId": {
+          "$ref": "common.schema.json#/$defs/idToken"
         }
       },
       "additionalProperties": false

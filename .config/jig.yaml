@@ -224,6 +224,13 @@ pull_requests:
       - "plugin/shared/*config*.ts"
       - "plugin/shared/agent-harness/**"
       - "plugin/hub/**"
+      # Where the code named above lives since it left the plugin.
+      - "packages/hub/**"
+      - "packages/front/**"
+      - "packages/dispatcher/**"
+      - "packages/harness/src/shared/orca-workspace/hooks.ts"
+      - "packages/harness/src/shared/**/*config*.ts"
+      - "packages/harness/src/shared/**/*credential*.ts"
   # One pull request per change, with main as the default base. A person merges.
   stacking: none
   # The hosted-hub program's items branch from and open against its
@@ -289,6 +296,11 @@ changelog:
         - plugin/skills/audit/config-schema.yaml
       from: "since: next"
       to: "since: {version}"
+resolve_conflicts:
+  generated:
+    - paths: ["design/hub-contract-digests/**"]
+      command: "bun tools/design/verify-hub-freeze.ts --write"
+
 followup:
   # What a merge into Jig owes beyond the plugin's core arms (tracker,
   # deferred findings, out-of-tree steps, release, scaffolding, live

@@ -82,7 +82,10 @@ export async function openReads(
 ) {
   const opened = openIntakeStorage();
   const { registry, bindings, scope } = await openBindings();
-  const governed = createHarness(options);
+  const harness = createHarness(options);
+  const governed = options.nowMs
+    ? { ...harness, clock: { ...harness.clock, wallMs: options.nowMs } }
+    : harness;
   const requests: SourceRequest[] = [];
   const answers = new Map<string, Answer>();
   const defects: IntakeDefect[] = [];
@@ -102,6 +105,12 @@ export async function openReads(
     ...source,
     forgeId: FORGE,
     repositories: [REPOSITORY],
+    ...(options.storage
+      ? {
+          tracksReadiness: (repo, number) =>
+            options.storage?.tracksPullReadiness(repo, number) ?? false,
+        }
+      : {}),
   });
   const readers = [
     github,
@@ -349,7 +358,7 @@ export const issueAnswer = (
 export const baseAnswer = (oid: string | null = BASE) =>
   success(
     repositoryData({
-      defaultBranchRef: oid === null ? null : { target: { oid } },
+      defaultBranchRef: oid === null ? null : { name: "main", target: { oid } },
     }),
   );
 

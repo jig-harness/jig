@@ -1,6 +1,6 @@
-// Scope: the three requests the publisher makes of GitHub's REST API: which
-// repository this is, whether a branch has a pull request, and opening one as
-// a draft. A redirect is never followed, so a renamed repository is refused.
+// Scope: how the publisher asks GitHub's REST API, and three of its requests:
+// which repository this is, whether a branch has a pull request, and opening
+// one as a draft. A redirect is never followed, so a renamed repository is refused.
 import { PublicationProblem, Unanswered } from "./problem.ts";
 
 const ANSWER_BYTES = 4 << 20;
@@ -8,7 +8,7 @@ const DEADLINE_MS = 20_000;
 
 type Json = Readonly<Record<string, unknown>>;
 
-const object = (value: unknown): Json =>
+export const object = (value: unknown): Json =>
   typeof value === "object" && value !== null ? (value as Json) : {};
 
 interface Answer {
@@ -62,13 +62,18 @@ function shownPull(value: unknown): ShownPull | undefined {
     : undefined;
 }
 
-export function githubForge(api: string, repo: string, token: () => string) {
-  async function ask(path: string, body?: object): Promise<Answer> {
+/** GitHub's REST API for one repository. */
+export function githubApi(api: string, repo: string, token: () => string) {
+  async function ask(
+    path: string,
+    body?: object,
+    method = body ? "POST" : "GET",
+  ): Promise<Answer> {
     // A token that cannot be read is the owner's to mend, not a lost answer.
     const bearer = `Bearer ${token()}`;
     try {
       const response = await fetch(`${api}/repos/${repo}${path}`, {
-        method: body ? "POST" : "GET",
+        method,
         headers: {
           Accept: "application/vnd.github+json",
           Authorization: bearer,
@@ -109,6 +114,21 @@ export function githubForge(api: string, repo: string, token: () => string) {
     );
   }
 
+  return { ask, readable };
+}
+
+export function githubForge(api: string, repo: string, token: () => string) {
+  const { ask, readable } = githubApi(api, repo, token);
+
+  function matches(shown: ShownPull, branch: string, baseBranch: string) {
+    const { pullRequest } = shown;
+    return (
+      pullRequest.headBranch === branch &&
+      pullRequest.baseBranch === baseBranch &&
+      pullRequest.repo === repo
+    );
+  }
+
   async function find({ branch, baseBranch }: PullRequest) {
     const query = new URLSearchParams({
       state: "all",
@@ -120,11 +140,7 @@ export function githubForge(api: string, repo: string, token: () => string) {
     if (!Array.isArray(pulls)) throw new Unanswered("GitHub sent no list");
     return pulls
       .map(shownPull)
-      .find(
-        (shown) =>
-          shown?.pullRequest.headBranch === branch &&
-          shown.pullRequest.repo === repo,
-      );
+      .find((shown) => shown && matches(shown, branch, baseBranch));
   }
 
   return {
@@ -140,6 +156,20 @@ export function githubForge(api: string, repo: string, token: () => string) {
           `GitHub answers for another repository than ${repo}`,
         );
       return branch;
+    },
+
+    /** Recheck a repair's pull before preparing any writes. */
+    async requireBase(prNumber: number, branch: string, baseBranch: string) {
+      const shown = shownPull(readable(await ask(`/pulls/${prNumber}`)));
+      if (
+        !shown ||
+        shown.number !== prNumber ||
+        !matches(shown, branch, baseBranch)
+      )
+        throw new PublicationProblem(
+          "person",
+          "The pull request no longer uses the recorded base and head branches",
+        );
     },
 
     /** The pull request of this branch, whatever its state. */
@@ -159,7 +189,8 @@ export function githubForge(api: string, repo: string, token: () => string) {
         maintainer_can_modify: false,
       });
       const shown = status === 201 ? shownPull(body) : undefined;
-      if (shown) return { kind: "open", shown };
+      if (shown && matches(shown, pull.branch, pull.baseBranch))
+        return { kind: "open", shown };
       if (status >= 400 && status < 500 && status !== 408)
         return { kind: "refused", status };
       throw new Unanswered(`GitHub answered ${status} to the pull request`);

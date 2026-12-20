@@ -108,6 +108,7 @@ table leaves out.
 | `connector-unconfirmed` | Connector event, in the target's source partition, with the event's own revision | The target | The `sourceRevision` of the trusted read that did not bear the event out | Written by `OP-SRC-03` and `OP-SRC-04`, removed by these, `OP-SRC-05` and `OP-SRC-06` when the event is stated again | `OP-SRC-05`, `OP-SRC-06`, which may leave the event out of a later report |
 | `trusted-confirmation` | Source target, in its source partition | The target | What one governed read confirmed: its `kind`, the `sourceRevision` the hub allocated, `coverage`, `factFamilies`, the `evidenceRevision` that recorded it, the source's own `sourceUpdatedAtMs` and the `capturedWatermark` the read started from | `OP-SRC-03`, `OP-SRC-04` | `OP-SRC-03`, `OP-SRC-04`, to allocate the next revision and to date a gap, and the hub for the check state of a commit |
 | `pull-readiness` | Pull, in its repository partition | The pull | The comparison’s check and policy `facts`, its `verdict`, and the `evidenceRevision` and `expiresAtMs` that bind it | `OP-SRC-03` | The Hub in Work and Merge reads |
+| `pull-settlement` | Pull that an attempt opened, in its repository partition, with one revision for each change of its end | The pull | The `outcome` (`merged`, `closed` or `reopened`) and, for a merge, the `mergeSha` GitHub names. A merge is final | `OP-SRC-03` | The Hub, to offer the one follow-up of a merge, and Work and Merge reads |
 | `coverage-gap` | Source target, or the whole scope of a scan, in its source partition | The target | The `status` (`open` or `closed`), the closed-list `reason` nobody could read it, `holdUntilAtMs` for the earliest retry when known, and the `watermark` the target had when the gap was written | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-08` | `OP-SRC-03`, `OP-SRC-04`, through the refresh queue |
 | `link` | Item, producer, source scope and fact family, in the item's partition | The item | One change to a producer's set of links: `producer`, `scope`, `factFamily`, `sourceRevision`, the whole set now `asserted` and the links `retracted` | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-05`, `OP-SRC-08` | The hub, for the history behind `item_edge` |
 | `inventory-scan` | Scan boundary ID, in the source partition | The canonical scope | The `scope`, `grantRevision`, `issuedTo` (the host of the connector that asked, or null for the Hub's own scan), `baselineEvidenceRevision`, `issuedAtMs`, `expiresAtMs` and, in the revision that closes the enumeration, `completedAtMs`. `settling` is `mark` or `remove` while rows that the scan missed are left, else null | `OP-SRC-08` | `OP-SRC-08` |
@@ -722,6 +723,46 @@ opens. Cancel old challenges and cursors. Quarantine at least six
 minutes, reconcile outstanding effects to settlement or explicit
 escalation with locks, then advance and verify external authority
 bindings before admitting work. Follow [the recovery sequence](../hub-protocol/ordering-and-recovery.md).
+
+### A recovery log in a file
+
+The log can be a second SQLite file instead of a PostgreSQL service. No server
+enforces its rules then, so the
+[adapter](../../packages/hub/src/recovery-log/sqlite.ts) does:
+
+- Each write checks the fence inside its transaction. A signature holds the
+  write lock. The handle of the running Hub has no operation that moves the
+  fence.
+- Payload, evidence, entry and head commit together, with write-ahead logging
+  and full synchronization. Both settings are read back when the log is opened.
+- Only provisioning creates a log. A start without one is refused. So is
+  provisioning beside the files that a lost log left.
+- The log records its path, inode and creation time. A note beside it records
+  the main file's last change that the Hub made. A moved, copied or replaced
+  log is refused, and a Hub that serves stops at its next append or signature.
+- The main file changes only while the write lock is held and the note says so.
+  A kill or a power cut during the change therefore does not look like a copy.
+  The note then holds how many changes the file had counted before, so an older
+  copy is still refused.
+- A purge overwrites the evidence and empties the write-ahead log. While
+  another process reads the log, the next write after it ends does that.
+- A network file system, another owner, a mode that lets others in and a
+  directory in which others can write are refused. A full disk and a failed
+  write stop the Hub.
+- A recovery reads at most 512 MiB of missing payloads into memory.
+
+These limits remain, as
+[ADR-0016](../../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-20--the-recovery-log-is-a-sqlite-file-by-default-v113)
+states:
+
+- The log shares a disk with the database. It survives a crash, a power cut and
+  a damaged or restored database. Losing the disk loses both, and a new
+  instance must be provisioned.
+- A snapshot of the whole disk or virtual machine takes back both files and the
+  identity of each. Nothing detects that, so never start a Hub from one.
+- The Hub's account can rewrite the log. Agents must run where they cannot open
+  it.
+- A disk that hangs also hangs the Hub.
 
 ## Other engines
 

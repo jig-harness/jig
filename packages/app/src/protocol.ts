@@ -13,6 +13,7 @@ type Route =
   | "work.list"
   | "work.show"
   | "merge.show"
+  | "work.publication.show"
   | "host.capacity"
   | "receipt.get"
   | "thread.get"
@@ -24,6 +25,7 @@ type Route =
 export type Mutation =
   | "merge.wish"
   | "merge.withdraw"
+  | "work.publication.decide"
   | "work.retry"
   | "work.hold"
   | "work.release"
@@ -45,6 +47,8 @@ const limits: Record<
   "merge.show": [5_000, 1_048_576],
   "merge.wish": [5_000, 16_384],
   "merge.withdraw": [5_000, 16_384],
+  "work.publication.show": [2_000, 1_048_576],
+  "work.publication.decide": [5_000, 16_384],
   "host.capacity": [2_000, 1_048_576],
   "receipt.get": [2_000, 524_288],
   "thread.get": [5_000, 1_048_576],

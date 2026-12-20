@@ -365,11 +365,11 @@ export class StorageWorld {
       effectKind === "launch"
         ? { effectKind: "launch" as const, target }
         : {
-            effectKind: "tracker.write" as const,
+            effectKind: "forge.write" as const,
             target: {
-              sourceInstanceId: observation.sourceInstanceId,
-              itemId: observation.itemId,
               action: "comment" as const,
+              repo: "owner/repo",
+              prNumber: 1,
               bodyDigest: `sha256:${"0".repeat(64)}`,
               bindingAuthorityGeneration: 1,
             },

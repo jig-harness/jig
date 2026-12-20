@@ -89,6 +89,16 @@ export function notice(text: string): HTMLElement {
   return h("p", "notice", text);
 }
 
+export function focusTarget(
+  key: string | undefined,
+  root: ParentNode = document,
+): HTMLElement | undefined {
+  if (!key) return undefined;
+  return [...root.querySelectorAll<HTMLElement>("[data-focus]")].find(
+    (element) => element.dataset.focus === key,
+  );
+}
+
 export function replaceWithFocus(node: HTMLElement, ...children: Node[]): void {
   const active = document.activeElement;
   const key =
@@ -97,11 +107,14 @@ export function replaceWithFocus(node: HTMLElement, ...children: Node[]): void {
       : undefined;
   node.replaceChildren(...children);
   if (key) {
-    const replacement = [
-      ...node.querySelectorAll<HTMLElement>("[data-focus]"),
-    ].find((element) => element.dataset.focus === key);
+    const replacement = focusTarget(key, node);
     // A disabled control takes no focus, which would drop it to the page.
     const open = replacement?.matches(":disabled") ? undefined : replacement;
     (open ?? node).focus({ preventScroll: true });
   }
+}
+
+export function paint(node: HTMLElement, children: HTMLElement[]): void {
+  const next = children.map((child) => child.outerHTML).join("");
+  if (node.innerHTML !== next) replaceWithFocus(node, ...children);
 }

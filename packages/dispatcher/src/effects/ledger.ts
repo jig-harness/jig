@@ -142,9 +142,17 @@ const endsRun = (effect: EffectTry, proof: AppliedProof): boolean =>
   effect.started?.kind === "launch-started" &&
   proof.workerRunId === effect.started.workerRunId;
 
-/** An attempt does each of these once. */
+/** An attempt does each of these once, and once for each review thread and for
+ * each title of an issue that it files. */
 const slotOf = ({ effectKind, target }: Effect): string =>
-  "action" in target ? `${effectKind}:${target.action}` : effectKind;
+  [
+    effectKind,
+    ...("action" in target ? [target.action] : []),
+    ...("threadId" in target && target.threadId ? [target.threadId] : []),
+    ...("sourceInstanceId" in target && "titleDigest" in target
+      ? [target.titleDigest]
+      : []),
+  ].join(":");
 
 function outcome(effect: EffectTry): EffectOutcome {
   const { step, proof, code, reported } = effect;

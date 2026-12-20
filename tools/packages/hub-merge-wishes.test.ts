@@ -16,6 +16,7 @@ import type {
   MergeWishRequest,
 } from "../../packages/protocol/src/contract/entry.ts";
 import type { PullReadinessFacts } from "../../packages/hub/src/core/pull-readiness.ts";
+import { matchesGlob } from "../../packages/hub/src/core/eligibility/glob.ts";
 import { copyDatabase } from "../../packages/hub/src/storage/copy.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import { protectedPathsDigest } from "../../packages/hub/src/work/merge-controls.ts";
@@ -52,11 +53,11 @@ const BASE = "b".repeat(40);
 const EVIDENCE = `sha256:${"f".repeat(64)}`;
 const PROTECTED = ".github/workflows/build.yml";
 const DESKTOP = {
-  "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)",
+  "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/140",
   "Sec-CH-UA-Mobile": "?0",
 };
 const PHONE = {
-  "User-Agent": "Mozilla/5.0 (Linux; Android) Mobile",
+  "User-Agent": "Mozilla/5.0 (Linux; Android) Chrome/140 Mobile",
   "Sec-CH-UA-Mobile": "?1",
 };
 const mergeTerms = {
@@ -105,6 +106,7 @@ async function keep(
       },
     },
     fingerprint: EVIDENCE,
+    points: [],
     checks: [],
     mergeable: "MERGEABLE",
     mergeState: behind ? "BEHIND" : "CLEAN",
@@ -455,6 +457,21 @@ test("Jig's default branch list covers each exclusion named in the merge ADR", a
   expect(pull_requests.merge.protected_paths).toEqual(
     expect.arrayContaining(documented),
   );
+  for (const path of [
+    "packages/hub/src/work/merge-controls.ts",
+    "packages/front/src/front.ts",
+    "packages/dispatcher/src/publisher/publish.ts",
+    "packages/harness/src/shared/orca-workspace/hooks.ts",
+    "packages/harness/src/shared/machine-file/config.ts",
+    "packages/harness/src/shared/machine-file/provider-credential.ts",
+  ]) {
+    expect(await Bun.file(path).exists()).toBe(true);
+    expect(
+      pull_requests.merge.protected_paths.some((glob) =>
+        matchesGlob(path, glob),
+      ),
+    ).toBe(true);
+  }
 });
 
 test("auth requires a browser session and a failed check or hold removes the button", async () => {
@@ -707,6 +724,52 @@ for (const lose of ["consume", "send"] as const) {
     }
   });
 }
+
+test("an administrator ends a send that GitHub never confirmed, and the person can press again", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers, signed } = await configuredPublisher(scratch, hub);
+  const requestId = await newWish(hub, headers, "never-arrived");
+  const ready = await signed({
+    step: "reserve",
+    requestId,
+    evidence: EVIDENCE,
+  });
+  const { reservation } = ready.payload as { reservation: string };
+  expect(
+    await signed({
+      step: "consume",
+      requestId,
+      reservation,
+      evidence: EVIDENCE,
+    }),
+  ).toMatchObject({ payload: { step: "admitted" } });
+  const end = () =>
+    hub.admin.acknowledgeMergeContradiction(
+      requestId,
+      "operator",
+      "GitHub shows the pull request open",
+    );
+  // The host could still be sending it.
+  scratch.advance(60_000);
+  await expect(end()).rejects.toThrow("does not permit this");
+  expect((await firstControl(hub, headers)).wish?.stage).toBe("verifying");
+  scratch.advance(10 * 60_000);
+  await hub.restart();
+  expect(await end()).toEqual({ requestId, acknowledged: true });
+  await keep(hub, scratch.clock.now(), { paths: ["src/widget.ts"] });
+  expect(await signed(publisherPoll)).toMatchObject({
+    payload: { step: "idle" },
+  });
+  expect((await firstControl(hub, headers)).wish).toMatchObject({
+    stage: "ended",
+    endReason: "forge-refused",
+  });
+  const again = await newWish(hub, headers, "pressed-again");
+  expect(await signed(publisherPoll)).toMatchObject({
+    payload: { step: "prepare", target: { requestId: again } },
+  });
+});
 
 test("consumption rechecks authority and fresh comparison evidence", async () => {
   using scratch = enrollmentScratch();
@@ -978,6 +1041,12 @@ test("the governed parser and real publisher bind the same forge snapshot", asyn
     nodes: [],
     pageInfo: { hasNextPage: false, endCursor: null },
   };
+  const policy = {
+    oid: BASE,
+    __typename: "Blob",
+    isTruncated: false,
+    text: "pull_requests:\n  merge:\n    check: none\n",
+  };
   const clean = {
     number: 7,
     state: "OPEN",
@@ -988,14 +1057,8 @@ test("the governed parser and real publisher bind the same forge snapshot", asyn
     mergeStateStatus: "CLEAN",
     labels: connection,
     reviewThreads: { ...connection, totalCount: 0 },
-    baseRef: { target: { oid: BASE } },
+    baseRef: { target: { oid: BASE, file: { object: policy } } },
     headRef: { target: { oid: HEAD, statusCheckRollup: null } },
-  };
-  const policy = {
-    oid: BASE,
-    __typename: "Blob",
-    isTruncated: false,
-    text: "pull_requests:\n  merge:\n    check: none\n",
   };
   const { headers, signed } = await configuredPublisher(scratch, hub, [
     clean,
@@ -1023,7 +1086,6 @@ test("the governed parser and real publisher bind the same forge snapshot", asyn
           repository: {
             databaseId: 1001,
             nameWithOwner: "sample/widgets",
-            policy,
             pullRequest: { ...clean, labels },
           },
         },

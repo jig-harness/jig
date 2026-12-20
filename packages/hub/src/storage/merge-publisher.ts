@@ -178,6 +178,8 @@ function endAccess(
 }
 
 const PAGE_SIZE = 50;
+/** No host can still be sending this long after its reservation ended. */
+const UNCONFIRMED_MS = 10 * 60_000;
 
 function candidates(
   db: Queries,
@@ -506,15 +508,26 @@ export function mergePublisherOperations(
       return mutate("work", [], (db): Result => {
         const stored = wishByRequest(db, requestId);
         if (!stored?.send) return refuse("not-found");
-        if (stored.wish.stage !== "needs-person")
+        const { send, wish } = stored;
+        const atMs = now();
+        // A host that stopped between the admission and its answer leaves a
+        // wish that GitHub may never confirm.
+        const unconfirmed =
+          wish.stage === "verifying" && atMs > send.until + UNCONFIRMED_MS;
+        if (wish.stage !== "needs-person" && !unconfirmed)
           return refuse("effect-forbidden");
-        if (stored.send.acknowledged) return unchanged;
+        if (send.acknowledged) return unchanged;
         writeMergeWish(db, {
           ...stored,
-          send: {
-            ...stored.send,
-            acknowledged: { actor, checked, atMs: now() },
-          },
+          send: { ...send, acknowledged: { actor, checked, atMs } },
+          wish: unconfirmed
+            ? {
+                ...wish,
+                stage: "ended",
+                endReason: "forge-refused",
+                settledAtMs: atMs,
+              }
+            : wish,
         });
         return changed;
       });
