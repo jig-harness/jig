@@ -38,6 +38,7 @@ import { topLevel } from "../../../../../plugin/shared/conflicts/git.ts";
 import {
   currentSnapshot,
   DECISIONS,
+  type Decision,
   isDecision,
   NEEDS_REASON,
   type Resolution,
@@ -134,7 +135,7 @@ function parseArguments(args: string[]) {
 }
 
 function resolutionFor(
-  decision: Resolution["decision"],
+  decision: Decision,
   options: Record<string, string>,
   entry: PathEntry,
   path: string,
