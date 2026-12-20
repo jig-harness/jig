@@ -14,6 +14,7 @@ import {
   pullFacts,
 } from "./github-facts.ts";
 import {
+  BASE_QUERY,
   COMMIT_QUERY,
   ISSUE_QUERY,
   ISSUES_QUERY,
@@ -353,7 +354,33 @@ async function listItems(
     : unread("incomplete-read");
 }
 
-export function createGithubReader(options: GithubReaderOptions): SourceReader {
+export interface GithubReader extends SourceReader {
+  /** The commit at the head of the default branch. */
+  base(
+    repository: GithubRepository,
+    signal?: AbortSignal,
+  ): Promise<ReadOutcome<string>>;
+}
+
+const SHA = /^[a-f0-9]{40}$/;
+
+async function readBase({
+  pages,
+  repository,
+}: Session): Promise<ReadOutcome<string>> {
+  const variables = address(repository);
+  const request = { operation: "JigBase", query: BASE_QUERY, variables };
+  const answer = await pages.page(request);
+  if (!answer.ok) return answer;
+  const found = visible(answer.value, repository);
+  if (!found) return unread("not-visible");
+  const sha = object(object(found.defaultBranchRef)?.target)?.oid;
+  return typeof sha === "string" && SHA.test(sha)
+    ? ok(sha)
+    : unread("invalid-reply");
+}
+
+export function createGithubReader(options: GithubReaderOptions): GithubReader {
   const { forgeId, repositories } = options;
   const issues = trackerPartition(forgeId);
   const byId = new Map(
@@ -398,6 +425,7 @@ export function createGithubReader(options: GithubReaderOptions): SourceReader {
         ? await readTarget(open(repository, signal), parsed)
         : unread("outside-scope");
     },
+    base: (repository, signal) => readBase(open(repository, signal)),
     async list(partition, scope, cursor, signal) {
       const repository = repositoryOf(partition, scopeNamespace(scope));
       return repository

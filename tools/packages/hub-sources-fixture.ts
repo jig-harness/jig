@@ -18,7 +18,7 @@ import {
   linearDelivery,
   pullEvent,
 } from "./hub-intake-fixture.ts";
-import { linearIssue, pullData } from "./hub-read-fixture.ts";
+import { issueData, linearIssue, pullData } from "./hub-read-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import {
   attested,
@@ -168,6 +168,11 @@ const ANSWERS: Readonly<Record<string, () => object>> = {
   JigPulls: () =>
     repositoryAnswer({
       pullRequests: { nodes: [{ number: 7 }], pageInfo: noMore },
+    }),
+  JigIssue: () => repositoryAnswer({ issue: issueData() }),
+  JigBase: () =>
+    repositoryAnswer({
+      defaultBranchRef: { target: { oid: pullData().baseRefOid } },
     }),
   JigIssues: () =>
     repositoryAnswer({ issues: { nodes: [], pageInfo: noMore } }),

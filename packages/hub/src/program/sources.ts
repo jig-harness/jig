@@ -43,6 +43,7 @@ import {
 } from "../intake/index.ts";
 import type { HubAuth, HubHandlers } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
+import type { IssueSource } from "./dispatch.ts";
 import { Refusal } from "./failure.ts";
 import {
   configuredSubjects,
@@ -65,6 +66,8 @@ export interface SourceIntakeOptions {
 export interface SourceIntake {
   readonly webhook: NonNullable<HubAuth["webhook"]>;
   readonly handlers: NonNullable<HubHandlers["webhooks"]>;
+  /** What a command needs to read one GitHub issue now. */
+  readonly issues?: IssueSource;
   /** Start reading. The listeners must be open, so nothing runs for a Hub
    * that could not start. */
   start(): AsyncDisposable;
@@ -232,16 +235,15 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     };
   };
   const { github, linear } = config;
+  const githubReader =
+    github &&
+    createGithubReader({
+      ...source("github", github.tokenFile),
+      forgeId: GITHUB_FORGE,
+      repositories: github.repositories,
+    });
   const readers = [
-    ...(github === undefined
-      ? []
-      : [
-          createGithubReader({
-            ...source("github", github.tokenFile),
-            forgeId: GITHUB_FORGE,
-            repositories: github.repositories,
-          }),
-        ]),
+    ...(githubReader === undefined ? [] : [githubReader]),
     ...(linear === undefined
       ? []
       : [
@@ -307,6 +309,17 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         return reply;
       },
     },
+    ...(github && githubReader
+      ? {
+          issues: {
+            forgeId: GITHUB_FORGE,
+            repositories: github.repositories,
+            scope,
+            refresher,
+            reader: githubReader,
+          },
+        }
+      : {}),
     start() {
       schedule = startSourceSchedule({
         ...notice,

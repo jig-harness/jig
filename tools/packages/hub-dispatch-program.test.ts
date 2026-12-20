@@ -1,0 +1,91 @@
+// Scope: the way of one issue through the installed programs: an enrolled host,
+// the administrator's `dispatch` command, the governed reads behind it and the
+// host's own feed. The in-process suite covers each rule.
+import { expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
+import { isHostBatchReply } from "../../packages/protocol/src/contract/entry.ts";
+import { signedBy } from "./hub-enrollment-fixture.ts";
+import { provisionAnchor, withProgram } from "./hub-program-install.ts";
+import { openSources, sourcesConfig } from "./hub-sources-fixture.ts";
+
+const REPO = "example-owner/sample";
+const HOLD_MS = 360_000;
+
+const postgres = process.env.JIG_HUB_POSTGRES_TEST_URL;
+test.skipIf(!postgres)(
+  "offer one issue to the enrolled host on the installed Hub, also after a restart",
+  async () => {
+    await withProgram(
+      async ({ cwd, config, clock, run, serve, enrollment }) => {
+        await using apis = await openSources(config.instanceId);
+        const sources = sourcesConfig(cwd, apis.registry);
+        const anchor = await provisionAnchor(postgres ?? "");
+        writeFileSync(config.recoveryUrlFile, anchor.writer);
+        writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
+        run("provision", { sources });
+        const start = { ...apis.start, overrides: { sources } };
+
+        /** What the enrolled host's feed holds after a cursor. */
+        async function poll(cursor: string | null, waitMs = 0) {
+          const enrolled = openEnrollmentState(
+            join(cwd, "state"),
+            config.instanceId,
+          ).read();
+          if (!enrolled) throw new Error("the host is not enrolled");
+          const message = {
+            kind: "host.feed",
+            v: 1,
+            id: "poll",
+            payload: { cursor, waitMs },
+          };
+          const wall = { now: clock.now, sleep: () => Promise.resolve() };
+          const send = signedBy(enrolled, enrolled, wall, "/v1/feed", message);
+          const { status: _status, ...reply } = await send();
+          if (!isHostBatchReply(reply))
+            throw new Error(`no batch: ${JSON.stringify(reply)}`);
+          return reply.payload;
+        }
+
+        // The Hub's first six minutes end at the test's own time.
+        clock.set(-HOLD_MS);
+        let served: Awaited<ReturnType<typeof poll>> | undefined;
+        await serve(async ({ host }) => {
+          const programs = enrollment(host, REPO);
+          const dispatch = (issue: string, code?: number) =>
+            programs.administer(["dispatch", issue], code);
+          expect(await dispatch(`${REPO}#12`, 1)).toStartWith(
+            "quarantine-active: nothing new is admitted until",
+          );
+          clock.set(0);
+          expect(await dispatch(REPO, 1)).toStartWith("invalid-request:");
+          expect(await dispatch(`${REPO}#12`, 1)).toStartWith("no-host:");
+          const { hostId } = await programs.join();
+          expect(await dispatch("example-owner/other#12", 1)).toStartWith(
+            "not-bound:",
+          );
+          const held = poll(null, 20_000);
+          const offered = await dispatch("Example-Owner/Sample#12");
+          expect(offered).toMatchObject({ hostId, title: "Sample issue" });
+          served = await held;
+          expect(served.events).toMatchObject([
+            {
+              kind: "work.offered",
+              payload: { offerId: offered.offerId, repo: REPO },
+            },
+          ]);
+          expect(await dispatch(`${REPO}#12`, 1)).toStartWith(
+            "already-offered:",
+          );
+        }, start);
+        await serve(async () => {
+          expect((await poll(null)).events).toEqual(served?.events ?? []);
+          expect((await poll(served?.cursor ?? null)).events).toEqual([]);
+        }, start);
+        expect(apis.registry.fake.defects).toEqual([]);
+      },
+    );
+  },
+  120_000,
+);

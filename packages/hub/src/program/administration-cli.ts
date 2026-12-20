@@ -1,6 +1,6 @@
 // Scope: the administrator's commands on the server: approve a join, look at
-// hosts and viewers, change their grants, issue a viewer token, and revoke any
-// of them (OP-ID-03, OP-ID-09 and OP-ID-13). Each one asks the running Hub,
+// hosts and viewers, change their grants, issue a viewer token, revoke any of
+// them (OP-ID-03, OP-ID-09 and OP-ID-13), and offer one issue to the host. Each one asks the running Hub,
 // which makes the decision.
 import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
@@ -18,6 +18,7 @@ const COMMANDS = [
   "viewers",
   "allow",
   "token",
+  "dispatch",
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -108,6 +109,10 @@ const messages: Record<
       label: values.label,
       hours: Number(values.hours),
     }),
+  },
+  dispatch: {
+    takes: 1,
+    message: (_values, [issue]) => ({ command: "dispatch", issue }),
   },
 };
 

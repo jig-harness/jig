@@ -9,7 +9,13 @@ import { type HostScope, isHostScope } from "@jig/protocol/contract";
 import type { Administration } from "../identity/index.ts";
 import { quarantineEnd } from "../server/quarantine.ts";
 import { RequestRefusal } from "../server/refusal.ts";
-import { type Input, InvalidCommand, text } from "./administration-input.ts";
+import {
+  type Input,
+  InvalidCommand,
+  RefusedCommand,
+  text,
+} from "./administration-input.ts";
+import type { Dispatch, IssueName } from "./dispatch.ts";
 import { viewerCommands } from "./viewer-commands.ts";
 
 const MAX_BODY = 1_048_576;
@@ -35,8 +41,23 @@ function scopeIn(input: Input): HostScope {
   return input.scope;
 }
 
-const commands: typeof viewerCommands = {
+/** What the commands act on. */
+export type Operations = Administration & { readonly dispatch: Dispatch };
+
+const ISSUE = /^([a-z0-9._-]+\/[a-z0-9._-]+)#([1-9]\d{0,9})$/;
+
+function issueIn(input: Input): IssueName {
+  const [, repo, number] = ISSUE.exec(text(input, "issue").toLowerCase()) ?? [];
+  if (!repo || !number)
+    throw new InvalidCommand("name the issue as <owner>/<repository>#<number>");
+  return { repo, number };
+}
+
+const commands: Readonly<
+  Record<string, (operations: Operations, input: Input) => unknown>
+> = {
   ...viewerCommands,
+  dispatch: (operations, input) => operations.dispatch(issueIn(input)),
   joins: (operations) => operations.joins(),
   hosts: (operations) => operations.hosts(),
   approve: async (operations, input) => {
@@ -73,13 +94,13 @@ const commands: typeof viewerCommands = {
     }),
 };
 
-/** What gives a host or a viewer something new. A quarantined Hub refuses it,
+/** What gives a host or a viewer something new, work included. A quarantined Hub refuses it,
  * and still answers what it holds and revokes. */
-const ADMISSIONS = new Set(["approve", "grant", "allow", "token"]);
+const ADMISSIONS = new Set(["approve", "grant", "allow", "token", "dispatch"]);
 
 class AdmissionsHeld extends Error {}
 
-async function perform(operations: Administration, input: Input) {
+async function perform(operations: Operations, input: Input) {
   const { command } = input;
   const run =
     typeof command === "string" && Object.hasOwn(commands, command)
@@ -117,6 +138,8 @@ async function readCommand(request: IncomingMessage): Promise<Input> {
 function refusal(error: unknown, onDefect: (cause: unknown) => void) {
   if (error instanceof InvalidCommand)
     return { code: "invalid-request", reason: error.message };
+  if (error instanceof RefusedCommand)
+    return { code: error.code, reason: error.message };
   if (error instanceof AdmissionsHeld)
     return { code: "quarantine-active", reason: error.message };
   if (
@@ -140,7 +163,7 @@ export async function openAdministration(
     readonly instanceId: string;
     readonly fenceToken: number;
   },
-  operations: Administration,
+  operations: Operations,
   onDefect: (cause: unknown) => void,
 ): Promise<AsyncDisposable> {
   const directory = administrationDirectory(databasePath);

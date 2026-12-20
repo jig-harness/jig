@@ -20,11 +20,14 @@ import {
   createSourceRefresher,
   type GovernedSource,
   type IntakeDefect,
+  type RefreshStorage,
+  type ScanStorage,
   type SourceAnswer,
   type SourceRequest,
 } from "../../packages/hub/src/intake/index.ts";
 import type {
   HubStorage,
+  RecoveredHubStorage,
   SourceTarget,
 } from "../../packages/hub/src/storage/index.ts";
 import {
@@ -44,7 +47,7 @@ import { CLOCK_MS, HubFixtureError } from "./hub-server-data.ts";
 type Reply = SendResult<SourceAnswer>;
 type Answer = (request: SourceRequest) => Reply | Promise<Reply>;
 
-const REPOSITORY = {
+export const REPOSITORY = {
   repositoryId: String(REPO_ID),
   ownerId: String(OWNER_ID),
   owner: "Example-Owner",
@@ -69,7 +72,13 @@ function withAskedFields(request: SourceRequest, reply: Reply): Reply {
 export const PULL = { partition: REPO_PARTITION, target: '["pull",7]' };
 
 export async function openReads(
-  options: { capacity?: number; resetAtMs?: number; nowMs?: () => number } = {},
+  options: {
+    capacity?: number;
+    resetAtMs?: number;
+    nowMs?: () => number;
+    /** The storage of a whole Hub, in place of one for the reads alone. */
+    storage?: RecoveredHubStorage;
+  } = {},
 ) {
   const opened = openIntakeStorage();
   const { registry, bindings, scope } = await openBindings();
@@ -89,12 +98,13 @@ export async function openReads(
       return withAskedFields(request, await answer(request));
     },
   };
+  const github = createGithubReader({
+    ...source,
+    forgeId: FORGE,
+    repositories: [REPOSITORY],
+  });
   const readers = [
-    createGithubReader({
-      ...source,
-      forgeId: FORGE,
-      repositories: [REPOSITORY],
-    }),
+    github,
     createLinearReader({
       ...source,
       organizationId: WORKSPACE,
@@ -105,7 +115,8 @@ export async function openReads(
       },
     }),
   ];
-  const { storage } = opened;
+  const storage: RefreshStorage & ScanStorage =
+    options.storage ?? opened.storage;
   const nowMs = options.nowMs ?? (() => governed.clock.wallMs());
   const refresher = createSourceRefresher({
     storage,
@@ -121,6 +132,7 @@ export async function openReads(
     clock: governed.clock,
     requests,
     defects,
+    github,
     refresher,
     scanner: createInventoryScanner({
       storage,
@@ -288,31 +300,36 @@ export const review = (
   ...overrides,
 });
 
-export function issueAnswer(
+export function issueData(overrides: Record<string, unknown> = {}) {
+  return {
+    number: 12,
+    title: "Sample issue",
+    url: "https://forge.example/example-owner/sample/issues/12",
+    state: "OPEN",
+    stateReason: null,
+    updatedAt: "2026-12-16T10:00:00Z",
+    closedAt: null,
+    author: person(501),
+    assignees: list([]),
+    labels: list([]),
+    parent: null,
+    blockedBy: list([]),
+    ...overrides,
+  };
+}
+
+export const issueAnswer = (
   overrides: Record<string, unknown> = {},
   errors?: unknown,
-) {
-  return success(
+) => success(repositoryData({ issue: issueData(overrides) }), errors);
+
+/** The head of the default branch, as the source names it. */
+export const baseAnswer = (oid: string | null = BASE) =>
+  success(
     repositoryData({
-      issue: {
-        number: 12,
-        title: "Sample issue",
-        url: "https://forge.example/example-owner/sample/issues/12",
-        state: "OPEN",
-        stateReason: null,
-        updatedAt: "2026-12-16T10:00:00Z",
-        closedAt: null,
-        author: person(501),
-        assignees: list([]),
-        labels: list([]),
-        parent: null,
-        blockedBy: list([]),
-        ...overrides,
-      },
+      defaultBranchRef: oid === null ? null : { target: { oid } },
     }),
-    errors,
   );
-}
 
 export const commitAnswer = (
   contexts: readonly unknown[] | null,

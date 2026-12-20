@@ -3,6 +3,7 @@ import type { Failure } from "./outcome.ts";
 const REFUSALS = {
   "invalid-request": [400, "The request is invalid"],
   "cursor-invalid": [400, "The page cursor does not match this request"],
+  "invalid-cursor": [400, "The feed cursor is not one this Hub gave the host"],
   "digest-mismatch": [400, "The body does not match Content-Digest"],
   unauthorized: [401, "The caller is not authenticated"],
   "token-revoked": [401, "The viewer token has expired or been revoked"],

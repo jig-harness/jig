@@ -1,0 +1,231 @@
+// Scope: offers of ordinary work to one host: the decision that records one
+// with its place in the host's feed, and the read that serves those still open.
+import type { WorkOfferedEvent } from "@jig/protocol/contract";
+import { sql } from "drizzle-orm/sql";
+import {
+  type Decision,
+  first,
+  HubStorageError,
+  identifier,
+  type Queries,
+  readQuery,
+  refuse,
+  safeInteger,
+  storedInteger,
+  unchanged,
+} from "./connection.ts";
+import {
+  canonicalJson,
+  type CheckedHost,
+  hostGrantMatches,
+  parseStoredJson,
+  quarantined,
+} from "./records.ts";
+import type { RecoveryMutation } from "./recovered.ts";
+import { sourceEvidenceMatches } from "./source.ts";
+import {
+  blockingControls,
+  decodeOffer,
+  insertOffer,
+  offerBody,
+  targetKey,
+  type WorkOffer,
+} from "./work.ts";
+
+/** One `work.offered` event as the feed sends it. */
+export type OfferedWork = WorkOfferedEvent["payload"];
+
+/** What is offered, to whom and for how long. The decision adds the rest. */
+export interface OfferTerms
+  extends Pick<
+      WorkOffer,
+      "workId" | "target" | "evidenceRevision" | "offerId" | "inputs"
+    >,
+    Pick<WorkOffer, "targets">,
+    Omit<CheckedHost, "nowMs">,
+    Pick<OfferedWork, "repo" | "actionKind"> {
+  readonly lifetimeMs: number;
+  /** What the host works on, as the event carries it. */
+  readonly offered: OfferedWork["target"];
+}
+
+/** Where a host's feed stands: every event up to `after` was served. */
+export interface FeedPosition extends Omit<CheckedHost, "nowMs"> {
+  readonly after: number;
+  readonly limit: number;
+}
+
+const AUDIENCE = "dispatcher";
+
+interface PendingOffer {
+  readonly host_id: string;
+  readonly boot: string;
+  readonly grant_rev: bigint;
+  readonly payload: string;
+}
+
+/** Whether the host could still claim a pending offer that has not expired. */
+function claimable(tx: Queries, offer: PendingOffer, nowMs: number): boolean {
+  const host = {
+    hostId: offer.host_id,
+    boot: offer.boot,
+    grantRevision: storedInteger(offer.grant_rev, "offer.grant_rev", 1),
+    nowMs,
+  };
+  return (
+    hostGrantMatches(tx, "work", host) &&
+    decodeOffer(offer.payload).inputs.every((input) =>
+      sourceEvidenceMatches(tx, input),
+    )
+  );
+}
+
+/** Why this work cannot be offered now, whatever its source says. */
+function obstacle(
+  tx: Queries,
+  {
+    workId,
+    target,
+    targets,
+  }: Pick<OfferTerms, "workId" | "target" | "targets">,
+  nowMs: number,
+): Decision {
+  if (blockingControls(tx, workId, target, nowMs).length > 0)
+    return refuse("work-held");
+  const open = first(
+    tx,
+    sql`SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId} AND terminal IS NULL`,
+  );
+  const held = targets
+    .map(targetKey)
+    .some(({ kind, id }) =>
+      first(
+        tx,
+        sql`SELECT 1 FROM exclusive_target WHERE p='work' AND resource_kind=${kind} AND resource_id=${id}`,
+      ),
+    );
+  if (open || held) return refuse("already-claimed");
+  const pending = tx.all<PendingOffer>(
+    sql`SELECT host_id,boot,grant_rev,payload FROM offer
+      WHERE p='work' AND work_id=${workId} AND status='pending' AND expires_ms>${nowMs}`,
+  );
+  return pending.some((offer) => claimable(tx, offer, nowMs))
+    ? refuse("already-offered")
+    : unchanged;
+}
+
+function nextEvaluation(tx: Queries, workId: string): number {
+  const work = first<{ evaluation: bigint }>(
+    tx,
+    sql`SELECT evaluation FROM work_order WHERE p='work' AND work_id=${workId}`,
+  );
+  return work
+    ? storedInteger(work.evaluation, "work_order.evaluation", 1) + 1
+    : 1;
+}
+
+/** Give the offer the next position of the work partition, the one sequence
+ * every host's feed follows. */
+function announce(
+  tx: Queries,
+  { hostId }: OfferTerms,
+  event: Omit<OfferedWork, "streamSeq">,
+) {
+  tx.run(sql`INSERT INTO stream_delta (p,audience,stream_seq,part,revision,binding,delta)
+    SELECT p,${AUDIENCE},applied_seq+1,0,${event.evaluationGeneration},${hostId},${canonicalJson(event)}
+    FROM partition_head WHERE p='work'`);
+}
+
+function decide(tx: Queries, terms: OfferTerms, nowMs: number): Decision {
+  const { workId, offerId, grantRevision, evidenceRevision } = terms;
+  if (quarantined(tx, nowMs)) return refuse("quarantine-active");
+  if (!hostGrantMatches(tx, "work", { ...terms, nowMs }))
+    return refuse("grant-unavailable");
+  const free = obstacle(tx, terms, nowMs);
+  if (!free.ok) return free;
+  if (!terms.inputs.every((input) => sourceEvidenceMatches(tx, input)))
+    return refuse("stale-evidence");
+  const evaluation = nextEvaluation(tx, workId);
+  const expiresAtMs = nowMs + terms.lifetimeMs;
+  const stored = insertOffer(
+    tx,
+    { ...terms, evaluation, expiresAtMs, remaining: 1 },
+    canonicalJson(offerBody(terms)),
+  );
+  if (!stored.ok) return stored;
+  // Each offer allows one attempt, also after an earlier one has ended.
+  tx.run(sql`UPDATE work_order SET remaining=1
+    WHERE p='work' AND work_id=${workId} AND remaining<1`);
+  announce(tx, terms, {
+    offerId,
+    workId,
+    repo: terms.repo,
+    actionKind: terms.actionKind,
+    target: terms.offered,
+    evidenceRevision,
+    evaluationGeneration: evaluation,
+    grantRevision,
+    offerExpiresAtMs: expiresAtMs,
+  });
+  return stored;
+}
+
+function decodeEvent(delta: string, streamSeq: bigint): OfferedWork {
+  const value = parseStoredJson(delta);
+  if (typeof value !== "object" || value === null)
+    throw new HubStorageError("invalid-database", "invalid stored Hub event");
+  // The reply's own check refuses an event of another shape.
+  return {
+    ...(value as Omit<OfferedWork, "streamSeq">),
+    streamSeq: storedInteger(streamSeq, "stream_delta.stream_seq", 1),
+  };
+}
+
+export function offerOperations(
+  mutate: RecoveryMutation,
+  read: Queries,
+  now: () => number,
+) {
+  return {
+    /** Refuses what `offerWork` would refuse before it looks at the source.
+     * Reading an item again ends the offers made on its earlier evidence, so
+     * a caller asks this first. */
+    offerObstacle: (work: Pick<OfferTerms, "workId" | "target" | "targets">) =>
+      readQuery(() => obstacle(read, work, now())),
+
+    /** Record one offer and its place in the host's feed in one decision. */
+    offerWork(terms: OfferTerms) {
+      const { workId, target, offerId, hostId, boot } = terms;
+      [workId, target, offerId, hostId, boot].forEach(identifier);
+      safeInteger(terms.evidenceRevision, "work evidence revision", 1);
+      safeInteger(terms.lifetimeMs, "offer lifetime", 1);
+      const sources = offerBody(terms).inputs.map((input) => input.partition);
+      return mutate("work", ["directory", ...sources], (tx) =>
+        decide(tx, terms, safeInteger(now(), "Hub clock")),
+      );
+    },
+
+    /** The offers of one host after a position, oldest first. One that was
+     * claimed, stopped or superseded, that expired, or whose evidence or grant
+     * has changed since, is left out. */
+    openOffers(position: FeedPosition): readonly OfferedWork[] {
+      const { hostId, boot, grantRevision } = position;
+      const after = safeInteger(position.after, "feed position");
+      return readQuery(() => {
+        const nowMs = now();
+        return read
+          .all<PendingOffer & { stream_seq: bigint; delta: string }>(
+            sql`SELECT o.host_id,o.boot,o.grant_rev,o.payload,s.stream_seq,s.delta
+              FROM offer AS o JOIN stream_delta AS s ON s.p=o.p AND s.audience=${AUDIENCE}
+                AND s.binding=o.host_id AND json_extract(s.delta,'$.offerId')=o.offer_id
+              WHERE o.p='work' AND o.host_id=${identifier(hostId)} AND o.status='pending'
+                AND o.expires_ms>${nowMs} AND o.boot=${boot} AND o.grant_rev=${grantRevision}
+                AND s.stream_seq>${after} ORDER BY s.stream_seq`,
+          )
+          .filter((offer) => claimable(read, offer, nowMs))
+          .slice(0, position.limit)
+          .map(({ delta, stream_seq }) => decodeEvent(delta, stream_seq));
+      });
+    },
+  };
+}

@@ -28,6 +28,7 @@ import {
   openEnrollmentState,
 } from "../../packages/dispatcher/src/enrollment/state.ts";
 import { createHubIdentity } from "../../packages/hub/src/identity/index.ts";
+import { hostFeed } from "../../packages/hub/src/offers/feed.ts";
 import {
   EMPTY_RECOVERY_CHECKPOINT,
   type HostedRecoveryLog,
@@ -130,7 +131,7 @@ export async function openHub(
     assert(recovered.ok);
     const hub = recovered.value;
     assert((await hub.resumeGrants()).ok);
-    const identity = await createHubIdentity({
+    const identityOptions = {
       hub,
       instance: config.instance,
       signingKey,
@@ -138,7 +139,9 @@ export async function openHub(
       now: scratch.clock.now,
       frontSecret: FRONT_SECRET,
       random,
-    });
+    };
+    const identity = await createHubIdentity(identityOptions);
+    const feed = hostFeed(identityOptions);
     const head = EMPTY_RECOVERY_CHECKPOINT;
     const started = await startHub({
       instanceId,
@@ -167,19 +170,23 @@ export async function openHub(
       signingKey,
       authority: hub,
       auth: identity.auth,
-      handlers: identity.handlers,
+      handlers: {
+        ...identity.handlers,
+        host: { ...identity.handlers.host, ...feed.handlers },
+      },
       onDefect: ({ cause }) => {
         console.error(cause);
       },
       now: scratch.clock.now,
     });
     assert(started.ok, JSON.stringify(started));
-    return { hub, identity, server: started.value };
+    return { hub, identity, feed, server: started.value };
   }
 
   let running = await start();
   async function stop() {
-    await running.server.stop(0);
+    running.feed.stop();
+    await running.server.stop(1_000);
     running.hub[Symbol.dispose]();
   }
   return {

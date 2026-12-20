@@ -1,0 +1,461 @@
+// Scope: one issue on its way to a host (OP-HOST-01): the administrator's
+// dispatch decision over the real governed read, storage and refusals, and the
+// feed that serves the offer to its host through the Hub's own listener.
+import { expect, test } from "bun:test";
+import { createHmac, randomBytes } from "node:crypto";
+import {
+  createDispatch,
+  type IssueSource,
+} from "../../packages/hub/src/program/dispatch.ts";
+import {
+  type RecoveredHubStorage,
+  trackerPartition,
+} from "../../packages/hub/src/storage/index.ts";
+import {
+  type HostBatchReply,
+  isHostBatchReply,
+} from "../../packages/protocol/src/contract/entry.ts";
+import {
+  enrollmentScratch,
+  openHost,
+  openHub,
+  request,
+  type Scratch,
+  signedBy,
+  type TestHub,
+} from "./hub-enrollment-fixture.ts";
+import { BASE, FORGE, REPO_ID } from "./hub-intake-fixture.ts";
+import {
+  absentIssue,
+  baseAnswer,
+  issueAnswer,
+  list,
+  openReads,
+  refused,
+  REPOSITORY,
+} from "./hub-read-fixture.ts";
+import { CLOCK_MS, INSTANCE_ID } from "./hub-server-data.ts";
+
+const REPO = "example-owner/sample";
+const ISSUE = { repo: REPO, number: "12" };
+const WORK_ID = `issue:${FORGE}:${REPO_ID}:12`;
+const PARTITION = trackerPartition(FORGE);
+const TARGET = JSON.stringify([String(REPO_ID), "12"]);
+const SCOPE = { repositories: [REPO], queues: ["default"] };
+const OFFER_MS = 600_000;
+
+type Served = HostBatchReply["payload"];
+
+/** A host's requests for its feed, from its own enrollment file. */
+function feedOf(
+  host: ReturnType<typeof openHost>,
+  hub: TestHub,
+  scratch: Scratch,
+) {
+  async function ask(cursor: string | null, more: object = {}) {
+    const enrollment = host.state.read();
+    if (!enrollment) throw new Error("the host is not enrolled");
+    const message = {
+      kind: "host.feed",
+      v: 1,
+      id: "poll",
+      payload: { cursor, waitMs: 0, ...more },
+    };
+    return await signedBy(
+      enrollment,
+      hub.pin,
+      scratch.clock,
+      "/v1/feed",
+      message,
+      { "x-jig-recovery-epoch": String(enrollment.recoveryEpoch) },
+    )();
+  }
+  return {
+    ask,
+    async poll(cursor: string | null, more?: object): Promise<Served> {
+      const reply = await ask(cursor, more);
+      const { status, ...message } = reply;
+      expect({ status, reply }).toMatchObject({ status: 200 });
+      expect(isHostBatchReply(message)).toBe(true);
+      return reply.payload as Served;
+    },
+  };
+}
+
+async function openOffers({ partition = true } = {}) {
+  const scratch = enrollmentScratch();
+  const hub = await openHub(scratch, INSTANCE_ID);
+  if (partition) expect((await hub.hub.addPartition(PARTITION)).ok).toBe(true);
+  const host = openHost(scratch, hub);
+  const asked = { ...request, scope: SCOPE };
+  const reads = await openReads({
+    storage: hub.hub,
+    nowMs: scratch.clock.now,
+  });
+  reads.answer("JigBase", () => baseAnswer());
+  reads.answer("JigIssue", () => issueAnswer());
+  const dispatch = (
+    issue: { repo: string; number: string } = ISSUE,
+    change: Partial<IssueSource> = {},
+    storage: RecoveredHubStorage = hub.hub,
+  ) =>
+    createDispatch({
+      storage,
+      clock: { wallMs: scratch.clock.now },
+      random: randomBytes,
+      source: {
+        forgeId: FORGE,
+        repositories: [REPOSITORY],
+        scope: reads.scope,
+        refresher: reads.refresher,
+        reader: reads.github,
+        ...change,
+      },
+    })(issue);
+  return {
+    scratch,
+    hub,
+    host,
+    reads,
+    dispatch,
+    join: () => host.join(asked),
+    feed: feedOf(host, hub, scratch),
+    async [Symbol.asyncDispose]() {
+      reads[Symbol.dispose]();
+      await hub[Symbol.asyncDispose]();
+      scratch[Symbol.dispose]();
+    },
+  };
+}
+
+type Offers = Awaited<ReturnType<typeof openOffers>>;
+
+const refusal = (code: string) => expect.objectContaining({ code });
+
+/** A webhook delivery for the issue, as the intake records it. */
+let deliveries = 0;
+async function deliver({ hub }: Offers) {
+  deliveries += 1;
+  const delivery = await hub.hub.recordWebhookDelivery({
+    partition: PARTITION,
+    target: TARGET,
+    authenticatedIdentity: `delivery-${deliveries}`,
+    bodyDigest: `sha256:${"d".repeat(64)}`,
+    receivedAtMs: CLOCK_MS,
+  });
+  expect(delivery.ok).toBe(true);
+}
+
+const stop = ({ hub }: Offers, target: string, action: "hold" | "stop") =>
+  hub.hub.recordWorkControl({
+    requestId: `${action}-1`,
+    revision: 1,
+    target,
+    action,
+    actor: "operator",
+  });
+
+/** Claim the served offer as its host would. */
+function claim({ hub, host, scratch }: Offers, served: Served) {
+  const [event] = served.events;
+  const enrollment = host.state.read();
+  if (event?.kind !== "work.offered" || !enrollment)
+    throw new Error("nothing was offered");
+  const nowMs = scratch.clock.now();
+  const { offerId, workId, evidenceRevision, evaluationGeneration } =
+    event.payload;
+  return hub.hub.claimWork({
+    id: "claim",
+    hostId: enrollment.hostId,
+    boot: enrollment.incarnation,
+    grantRevision: event.payload.grantRevision,
+    authorityGeneration: 1,
+    offerId,
+    workId,
+    expectedEvidenceRevision: evidenceRevision,
+    evaluationGeneration,
+    leaseId: "lease",
+    expiresAtMs: nowMs + 60_000,
+    nowMs,
+  });
+}
+
+test("a dispatched issue reaches its host once, also after the Hub restarts", async () => {
+  await using offers = await openOffers();
+  const { hub, scratch, feed, dispatch } = offers;
+  const { hostId } = await offers.join();
+  const empty = await feed.poll(null);
+  expect(empty.events).toEqual([]);
+
+  const offered = await dispatch();
+  expect(offered).toEqual({
+    workId: WORK_ID,
+    offerId: expect.stringMatching(/^[a-f0-9]{32}$/),
+    hostId,
+    title: "Sample issue",
+    baseSha: BASE,
+  });
+  const first = await feed.poll(empty.cursor);
+  expect(first.reset).toBeUndefined();
+  expect(first.events).toMatchObject([
+    {
+      kind: "work.offered",
+      payload: {
+        offerId: offered.offerId,
+        workId: WORK_ID,
+        repo: REPO,
+        actionKind: "pickup",
+        target: { targetKind: "pickup", itemId: "12", baseSha: BASE },
+        evaluationGeneration: 1,
+        offerExpiresAtMs: scratch.clock.now() + OFFER_MS,
+      },
+    },
+  ]);
+  // The next position has nothing, and a host that lost the answer asks again.
+  expect((await feed.poll(first.cursor)).events).toEqual([]);
+  expect((await feed.poll(empty.cursor)).events).toEqual(first.events);
+
+  await hub.restart(Number(new URL(hub.pin.hubUrl).port));
+  expect((await feed.poll(null)).events).toEqual(first.events);
+  expect((await feed.poll(first.cursor)).events).toEqual([]);
+  expect(await claim(offers, first)).toMatchObject({ ok: true });
+  expect((await feed.poll(null)).events).toEqual([]);
+});
+
+test("an offer ends with its time, its evidence, a hold, a stop or its host's process", async () => {
+  for (const end of [
+    ({ scratch }: Offers) => scratch.advance(OFFER_MS),
+    deliver,
+    (offers: Offers) => stop(offers, WORK_ID, "hold"),
+    (offers: Offers) => stop(offers, WORK_ID, "stop"),
+    ({ host }: Offers) => host.restart(),
+  ]) {
+    await using offers = await openOffers();
+    await offers.join();
+    await offers.dispatch();
+    expect((await offers.feed.poll(null)).events).toHaveLength(1);
+    await end(offers);
+    expect((await offers.feed.poll(null)).events).toEqual([]);
+  }
+});
+
+test("a later offer of the same issue has its own position", async () => {
+  await using offers = await openOffers();
+  const { feed, scratch, dispatch } = offers;
+  await offers.join();
+  await dispatch();
+  const first = await feed.poll(null);
+  scratch.advance(OFFER_MS);
+  const again = await dispatch();
+  const second = await feed.poll(first.cursor);
+  expect(second.events).toMatchObject([
+    { payload: { offerId: again.offerId, evaluationGeneration: 2 } },
+  ]);
+  expect(await claim(offers, second)).toMatchObject({ ok: true });
+});
+
+test("the command names each reason not to offer, and records nothing then", async () => {
+  await using offers = await openOffers();
+  const { hub, reads, dispatch, feed } = offers;
+  await expect(dispatch()).rejects.toEqual(refusal("no-host"));
+  await offers.join();
+  for (const [code, issue, change] of [
+    ["not-bound", { repo: "example-owner/other", number: "12" }, {}],
+    [
+      "not-bound",
+      ISSUE,
+      { scope: { check: async () => ({ kind: "outside" }) } },
+    ],
+    [
+      "binding-unverified",
+      ISSUE,
+      {
+        scope: { check: async () => ({ kind: "unavailable", cause: "down" }) },
+      },
+    ],
+  ] as const)
+    await expect(
+      dispatch(issue, change as Partial<IssueSource>),
+    ).rejects.toEqual(refusal(code));
+  const from = reads.requests.length;
+  expect(from).toBe(0);
+
+  for (const [code, operation, answer] of [
+    ["source-unread", "JigBase", () => baseAnswer(null)],
+    ["source-unread", "JigBase", () => refused("quota-wait")],
+    ["not-found", "JigIssue", () => absentIssue],
+    ["closed", "JigIssue", () => issueAnswer({ state: "CLOSED" })],
+    [
+      "held",
+      "JigIssue",
+      () =>
+        issueAnswer({
+          updatedAt: "2026-12-16T10:01:00Z",
+          labels: list([{ name: "jig:hold" }]),
+        }),
+    ],
+  ] as const) {
+    reads.answer(operation, answer);
+    const number = code === "not-found" ? "13" : "12";
+    await expect(dispatch({ repo: REPO, number })).rejects.toEqual(
+      refusal(code),
+    );
+    reads.answer("JigBase", () => baseAnswer());
+  }
+  expect((await feed.poll(null)).events).toEqual([]);
+  const { enrollments } = hub.hub;
+  const [only] = enrollments();
+  if (!only) throw new Error("the host is enrolled");
+  for (const [code, hosts] of [
+    ["several-hosts", [only, only]],
+    ["no-host", [{ ...only, role: "integration" }]],
+    ["no-host", [{ ...only, status: "revoked" }]],
+    ["no-host", [{ ...only, grantExpiresAtMs: 1 }]],
+    ["outside-scope", [{ ...only, scope: request.scope }]],
+  ] as const)
+    await expect(
+      dispatch(ISSUE, {}, { ...hub.hub, enrollments: () => hosts as never }),
+    ).rejects.toEqual(refusal(code));
+});
+
+test("an offered, claimed or stopped issue is refused before it is read again", async () => {
+  await using offers = await openOffers();
+  const { reads, feed, dispatch } = offers;
+  await offers.join();
+  const racing = await Promise.allSettled([dispatch(), dispatch()]);
+  expect(racing.map(({ status }) => status).toSorted()).toEqual([
+    "fulfilled",
+    "rejected",
+  ]);
+  const served = await feed.poll(null);
+  expect(served.events).toHaveLength(1);
+  const read = reads.requests.length;
+  await expect(dispatch()).rejects.toEqual(refusal("already-offered"));
+  expect(await claim(offers, served)).toMatchObject({ ok: true });
+  await expect(dispatch()).rejects.toEqual(refusal("already-claimed"));
+  await stop(offers, WORK_ID, "stop");
+  await expect(dispatch()).rejects.toEqual(refusal("work-held"));
+  expect(reads.requests).toHaveLength(read);
+});
+
+test("a delivery during the read leads to another read", async () => {
+  await using offers = await openOffers();
+  const { hub, reads, dispatch, feed } = offers;
+  await offers.join();
+  const overtaken = (times: number) => {
+    let left = times;
+    return {
+      ...hub.hub,
+      offerWork: async (...[terms]: Parameters<typeof hub.hub.offerWork>) => {
+        if (left > 0) await deliver(offers);
+        left -= 1;
+        return await hub.hub.offerWork(terms);
+      },
+    };
+  };
+  await expect(dispatch(ISSUE, {}, overtaken(3))).rejects.toEqual(
+    refusal("stale-evidence"),
+  );
+  await dispatch(ISSUE, {}, overtaken(2));
+  expect((await feed.poll(null)).events).toHaveLength(1);
+  expect(reads.defects).toEqual([]);
+});
+
+test("a held poll answers when an offer comes, when the Hub stops, and when the host is revoked", async () => {
+  await using offers = await openOffers();
+  const { hub, feed, dispatch } = offers;
+  const { hostId } = await offers.join();
+  const { cursor } = await feed.poll(null);
+  const held = () => feed.ask(cursor, { waitMs: 30_000 });
+
+  const offered = held();
+  await dispatch();
+  expect((await offered).payload).toMatchObject({ events: [{}] });
+
+  const began = performance.now();
+  const { cursor: after } = await feed.poll(cursor);
+  const waited = await feed.poll(after, { waitMs: 700 });
+  expect(waited.events).toEqual([]);
+  expect(performance.now() - began).toBeGreaterThan(690);
+
+  const stopped = feed.ask(after, { waitMs: 30_000 });
+  await Bun.sleep(100);
+  await hub.restart(Number(new URL(hub.pin.hubUrl).port));
+  expect(await stopped).toMatchObject({ status: 200, payload: { events: [] } });
+
+  const revoked = feed.ask(after, { waitMs: 30_000 });
+  await Bun.sleep(100);
+  await hub.admin.revokeHost({ hostId, actor: "operator" });
+  expect(await revoked).toMatchObject({
+    status: 401,
+    payload: { code: "credential-revoked" },
+  });
+  expect(performance.now() - began).toBeLessThan(20_000);
+}, 40_000);
+
+test("a cursor is worth something only to its own host and grant", async () => {
+  await using offers = await openOffers();
+  const { hub, host, feed, scratch, dispatch } = offers;
+  const { hostId } = await offers.join();
+  await dispatch();
+  const { cursor, grantRevision } = await feed.poll(null);
+  const invalid = { status: 400, payload: { code: "invalid-cursor" } };
+  const bytes = Buffer.from(cursor ?? "", "base64url");
+  const forged = Buffer.concat([
+    createHmac("sha256", "guess").update(bytes.subarray(32)).digest(),
+    bytes.subarray(32),
+  ]).toString("base64url");
+  for (const wrong of ["short", forged])
+    expect(await feed.ask(wrong)).toMatchObject(invalid);
+
+  // Another host sees none of it, with its own place or with this one's.
+  const other = openHost(scratch, hub, "other");
+  await other.join({ ...request, scope: SCOPE, label: "other" });
+  const theirs = feedOf(other, hub, scratch);
+  expect((await theirs.poll(null)).events).toEqual([]);
+  expect(await theirs.ask(cursor)).toMatchObject(invalid);
+  // Not even when its process took the same incarnation.
+  const mine = {
+    after: 0,
+    limit: 9,
+    boot: host.state.read()?.incarnation ?? "",
+  };
+  const open = (id: string) =>
+    hub.hub.openOffers({ ...mine, grantRevision, hostId: id });
+  expect(open(hostId)).toHaveLength(1);
+  expect(open(other.state.read()?.hostId ?? "")).toEqual([]);
+
+  // A changed grant starts the feed again, from what it still allows.
+  await hub.admin.changeGrant({
+    hostId,
+    scope: { repositories: [REPO, "example-owner/other"], queues: ["default"] },
+    ownerEligible: false,
+    actor: "operator",
+  });
+  const changed = await feed.poll(cursor, { waitMs: 30_000 });
+  expect(changed).toMatchObject({
+    reset: true,
+    resetReason: "grant-narrowed",
+    grantRevision: grantRevision + 1,
+    events: [],
+  });
+  expect((await feed.poll(changed.cursor)).reset).toBeUndefined();
+  await dispatch(
+    ISSUE,
+    {},
+    {
+      ...hub.hub,
+      enrollments: () =>
+        hub.hub.enrollments().filter((found) => found.hostId === hostId),
+    },
+  );
+  expect((await feed.poll(changed.cursor)).events).toHaveLength(1);
+
+  // A restored Hub serves from its first open offer again.
+  await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
+  await host.status();
+  expect(await feed.poll(changed.cursor)).toMatchObject({
+    reset: true,
+    resetReason: "restore-resync",
+  });
+});

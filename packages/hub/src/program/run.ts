@@ -5,12 +5,14 @@ import { createHubIdentity } from "../identity/index.ts";
 import type { IntakeDefect } from "../intake/index.ts";
 import type { LogInput } from "../core/log-record.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
+import { hostFeed } from "../offers/feed.ts";
 import { startHub } from "../server.ts";
 import { openHubStorage } from "../storage/index.ts";
 import { isProvisioned, provision } from "../storage/program.ts";
 import { openAdministration } from "./administration-channel.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
+import { createDispatch } from "./dispatch.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
 import { reserveListeners } from "./ports.ts";
@@ -101,7 +103,7 @@ async function serve(
   // A stop between a revocation and its last partition left work to finish.
   const resumed = await authority.resumeGrants();
   if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
-  const identity = await createHubIdentity({
+  const identityOptions = {
     hub: authority,
     instance: storage.instance,
     signingKey: config.signingKey,
@@ -109,7 +111,9 @@ async function serve(
     now: clock.wallMs,
     ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
     random: randomBytes,
-  });
+  };
+  const identity = await createHubIdentity(identityOptions);
+  const feed = hostFeed(identityOptions);
   const { sources, sourceSecrets } = config;
   const intake =
     sources && sourceSecrets
@@ -144,6 +148,7 @@ async function serve(
     },
     handlers: {
       ...identity.handlers,
+      host: { ...identity.handlers.host, ...feed.handlers },
       ...(intake ? { webhooks: intake.handlers } : {}),
     },
     recoveryEpoch: anchor.recovery.recoveryEpoch,
@@ -160,6 +165,7 @@ async function serve(
   const hub = result.value;
   await using _shutdown = {
     async [Symbol.asyncDispose]() {
+      feed.stop();
       // Reserve time to close both stores and drain the bounded logger.
       const outcome = await hub.stop(Math.floor(config.shutdownMs * 0.8));
       if (!outcome.ok) throw Refusal.listener(outcome.failure);
@@ -171,7 +177,15 @@ async function serve(
       instanceId: storage.instance.instanceId,
       fenceToken: authority.fence.coordinatorFenceToken,
     },
-    identity.administration,
+    {
+      ...identity.administration,
+      dispatch: createDispatch({
+        storage: authority,
+        clock,
+        random: randomBytes,
+        ...(intake?.issues ? { source: intake.issues } : {}),
+      }),
+    },
     () =>
       logger.log({
         level: "error",

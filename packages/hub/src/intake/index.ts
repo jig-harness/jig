@@ -41,6 +41,7 @@ export type {
 } from "./read.ts";
 export {
   createGithubReader,
+  type GithubReader,
   type GithubReaderOptions,
   type GithubRepository,
 } from "./github-reader.ts";
@@ -49,6 +50,7 @@ export {
   createLinearReader,
   type LinearReaderOptions,
 } from "./linear-reader.ts";
+export { issueTarget } from "./targets.ts";
 export {
   createSourceRefresher,
   type RefreshOptions,

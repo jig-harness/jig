@@ -132,7 +132,8 @@ export function targetKey(target: ExclusiveTarget): TargetKey {
   }
 }
 
-function offerBody(input: WorkOffer) {
+/** The stored body of an offer: its exclusive targets and source evidence. */
+export function offerBody(input: Pick<WorkOffer, "targets" | "inputs">) {
   if (!input.targets.length || !input.inputs.length)
     throw new HubStorageError(
       "invalid-input",
@@ -188,7 +189,7 @@ function storedTargetId(kind: string, id: unknown): id is string {
   return canonicalJson(parts) === id;
 }
 
-function decodeOffer(body: string): ReturnType<typeof offerBody> {
+export function decodeOffer(body: string): ReturnType<typeof offerBody> {
   const value = parseStoredJson(body);
   if (
     typeof value !== "object" ||
@@ -514,6 +515,15 @@ function recordEvaluation(
   return true;
 }
 
+/** Store a checked offer under its evaluation, in place of any earlier one. */
+export function insertOffer(tx: Queries, input: WorkOffer, payload: string) {
+  const { offerId, hostId, boot, workId, grantRevision } = input;
+  if (!recordEvaluation(tx, input, payload)) return refuse("stale-evidence");
+  tx.run(sql`INSERT INTO offer(p,offer_id,host_id,boot,work_id,grant_rev,evaluation,status,expires_ms,payload)
+    VALUES ('work',${offerId},${hostId},${boot},${workId},${grantRevision},${input.evaluation},'pending',${input.expiresAtMs},${payload})`);
+  return changed;
+}
+
 export function workOperations<Result>(
   db: Queries,
   mutate: Mutate<Result>,
@@ -554,11 +564,7 @@ export function workOperations<Result>(
             )
           )
             return refuse("stale-evidence");
-          if (!recordEvaluation(tx, input, payload))
-            return refuse("stale-evidence");
-          tx.run(sql`INSERT INTO offer(p,offer_id,host_id,boot,work_id,grant_rev,evaluation,status,expires_ms,payload)
-          VALUES ('work',${offerId},${hostId},${boot},${workId},${grantRevision},${evaluation},'pending',${expiresAtMs},${payload})`);
-          return changed;
+          return insertOffer(tx, input, payload);
         },
       );
     },
