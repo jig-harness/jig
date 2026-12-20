@@ -47,6 +47,7 @@ const tables = [
   "replay",
   "spent_admission",
   "effect_evidence",
+  "merge_wish",
 ] as const;
 
 /** How many columns a later schema version added at the end of a table. An entry

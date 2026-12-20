@@ -41,6 +41,7 @@ test("preserved migration steps match the current schema inputs", () => {
     "recovery.sql",
     "origin.sql",
     "measurement.sql",
+    "merge-wishes.sql",
   ])
     defined.exec(
       readFileSync(
