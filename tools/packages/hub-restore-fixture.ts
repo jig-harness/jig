@@ -12,7 +12,7 @@ import { grant } from "../design/hub-storage-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
 
-export type Step = "decide" | "backup" | "kill";
+export type Step = "decide" | "partition" | "backup" | "kill";
 
 export function hubFiles(dir: string) {
   return {
@@ -59,11 +59,14 @@ async function live(
     if (step === "kill") process.kill(process.pid, "SIGKILL");
     else if (step === "backup") writeBackup(storage, backup);
     else {
-      const decided = await hub.recordDirectoryGrant({
-        ...grant,
-        subject: crypto.randomUUID(),
-        destinations: ["work"],
-      });
+      const decided =
+        step === "partition"
+          ? await hub.addPartition("repo:octo-org/one")
+          : await hub.recordDirectoryGrant({
+              ...grant,
+              subject: crypto.randomUUID(),
+              destinations: ["work"],
+            });
       if (!decided.ok) throw new HubFixtureError(decided.code);
     }
   }

@@ -84,7 +84,7 @@ test("a Hub that stopped or crashed starts again with the same epoch", () => {
 
 const ends: Step[][] = [[], ["kill"]];
 const cases = ends.flatMap((end) =>
-  ([[], ["decide"]] as Step[][]).flatMap((missed) =>
+  ([[], ["decide"], ["partition"]] as Step[][]).flatMap((missed) =>
     (["over", "new"] as const).map(
       (how) => [how, end, missed] as [typeof how, Step[], Step[]],
     ),
@@ -104,7 +104,7 @@ test.each(cases)(
     const opened = {
       epoch: 1,
       quarantined: true,
-      decisions: 1 + missed.length,
+      decisions: missed.includes("decide") ? 2 : 1,
     };
     expect(hub.restore()).toEqual(opened);
     expect(hub.start()).toEqual(opened);
