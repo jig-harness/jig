@@ -20,7 +20,10 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { Defect } from "../../../plugin/shared/outcome.ts";
 import type { AttemptRecord } from "../../../packages/harness/src/attempts.ts";
-import { guardedAttempt } from "../../../packages/harness/src/guard.ts";
+import {
+  GUARD_COMMAND,
+  guardedAttempt,
+} from "../../../packages/harness/src/guard.ts";
 import { settleLeftovers } from "../../../packages/harness/src/leftovers.ts";
 import { markId } from "../../../packages/harness/src/marked.ts";
 import {
@@ -28,8 +31,11 @@ import {
   startFailureOf,
 } from "../../../packages/harness/src/parent-death.ts";
 import { removeWritten } from "../../../packages/harness/src/paths.ts";
-import { thisProcess } from "../../../packages/harness/src/proc.ts";
+import { startOf, thisProcess } from "../../../packages/harness/src/proc.ts";
+import { selfCommand } from "../../../packages/harness/src/self.ts";
 import { guardsOf, isAlive } from "./session.ts";
+
+const ROOT = join(import.meta.dir, "..", "..", "..");
 
 describe.skipIf(process.platform !== "linux")("settling an attempt", () => {
   let dir: string;
@@ -220,6 +226,56 @@ describe.skipIf(process.platform !== "linux")("settling an attempt", () => {
     expect(existsSync(directory)).toBe(true);
     expect(removeWritten(directory)).toBe(true);
     expect(existsSync(directory)).toBe(false);
+  });
+
+  test("removes one directory from several processes at once", async () => {
+    const paths = join(ROOT, "packages/harness/src/paths.ts");
+    const directory = join(dir, `jig-agent-${randomUUID()}`);
+    for (let n = 0; n < 2_000; n += 1)
+      mkdirSync(join(directory, `${n % 40}`, `${n}`, "a"), { recursive: true });
+    const remove = () =>
+      Bun.spawn(
+        [
+          process.execPath,
+          "-e",
+          `const { removeWritten } = await import(${JSON.stringify(paths)});
+           process.exit(removeWritten(${JSON.stringify(directory)}) ? 0 : 1);`,
+        ],
+        { stdout: "pipe", stderr: "pipe" },
+      );
+    for (const child of [remove(), remove(), remove()]) {
+      const stderr = await new Response(child.stderr).text();
+      expectSpawnExit(
+        { exitCode: await child.exited, stdout: "", stderr },
+        0,
+        "a remover",
+      );
+    }
+    expect(existsSync(directory)).toBe(false);
+  });
+
+  test.each([
+    ["leaves a later process with the agent's number alone", 1, true],
+    ["ends the group of the agent it was told", 0, false],
+  ])("a guard %s", async (_, off, survives) => {
+    const id = randomUUID();
+    const file = recorded(id, RECYCLED);
+    const leader = Bun.spawn(["/bin/sleep", "30"], { detached: true, env: {} });
+    children.push(leader);
+    const [program = "", ...args] = selfCommand([GUARD_COMMAND, file]);
+    const guard = Bun.spawn([program, ...args], {
+      env: {},
+      stdin: new Blob([`${leader.pid} ${Number(startOf(leader.pid)) - off}\n`]),
+      stderr: "pipe",
+    });
+    const stderr = await new Response(guard.stderr).text();
+    expectSpawnExit(
+      { exitCode: await guard.exited, stdout: "", stderr },
+      0,
+      "the guard",
+    );
+    expect(existsSync(file)).toBe(false);
+    expect(isAlive(leader.pid)).toBe(survives);
   });
 
   test("removes a link and leaves what it leads to alone", () => {
