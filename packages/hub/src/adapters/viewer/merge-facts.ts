@@ -8,6 +8,10 @@ import type {
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
 import {
+  withWorkControls,
+  type MergeReason,
+} from "../../core/pull-readiness.ts";
+import {
   type SourceItemView,
   sourceItemOf,
   type WorkItem,
@@ -45,7 +49,32 @@ const needsReview = ({ approval }: SourceItemView): boolean =>
   approval?.decision === "review-required" ||
   approval?.decision === "changes-requested";
 
-export function blockersOf({ item, controls }: WorkItem): readonly Blocker[] {
+const BLOCKERS: Partial<Record<MergeReason, Blocker>> = {
+  approval: "review-needed",
+  "changes-requested": "review-needed",
+  conflict: "conflict",
+  "check-failed": "ci-failing",
+  stop: "stopped",
+  hold: "hold",
+  "human-gate": "human-decision",
+};
+
+function workReasons(work: WorkItem): readonly MergeReason[] | undefined {
+  return (
+    work.pullJudgment &&
+    withWorkControls(
+      work.pullJudgment.reasons,
+      work.controls,
+      work.attempt?.terminal === null,
+    )
+  );
+}
+
+export function blockersOf(work: WorkItem): readonly Blocker[] {
+  const { item, controls } = work;
+  const reasons = workReasons(work);
+  if (reasons && isOpenPull(item))
+    return [...new Set(reasons.flatMap((reason) => BLOCKERS[reason] ?? []))];
   const open = isOpenPull(item);
   return [
     ...(controls.includes("stop") ? ["stopped" as const] : []),
@@ -56,13 +85,15 @@ export function blockersOf({ item, controls }: WorkItem): readonly Blocker[] {
   ];
 }
 
-/** A hold stops Jig from working on a pull request, and a missing review is
- * the forge's to ask for. Neither makes the facts of the merge worse. */
 export function readinessOf(
-  { item, controls }: WorkItem,
+  work: WorkItem,
   nowMs: number,
 ): Readiness | undefined {
+  const { item, controls } = work;
   if (!isOpenPull(item)) return undefined;
+  const reasons = workReasons(work);
+  if (reasons?.some((reason) => reason !== "evidence")) return "blocked";
+  if (reasons?.length) return "checking";
   if (
     controls.includes("stop") ||
     item.isDraft ||
@@ -77,11 +108,34 @@ export function readinessOf(
     : "checking";
 }
 
+const WAIT_WORDS: Record<MergeReason, string> = {
+  evidence: "fresh facts from GitHub",
+  draft: "the draft to be marked ready",
+  checks: "checks to finish",
+  "check-failed": "a failed check to be repaired",
+  threads: "review threads to be resolved",
+  approval: "an approval at this commit",
+  conflict: "a conflict to be resolved",
+  "changes-requested": "requested changes",
+  "behind-base": "an update from the base branch",
+  hold: "the hold to be lifted",
+  stop: "the stop to be lifted",
+  "human-gate": "a person’s decision",
+  "jig-working": "Jig to finish its change",
+};
+
 export function mergeSentences(
-  item: SourceItemView,
+  work: WorkItem,
   readiness: Readiness | undefined,
 ): readonly string[] {
   if (!readiness) return [];
+  const { item } = work;
+  const reasons = workReasons(work);
+  if (reasons?.length)
+    return [
+      `Waiting for ${reasons.map((reason) => WAIT_WORDS[reason]).join(" · ")}.`,
+    ];
+  if (reasons && readiness === "ready") return [];
   const threads = item.unresolvedThreadCount ?? 0;
   return [
     ...(item.isDraft ? ["Still a draft."] : []),

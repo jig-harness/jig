@@ -16,8 +16,10 @@
   },
   "dependencies": {
     "@jig/protocol": "workspace:*",
+    "@types/js-yaml": "4.0.9",
     "@logtape/logtape": "2.4.2",
-    "drizzle-orm": "0.45.4"
+    "drizzle-orm": "0.45.4",
+    "js-yaml": "4.3.2"
   },
   "scripts": {
     "typecheck": "bun ../../tools/packages/task.ts typecheck",

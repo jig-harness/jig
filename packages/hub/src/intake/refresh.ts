@@ -178,12 +178,14 @@ export function createSourceRefresher(
       return unlessOvertaken(await leaveGap(captured, code, holdUntilAtMs));
     }
     if (answer.value.kind === "absent") return await settleAbsence(captured);
-    const { sourceUpdatedAtMs, coverage, reads, links } = answer.value;
+    const { sourceUpdatedAtMs, coverage, reads, links, pullReadiness } =
+      answer.value;
     const decision = await storage.recordTrustedRead({
       captured,
       sourceUpdatedAtMs,
       coverage,
       reads,
+      ...(pullReadiness ? { pullReadiness } : {}),
       ...(links.length === 0 ? {} : { links }),
     });
     if (decision.ok) return { kind: "refreshed" };
@@ -218,6 +220,9 @@ export function createSourceRefresher(
       const answer = await reader.read(target, signal);
       if (!answer.ok && answer.failure.code === "source-moved") {
         moved = "source-moved";
+        // An older judgment cannot survive a comparison known to have moved,
+        // even while another governed read is in flight.
+        await leaveGap(captured, moved, null);
         readAt = captured;
         continue;
       }

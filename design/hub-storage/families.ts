@@ -48,6 +48,15 @@ export const EVENT_FAMILIES = {
     writers: ["OP-SRC-01", "OP-SRC-02"],
     readers: ["OP-SRC-01", "OP-SRC-02", "OP-SRC-03"],
   },
+  "pull-readiness": {
+    name: "pull-readiness",
+    entity: "Pull, in its repository partition",
+    binding: "The pull",
+    body: "The checks and policy of one comparison, its verdict and the revision and expiry that bound it",
+    bodyFields: ["evidenceRevision", "expiresAtMs", "facts", "verdict"],
+    writers: ["OP-SRC-03"],
+    readers: ["OP-VIEW-01", "OP-VIEW-02"],
+  },
   "offered-scope": {
     name: "offered-scope",
     entity: "Acceptance work, in the work partition",

@@ -61,7 +61,7 @@ function reasonOf(
     ...(idle && order?.remaining === 0 && !(hostVisible && isPublished(work))
       ? ["No attempts remain."]
       : []),
-    ...mergeSentences(item, readinessOf(work, nowMs)),
+    ...mergeSentences(work, readinessOf(work, nowMs)),
     ...(attempt || offeredUntilMs !== undefined || ended || item.kind === "pull"
       ? []
       : ["No offer to a host is open."]),
@@ -187,6 +187,9 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       workId: work.workId,
       repoId,
       ...facts(item),
+      ...(work.pullJudgment?.checks
+        ? { ciStatus: work.pullJudgment.checks }
+        : {}),
       ...linkTo(work.workId, repoId),
       ...linkFacts(
         item,
@@ -197,7 +200,10 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       ...mergeRow(work, repoId, nowMs),
       state: stateOf(work, nowMs, hostVisible),
       evidenceRevision,
-      updatedAtMs: work.changedAtMs,
+      updatedAtMs: Math.max(
+        work.changedAtMs,
+        work.pullJudgment?.checkedAtMs ?? 0,
+      ),
       ...(reason ? { reason } : {}),
       ...(item.verification === "stale-unverified" ? { checking: true } : {}),
       ...(blockerKinds.length ? { blockerKinds } : {}),

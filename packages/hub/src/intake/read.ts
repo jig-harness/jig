@@ -18,6 +18,7 @@ import type {
   SourceCoverage,
   SourceTarget,
   TrustedRead,
+  TrustedReadCommit,
 } from "../storage/source-model.ts";
 import { faultKind } from "./defect.ts";
 import type { SourceScope } from "./scope.ts";
@@ -83,6 +84,7 @@ export type TargetAnswer =
       readonly coverage: SourceCoverage;
       readonly reads: readonly TrustedRead[];
       readonly links: readonly LinkAssertion[];
+      readonly pullReadiness?: TrustedReadCommit["pullReadiness"];
     }
   /** The answer shows the enclosing repository or team, and not the item. */
   | { readonly kind: "absent"; readonly authorityGeneration: number };

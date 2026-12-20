@@ -15,11 +15,17 @@ const REVIEWER = `__typename
   ... on Team { combinedSlug }`;
 
 /** One page of a pull request. Each page repeats the compared commits. */
-export const PULL_QUERY = `query JigPull($owner: String!, $name: String!, $number: Int!, $threads: String, $history: String) {
+const pullQuery = (
+  operation: string,
+  extraRepository = "",
+  extraPull = "",
+) => `query ${operation}($owner: String!, $name: String!, $number: Int!, $threads: String, $history: String) {
   repository(owner: $owner, name: $name) {
     databaseId nameWithOwner
     owner { ... on User { databaseId } ... on Organization { databaseId } }
+    ${extraRepository}
     pullRequest(number: $number) {
+      ${extraPull}
       number title url state isDraft updatedAt additions deletions changedFiles
       headRefOid baseRefOid baseRefName mergeStateStatus reviewDecision
       author { ${ACTOR} }
@@ -41,6 +47,32 @@ export const PULL_QUERY = `query JigPull($owner: String!, $name: String!, $numbe
     }
   }
 }`;
+
+export const PULL_QUERY = pullQuery("JigPull");
+
+export const PULL_READINESS_QUERY = pullQuery(
+  "JigPullReadiness",
+  'policy: object(expression: "HEAD:.config/jig.yaml") { __typename ... on Blob { oid text isTruncated } }',
+  `mergeable
+    baseRef { target { oid } }
+    headRef { target { oid ... on Commit {
+      statusCheckRollup {
+        contexts(first: 100) {
+          nodes {
+            __typename
+            ... on CheckRun {
+              databaseId name status conclusion startedAt completedAt
+              isRequired(pullRequestNumber: $number) checkSuite { app { slug } }
+            }
+            ... on StatusContext {
+              context state createdAt isRequired(pullRequestNumber: $number)
+            }
+          }
+          pageInfo { hasNextPage }
+        }
+      }
+    } } }`,
+);
 
 export const ISSUE_QUERY = `query JigIssue($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {

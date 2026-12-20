@@ -1,3 +1,4 @@
+import { pullReadinessOperations } from "./pull-readiness.ts";
 import { startupSnapshot } from "./program.ts";
 import {
   connect,
@@ -54,6 +55,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...sourceReadOperations(db, mutate),
     ...sourceItemOperations(db),
     ...sourceListingOperations(db),
+    ...pullReadinessOperations(db),
     ...inventoryOperations(db, mutate),
     ...sourceBatchOperations(mutate),
     ...hostOperations(mutate),

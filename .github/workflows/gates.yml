@@ -627,14 +627,15 @@ jobs:
           : "${JIG_HUB_POSTGRES_TEST_URL:?the PostgreSQL setup step gave no URL}"
           set -o pipefail
           # The files provision this one database, so one runs after the other.
-          bun run test --parallel=1 ./tools/packages/hub-program.test.ts ./tools/packages/hub-sources-program.test.ts ./tools/packages/hub-dispatch-program.test.ts 2>&1 | tee "$RUNNER_TEMP/hub-program.out"
+          bun run test --parallel=1 ./tools/packages/hub-program.test.ts ./tools/packages/hub-sources-program.test.ts ./tools/packages/hub-dispatch-program.test.ts ./tools/packages/hub-merge-readiness.test.ts 2>&1 | tee "$RUNNER_TEMP/hub-program.out"
           # The other cases need no database and would pass if one of these
           # were skipped or renamed away.
           for walk in \
             "open Relay, try login and work, stop during a held request and restart" \
             "take signed deliveries on the installed Hub, read their items and hold what it cannot read" \
             "read the bound repository's work with the installed client and no host" \
-            "offer one issue to the enrolled host on the installed Hub, also after a restart"; do
+            "offer one issue to the enrolled host on the installed Hub, also after a restart" \
+            "PostgreSQL replay keeps the comparison and original readiness expiry"; do
             grep -qE "^\(pass\) $walk \[[0-9.]+ms\]$" "$RUNNER_TEMP/hub-program.out" \
               || { echo "::error::this PostgreSQL walkthrough did not run and pass: $walk"; exit 1; }
           done

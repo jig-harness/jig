@@ -391,6 +391,10 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
       "hub-sources-program.test.ts",
       "read the bound repository's work with the installed client and no host",
     ],
+    [
+      "hub-merge-readiness.test.ts",
+      "PostgreSQL replay keeps the comparison and original readiness expiry",
+    ],
   ] as const) {
     expect(script).toContain(`./tools/packages/${file}`);
     expect(script).toContain(`"${name}"`);
