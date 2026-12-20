@@ -167,6 +167,26 @@ async function scriptedHub(
   };
 }
 
+/** The status of a POST to exactly this path: `fetch` would tidy it first. */
+async function rawPost(unix: string, path: string): Promise<string> {
+  const socket = connect(unix);
+  socket.write(
+    [
+      `POST ${path} HTTP/1.1`,
+      "Host: localhost",
+      "X-Forwarded-Host: hub.example.test",
+      "Tailscale-User-Login: alice@example.com",
+      "Content-Length: 0",
+      "Connection: close",
+      "",
+      "",
+    ].join("\r\n"),
+  );
+  let text = "";
+  for await (const chunk of socket) text += chunk;
+  return text.split(" ")[1] ?? "";
+}
+
 test("only the page, the viewer calls and the listed headers reach the Hub", async () => {
   using scratch = enrollmentScratch();
   const seen: Pick<IncomingMessage, "url" | "headers">[] = [];
@@ -179,6 +199,8 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
   for (const path of ["/ready", "/health", "/mcp", "/v1/hello", "/main.js"])
     expect([path, (await front.get(path)).status]).toEqual([path, 404]);
   expect((await front.post("/mcp", {})).status).toBe(404);
+  for (const path of ["/feed/../mcp", "/feed/%2e%2e/mcp", "//other/feed/hello"])
+    expect([path, await rawPost(front.unix, path)]).toEqual([path, "404"]);
   const elsewhere = { ...asAlice, "X-Forwarded-Host": "other.example.test" };
   expect((await front.get("/", elsewhere)).status).toBe(421);
   expect(seen).toEqual([]);
@@ -333,6 +355,15 @@ test("the installed front opens a private socket and keeps its secret", async ()
   expect(
     await refusal({ socketPath: join(cwd, "link", "front.sock") }),
   ).toContain("mode 700");
+  const shared = join(cwd, "shared");
+  mkdirSync(join(shared, "run"), { recursive: true, mode: 0o700 });
+  chmodSync(shared, 0o777);
+  const inShared = { socketPath: join(shared, "run", "front.sock") };
+  expect(await refusal(inShared)).toContain("another account");
+  symlinkSync(cwd, join(cwd, "way"));
+  expect(
+    await refusal({ socketPath: join(cwd, "way", "run", "front.sock") }),
+  ).toContain("through a link");
   mkdirSync(join(run, "taken"));
   expect(await refusal({ socketPath: join(run, "taken") })).toContain(
     "not a socket",

@@ -6,6 +6,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  realpathSync,
   rmSync,
 } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
@@ -28,15 +29,13 @@ const FIELDS = [
 ] as const;
 
 function readFields(file: string): Record<(typeof FIELDS)[number], string> {
-  const value: unknown = JSON.parse(readFileSync(file, "utf8"));
+  const value = JSON.parse(readFileSync(file, "utf8")) ?? {};
   if (
-    !value ||
-    typeof value !== "object" ||
-    Object.keys(value).sort().join() !== FIELDS.join() ||
-    Object.values(value).some((field) => typeof field !== "string")
+    Object.keys(value).length !== FIELDS.length ||
+    FIELDS.some((field) => typeof value[field] !== "string")
   )
     throw new FrontError(`${file} must have exactly: ${FIELDS.join(", ")}`);
-  return value as Record<(typeof FIELDS)[number], string>;
+  return value;
 }
 
 function origin(name: string, value: string, loopback: boolean): string {
@@ -85,6 +84,20 @@ export function readConfig(file: string): FrontConfig {
   };
 }
 
+/** Nobody else may swap a directory on the way, or Tailscale Serve would open
+ * a socket of theirs. A sticky directory such as `/tmp` keeps what is ours. */
+function refuseSharedParents(directory: string): void {
+  if (realpathSync(directory) !== directory)
+    throw new FrontError(`${directory} must not lead through a link`);
+  let parent = directory;
+  while (parent !== dirname(parent)) {
+    parent = dirname(parent);
+    const { mode, uid } = lstatSync(parent);
+    if ((uid !== 0 && !ours(uid)) || (mode & 0o022 && !(mode & 0o1000)))
+      throw new FrontError(`${parent} can be changed by another account`);
+  }
+}
+
 /** Whoever reaches the socket can name any person. Its directory is therefore
  * private: besides this account only root enters, which runs Tailscale. */
 export function privateSocket(path: string): string {
@@ -93,6 +106,7 @@ export function privateSocket(path: string): string {
   const { mode, uid } = lstatSync(directory);
   if (!ours(uid) || (mode & 0o170777) !== 0o040700)
     throw new FrontError(`${directory} must be yours and private (mode 700)`);
+  refuseSharedParents(directory);
   const left = lstatSync(path, { throwIfNoEntry: false });
   if (left && !left.isSocket())
     throw new FrontError(`${path} exists and is not a socket`);

@@ -54,13 +54,16 @@ function readOnce(rawHeaders: readonly string[]): Headers | undefined {
   return headers;
 }
 
-/** The page and the viewer calls. The Hub's readiness probe and its token
- * endpoint for agents trust the loopback address, so they are not passed on. */
-function served(method: string | undefined, path: string | undefined): boolean {
-  const [page = ""] = (path ?? "").split("?");
-  return method === "GET"
-    ? PAGE.has(page)
-    : method === "POST" && page.startsWith("/feed/");
+/** The path to ask the Hub for: the page or a viewer call. The Hub's readiness
+ * probe and its token endpoint for agents trust the loopback address, so they
+ * are not passed on, and neither is a path that could mean another one. */
+function served(method = "", url = ""): string | undefined {
+  const [path = ""] = url.split("?");
+  const known =
+    method === "GET"
+      ? PAGE.has(path)
+      : method === "POST" && /^\/feed(?:\/[\w-]+)+$/.test(path);
+  return known ? path : undefined;
 }
 
 function answer(reply: ServerResponse, status: number, text: string): void {
@@ -80,12 +83,14 @@ function passOn(
   options: FrontOptions,
   incoming: IncomingMessage,
   reply: ServerResponse,
+  path: string,
   headers: Headers,
   person: string,
 ): void {
   const outgoing = request(
-    new URL(incoming.url ?? "/", options.hubUrl),
+    options.hubUrl,
     {
+      path,
       method: incoming.method ?? "GET",
       headers: {
         ...Object.fromEntries(
@@ -132,8 +137,8 @@ export function createFront(options: FrontOptions): Server {
         403,
         "Open this address from a device you signed in to your tailnet.",
       );
-    if (!served(incoming.method, incoming.url))
-      return answer(reply, 404, "Not found.");
-    return passOn(options, incoming, reply, headers, person);
+    const path = served(incoming.method, incoming.url);
+    if (!path) return answer(reply, 404, "Not found.");
+    return passOn(options, incoming, reply, path, headers, person);
   });
 }
