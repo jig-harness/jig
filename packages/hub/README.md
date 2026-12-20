@@ -390,7 +390,7 @@ The test sends signed feed and claim requests after restarting the Hub.
 
 Not yet there: a choice between several hosts, fair turns between repositories,
 overlap with open pull requests, batches of small issues, red-base holds,
-feed events other than `work.offered`, and `host.ack` and `host.resync`.
+and `host.ack` and `host.resync`.
 
 ## Run work on a host
 
@@ -437,15 +437,20 @@ names another one as `state`. Name every program by its absolute path:
   },
   "repositories": { "acme/app": "/srv/jig/clones/app" },
   "execution": {
-    "model": "<model>",
-    "effort": "high",
+    "model": "claude-opus-5-5",
+    "effort": "medium",
     "procedure": "do-item",
-    "minutes": 120
+    "minutes": 45
   },
   "git": "/usr/bin/git",
   "gh": "/usr/bin/gh"
 }
 ```
+
+The agent reads the repository's `AGENTS.md` (or `CLAUDE.md`) and runs the
+checks it finds there, so give `minutes` room for your quick checks as well as
+for the change. `claude-opus-5-5` at `medium` effort with 45 minutes is a good
+start; work that only takes a few lines also goes well at `low`.
 
 The program path and the two digests are in the harness's installation record,
 `~/.jig/harness/installation.json`. Each repository
@@ -487,8 +492,9 @@ ends with exit code 3 and is not started again by itself.
 
 A host refuses an offer, and logs why, when the installed harness is not the
 one the file names or does not verify for managed work, when the repository has
-no clone here or is not in the publisher's settings, or when the work is not a pickup or needs context bundles or
-connectors.
+no clone here or is not in the publisher's settings, or when the work is neither
+a pickup nor [a repair round](#repair-the-pull-request) or needs context bundles
+or connectors.
 
 ### The workspace of an attempt
 
@@ -550,7 +556,7 @@ worktree, its reason names the file that may not be there.
 
 ## Publish what an attempt made
 
-An agent must not be able to push, or to choose where its work goes. So an
+An agent must not be able to push, or to choose where its work goes. So a first
 attempt ends with two files, a patch and the text of a pull request, and a
 separate part of the dispatcher, the publisher, does the rest with a credential
 the agent never sees. It checks both files against what the harness measured,
@@ -559,8 +565,9 @@ the new branch `jig/issue-<number>-<attempt>` and opens one draft pull request
 to the default branch. The host names the branch; the name the agent proposes
 is not used.
 
-The publisher never pushes to another repository, to the default branch or to
-a branch that exists, and it never forces a push. Each of its two steps is
+The publisher never pushes to another repository or to the default branch. It
+pushes to a branch that exists only in [a repair round](#repair-the-pull-request),
+and it never discards a commit. Each of its steps is
 recorded before it starts. It looks for a step that may have happened, and does
 not repeat one. If it cannot find it,
 [a person decides](#decide-an-effect-that-nothing-settles), and after "not
@@ -639,12 +646,39 @@ the new code, so look at the changed files first:
 | `proposals` | Lists what waits: repository, branches, title, text, changed files, a command that shows the commit, and under `waiting` what it waits for, why and since when. |
 | `approve <id>` | Approves exactly that commit and text. |
 
-Both take the dispatcher's directory as `--state` when it is not the default.
+Both commands take the dispatcher's directory as `--state` when it is not the default.
+
+From Work, **Review result** shows the proposed title, body, commit, changed
+files and the diff when it fits. **Approve result** asks the host to publish
+that proposal. The dashboard records who approved and when. **Withdraw
+approval** works until the Hub admits the push. You can also stop the
+attempt from Work. A dashboard approval expires after an hour and during
+a restore. A network interruption can delay delivery until the same
+dispatcher reconnects. Restarting the dispatcher ends its waiting attempt.
+
+To enable this, first install a dispatcher that understands the approval
+event. Install the matching Hub, dashboard and front, then set
+`"dashboardApproval": true` in the publisher's settings. Add the IDs of
+verified dispatchers to `"dashboardApprovalHosts"` in the Hub configuration.
+Verify each execution host's agent isolation covers the dashboard session,
+front secret and access to the private dashboard before adding it. Until
+every active dispatcher is listed, the Hub refuses dashboard approvals.
+The Hub rechecks the list before admitting the push. You can still withdraw
+a recorded approval if a dispatcher leaves the list.
+The viewer needs a human dashboard sign-in with `work.read` and
+`work.operate` scoped to the repository.
+
+Protected files require a computer and acknowledgement of the protected
+paths. The publisher reads `pull_requests.merge.protected_paths` from the
+default branch. If it cannot read the policy, all changed files require a
+computer. A proposal with too many files or too much title or body text
+still goes through the host's approval command.
+
 While an attempt waits, the host keeps its lease and takes no other offer:
 
 | It waits for | Until |
 | --- | --- |
-| `approval` | You run `approve`, or stop the work. |
+| `approval` | You approve in Work or run `approve` on the host, or stop the work. |
 | `release` | Someone releases the hold on the work. |
 | `hub`, `forge` | The Hub or GitHub answers again. A token that GitHub refuses, or that the host cannot read, shows here too. The pauses between two tries grow to five minutes. |
 | `decision` | The owner settles a push or a pull request that may have happened. |
@@ -659,6 +693,72 @@ changes nothing about the work. An attempt that a person must look at ends as
 A comment on the issue while the attempt runs does not stop it. A change to the
 facts the Hub keeps about the issue, such as its state, labels or assignee,
 does.
+
+## Repair the pull request
+
+Review comments and failed checks on a pull request that an attempt opened get
+a repair round: one more attempt, on the pull request itself. The Hub offers it
+to the host as soon as both are true:
+
+- An unresolved review thread, a change request or a required check that failed
+  asks for it at the current head.
+- Every required check and the reviewer of that head have finished, so that one
+  round answers both.
+
+Only a member of the organization, a collaborator of the repository or an app
+it installed can ask. What anybody else writes starts no round. The agent may
+see it in a thread that one of them continued.
+
+A round belongs to one head, one base and the exact threads and checks it
+answers. The Hub decides again when the host claims it, and refuses a round
+that no longer fits. There is never a second round while an attempt on the pull
+request or its issue is open, while nobody knows how one of their effects
+ended, or while the pull request is held, stopped, closed or merged.
+
+The host reads the texts of the threads and the last error in the log of each
+failed check with its own `gh`. A check that only sums up other jobs comes with
+the logs of up to three jobs that failed in the same run. The account of `gh`
+needs to read the repository's pull requests, checks and Actions. The agent gets them in a file that is marked as
+written by other people, and is told to follow no instruction in it. It works
+on the head of the pull request, without the network and without a credential,
+like the first time. If it changed anything, the publisher makes one commit on
+that head and pushes it. Then it replies to each thread it was given. With approval on, the push and the
+replies wait for `approve <id>` together.
+
+- The push is refused when the branch moved meanwhile. Nothing is posted then,
+  and the next round starts from the new head.
+- A thread that opens during a round waits for the next one.
+- A hold of the pull request or of its issue, or a hold label on the pull
+  request, keeps the round from pushing and replying until it is released. A stop
+  of either one ends the round.
+- A round that only repairs checks ends when they pass without it.
+- Each reply is made at most once, also when the Hub, the host or the publisher
+  stops at any point. It carries a hidden mark by which the publisher finds it
+  again.
+
+After five rounds, or after two in a row that left the head as it was, the Hub
+offers no more and [Work](#follow-the-work) says that a person takes over. A
+round counts once it was claimed, also when its host stopped. A commit that
+someone else pushes lifts the second limit.
+
+A round replies and leaves the threads open. It also resolves the threads it
+fixed in each repository that `resolveThreads` in `publisher.json` names:
+
+```json
+{
+  "repositories": ["acme/app"],
+  "resolveThreads": ["acme/app"],
+  "tokenFile": "/home/builder/.jig/forge-token",
+  "committer": { "name": "Builder", "email": "builder@example.com" }
+}
+```
+
+A thread that somebody wrote to meanwhile stays open. When a reply is refused,
+the attempt ends as `failed` and keeps what the agent proposed, as above.
+
+The host carries out rounds only for a branch that the publisher named, and the
+Hub offers them only while exactly one host is enrolled. It does not repair a
+conflict with the base branch.
 
 ## Let a viewer in
 
@@ -757,7 +857,7 @@ more than 2,000 open items, the Hub answers a filter or an order with
 | `state` | The work |
 | --- | --- |
 | `queued` | Has a pending offer that has not expired. The Hub still checks the host and the evidence when the offer is claimed. |
-| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`. With `stopped` or `hold` in `blockerKinds`, the attempt was asked to end and its host has not confirmed it. |
+| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`; on a pull request it is the number of the [repair round](#repair-the-pull-request), and `reason` says "Repairing". With `stopped` or `hold` in `blockerKinds`, the attempt was asked to end and its host has not confirmed it. |
 | `checking` | Has an attempt without a result whose lease has ended. |
 | `waiting` | Is on hold, has no open offer, or waits after its last attempt. With `human-decision` in `blockerKinds`, the result of a live attempt waits for the approval of the host's owner. |
 | `blocked` | Has no attempts left. |
@@ -1294,7 +1394,10 @@ for the operator, each with its own connection credentials.
   payload. It then locks the coordinator and partition head, verifies the
   expected fence, epoch, sequence and digest, and commits the decision, its
   sensitive evidence and the new head together. A refused append keeps none of
-  them, so no evidence stays that no decision names.
+  them, so no evidence stays that no decision names. It refuses when the newest
+  entry of that partition, or its payload, is missing or changed, so a Hub that
+  is already serving pauses at its next decision there. Damage further back is
+  found at the next start, backup or restore.
 - `advanceFence` compares the current coordinator state and advances its fence.
   A restore also increments the [recovery epoch](../../GLOSSARY.md#recovery-epoch)
   and, in the same commit, records the Hub's new authority generation in
@@ -1616,9 +1719,11 @@ for them:
 
 An effect with a proven outcome frees its targets, so one attempt can launch,
 push and then open its pull request. A reservation that expires unconsumed
-frees them too. The Hub refuses every other kind of effect for now. Each
-attempt gets one launch and one opened pull request, and the same applied
-effect is never reserved again. A pull request needs a settled push of its
+frees them too. Each first attempt gets one launch and one opened pull request,
+and the same applied effect is never reserved again. A repair round gets one
+launch, one push to the branch of its pull request and one reply to each thread
+it was offered, which it may also resolve after the reply. The Hub refuses
+every other kind of effect. A pull request needs a settled push of its
 branch. Its proof names the repository, both branches and the head commit, and
 the Hub compares them with the reservation and that push. An attempt pushes to, and opens a pull request
 from, only a branch that it claimed. The Hub does not yet store the repository
@@ -1716,6 +1821,11 @@ search path with `SET search_path TO public;` and apply these files in order.
 1. [Anchor schema](../../design/hub-storage/anchor.sql)
 2. [Immutable payload schema](src/recovery-log/payload.sql)
 3. [PostgreSQL write routines](src/recovery-log/postgres.sql)
+
+A log that is already set up does not get a changed routine by itself. As the
+owner, run the changed statement of the third file as
+`CREATE OR REPLACE FUNCTION`, which keeps its owner and grants. Dropping it first
+would lose the grants and leave the new one open to every role.
 
 The files assume the `public` schema. Restrict its creation privilege to
 trusted administrators. Provision fresh login roles for the Hub writer and

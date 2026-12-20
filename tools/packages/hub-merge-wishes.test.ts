@@ -52,11 +52,11 @@ const BASE = "b".repeat(40);
 const EVIDENCE = `sha256:${"f".repeat(64)}`;
 const PROTECTED = ".github/workflows/build.yml";
 const DESKTOP = {
-  "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)",
+  "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/140",
   "Sec-CH-UA-Mobile": "?0",
 };
 const PHONE = {
-  "User-Agent": "Mozilla/5.0 (Linux; Android) Mobile",
+  "User-Agent": "Mozilla/5.0 (Linux; Android) Chrome/140 Mobile",
   "Sec-CH-UA-Mobile": "?1",
 };
 const mergeTerms = {
@@ -105,6 +105,7 @@ async function keep(
       },
     },
     fingerprint: EVIDENCE,
+    points: [],
     checks: [],
     mergeable: "MERGEABLE",
     mergeState: behind ? "BEHIND" : "CLEAN",
@@ -735,7 +736,7 @@ test("an administrator ends a send that GitHub never confirmed, and the person c
     );
   // The host could still be sending it.
   scratch.advance(60_000);
-  await expect(end()).rejects.toThrow("does not permit this effect");
+  await expect(end()).rejects.toThrow("does not permit this");
   expect((await firstControl(hub, headers)).wish?.stage).toBe("verifying");
   scratch.advance(10 * 60_000);
   await hub.restart();

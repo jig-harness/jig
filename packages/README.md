@@ -234,7 +234,13 @@ One session carries one order:
    the order's digest, revision, generation and commits.
 3. The agent tool that runs the order's model gets the instructions on its
    standard input, with the snapshot named as untrusted data and the verified
-   plugin's directory as the only place to read the procedure from. It runs
+   plugin's directory as the only place to read the procedure from. The
+   instructions send the agent to the repository's own `AGENTS.md` (or
+   `CLAUDE.md`) first, name the sections of the procedure that are its part,
+   and ask for tests, the repository's own quick checks and a report of what
+   ran. They say which wins when these disagree: the order's rules, then the
+   repository's instructions, then the procedure; the issue never says how to
+   work ([`working-rules.ts`](harness/src/working-rules.ts)). It runs
    without the settings, rules and MCP (Model Context Protocol) servers of
    the person and of the checkout. Its output never reaches the session.
    Managed Claude Code runs on Linux in [an isolation the harness builds and
@@ -272,9 +278,9 @@ One session carries one order:
 
 A cancel for this attempt, the end of the input, a signal or the deadline ends
 the agent, first by asking and then by force; so does a dispatcher that is
-killed, and a defect of the harness itself. Whenever the agent ends, by itself
-included, what it left running is ended by force as well. What the harness can
-find depends on the system:
+killed, since that ends the input, and a defect of the harness itself. Whenever
+the agent ends, by itself included, what it left running is ended by force as
+well. What the harness can find depends on the system:
 
 - On Linux and macOS, the agent's process group; on Windows, the agent's
   program alone.
@@ -283,12 +289,67 @@ find depends on the system:
   with an emptied environment, or as another user, is not found.
 - On other systems, a process that left the group lives on.
 
-A dispatcher that must rule out every such process, on any system, runs the
-harness in a container or another boundary it can end as a whole.
+Whoever must rule out every such process, on any system, runs the harness in a
+container or another boundary that can be ended as a whole.
 
-When the harness is killed by force (`SIGKILL`), it ends nothing but an
-[isolated agent](#the-agents-isolation): the dispatcher owns that case too. The harness itself exits even when a process
-it could not end still holds the agent's output.
+The harness itself exits even when a process it could not end still holds the
+agent's output.
+
+#### When the harness is killed
+
+A managed agent never outlives its harness for long, and no managed work starts
+beside what an earlier attempt left. The harness sees to both; no dispatcher
+has to. A harness killed by force (`SIGKILL`) can do nothing any more, so it
+prepares for that before the agent starts. It writes an *attempt record*: the
+attempt's mark, its own process and the attempt's temporary directory, which
+holds the settings of its tool or what [its isolation](#the-agents-isolation)
+is built from. From then on these stand by:
+
+| What | When it acts | What it ends | What it misses |
+| --- | --- | --- | --- |
+| The parent-death signal, which Linux sends when a parent process dies | At once | The agent program, and with it everything in an isolated agent's isolation | An agent without isolation: its children, and the agent itself if it took the signal back |
+| The attempt's *guard*, a second process of the harness that holds one end of a pipe | At once, when the harness is gone and the system closes the pipe | The agent's process group and every process with the mark; the temporary directory | What has an emptied environment and left the group, or runs as another user |
+| The next start of the harness for managed work, before it answers the handshake | Within five seconds | What the guard did not get to, such as when the guard was killed too: every process with the mark, by force, and the temporary directory | What has an emptied environment, or runs as another user or in another pid namespace |
+
+The parent-death signal needs `/usr/bin/setpriv` from util-linux 2.33 or later.
+Without that file the harness says so on standard error and the guard alone
+ends the agent. Managed work starts on Linux alone, so on other systems there is
+nothing left to end. What none of them finds is one more reason for the
+boundary above. Outside all of this are the Antigravity client's short version
+and sign-in checks before an order starts, and the tool of a person's own
+`jig run`.
+
+The next start looks for leftovers once, at the managed handshake. A session
+that has shaken hands does not look again.
+
+The records are in `attempts/` beside the installation record
+(`~/.jig/harness/attempts/`), one file per attempt under way. An attempt that
+ends in the ordinary way removes its own. What was ended after a harness was
+killed is written to `attempts/ended/`: the work, the attempt, the processes,
+the directory, and whether the guard or the next start did it. The newest 50
+are kept. An attempt whose harness still runs is left alone. So is one that was
+started in another pid namespace, such as another container, until the machine
+starts again: its processes cannot be seen from here.
+
+The next start refuses with `dependency-unavailable`, and takes no work, when
+something of an earlier attempt may still run, or no attempt can be recorded:
+
+- **A process that could not be ended.** The reason names the process, the work
+  and the attempt. End it as the user it runs as, or find out what holds it,
+  then start again.
+- **A record that cannot be read.** The reason names the file. Check for agent
+  processes that still run (on Linux, `JIG_WORKER_ATTEMPT` is in their
+  environment, with the file's name as its value), end them, then remove the
+  file.
+- **A folder for the records that cannot be made, read or written.** The reason
+  names it. The harness's user must be able to write to `attempts/`, since an
+  attempt that cannot be recorded does not start.
+
+The refusal gives the first reason, and standard error gives any others. A
+temporary directory that could not be removed refuses nothing, since nothing
+runs in it any more: standard error names it, and the next start tries again.
+The harness removes only the directory the attempt's own mark names, never a
+link or another user's directory.
 
 Two variables are internal to the harness and nobody else's to set:
 `JIG_WORKER_ATTEMPT` is the attempt's mark, and `JIG_MANAGED_WORKER` tells a
@@ -331,9 +392,9 @@ value, and a way out that refuses every installed forge. It says the result on
 standard error, as `jig: isolation verified: ...` or
 `jig: isolation refused: <property>: <reason>`, and starts the agent only after
 the first. A refusal ends the order as `dependency-unavailable`. The agent also
-ends when the harness is killed by force; a folder named `jig-agent-*`
-then stays in the temporary directory, with whatever the agent wrote into its
-git directory, and the dispatcher or a person removes it.
+ends [when the harness is killed by force](#when-the-harness-is-killed), and the
+folder `jig-agent-<mark>` in the system's temporary directory, which holds the
+agent's git directory, is removed with it.
 
 **The sign-in.** The operator gives the harness one of these variables, and the
 harness passes it to the agent's environment and nowhere else:

@@ -5,6 +5,7 @@ import type {
   MergePolicy,
   PullCheck,
   PullReadinessFacts,
+  ReviewPoint,
 } from "../core/pull-readiness.ts";
 import { object } from "../server/wire.ts";
 import { checkRun, commitStatus } from "./github-facts.ts";
@@ -214,7 +215,69 @@ function completeThreads(connection: unknown): boolean {
   );
 }
 
-export function readReadiness(pull: Json, policy: unknown): PullReadinessFacts {
+const ASSOCIATIONS: readonly unknown[] = ["OWNER", "MEMBER", "COLLABORATOR"];
+
+/** Anybody can comment in a public repository, and may not start work by it.
+ * An app can write to a pull request only where the repository installed it. */
+const mayAsk = ({ authorAssociation, author }: Json): boolean =>
+  ASSOCIATIONS.includes(authorAssociation) ||
+  object(author)?.__typename === "Bot";
+
+/** A thread up to the last comment of somebody who may ask: its revision, 0
+ * when there is none, or undefined when the answer does not say. */
+function askedRevision(comments: Json | undefined): number | undefined {
+  const { totalCount, nodes } = comments ?? {};
+  if (!Number.isSafeInteger(totalCount) || !Array.isArray(nodes))
+    return undefined;
+  const last = nodes.findLastIndex((node) => mayAsk(object(node) ?? {}));
+  return last === -1 ? 0 : Number(totalCount) - (nodes.length - 1 - last);
+}
+
+/** What reviewers ask for at this head, in a fixed order, or null when the
+ * answer leaves a part of it out. `threads` are those of every page. */
+export function reviewPoints(
+  pull: Json,
+  threads: readonly unknown[],
+): readonly ReviewPoint[] | null {
+  const open = threads
+    .map(object)
+    .filter((thread) => thread?.isResolved !== true)
+    .map((thread) => ({
+      id: text(thread?.id, 128),
+      revision: askedRevision(object(thread?.comments)),
+    }))
+    .filter(({ revision }) => revision !== 0);
+  const reviews = wholeList(
+    members(pull.latestOpinionatedReviews, (review) => review, 100),
+  );
+  if (!reviews) return null;
+  // A change request without a text of its own asks for nothing beside its
+  // threads. One of an earlier head may be answered already.
+  const requests = reviews
+    .filter(
+      ({ state, body, commit, ...review }) =>
+        state === "CHANGES_REQUESTED" &&
+        mayAsk(review) &&
+        typeof body === "string" &&
+        body.trim() !== "" &&
+        object(commit)?.oid === pull.headRefOid,
+    )
+    .map(({ id }) => ({ id: text(id, 128), revision: 1 }));
+  const points = [...open, ...requests];
+  return points.every(
+    (point): point is ReviewPoint =>
+      point.id !== undefined &&
+      Number.isSafeInteger(point.revision) &&
+      Number(point.revision) > 0,
+  )
+    ? points.sort((one, other) => (one.id < other.id ? -1 : 1))
+    : null;
+}
+
+export function readReadiness(
+  pull: Json,
+  policy: unknown,
+): Omit<PullReadinessFacts, "points"> {
   const head = object(object(pull.headRef)?.target);
   const rollup = head?.statusCheckRollup;
   const checks = members(object(rollup)?.contexts, pullCheck, 100);

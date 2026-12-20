@@ -12,6 +12,7 @@ import {
 } from "../recovery-log/integrity.ts";
 import type {
   AppendRecoveryEntry,
+  RecoveryFailureCode,
   RecoveryPurgeMarker,
   RecoveryResult,
 } from "../recovery-log/port.ts";
@@ -73,8 +74,10 @@ import {
   recoverDatabase,
 } from "./recover.ts";
 import { offerOperations } from "./offers.ts";
+import { roundOfferOperations } from "./round-offers.ts";
 import { pickupOperations } from "./pickups.ts";
 import { operatorOperations } from "./operator-resolution.ts";
+import { publicationDecisionOperations } from "./publication-decisions.ts";
 import { resultOperations } from "./result.ts";
 import { settlementOperations } from "./settlement.ts";
 import { sourceBatchOperations } from "./source-batch.ts";
@@ -183,6 +186,13 @@ function coordinatorWriter(
     if (first && reason !== undefined)
       diagnose(options.onFailure, reason, context ?? recorded);
     return refuse("recovery-paused");
+  }
+
+  /** Another start moved the fence, or the log is no longer the one this run
+   * writes. An unavailable log can come back, so it pauses nothing here. */
+  function pauseForGood(code: RecoveryFailureCode) {
+    if (code === "stale-fence" || code === "invalid-anchor-evidence")
+      pause(code);
   }
 
   function write<Result extends Decision>(
@@ -295,7 +305,7 @@ function coordinatorWriter(
             return grantStale;
           return synchronousValue(emit);
         });
-        if (!frame.ok && frame.code === "stale-fence") pause(frame.code);
+        if (!frame.ok) pauseForGood(frame.code);
         return frame.ok ? frame.value : frame;
       } catch (error) {
         diagnose(options.onFailure, error, recorded);
@@ -306,8 +316,8 @@ function coordinatorWriter(
 
   /** Whether this writer can still decide: it was not paused or disposed, its
    * file was not replaced, and the independent log still holds its fence. A
-   * fence another start moved pauses it, so the next decision is refused
-   * without a trial. */
+   * fence another start moved or a replaced log pauses it, so the next
+   * decision is refused without a trial. */
   async function ready(): Promise<boolean> {
     if (paused || disposed) return false;
     if (!file.unchanged()) {
@@ -315,7 +325,7 @@ function coordinatorWriter(
       return false;
     }
     const held = await options.log.withCurrentFence(fence, () => true);
-    if (!held.ok && held.code === "stale-fence") pause(held.code);
+    if (!held.ok) pauseForGood(held.code);
     return held.ok && !paused && !disposed;
   }
 
@@ -476,6 +486,7 @@ export async function recoverHubStorage(
       resultOperations(writer.mutate, now),
       Object.assign(
         pickupOperations(writer.mutate, read, now),
+        roundOfferOperations(writer.mutate, read, now),
         leaseOperations(writer.mutate, now),
       ),
     ),
@@ -537,22 +548,25 @@ export async function recoverHubStorage(
       Object.assign(decisions, effects, measured),
       Object.assign(
         hosts,
-        mergeWishOperations(writer.mutate, read, fence.recoveryEpoch, now),
-        mergePublisherOperations(writer.mutate, fence.recoveryEpoch, now),
+        Object.assign(
+          publicationDecisionOperations(writer.mutate, read, now),
+          mergeWishOperations(writer.mutate, read, fence.recoveryEpoch, now),
+          mergePublisherOperations(writer.mutate, fence.recoveryEpoch, now),
+        ),
+        {
+          addPartition: writer.addPartition,
+          serving: writer.serving,
+          partitionHead: (partition: string) => readHead(read, partition),
+          /** The committed quarantine state at the storage clock. */
+          quarantine: () => readQuery(() => quarantineState(read, now())),
+          fence,
+          sign: writer.sign,
+          ready: writer.ready,
+          stop: writer.stop,
+          anchorHeads,
+          [Symbol.dispose]: writer[Symbol.dispose],
+        },
       ),
-      {
-        addPartition: writer.addPartition,
-        serving: writer.serving,
-        partitionHead: (partition: string) => readHead(read, partition),
-        /** The committed quarantine state at the storage clock. */
-        quarantine: () => readQuery(() => quarantineState(read, now())),
-        fence,
-        sign: writer.sign,
-        ready: writer.ready,
-        stop: writer.stop,
-        anchorHeads,
-        [Symbol.dispose]: writer[Symbol.dispose],
-      },
     ),
   );
 }

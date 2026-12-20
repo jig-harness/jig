@@ -3,8 +3,13 @@
 // first; an item outside them is found no more than one that does not exist.
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
+import { roundState, type RoundView } from "./drive-rounds.ts";
+import {
+  openedPulls,
+  type PublicationWithApproval,
+  publicationOf,
+} from "./publication.ts";
 import { pullJudgment } from "./pull-readiness.ts";
-import { openedPulls, type Publication, publicationOf } from "./publication.ts";
 import { keptEvents } from "./source-history.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { itemLinks } from "./source-links.ts";
@@ -23,7 +28,7 @@ export interface WorkAttempt {
   /** How it ended, or null while it is open. */
   readonly terminal: string | null;
   /** Absent until it has a result. */
-  readonly publication?: Publication;
+  readonly publication?: PublicationWithApproval;
 }
 
 export interface WorkItem {
@@ -43,6 +48,8 @@ export interface WorkItem {
   readonly offeredUntilMs?: number;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   readonly controls: readonly ("hold" | "stop")[];
+  /** Only for a pull request that the Hub's own work opened. */
+  readonly repair?: RoundView;
 }
 
 /** A link of an item, to a peer the read may see. */
@@ -98,14 +105,23 @@ export function workItemOperations(db: Queries, now: () => number) {
       granted_ms: bigint;
       terminal: string | null;
       proposal: string | null;
+      generation: bigint;
     }>(
       db,
-      sql`SELECT attempt_no,host_id,expires_ms,granted_ms,terminal,proposal FROM attempt
+      sql`SELECT attempt_no,host_id,expires_ms,granted_ms,terminal,proposal,
+        (SELECT generation FROM instance_root WHERE singleton=1) AS generation FROM attempt
         WHERE p='work' AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
     );
     if (!row) return undefined;
     const number = storedInteger(row.attempt_no, "attempt.attempt_no", 1);
-    const publication = publicationOf(db, workId, number, row.proposal);
+    const publication = publicationOf(
+      db,
+      workId,
+      number,
+      row.proposal,
+      now(),
+      storedInteger(row.generation, "authority generation", 1),
+    );
     return {
       grantedAtMs: storedInteger(row.granted_ms, "attempt.granted_ms"),
       attempt: {
@@ -163,12 +179,16 @@ export function workItemOperations(db: Queries, now: () => number) {
     const newest = newestAttempt(workId);
     const offeredUntilMs = offeredUntil(workId, nowMs);
     const judgment = pullJudgment(db, item, nowMs);
+    const repair = roundState(db, workId, nowMs);
     return {
       workId,
       item,
       open: sourceOpen || newest?.attempt.terminal === null,
       changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
       ...(judgment ? { pullJudgment: judgment } : {}),
+      ...(repair
+        ? { repair: { rounds: repair.rounds, decision: repair.decision } }
+        : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
       ...(offeredUntilMs === undefined ? {} : { offeredUntilMs }),

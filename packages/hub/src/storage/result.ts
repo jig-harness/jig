@@ -1,3 +1,5 @@
+import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
+import { digestBytes } from "../recovery-log/integrity.ts";
 import { sql } from "drizzle-orm/sql";
 import {
   changed,
@@ -13,6 +15,7 @@ import {
 import { foldWorkResult, type WorkResult } from "./measurement/report.ts";
 import { endHeldWishes } from "./merge-wish-rows.ts";
 import type { RecoveryMutation } from "./recovered.ts";
+import { publicationStarted, proposalRecord } from "./publication-record.ts";
 import { canonicalJson, decidedNow } from "./records.ts";
 import {
   checkReplay,
@@ -48,6 +51,7 @@ interface ReportedAttempt {
   readonly terminal: string | null;
   readonly target: string;
   readonly evidence_rev: bigint;
+  readonly proposal: string | null;
 }
 
 function replayedReceipt(value: unknown): WorkResultReceipt {
@@ -72,11 +76,32 @@ function replayedReceipt(value: unknown): WorkResultReceipt {
   };
 }
 
-function recordProposal(tx: Queries, result: WorkResult, nowMs: number) {
+function recordProposal(
+  tx: Queries,
+  result: WorkResult,
+  nowMs: number,
+  prior: string | null,
+) {
+  const preview =
+    "publicationPreview" in result ? result.publicationPreview : undefined;
+  const validPreview =
+    preview &&
+    preview.digest === digestBytes(publicationPreviewBytes(preview)) &&
+    preview.protectedFiles.every((path) => preview.files.includes(path));
+  const previous = proposalRecord(prior);
+  const same =
+    validPreview &&
+    "approvalId" in result &&
+    previous?.approvalId === result.approvalId &&
+    previous?.publicationPreview?.digest === preview.digest;
   const proposal = canonicalJson({
+    ...(same && previous?.decision ? { decision: previous.decision } : {}),
     version: 1,
     evidenceRevision: result.evidenceRevision,
     recordedAtMs: nowMs,
+    ...(validPreview && "approvalId" in result && result.approvalId
+      ? { publicationPreview: preview }
+      : {}),
     ...("approvalId" in result && result.approvalId
       ? { approvalId: result.approvalId }
       : {}),
@@ -161,7 +186,7 @@ export function resultOperations(mutate: RecoveryMutation, now: () => number) {
             return { ...unchanged, value: replayedReceipt(replay.outcome) };
           const stored = first<ReportedAttempt>(
             tx,
-            sql`SELECT a.host_id,a.lease_id,a.generation,a.terminal,w.target,w.evidence_rev FROM attempt AS a
+            sql`SELECT a.host_id,a.lease_id,a.generation,a.terminal,a.proposal,w.target,w.evidence_rev FROM attempt AS a
               JOIN work_order AS w ON w.p=a.p AND w.work_id=a.work_id
               WHERE a.p='work' AND a.work_id=${workId} AND a.attempt_no=${attempt}`,
           );
@@ -187,8 +212,12 @@ export function resultOperations(mutate: RecoveryMutation, now: () => number) {
             result,
             receivedAtMs: nowMs,
           });
-          if (open && resultKind === "proposal")
-            recordProposal(tx, result, nowMs);
+          if (
+            open &&
+            resultKind === "proposal" &&
+            !publicationStarted(tx, workId, attempt)
+          )
+            recordProposal(tx, result, nowMs, stored.proposal);
           if (open && resultKind === "terminal")
             closeAttempt(tx, opId, result, nowMs);
           const value: WorkResultReceipt = {

@@ -14,10 +14,27 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import type { PublicationPreview } from "@jig/protocol/contract";
 import type { ChangedFile } from "./git.ts";
 import { PublicationProblem } from "./problem.ts";
 import { digestOf, type PublicationClaim } from "./proposal.ts";
 import type { PublisherSettings } from "./settings.ts";
+
+/** One answer to a review thread, as it will be posted. */
+export interface PreparedReply {
+  readonly threadId: string;
+  readonly threadRevision: number;
+  readonly body: string;
+  /** Hidden in the body. It finds the reply again after a crash. */
+  readonly mark: string;
+  readonly resolve: boolean;
+}
+
+/** What a repair round changes instead of opening a pull request. */
+export interface PreparedRound {
+  readonly prNumber: number;
+  readonly replies: readonly PreparedReply[];
+}
 
 export interface Prepared {
   readonly version: 1;
@@ -31,11 +48,14 @@ export interface Prepared {
   readonly baseSha: string;
   readonly branch: string;
   readonly commit: string;
-  readonly patchDigest: string;
+  /** Absent when a round only replies. The commit is then the old head. */
+  readonly patchDigest?: string;
   readonly title: string;
   readonly body: string;
   readonly files: readonly ChangedFile[];
+  readonly round?: PreparedRound;
   readonly preparedAtMs: number;
+  readonly preview?: PublicationPreview;
 }
 
 export type Ended =
@@ -78,6 +98,7 @@ const contentId = (content: Omit<Prepared, "id" | "version">) =>
     content.patchDigest,
     content.title,
     content.body,
+    ...(content.round ? [content.round] : []),
   ]);
 
 const has = <K extends string>(
@@ -89,11 +110,25 @@ const has = <K extends string>(
   names.every((name) => name in value);
 
 /** The name covers what is published, so no changed record keeps it. */
-const isPrepared = (value: unknown): value is Prepared =>
-  has(value, "version", "id", "files", "forge") &&
-  has(value.forge, "api", "git") &&
-  value.version === 1 &&
-  value.id === contentId(value as unknown as Prepared);
+function isPrepared(value: unknown): value is Prepared {
+  if (
+    !has(value, "version", "id", "files", "forge") ||
+    !has(value.forge, "api", "git")
+  )
+    return false;
+  const prepared = value as unknown as Prepared;
+  const { preview } = prepared;
+  return (
+    prepared.version === 1 &&
+    prepared.id === contentId(prepared) &&
+    (preview === undefined ||
+      (preview.commit === prepared.commit &&
+        preview.title === prepared.title &&
+        preview.body === prepared.body &&
+        JSON.stringify(preview.files) ===
+          JSON.stringify(prepared.files.map(({ path }) => path).sort())))
+  );
+}
 
 const isApproval = (value: unknown): value is { readonly id: string } =>
   has(value, "id") && typeof value.id === "string";

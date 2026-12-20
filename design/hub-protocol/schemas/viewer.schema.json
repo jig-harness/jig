@@ -3315,6 +3315,162 @@
         }
       },
       "additionalProperties": false
+    },
+    "publicationDecideRequest": {
+      "type": "object",
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "work.publication.decide"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "workId",
+            "attempt",
+            "digest",
+            "idempotencyKey",
+            "action"
+          ],
+          "properties": {
+            "workId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "attempt": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "digest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "idempotencyKey": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "action": {
+              "enum": ["approve", "withdraw"],
+              "type": "string"
+            },
+            "protectedFilesRead": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "publicationShowRequest": {
+      "type": "object",
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "work.publication.show"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "type": "object",
+          "required": ["workId"],
+          "properties": {
+            "workId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "publicationShowReply": {
+      "type": "object",
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "work.publication.status"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "serverTimeMs",
+            "grantRevision",
+            "grantExpiresAtMs",
+            "canApprove",
+            "canWithdraw"
+          ],
+          "properties": {
+            "serverTimeMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "grantRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "grantExpiresAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "preview": {
+              "$ref": "common.schema.json#/$defs/publicationPreview"
+            },
+            "attempt": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "canApprove": {
+              "type": "boolean"
+            },
+            "canWithdraw": {
+              "type": "boolean"
+            },
+            "decision": {
+              "type": "object",
+              "required": ["actor", "recordedAtMs", "expiresAtMs", "state"],
+              "properties": {
+                "actor": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "recordedAtMs": {
+                  "$ref": "common.schema.json#/$defs/epochMs"
+                },
+                "expiresAtMs": {
+                  "$ref": "common.schema.json#/$defs/epochMs"
+                },
+                "state": {
+                  "enum": ["approved", "withdrawn", "expired"],
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

@@ -22,11 +22,13 @@ import { FAILURE_EVENT } from "./failure-fields.ts";
 import { takeTurns } from "./issue-offers.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
 import { startPickups } from "./pickups.ts";
+import { startRounds } from "./rounds.ts";
 import { reserveListeners } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
 import { connectSources } from "./sources.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
+import { publicationActions } from "../viewer/publication-actions.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
 
 // Starting never creates a database, and it never adopts one that provisioning
@@ -173,6 +175,7 @@ async function serve(
     ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
     ...(intake?.forge ? { forge: intake.forge } : {}),
     random: randomBytes,
+    dashboardApprovalHosts: config.dashboardApprovalHosts,
     ...(sources?.github ? { repositoryOf } : {}),
     offeredTarget: authority.offeredTarget,
     merge: { repositories },
@@ -186,7 +189,16 @@ async function serve(
     now: clock.wallMs,
   };
   const feed = feedReads(views);
-  const viewReads = { ...workReadHandlers(views), ...feed.handlers };
+  const viewReads = {
+    ...workReadHandlers(views),
+    ...feed.handlers,
+    ...publicationActions({
+      ...views,
+      repositoryOf,
+      verifiedHosts: identityOptions.dashboardApprovalHosts,
+      generation: identityOptions.instance.generation,
+    }),
+  };
   using stop = termination(config.shutdownMs);
   const result = await startHub({
     ...server,
@@ -266,19 +278,17 @@ async function serve(
   // Declared after the Hub, so a stop ends the reads before the storage closes.
   await using _schedule = intake?.start();
   await using _connectors = connectors.start();
-  await using _pickups = startPickups({
+  const offering = (phase: "pickups" | "rounds") => ({
     storage: authority,
     clock,
     random: randomBytes,
     source: intake?.issues,
     inTurn,
     onDefect: () =>
-      logger.log({
-        level: "error",
-        event: "hub.defect",
-        fields: { phase: "pickups" },
-      }),
+      logger.log({ level: "error", event: "hub.defect", fields: { phase } }),
   });
+  await using _pickups = startPickups(offering("pickups"));
+  await using _rounds = startRounds(offering("rounds"));
   await using _upkeep = startMeasurementUpkeep({
     clock,
     storage: authority,
@@ -338,7 +348,14 @@ export async function run(command: "start" | "provision", args: string[]) {
         "hub.stopped": {},
         "hub.defect": {
           phase: {
-            codes: ["request", "clock", "startup", "administration", "pickups"],
+            codes: [
+              "request",
+              "clock",
+              "startup",
+              "administration",
+              "pickups",
+              "rounds",
+            ],
           },
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
         },
