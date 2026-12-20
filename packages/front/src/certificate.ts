@@ -46,9 +46,14 @@ export function readCertificate(files: CertificateFiles, name: string) {
     throw new FrontError(
       `the certificate in ${certificateFile} is not for ${name}`,
     );
-  if (Date.parse(leaf.validTo) <= Date.now())
+  const now = Temporal.Now.instant().epochMilliseconds;
+  if (leaf.validToDate.getTime() <= now)
     throw new FrontError(
       `the certificate in ${certificateFile} expired on ${leaf.validTo}; renew it`,
+    );
+  if (leaf.validFromDate.getTime() > now)
+    throw new FrontError(
+      `the certificate in ${certificateFile} is valid only from ${leaf.validFrom}`,
     );
   return { cert, key };
 }

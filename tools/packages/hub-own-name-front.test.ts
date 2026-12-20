@@ -392,6 +392,29 @@ onLinux(
   },
 );
 
+test("the first request of a connection decides whose it is, also when its answer is late", async () => {
+  using scratch = enrollmentScratch();
+  using network = await tailscale(scratch.directory);
+  const person = personByConnection(network.socket);
+  const socket = { remoteAddress: "100.64.0.9", remotePort: 50_000 };
+  const waiting: ServerResponse[] = [];
+  const bothAsked = Promise.withResolvers<void>();
+  network.answer = (reply) => {
+    if (waiting.push(reply) === 2) bothAsked.resolve();
+  };
+  const first = person({ socket });
+  await until(() => waiting.length === 1);
+  const second = person({ socket });
+  await bothAsked.promise;
+  const bob = device("bob@example.com", "nOther");
+  waiting[1]?.end(JSON.stringify(bob));
+  // Bob's answer is in before Alice's, and must not take her connection.
+  expect(await within(second, 100)).toBeUndefined();
+  waiting[0]?.end(JSON.stringify(alice));
+  expect(await first).toBe("alice@example.com");
+  expect(await second).toBeUndefined();
+});
+
 /** Puts a file in place at once, as a renewal should. */
 function place(from: string, to: string) {
   writeFileSync(`${to}.next`, pem(from), { mode: 0o600 });
@@ -475,9 +498,13 @@ test("a certificate that cannot serve the name says why", () => {
   expect(
     why({ ...files("first"), certificateFile: files("first").keyFile }),
   ).toContain("holds no certificate");
-  setSystemTime(new Date(Date.now() + 3 * 86_400_000));
+  const days = (count: number) =>
+    new Date(Temporal.Now.instant().epochMilliseconds + count * 86_400_000);
   try {
+    setSystemTime(days(3));
     expect(why(files("first"))).toMatch(/expired on .*; renew it/);
+    setSystemTime(days(-6));
+    expect(why(files("first"))).toContain("is valid only from");
   } finally {
     setSystemTime();
   }
@@ -544,9 +571,6 @@ test("the installed front listens on the one private address only", async () => 
   expect(await refusal({ certificateFile: join(cwd, "none") })).toContain(
     "certificate is missing",
   );
-  expect(await refusal({ listenAddress: "localhost" })).toContain(
-    "one IP address",
-  );
   expect(
     await refusal({ dashboardOrigin: `http://${NAME}:${port}` }),
   ).toContain("https://");
@@ -554,10 +578,13 @@ test("the installed front listens on the one private address only", async () => 
     "exactly",
   );
   network.says = undefined;
-  for (const listenAddress of ["0.0.0.0", "::"])
+  for (const listenAddress of ["0.0.0.0", "::", "localhost"])
     expect(await refusal({ listenAddress })).toContain(
       `Tailscale does not know ${listenAddress}`,
     );
-  chmodSync(cwd, 0o777);
-  expect(await refusal({})).toContain("another account");
+  // In a sticky directory such as /tmp anyone could put the socket first.
+  for (const mode of [0o777, 0o1777]) {
+    chmodSync(cwd, mode);
+    expect(await refusal({})).toContain("another account");
+  }
 });

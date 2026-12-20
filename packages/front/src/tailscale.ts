@@ -56,11 +56,13 @@ function isThisMachine(address: string): boolean {
 }
 
 /** Asks for every request, so a device that was removed, tagged or given to
- * someone else loses its open connections too. A connection belongs to the
- * first device and person it was asked for: an address that moved on does not
- * take the connection along. */
+ * someone else loses its open connections too. The answer to a connection's
+ * first request decides whose it is, however late it comes: an address that
+ * moved on does not take the connection along. */
 export function personByConnection(socketPath: string) {
-  const first = new WeakMap<object, string>();
+  const firsts = new WeakMap<object, ReturnType<typeof ask>>();
+  const ask = async (address: string, port: number) =>
+    personOn(await deviceAt(socketPath, address, port));
   return async ({
     socket,
   }: {
@@ -71,10 +73,10 @@ export function personByConnection(socketPath: string) {
     // Tailscale also answers for an IPv4 address written as an IPv6 one.
     const address = remoteAddress.replace(/^::ffff:(?=\d+\.)/i, "");
     if (isThisMachine(address)) return undefined;
-    const person = personOn(await deviceAt(socketPath, address, remotePort));
-    if (!person) return undefined;
-    const before = first.get(socket) ?? person.key;
-    first.set(socket, before);
-    return before === person.key ? person.name : undefined;
+    const answer = ask(address, remotePort);
+    const first = firsts.get(socket) ?? answer;
+    firsts.set(socket, first);
+    const [owner, person] = await Promise.all([first, answer]);
+    return owner && owner.key === person?.key ? person.name : undefined;
   };
 }

@@ -1,6 +1,5 @@
 // Scope: what the front reads at start, and the private socket it opens.
 import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { isIP } from "node:net";
 import { dirname, isAbsolute } from "node:path";
 import type { CertificateFiles } from "./certificate.ts";
 import { FrontError, ours, readPrivate, refuseShared } from "./files.ts";
@@ -84,8 +83,6 @@ export function readConfig(file: string): ServeConfig | OwnNameConfig {
   } = fields;
   if (!dashboardOrigin.startsWith("https:"))
     throw new FrontError("dashboardOrigin must start with https://");
-  if (!isIP(listenAddress))
-    throw new FrontError("listenAddress must be one IP address");
   // Whoever answers on this socket says who everyone is.
   refuseShared(dirname(tailscaleSocket));
   return {

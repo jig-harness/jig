@@ -114,6 +114,10 @@ another name or without its key, and does not start with it. When that happens
 while it runs, it writes the reason to its log once and keeps the last good
 certificate. One that runs out is served on, and the browser warns.
 
+Each open dashboard tab holds one connection, and a browser opens about six to
+one address. With more tabs than that, the last ones wait. Tailscale Serve does
+not have this limit.
+
 **To move from one address to the other,** change `dashboardOrigin` in the Hub's
 file, change `front.json` to the fields of the other way, and restart both. The
 viewers you allowed stay allowed. What a browser remembers for the old address,

@@ -28,14 +28,16 @@ export function readPrivate(file: string): string {
   }
 }
 
-/** Nobody else may swap a directory on the way, or a socket in it could be
- * theirs. A sticky directory such as `/tmp` keeps what is ours. */
+/** Nobody else may put a file in this directory or swap one on the way to it,
+ * or a socket in it could be theirs. Further up, a sticky directory such as
+ * `/tmp` keeps what is ours. */
 export function refuseShared(directory: string): void {
   if (realpathSync(directory) !== directory)
     throw new FrontError(`${directory} must not lead through a link`);
   for (let at = directory; ; at = dirname(at)) {
     const { mode, uid } = lstatSync(at);
-    if ((uid !== 0 && !ours(uid)) || (mode & 0o022 && !(mode & 0o1000)))
+    const sticky = at !== directory && mode & 0o1000;
+    if ((uid !== 0 && !ours(uid)) || (mode & 0o022 && !sticky))
       throw new FrontError(`${at} can be changed by another account`);
     if (at === dirname(at)) return;
   }
