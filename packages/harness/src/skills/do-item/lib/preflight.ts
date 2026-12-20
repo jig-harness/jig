@@ -65,10 +65,11 @@ export interface PreflightOverridden {
 /**
  * The command the claim runs: the setting of the branch the item's work
  * merges into (`policySettingAt`; the default branch when no base is known).
- * When that branch cannot be read, a working tree that sets the command
- * refuses the claim (the command it names is not the reviewed one, and
- * running none would skip the repository's rules); one that sets none
- * claims with no check, as before the setting existed.
+ * When a known base cannot be read, the claim is refused. When only the
+ * default branch was asked and cannot be read, a working tree that sets
+ * the command refuses the claim (the command it names is not the reviewed
+ * one, and running none would skip the repository's rules); one that sets
+ * none claims with no check, as before the setting existed.
  */
 export async function claimPreflightCommand(
   root: string,
@@ -86,7 +87,11 @@ export async function claimPreflightCommand(
       ok: true,
       value: asCommand(read.value.value, `, as ${read.value.ref} sets it`),
     };
-  if (preflightCommandOf(workingTree) === null)
+  // A known base that cannot be read refuses whatever the working tree says.
+  if (
+    read.failure.code === "unreadable" &&
+    preflightCommandOf(workingTree) === null
+  )
     return { ok: true, value: null };
   return {
     ok: false,

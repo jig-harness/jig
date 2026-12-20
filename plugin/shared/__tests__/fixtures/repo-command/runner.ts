@@ -10,11 +10,13 @@
  *   bun runner.ts treewait <root> <commit>   (prints the copy's directory, then waits)
  * `setting` and `settings` read at the base `RUNNER_BASE` names, when set,
  * for an item with the labels `RUNNER_LABELS` lists (comma-separated), when
- * set. Prints the result as JSON.
+ * set, where the forge reviews the branches `RUNNER_REVIEWED` lists
+ * (comma-separated; `fail` cannot say; unset, no guard). Prints the result
+ * as JSON.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ok } from "../../../outcome.ts";
+import { failed, ok } from "../../../outcome.ts";
 import {
   type MergeTarget,
   policySettings,
@@ -24,7 +26,16 @@ import {
 
 const [mode, a, b, c] = process.argv.slice(2);
 const labels = process.env.RUNNER_LABELS;
+const reviewed = process.env.RUNNER_REVIEWED;
 const target: MergeTarget = {
+  ...(reviewed === undefined
+    ? {}
+    : {
+        reviewed: async (branch: string) =>
+          reviewed === "fail"
+            ? failed("unreadable", "the forge did not answer")
+            : ok(reviewed.split(",").includes(branch)),
+      }),
   ...(process.env.RUNNER_BASE === undefined
     ? {}
     : { base: process.env.RUNNER_BASE }),

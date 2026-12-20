@@ -106,8 +106,10 @@ export function claimSettingsOf(
  * merges into (`policySettings`; the default branch when no base is
  * known), like `do_item.preflight_command`, so a branch cannot widen its
  * own allowed states, switch off the marker or drop the override label.
- * When that branch cannot be read, a working tree that sets any of them
- * refuses the claim; one that sets none claims with the defaults.
+ * When a known base cannot be read, the claim is refused. When only the
+ * default branch was asked and cannot be read, a working tree that sets
+ * any of them refuses the claim; one that sets none claims with the
+ * defaults.
  */
 export async function claimSettingsFromBase(
   root: string,
@@ -133,8 +135,15 @@ export async function claimSettingsFromBase(
         },
       }),
     };
+  // A known base that cannot be read refuses whatever the working tree says:
+  // its restrictions would otherwise be dropped unseen.
   const own = claimSettingsOf(workingTree);
-  if (own.claimFrom === null && !own.claimMarker && own.overrideLabel === null)
+  if (
+    read.failure.code === "unreadable" &&
+    own.claimFrom === null &&
+    !own.claimMarker &&
+    own.overrideLabel === null
+  )
     return { ok: true, value: own };
   return {
     ok: false,

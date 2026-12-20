@@ -7,6 +7,10 @@
 import { describe, expect, it } from "bun:test";
 import { cli, FIXTURE } from "./claim-cli.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import {
   type ClaimTracker,
   claimIssue,
@@ -589,23 +593,66 @@ describe("tracker.ts claim", () => {
       expect(out.writes).toEqual([]);
     });
 
-    it("runs the command of the base the default branch routes the item to", async () => {
+    describe("of the base the default branch routes the item to", () => {
       const routed =
         "pull_requests:\n  base_rules:\n    - when: {labels: [program]}\n      base: next\n";
       const bases = {
         next: preflight(`bun ${JSON.stringify(FIXTURE)} refuse`),
       };
-      const out = await cli(["program"], [], undefined, {
-        committed: routed,
-        bases,
+      /** A `gh` whose forge applies the rule types `rules` to `next` (`null`: it fails). */
+      const forge = (rules: string[] | null) => {
+        const dir = mkdtempSync(join(tmpdir(), "jig-claim-gh-"));
+        writeFakeProgram(
+          join(dir, "gh"),
+          `#!/usr/bin/env bun
+const args = process.argv.slice(2);
+if (args[0] === "repo") console.log(JSON.stringify({ nameWithOwner: "acme/app", defaultBranchRef: { name: "main" } }));
+else if (${JSON.stringify(rules)} !== null && (args[1] ?? "").startsWith("repos/acme/app/rules/branches/next"))
+  console.log(JSON.stringify(${JSON.stringify(rules ?? [])}.map((type) => ({ type }))));
+else { console.error("HTTP 500"); process.exit(1); }
+`,
+        );
+        return { PATH: `${dir}${delimiter}${process.env.PATH ?? ""}` };
+      };
+
+      it("runs it where the forge takes changes into that base by pull request only", async () => {
+        const out = await cli(["program"], [], undefined, {
+          committed: routed,
+          bases,
+          env: forge(["pull_request"]),
+        });
+        expectSpawnExit(out, 3);
+        expect(JSON.parse(out.stdout)).toMatchObject({ why: "preflight" });
+        expect(out.writes).toEqual([]);
+        // An item no rule routes stays on the default branch, which sets none.
+        const other = await cli([], [], undefined, {
+          committed: routed,
+          bases,
+          env: forge(["pull_request"]),
+        });
+        expectSpawnExit(other, 0);
+        expect(JSON.parse(other.stdout).outcome).toBe("claimed");
       });
-      expectSpawnExit(out, 3);
-      expect(JSON.parse(out.stdout)).toMatchObject({ why: "preflight" });
-      expect(out.writes).toEqual([]);
-      // An item no rule routes stays on the default branch, which sets none.
-      const other = await cli([], [], undefined, { committed: routed, bases });
-      expectSpawnExit(other, 0);
-      expect(JSON.parse(other.stdout).outcome).toBe("claimed");
+
+      it("keeps the default branch's where the base takes direct pushes", async () => {
+        const out = await cli(["program"], [], undefined, {
+          committed: routed,
+          bases,
+          env: forge(["deletion"]),
+        });
+        expectSpawnExit(out, 0);
+        expect(JSON.parse(out.stdout).outcome).toBe("claimed");
+      });
+
+      it("refuses, writing nothing, when the forge cannot say", async () => {
+        const out = await cli(["program"], [], undefined, {
+          committed: routed,
+          bases,
+          env: forge(null),
+        });
+        expectSpawnExit(out, 3);
+        expect(out.writes).toEqual([]);
+      });
     });
 
     it("carries the item's updatedAt on a refusal, for the dispatcher's hold", async () => {

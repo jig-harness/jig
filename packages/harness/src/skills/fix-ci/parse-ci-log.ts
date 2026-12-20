@@ -71,6 +71,11 @@ import {
 import { gitIdentityEnv, run } from "../../../../../plugin/shared/proc.ts";
 import { consumerRoot } from "../../../../../plugin/shared/consumer.ts";
 import {
+  pullBase,
+  repoTarget,
+  reviewedBranchOf,
+} from "../../shared/drive/default-branch.ts";
+import {
   logCommandOf,
   logCommandSeconds,
   readStatusLogs,
@@ -200,11 +205,11 @@ export interface LogCommand {
 /** How `main` reaches `ci.log_command`; tests replace it. */
 export interface StatusLogs {
   /**
-   * The command, `null` when none is set; an `invalid-config` failure when
-   * it or its deadline is invalid, an `unreadable` one when the default
-   * branch that sets it cannot be read.
+   * The command pull request `pr`'s base sets, `null` when none is set; an
+   * `invalid-config` failure when it or its deadline is invalid, an
+   * `unreadable` one when the branch that sets it cannot be read.
    */
-  settings(): Promise<Outcome<LogCommand | null>>;
+  settings(pr: string): Promise<Outcome<LogCommand | null>>;
   /**
    * Each failing status's log, in order, or why the command could not give
    * one; one run of the command's files for all of them.
@@ -216,16 +221,21 @@ export interface StatusLogs {
 }
 
 const defaultStatusLogs: StatusLogs = {
-  async settings() {
+  async settings(pr) {
     // The working tree's file says only whether a command is set at all:
-    // the one that runs is the default branch's.
+    // the one that runs is that of the branch the pull request merges into.
     const config = attempt("invalid-config", "the configuration", () =>
       ciRepairSettings(),
     );
     if (!config.ok) return config;
     if (!config.value.ok) return config.value;
     const root = consumerRoot();
-    const command = await logCommandOf(root, config.value.value.logCommand);
+    const base = await pullRequestBase(root, pr);
+    if (!base.ok) return base;
+    const command = await logCommandOf(root, config.value.value.logCommand, {
+      base: base.value,
+      reviewed: reviewedBranchOf(root),
+    });
     if (!command.ok) return command;
     if (command.value === null) return ok(null);
     const seconds = logCommandSeconds();
@@ -342,6 +352,15 @@ function jsonOrNull(text: string): unknown {
   }
 }
 
+/** Pull request `pr`'s base branch, as the forge names it now. */
+async function pullRequestBase(
+  root: string,
+  pr: string,
+): Promise<Outcome<string, "unreadable">> {
+  const repo = await repoTarget(root);
+  return repo.ok ? pullBase(repo.value, Number(pr)) : repo;
+}
+
 /** A pull request's head branch and commit, or why they could not be read. */
 async function pullRequestHead(
   runner: Runner,
@@ -446,9 +465,10 @@ async function pullRequestStatuses(
   runner: Runner,
   logs: StatusLogs,
   io: Io,
+  pr: string,
   sha: string,
 ): Promise<StatusReading[] | number> {
-  const command = await logs.settings();
+  const command = await logs.settings(pr);
   if (!command.ok) {
     io.err(`parse-ci-log: ${command.failure.reason}`);
     return command.failure.code === "invalid-config" ? 2 : 1;
@@ -493,7 +513,7 @@ async function branchToRead(
       io.err(`parse-ci-log: ${pr.error}`);
       return 1;
     }
-    const read = await pullRequestStatuses(runner, logs, io, pr.sha);
+    const read = await pullRequestStatuses(runner, logs, io, args.pr, pr.sha);
     return typeof read === "number"
       ? read
       : { branch: pr.branch, statuses: read };

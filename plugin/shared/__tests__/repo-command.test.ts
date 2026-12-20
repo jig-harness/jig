@@ -257,7 +257,10 @@ function remoteBranch(dir: string, branch: string, config: string): void {
 describe("the branch the work merges into", () => {
   const PREFLIGHT = ["setting", "do_item", "preflight_command"] as const;
   const read = (dir: string, env: Record<string, string> = {}) =>
-    runner([PREFLIGHT[0], dir, PREFLIGHT[1], PREFLIGHT[2]], env);
+    runner([PREFLIGHT[0], dir, PREFLIGHT[1], PREFLIGHT[2]], {
+      RUNNER_REVIEWED: "next",
+      ...env,
+    });
 
   it("reads the base the caller names, not the default branch or the working tree", async () => {
     const dir = clone(
@@ -316,13 +319,39 @@ describe("the branch the work merges into", () => {
 
   it("fails rather than read the default branch when the known base cannot be read", async () => {
     const dir = clone("do_item:\n  preflight_command: check-main\n");
-    const out = await read(dir, { RUNNER_BASE: "missing" });
+    const out = await read(dir, {
+      RUNNER_BASE: "missing",
+      RUNNER_REVIEWED: "missing",
+    });
     expect(out.ok).toBe(false);
+    expect(out.failure.code).toBe("base-unreadable");
     expect(out.failure.reason).toContain("origin/missing");
     const declared = clone(
       "repository:\n  base_branch: missing\ndo_item:\n  preflight_command: check-main\n",
     );
-    expect((await read(declared)).ok).toBe(false);
+    const routed = await read(declared, { RUNNER_REVIEWED: "missing" });
+    expect(routed.failure.code).toBe("base-unreadable");
+  });
+
+  it("keeps the default branch's policy for a base the forge takes direct pushes into", async () => {
+    const dir = clone("do_item:\n  preflight_command: check-main\n");
+    remoteBranch(dir, "next", "do_item:\n  preflight_command: check-next\n");
+    expect(
+      await read(dir, { RUNNER_BASE: "next", RUNNER_REVIEWED: "" }),
+    ).toEqual({ ok: true, value: "check-main" });
+  });
+
+  it("fails when nothing can say whether the base is reviewed, or the forge does not answer", async () => {
+    const dir = clone("do_item:\n  preflight_command: check-main\n");
+    remoteBranch(dir, "next", "do_item:\n  preflight_command: check-next\n");
+    const env = { RUNNER_BASE: "next" };
+    const unguarded = await runner(
+      [PREFLIGHT[0], dir, PREFLIGHT[1], PREFLIGHT[2]],
+      env,
+    );
+    expect(unguarded.failure.code).toBe("base-unreadable");
+    const silent = await read(dir, { ...env, RUNNER_REVIEWED: "fail" });
+    expect(silent.failure.code).toBe("base-unreadable");
   });
 
   it("fails for a base that is not a branch name", async () => {

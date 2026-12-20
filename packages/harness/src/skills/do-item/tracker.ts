@@ -222,6 +222,7 @@ import {
   type Outcome,
 } from "../../../../../plugin/shared/outcome.ts";
 import type { MergeTarget } from "../../../../../plugin/shared/repo-command.ts";
+import { reviewedBranchOf } from "../../shared/drive/default-branch.ts";
 
 const USAGE = `usage:
   jig skill do-item tracker children <issue-key>
@@ -437,14 +438,16 @@ interface Operation {
 }
 
 /**
- * The item's labels, read once, for a claim whose repository routes items
- * to bases by label: its settings come from the base the item's work
- * merges into. An item that cannot be read leaves that base unknown, so
- * the read fails rather than fall back to the default branch.
+ * What a claim knows of the base the item's work merges into: the item's
+ * labels, read once, for a repository that routes items to bases by label,
+ * and the forge's word on whether that base is reviewed. An item that
+ * cannot be read leaves that base unknown, so the read fails rather than
+ * fall back to the default branch.
  */
 function itemTarget(
   tracker: ReturnType<typeof openTracker>,
   key: string,
+  root: string,
 ): MergeTarget {
   let labels: Promise<Outcome<readonly string[], "unreadable">> | undefined;
   const read = async (): Promise<Outcome<readonly string[], "unreadable">> => {
@@ -460,7 +463,10 @@ function itemTarget(
       );
     }
   };
-  return { itemLabels: () => (labels ??= read()) };
+  return {
+    itemLabels: () => (labels ??= read()),
+    reviewed: reviewedBranchOf(root),
+  };
 }
 
 /**
@@ -479,7 +485,7 @@ async function claim(
   // A post-merge policy the issue link cannot honour is refused before the claim writes.
   parsePostMerge(overlay);
   const root = consumerRoot();
-  const target = itemTarget(tracker, normalized);
+  const target = itemTarget(tracker, normalized, root);
   const read = await claimSettingsFromBase(root, overlay, target);
   if (!read.ok) return unreadablePreflight(normalized, read.failure.reason);
   const settings = read.value;

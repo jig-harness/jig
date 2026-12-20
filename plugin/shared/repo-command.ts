@@ -243,10 +243,36 @@ export interface MergeTarget {
    * branch routes items to bases by label (`pull_requests.base_rules`).
    */
   itemLabels?: () => Promise<Outcome<readonly string[], "unreadable">>;
+  /**
+   * Whether the forge takes changes into `branch` by pull request only,
+   * asked of every base other than the default branch: only such a base's
+   * policy was reviewed. Without it, such a base is not read.
+   */
+  reviewed?: (branch: string) => Promise<Outcome<boolean, "unreadable">>;
 }
+
+/**
+ * Why a policy read failed: `unreadable` when the default branch could not
+ * be read (callers keep their behaviour for a clone with no readable
+ * default branch); `base-unreadable` when a base was known, or the routing
+ * to it, and could not be read or checked, which always refuses.
+ */
+export type PolicyFailure = "unreadable" | "base-unreadable";
+
+/** A policy read's file, and whether it came from a known base rather than the default branch. */
+type PolicyConfig = BranchConfig & { fromBase: boolean };
 
 /** The variable a launcher names the work's base branch in. */
 const BASE_VARIABLE = "DRIVE_PR_BASE_BRANCH";
+
+/** `read`, its failure counted as a known base's. */
+function ofBase<T>(
+  read: Outcome<T, "unreadable">,
+): Outcome<T, "base-unreadable"> {
+  return read.ok
+    ? read
+    : failed("base-unreadable", read.failure.reason, read.failure.cause);
+}
 
 /**
  * `.config/jig.yaml` as the branch the work merges into holds it: `base`
@@ -254,37 +280,75 @@ const BASE_VARIABLE = "DRIVE_PR_BASE_BRANCH";
  * else the base the default branch chooses (`pull_requests.base_rules` for
  * the item's labels, then `repository.base_branch`), else the default
  * branch itself. The routing is read from the default branch, since the
- * base is not known before it; a base other than the default branch is
- * then fetched and read itself. A base that cannot be read fails the read:
- * the default branch never stands in for a known base.
+ * base is not known before it. A base other than the default branch is read
+ * only where `reviewed` says the forge takes changes into it by pull
+ * request only; one open to direct pushes gives way to the default
+ * branch's policy. A known base that cannot be read or checked fails the
+ * read: the default branch never stands in for it.
  */
 async function policyBranchConfig(
   root: string,
-  { fresh = false, base, itemLabels }: MergeTarget & { fresh?: boolean } = {},
-): Promise<Outcome<BranchConfig, "unreadable">> {
+  {
+    fresh = false,
+    base,
+    itemLabels,
+    reviewed,
+  }: MergeTarget & { fresh?: boolean } = {},
+): Promise<Outcome<PolicyConfig, PolicyFailure>> {
   const remote = remoteOf(root);
   if (!remote.ok) return remote;
   const ref = await defaultBranchRef(root, remote.value);
   if (ref === null) return noDefaultBranch(remote.value);
   const defaultName = ref.slice(remote.value.length + 1);
-  const at = (branch: string) =>
-    branchConfig(root, remote.value, `${remote.value}/${branch}`, fresh);
   const named = base ?? nonEmpty(process.env[BASE_VARIABLE]);
-  if (named !== undefined) {
-    if (!isBranchName(named))
-      return failed(
-        "unreadable",
-        `the base branch ${oneLine(JSON.stringify(named), 80)} is not a branch name`,
-      );
-    return at(named);
-  }
-  const read = await branchConfig(root, remote.value, ref, fresh);
+  if (named !== undefined && !isBranchName(named))
+    return failed(
+      "base-unreadable",
+      `the base branch ${oneLine(JSON.stringify(named), 80)} is not a branch name`,
+    );
+  // The default branch's own read: its policy, or the routing to a base.
+  const atDefault = async () => {
+    const read = await branchConfig(root, remote.value, ref, fresh);
+    return read.ok ? ok({ ...read.value, fromBase: false }) : read;
+  };
+  // A base's read, where the forge reviews it; the default branch's otherwise.
+  const atBase = async (
+    branch: string,
+    fallback: () => Promise<Outcome<PolicyConfig, PolicyFailure>>,
+  ): Promise<Outcome<PolicyConfig, PolicyFailure>> => {
+    if (branch === defaultName) return fallback();
+    const trusted = await baseReviewed(branch, reviewed);
+    if (!trusted.ok) return trusted;
+    if (!trusted.value) return fallback();
+    const read = ofBase(
+      await branchConfig(
+        root,
+        remote.value,
+        `${remote.value}/${branch}`,
+        fresh,
+      ),
+    );
+    return read.ok ? ok({ ...read.value, fromBase: true }) : read;
+  };
+  if (named !== undefined) return atBase(named, atDefault);
+  const read = await atDefault();
   if (!read.ok) return read;
-  const chosen = await routedBase(read.value, itemLabels);
+  const chosen = ofBase(await routedBase(read.value, itemLabels));
   if (!chosen.ok) return chosen;
-  return chosen.value === null || chosen.value === defaultName
-    ? read
-    : at(chosen.value);
+  return chosen.value === null ? read : atBase(chosen.value, async () => read);
+}
+
+/** Whether `branch`'s policy may be read, as `reviewed` says; a failure when it cannot say. */
+async function baseReviewed(
+  branch: string,
+  reviewed: MergeTarget["reviewed"],
+): Promise<Outcome<boolean, "base-unreadable">> {
+  if (reviewed === undefined)
+    return failed(
+      "base-unreadable",
+      `nothing can tell whether the base ${branch} takes changes by pull request only, so its policy is not read`,
+    );
+  return ofBase(await reviewed(branch));
 }
 
 function nonEmpty(value: string | undefined): string | undefined {
@@ -411,26 +475,24 @@ async function policySettingsAt(
 ): Promise<
   Outcome<
     { values: Record<string, unknown>; commit: string; ref: string },
-    "unreadable"
+    PolicyFailure
   >
 > {
   const read = await policyBranchConfig(root, target);
   if (!read.ok) return read;
-  const { ref, commit, config } = read.value;
+  const { ref, commit, config, fromBase } = read.value;
+  const malformed = fromBase ? "base-unreadable" : "unreadable";
   const values: Record<string, unknown> = {};
   for (const field of fields) values[field] = null;
   if (config === null || config === undefined)
     return ok({ values, commit, ref });
   if (!isMapping(config))
-    return failed(
-      "unreadable",
-      `${OVERLAY_RELPATH} on ${ref} is not a mapping`,
-    );
+    return failed(malformed, `${OVERLAY_RELPATH} on ${ref} is not a mapping`);
   const part = config[section];
   if (part === undefined || part === null) return ok({ values, commit, ref });
   if (!isMapping(part))
     return failed(
-      "unreadable",
+      malformed,
       `${section} in ${OVERLAY_RELPATH} on ${ref} is not a mapping`,
     );
   for (const field of fields) values[field] = part[field] ?? null;
@@ -443,7 +505,7 @@ export async function policySettings(
   section: string,
   fields: readonly string[],
   target: MergeTarget = {},
-): Promise<Outcome<Record<string, unknown>, "unreadable">> {
+): Promise<Outcome<Record<string, unknown>, PolicyFailure>> {
   const read = await policySettingsAt(root, section, fields, target);
   return read.ok ? ok(read.value.values) : read;
 }
@@ -455,7 +517,7 @@ export async function policySettingAt(
   field: string,
   target: MergeTarget = {},
 ): Promise<
-  Outcome<{ value: unknown; commit: string; ref: string }, "unreadable">
+  Outcome<{ value: unknown; commit: string; ref: string }, PolicyFailure>
 > {
   const read = await policySettingsAt(root, section, [field], target);
   return read.ok

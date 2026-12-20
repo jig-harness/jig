@@ -27,6 +27,7 @@ import {
 } from "../../../../../plugin/shared/outcome.ts";
 import { readTimeoutEnv } from "../../../../../plugin/shared/proc.ts";
 import {
+  type MergeTarget,
   oneLine,
   policySettingAt,
   runRepoCommand,
@@ -68,17 +69,20 @@ export interface LogCommandSetting {
 
 /**
  * The command to run: the setting of the branch the work merges into and the
- * commit it was read from, `null` when it sets none. When that branch cannot be read, a
- * working tree that sets the command fails the read (the command it names is
- * not the reviewed one); one that sets none runs no command.
+ * commit it was read from, `null` when it sets none. A known base that
+ * cannot be read fails the read. When only the default branch was asked
+ * and cannot be read, a working tree that sets the command fails the read
+ * (the command it names is not the reviewed one); one that sets none runs
+ * no command.
  */
 export async function logCommandOf(
   root: string,
   workingTree: string | undefined,
+  target: MergeTarget = {},
 ): Promise<Outcome<LogCommandSetting | null, "invalid-config" | "unreadable">> {
-  const read = await policySettingAt(root, "ci", "log_command");
+  const read = await policySettingAt(root, "ci", "log_command", target);
   if (!read.ok)
-    return workingTree === undefined
+    return workingTree === undefined && read.failure.code === "unreadable"
       ? ok(null)
       : failed(
           "unreadable",

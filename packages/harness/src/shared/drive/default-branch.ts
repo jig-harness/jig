@@ -141,20 +141,11 @@ export interface PolicyBranch {
   why: string;
 }
 
-/**
- * The branch pull request `pr`'s policy is read from: the branch it merges
- * into, as the forge names its base now, never its head. A pull request
- * chooses its own base, so a base other than the default branch counts
- * only when the forge requires a pull request to change it (a ruleset's
- * `pull_request` rule applies to it): its policy was reviewed as the
- * default branch's is. A base the forge leaves open to direct pushes, such
- * as a stacked layer's branch, gives way to the default branch's policy.
- * A read that fails fails the whole: the caller fails closed.
- */
-export async function pullPolicyBranch(
+/** Pull request `pr`'s base branch, as the forge names it now. */
+export async function pullBase(
   repo: ForgeRepo,
   pr: number,
-): Promise<Outcome<PolicyBranch, "unreadable">> {
+): Promise<Outcome<string, "unreadable">> {
   const view = await ghJson(
     ["api", `repos/${repo.slug}/pulls/${pr}`],
     "the pull request",
@@ -167,28 +158,81 @@ export async function pullPolicyBranch(
     isRecord(view.value) && isRecord(view.value.base)
       ? view.value.base.ref
       : undefined;
-  if (typeof base !== "string" || base === "")
-    return unreadable(`PR #${pr} of ${repo.slug} names no base branch`);
-  if (base === repo.defaultBranch)
-    return ok({ branch: base, why: `PR #${pr}'s base, the default branch` });
+  return typeof base === "string" && base !== ""
+    ? ok(base)
+    : unreadable(`PR #${pr} of ${repo.slug} names no base branch`);
+}
+
+/**
+ * Whether the forge takes changes into `branch` by pull request only: a
+ * ruleset's `pull_request` rule applies to it, so what it holds was
+ * reviewed as the default branch's is.
+ */
+async function requiresPullRequest(
+  repo: ForgeRepo,
+  branch: string,
+): Promise<Outcome<boolean, "unreadable">> {
   const rules = await ghJson(
-    ["api", `repos/${repo.slug}/rules/branches/${pathPart(base)}?per_page=100`],
-    `the rules of ${base}`,
+    [
+      "api",
+      `repos/${repo.slug}/rules/branches/${pathPart(branch)}?per_page=100`,
+    ],
+    `the rules of ${branch}`,
     undefined,
     undefined,
     repo.slug,
   );
   if (!rules.ok) return rules;
-  if (!Array.isArray(rules.value))
-    return unreadable(`the rules of ${repo.slug}@${base} are not a list`);
-  return rules.value.some((r) => isRecord(r) && r.type === "pull_request")
+  return Array.isArray(rules.value)
+    ? ok(rules.value.some((r) => isRecord(r) && r.type === "pull_request"))
+    : unreadable(`the rules of ${repo.slug}@${branch} are not a list`);
+}
+
+/**
+ * `requiresPullRequest` for the repository the checkout at `path` belongs
+ * to, as a policy read's guard of a base other than the default branch.
+ */
+export function reviewedBranchOf(
+  path: string,
+): (branch: string) => Promise<Outcome<boolean, "unreadable">> {
+  let repo: Promise<Outcome<ForgeRepo, "unreadable">> | undefined;
+  return async (branch) => {
+    repo ??= repoTarget(path);
+    const target = await repo;
+    return target.ok ? requiresPullRequest(target.value, branch) : target;
+  };
+}
+
+/**
+ * The branch pull request `pr`'s policy is read from: the branch it merges
+ * into, as the forge names its base now, never its head. A pull request
+ * chooses its own base, so a base other than the default branch counts
+ * only when the forge takes changes into it by pull request only
+ * (`requiresPullRequest`). A base the forge leaves open to direct pushes,
+ * such as a stacked layer's branch, gives way to the default branch's
+ * policy. A read that fails fails the whole: the caller fails closed.
+ */
+export async function pullPolicyBranch(
+  repo: ForgeRepo,
+  pr: number,
+): Promise<Outcome<PolicyBranch, "unreadable">> {
+  const base = await pullBase(repo, pr);
+  if (!base.ok) return base;
+  if (base.value === repo.defaultBranch)
+    return ok({
+      branch: base.value,
+      why: `PR #${pr}'s base, the default branch`,
+    });
+  const reviewed = await requiresPullRequest(repo, base.value);
+  if (!reviewed.ok) return reviewed;
+  return reviewed.value
     ? ok({
-        branch: base,
+        branch: base.value,
         why: `PR #${pr}'s base, which takes changes through pull requests only`,
       })
     : ok({
         branch: repo.defaultBranch,
-        why: `PR #${pr}'s base ${base} takes direct pushes, so the default branch's policy applies`,
+        why: `PR #${pr}'s base ${base.value} takes direct pushes, so the default branch's policy applies`,
       });
 }
 

@@ -291,6 +291,32 @@ interface RunSettings {
   changelog: boolean;
 }
 
+/**
+ * Bring `<remote>/<branch>` up to the remote's tip before its settings are
+ * read, or stop: a stale or missing copy would settle under settings the
+ * branch no longer holds.
+ */
+async function refreshSettlingBase(
+  dir: string,
+  remote: string,
+  branch: string,
+): Promise<void> {
+  const fetched = await gitIn(
+    dir,
+    FETCH_TIMEOUT_SEC,
+  )([
+    "fetch",
+    "--quiet",
+    remote,
+    `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`,
+  ]);
+  if (fetched.code !== 0)
+    stop(
+      1,
+      `${remote}/${branch} could not be fetched, so its follow-up settings cannot be read: ${fetched.stderr.trim()}`,
+    );
+}
+
 async function settingsFor(
   dir: string,
   remote: string,
@@ -401,10 +427,19 @@ async function factsCommand(args: string[]): Promise<number> {
   );
   if (!settling.ok) stop(1, settling.failure.reason);
   const integration = settling.value;
+  if (integration !== chosen)
+    await refreshSettlingBase(dir, remote, integration);
   const read =
     integration === defaulted
       ? bootstrap
       : await settingsFor(dir, remote, integration);
+  // A base taken from the pull request is settled under its own file alone:
+  // with none readable there, the working tree is no stand-in.
+  if (integration !== chosen && read.origin !== "integration branch")
+    stop(
+      1,
+      `the configuration at ${read.ref} cannot be read, so PR #${pr}'s follow-up does not use working-tree settings`,
+    );
   const gathered = await gatherFacts(pr, integration, {
     view: viewPr,
     git: local,

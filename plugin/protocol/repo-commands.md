@@ -22,11 +22,14 @@ A command under the **command store's rules** is held to more, since a
 claim or a CI repair runs it without a person watching: its text is read
 from `.config/jig.yaml` as the branch the work merges into holds it on the
 remote (fetched first, else the last fetched copy), never from a working
-tree under review or a user's file. That branch is the base
-`DRIVE_PR_BASE_BRANCH` names, else the base the default branch chooses (a
-`pull_requests.base_rules` entry matching the item's labels, then
-`repository.base_branch`), else the default branch; a known base that
-cannot be read fails the read. It runs without the tracker and
+tree under review or a user's file. That branch is the pull request's
+base, else the base `DRIVE_PR_BASE_BRANCH` names, else the base the default
+branch chooses (a `pull_requests.base_rules` entry matching the item's
+labels, then `repository.base_branch`), else the default branch. A base
+other than the default branch counts only where the forge takes changes
+into it by pull request only (a branch ruleset's pull request rule); one
+open to direct pushes keeps the default branch's command. A known base
+that cannot be read or checked fails the read. It runs without the tracker and
 [forge](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) tokens in its environment; and more than 64 KiB of standard output fails
 the run. That is not containment: it runs as the same user, so what bounds
 it is the review of the branch that names it.
