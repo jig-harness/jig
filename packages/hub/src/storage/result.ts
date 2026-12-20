@@ -158,9 +158,10 @@ export function resultOperations(mutate: RecoveryMutation, now: () => number) {
     /**
      * Record what a host reports of its attempt. The host may have restarted,
      * lost its lease or been stopped since: the report is still kept, and a
-     * closed attempt stays as it was closed. Recording a proposal permits
-     * nothing by itself, because every effect checks the lease, the evidence
-     * and the controls again.
+     * closed attempt stays as it was closed. Only a report on other evidence
+     * than its open attempt was claimed on is refused and not kept. Recording a
+     * proposal permits nothing by itself, because every effect checks the
+     * lease, the evidence and the controls again.
      */
     recordWorkResult(request: HostWorkResult) {
       checkResult(request);
