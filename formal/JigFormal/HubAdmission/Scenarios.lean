@@ -236,6 +236,20 @@ def settleAfterRegrant : List Event :=
 def escalateTwice : List Event :=
   [claim 1 1 1, reserve 1 1 1 .launch, consume 0 7, escalate 0 7, escalate 0 7]
 
+/-- An escalated external write refuses a bare absence read and still settles
+    on its typed applied proof. -/
+def escalatedThenApplied : List Event :=
+  [claim 1 1 1, reserve 1 1 1 .externalWrite, consume 0 7, reply 0, recordHandoff 0,
+   hostCrash 1, escalate 0 7, reconcile 0 7 1 .bareAbsenceRead,
+   reconcile 0 7 1 .confirmedApplied, release 0 1 1, claim 2 1 1]
+
+/-- A launch escalates before its runtime call. A burn is refused, and the
+    runtime fence still settles it as absent. -/
+def escalatedThenFenced : List Event :=
+  [claim 1 1 1, reserve 1 1 1 .launch, consume 0 7, reply 0, recordHandoff 0,
+   hostCrash 1, escalate 0 7, reconcile 0 7 1 .localBurnAttestation,
+   runtimeFence 0 7, reconcile 0 7 1 .runtimeFence]
+
 /-- A burn attestation that names another attempt is refused; the same
     evidence under the reservation's own attempt settles it. -/
 def reconcileWrongAttempt : List Event :=
@@ -305,7 +319,9 @@ def all : List (String × List Event) :=
   , ("escalate_twice", escalateTwice)
   , ("reconcile_wrong_attempt", reconcileWrongAttempt)
   , ("rival_after_settlement_live_lease", rivalAfterSettlementLiveLease)
-  , ("escalate_after_revocation", escalateAfterRevocation) ] ++ interleavings
+  , ("escalate_after_revocation", escalateAfterRevocation)
+  , ("escalated_then_applied", escalatedThenApplied)
+  , ("escalated_then_fenced", escalatedThenFenced) ] ++ interleavings
 
 /-! ## What the real transition decides -/
 
@@ -450,6 +466,15 @@ example : lastDecision {} settleAfterRevocation = .settled .absentByBurn ∧
 example : lastDecision {} (escalateTwice.take 4) = .escalated ∧
     lastDecision {} escalateTwice = .refused .invalidRequest ∧
     (run escalateTwice).phase 0 = .escalated := by decide
+
+example : lastDecision {} (escalatedThenApplied.take 8) =
+      .refused .reconciliationProofInvalid ∧
+    lastDecision {} (escalatedThenApplied.take 9) = .settled .confirmedApplied ∧
+    lastDecision {} escalatedThenApplied = .claimed := by decide
+
+example : lastDecision {} (escalatedThenFenced.take 8) =
+      .refused .reconciliationProofInvalid ∧
+    lastDecision {} escalatedThenFenced = .settled .absentByFence := by decide
 
 example : lastDecision {} (reconcileWrongAttempt.take 5) =
       .refused .reconciliationProofInvalid ∧

@@ -48,6 +48,7 @@ import {
   type RequestNonce,
 } from "./hosts.ts";
 import { joinOperations } from "./joins.ts";
+import { leaseOperations } from "./lease.ts";
 import {
   hostGrantMatches,
   type CheckedHost,
@@ -66,6 +67,7 @@ import {
   readPosition,
   recoverDatabase,
 } from "./recover.ts";
+import { operatorOperations } from "./operator-resolution.ts";
 import { resultOperations } from "./result.ts";
 import { settlementOperations } from "./settlement.ts";
 import { sourceItemOperations } from "./source-items.ts";
@@ -451,6 +453,7 @@ export async function recoverHubStorage(
     Object.assign(
       claimOperations(writer.mutate, now),
       resultOperations(writer.mutate, now),
+      leaseOperations(writer.mutate, now),
     ),
     controlOperations(writer.mutate, read, writer.serving, now, (failure) =>
       diagnose(options.onFailure, failure, appliedEntry(read, "work")),
@@ -479,6 +482,7 @@ export async function recoverHubStorage(
     Object.assign(
       settlementOperations(writer.mutate, read, fence.instanceId, now),
       effectOutcomeOperations(writer.mutate, now),
+      operatorOperations(writer.mutate, read, now),
     ),
     evidenceOperations(
       writer.mutate,

@@ -114,7 +114,7 @@ export const TREE: RecordKind[] = [
   plain(
     "tree",
     "conflict-events",
-    "skills/resolve-conflicts/scripts/lib/events.ts",
+    "harness:skills/resolve-conflicts/lib/events.ts",
     "<git common dir>/jig/conflict-events.jsonl",
     0,
     "One event per conflicted path a merge, rebase or cherry-pick resolved, shared by every worktree of the clone, from which the history of where merges conflicted is reported.",

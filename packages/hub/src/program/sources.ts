@@ -27,6 +27,7 @@ import {
   runProbe,
 } from "../core/governed-call.ts";
 import { createSourceBindings } from "../core/source-bindings/service.ts";
+import type { ForgeReader } from "../effects/forge-reading.ts";
 import {
   configuredSource,
   createBindingScope,
@@ -65,6 +66,8 @@ export interface SourceIntakeOptions {
 export interface SourceIntake {
   readonly webhook: NonNullable<HubAuth["webhook"]>;
   readonly handlers: NonNullable<HubHandlers["webhooks"]>;
+  /** Reads a repository, when a GitHub source is configured. */
+  readonly forge?: ForgeReader;
   /** Start reading. The listeners must be open, so nothing runs for a Hub
    * that could not start. */
   start(): AsyncDisposable;
@@ -296,6 +299,16 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   });
   return {
     webhook: createWebhookVerifier({ secrets, nowMs }),
+    ...(github === undefined
+      ? {}
+      : {
+          forge: createRegistryApi({
+            ...http,
+            governed,
+            key: KEYS.github,
+            token: () => readToken(github.tokenFile),
+          }).api,
+        }),
     handlers: {
       async github(request) {
         const reply = await intake.github(request);

@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { isRecord } from "../guards.ts";
 import { type Lens, LensConfigError, readLensDir } from "./lens-file.ts";
 import {
@@ -7,9 +7,8 @@ import {
   parseLensConfig,
   requireKnownIds,
 } from "./lens-selection.ts";
+import { seedLenses } from "./seed-lenses.ts";
 
-/** The seed lenses the plugin ships. */
-const SEED_DIR = join(import.meta.dir, "../../skills/review/lenses");
 function escapes(part: string): boolean {
   return part === ".." || part.startsWith(`..${sep}`) || isAbsolute(part);
 }
@@ -31,7 +30,7 @@ function lensDir(root: string, dir: string): string {
 
 export function allLenses(root: string, config: LensConfig): Lens[] {
   const lenses = [
-    ...readLensDir(SEED_DIR, "seed"),
+    ...seedLenses(),
     ...(config.dir === null
       ? []
       : readLensDir(lensDir(root, config.dir), "repository", root)),

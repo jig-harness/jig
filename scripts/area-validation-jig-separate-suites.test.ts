@@ -20,7 +20,7 @@ test("on Jig's catalog pruned site-sources do not trigger website for audit test
 
 test("on Jig's catalog a test preload runs every shard and every separate suite", () => {
   const { matrix, areas } = planOf(
-    "plugin/skills/resolve-review-comments/__tests__/preload.ts",
+    "tools/packages/harness/resolve-review-comments/preload.ts",
   );
   expect(testsOf(matrix)).toEqual(wholeSuite);
   expect(areas).toEqual(expect.arrayContaining(["drive-pr", "website"]));

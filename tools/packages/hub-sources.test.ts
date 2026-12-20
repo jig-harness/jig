@@ -21,6 +21,7 @@ import {
   REPO_PARTITION,
   SECRETS,
   sourcesConfig,
+  TOKENS,
   until,
 } from "./hub-sources-fixture.ts";
 import { LOCATION } from "./source-bindings/github-registry.ts";
@@ -64,6 +65,7 @@ async function open(
   });
   const defects: IntakeDefect[] = [];
   const added: string[] = [];
+  const sent: { url: string; method: string; credential: string | null }[] = [];
   // The recovered storage adds what the SQLite one leaves to its coordinator.
   const storage = {
     ...opened.storage,
@@ -85,6 +87,11 @@ async function open(
     storage,
     clock,
     fetch: (url, init) => {
+      sent.push({
+        url,
+        method: init.method ?? "GET",
+        credential: new Headers(init.headers).get("authorization"),
+      });
       if (options.silent) return unanswered(init.signal);
       const { host, pathname, search } = new URL(url);
       return fetch(
@@ -103,6 +110,7 @@ async function open(
     clock,
     defects,
     added,
+    sent,
     intake,
     /** One verified delivery, as the listener hands it on. */
     deliver: (overrides: Record<string, unknown> = {}) => {
@@ -294,6 +302,33 @@ test("deliveries at one time share one verification of their source", async () =
   expect(sent).toBeGreaterThan(0);
   // The reuse of verified answers is sized for this many.
   expect(sent).toBeLessThanOrEqual(20);
+});
+
+test("the owner's check reads a repository with the GitHub source's token, and only reads", async () => {
+  await using hub = await open();
+  const { forge } = hub.intake;
+  const bounds = {
+    path: "repos/example-owner/sample/pulls/7",
+    signal: new AbortController().signal,
+    deadlineAt: hub.clock.wallMs() + 10_000,
+  };
+  await forge?.rest(bounds);
+  expect(hub.sent).toEqual([
+    {
+      url: `https://api.github.com/${bounds.path}`,
+      method: "GET",
+      credential: `Bearer ${TOKENS.github}`,
+    },
+  ]);
+  expect(await forge?.rest({ ...bounds, method: "PATCH" })).toMatchObject({
+    ok: false,
+  });
+  expect(hub.sent).toHaveLength(1);
+  await using linearOnly = await open((sources) => ({
+    ...sources,
+    github: undefined,
+  }));
+  expect(linearOnly.intake.forge).toBeUndefined();
 });
 
 test("a conventional registry of another owner binds nothing", async () => {

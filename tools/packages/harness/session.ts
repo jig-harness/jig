@@ -312,6 +312,16 @@ export const isolatedProcesses = (suite: Suite): string[] =>
     );
   });
 
+/** Let the stand-in finish its plan without signalling the surrounding sandbox. */
+export function signalIsolatedAgent(suite: Suite): void {
+  const pid = isolatedProcesses(suite).find(
+    (each) =>
+      startedWith(each, "cmdline").split("\0")[0] === suite.isolatedAgent,
+  );
+  if (pid === undefined) throw new Defect("the isolated agent did not start");
+  process.kill(Number(pid), "SIGTERM");
+}
+
 /** Whether the process that was asked to sleep exactly so long is still there. */
 export const isSleeping = (sleep: unknown): boolean =>
   processes().some((pid) =>
