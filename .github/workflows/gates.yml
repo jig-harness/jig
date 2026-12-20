@@ -635,7 +635,19 @@ jobs:
             "take signed deliveries on the installed Hub, read their items and hold what it cannot read" \
             "read the bound repository's work with the installed client and no host" \
             "offer one issue to the enrolled host on the installed Hub, also after a restart" \
-            "retry after failed survives Hub restart and grants just attempt two"; do
+            "retry after failed survives Hub restart and grants just attempt two" \
+            "retry after refused survives Hub restart and grants just attempt two" \
+            "retry after aborted survives Hub restart and grants just attempt two" \
+            "a retry and a label delivery share the automatic offer and claim" \
+            "retry refuses running work with a reason" \
+            "retry refuses closed work with a reason" \
+            "retry refuses hold work with a reason" \
+            "retry refuses stop work with a reason" \
+            "retry checks authentication, browser proof, grant and evidence" \
+            "retry checks uncertain publication before restoring the attempt budget" \
+            "retry checks open publication before restoring the attempt budget" \
+            "retry checks merged publication before restoring the attempt budget" \
+            "retry checks closed publication before restoring the attempt budget"; do
             grep -qE "^\(pass\) $walk \[[0-9.]+ms\]$" "$RUNNER_TEMP/hub-program.out" \
               || { echo "::error::this PostgreSQL walkthrough did not run and pass: $walk"; exit 1; }
           done

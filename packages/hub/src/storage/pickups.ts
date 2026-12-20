@@ -164,7 +164,7 @@ function openOffer(
         expires_ms: bigint;
       }
     >(
-      sql`SELECT offer_id,evaluation,expires_ms,host_id,boot,grant_rev,payload FROM offer
+      sql`SELECT offer_id,work_id,evaluation,expires_ms,host_id,boot,grant_rev,payload FROM offer
         WHERE p='work' AND work_id=${workId} AND status='pending' AND expires_ms>${nowMs}`,
     )
     .find((pending) => claimable(db, pending, nowMs));

@@ -13,7 +13,7 @@ import {
 } from "./connection.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { decidedNow } from "./records.ts";
-import { hasRetrySlot, retryPublicationObstacle } from "./retry.ts";
+import { retrySlotObstacle } from "./retry.ts";
 import {
   checkWorkReplay,
   conflict,
@@ -145,8 +145,7 @@ export function claimOperations(mutate: RecoveryMutation, now: () => number) {
           if (checked.replay.kind === "prior")
             return replayClaim(tx, input, checked.replay.outcome);
           if (expiresAtMs <= nowMs) return refuse("lease-unavailable");
-          if (hasRetrySlot(tx, workId) && retryPublicationObstacle(tx, workId))
-            return refuse("work-unavailable");
+          if (retrySlotObstacle(tx, workId)) return refuse("work-unavailable");
           const decided = decideWorkClaim(tx, input);
           if (!decided.ok) return decided;
           const value: WorkClaimReceipt = {

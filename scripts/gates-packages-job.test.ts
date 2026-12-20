@@ -398,6 +398,23 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
       `"${name}"`,
     );
   }
+  const retryCases = [
+    "retry after failed survives Hub restart and grants just attempt two",
+    "retry after refused survives Hub restart and grants just attempt two",
+    "retry after aborted survives Hub restart and grants just attempt two",
+    "a retry and a label delivery share the automatic offer and claim",
+    "retry refuses running work with a reason",
+    "retry refuses closed work with a reason",
+    "retry refuses hold work with a reason",
+    "retry refuses stop work with a reason",
+    "retry checks authentication, browser proof, grant and evidence",
+    "retry checks uncertain publication before restoring the attempt budget",
+    "retry checks open publication before restoring the attempt budget",
+    "retry checks merged publication before restoring the attempt budget",
+    "retry checks closed publication before restoring the attempt budget",
+  ];
+  expect(script).toContain("./tools/packages/hub-retry.test.ts");
+  for (const name of retryCases) expect(script).toContain(`"${name}"`);
   const checkpoint = steps.findIndex((step) =>
     String(step.run ?? "").includes(
       "./tools/packages/recovery-log/postgres-checkpoint.test.ts",

@@ -25,7 +25,11 @@ import {
   quarantined,
 } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import { hasRetrySlot, retryPublicationObstacle } from "./retry.ts";
+import {
+  hasRetrySlot,
+  retryPublicationObstacle,
+  retrySlotObstacle,
+} from "./retry.ts";
 import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
 import {
   blockingControls,
@@ -85,6 +89,7 @@ export interface OfferPosition extends Omit<CheckedHost, "nowMs"> {
 const AUDIENCE = "dispatcher";
 
 export interface PendingOffer {
+  readonly work_id: string;
   readonly host_id: string;
   readonly boot: string;
   readonly grant_rev: bigint;
@@ -105,6 +110,7 @@ export function claimable(
   };
   return (
     hostGrantMatches(tx, "work", host) &&
+    !retrySlotObstacle(tx, offer.work_id) &&
     decodeOffer(offer.payload).inputs.every((input) =>
       offerEvidenceMatches(tx, input, true),
     )
@@ -167,7 +173,7 @@ function obstacle(
   )
     return refuse("attempts-exhausted");
   const pending = tx.all<PendingOffer>(
-    sql`SELECT host_id,boot,grant_rev,payload FROM offer
+    sql`SELECT work_id,host_id,boot,grant_rev,payload FROM offer
       WHERE p='work' AND work_id=${workId} AND status='pending' AND expires_ms>${nowMs}`,
   );
   return pending.some((offer) => claimable(tx, offer, nowMs))
@@ -322,7 +328,7 @@ export function offerOperations(
         const pending = read.all<
           PendingOffer & { stream_seq: bigint; delta: string }
         >(
-          sql`SELECT o.host_id,o.boot,o.grant_rev,o.payload,s.stream_seq,s.delta
+          sql`SELECT o.work_id,o.host_id,o.boot,o.grant_rev,o.payload,s.stream_seq,s.delta
               FROM offer AS o JOIN stream_delta AS s ON s.p=o.p AND s.audience=${AUDIENCE}
                 AND s.binding=o.host_id AND json_extract(s.delta,'$.offerId')=o.offer_id
               WHERE o.p='work' AND o.host_id=${identifier(hostId)} AND o.status='pending'

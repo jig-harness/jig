@@ -76,6 +76,13 @@ export function hasRetrySlot(tx: Queries, workId: string): boolean {
   );
 }
 
+/** A retry offer can wait for refreshed publication evidence. */
+export function retrySlotObstacle(tx: Queries, workId: string) {
+  return hasRetrySlot(tx, workId)
+    ? retryPublicationObstacle(tx, workId)
+    : undefined;
+}
+
 export function grantRetrySlot(tx: Queries, workId: string) {
   const attempt = first<{
     attempt_no: bigint;

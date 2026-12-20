@@ -16,6 +16,7 @@ import {
 import { FORGE } from "./hub-intake-fixture.ts";
 import { INSTANCE_ID } from "./hub-server-data.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
+import { drainSourceInvalidations } from "../../packages/hub/src/intake/index.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import {
   claim,
@@ -65,10 +66,7 @@ async function openAttempt(
   return served;
 }
 
-async function claimFromListener(
-  { hub, host, scratch }: Offers,
-  served: Served,
-) {
+async function askForClaim({ hub, host, scratch }: Offers, served: Served) {
   const event = served.events[0];
   assert(event?.kind === "work.offered");
   const {
@@ -80,7 +78,7 @@ async function claimFromListener(
   } = event.payload;
   const enrollment = host.state.current();
   const id = `claim-${offerId}`;
-  const { status, ...answer } = await signedBy(
+  return signedBy(
     enrollment,
     hub.pin,
     scratch.clock,
@@ -100,6 +98,10 @@ async function claimFromListener(
     },
     { "x-jig-recovery-epoch": String(enrollment.recoveryEpoch) },
   )();
+}
+
+async function claimFromListener(offers: Offers, served: Served) {
+  const { status, ...answer } = await askForClaim(offers, served);
   expect(status).toBe(200);
   assert(isWorkGrantedReply(answer));
   return answer.payload;
@@ -448,10 +450,11 @@ async function observePull(
       ],
     }),
   ).toMatchObject({ ok: true });
-  const input = hub.hub.nextSourceInvalidation(partition);
-  if (!input) throw new Error("missing pull evidence");
-  expect((await hub.hub.applySourceInvalidation(input)).ok).toBe(true);
-  expect((await hub.hub.confirmSourceInvalidation(input, now)).ok).toBe(true);
+  expect(
+    await drainSourceInvalidations(hub.hub, partition, {
+      nowMs: scratch.clock.now,
+    }),
+  ).toMatchObject({ end: "drained" });
 }
 
 for (const state of ["uncertain", "open", "merged", "closed"] as const) {
@@ -468,8 +471,15 @@ for (const state of ["uncertain", "open", "merged", "closed"] as const) {
           state === "uncertain" ? "failed" : "completed",
         ),
       ).toMatchObject({ ok: true });
-      if (state !== "uncertain") await observePull(offers, state);
-      const answer = await retry(offers, await browser(offers.hub));
+      const headers = await browser(offers.hub);
+      if (state !== "uncertain") {
+        expect(await retry(offers, headers)).toMatchObject({
+          status: 409,
+          payload: { reason: expect.stringMatching(/pull request/) },
+        });
+        await observePull(offers, state);
+      }
+      const answer = await retry(offers, headers);
       if (state !== "closed") {
         expect(answer).toMatchObject({
           status: 409,
@@ -486,12 +496,29 @@ for (const state of ["uncertain", "open", "merged", "closed"] as const) {
       }
       expect(answer.status).toBe(200);
       await offers.dispatch();
+      const served = await offers.feed.poll(null);
+      const partition = repoPartition(FORGE, String(REPO_ID));
       expect(
-        await claim(offers, await offers.feed.poll(null), "2".repeat(32)),
-      ).toMatchObject({
-        ok: true,
-        value: { attempt: 2 },
+        await offers.hub.hub.recordWebhookDelivery({
+          partition,
+          target: '["pull",7]',
+          authenticatedIdentity: "pull-reopened",
+          bodyDigest: `sha256:${"f".repeat(64)}`,
+          receivedAtMs: offers.scratch.clock.now(),
+        }),
+      ).toMatchObject({ ok: true });
+
+      const suspended = await offers.feed.poll(null);
+      expect(suspended.events).toEqual([]);
+      expect(await askForClaim(offers, served)).toMatchObject({
+        status: 409,
+        payload: { code: "offer-expired" },
       });
+
+      await observePull(offers, "closed");
+      const resumed = await offers.feed.poll(suspended.cursor);
+      expect(resumed.events).toEqual(served.events);
+      expect((await claimFromListener(offers, resumed)).attempt).toBe(2);
     },
   );
 }
