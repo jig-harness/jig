@@ -263,7 +263,11 @@ export function createPublisher(options: PublisherOptions) {
   ): Promise<object> {
     for (let moved = 0; moved < STALE_TRIES; ) {
       if (request.signal.aborted) throw new Interrupted();
-      const outcome = await effects.perform(request.lease(), effect, handOver);
+      const outcome = await effects.perform(request.lease(), effect, () => {
+        if (request.signal.aborted) throw new Interrupted();
+        return handOver();
+      });
+      if (request.signal.aborted) throw new Interrupted();
       if (outcome.state === "applied" && outcome.reported) return outcome.proof;
       if (mayStillSettle(outcome, what) === "moved") moved += 1;
       await sleep(RETRY_MS);

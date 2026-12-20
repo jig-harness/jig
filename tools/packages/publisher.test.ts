@@ -219,6 +219,15 @@ test("a stopped attempt publishes nothing more", async () => {
   expect(refused.reports.at(-1)).toMatchObject({ outcome: "aborted" });
 });
 
+test("a stop received while the push is being admitted prevents the send", async () => {
+  await using host = publisherScratch();
+  host.effects.beforeHandOver = () => host.stop.abort();
+  const request = host.request(host.propose(host.patch()));
+  expect(await host.start(trusting).publish(request)).toBeUndefined();
+  expect(host.remote.branches()).toEqual(["main"]);
+  expect(host.forge.pulls).toEqual([]);
+});
+
 test.each([
   ["before the push", "git.push", "killBefore"],
   ["after the push", "git.push", "killAfter"],

@@ -168,6 +168,7 @@ function ledger(file: string, observer: () => Publisher) {
     refusals: [] as string[],
     effects: [] as PublishEffect[],
     handOvers: [] as Kind[],
+    beforeHandOver: undefined as (() => void) | undefined,
     killBefore: undefined as Kind | undefined,
     killAfter: undefined as Kind | undefined,
   };
@@ -208,6 +209,7 @@ function ledger(file: string, observer: () => Publisher) {
     write(kind, { step: "handed-over" });
     if (script.killBefore === kind) throw new Killed();
     script.handOvers.push(kind);
+    script.beforeHandOver?.();
     let ended: HandedOver;
     try {
       ended = await handOver();
