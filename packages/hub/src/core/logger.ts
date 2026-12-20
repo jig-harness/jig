@@ -4,7 +4,7 @@
 // throws and never logs about itself. A drain loop writes batches to a writer port
 // under a per-write timeout. A throwing, rejecting or hanging writer costs only its
 // batch, counted locally; memory and queue work stay bounded by drop-oldest on overflow.
-import type { HubClock } from "./clock.ts";
+import { type HubClock, MAX_SLEEP_MS } from "./clock.ts";
 import {
   type LogEntry,
   type LogEventRegistry,
@@ -42,15 +42,17 @@ const DEFAULT_LIMITS: LoggerLimits = {
   maxAbandonedWrites: 2,
 };
 
-/** A limit that is a whole number at least `least`; anything else takes its default. */
+/** A limit that is a whole number within `[least, most]`; anything else takes its default. */
 function limitOf(
   value: number | undefined,
   least: number,
   fallback: number,
+  most = Number.MAX_SAFE_INTEGER,
 ): number {
   return typeof value === "number" &&
     Number.isSafeInteger(value) &&
-    value >= least
+    value >= least &&
+    value <= most
     ? value
     : fallback;
 }
@@ -116,11 +118,13 @@ export function createBoundedLogger(options: {
       options.limits?.writeTimeoutMs,
       1,
       DEFAULT_LIMITS.writeTimeoutMs,
+      MAX_SLEEP_MS,
     ),
     failurePauseMs: limitOf(
       options.limits?.failurePauseMs,
       0,
       DEFAULT_LIMITS.failurePauseMs,
+      MAX_SLEEP_MS,
     ),
     maxAbandonedWrites: limitOf(
       options.limits?.maxAbandonedWrites,
@@ -152,26 +156,29 @@ export function createBoundedLogger(options: {
   async function writeBatch(batch: readonly LogEntry[]): Promise<WriteEnd> {
     const controller = new AbortController();
     const timeout = new AbortController();
+    let timedOut = false;
+    let writeSettled = false;
     const write = (async (): Promise<WriteEnd> => {
       try {
         await writer.write(batch, controller.signal);
         return "written";
       } catch {
         return "failed";
+      } finally {
+        writeSettled = true;
+        if (timedOut) abandoned -= 1;
       }
     })();
     const timer = clock
       .sleep(limits.writeTimeoutMs, timeout.signal)
       .then((end): WriteEnd => (end === "elapsed" ? "timeout" : "written"));
-    let timedOut = false;
-    void write.then(() => {
-      if (timedOut) abandoned -= 1;
-    });
     const end = await Promise.race([write, timer]);
     timeout.abort();
     if (end === "timeout") {
-      timedOut = true;
-      abandoned += 1;
+      if (!writeSettled) {
+        timedOut = true;
+        abandoned += 1;
+      }
       controller.abort();
     }
     return end;

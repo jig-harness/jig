@@ -153,26 +153,36 @@ describe("bounded logger", () => {
     ]);
   });
 
-  test("a hanging writer is timed out, aborted and counted", async () => {
-    const clock = createScriptedClock();
-    const { writer, signals } = scriptedWriter("hang");
-    const logger = createBoundedLogger({
-      clock,
-      writer,
-      events: EVENTS,
-      limits: { writeTimeoutMs: 10_000, failurePauseMs: 1_000 },
-    });
-    logger.log(event(1));
-    await clock.advance(0);
-    await clock.advance(9_999);
-    expect(signals[0]?.aborted).toBe(false);
-    await clock.advance(1);
-    expect(signals[0]?.aborted).toBe(true);
-    expect(logger.stats()).toMatchObject({ writeTimeouts: 1, lostRecords: 1 });
-    await clock.advance(1_000);
-    await logger.idle();
-    expect(clock.pendingSleeps()).toBe(0);
-  });
+  test.each([
+    ["set", 10_000, 1_000],
+    // Refused at construction, so the defaults (10_000 and 1_000) apply.
+    ["above the 32-bit timer maximum", 2_147_483_648, 2_147_483_648],
+  ])(
+    "a hanging writer is timed out, aborted and counted with limits %s",
+    async (_, writeTimeoutMs, failurePauseMs) => {
+      const clock = createScriptedClock();
+      const { writer, signals } = scriptedWriter("hang");
+      const logger = createBoundedLogger({
+        clock,
+        writer,
+        events: EVENTS,
+        limits: { writeTimeoutMs, failurePauseMs },
+      });
+      logger.log(event(1));
+      await clock.advance(0);
+      await clock.advance(9_999);
+      expect(signals[0]?.aborted).toBe(false);
+      await clock.advance(1);
+      expect(signals[0]?.aborted).toBe(true);
+      expect(logger.stats()).toMatchObject({
+        writeTimeouts: 1,
+        lostRecords: 1,
+      });
+      await clock.advance(1_000);
+      await logger.idle();
+      expect(clock.pendingSleeps()).toBe(0);
+    },
+  );
 
   test("writers that never answer do not pile up batches in memory", async () => {
     const clock = createScriptedClock();
@@ -290,6 +300,70 @@ describe("bounded logger", () => {
     await logger.idle();
     expect(batches.map((batch) => batch.length)).toEqual([1]);
     expect(logger.stats().written).toBe(1);
+  });
+
+  test("abandoned-write count stays exact when a write settles in the same tick its timeout fires", async () => {
+    const baseClock = createScriptedClock();
+    let onTimeoutWake: (() => void) | null = null;
+    const clock: HubClock = {
+      wallMs: () => baseClock.wallMs(),
+      monotonicMs: () => baseClock.monotonicMs(),
+      sample: () => baseClock.sample(),
+      sleep(ms, signal) {
+        const out = Promise.withResolvers<"elapsed" | "aborted">();
+        void baseClock.sleep(ms, signal).then((end) => {
+          out.resolve(end);
+          if (end === "elapsed") {
+            const cb = onTimeoutWake;
+            onTimeoutWake = null;
+            cb?.();
+          }
+        });
+        return out.promise;
+      },
+    };
+    const batches: LogEntry[][] = [];
+    let nearTieRemaining = 4;
+    const writer: LogWriter = {
+      write(entries) {
+        batches.push([...entries]);
+        if (nearTieRemaining > 0) {
+          nearTieRemaining -= 1;
+          const gate = Promise.withResolvers<void>();
+          onTimeoutWake = () => gate.resolve();
+          return gate.promise;
+        }
+        return Promise.resolve();
+      },
+    };
+    const logger = createBoundedLogger({
+      clock,
+      writer,
+      events: EVENTS,
+      limits: {
+        writeTimeoutMs: 1_000,
+        failurePauseMs: 100,
+        maxAbandonedWrites: 2,
+        batchRecords: 1,
+      },
+    });
+    for (let step = 0; step < 4; step += 1) {
+      logger.log(event(step));
+      await baseClock.advance(0);
+      await baseClock.advance(1_000);
+      await baseClock.advance(100);
+    }
+    logger.log(event(99));
+    await baseClock.advance(0);
+    await baseClock.advance(100);
+    await logger.idle();
+    expect(logger.stats()).toMatchObject({
+      writeTimeouts: 4,
+      lostRecords: 4,
+      written: 1,
+      queued: 0,
+    });
+    expect(indexes(batches.at(-1))).toEqual([99]);
   });
 });
 
