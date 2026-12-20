@@ -1,0 +1,467 @@
+// Scope: pure, portable validation and Hub request mapping helpers for
+// OP-EXT-02 (`chat.slack.action`). Strictly separate from OP-EXT-01
+// notifications.
+import { compareStrings } from "../viewer/authority.ts";
+import type { LiveViewerGrant, ViewerAccess } from "../viewer/ports.ts";
+import type { WorkRequest } from "../viewer/work-requests.ts";
+import type {
+  BridgeFailureCode,
+  ChatActionAttribution,
+  ChatActionReceipt,
+  SlackActionPayload,
+  SlackBridgeConfig,
+  SlackDecisionAction,
+  SlackInteractionEnvelope,
+  SlackWorkAction,
+} from "./bridge-types.ts";
+import type { ChatIdentityLink } from "./links.ts";
+
+const TOKEN = /^[A-Za-z0-9._:@/-]{1,128}$/;
+const VALID_STOP_SCOPES = new Set(["attempt", "drive", "stage"]);
+const VALID_STOP_STAGES = new Set(["pickup", "drive", "followup", "steward"]);
+const MAPPED_VIEWER_CODES = new Set<BridgeFailureCode>([
+  "unauthorized",
+  "outside-scope",
+  "stale-revision",
+  "key-reused",
+  "work-stopped",
+  "budget-exhausted",
+  "grant-stale",
+  "invalid-request",
+  "deadline-passed",
+  "recovery-paused",
+  "not-found",
+  "hub-busy",
+]);
+
+export type ValidationResult =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly code: BridgeFailureCode;
+      readonly reason: string;
+    };
+
+export function escapeSlackReply(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+// The same limit the viewer commands state: the Hub signals no host yet, so a
+// hold or stop must not read as if it interrupted anything.
+const RUNNING = "It does not interrupt work that is already running.";
+const RECORDED_NOTES: Record<SlackWorkAction["kind"], string> = {
+  "work.hold": `The hold blocks new work until someone releases it. ${RUNNING}`,
+  "work.stop": `The stop blocks new work until a person releases it. ${RUNNING}`,
+  "work.release":
+    "The Hub may consider this work again. It may not start at once.",
+  "work.retry": "The Hub checks this work again. It may not start at once.",
+};
+
+/** The private reply to a person whose action the Hub recorded. */
+export function recordedReply(
+  result: ChatActionReceipt,
+  action: SlackActionPayload,
+): string {
+  const recorded = `Recorded request ${escapeSlackReply(result.receipt.requestId)} for ${escapeSlackReply(action.workId)}.`;
+  if (result.kind !== "work-request") return recorded;
+  return action.kind === "work.hold" && action.holdUntilAtMs !== undefined
+    ? `${recorded} The hold blocks new work until its end time, or until someone releases it. ${RUNNING}`
+    : `${recorded} ${RECORDED_NOTES[result.requestKind]}`;
+}
+
+function validToken(value: unknown): value is string {
+  return typeof value === "string" && value.isWellFormed() && TOKEN.test(value);
+}
+
+function validRevision(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+
+function nonEmptyWellFormed(value: unknown): value is string {
+  return (
+    typeof value === "string" && value.trim().length > 0 && value.isWellFormed()
+  );
+}
+
+function optionalWellFormedString(value: unknown): boolean {
+  return (
+    value === undefined || (typeof value === "string" && value.isWellFormed())
+  );
+}
+
+function optionalPositiveSafeInt(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (typeof value === "number" && Number.isSafeInteger(value) && value >= 1)
+  );
+}
+
+function optionalBoolean(value: unknown): boolean {
+  return value === undefined || typeof value === "boolean";
+}
+
+export function canonicalInteractionPayload(
+  envelope: SlackInteractionEnvelope,
+): string {
+  const keys = Object.keys(envelope.action).sort(compareStrings);
+  return JSON.stringify({
+    chatUserId: envelope.actor.chatUserId,
+    action: JSON.parse(JSON.stringify(envelope.action, keys)),
+  });
+}
+
+export function validateEnvelopeOrigin(
+  config: SlackBridgeConfig,
+  envelope: SlackInteractionEnvelope,
+): ValidationResult {
+  if (
+    !validToken(envelope.envelopeId) ||
+    !validToken(envelope.interactionId) ||
+    !validToken(envelope.actor.chatUserId)
+  ) {
+    return {
+      ok: false,
+      code: "invalid-request",
+      reason: "The Slack interaction is missing required identifiers.",
+    };
+  }
+  if (envelope.appId !== config.appId) {
+    return {
+      ok: false,
+      code: "unauthorized",
+      reason: "The Slack interaction does not belong to the configured app.",
+    };
+  }
+  if (envelope.teamId !== config.teamId) {
+    return {
+      ok: false,
+      code: "unauthorized",
+      reason:
+        "The Slack interaction does not belong to the configured workspace.",
+    };
+  }
+  if (envelope.enterpriseId !== config.enterpriseId) {
+    return {
+      ok: false,
+      code: "unauthorized",
+      reason:
+        "The Slack interaction does not match the configured enterprise workspace.",
+    };
+  }
+  return { ok: true };
+}
+
+export function validateActorMembership(
+  config: SlackBridgeConfig,
+  actor: SlackInteractionEnvelope["actor"],
+): ValidationResult {
+  if (
+    actor.userTeamId !== config.teamId ||
+    actor.isGuest === true ||
+    actor.isRestricted === true ||
+    actor.isUltraRestricted === true ||
+    actor.isBot === true
+  ) {
+    return {
+      ok: false,
+      code: "unauthorized",
+      reason:
+        "Only full members of the configured Slack workspace may run actions.",
+    };
+  }
+  return { ok: true };
+}
+
+function validateStopAction(
+  action: Extract<SlackWorkAction, { kind: "work.stop" }>,
+): ValidationResult {
+  if (!VALID_STOP_SCOPES.has(action.scope)) {
+    return {
+      ok: false,
+      code: "outside-scope",
+      reason:
+        "Only attempt, drive, and stage stops can be requested from Slack.",
+    };
+  }
+  if (action.scope === "stage" && !VALID_STOP_STAGES.has(action.stage ?? "")) {
+    return {
+      ok: false,
+      code: "invalid-request",
+      reason: "A stage stop must name a valid stage.",
+    };
+  }
+  if (!optionalPositiveSafeInt(action.attempt)) {
+    return {
+      ok: false,
+      code: "invalid-request",
+      reason: "A stop attempt number must be a positive integer.",
+    };
+  }
+  if (!nonEmptyWellFormed(action.reason)) {
+    return {
+      ok: false,
+      code: "invalid-request",
+      reason: "A stop request requires a non-empty reason.",
+    };
+  }
+  return { ok: true };
+}
+
+function validateHoldAction(
+  action: Extract<SlackWorkAction, { kind: "work.hold" }>,
+): ValidationResult {
+  if (!nonEmptyWellFormed(action.reason)) {
+    return {
+      ok: false,
+      code: "invalid-request",
+      reason: "A hold request requires a non-empty reason.",
+    };
+  }
+  if (!optionalPositiveSafeInt(action.holdUntilAtMs)) {
+    return {
+      ok: false,
+      code: "invalid-request",
+      reason: "A hold expiry timestamp must be a positive integer.",
+    };
+  }
+  return { ok: true };
+}
+
+function validateDecisionAction(action: SlackDecisionAction): ValidationResult {
+  if (
+    !optionalBoolean(action.attested) ||
+    !optionalBoolean(action.guarded) ||
+    !optionalBoolean(action.confirmed)
+  ) {
+    return {
+      ok: false,
+      code: "invalid-request",
+      reason: "Decision guard flags must be booleans.",
+    };
+  }
+  if (action.attested === true) {
+    return {
+      ok: false,
+      code: "outside-scope",
+      reason: "Attested decision classes cannot be answered from Slack.",
+    };
+  }
+  if (action.guarded === true && action.confirmed !== true) {
+    return {
+      ok: false,
+      code: "confirmation-required",
+      reason:
+        "This decision option is guarded and requires explicit confirmation.",
+    };
+  }
+  if (
+    !validToken(action.decisionKey) ||
+    !validToken(action.digest) ||
+    !validToken(action.occurrence) ||
+    !nonEmptyWellFormed(action.option)
+  ) {
+    return {
+      ok: false,
+      code: "invalid-request",
+      reason:
+        "The decision answer is missing key, digest, occurrence, or option.",
+    };
+  }
+  return { ok: true };
+}
+
+export function validateActionShape(
+  action: SlackActionPayload,
+): ValidationResult {
+  if (
+    !validToken(action.repoId) ||
+    !validToken(action.workId) ||
+    (action.kind !== "work.stop" &&
+      !validRevision(action.expectedEvidenceRevision))
+  ) {
+    return {
+      ok: false,
+      code: "invalid-request",
+      reason:
+        "The Slack action is missing a valid repository, work ID, or revision.",
+    };
+  }
+  if (action.kind === "work.stop") return validateStopAction(action);
+  if (action.kind === "work.hold") return validateHoldAction(action);
+  if (action.kind === "decision.answer") return validateDecisionAction(action);
+  if (!optionalWellFormedString(action.reason)) {
+    return {
+      ok: false,
+      code: "invalid-request",
+      reason: "An optional action reason must be a valid string.",
+    };
+  }
+  return { ok: true };
+}
+
+export function checkGrantPrincipal(
+  grant: LiveViewerGrant,
+  nowMs: number,
+): ValidationResult {
+  if (grant.expiresAtMs <= nowMs) {
+    return {
+      ok: false,
+      code: "grant-stale",
+      reason: "Your Hub access grant has expired.",
+    };
+  }
+  if (grant.principalKind !== "human") {
+    return {
+      ok: false,
+      code: "outside-scope",
+      reason: "Only human principals may submit actions from Slack.",
+    };
+  }
+  if (!grant.capabilities.includes("work.operate")) {
+    return {
+      ok: false,
+      code: "outside-scope",
+      reason: "Your grant does not include the work.operate capability.",
+    };
+  }
+  return { ok: true };
+}
+
+export function checkRepoScope(
+  grant: LiveViewerGrant,
+  repoId: string,
+): ValidationResult {
+  if (!grant.repositories.includes(repoId)) {
+    return {
+      ok: false,
+      code: "outside-scope",
+      reason: `You do not have write scope for repository ${escapeSlackReply(repoId)}.`,
+    };
+  }
+  return { ok: true };
+}
+
+export function toViewerAccess(
+  instanceId: string,
+  grant: LiveViewerGrant,
+  scopedRepoId: string,
+): ViewerAccess {
+  return {
+    instanceId,
+    principalId: grant.principalId,
+    principalKind: grant.principalKind,
+    audience: "cli",
+    grantRevision: grant.grantRevision,
+    grantExpiresAtMs: grant.expiresAtMs,
+    scopeDigest: grant.scopeDigest,
+    repositories: [scopedRepoId],
+    capabilities: grant.capabilities,
+    fleetScope: grant.fleetScope,
+    teamIds: [],
+    visibleHostIds: [],
+  };
+}
+
+export function toWorkRequest(
+  action: SlackWorkAction,
+  idempotencyKey: string,
+): WorkRequest {
+  const id = `slack-${crypto.randomUUID()}`;
+  switch (action.kind) {
+    case "work.retry":
+      return {
+        kind: "work.retry",
+        v: 1,
+        id,
+        payload: {
+          workId: action.workId,
+          expectedEvidenceRevision: action.expectedEvidenceRevision,
+          idempotencyKey,
+          ...(action.reason === undefined ? {} : { reason: action.reason }),
+        },
+      };
+    case "work.hold":
+      return {
+        kind: "work.hold",
+        v: 1,
+        id,
+        payload: {
+          workId: action.workId,
+          expectedEvidenceRevision: action.expectedEvidenceRevision,
+          idempotencyKey,
+          reason: action.reason,
+          ...(action.holdUntilAtMs === undefined
+            ? {}
+            : { holdUntilAtMs: action.holdUntilAtMs }),
+        },
+      };
+    case "work.release":
+      return {
+        kind: "work.release",
+        v: 1,
+        id,
+        payload: {
+          workId: action.workId,
+          expectedEvidenceRevision: action.expectedEvidenceRevision,
+          idempotencyKey,
+          ...(action.reason === undefined ? {} : { reason: action.reason }),
+        },
+      };
+    case "work.stop":
+      if (action.scope === "stage") {
+        return {
+          kind: "work.stop",
+          v: 1,
+          id,
+          payload: {
+            scope: "stage",
+            stage: action.stage ?? "drive",
+            workId: action.workId,
+            ...(action.attempt === undefined
+              ? {}
+              : { attempt: action.attempt }),
+            idempotencyKey,
+            reason: action.reason,
+          },
+        };
+      }
+      return {
+        kind: "work.stop",
+        v: 1,
+        id,
+        payload: {
+          scope: action.scope,
+          workId: action.workId,
+          ...(action.attempt === undefined ? {} : { attempt: action.attempt }),
+          idempotencyKey,
+          reason: action.reason,
+        },
+      };
+  }
+}
+
+export function mapViewerFailure(code: string): BridgeFailureCode {
+  return MAPPED_VIEWER_CODES.has(code as BridgeFailureCode)
+    ? (code as BridgeFailureCode)
+    : "internal-defect";
+}
+
+export function buildAttribution(
+  config: SlackBridgeConfig,
+  envelope: SlackInteractionEnvelope,
+  link: ChatIdentityLink,
+): ChatActionAttribution {
+  return {
+    via: "chat",
+    bridgeIdentity: config.bridgeIdentity,
+    workspaceId: config.teamId,
+    enterpriseId: config.enterpriseId,
+    chatUserId: link.chatUserId,
+    forgeLogin: link.forgeLogin,
+    principalId: link.principalId,
+    interactionId: envelope.interactionId,
+  };
+}
