@@ -13,6 +13,7 @@ import {
   sourceLink,
   timestamp,
 } from "./dom.ts";
+import { isPhone } from "./device.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import {
   currentApproval,
@@ -30,14 +31,10 @@ import {
   statusBadges,
 } from "./record-presentation.ts";
 import { relayHref, type Route } from "./routes.ts";
+import type { WorkActions } from "./work-actions.ts";
 
 type Detail = WorkShowReply["payload"];
 type Extra = FeedReceiptGetReply["payload"] | FeedThreadGetReply["payload"];
-
-function isPhone(): boolean {
-  return matchMedia("(max-width: 760px), (pointer: coarse) and (hover: none)")
-    .matches;
-}
 
 function commandFor(
   state: LiveState,
@@ -145,7 +142,9 @@ function recordFacts(
 
 export class WorkDetail {
   readonly root = h("aside", "work-detail");
+  readonly #body = h("div", "detail-body");
   readonly #viewer: LiveViewer;
+  readonly #actions: WorkActions;
   #show: Detail | undefined;
   #extra: { key: string; item?: Extra; message?: string } | undefined;
   #showSignal: AbortController | undefined;
@@ -157,8 +156,11 @@ export class WorkDetail {
   #id: string | undefined;
   #key = "";
 
-  constructor(viewer: LiveViewer) {
+  constructor(viewer: LiveViewer, actions: WorkActions) {
     this.#viewer = viewer;
+    this.#actions = actions;
+    this.#body.tabIndex = -1;
+    this.root.append(this.#body, actions.root);
     this.#state = viewer.state;
     this.root.tabIndex = -1;
     this.root.setAttribute("aria-label", "Work details");
@@ -181,7 +183,8 @@ export class WorkDetail {
     this.#state = state;
     this.#route = route;
     this.#id = id;
-    if (changed || (state.phase !== "live" && this.#showSignal)) this.dispose();
+    if (changed || (state.phase !== "live" && this.#showSignal))
+      this.#cancelReads();
     if (state.phase !== "live") {
       this.#copyStatus = "";
       this.#extraSignal?.abort();
@@ -191,9 +194,15 @@ export class WorkDetail {
     if (id && state.phase === "live" && (changed || connected))
       this.#request(id);
     this.#render();
+    this.#actions.update(state, id ? state.view?.rows.get(id) : undefined);
   }
 
   dispose(): void {
+    this.#cancelReads();
+    this.#actions.dispose();
+  }
+
+  #cancelReads(): void {
     this.#showSignal?.abort();
     this.#extraSignal?.abort();
     this.#showSignal = undefined;
@@ -392,7 +401,7 @@ export class WorkDetail {
     const heading = this.#heading();
     if (this.#route.section === "merge" && !inMergeQueue(status)) {
       replaceWithFocus(
-        this.root,
+        this.#body,
         heading,
         notice("This pull request has left the merge queue."),
         link("View in Work", relayHref("work", row.workId), "button subtle"),
@@ -411,14 +420,14 @@ export class WorkDetail {
       content.push(approvalTimeline(row, detail.approvalHistory));
     if (detail) content.push(this.#more(row.workId, detail));
     if (this.#message) content.push(notice(this.#message));
-    replaceWithFocus(this.root, ...content);
+    replaceWithFocus(this.#body, ...content);
   }
 
   #render(): void {
     const id = this.#id;
     this.root.hidden = !id;
     if (!id) {
-      this.root.replaceChildren();
+      this.#body.replaceChildren();
       this.#key = "";
       return;
     }
@@ -454,7 +463,7 @@ export class WorkDetail {
         (this.#showSignal
           ? "Loading work details…"
           : "Work details unavailable.");
-      replaceWithFocus(this.root, this.#heading(), notice(message));
+      replaceWithFocus(this.#body, this.#heading(), notice(message));
     }
   }
 }

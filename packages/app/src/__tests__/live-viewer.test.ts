@@ -551,7 +551,7 @@ test("a health refresh replaces the summary without losing feed rows", async () 
     expect(state.view?.health.degradedSources).toEqual(["forge"]);
     expect(state.view?.rows.size).toBe(1);
     expect(asked).toEqual([
-      { views: ["work", "merge", "health"], limit: 50 },
+      { views: ["work", "merge", "inbox", "health"], limit: 50 },
       { views: ["health"], limit: 50 },
     ]);
   } finally {
@@ -674,14 +674,17 @@ test("a health refresh leaves an unfinished split batch catching up", async () =
 
 test("a snapshot refusal's wait gates later reads across reauthentication", async () => {
   let refusals = 0;
+  let hellos = 0;
   const asked: string[] = [];
   const viewer = new LiveViewer(
     fixture((message, signal) => {
-      if (message.kind === "viewer.hello")
+      if (message.kind === "viewer.hello") {
+        hellos += 1;
         return respond(message, "viewer.hello", {
           ...hello,
           capabilities: fleetReader,
         });
+      }
       if (message.kind === "viewer.snapshot") {
         if (message.payload.views.length === 1) {
           refusals += 1;
@@ -721,9 +724,63 @@ test("a snapshot refusal's wait gates later reads across reauthentication", asyn
     ).rejects.toMatchObject({ code: "rate-limited" });
     expect(asked).toEqual(["viewer.snapshot"]);
     viewer.reauthenticate();
-    await until(viewer, (state) => state.phase === "live");
+    // A new session still owes the wait, so it does not even say hello.
+    const held = await until(viewer, (state) => state.phase === "offline");
+    expect(held.problem).toContain("rate-limited");
+    expect(hellos).toBe(1);
     expect(viewer.capacityFrom).toBeGreaterThan(0);
     expect(viewer.capacityFrom).toBeLessThanOrEqual(NOW + 300_000);
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("a refused Work read holds Work and feed reads until its wait ends", async () => {
+  const waitMs = 400;
+  const poll = Promise.withResolvers<void>();
+  const sent: { kind: string; at: number }[] = [];
+  let refusedAt: number | undefined;
+  const viewer = new LiveViewer(
+    fixture(async (message, signal) => {
+      sent.push({ kind: message.kind, at: performance.now() });
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", hello);
+      if (message.kind === "viewer.snapshot")
+        return respond(message, "viewer.snapshot", snapshot);
+      if (message.kind === "work.list") {
+        refusedAt = performance.now();
+        return respond(
+          message,
+          "error",
+          { code: "rate-limited", reason: "Too many reads", retryMs: waitMs },
+          429,
+        );
+      }
+      if (message.kind === "viewer.changes" && message.payload.waitMs) {
+        if (refusedAt !== undefined) return pending(signal);
+        await poll.promise;
+      }
+      return respond(message, "viewer.batch", heartbeat);
+    }),
+  );
+  const list = () => viewer.list({}, new AbortController().signal);
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    await expect(list()).rejects.toMatchObject({ code: "rate-limited" });
+    const before = sent.length;
+    await expect(list()).rejects.toMatchObject({ code: "rate-limited" });
+    expect(sent.length).toBe(before);
+    // The held poll answers inside the wait. The next one is due at once.
+    poll.resolve();
+    const held = await until(viewer, (state) => state.phase === "offline");
+    expect(held.problem).toContain("rate-limited");
+    expect(held.view?.rows.size).toBeGreaterThan(0);
+    await until(viewer, (state) => state.phase === "live");
+    const resumed = sent[before];
+    expect(resumed?.kind).toBe("viewer.hello");
+    // Timers may fire a little early.
+    expect(resumed?.at).toBeGreaterThanOrEqual((refusedAt ?? 0) + waitMs - 5);
   } finally {
     viewer.dispose();
   }

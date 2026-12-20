@@ -1,7 +1,16 @@
-export type Section = "work" | "merge" | "epic" | "health";
+const SECTIONS = [
+  "work",
+  "merge",
+  "epic",
+  "health",
+  "inbox",
+  "account",
+] as const;
+export type Section = (typeof SECTIONS)[number];
 export type Route = {
   section: Section;
   epicId?: string;
+  /** The selected record: a `workId`, or an `inboxId` in the Inbox. */
   workId?: string;
   hostId?: string;
 };
@@ -20,7 +29,7 @@ export function relayRoute(hash: string): Route {
     const hostId = subject(second);
     return { section: view, ...(hostId ? { hostId } : {}) };
   }
-  const section = view === "epic" || view === "merge" ? view : "work";
+  const section = SECTIONS.find((name) => name === view) ?? "work";
   const epicId = view === "epic" ? subject(second) : undefined;
   const workId = view === "epic" ? subject(third) : subject(second);
   return {
