@@ -8,10 +8,15 @@ import { join } from "node:path";
 import { hubEffects } from "../effects/hub.ts";
 import { openEffectJournal } from "../effects/journal.ts";
 import { effectLedger } from "../effects/ledger.ts";
+import { publisherMergeCycle } from "../publisher/merge-send.ts";
 import { createPublisher } from "../publisher/publish.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import { hubResults } from "../publisher/results.ts";
-import { readSettings, storedToken } from "../publisher/settings.ts";
+import {
+  onlyTokenFile,
+  readSettings,
+  storedToken,
+} from "../publisher/settings.ts";
 import type { Finished, HostPorts } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
 import type { HostHub } from "./hub.ts";
@@ -26,7 +31,13 @@ export type ResumePublication = (
 
 type Effects = Pick<
   HostPorts,
-  "ledger" | "finish" | "refuses" | "over" | "publicationApproved"
+  | "ledger"
+  | "finish"
+  | "refuses"
+  | "over"
+  | "mergeTick"
+  | "mergePrivatePaths"
+  | "publicationApproved"
 > & { readonly resume: ResumePublication };
 
 /** What the publisher needs to know of a claim. */
@@ -75,10 +86,7 @@ const whyNothing = (
 /** Throws when the publisher's settings or its token cannot be used, because
  * work that nobody can publish is better not started. */
 export function hostEffects(
-  config: Pick<
-    HostConfig,
-    "instance" | "state" | "publisherFile" | "unpublished"
-  >,
+  config: HostConfig,
   hostId: string,
   hub: HostHub,
   { now }: HostPorts["clock"],
@@ -146,7 +154,18 @@ export function hostEffects(
       log("waiting", { workId, attempt, ...cause }),
   });
 
+  const mergeTick = publisherMergeCycle(config, settings, hub, now, log);
   return {
+    ...(mergeTick && settings.merge
+      ? {
+          mergeTick,
+          mergePrivatePaths: [
+            settings.merge.browserState,
+            settings.merge.frontSecretFile,
+            settings.merge.tokenFile ?? onlyTokenFile(settings),
+          ],
+        }
+      : {}),
     resume(held) {
       const { offer, grant } = held;
       if (offer.target.targetKind !== "pickup") return undefined;

@@ -173,8 +173,13 @@ async function handOff(
   const { signal } = request;
   const before = async () => {
     if (check) await check();
-    // Admission can take a while, and nothing after this may wait.
-    token.lasts();
+    // Admission can take a while. A token too short now is waited for in
+    // `carryOut`, which then looks at the destination again.
+    try {
+      token.lasts();
+    } catch {
+      throw new Obstructed();
+    }
     if (signal.aborted) throw new Interrupted();
     if (request.obstacle()) throw new Obstructed();
   };

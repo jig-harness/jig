@@ -15,6 +15,14 @@ import {
   type StoredToken,
 } from "@jig/protocol/token-file";
 
+import {
+  mergeSettings,
+  type MergeSettings,
+  SettingsProblem,
+} from "./merge-settings.ts";
+
+export { SettingsProblem };
+
 export interface PublisherSettings {
   /** The only repositories this host publishes to, `owner/name` in lower case. */
   readonly repositories: readonly string[];
@@ -28,14 +36,11 @@ export interface PublisherSettings {
   readonly resolveThreads: readonly string[];
   /** Wait for the owner's approval of each pull request. On unless turned off. */
   readonly approval: boolean;
+  readonly merge?: MergeSettings;
   readonly dashboardApproval?: boolean;
   /** Both addresses of one GitHub server, so that the repository it describes
    * is the one the push goes to. */
   readonly forge: { readonly api: string; readonly git: string };
-}
-
-export class SettingsProblem extends Error {
-  override name = "SettingsProblem";
 }
 
 const GITHUB = "https://github.com";
@@ -48,6 +53,7 @@ const FIELDS = [
   "approval",
   "dashboardApproval",
   "server",
+  "merge",
 ];
 const SLUG = /^[a-z0-9-]{1,39}\/(?!\.{1,2}$)[a-z0-9._-]{1,100}$/;
 const PERSON = /^[^\p{Cc}<>]{1,128}$/u;
@@ -144,7 +150,12 @@ export function parseSettings(text: string): PublisherSettings {
     !PERSON.test(email)
   )
     return fail("committer");
+  const merge = mergeSettings(settings.merge);
+  // One merge credential would answer for every owner.
+  if (merge && Object.keys(tokenFiles).length !== 1)
+    return fail("merge: dashboard merges serve the repositories of one owner");
   return {
+    ...(merge ? { merge } : {}),
     repositories,
     resolveThreads,
     tokenFiles,
@@ -188,7 +199,7 @@ export function storedToken(path: string): StoredToken {
 }
 
 /** The token, if it is good for `forMs` longer. */
-function readToken(path: string, forMs = 0): string {
+export function readToken(path: string, forMs = 0): string {
   const stored = storedToken(path);
   if (endsWithin(stored, forMs))
     throw new SettingsProblem(
@@ -207,6 +218,11 @@ export function tokenFileOf(settings: PublisherSettings, repo: string): string {
     );
   return file;
 }
+
+/** The token file of the one owner whose repositories dashboard merges
+ * serve. */
+export const onlyTokenFile = (settings: PublisherSettings): string =>
+  Object.values(settings.tokenFiles)[0] ?? fail("tokenFiles");
 
 /** How the publisher uses its token files. */
 export const tokenUse = {

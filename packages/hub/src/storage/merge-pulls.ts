@@ -193,6 +193,36 @@ function controlsFor(
   );
 }
 
+/** Sending uses the same controls as the browser and rechecks the digest. */
+export function canSendWish(
+  db: Queries,
+  target: Pull,
+  scope: MergeDecisionScope,
+  record: NonNullable<ReturnType<typeof readMergeWish>>,
+) {
+  const { item } = target.pull;
+  const readiness = scope.readiness?.(
+    {
+      repoId: target.repoId,
+      prNumber: target.number,
+      ...(item.headSha ? { headSha: item.headSha } : {}),
+    },
+    scope.nowMs,
+    scope.epoch,
+    db,
+  );
+  if (liveMergeWish(db, record, item, scope).stage === "ended") return false;
+  const check = readiness?.check && projectCheck(readiness.check, item, false);
+  const controls = controlsFor(db, target, scope, readiness, check, false);
+  return (
+    item.headSha === record.wish.headSha &&
+    item.baseSha === record.baseSha &&
+    item.approval?.baseRef === record.baseRef &&
+    controls.button === "merge" &&
+    controls.protectedPaths?.digest === record.protectedPathsDigest
+  );
+}
+
 /** Read this inside the work decision before treating any instruction as live.
  * Until the Hub recognises Jig's own pushes, any new head ends a switch too. */
 export function liveMergeWish(
@@ -207,7 +237,14 @@ export function liveMergeWish(
     ...stored,
     headSha: wish.headSha,
   });
-  return endReason ? { ...wish, stage: "ended" as const, endReason } : wish;
+  const reason =
+    endReason ??
+    (item.baseSha && item.baseSha !== stored.baseSha
+      ? "base-changed"
+      : undefined);
+  return reason
+    ? { ...wish, stage: "ended" as const, endReason: reason }
+    : wish;
 }
 
 export function describeMergePull(
