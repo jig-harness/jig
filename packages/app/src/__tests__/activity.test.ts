@@ -251,6 +251,25 @@ test("closures that cannot all be read leave the count partial", async () => {
   refused.view.dispose();
 });
 
+test("a refused read waits out its pause, though an issue closes meanwhile", async () => {
+  const state = stateOf([epic, part(2), part(3)]);
+  const { view, asked, said } = open(state, () => {
+    throw new ViewerError("hub-busy");
+  });
+  // An issue leaves the feed while the read is still on its way.
+  view.update(stateOf([epic, part(2)]));
+  await until(() => said(".act-note b").length === 1);
+  expect(asked).toHaveLength(1);
+  view.update(stateOf([epic, part(2)]));
+  view.update(stateOf([epic]));
+  expect(asked).toHaveLength(1);
+  // A connection made again starts afresh.
+  view.update({ ...stateOf([epic]), phase: "offline" });
+  view.update(stateOf([epic]));
+  expect(asked).toHaveLength(2);
+  view.dispose();
+});
+
 test("rows that move during a read have it made again, after a pause", async () => {
   const { view, asked, said } = open(stateOf([epic, part(2)]), (read) => {
     if (read === 1) throw new ViewerError("superseded");
