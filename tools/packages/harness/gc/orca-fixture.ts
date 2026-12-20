@@ -11,6 +11,7 @@
  * proof does not depend on what else the machine has mounted.
  */
 import { ageHeadReflog } from "./age-head-reflog.ts";
+import { receiptOf } from "./receipt-of.ts";
 import { expect } from "bun:test";
 import {
   chmodSync,
@@ -30,10 +31,7 @@ import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { FIXTURE_REMOTE, setupWorktreeFixture } from "./worktree-fixture.ts";
 import { dump } from "../../../../plugin/shared/yaml.ts";
-import type {
-  Receipt,
-  ReceiptLine,
-} from "../../../../packages/harness/src/gc/types.ts";
+import type { ReceiptLine } from "../../../../packages/harness/src/gc/types.ts";
 
 const script = resolve(
   import.meta.dir,
@@ -322,7 +320,7 @@ export function gc(
 
 export function line(result: ReturnType<typeof gc>): ReceiptLine {
   expectSpawnExit(result, 0);
-  const receipt = JSON.parse(result.stdout.toString()) as Receipt;
+  const receipt = receiptOf(result.stdout);
   expect(receipt.resources).toHaveLength(1);
   return receipt.resources[0] as ReceiptLine;
 }

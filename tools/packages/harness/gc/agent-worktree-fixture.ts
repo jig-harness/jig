@@ -12,6 +12,7 @@
  */
 import { unshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { ageHeadReflog } from "./age-head-reflog.ts";
+import { FixtureError, receiptOf } from "./receipt-of.ts";
 import { expect } from "bun:test";
 import {
   chmodSync,
@@ -30,10 +31,7 @@ import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { dump } from "../../../../plugin/shared/yaml.ts";
-import type {
-  Receipt,
-  ReceiptLine,
-} from "../../../../packages/harness/src/gc/types.ts";
+import type { ReceiptLine } from "../../../../packages/harness/src/gc/types.ts";
 import { FIXTURE_REMOTE, setupWorktreeFixture } from "./worktree-fixture.ts";
 
 const script = resolve(
@@ -164,7 +162,7 @@ console.log(JSON.stringify(rest ? ${JSON.stringify(rest)} : ${JSON.stringify(lis
    */
   const gitAt = (point: "scan" | "window", stage = false): void => {
     const real = unshimmedGit();
-    if (real === null) throw new Error("git is not on PATH");
+    if (real === null) throw new FixtureError("git is not on PATH");
     writeFakeProgram(
       join(bin, "git"),
       `#!/usr/bin/env bun
@@ -297,7 +295,7 @@ export function gc(f: Fixture, args: string[], platform?: NodeJS.Platform) {
 /** The run's one receipt line; a collection that failed ends the run with exit 1. */
 export function line(result: ReturnType<typeof gc>, exit = 0): ReceiptLine {
   expectSpawnExit(result, exit);
-  const receipt = JSON.parse(result.stdout.toString()) as Receipt;
+  const receipt = receiptOf(result.stdout);
   expect(receipt.resources).toHaveLength(1);
   return receipt.resources[0] as ReceiptLine;
 }
@@ -340,7 +338,7 @@ export function declareVerifier(
   f.command(["git", "push", "origin", "main"]);
   const installed = f.machine.repositories[0];
   if (installed === undefined)
-    throw new Error("the fixture names no installed repository");
+    throw new FixtureError("the fixture names no installed repository");
   writeFileSync(
     join(f.user, ".jig", "jig.yaml"),
     dump({

@@ -1,4 +1,4 @@
-import { bunChildEnv, runningCompiled } from "../bun-child.ts";
+import { bunChildEnv, probeStart } from "../bun-child.ts";
 import { inspectGitOperation } from "./git-operation.ts";
 export { pidAlive } from "./pid-alive.ts";
 import { armProcessDeadline } from "../process-deadline.ts";
@@ -42,8 +42,7 @@ import { processTable } from "../process-table.ts";
 import type { SpawnOptions } from "node:child_process";
 import { traceRunner, traceEnv, traceGhRunner } from "../trace.ts";
 import { readdirSync, readFileSync } from "node:fs";
-import { hostname, tmpdir } from "node:os";
-import { resolve } from "node:path";
+import { hostname } from "node:os";
 import {
   ghCallTimeoutSeconds,
   gitIdentityEnv,
@@ -1037,22 +1036,6 @@ export function git(args: string[], opts: RunOptions = {}): Promise<RunResult> {
 }
 
 /**
- * How an inline probe starts: the plugin's empty configuration and its own
- * directory, or, in a compiled program whose sources are not on disk, an empty
- * configuration (`/dev/null`) and the temporary directory.
- */
-function probeStart(): { flags: string[]; cwd: string } {
-  const compiled = runningCompiled();
-  return {
-    flags: [
-      "--no-env-file",
-      `--config=${compiled ? "/dev/null" : resolve(import.meta.dir, "probe-bunfig.toml")}`,
-    ],
-    cwd: compiled ? tmpdir() : import.meta.dir,
-  };
-}
-
-/**
  * Run `script` as an inline `-e` probe of this runtime under the plugin's own
  * empty configuration, without `.env` files: Bun otherwise reads `bunfig.toml`
  * (a `preload` included) from its working directory, and no directory outside
@@ -1063,12 +1046,10 @@ export function runInlineProbe(
   args: string[],
   opts: Omit<RunOptions, "cwd">,
 ): Promise<RunResult> {
-  const start = probeStart();
-  return run([process.execPath, ...start.flags, "-e", script, ...args], {
-    ...opts,
-    env: bunChildEnv({ ...process.env, ...opts.env }),
-    cwd: start.cwd,
-  });
+  const { flags, cwd } = probeStart(import.meta.dir);
+  const env = bunChildEnv({ ...process.env, ...opts.env });
+  const command = [process.execPath, ...flags, "-e", script, ...args];
+  return run(command, { ...opts, env, cwd });
 }
 
 export async function unconcludedGitOpMarker(

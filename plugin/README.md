@@ -210,7 +210,8 @@ This `jig` refuses `gc`: collection belongs to the standalone harness. A
 collection timer an earlier plugin wrote therefore fails; installing the
 harness moves it to the harness's program. Without a harness, remove the
 timer with `systemctl --user disable --now jig-gc.timer` (systemd),
-`launchctl bootout gui/$(id -u)/dev.jig.gc` (launchd), or by deleting the
+`launchctl bootout gui/$(id -u)/dev.jig.gc` and then
+`rm ~/Library/LaunchAgents/dev.jig.gc.plist` (launchd), or by deleting the
 `jig-gc` line with `crontab -e`.
 
 `jig --help` (or `jig help <command>`) lists every command and its options,
