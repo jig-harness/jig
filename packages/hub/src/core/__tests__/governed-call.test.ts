@@ -309,6 +309,20 @@ describe("an ordinary call", () => {
     expect((await recordOf(harness)).state).toBe("closed");
   });
 
+  test("a spent budget that names its reset reports the wait", async () => {
+    const resetAtMs = createHarness().clock.wallMs() + 45_000;
+    const harness = createHarness({ capacity: 1, resetAtMs });
+    await governedCall(harness, request(harness, succeeds));
+    await harness.clock.advance(5_000);
+    const refused = await governedCall(harness, request(harness, succeeds));
+    expect(refused.ok ? "" : refused.failure).toEqual({
+      code: "budget-exhausted",
+      requests: 0,
+      held: false,
+      waitMs: 40_000,
+    });
+  });
+
   test("an expired or cancelled call sends nothing and charges nothing", async () => {
     const harness = createHarness();
     const controller = new AbortController();

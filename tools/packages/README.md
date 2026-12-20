@@ -255,6 +255,7 @@ still denies and records calls to bind a socket.
 | `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures.                 |
 | `start-hub-postgres.sh`                                           | Starts a disposable PostgreSQL primary and synchronous standby. |
 | `hub-server-data.ts`, `hub-server-fixture.ts`, `hub-server-inbox.ts`, `hub-server-install.ts`, `hub-server-wire.ts` | Test support: installed Hub process, its messages, wire requests and fixtures. |
+| `hub-intake-fixture.ts`, `hub-read-fixture.ts` | Test support: a running Hub that takes webhooks over real storage, and a scripted source for its readers. |
 | `hub-enrollment-fixture.ts`, `hub-enrollment-programs.ts` | Test support: whole Hubs with the real host client, and the installed programs that enroll a host. |
 | `hub-source-intake-fixture.ts`, `integration-restart-fixture.ts` | Test support: a Hub with signed source intake; a poller process to interrupt and restart. |
 

@@ -1,0 +1,214 @@
+// Scope: one read of one source item or page (OP-SRC-03, OP-SRC-04). Every
+// page is its own governed call: breaker, budget and deadline decide before
+// anything is sent, and the transport that sends it is injected.
+import {
+  type CallRequest,
+  type GovernedDependencies,
+  governedCall,
+  type SendResult,
+} from "../core/governed-call.ts";
+import { type Deadline, startDeadline } from "../core/clock.ts";
+import { type Outcome, failed, ok } from "../core/outcome.ts";
+import type { SourceSubject } from "../core/source-bindings/subjects.ts";
+import type {
+  CoverageGapReason,
+  InventoryScope,
+  LinkAssertion,
+  SourceCoverage,
+  SourceTarget,
+  TrustedRead,
+} from "../storage/source-model.ts";
+import { faultKind } from "./defect.ts";
+import type { SourceScope } from "./scope.ts";
+
+/** One GraphQL request. The transport adds the credential and the HTTP layer. */
+export interface SourceRequest {
+  readonly destination: string;
+  /** The query's operation name. */
+  readonly operation: string;
+  readonly query: string;
+  readonly variables: Readonly<Record<string, string | number | null>>;
+  readonly deadline: Deadline;
+}
+
+/** The decoded answer, as the source sent it. */
+export interface SourceAnswer {
+  readonly data?: unknown;
+  readonly errors?: unknown;
+}
+
+/** An answer, with the authority generation the source was verified at. */
+export interface SourcePage extends SourceAnswer {
+  readonly authorityGeneration: number;
+}
+
+/** Sends one request and classifies what came back. Errors about an item leave
+ * an answer a success, and the reader decides what they mean. A failure of the
+ * whole request is the transport's to name, even where the source sends it as
+ * an error in an HTTP success: a spent rate limit is `quota-wait`, and an
+ * unavailable service a `remote-failure`. Give a spent quota its `resetAtMs`
+ * when the source states it. */
+export type SourceTransport = (
+  request: SourceRequest,
+) => Promise<SendResult<SourceAnswer>>;
+
+/** What a reader needs to ask one source. */
+export interface GovernedSource {
+  readonly governed: GovernedDependencies;
+  /** The breaker and budget key registered for this source. */
+  readonly key: string;
+  readonly transport: SourceTransport;
+  readonly scope: SourceScope;
+  /** A new durable identity for one attempt. */
+  readonly requestId: () => string;
+  /** The budget units one page costs. */
+  readonly pageCost?: number;
+  readonly timeoutMs?: number;
+}
+
+/** Why a read gave no facts, and when it may be tried again, if known. */
+export interface ReadHold {
+  readonly holdUntilAtMs: number | null;
+  /** What broke, for the supervisor, when the reason alone does not say it. */
+  readonly cause?: string;
+}
+export type ReadOutcome<Value> = Outcome<Value, CoverageGapReason, ReadHold>;
+
+/** What a trusted read of one target found. */
+export type TargetAnswer =
+  | {
+      readonly kind: "found";
+      readonly sourceUpdatedAtMs: number;
+      readonly coverage: SourceCoverage;
+      readonly reads: readonly TrustedRead[];
+      readonly links: readonly LinkAssertion[];
+    }
+  /** The answer shows the enclosing repository or team, and not the item. */
+  | { readonly kind: "absent"; readonly authorityGeneration: number };
+
+export interface InventoryAnswer {
+  readonly authorityGeneration: number;
+  /** The source's own IDs, in the form the storage calls `presentIds`. */
+  readonly presentIds: readonly string[];
+  /** The cursor of the next page, or null after the last one. */
+  readonly next: string | null;
+}
+
+/** A trusted reader of some sources. */
+export interface SourceReader {
+  /** The source that holds a partition's items, or a tracker namespace's
+   * issues. Undefined when this reader does not read it. */
+  subjectOf(
+    partition: string,
+    namespace: string | null,
+  ): SourceSubject | undefined;
+  read(
+    target: SourceTarget,
+    signal?: AbortSignal,
+  ): Promise<ReadOutcome<TargetAnswer>>;
+  /** One page of every item in a scope, from `cursor`. */
+  list(
+    partition: string,
+    scope: InventoryScope,
+    cursor: string | null,
+    signal?: AbortSignal,
+  ): Promise<ReadOutcome<InventoryAnswer>>;
+}
+
+const READ_TIMEOUT_MS = 10_000;
+
+export function unread(
+  reason: CoverageGapReason,
+  holdUntilAtMs: number | null = null,
+  cause?: string,
+): { ok: false; failure: { code: CoverageGapReason } & ReadHold } {
+  return failed(reason, {
+    holdUntilAtMs,
+    ...(cause === undefined ? {} : { cause }),
+  });
+}
+
+export interface PageRequest {
+  readonly operation: string;
+  readonly query: string;
+  readonly variables: SourceRequest["variables"];
+}
+
+export interface PageReader {
+  /** When the read began: the source's facts are at least this fresh. */
+  readonly startedAtMs: number;
+  page(request: PageRequest): Promise<ReadOutcome<SourcePage>>;
+}
+
+/**
+ * Start one read of `subject`. All its pages share one deadline, and the scope
+ * is verified before and after each of them: a source that left this Hub, or came back
+ * under another authority generation, ends the read.
+ */
+export function startRead(
+  source: GovernedSource,
+  subject: SourceSubject,
+  signal: AbortSignal | undefined,
+): PageReader {
+  const { clock } = source.governed;
+  const deadline = startDeadline(clock, {
+    allowancesMs: [source.timeoutMs ?? READ_TIMEOUT_MS],
+    ...(signal === undefined ? {} : { signal }),
+  });
+  let generation: number | undefined;
+
+  /** The generation the source is served at, which no page may change. */
+  async function verified(): Promise<ReadOutcome<number>> {
+    const answer = await source.scope.check(subject);
+    if (answer.kind === "unavailable")
+      return unread("scope-unverified", null, answer.cause);
+    if (answer.kind === "outside") return unread("outside-scope");
+    generation ??= answer.authorityGeneration;
+    return generation === answer.authorityGeneration
+      ? ok(generation)
+      : unread("outside-scope");
+  }
+
+  return {
+    startedAtMs: clock.wallMs(),
+    async page(request) {
+      const served = await verified();
+      if (!served.ok) return served;
+      let thrown: string | undefined;
+      const call: CallRequest<SourceAnswer> = {
+        key: source.key,
+        cost: source.pageCost ?? 1,
+        deadline,
+        requestId: source.requestId(),
+        async send({ destination, deadline }) {
+          try {
+            return await source.transport({
+              ...request,
+              destination,
+              deadline,
+            });
+          } catch (error) {
+            // The governed call answers only that something was thrown.
+            thrown = faultKind(error);
+            throw error;
+          }
+        },
+      };
+      const outcome = await governedCall(source.governed, call);
+      if (outcome.ok) {
+        // Keep the answer only if the source is still served at the same
+        // authority generation now that it has arrived, on any page.
+        const still = await verified();
+        if (!still.ok) return still;
+        if (deadline.expired()) return unread("deadline-passed");
+        return ok({ ...outcome.value, authorityGeneration: served.value });
+      }
+      const { code, held, waitMs } = outcome.failure;
+      return unread(
+        held ? "breaker-open" : code,
+        waitMs === null ? null : clock.wallMs() + waitMs,
+        thrown,
+      );
+    },
+  };
+}

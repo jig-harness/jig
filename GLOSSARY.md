@@ -975,6 +975,16 @@ make, use the entry's term instead.
   A fact with no field or column is recorded as a deferral or an
   unsupported measure rather than assumed.
   See [the hosted hub's fact matrix](design/hub-storage/fact-matrix.md).
+- <a id="coverage-gap"></a>**Coverage gap** — the hosted hub's record that it
+  could not read a source item, such as a pull request or an issue, with one
+  reason from a closed list and, when known, the earliest time to try again.
+  A gap changes no fact the hub holds, and the next confirmed read closes it.
+  See [source writes](design/hub-storage/README.md#source-writes).
+- <a id="inventory-scan"></a>**Inventory scan** — a complete enumeration of
+  one source scope, such as a repository's pull requests, that finds items
+  the hosted hub still lists and the source no longer has. A scan only names
+  candidates: the hub deletes one after a direct read confirms it is gone.
+  See [inventory and scoped reads](design/hub-storage/README.md#inventory-and-scoped-reads).
 - <a id="contract-input-set"></a>**Contract input set** — the versioned
   list of reconciled documents, schemas, examples, storage files and
   regression cases that shared validators and clients are generated from,

@@ -11,7 +11,8 @@ map of who releases what.
 
 The harness includes the [Hub command line](harness/README.md).
 The Hub exports the [viewer endpoints](hub/README.md#private-viewer-ingress),
-the [independent recovery log](hub/README.md) and
+the [independent recovery log](hub/README.md), the
+[signed source intake](hub/README.md#signed-source-intake) and
 [source bindings](hub/src/core/source-bindings/README.md). The workspace
 also holds the hosted hub contract in `protocol` (below) and the hub's
 portable core and adapters (both in `hub`). Each package can report its
