@@ -3,7 +3,36 @@
 // and a cursor of one operation is none of another.
 import { createCipheriv, createDecipheriv, createHmac } from "node:crypto";
 
-import { refuse, succeed, type ViewerResult } from "../../core/viewer/ports.ts";
+import {
+  refuse,
+  succeed,
+  type ViewerAccess,
+  type ViewerResult,
+} from "../../core/viewer/ports.ts";
+
+/** Whose cursor it is. */
+export interface CursorOwner {
+  readonly epoch: number;
+  readonly principalId: string;
+  readonly audience: string;
+  readonly grantRevision: number;
+  readonly scopeDigest: string;
+}
+
+export const ownerOf = (
+  { principalId, audience, grantRevision, scopeDigest }: ViewerAccess,
+  epoch: number,
+): CursorOwner => ({
+  epoch,
+  principalId,
+  audience,
+  grantRevision,
+  scopeDigest,
+});
+export const sameViewer = (a: CursorOwner, b: CursorOwner) =>
+  a.principalId === b.principalId && a.audience === b.audience;
+export const sameGrant = (a: CursorOwner, b: CursorOwner) =>
+  a.grantRevision === b.grantRevision && a.scopeDigest === b.scopeDigest;
 
 const CIPHER = "aes-256-gcm";
 const IV_BYTES = 12;

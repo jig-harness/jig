@@ -420,7 +420,7 @@ test("a lost Hub request keeps its key and never asks twice", async () => {
 });
 
 test.each(["hold", "stop"])(
-  "a %s says that it leaves running work alone, before and after it is recorded",
+  "a %s says when it reaches a running attempt, before and after it is recorded",
   async (verb) => {
     const fixture = await writesFixture();
     Object.defineProperty(fixture.viewer, "change", {
@@ -439,7 +439,7 @@ test.each(["hold", "stop"])(
     if (!select || !reason) throw new Error("Request form unavailable");
     select.value = verb;
     select.dispatchEvent(new window.Event("change") as unknown as Event);
-    const running = "does not interrupt work that is already running";
+    const running = "goes on until its host renews its lease or the lease ends";
     expect(actions.root.querySelector("form")?.textContent).toContain(running);
     reason.value = "Wrong approach";
     submit(actions.root);

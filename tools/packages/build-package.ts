@@ -37,12 +37,19 @@ export interface BuildResult {
   digest: string;
 }
 
-const staticFiles = ["relay.html", "styles.css"];
+const staticFiles = ["favicon.svg", "relay.html", "styles.css"];
 
 /** Installed files by package, including the assets served by the Hub. */
 export function artifactFiles(dir: string): string[] {
   return dir === "packages/app"
-    ? ["main.js", "package.json", "relay.html", "relay.js", "styles.css"]
+    ? [
+        "favicon.svg",
+        "main.js",
+        "package.json",
+        "relay.html",
+        "relay.js",
+        "styles.css",
+      ]
     : ["main.js", "package.json"];
 }
 

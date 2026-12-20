@@ -10,7 +10,13 @@ import type {
   ViewerSnapshotReply,
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
-import { viewerCursors } from "./cursor.ts";
+import {
+  type CursorOwner as Owner,
+  ownerOf as cursorOwner,
+  sameGrant,
+  sameViewer,
+  viewerCursors,
+} from "./cursor.ts";
 import {
   refuse,
   succeed,
@@ -67,15 +73,6 @@ const MAX_DELTAS = 200;
 const BATCH_LIFETIME_MS = 60_000;
 const BATCHES_PER_VIEWER = 4;
 
-/** Whose cursor it is. */
-interface Owner {
-  readonly epoch: number;
-  readonly principalId: string;
-  readonly audience: string;
-  readonly grantRevision: number;
-  readonly scopeDigest: string;
-}
-
 interface Query {
   readonly views: readonly View[];
   readonly repoId: string | null;
@@ -119,11 +116,6 @@ function storedRow(body: string): ViewerRowUpdate {
 const sortOf = ({ updatedAtMs }: ViewerRowUpdate) =>
   String(Number.MAX_SAFE_INTEGER - updatedAtMs).padStart(16, "0");
 
-const sameViewer = (a: Owner, b: Owner) =>
-  a.principalId === b.principalId && a.audience === b.audience;
-const sameGrant = (a: Owner, b: Owner) =>
-  a.grantRevision === b.grantRevision && a.scopeDigest === b.scopeDigest;
-
 /** Whether a snapshot of these views has a row for this work. Merge leaves out
  * a confirmed conflict, which a person settles from Work. */
 const shownIn = ({ views }: Query, { item, open }: WorkItem) =>
@@ -147,13 +139,7 @@ export function createRecoveredFeed({
   const cursors = viewerCursors(cursorKey);
   const held = new Map<string, HeldBatch>();
 
-  const ownerOf = (access: ViewerAccess): Owner => ({
-    epoch: recoveryEpoch,
-    principalId: access.principalId,
-    audience: access.audience,
-    grantRevision: access.grantRevision,
-    scopeDigest: access.scopeDigest,
-  });
+  const ownerOf = (access: ViewerAccess) => cursorOwner(access, recoveryEpoch);
 
   const within = (access: ViewerAccess, { repoId }: Query) =>
     visible(access, repoId === null ? undefined : [repoId]);
