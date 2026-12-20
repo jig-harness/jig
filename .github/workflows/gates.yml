@@ -714,6 +714,7 @@ jobs:
           every pause logs its code, partition and entry once, and nothing else
           a start verifies a log of 400,000 entries over a 10 ms round trip
           a hole below the checkpoint stops the start before a restore would need it
+          a Hub that serves decides nothing more once its newest entry or payload is lost or changed
           CASES
       - name: Upload selection-audit failure records
         if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
