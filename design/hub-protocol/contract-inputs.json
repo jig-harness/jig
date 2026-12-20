@@ -1,122 +1,97 @@
 {
-  "$comment": "The contract input set: the reconciled inputs the shared contracts are generated from, with the decisions recorded beside them. Edit the decisions; `bun tools/design/verify-hub-freeze.ts --write` derives the digests, regressions, aggregate digest and version.",
-  "version": 35,
-  "aggregateDigest": "a7f38259f5d0d2eb8fe8f33cbd34e5387df36803ded764f511cb4424965de9cd",
+  "$comment": "The reviewed Hub contract inputs and decisions. Refresh their digests with bun tools/design/verify-hub-freeze.ts --write.",
   "inputs": [
     {
       "path": "design/hub-parity/cases",
-      "role": "parity cases",
-      "sha256": "a8bce8407bb34255de3b4b33b77304a0b78f2cfc91b5395fd31cc0c846ef24d6"
+      "role": "parity cases"
     },
     {
       "path": "design/hub-parity/review-cases",
-      "role": "review parity cases",
-      "sha256": "472025a95fb90be97ca3203d8a677c60e9153465ee9f6b1ff4b7fc6a89002284"
+      "role": "review parity cases"
     },
     {
       "path": "design/hub-parity/workflows.json",
-      "role": "parity workflows",
-      "sha256": "d878514ecc2249c5e16393d21dfb66205fd37098e93176ca0140222dde584a44"
+      "role": "parity workflows"
     },
     {
       "path": "design/hub-protocol/README.md",
-      "role": "framing and error classes",
-      "sha256": "f5070f6b5256aa7293084c1e57579c189905193e97cd09ea0a1fc52d5be2a5f8"
+      "role": "framing and error classes"
     },
     {
       "path": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "role": "catalog",
-      "sha256": "49210c071fd644184a92d8ee1d0a7cd183f7b94956ed71336c78e6ef3efd9149"
+      "role": "catalog"
     },
     {
       "path": "design/hub-protocol/catalog-host-and-worker.md",
-      "role": "catalog",
-      "sha256": "0c14cc4b075c745d53a5cc3e7325a0c986a6d288fa98c9f17c65e9506a082319"
+      "role": "catalog"
     },
     {
       "path": "design/hub-protocol/catalog-identity-and-sources.md",
-      "role": "catalog",
-      "sha256": "3f3c57ca29c0ca76e865cc80b5a80e5331b7b23bcf5c8c9c8e305db517220936"
+      "role": "catalog"
     },
     {
       "path": "design/hub-protocol/catalog.md",
-      "role": "catalog",
-      "sha256": "ff8ddf22b82c1a21d792b1c93a3636243a212626cc020f1e904f3f98f4b5d44f"
+      "role": "catalog"
     },
     {
       "path": "design/hub-protocol/dashboard-ux-inputs.md",
-      "role": "dashboard handoff",
-      "sha256": "7a8b59d0c10a2871bbee6fe165026889502dd183d7a9a59d0ddcf6a266be0b9b"
+      "role": "dashboard handoff"
     },
     {
       "path": "design/hub-protocol/fixtures",
-      "role": "examples",
-      "sha256": "4a712cb78bacac65a637cf1a70c8909a2fd8e7599336f1db7e0461e131284007"
+      "role": "examples"
     },
     {
       "path": "design/hub-protocol/ordering-and-recovery.md",
-      "role": "recovery and admission rules",
-      "sha256": "276c8dfbc326814f20c436a4ac77e26c57a1b7d185037de4b4903c39acf8425c"
+      "role": "recovery and admission rules"
     },
     {
       "path": "design/hub-protocol/page-admission-cases.json",
-      "role": "review page regressions",
-      "sha256": "09b7ae469e5d03e29c7832fd25602e5d2ef8b5a6c97f4ae0249cf48f2c6083ee"
+      "role": "review page regressions"
     },
     {
       "path": "design/hub-protocol/schemas",
-      "role": "schemas and operation registry",
-      "sha256": "62ca777cd1fb85100e0cda7ba5cd75966852e922d36b817edb31eb3bdc14d773"
+      "role": "schemas and operation registry"
     },
     {
       "path": "design/hub-protocol/traces.md",
-      "role": "examples",
-      "sha256": "8b7abcdf381cfbf2ee00fdc415be7f95b73481f1ab0123e62040753e57692b47"
+      "role": "examples"
     },
     {
       "path": "design/hub-protocol/typebox-blueprint.md",
-      "role": "generator blueprint",
-      "sha256": "12b0663ce78870f6d80afcf13b60c59d6fb09882b78336d1a76ac84c11da8019"
+      "role": "generator blueprint"
     },
     {
       "path": "design/hub-protocol/verification-matrix.md",
-      "role": "verification matrix",
-      "sha256": "89f90a4606081b068777d74a5c7d0eb172bf7effbe0ea28ecf7f3052e9c5fe25"
+      "role": "verification matrix"
     },
     {
       "path": "design/hub-storage/README.md",
-      "role": "event record families",
-      "sha256": "4006be8dd7d0ab1487b38a5706e0d7a9b5fdea4a29704d3d36b4897a6bd83680"
+      "role": "event record families"
     },
     {
       "path": "design/hub-storage/anchor.sql",
-      "role": "storage",
-      "sha256": "b8027acf00de469ef3b08b3a10f95e8bccbe4be629d12595e57bbedc07431390"
+      "role": "storage"
     },
     {
       "path": "design/hub-storage/authority.sql",
-      "role": "storage",
-      "sha256": "f82d0621eb024f620c6e97a4d52d52d55fd176d3715709e15d7ec935801a88f7"
+      "role": "storage"
     },
     {
       "path": "design/hub-storage/fact-matrix.md",
-      "role": "fact matrix",
-      "sha256": "81dc1f0a6469855999e6dc5314577fc2e793f4d56a054b8e24ab29bd6d4c980f"
+      "role": "fact matrix"
     },
     {
       "path": "design/hub-storage/inventory.sql",
-      "role": "storage",
-      "sha256": "9d1dc05947140de3358dc677ee58ba504ac605291cdf518a77a29b2b84a4fa2b"
+      "role": "storage"
     },
     {
       "path": "design/hub-storage/operations.md",
-      "role": "storage decisions by operation",
-      "sha256": "f6eecc8c6099a29535bf19d06e5d022d12257c3384bf87bdba7c53d0906eca10"
+      "role": "storage decisions by operation"
     },
     {
       "path": "tools/design/hub-page-admission.ts",
-      "role": "review page admission model",
-      "sha256": "3dc6627562ef5a7a05c47ac1f14f375b9a3fc019a23829ce6f67e915452a90ec"
+      "role": "review page admission model"
     }
   ],
   "pageHandoff": "enabled",
@@ -484,360 +459,6 @@
         "reserve": "effect-forbidden",
         "consume": "effect-forbidden"
       }
-    }
-  ],
-  "regressions": [
-    {
-      "id": "page-first",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "page-next",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "page-last",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "page-substituted-digest",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "page-substituted-boundary",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "page-substituted-total",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "page-skipped",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "page-skipped-first",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "page-predecessor-not-latest",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "page-other-inventory",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "page-replayed",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "page-replayed-unsettled",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "page-first-consume-wins",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "page-abandoned-sibling",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "consume-already-consumed",
-      "guards": ["OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "continuation-alone",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "relaunch-alone",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "predecessor-unsettled",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "predecessor-nonzero-exit",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "predecessor-missing-result",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "predecessor-refused",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "inventory-expired",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "inventory-expired-mid-round",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "inventory-expired-before-consume",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "inventory-unknown",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "page-wrong-workflow",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "unpaged-single-page",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "unpaged-multi-page",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "unpaged-summary",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "unpaged-expired",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "unpaged-none-served",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "first-launch-other-workflow",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "settle-page-result",
-      "guards": ["OP-EFF-04"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "settle-result-mismatch",
-      "guards": ["OP-EFF-04"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "settle-result-without-page",
-      "guards": ["OP-EFF-04"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "settle-result-nonzero-exit",
-      "guards": ["OP-EFF-04"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "settle-nonzero-without-result",
-      "guards": ["OP-EFF-04"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "settle-already-settled",
-      "guards": ["OP-EFF-04"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "proposal-covered",
-      "guards": ["OP-HOST-07"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "proposal-coverage-gap",
-      "guards": ["OP-HOST-07"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "proposal-first-unfinished",
-      "guards": ["OP-HOST-07"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "proposal-first-nonzero",
-      "guards": ["OP-HOST-07"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "proposal-last-unfinished",
-      "guards": ["OP-HOST-07"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
-    },
-    {
-      "id": "proposal-unpaged",
-      "guards": ["OP-HOST-07"],
-      "replayedBy": [
-        "shared reservation and consumption",
-        "first end-to-end managed loop"
-      ]
     }
   ]
 }
