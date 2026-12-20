@@ -161,7 +161,7 @@ test("Jig's catalog runs the drive-pr suite for what it depends on, and not for 
   const jig = (readCatalog(join(root, CATALOG)) as { areas: Catalog }).areas;
   const areas = (file: string) => resolveAreas([file], jig).areas;
   for (const file of [
-    "plugin/skills/drive-pr/scripts/drive.ts",
+    "packages/harness/src/skills/drive-pr/drive.ts",
     "plugin/skills/drive-pr/SKILL.md",
     "plugin/shared/proc.ts",
     "plugin/shared/tracker/port.ts",

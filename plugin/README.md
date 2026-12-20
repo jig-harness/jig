@@ -227,8 +227,8 @@ The [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.m
 is a `jig` program installed once on the machine, apart from the plugin and
 with releases of its own. It takes over the local work of the plugin's scripts,
 so that the copy each agent tool keeps of the plugin can stay small. These
-skills need it, because their scripts are in it: `do-item`, `followup`, `resolve-review-comments`,
-`resolve-conflicts`, `review`, `fix-ci`, `change-areas`, `changelog`,
+skills need it, because their scripts are in it: `do-item`, `drive-pr`, `followup`,
+`resolve-review-comments`, `resolve-conflicts`, `review`, `fix-ci`, `change-areas`, `changelog`,
 `reflect`, `review-reflections` and the planning, audit and authoring skills.
 Keep using the earlier plugin release until
 a compatible signed harness release is available. The release manifest
@@ -405,7 +405,7 @@ open; the guide lists the evidence it needs.
 |------|---------|------------|
 | **Claude Code** and/or a **Codex CLI** with plugin support | Claude Code 2.1.292 or later for the one-step install below (older: the two-step install), and 2.1.285 or later for a drive's [long background commands](skills/drive-pr/README.md#the-background-time-limit). Codex: tested with 0.159 | Every skill. Either tool is enough; install for each one you use |
 | **[Bun](https://bun.sh)** on `PATH` | The version in [mise.toml](https://github.com/jig-harness/jig/blob/main/mise.toml), which Jig tests; an older Bun may lack an API a script uses | Every skill's scripts, which are TypeScript run by Bun. The repository being worked on needs no Bun of its own |
-| **The [standalone harness](#the-standalone-harness)** | The one the plugin was released with | `do-item` and `followup`, and what other skills ask of their scripts: tracker reads and writes (`drive-pr`'s check for a step a person must do, before it arms, is one), and opening a pull request under the policy |
+| **The [standalone harness](#the-standalone-harness)** | The one the plugin was released with | `do-item`, `drive-pr`, `followup` and the review and delivery skills listed above |
 | **git** | 2.36 or later (`--path-format` for absolute paths and `git worktree list -z`; `resolve-conflicts` needs 2.41, to reconstruct automatic merge results and read attributes from the index with `--attr-source`, and its history report 2.43, or 2.45 in a partial clone) | Every skill that reads the repository |
 | **GitHub CLI** (`gh`), signed in with access to the repositories you work on | 2.48 or later (`gh api --slurp`) | Every skill that works on pull requests. Jig supports GitHub as its only forge ([extending](EXTENDING.md#forge-github)) |
 | **The `gh-stack` extension** | Any | Only `pull_requests.stacking: native` |
@@ -417,8 +417,7 @@ exception: it checks git's version first, and refuses an older git, or a
 partial clone on a git that cannot be kept from fetching.
 
 - **macOS, Linux and Windows, including PowerShell.** On Windows the launcher
-  refuses to start the standalone harness for now, so `do-item`, `followup` and
-  every step that uses their scripts do not run there. Skill commands use
+  refuses to start the standalone harness for now, so skills that use it cannot run their scripts there. Skill commands use
   Bun with plain arguments. Shell composition and generated input are handled
   inside scripts; commands that read generated text take a file argument.
   Git Bash is optional for the skills' own commands. A consumer's configured
@@ -1274,8 +1273,8 @@ ignored without a notice, so each of them has to be moved by hand:
 
 **On each machine**, for both tools:
 
-1. Stop the drives running there (`bun <drive-pr skill>/scripts/drives.ts`
-   lists them; [Call a skill's scripts](#call-a-skills-scripts-from-repository-code)
+1. Stop the drives running there (the old plugin's
+   `jig skill drive-pr drives` lists them; [Call a skill's scripts](#call-a-skills-scripts-from-repository-code)
    says where a skill's folder is). A running drive keeps the code it started
    with, and removing the old plugin deletes the scripts it calls.
 2. From a checkout of this repository, run `bun tools/plugin/setup.ts`. It

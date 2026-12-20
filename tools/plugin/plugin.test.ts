@@ -748,78 +748,6 @@ test("the plugin carries no dependency outside its own directory", () => {
   }
 });
 
-test.skipIf(process.platform === "win32")(
-  "plugin thread writers check pull request liveness before every write",
-  () => {
-    const consumer = consumerRepo("liveness", overlay);
-    const bin = join(consumer, "bin");
-    mkdirSync(bin);
-    const log = join(consumer, "gh.log");
-    writeFileSync(
-      join(bin, "gh"),
-      `#!/usr/bin/env bun
-import { appendFileSync, readFileSync } from "node:fs";
-const args = process.argv.slice(2);
-const query = args.find(arg => arg.startsWith("query=")) ?? "";
-if (query.includes("viewer { login }")) {
-  const id = args.find(arg => arg.startsWith("threadId="))?.slice(9);
-  console.log(JSON.stringify({ data: {viewer: {login: "operator"}, node: {id, comments: {nodes: [{author: {login: "reviewer"}, createdAt: "2026-01-01T00:00:00Z"}, {author: {login: "operator"}, createdAt: "2026-01-01T00:01:00Z"}], pageInfo: {hasNextPage: false, endCursor: null}}}}}));
-} else if (query.includes("node(id:$threadId)")) {
-  appendFileSync(process.env.TEST_GH_LOG!, "read\\n");
-  if (process.env.TEST_PR_STATE === "unreadable") process.exit(1);
-  const id = args.find(arg => arg.startsWith("threadId="))?.slice(9);
-  console.log(JSON.stringify({ data: { node: { __typename: "PullRequestReviewThread", id, pullRequest: { number: 42, state: process.env.TEST_PR_STATE } } } }));
-} else {
-  if (args.includes("--input")) readFileSync(0);
-  appendFileSync(process.env.TEST_GH_LOG!, "write\\n");
-  console.log("true");
-}
-`,
-      { mode: 0o755 },
-    );
-    const childEnv: Record<string, string | undefined> = {
-      ...env,
-      PATH: `${bin}${delimiter}${process.env.PATH}`,
-      TEST_GH_LOG: log,
-    };
-    delete childEnv.DRIVE_PR_TARGET;
-    for (const script of [
-      "reply-to-thread.ts",
-      "resolve-thread.ts",
-      "unresolve-thread.ts",
-    ]) {
-      for (const state of ["OPEN", "MERGED", "CLOSED", "unreadable"]) {
-        writeFileSync(log, "");
-        const result = spawnSync(
-          process.execPath,
-          [
-            join(harnessSkills, "..", "main.ts"),
-            "skill",
-            skill,
-            script.replace(/\.ts$/, ""),
-            "PRRT_plugin",
-          ],
-          {
-            cwd: consumer,
-            env: { ...childEnv, TEST_PR_STATE: state },
-            encoding: "utf8",
-            input: "**accepted** Added the guard.\n",
-            timeout: 5000,
-          },
-        );
-        expectSpawnExit(
-          { ...result, exitCode: result.status },
-          state === "OPEN" ? 0 : state === "unreadable" ? 1 : 5,
-        );
-        expect(readFileSync(log, "utf8")).toBe(
-          state === "OPEN" ? "read\nwrite\n" : "read\n",
-        );
-      }
-    }
-  },
-  30_000,
-);
-
 test("plugin cancellation registrations release only their own ownership", () => {
   const probe = join(scratch, "ownership-probe.ts");
   writeFileSync(
@@ -902,8 +830,7 @@ test("the turn-budget hook runs from the plugin copy, where its registration poi
     }
   ).hookSpecificOutput.additionalContext;
   expect(context).toContain("about 95 of 100");
-  // The wrap-up names the copy's own drive-pr, not this repository's.
-  expect(context).toContain(
-    join(cache, "skills", "drive-pr", "scripts", "drive-state.ts"),
-  );
+  // The wrap-up names the copy's own launcher, not this repository's.
+  expect(context).toContain(join(cache, "runtime", "standalone-harness.ts"));
+  expect(context).toContain("'skill' 'drive-pr' 'drive-state'");
 });

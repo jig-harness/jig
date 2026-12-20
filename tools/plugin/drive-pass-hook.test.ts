@@ -17,6 +17,12 @@ import {
 } from "../../plugin/shared/guarded-git-spawn.ts";
 import { writeWorkingArtifact } from "./artifact.ts";
 
+/** The harness run from its sources: none is installed here. */
+const SKILL_PROGRAM = resolve(
+  import.meta.dirname,
+  "../packages/harness/skill-program.ts",
+);
+
 let scratch: string;
 let cache: string;
 
@@ -55,7 +61,10 @@ test.each([false, true])(
       const directive = spawnSync(
         process.execPath,
         [
-          join(cache, "skills", "drive-pr", "scripts", "mailbox.ts"),
+          SKILL_PROGRAM,
+          "skill",
+          "drive-pr",
+          "mailbox",
           "send",
           "42",
           "--kind",

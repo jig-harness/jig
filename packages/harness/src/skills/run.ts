@@ -11,7 +11,7 @@ const SKILLS: Readonly<Record<string, () => Promise<Scripts>>> = {
     (await import("./change-areas/scripts.ts")).SCRIPTS,
   changelog: async () => (await import("./changelog/scripts.ts")).SCRIPTS,
   "do-item": async () => (await import("./do-item/lib/table.ts")).DO_ITEM,
-  "drive-pr": async () => (await import("./drive-pr/scripts.ts")).SCRIPTS,
+  "drive-pr": async () => (await import("./drive-pr/lib/table.ts")).DRIVE_PR,
   "fix-ci": async () => (await import("./fix-ci/scripts.ts")).SCRIPTS,
   followup: async () => (await import("./followup/lib/table.ts")).FOLLOWUP,
   reflect: async () => (await import("./reflect/scripts.ts")).SCRIPTS,
