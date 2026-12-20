@@ -233,7 +233,7 @@ done) or not owed (with the evidence), and the next item is picked, or the
 evidence that no open work remains is recorded.
 **Executable:** `do-item`'s post-merge status rule moves the item's state, and
 its [Step 5a](https://github.com/jig-harness/jig/blob/main/plugin/skills/do-item/SKILL.md#step-5a-all-sub-issues-complete)
-rolls the epic up: `reconcile_parent_status.ts` proposes the epic's state from
+rolls the epic up: `do-item reconcile_parent_status` proposes the epic's state from
 its children, and Step 5a applies it only after the acceptance and closing
 checks; the
 [deferral protocol](https://github.com/jig-harness/jig/blob/main/plugin/skills/resolve-review-comments/references/deferral-protocol.md)

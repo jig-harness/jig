@@ -142,10 +142,32 @@ function appliedState(
     : undefined;
 }
 
+/** Whether a later incarnation of the host proves that the worker is gone. The
+ * Hub cannot see the host's processes, so it checks who says so: `reporter`,
+ * which did not launch it. The handle's name ties the fence to this launch. */
+function provesGone(
+  effect: Effect,
+  reporter: string,
+  fence: Extract<
+    ReportedOutcome,
+    { absenceEvidence: object }
+  >["absenceEvidence"],
+): boolean {
+  return (
+    fence.kind === "runtime-fence" &&
+    fence.previousIncarnation === effect.boot &&
+    fence.currentIncarnation === reporter &&
+    reporter !== effect.boot &&
+    !!effect.invocation &&
+    fence.runtimeHandleId.includes(effect.invocation)
+  );
+}
+
 /** The state a report proves, or undefined when it proves nothing. */
 function provenState(
   tx: Queries,
   effect: Effect,
+  reporter: string,
   reported: ReportedOutcome,
 ): ReconciledState | undefined {
   switch (reported.resolution) {
@@ -159,13 +181,9 @@ function provenState(
         : undefined;
     case "confirmed-absent":
       // The other destinations need a fence this Hub verified, and it has none.
-      // The handle's name ties the fence to this launch and to no other.
       return (effect.status === "possibly-started" ||
         (effect.status === "escalated" && effect.effect_kind === "launch")) &&
-        reported.absenceEvidence.kind === "runtime-fence" &&
-        reported.absenceEvidence.previousIncarnation === effect.boot &&
-        effect.invocation &&
-        reported.absenceEvidence.runtimeHandleId.includes(effect.invocation)
+        provesGone(effect, reporter, reported.absenceEvidence)
         ? "confirmed-absent"
         : undefined;
   }
@@ -213,7 +231,7 @@ export function effectOutcomeOperations(
             return { ...unchanged, state: replayedState(replay.outcome) };
           // An escalated effect takes the proof that it was made, or that its
           // worker is gone. Anything weaker leaves it to the owner.
-          const state = provenState(tx, effect, reported);
+          const state = provenState(tx, effect, input.boot, reported);
           if (!state) return conflict("reconciliation-proof-invalid");
           const { resolution: _, ...evidence } = reported;
           if (state === "running")

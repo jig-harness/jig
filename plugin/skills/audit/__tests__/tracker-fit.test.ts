@@ -5,8 +5,11 @@ import type {
   Tracker,
 } from "../../../shared/tracker/port.ts";
 import { JIRA_TIMEOUT_MS } from "../../../shared/tracker/jira/transport.ts";
-import { JIG_TAXONOMY } from "../../do-item/__tests__/github-fixtures.ts";
-import { jira, routes } from "../../do-item/__tests__/jira-fixtures.ts";
+import { JIG_TAXONOMY } from "../../../shared/__tests__/tracker/github-fixtures.ts";
+import {
+  jira,
+  routes,
+} from "../../../shared/__tests__/tracker/jira-fixtures.ts";
 import {
   ANSWER_MS,
   COUNT_MS,

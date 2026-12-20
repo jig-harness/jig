@@ -541,9 +541,9 @@ criteria:
     evidence: ".config/jig.yaml pull_requests.stacking: none; the rest falls to plugin/CONFIGURATION.md defaults (branch {key_lower}-{slug}, issue_link closes), which Jig's practice does not follow (feature/<slug> branches, no Closes/Refs line)"
   M7/pr-final-target-resolvable:   # strict, requires mechanical
     # Every open PR's final integration target is resolvable by tooling, and the tool that opens PRs refuses one whose target is not: a stack the policy forbids, a base no open PR chain leads from, a stack deeper than allowed, or a change over the size budget without a stated reason.
-    # prior: convention: plugin/skills/do-item/scripts/pr-plan.ts refuses a policy violation (exit 3), but Jig's recent pull requests were not opened through it (their branch names do not follow its default pattern)
+    # prior: convention: packages/harness/src/skills/do-item/pr-plan.ts refuses a policy violation (exit 3), but Jig's recent pull requests were not opened through it (their branch names do not follow its default pattern)
     score: convention
-    evidence: "do-item/scripts/pr-plan.ts refuses policy violations, but Jig's pull requests are not opened through it; all recent ones target main directly"
+    evidence: "do-item pr-plan refuses policy violations, but Jig's pull requests are not opened through it; all recent ones target main directly"
   M7/hitl-registry-published:   # strict, requires convention
     # The human-only decision classes (merge, promote a reviewer to blocking, expand scope, overrule a human, and mark Ready unless delegated to a review driver; where the repository runs a post-merge stage or closes epics on a verdict, also picking the next item and reopening on a rejecting verdict or waiving a missing acceptance review) are listed in one registry, and a hitl label revokes autonomous merge.
     # prior: absent: AGENTS.md § Ways of working lists human decisions (publishing, licence, seed deletion, origin boundary) but not merge, Ready or reviewer promotion; no hitl label declared in .config/jig.yaml

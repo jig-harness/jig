@@ -98,7 +98,7 @@ could forge or forget.
    this PR's to honour and its lookup failing is not a reason to refuse. For
    each, read its labels through `/jig:do-item`'s tracker scripts, run in the
    tree step 2 placed the drive in
-   (`bun --cwd "<tree>" "<skill-dir>/../do-item/scripts/get_issue.ts" "<KEY>"`) and, when
+   (`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill --cwd "<tree>" do-item get_issue "<KEY>"`) and, when
    it has a parent, the parent's description too, applying `/jig:do-item`'s
    human-in-the-loop (HITL) gate check
    ([`do-item/SKILL.md`](../../do-item/SKILL.md) Step 4a: the repository's `hitl`

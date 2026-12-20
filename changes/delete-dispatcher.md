@@ -19,13 +19,13 @@ release: minor
   longer takes the served-claim options (`claim --for`, `--ancestor`,
   `--blocking` and `--factory-ancestor`) or the dispatcher's pickup-claim table.
   `followup` claims and settles a merged pull request's follow-up with its own
-  `scripts/marker.ts claim|check|done|failed` in place of `jig dispatch marker`.
+  `followup marker claim|check|done|failed` in place of `jig dispatch marker`.
   `drive-pr`, `do-item`, `followup`, `gc`, `budget`, `audit` and `priorities`
   keep working with no dispatcher. **Consumer action:** required at machine, instructions.
   Keep dispatcher hosts pinned to `main`'s release. Before upgrading an
   unpinned host, run `jig uninstall dispatch --machine --yes` with the old
   release. In local custom follow-up commands, replace `jig dispatch marker`
-  with `marker.ts`; shared commands keep a dispatcher run's marker and use
+  with `followup marker`; shared commands keep a dispatcher run's marker and use
   `jig dispatch result`. Remove `drives.ts --report` and served-claim
   options from runbooks.
   **Detect:** `text:jig dispatch`, `text:/jig:steward`, `text:/jig:capacity`,

@@ -13,7 +13,7 @@ import {
   gitHub,
   issueNode,
   JIG_TAXONOMY,
-} from "../../do-item/__tests__/github-fixtures.ts";
+} from "../../../shared/__tests__/tracker/github-fixtures.ts";
 import type { Tracker } from "../../../shared/tracker/port.ts";
 import {
   type ReadContext,

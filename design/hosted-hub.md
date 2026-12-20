@@ -141,8 +141,7 @@ Still owed:
   `jig doctor` and `jig upgrade`. Delete it once they have moved into the
   harness, with the startup file `plugin/gc/bunfig.toml` that the launcher
   copies on machines name.
-- **A release.** No `harness-v` release is published, and no skill starts
-  the harness yet.
+- **A release.** No `harness-v` release is published.
 - **The dispatcher's check.** Before claiming work, check the same
   selected harness against the dispatcher's work order and result
   versions and the chosen agent plugin's required operations. Hold the
