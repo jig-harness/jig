@@ -290,7 +290,8 @@ JIG_RECOVERY_POSTGRES_STANDBY_TEST_URL=postgres://postgres@127.0.0.1:5433/jig_re
 ## Installed Hub walkthrough on PostgreSQL
 
 `hub-program.test.ts` provisions and restarts the installed Hub on PostgreSQL.
-`hub-sources-program.test.ts` sends it signed and forged deliveries, and a
+`hub-sources-program.test.ts` sends it signed and forged deliveries, then reads
+the items with the installed harness's `jig hub`, and a
 module loaded before the program (`hub-sources-preload.ts`) answers for GitHub
 and Linear on loopback. The Hub's adapter refuses to start without a connected synchronous standby, so
 both tests need a primary and a standby (a second server that confirms each

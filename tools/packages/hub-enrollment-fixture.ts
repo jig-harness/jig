@@ -36,6 +36,10 @@ import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
 import { recoverHubStorage } from "../../packages/hub/src/storage/index.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
 import {
+  workReadHandlers,
+  type WorkReadOptions,
+} from "../../packages/hub/src/viewer/work-reads.ts";
+import {
   keyFingerprint,
   type SignedComponents,
   signHostRequest,
@@ -98,6 +102,8 @@ export async function openHub(
     readonly signingKey?: KeyObject;
     readonly hostPackage?: string;
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
+    /** The repositories bound to this Hub. */
+    readonly repositories?: WorkReadOptions["repositories"];
   } = {},
 ) {
   const config = {
@@ -139,6 +145,12 @@ export async function openHub(
       frontSecret: FRONT_SECRET,
       random,
     });
+    const workReads = workReadHandlers({
+      hub,
+      viewers: identity.viewers,
+      repositories: options.repositories ?? [],
+      now: scratch.clock.now,
+    });
     const head = EMPTY_RECOVERY_CHECKPOINT;
     const started = await startHub({
       instanceId,
@@ -167,7 +179,11 @@ export async function openHub(
       signingKey,
       authority: hub,
       auth: identity.auth,
-      handlers: identity.handlers,
+      handlers: {
+        ...identity.handlers,
+        feed: { ...identity.handlers.feed, ...workReads },
+        auth: { ...identity.handlers.auth, ...workReads },
+      },
       onDefect: ({ cause }) => {
         console.error(cause);
       },

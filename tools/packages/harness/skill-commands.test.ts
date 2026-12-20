@@ -102,11 +102,12 @@ describe.skipIf(
     program = installed.record().harness.path;
     const { records, problems } = loadReleases(PARITY);
     expect(problems).toEqual([]);
-    record = records.find(({ tag }) => tag === "v0.442.5");
-    if (record === undefined)
+    const captured = records.find(({ tag }) => tag === "v0.442.5");
+    if (captured === undefined)
       throw new Error(
         "the v0.442.5 release required for skill parity is missing",
       );
+    record = captured;
     scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-skills-")));
     bin = join(scratch, "bin");
     mkdirSync(bin);

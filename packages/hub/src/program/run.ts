@@ -19,6 +19,7 @@ import { reserveListeners } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
 import { connectSources } from "./sources.ts";
+import { workReadHandlers } from "../viewer/work-reads.ts";
 
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
@@ -133,6 +134,17 @@ async function serve(
           onDefect: (defect) => logger.log(sourceDefect(defect)),
         })
       : undefined;
+  const workReads = workReadHandlers({
+    hub: authority,
+    viewers: identity.viewers,
+    repositories: (sources?.github?.repositories ?? []).map(
+      ({ repositoryId, owner, name }) => ({
+        repositoryId,
+        repoId: `${owner}/${name}`.toLowerCase(),
+      }),
+    ),
+    now: clock.wallMs,
+  });
   using stop = termination(config.shutdownMs);
   const result = await startHub({
     ...server,
@@ -154,6 +166,8 @@ async function serve(
     },
     handlers: {
       ...identity.handlers,
+      feed: { ...identity.handlers.feed, ...workReads },
+      auth: { ...identity.handlers.auth, ...workReads },
       ...(intake ? { webhooks: intake.handlers } : {}),
     },
     recoveryEpoch: anchor.recovery.recoveryEpoch,
