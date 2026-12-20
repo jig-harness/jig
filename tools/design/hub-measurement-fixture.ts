@@ -143,7 +143,8 @@ export function helpersOf(hub: RecoveredHubStorage, clock: Clock) {
         [
           issueRead(
             { itemId: work.workId, observedAtMs: clock.ms, ...facts },
-            work.repositoryId,
+            // An empty name stands for an issue that is bound to none.
+            work.repositoryId || undefined,
           ),
         ],
         clock.ms,

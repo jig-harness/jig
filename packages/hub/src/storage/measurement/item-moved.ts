@@ -1,6 +1,6 @@
-// Scope: the measurements of an issue whose repository changed. A history is
-// recorded before the read that brought it has bound the issue to a repository,
-// and an issue can move to another one later. Its totals follow it.
+// Scope: the measurements of an issue whose repository changed. An issue can be
+// bound to a repository after its history was read, and move to another one
+// later. Its totals follow it.
 import { sql } from "drizzle-orm/sql";
 import type { Queries } from "../connection.ts";
 import { boundaryReader, itemKey } from "./boundary.ts";

@@ -572,6 +572,31 @@ test("a bill that is repeated before upkeep runs adds to the merge day once", as
   expect(figures(m, reader, "merged-spend")).toEqual(once);
 });
 
+test("a purge takes the charges made before it from the merge, and none made after it", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const reader = await m.grantReader(BOTH);
+  await bill(m, "before", { amountMicros: 5 * DOLLAR });
+  await m.hub.purgeMeasurements({
+    repositoryId: ALPHA.repositoryId,
+    repoId: ALPHA.repo,
+  });
+  m.clock.ms += 2 * HOUR;
+  await bill(m, "after", {
+    amountMicros: 2 * DOLLAR,
+    occurredAtMs: m.clock.ms,
+  });
+  m.clock.ms += DAY;
+  await land(m, ALPHA, m.clock.ms);
+  await bill(m, "next", { occurredAtMs: m.clock.ms });
+  const merged = () => figures(m, reader, "merged-spend", DAY_ONE + DAY, "day");
+  expect(merged()).toEqual(dollars(3, 2));
+  m.clock.ms += DAY;
+  await m.settle();
+  expect(merged()).toEqual(dollars(3, 2));
+});
+
 test("a late bill adds to the day and the merge of an issue that is long closed", async () => {
   using f = recoveryFixture();
   const { m, reader } = await issueWork(f);

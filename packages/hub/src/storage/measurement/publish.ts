@@ -189,9 +189,9 @@ function settleDay(
     ({ kind, boundary, stats }, before) => {
       if (isPurged(tx, boundaryOf(boundary), startMs)) return "withdrawn";
       // Evidence of an old day may be gone, so fewer figures are not trusted.
-      // A fact whose repositories become known only leaves the unknown ones.
-      const isSuspect =
-        isOld && boundary !== UNKNOWN_KEY && shrinks(before, stats);
+      // But the history of an issue leaves the unknown ones once it is bound.
+      const mayLeave = kind === "delivery" && boundary === UNKNOWN_KEY;
+      const isSuspect = isOld && !mayLeave && shrinks(before, stats);
       return trimmed.has(canonicalJson([kind, boundary])) || isSuspect
         ? unknown(boundary, concern)
         : "known";

@@ -1011,6 +1011,8 @@ facts once it is restored.
   that arrives after its child was trimmed.
 - A review, merge or issue event that is first read after the evidence of its
   day was trimmed withdraws the totals of that day and month.
+- An event whose source no longer names something it named before, such as a
+  deleted account, is taken for the same event once its evidence was trimmed.
 - Work also counts as open while one of its merges is disputed or names a pull
   request that the Hub does not know, so its charges are not in the merged spend.
 - An issue that moves out of a purged repository takes its history along, and it

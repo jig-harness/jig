@@ -16,6 +16,8 @@ import { type Evidence, fields } from "./model.ts";
 export type Boundary = readonly string[];
 
 const UNKNOWN: Boundary = [];
+/** The answer for an item that has no row. */
+const GONE: Boundary = [];
 
 /** The whole of several boundaries, unknown as soon as one of them is. */
 export function union(parts: readonly Boundary[]): Boundary {
@@ -34,7 +36,8 @@ function ofItem(tx: Queries, partition: string, item: string): Boundary {
     tx,
     sql`SELECT repo FROM source_item WHERE p=${partition} AND item=${item}`,
   );
-  return row?.repo ? [row.repo] : UNKNOWN;
+  if (!row) return GONE;
+  return row.repo ? [row.repo] : UNKNOWN;
 }
 
 export interface WorkInput {
@@ -130,7 +133,7 @@ export function boundaryReader(
         ofItem(tx, partition, binding),
       );
       // The history of a deleted issue keeps the repository it last had.
-      const own = item.length > 0 ? item : (fact.boundary ?? UNKNOWN);
+      const own = item === GONE ? (fact.boundary ?? UNKNOWN) : item;
       return union([own, ...requiredRepositories(fact)]);
     },
   };

@@ -627,8 +627,8 @@ Upkeep takes one kind of step in each decision, in this order:
 after that point is never trimmed. A total that cannot be stored exactly is
 stored as withdrawn. Once a day is past its 28 days, a smaller figure never
 replaces a stored one, because part of the evidence may be gone. The total is
-withdrawn instead. A total of unknown repositories is the exception: it shrinks
-when a fact in it gets its repository.
+withdrawn instead. The issue history of unknown repositories is the exception:
+its total shrinks when an issue gets its repository.
 
 Keep [what is left of trimmed evidence](../../GLOSSARY.md#trimmed-evidence) in
 `trimmed_evidence` for as long as its daily total lives, because the next

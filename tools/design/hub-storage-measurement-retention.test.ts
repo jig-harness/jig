@@ -342,6 +342,42 @@ test("an old issue that is read for the first time leaves the totals of others a
   expect(seen()).toEqual([once, once]);
 });
 
+test("an issue that is bound late leaves the total of unknown repositories", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const reader = await m.grantReader(["owner/repository"]);
+  const late = deliveryOf("late", ALPHA.repositoryId, "d");
+  const facts = { deliveryHistory: complete(moved("entry", NOON)) };
+  const seen = () => figures(m, reader, "workflow-transitions");
+  await m.readIssue({ ...late, repositoryId: "" }, facts);
+  m.clock.ms += 40 * DAY;
+  await m.settle();
+  expect(seen()).toEqual([{ kind: "withheld" }]);
+  await m.readIssue(late, facts);
+  expect(seen()).toEqual([{ state: "Todo", total: 1, count: 1 }]);
+});
+
+test("an old issue leaves a month alone whose first days are no longer kept", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const reader = await m.grantReader(["owner/repository"]);
+  await m.readIssue(ALPHA, closed(moved("entry", NOON)));
+  m.clock.ms += 40 * DAY;
+  await m.settle();
+  m.clock.ms = DAY_ONE + 396 * DAY;
+  await m.settle();
+  const late = deliveryOf("late", BETA.repositoryId, "d");
+  await m.readIssue(late, {
+    deliveryHistory: complete(moved("old", NOON + 10 * DAY)),
+  });
+  await m.settle();
+  expect(
+    figures(m, reader, "workflow-transitions", MONTH_ONE, "month"),
+  ).toEqual([{ state: "Todo", total: 1, count: 1 }]);
+});
+
 test("the history of a deleted issue keeps its repository", async () => {
   using f = recoveryFixture();
   const m = await startedHub(f);

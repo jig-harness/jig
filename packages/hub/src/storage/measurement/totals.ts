@@ -18,7 +18,7 @@ import {
   newestSql,
   readEvidence,
 } from "./model.ts";
-import { addMonths, DAY_MS, dayOf } from "./periods.ts";
+import { addMonths, DAY_MS } from "./periods.ts";
 import { chargeSample, type Sample, samplesOf } from "./samples.ts";
 import { add, decodeStats, EMPTY, ofValue, type Stats } from "./stats.ts";
 
@@ -169,9 +169,8 @@ function fromCharges(
     (charge) => {
       const boundary = boundaries.ofWork(charge);
       const purge = purgeOf(tx, boundary, startMs);
-      // A purge takes a charge with the day it was made on.
-      if (!purge && isPurged(tx, boundary, dayOf(charge.occurredAtMs)))
-        return [];
+      // A purged charge is gone from the day of its merge as well.
+      if (!purge && isPurged(tx, boundary, charge.occurredAtMs)) return [];
       const total = placed(
         kind,
         boundaryKey(boundary),
