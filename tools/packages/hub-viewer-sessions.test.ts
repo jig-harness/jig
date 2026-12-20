@@ -2,7 +2,7 @@
 // trusted front, a browser session, and scoped CLI, MCP and service tokens.
 import { strict as assert } from "node:assert";
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRecoveredViewerWorkStore } from "../../packages/hub/src/adapters/viewer/recovered-work-store.ts";
@@ -123,6 +123,19 @@ const tokens = (
 async function browser(hub: TestHub, proof: Record<string, string> = asAlice) {
   const { payload } = await hello(hub, proof);
   return { ...proof, Origin: ORIGIN, "X-Jig-Csrf": payload.csrfToken };
+}
+
+const principalOfAlice = "front:alice:40example.com";
+
+/** Alice's browser after signing in, with what its page read from `/auth/me`. */
+async function signIn(hub: TestHub) {
+  const { token } = await hub.viewers.openSession(principalOfAlice);
+  const cookie = { Cookie: `__Host-jig_session=${token}` };
+  const { payload } = await ask(hub, "auth", "/auth/me", cookie);
+  return {
+    cookie,
+    write: { ...cookie, Origin: ORIGIN, "X-Jig-Csrf": payload.csrfToken },
+  };
 }
 
 const refused = (status: number, code: string) =>
@@ -408,6 +421,119 @@ test("a session cookie opens the auth listener until the person signs out", asyn
   expect(await me(last.cookie)).toEqual(refused(401, "unauthorized"));
 });
 
+test.each(["/auth/logout", "/auth/logout-all"])(
+  "%s signs out after a grant change and after the grant ran out, and never for another site",
+  async (path) => {
+    using scratch = enrollmentScratch();
+    await using hub = await openHub(scratch, "hub");
+    await hub.admin.allowViewer(terms);
+    const me = (cookie: Record<string, string>) =>
+      ask(hub, "auth", "/auth/me", cookie);
+    // The browser adds the cookie to another site's request. That site can set
+    // no other `Origin`, and can read no token of this session.
+    const refuseOtherSites = async (
+      { cookie, write }: Awaited<ReturnType<typeof signIn>>,
+      other: Awaited<ReturnType<typeof signIn>>,
+    ) => {
+      const { Origin: _origin, ...withoutOrigin } = write;
+      for (const headers of [
+        { ...write, Origin: "https://other.example.test" },
+        { ...write, Origin: "null" },
+        withoutOrigin,
+        { ...cookie, Origin: ORIGIN },
+        { ...write, "X-Jig-Csrf": other.write["X-Jig-Csrf"] },
+      ])
+        expect(await ask(hub, "auth", path, headers)).toEqual(
+          refused(403, "csrf-failed"),
+        );
+    };
+    const changed = await signIn(hub);
+    const other = await signIn(hub);
+    await hub.admin.allowViewer({
+      ...terms,
+      capabilities: ["work.read"],
+      lifetimeMs: HOUR,
+    });
+    await refuseOtherSites(changed, other);
+    expect(await me(changed.cookie)).toMatchObject({ status: 200 });
+    const left = await ask(hub, "auth", path, changed.write);
+    expect(left).toMatchObject({ status: 200 });
+    expect(left.cookie).toStartWith("__Host-jig_session=; Max-Age=0;");
+    expect(await me(changed.cookie)).toEqual(refused(401, "unauthorized"));
+
+    const expired = await signIn(hub);
+    const another = await signIn(hub);
+    scratch.advance(HOUR);
+    // The session is still open, and good for nothing but signing out.
+    expect(await me(expired.cookie)).toEqual(refused(403, "grant-stale"));
+    const write = frame("viewer.token.list", {});
+    expect(
+      await ask(hub, "auth", "/feed/tokens/list", expired.write, write),
+    ).toEqual(refused(403, "grant-stale"));
+    await refuseOtherSites(expired, another);
+    expect(await ask(hub, "auth", path, expired.write)).toMatchObject({
+      status: 200,
+    });
+    expect(await me(expired.cookie)).toEqual(refused(401, "unauthorized"));
+    expect(await me(another.cookie)).toEqual(
+      path === "/auth/logout"
+        ? refused(403, "grant-stale")
+        : refused(401, "unauthorized"),
+    );
+  },
+);
+
+test("a token with no capability left is refused by name and logs no defect", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  await hub.admin.allowViewer(terms);
+  const before = await browser(hub);
+  const { payload } = await tokens(hub, before, "issue", issue("one"));
+  const cli = bearer(payload.token);
+  await hub.admin.allowViewer({ ...terms, capabilities: ["health.read"] });
+  using defects = spyOn(console, "error");
+  expect(await hello(hub, cli, "cli")).toEqual(refused(403, "outside-scope"));
+  // Nor is it replaced by a token that could do nothing either.
+  const alice = await browser(hub);
+  expect(
+    await tokens(hub, alice, "refresh", refreshOf(payload.tokenId, "two")),
+  ).toEqual(refused(403, "outside-scope"));
+  expect(defects).not.toHaveBeenCalled();
+  // Whoever holds it can still end it.
+  expect(
+    await tokens(hub, cli, "revoke", revokeOf(payload.tokenId)),
+  ).toMatchObject({ status: 200 });
+});
+
+test.each(["viewer", "administrator"])(
+  "a %s who revokes a token ends the grace of every token it replaced",
+  async (by) => {
+    using scratch = enrollmentScratch();
+    await using hub = await openHub(scratch, "hub");
+    await hub.admin.allowViewer(terms);
+    const alice = await browser(hub);
+    const { payload } = await tokens(hub, alice, "issue", issue("0"));
+    const chain = [payload];
+    for (const key of ["1", "2", "3"]) {
+      const { tokenId } = chain.at(-1) ?? payload;
+      const next = await tokens(hub, alice, "refresh", refreshOf(tokenId, key));
+      chain.push(next.payload);
+    }
+    const { payload: apart } = await tokens(hub, alice, "issue", issue("4"));
+    const statuses = () =>
+      Promise.all(
+        [...chain, apart].map(
+          async ({ token }) => (await hello(hub, bearer(token), "cli")).status,
+        ),
+      );
+    expect(await statuses()).toEqual([200, 200, 200, 200, 200]);
+    const { tokenId } = chain.at(-1) ?? payload;
+    if (by === "viewer") await tokens(hub, alice, "revoke", revokeOf(tokenId));
+    else await hub.admin.revokeToken({ tokenId });
+    expect(await statuses()).toEqual([401, 401, 401, 401, 200]);
+  },
+);
+
 /** The work a viewer's request changes, with the Hub's own grant check. */
 function workRequests(hub: TestHub) {
   using db = new Database(hub.config.databasePath);
@@ -460,7 +586,7 @@ test("a request prepared in a browser session ends with that session", async () 
     const { signal } = new AbortController();
     const { instanceId } = hub.pin;
     const principal = await hub.viewers.auth.session(
-      { instanceId, token },
+      { instanceId, token, path: "/auth/me" },
       signal,
       0,
     );
@@ -501,7 +627,11 @@ async function admitted(
       ),
     session: async () =>
       auth.session(
-        { instanceId, ...(await openSession(principalOfAlice)) },
+        {
+          instanceId,
+          path: "/auth/me",
+          ...(await openSession(principalOfAlice)),
+        },
         signal,
         0,
       ),
@@ -531,7 +661,6 @@ async function admitted(
   };
 }
 
-const principalOfAlice = "front:alice:40example.com";
 const refreshOf = (tokenId: string, key: string) =>
   frame("viewer.token.refresh", { idempotencyKey: key, tokenId });
 const revokeOf = (tokenId: string) =>
@@ -559,12 +688,9 @@ test("a token request that a new grant overtook changes no token", async () => {
     await expect(decide(message)).rejects.toEqual(overtaken);
   // Nor does a decision that was waiting while the grant changed.
   expect(
-    await hub.hub.revokeTokens(
-      principalOfAlice,
-      [tokenId],
-      scratch.clock.now(),
-      { grantRevision: 1 },
-    ),
+    await hub.hub.revokeToken(principalOfAlice, tokenId, scratch.clock.now(), {
+      grantRevision: 1,
+    }),
   ).toMatchObject({ ok: false, code: "grant-unavailable" });
   expect(hub.admin.viewers()).toMatchObject([
     { viewer: ALICE, tokens: [{ tokenId }] },
@@ -573,13 +699,14 @@ test("a token request that a new grant overtook changes no token", async () => {
   expect(await current(revokeOf(tokenId))).toMatchObject({ status: 200 });
 });
 
-test("a quarantined Hub gives out no token, and still revokes and signs out", async () => {
+test("a quarantined Hub gives out no token or session, and still revokes and signs out", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub");
   await hub.admin.allowViewer(terms);
   const before = await browser(hub);
   const { payload } = await tokens(hub, before, "issue", issue("before"));
   const { tokenId } = payload;
+  const signedIn = await signIn(hub);
   await hub.restart(0, "restore");
   const alice = await browser(hub);
   const held = refused(503, "quarantine-active");
@@ -589,11 +716,17 @@ test("a quarantined Hub gives out no token, and still revokes and signs out", as
   expect(await tokens(hub, alice, "revoke", revokeOf(tokenId))).toMatchObject({
     status: 200,
   });
-  const { access } = await admitted(hub, "session");
+  await expect(hub.viewers.openSession(principalOfAlice)).rejects.toEqual(
+    new RequestRefusal("quarantine-active"),
+  );
   expect(
-    await hub.hub.endSessions(access.principalId, access.sessionHash, true),
-  ).toMatchObject({ ok: true, changed: true });
+    await ask(hub, "auth", "/auth/logout-all", signedIn.write),
+  ).toMatchObject({ status: 200 });
+  expect(await ask(hub, "auth", "/auth/me", signedIn.cookie)).toEqual(
+    refused(401, "unauthorized"),
+  );
   scratch.advance(360_000);
+  await hub.viewers.openSession(principalOfAlice);
   expect(await tokens(hub, alice, "issue", issue("after"))).toMatchObject({
     status: 200,
   });

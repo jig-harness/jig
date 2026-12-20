@@ -158,7 +158,11 @@ export interface HubAuth {
     ViewerPrincipal | undefined
   >;
   readonly session?: IngressHook<
-    { readonly instanceId: string; readonly token: string },
+    {
+      readonly instanceId: string;
+      readonly token: string;
+      readonly path: string;
+    },
     ViewerPrincipal | undefined
   >;
   /** Verifies the enrollment poll token or the challenge-bound redemption proof. */

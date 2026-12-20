@@ -105,12 +105,12 @@ export function viewerAdministration(
       );
     },
 
-    /** End one token, whatever the viewer's grant says now, and the one it
+    /** End one token, whatever the viewer's grant says now, and those it
      * replaced. */
     async revokeToken({ tokenId }: { readonly tokenId: string }) {
       const token = hub.findToken(tokenId);
       if (!token) throw new RequestRefusal("not-found");
-      const { principalId, predecessorId } = token;
+      const { principalId } = token;
       if (token.revokedAtMs !== null)
         return {
           tokenId,
@@ -118,8 +118,7 @@ export function viewerAdministration(
           alreadyRevoked: true,
         };
       const revokedAtMs = now();
-      const ended = predecessorId ? [tokenId, predecessorId] : [tokenId];
-      accepted(await hub.revokeTokens(principalId, ended, revokedAtMs));
+      accepted(await hub.revokeToken(principalId, tokenId, revokedAtMs));
       directory.announce(principalId);
       return { tokenId, revokedAtMs, alreadyRevoked: false };
     },
