@@ -13,6 +13,7 @@ import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import type { Finding } from "../../lib/findings.ts";
 import { isRecord } from "../../lib/record.ts";
+import { swallow } from "../../plugin/shared/errors.ts";
 
 /** The tasks whose outputs may be cached. */
 export const CACHED_TASKS = ["generate", "typecheck", "build"];
@@ -401,7 +402,8 @@ export function isRealDirectory(base: string, path: string): boolean {
     try {
       const stat = lstatSync(at);
       if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
-    } catch {
+    } catch (error) {
+      swallow(error, `${at} could not be read, so it is not a real directory`);
       return false;
     }
   }
