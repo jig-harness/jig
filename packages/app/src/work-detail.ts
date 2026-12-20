@@ -23,7 +23,7 @@ import {
 import { mergeIdentity, mergeImpact, mergeProof } from "./merge-detail.ts";
 import { othersReady } from "./merge-order.ts";
 import { PublicationReview } from "./publication-review.ts";
-import { diagnostic } from "./protocol.ts";
+import { diagnostic, ViewerError } from "./protocol.ts";
 import { displayHost, visibleHosts } from "./query.ts";
 import {
   approvalSummary,
@@ -185,6 +185,17 @@ function sizeOf({ additions, deletions }: ViewerRowUpdate) {
 const STEADY_MS = 150;
 const steady = () => new Promise((resolve) => setTimeout(resolve, STEADY_MS));
 
+/** Whether two reads describe one version of an item. */
+function sameVersion(row: ViewerRowUpdate, other: ViewerRowUpdate): boolean {
+  return (
+    row.repoId === other.repoId &&
+    row.evidenceRevision === other.evidenceRevision &&
+    row.state === other.state &&
+    row.updatedAtMs === other.updatedAtMs &&
+    row.closedAtMs === other.closedAtMs
+  );
+}
+
 export class WorkDetail {
   readonly root = h("aside", "work-detail");
   readonly #body = h("div", "detail-body");
@@ -203,6 +214,7 @@ export class WorkDetail {
   #route: Route = { section: "work" };
   #pick = "";
   #id: string | undefined;
+  #leftFeed = false;
   /** When the last details were asked for. */
   #asked = Number.NEGATIVE_INFINITY;
   #key = "";
@@ -233,12 +245,8 @@ export class WorkDetail {
     pick = "Pull request",
   ): void {
     const id = route.workId ?? defaultId;
-    const changed =
-      id !== this.#id ||
-      state.dataVersion !== this.#state.dataVersion ||
-      state.scopeEpoch !== this.#state.scopeEpoch;
+    const changed = this.#forget(state, id);
     const connected = state.phase === "live" && this.#state.phase !== "live";
-    if (changed) this.#forgetDetails();
     this.#state = state;
     this.#route = route;
     this.#pick = pick;
@@ -253,16 +261,36 @@ export class WorkDetail {
     this.#publication.update(state, route, committed?.workId);
   }
 
-  #forgetDetails(): void {
-    this.#show = undefined;
-    this.#extra = undefined;
-    this.#message = undefined;
+  /** Drops what a change makes stale, and says whether anything changed. */
+  #forget(state: LiveState, id: string | undefined): boolean {
+    const moved =
+      id !== this.#id || state.scopeEpoch !== this.#state.scopeEpoch;
+    const changed = moved || state.dataVersion !== this.#state.dataVersion;
+    const row = id ? state.view?.rows.get(id) : undefined;
+    const previous = id ? this.#state.view?.rows.get(id) : undefined;
+    // Keep an item opened by a direct link readable. Once its feed row
+    // disappears, wait for that row to return before asking again.
+    this.#leftFeed =
+      !moved && !row && (this.#leftFeed || previous !== undefined);
+    const shown = this.#show?.row;
+    if (
+      moved ||
+      this.#leftFeed ||
+      (row && shown && !sameVersion(row, shown)) ||
+      (row && previous && row.reason !== previous.reason)
+    )
+      this.#show = undefined;
+    if (changed) {
+      this.#extra = undefined;
+      this.#message = undefined;
+    }
+    return changed;
   }
 
   #updateReads(id: string | undefined, changed: boolean, connected: boolean) {
     if (changed) this.#cancelReads();
     if (this.#state.phase === "live") {
-      if (id && (changed || connected)) this.#request(id);
+      if (id && !this.#leftFeed && (changed || connected)) this.#request(id);
       return;
     }
     this.#cancelReads();
@@ -298,18 +326,14 @@ export class WorkDetail {
         if (controller.signal.aborted) return;
         this.#showSignal = undefined;
         const row = this.#state.view?.rows.get(id);
-        if (
-          !row ||
-          (row.repoId === show.row.repoId &&
-            row.evidenceRevision === show.row.evidenceRevision)
-        ) {
-          this.#show = show;
-        }
+        if (!row || sameVersion(row, show.row)) this.#show = show;
         this.#render();
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         this.#showSignal = undefined;
+        if (error instanceof ViewerError && error.code === "not-found")
+          this.#show = undefined;
         this.#message = diagnostic(error, "Work details unavailable.");
         this.#render();
       });

@@ -23,6 +23,8 @@ export interface HttpOptions {
 export interface HttpRequest {
   readonly key: string;
   readonly url: string;
+  /** Without it the token has ended, and nothing is sent. */
+  readonly authorization: string | undefined;
   readonly headers: Readonly<Record<string, string>>;
   /** A GraphQL query and its variables, sent as JSON by a POST. Without it the
    * request is a GET. */
@@ -41,6 +43,9 @@ export interface HttpAnswer {
 
 /** The pause before the one repeat of a request that met an outage. */
 const RETRY_MS = 250;
+/** A token that has ended is looked for again this soon. A refusal by the
+ * source itself names no time, and holds the item for much longer. */
+const RENEWED_MS = 60_000;
 /** The most an answer may hold. A full page of the largest query is far
  * smaller. */
 const MAX_ANSWER_BYTES = 16 * 1024 * 1024;
@@ -172,8 +177,23 @@ async function readAnswer(
     : refused("invalid-reply");
 }
 
-/** Send a request one time. */
+/** Send a request one time, unless its token has ended. */
 export async function sendOnce(
+  options: Pick<HttpOptions, "fetch" | "clock" | "stopping">,
+  request: HttpRequest,
+): Promise<SendResult<HttpAnswer>> {
+  const { authorization } = request;
+  return authorization === undefined
+    ? {
+        kind: "refused",
+        code: "access-missing",
+        resetAtMs: options.clock.wallMs() + RENEWED_MS,
+      }
+    : await sendAs(authorization, options, request);
+}
+
+async function sendAs(
+  authorization: string,
   { fetch, clock, stopping }: Pick<HttpOptions, "fetch" | "clock" | "stopping">,
   request: HttpRequest,
 ): Promise<SendResult<HttpAnswer>> {
@@ -186,6 +206,7 @@ export async function sendOnce(
       method: graphql === undefined && !acceptedPost ? "GET" : "POST",
       headers: {
         "User-Agent": "jig-hub",
+        Authorization: authorization,
         ...headers,
         ...(graphql === undefined
           ? {}

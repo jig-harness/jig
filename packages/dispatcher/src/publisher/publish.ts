@@ -58,7 +58,7 @@ import {
   type TrackerWrite,
   type Waiting,
 } from "./publications.ts";
-import { type PublisherSettings, readToken } from "./settings.ts";
+import { type PublisherSettings, tokenUse } from "./settings.ts";
 import { githubThreads, type ThreadPlace, type Written } from "./threads.ts";
 import { pushEffect, savedApproval } from "./recovery.ts";
 import {
@@ -144,7 +144,7 @@ const OUTCOMES = {
 export function createPublisher(options: PublisherOptions) {
   const { instanceId, directory, settings, effects, now, sleep } = options;
   const publications = openPublications(directory);
-  const token = () => readToken(settings.tokenFile);
+  const token = tokenUse.of(settings.tokenFile);
   const places = (repo: string) => ({
     git: gitRepository(
       repositoryDirectory(directory, repo),
@@ -200,7 +200,7 @@ export function createPublisher(options: PublisherOptions) {
           } catch (error) {
             const cause = causeOf(error);
             if (!cause) throw error;
-            await wait(cause, "growing");
+            await wait(cause, tokenUse.pace(error));
           }
         }
       },
@@ -974,7 +974,7 @@ export function createPublisher(options: PublisherOptions) {
             prepared.branch !== attemptBranch(claim.workId, claim.attempt)
           )
             throw person(publicationRefusals["destination-changed"]);
-          const work = { request, publication, pause, effects };
+          const work = { request, publication, pause, effects, token };
           await pause.answered(() => approvedHead(claim, prepared));
           for (;;) {
             const push = savedApproval(claim, publication, history())?.push;
@@ -1015,7 +1015,7 @@ export function createPublisher(options: PublisherOptions) {
      */
     publish: (request: PublishRequest) =>
       finish(request, (publication, pause) =>
-        carry({ request, publication, pause, effects }, request),
+        carry({ request, publication, pause, effects, token }, request),
       ),
 
     canResume(
