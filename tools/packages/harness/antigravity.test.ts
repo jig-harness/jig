@@ -17,6 +17,7 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -76,7 +77,26 @@ describe.skipIf(
   let installed: Home;
 
   beforeAll(async () => {
-    suite = await startSuite();
+    suite = await startSuite({
+      editHarness: (bundle) =>
+        bundle.replace(
+          /^(#![^\n]*\n)?/,
+          (firstLine) => `${firstLine}
+{
+  const clock = process.env.JIG_TEST_AGY_CLOCK;
+  if (clock) {
+    const read = require("node:fs").readFileSync;
+    Temporal.Now.instant = () => {
+      const { at, resumeAt } = JSON.parse(read(clock, "utf8"));
+      return Temporal.Instant.fromEpochMilliseconds(
+        at + (resumeAt === undefined ? 0 : Date.now() - resumeAt)
+      );
+    };
+  }
+}
+`,
+        ),
+    });
     agyDir = join(suite.scratch, "agy-fixture");
     mkdirSync(agyDir, { recursive: true, mode: 0o700 });
     agyProgram = writeAgyWrapper(agyDir);
@@ -681,30 +701,49 @@ describe.skipIf(
       stays: "until killed",
     });
     const timeoutAttempt = newAttempt(suite, "agy-timeout");
+    const clock = join(agyDir, "deadline-clock");
+    const startedAt = Temporal.Now.instant().epochMilliseconds;
+    // Keep the real five-second per-probe cap while the order clock is frozen.
+    const deadlineAtMs = startedAt + 5_000;
+    writeFileSync(clock, JSON.stringify({ at: startedAt }));
     const dTimeout = new Dispatcher(
       suite,
       installed,
       timeoutAttempt.root,
-      agyExtra(),
+      agyExtra({ JIG_TEST_AGY_CLOCK: clock }),
     );
-    await dTimeout.send(handshake(installed, true));
-    await dTimeout.next();
-    // The installed harness runs real preflight and isolation before spawning.
-    // With four contending copies and a 900 ms preflight stall, even a 3 s
-    // order can expire before launch. Give startup headroom so the deadline
-    // exercises cleanup of a running agent and its child.
-    await dTimeout.send(
-      reviewOrder(timeoutAttempt, {
-        deadlineAtMs: Temporal.Now.instant().epochMilliseconds + 6_000,
-      }),
-    );
-    const timeoutReply = await dTimeout.next();
-    expect(timeoutReply?.kind).toBe("worker.refused");
-    expect(timeoutReply?.payload).toMatchObject({
-      code: "deadline-passed",
-    });
-    await dTimeout.close();
-    await dTimeout.ended();
+    try {
+      await dTimeout.send(handshake(installed, true));
+      await dTimeout.next();
+      await dTimeout.send(reviewOrder(timeoutAttempt, { deadlineAtMs }));
+      const staying = () =>
+        readAgyLog(agyDir).find(
+          ({ event, child }) => event === "staying" && child !== undefined,
+        );
+      // The version and login probes each have a five-second bound. Leave
+      // room to observe the child after both probes and process setup.
+      await waitFor(() => staying() !== undefined, 12_000);
+      const running = staying();
+      if (!running)
+        throw new Error("the Antigravity agent did not signal launch");
+      expect([isAlive(running.pid), isAlive(running.child)]).toEqual([
+        true,
+        true,
+      ]);
+      // The order clock stands still through real preflight and launch. Only
+      // the agent's own signal lets the order expire. Cleanup uses real time.
+      writeFileSync(
+        `${clock}.next`,
+        JSON.stringify({ at: deadlineAtMs, resumeAt: Date.now() }),
+      );
+      renameSync(`${clock}.next`, clock);
+      const timeoutReply = await dTimeout.next();
+      expect(timeoutReply?.kind).toBe("worker.refused");
+      expect(timeoutReply?.payload).toMatchObject({ code: "deadline-passed" });
+    } finally {
+      await dTimeout.close();
+      await dTimeout.ended();
+    }
     await expectAgentGone("deadline");
 
     // Cancellation during preflight probe aborts promptly instead of blocking 5s.
@@ -747,9 +786,12 @@ describe.skipIf(
     ).toBeLessThan(3_000);
   }, 30_000);
 
-  /** Waits until `holds`, for five seconds at most; the caller asserts. */
-  async function waitFor(holds: () => boolean): Promise<void> {
-    const until = performance.now() + 5_000;
+  /** Waits for external progress up to the caller's observation bound. */
+  async function waitFor(
+    holds: () => boolean,
+    timeoutMs = 5_000,
+  ): Promise<void> {
+    const until = performance.now() + timeoutMs;
     while (!holds() && performance.now() < until) await Bun.sleep(20);
   }
 
