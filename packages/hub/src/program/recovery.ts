@@ -97,7 +97,6 @@ export async function connectRecovery(
           anchor: head,
           recoveryEpoch: fence.recoveryEpoch,
           quarantineEndsAtMs,
-          quarantineActive: quarantineEndsAtMs > clock.wallMs(),
         };
     }
     if (!evidence || !partitions.some(({ p }) => p === "work"))

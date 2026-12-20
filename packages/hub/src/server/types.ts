@@ -48,7 +48,8 @@ export interface HubStartupEvidence {
     readonly local: RecoveryCheckpoint;
     readonly anchor: RecoveryCheckpoint;
     readonly recoveryEpoch: number;
-    readonly quarantineActive: boolean;
+    /** Deadline of the recovery quarantine when the Hub has no recovered
+     * authority to ask. A recovered authority decides on its own. */
     readonly quarantineEndsAtMs?: number | null;
   };
   /** Peer package digests admitted by the same release manifest. */
@@ -220,7 +221,7 @@ export interface HubOptions {
   /** Fence host reply signing with the recovered authority for this instance. */
   readonly authority?: Pick<
     RecoveredHubStorage,
-    "fence" | "sign" | "signAdmission" | "signReservation"
+    "fence" | "quarantine" | "sign" | "signAdmission" | "signReservation"
   >;
   readonly auth?: HubAuth;
   readonly handlers?: HubHandlers;

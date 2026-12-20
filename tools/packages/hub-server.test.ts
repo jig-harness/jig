@@ -19,6 +19,13 @@ import {
 } from "./hub-server-data.ts";
 import { installHub } from "./hub-server-install.ts";
 import {
+  fetchEpoch,
+  message,
+  refusal,
+  renewMessage,
+  result,
+} from "./hub-server-messages.ts";
+import {
   header,
   holdRequestBody,
   reverseProxy,
@@ -47,12 +54,6 @@ const sessionHeader = ["Cookie", `__Host-jig_session=${SESSION}`] as const;
 const originHeader = ["Origin", ORIGIN] as const;
 const csrfHeader = ["X-Jig-Csrf", CSRF_TOKEN] as const;
 
-const message = (id: string, kind: string, payload: object) => ({
-  id,
-  kind,
-  v: 1,
-  payload,
-});
 const statusMessage = (id = "status") =>
   message(id, "host.status", {
     hostSampleSeq: 4,
@@ -61,35 +62,12 @@ const statusMessage = (id = "status") =>
     activeAttempts: 0,
     degraded: false,
   });
-const renewMessage = (id: string) =>
-  message(id, "lease.renew", {
-    leases: [{ leaseId: "f".repeat(32), workId: "test-work", attempt: 1 }],
-  });
 const feedMessage = message("hold", "work.hold", {
   workId: "test-work",
   expectedEvidenceRevision: 1,
   idempotencyKey: "test-hold",
   reason: "Pause the test work.",
 });
-
-function result(reply: WireReply) {
-  return JSON.parse(reply.bytes.toString("utf8")) as {
-    kind: string;
-    v: number;
-    replyTo?: string;
-    meta?: { retryMs?: number; traceId?: string };
-    payload: { code?: string; [name: string]: unknown };
-  };
-}
-
-function refusal(reply: WireReply, status: number, code: string): void {
-  expect(reply.status, `HTTP status for ${code}`).toBe(status);
-  expect(result(reply)).toMatchObject({
-    kind: "error",
-    v: 1,
-    payload: { code },
-  });
-}
 
 function hostMessage(
   path: string,
@@ -121,23 +99,6 @@ function githubRequest(body: string): WireRequest {
     headers: [["X-Hub-Signature-256", webhookSignature(Buffer.from(body))]],
     body,
   };
-}
-
-async function fetchEpoch(hub: Hub): Promise<ReturnType<typeof result>> {
-  const challenge = Buffer.from("test-epoch-challenge").toString("base64url");
-  const reply = await sendRequest(hub.address("host"), {
-    path: "/v1/epoch",
-    body: JSON.stringify(message("epoch", "epoch.fetch", { challenge })),
-  });
-  verifyHubReply(reply, hub.hubKey, challenge, "epoch.current");
-  expect(reply.status).toBe(200);
-  const epoch = result(reply);
-  expect(epoch.payload).toMatchObject({
-    instanceId: INSTANCE_ID,
-    recoveryEpoch: RECOVERY_EPOCH,
-    challenge,
-  });
-  return epoch;
 }
 
 describe("installed Hub listeners", () => {
@@ -934,34 +895,6 @@ test("keeps the auth listener closed in front-only mode", async () => {
       404,
       "not-found",
     );
-  } finally {
-    await hub.stop();
-  }
-});
-
-test("serves the verified recovery epoch and signs refusals during quarantine", async () => {
-  const hub = await installation.start("quarantined");
-  try {
-    expect((await fetchEpoch(hub)).payload).toMatchObject({
-      quarantineActive: true,
-      quarantineEndsAtMs: CLOCK_MS + 360_000,
-    });
-    const claim = hostMessage(
-      "/v1/work/claim",
-      message("claim", "work.claim", {
-        idempotencyKey: "test-claim",
-        offerId: "a".repeat(32),
-        workId: "test-work",
-        expectedEvidenceRevision: 1,
-        evaluationGeneration: 1,
-        grantRevision: 1,
-      }),
-    );
-    const reply = await sendRequest(hub.address("host"), claim.message);
-    verifyHubReply(reply, hub.hubKey, claim.nonce);
-    refusal(reply, 503, "quarantine-active");
-    expect(result(reply).meta?.retryMs).toBe(300_000);
-    expect((await hub.statistics()).dispatches).toEqual([]);
   } finally {
     await hub.stop();
   }

@@ -22,6 +22,7 @@ import {
   orderedPartitions,
   readHead,
   refuse,
+  readQuery,
   storageFailure,
   storedInteger,
   unchanged,
@@ -33,7 +34,11 @@ import { effectOperations, storedEffect } from "./effects.ts";
 import { evidenceOperations, purgedThrough } from "./evidence.ts";
 import { grantStale } from "./replay.ts";
 import { hostOperations } from "./host.ts";
-import { hostGrantMatches, type CheckedHost } from "./records.ts";
+import {
+  hostGrantMatches,
+  type CheckedHost,
+  quarantineState,
+} from "./records.ts";
 import {
   advanceHead,
   applyPurgeMarkers,
@@ -312,6 +317,8 @@ export async function recoverHubStorage(
   return success(
     Object.assign(intake, decisions, effects, {
       partitionHead: (partition: string) => readHead(read, partition),
+      /** The committed quarantine state at the storage clock. */
+      quarantine: () => readQuery(() => quarantineState(read, now())),
       fence,
       sign: writer.sign,
       [Symbol.dispose]: writer[Symbol.dispose],

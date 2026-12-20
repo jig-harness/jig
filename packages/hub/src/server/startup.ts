@@ -84,12 +84,10 @@ function checkStorageEvidence(
     local,
     anchor,
     recoveryEpoch: anchorEpoch,
-    quarantineActive,
     quarantineEndsAtMs,
   } = startup.recovery;
   if (
     anchorEpoch !== recoveryEpoch ||
-    typeof quarantineActive !== "boolean" ||
     (quarantineEndsAtMs != null && !isNonNegativeInteger(quarantineEndsAtMs)) ||
     !isCheckpoint(local) ||
     !isCheckpoint(anchor) ||

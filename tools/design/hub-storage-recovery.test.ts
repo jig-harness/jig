@@ -644,7 +644,6 @@ test("host reply signing stops at the independent fence and rejects async signer
         local: EMPTY_RECOVERY_CHECKPOINT,
         anchor: EMPTY_RECOVERY_CHECKPOINT,
         recoveryEpoch: authority.fence.recoveryEpoch,
-        quarantineActive: false,
       },
     },
   });
