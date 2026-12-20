@@ -345,23 +345,28 @@ function eligibleWork(
   );
 }
 
+/** The number the next claim of this work gives its attempt. */
+export function nextAttempt(tx: Queries, workId: string): number {
+  const previous = first<{ attempt_no: bigint }>(
+    tx,
+    sql`SELECT attempt_no FROM attempt WHERE p='work'
+    AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
+  );
+  return storedInteger(
+    (previous ? storedInteger(previous.attempt_no, "attempt.attempt_no") : 0) +
+      1,
+    "next attempt",
+    1,
+  );
+}
+
 function recordClaim(
   tx: Queries,
   input: WorkClaim,
   workId: string,
   targets: readonly TargetKey[],
 ) {
-  const previous = first<{ attempt_no: bigint }>(
-    tx,
-    sql`SELECT attempt_no FROM attempt WHERE p='work'
-    AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
-  );
-  const attemptNo = storedInteger(
-    (previous ? storedInteger(previous.attempt_no, "attempt.attempt_no") : 0) +
-      1,
-    "next attempt",
-    1,
-  );
+  const attemptNo = nextAttempt(tx, workId);
   tx.run(sql`INSERT INTO attempt(p,work_id,attempt_no,host_id,boot,generation,lease_id,expires_ms,granted_ms)
     SELECT 'work',${workId},${attemptNo},${input.hostId},${input.boot},generation,
       ${input.leaseId},${input.expiresAtMs},${input.nowMs} FROM instance_root WHERE singleton=1`);

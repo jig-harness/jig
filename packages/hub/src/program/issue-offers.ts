@@ -67,6 +67,7 @@ export function issueWork(
       workId: `issue:${forgeId}:${repositoryId}:${number}`,
       target: canonicalJson([partition, item]),
       targets: [exclusive],
+      publishTo: { sourceInstanceId: forgeId, repositoryId },
     },
   };
 }

@@ -1,5 +1,6 @@
 // Scope: offers of ordinary work to one host: the decision that records one
 // with its place in the host's feed, and the read that serves those still open.
+import { attemptBranch } from "@jig/protocol/attempt-branch";
 import type { WorkOfferedEvent } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import type { OverlapWait, WaitingItem } from "../core/eligibility/index.ts";
@@ -28,6 +29,7 @@ import {
   blockingControls,
   decodeOffer,
   insertOffer,
+  nextAttempt,
   offerBody,
   targetKey,
   type WorkOffer,
@@ -56,6 +58,11 @@ export interface OfferTerms
     Omit<CheckedHost, "nowMs">,
     Pick<OfferedWork, "repo" | "actionKind"> {
   readonly lifetimeMs: number;
+  /** The repository that gets the branch of the attempt. */
+  readonly publishTo: {
+    readonly sourceInstanceId: string;
+    readonly repositoryId: string;
+  };
   /** What the host works on, as the event carries it. */
   readonly offered: OfferedWork["target"];
   /** Set by the evaluator only: the generation it looked at, which must still
@@ -175,12 +182,27 @@ function announce(
     FROM partition_head WHERE p='work'`);
 }
 
+/** What the attempt will hold. An offer ends with its first claim, so the
+ * attempt that claims it is the next one of the work. */
+const heldTargets = (
+  tx: Queries,
+  { workId, targets, publishTo }: OfferTerms,
+): WorkOffer["targets"] => [
+  ...targets,
+  {
+    kind: "branch",
+    ...publishTo,
+    ref: `refs/heads/${attemptBranch(workId, nextAttempt(tx, workId))}`,
+  },
+];
+
 function decide(tx: Queries, terms: OfferTerms, nowMs: number): Decision {
   const { workId, offerId, grantRevision, evidenceRevision } = terms;
   if (quarantined(tx, nowMs)) return refuse("quarantine-active");
   if (!hostGrantMatches(tx, "work", { ...terms, nowMs }))
     return refuse("grant-unavailable");
-  const free = obstacle(tx, terms, nowMs);
+  const targets = heldTargets(tx, terms);
+  const free = obstacle(tx, { ...terms, targets }, nowMs);
   if (!free.ok) return free;
   if (!terms.inputs.every((input) => sourceEvidenceMatches(tx, input)))
     return refuse("stale-evidence");
@@ -192,8 +214,8 @@ function decide(tx: Queries, terms: OfferTerms, nowMs: number): Decision {
   const expiresAtMs = nowMs + terms.lifetimeMs;
   const stored = insertOffer(
     tx,
-    { ...terms, evaluation, expiresAtMs, remaining: 1 },
-    canonicalJson(offerBody(terms)),
+    { ...terms, targets, evaluation, expiresAtMs, remaining: 1 },
+    canonicalJson(offerBody({ ...terms, targets })),
   );
   if (!stored.ok) return stored;
   // Each offer allows one attempt, also after an earlier one has ended.

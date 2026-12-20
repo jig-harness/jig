@@ -2,8 +2,10 @@
 // dispatch decision over the real governed read, storage and refusals, and the
 // feed that serves the offer to its host through the Hub's own listener.
 import { expect, spyOn, test } from "bun:test";
-import { createHmac } from "node:crypto";
+import { Database } from "bun:sqlite";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { IssueSource } from "../../packages/hub/src/program/issue-offers.ts";
+import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
 import {
   claim,
   deliver,
@@ -11,6 +13,7 @@ import {
   ISSUE,
   OFFER_MS,
   type Offers,
+  type Served,
   openOffers,
   REPO,
   refusal,
@@ -19,7 +22,7 @@ import {
   WORK_ID,
 } from "./hub-offers-fixture.ts";
 import { openHost, request } from "./hub-enrollment-fixture.ts";
-import { BASE } from "./hub-intake-fixture.ts";
+import { BASE, FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import {
   absentIssue,
   baseAnswer,
@@ -100,6 +103,81 @@ test("a later offer of the same issue has its own position", async () => {
     { payload: { offerId: again.offerId, evaluationGeneration: 2 } },
   ]);
   expect(await claim(offers, second)).toMatchObject({ ok: true });
+});
+
+/** Ask to push the work of an attempt to a branch. */
+function reservePush(
+  { hub, host, scratch }: Offers,
+  served: Served,
+  attempt: number,
+  branch: string,
+) {
+  const [event] = served.events;
+  const enrollment = host.state.read();
+  if (event?.kind !== "work.offered" || !enrollment)
+    throw new Error("nothing was offered");
+  const nowMs = scratch.clock.now();
+  const effect = {
+    effectKind: "git.push",
+    workId: WORK_ID,
+    attempt,
+    target: {
+      repo: REPO,
+      branch,
+      expectedHeadSha: null,
+      expectedNewHeadSha: "b".repeat(40),
+      patchDigest: `sha256:${"c".repeat(64)}`,
+      bindingAuthorityGeneration: 1,
+    },
+  } as const;
+  return hub.hub.reserveEffect({
+    ...effect,
+    id: `push-${attempt}-${branch}`,
+    hostId: enrollment.hostId,
+    boot: enrollment.incarnation,
+    grantRevision: enrollment.grantRevision,
+    authorityGeneration: 1,
+    leaseId: `lease-${attempt}`,
+    expectedEvidenceRevision: event.payload.evidenceRevision,
+    reservationId: randomBytes(16).toString("hex"),
+    effectDigest: `sha256:${createHash("sha256").update(canonicalJson(effect)).digest("hex")}`,
+    exclusiveTargets: [
+      {
+        kind: "branch",
+        sourceInstanceId: FORGE,
+        repositoryId: String(REPO_ID),
+        ref: `refs/heads/${branch}`,
+      },
+    ],
+    evidenceDeadlineAtMs: nowMs + 50_000,
+    nowMs,
+  });
+}
+
+test("a claimed offer holds the branch of its attempt, and no other", async () => {
+  await using offers = await openOffers();
+  const { hub, feed, dispatch } = offers;
+  await offers.join();
+  for (const attempt of [1, 2]) {
+    await dispatch();
+    const served = await feed.poll(null);
+    expect(await claim(offers, served, `lease-${attempt}`)).toMatchObject({
+      ok: true,
+    });
+    for (const other of ["main", `jig/issue-12-${3 - attempt}`])
+      expect(await reservePush(offers, served, attempt, other)).toMatchObject({
+        ok: false,
+      });
+    // The first attempt ends before it pushes.
+    if (attempt === 1) {
+      using db = new Database(hub.config.databasePath, { readwrite: true });
+      db.run("UPDATE attempt SET terminal='released'");
+      db.run("DELETE FROM exclusive_target");
+    } else
+      expect(
+        await reservePush(offers, served, attempt, "jig/issue-12-2"),
+      ).toMatchObject({ ok: true });
+  }
 });
 
 test("the command names each reason not to offer, and records nothing then", async () => {

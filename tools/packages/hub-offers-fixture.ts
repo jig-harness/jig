@@ -167,7 +167,11 @@ export const stop = (
   });
 
 /** Claim the served offer as its host would. */
-export function claim({ hub, host, scratch }: Offers, served: Served) {
+export function claim(
+  { hub, host, scratch }: Offers,
+  served: Served,
+  leaseId = "lease",
+) {
   const [event] = served.events;
   const enrollment = host.state.read();
   if (event?.kind !== "work.offered" || !enrollment)
@@ -176,7 +180,7 @@ export function claim({ hub, host, scratch }: Offers, served: Served) {
   const { offerId, workId, evidenceRevision, evaluationGeneration } =
     event.payload;
   return hub.hub.claimWork({
-    id: "claim",
+    id: `claim-${leaseId}`,
     hostId: enrollment.hostId,
     boot: enrollment.incarnation,
     grantRevision: event.payload.grantRevision,
@@ -185,7 +189,7 @@ export function claim({ hub, host, scratch }: Offers, served: Served) {
     workId,
     expectedEvidenceRevision: evidenceRevision,
     evaluationGeneration,
-    leaseId: "lease",
+    leaseId,
     expiresAtMs: nowMs + 60_000,
     nowMs,
   });
