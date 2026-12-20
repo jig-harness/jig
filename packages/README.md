@@ -64,8 +64,8 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   for the installed binding checks. The install test copies the artifact to a fresh
   directory outside the checkout and runs it with no inherited environment and
   with the network, name lookups, shells, workers and child processes denied.
-  The harness is the one package whose bundle may import `node:child_process`
-  at all, because it starts the agent tools
+  Only two bundles may import `node:child_process` at all: the harness starts
+  the agent tools, and the dispatcher starts the harness
   ([how the check allows it](../tools/packages/README.md#the-install-test)).
 - Relay sends a person's answer or assignment from the browser straight to
   GitHub ([ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)).

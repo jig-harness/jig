@@ -70,6 +70,10 @@ function pullProblem(
   found: WorkerSnapshotFile,
   order: Order,
 ): Refusal | undefined {
+  // A pickup starts from an item, before there is a pull request. Its base is
+  // held to the checkout (checkout.ts).
+  if (order.kind === "pickup.execute" && found.pr === undefined)
+    return undefined;
   const named: Readonly<Record<string, unknown>> = { ...order.payload };
   const seen: Readonly<Record<string, unknown>> = { ...found.pr };
   const other = PULL_FACTS.find(

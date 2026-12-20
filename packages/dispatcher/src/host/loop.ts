@@ -1,0 +1,142 @@
+// Scope: the host's loop. It first settles what an earlier process left, then
+// follows the feed and carries out one offer at a time. The feed is followed
+// while an attempt runs, because that is how a stop arrives at once.
+import { HubRefusal } from "../enrollment/failure.ts";
+import { type HostPorts, hostAttempts } from "./attempt.ts";
+import { CLEANUP_MS } from "./harness.ts";
+import { isDisowned, mayAnswerLater } from "./hub.ts";
+import { pause } from "./lease.ts";
+import { endLeftover } from "./process.ts";
+import type { Held, Offer } from "./slot.ts";
+
+const RETRY_MS = 5_000;
+
+export interface LoopPorts extends HostPorts {
+  /** Become the host's one process: the hub fences every earlier one. */
+  readonly takeOver: () => Promise<unknown>;
+}
+
+/** How the lease of an attempt ends that an earlier process held. */
+const reasonOf = (held: Exclude<Held, { phase: "claiming" }>) => {
+  if (held.phase === "ending") return held.reason;
+  return held.phase === "granted" ? "refused-before-launch" : "host-shutdown";
+};
+
+/** Follow the hub until `shutdown`, or until the hub takes another process
+ * for this host, which returns false. */
+export async function runHost(
+  ports: LoopPorts,
+  shutdown: AbortSignal,
+): Promise<boolean> {
+  const { hub, slot, clock, log, config } = ports;
+  const stopped = new AbortController();
+  const ending = AbortSignal.any([shutdown, stopped.signal]);
+  const attempts = hostAttempts(ports, ending);
+
+  async function patiently(ask: () => Promise<unknown>) {
+    for (;;)
+      try {
+        await ask();
+        return;
+      } catch (error) {
+        if (!mayAnswerLater(error) || ending.aborted) throw error;
+        log("hub-unavailable", { reason: String(error) });
+        await pause(RETRY_MS, ending);
+      }
+  }
+
+  /** End the attempt an earlier process held. It is never continued. */
+  async function recover() {
+    const found = slot.read();
+    // Only the process that claimed can learn what a lost answer said, so ask
+    // before this one takes its place.
+    if (found?.phase === "claiming")
+      await attempts.askClaim(found.offer, found.claim);
+    await patiently(ports.takeOver);
+    const held = slot.read();
+    if (held?.phase === "launched" && held.process)
+      await endLeftover(held.process, CLEANUP_MS, clock);
+    await ports.ledger?.recover();
+    if (!held || held.phase === "claiming") return;
+    const { workId, attempt } = held.grant;
+    log("recovered", { workId, attempt, phase: held.phase });
+    await attempts.release(held.offer, held.grant, reasonOf(held));
+  }
+
+  let current: Promise<void> | undefined;
+  const nothing = () => undefined;
+  let renewNow: () => void = nothing;
+  let failure: { readonly error: unknown } | undefined;
+  /** Ends the held poll when the slot is free again. */
+  let poll = new AbortController();
+  const considered = new Set<string>();
+
+  async function takeOne(offers: readonly Offer[]) {
+    try {
+      for (const offer of offers) {
+        considered.add(offer.offerId);
+        const taken = await attempts.take(offer, (renew) => {
+          renewNow = renew;
+        });
+        if (taken || ending.aborted) break;
+      }
+    } catch (error) {
+      failure ??= { error };
+      stopped.abort();
+    } finally {
+      renewNow = nothing;
+      current = undefined;
+      poll.abort();
+    }
+  }
+
+  async function follow() {
+    let cursor: string | null = null;
+    let wasFree = false;
+    while (!ending.aborted) {
+      const isFree = !current && !config.isPaused();
+      // Offers that passed while the host took none may still be open.
+      if (isFree && !wasFree) cursor = null;
+      wasFree = isFree;
+      poll = new AbortController();
+      const signal = AbortSignal.any([ending, poll.signal]);
+      try {
+        const batch = await hub.feed(cursor, signal);
+        ({ cursor } = batch);
+        if (batch.events.some(({ kind }) => kind !== "work.offered"))
+          renewNow();
+        const offers = batch.events.flatMap((event) =>
+          event.kind === "work.offered" ? [event.payload] : [],
+        );
+        const fresh = offers.filter(({ offerId }) => !considered.has(offerId));
+        if (fresh.length > 0 && !current && !config.isPaused())
+          current = takeOne(fresh);
+      } catch (error) {
+        if (signal.aborted) continue;
+        if (error instanceof HubRefusal && error.code === "invalid-cursor")
+          cursor = null;
+        else if (!mayAnswerLater(error)) throw error;
+        log("feed-failed", { reason: String(error) });
+        await pause(RETRY_MS, signal);
+      }
+    }
+  }
+
+  try {
+    await recover();
+    log("following", { paused: config.isPaused() });
+    await follow();
+  } catch (error) {
+    if (ending.aborted && mayAnswerLater(error)) return true;
+    failure ??= { error };
+  } finally {
+    stopped.abort();
+    await current;
+  }
+  if (!failure) return true;
+  if (isDisowned(failure.error)) {
+    log("disowned", { reason: String(failure.error) });
+    return false;
+  }
+  throw failure.error;
+}

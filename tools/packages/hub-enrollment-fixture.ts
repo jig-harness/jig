@@ -33,6 +33,7 @@ import {
   type HostedRecoveryLog,
 } from "../../packages/hub/src/recovery-log/port.ts";
 import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
+import type { HubHandler } from "../../packages/hub/src/server/types.ts";
 import { recoverHubStorage } from "../../packages/hub/src/storage/index.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
 import {
@@ -100,6 +101,8 @@ export async function openHub(
     readonly offeredTarget?: Parameters<
       typeof createHubIdentity
     >[0]["offeredTarget"];
+    /** Stands in for the feed, which nothing else of the Hub serves. */
+    readonly feed?: HubHandler;
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
   } = {},
 ) {
@@ -173,7 +176,12 @@ export async function openHub(
       signingKey,
       authority: hub,
       auth: identity.auth,
-      handlers: identity.handlers,
+      handlers: options.feed
+        ? {
+            ...identity.handlers,
+            host: { ...identity.handlers.host, "host.feed": options.feed },
+          }
+        : identity.handlers,
       onDefect: ({ cause }) => {
         console.error(cause);
       },
@@ -315,14 +323,19 @@ export const hello = (previousIncarnation?: string) => ({
 });
 
 /** A host with its own private directory and the program's own client. */
-export function openHost(scratch: Scratch, hub: TestHub, name = "host") {
+export function openHost(
+  scratch: Scratch,
+  hub: TestHub,
+  name = "host",
+  hostPackage = HOST_PACKAGE,
+) {
   const state = openEnrollmentState(
     join(scratch.directory, name),
     hub.pin.instanceId,
   );
   return {
     state,
-    ...hostLifecycle(state, HOST_PACKAGE, scratch.clock),
+    ...hostLifecycle(state, hostPackage, scratch.clock),
     /** Join and let the administrator approve what the host displays. */
     join: (
       asked: JoinRequest = request,

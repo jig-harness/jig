@@ -2,75 +2,21 @@
 // a Hub's real storage. The offers are written to storage by the test.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
-import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import type { OfferedTarget } from "../../packages/hub/src/work/leases.ts";
-import {
-  assignment,
-  branch,
-  observation,
-  trusted,
-} from "../design/hub-storage-fixture.ts";
 import {
   enrollmentScratch,
   openHost,
   openHub,
   type Scratch,
   signedBy,
-  type TestHub,
 } from "./hub-enrollment-fixture.ts";
-import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
+import { hex, MINUTE, OFFER, workOffers } from "./hub-offer-fixture.ts";
 
-const MINUTE = 60_000;
-const hex = (digit: string) => digit.repeat(32);
-const OFFER = hex("a");
 const target: OfferedTarget = {
   targetKind: "pickup",
   itemId: "12",
   baseSha: "b".repeat(40),
 };
-
-type Host = ReturnType<typeof openHost>;
-
-async function offer(
-  hub: TestHub,
-  scratch: Scratch,
-  host: Host,
-  edit: { offerId?: string; workId?: string; evaluation?: number } = {},
-) {
-  const { hub: storage } = hub;
-  const partition = trackerPartition(observation.sourceInstanceId);
-  await storage.addPartition(partition);
-  await storage.addPartition(repoPartition("forge", "repository"));
-  await storage.recordSourceObservation({
-    ...trusted,
-    kind: "tracker",
-    observation,
-  });
-  const waiting = storage.nextSourceInvalidation(partition);
-  if (waiting) {
-    assert((await storage.applySourceInvalidation(waiting)).ok);
-    assert((await storage.confirmSourceInvalidation(waiting, 110)).ok);
-    position = waiting;
-  }
-  const { hostId, incarnation, grantRevision } = host.state.current();
-  const recorded = await storage.recordWorkOffer({
-    hostId,
-    boot: incarnation,
-    grantRevision,
-    workId: "work",
-    offerId: OFFER,
-    target: "item:12",
-    evidenceRevision: 1,
-    evaluation: 1,
-    remaining: 3,
-    expiresAtMs: scratch.clock.now() + MINUTE,
-    targets: [branch, assignment],
-    inputs: [position],
-    ...edit,
-  });
-  assert(recorded.ok, JSON.stringify(recorded));
-}
-let position: Parameters<TestHub["hub"]["confirmSourceInvalidation"]>[0];
 
 async function world(scratch: Scratch) {
   const hub = await openHub(scratch, "hub", { offeredTarget: () => target });
@@ -113,7 +59,8 @@ async function world(scratch: Scratch) {
       },
       from,
     );
-  return { hub, host, claim, renew, release };
+  const offer = await workOffers(hub, scratch);
+  return { hub, host, offer, claim, renew, release };
 }
 
 const leaseOf = (reply: { payload: object }) =>
@@ -122,8 +69,8 @@ const leaseOf = (reply: { payload: object }) =>
 test("one offer has one winner, and a lost reply gets the first answer again", async () => {
   using scratch = enrollmentScratch();
   const w = await world(scratch);
-  await using hub = w.hub;
-  await offer(hub, scratch, w.host);
+  await using _hub = w.hub;
+  await w.offer(w.host);
   const replies = await Promise.all([
     w.claim({ idempotencyKey: "one" }),
     w.claim({ idempotencyKey: "two" }),
@@ -159,7 +106,7 @@ test("another host can neither claim an offer nor renew or release its lease", a
   await using hub = w.hub;
   const other = openHost(scratch, hub, "other");
   await other.join();
-  await offer(hub, scratch, w.host);
+  await w.offer(w.host);
   expect(await w.claim({}, other)).toMatchObject({
     payload: { code: "offer-expired" },
   });
@@ -179,8 +126,8 @@ test("another host can neither claim an offer nor renew or release its lease", a
 test("a renewal extends a live lease, and an expired one cannot be renewed", async () => {
   using scratch = enrollmentScratch();
   const w = await world(scratch);
-  await using hub = w.hub;
-  await offer(hub, scratch, w.host);
+  await using _hub = w.hub;
+  await w.offer(w.host);
   const leaseId = leaseOf(await w.claim());
   scratch.advance(4 * MINUTE);
   expect(await w.renew(leaseId)).toMatchObject({
@@ -209,7 +156,7 @@ for (const action of ["hold", "stop"] as const)
     using scratch = enrollmentScratch();
     const w = await world(scratch);
     await using hub = w.hub;
-    await offer(hub, scratch, w.host);
+    await w.offer(w.host);
     const leaseId = leaseOf(await w.claim());
     await hub.hub.recordWorkControl({
       requestId: "control",
@@ -228,8 +175,8 @@ for (const action of ["hold", "stop"] as const)
 test("a release frees the work for a new offer and repeats its answer", async () => {
   using scratch = enrollmentScratch();
   const w = await world(scratch);
-  await using hub = w.hub;
-  await offer(hub, scratch, w.host);
+  await using _hub = w.hub;
+  await w.offer(w.host);
   const leaseId = leaseOf(await w.claim());
   const first = await w.release(leaseId);
   expect(first).toMatchObject({
@@ -248,7 +195,7 @@ test("a release frees the work for a new offer and repeats its answer", async ()
   expect(await w.claim()).toMatchObject({
     payload: { code: "attempt-closed" },
   });
-  await offer(hub, scratch, w.host, { offerId: hex("c"), evaluation: 2 });
+  await w.offer(w.host, { offerId: hex("c"), evaluation: 2 });
   expect(
     await w.claim({
       idempotencyKey: "claim-2",
@@ -261,8 +208,8 @@ test("a release frees the work for a new offer and repeats its answer", async ()
 test("a new incarnation cannot renew its predecessor's lease but can release it", async () => {
   using scratch = enrollmentScratch();
   const w = await world(scratch);
-  await using hub = w.hub;
-  await offer(hub, scratch, w.host);
+  await using _hub = w.hub;
+  await w.offer(w.host);
   const leaseId = leaseOf(await w.claim());
   await w.host.restart();
   expect(await w.renew(leaseId)).toMatchObject({
@@ -275,7 +222,7 @@ test("leases and their ends survive a restart of the Hub", async () => {
   using scratch = enrollmentScratch();
   const w = await world(scratch);
   await using hub = w.hub;
-  await offer(hub, scratch, w.host);
+  await w.offer(w.host);
   const leaseId = leaseOf(await w.claim());
   const port = Number(new URL(hub.pin.hubUrl).port);
   await hub.restart(port);

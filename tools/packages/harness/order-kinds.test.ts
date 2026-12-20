@@ -57,6 +57,17 @@ const WORK = {
       "a.patch": ["patch", PATCH],
       "pr.json": ["pr-draft", { title: "Add it", body: "Why.", draft: true }],
     },
+    // Work that starts from an item has no pull request to show yet.
+    evidence: {
+      pr: undefined,
+      tracker: {
+        sourceInstanceId: "forge",
+        itemId: "12",
+        state: "open",
+        labels: [],
+        title: "Say hello",
+      },
+    },
     reports: { proposedBranch: "jig/item-12" },
     reply: "pickup.proposed",
     payload: { proposedBranch: "jig/item-12", patchDigest: digestOf(PATCH) },

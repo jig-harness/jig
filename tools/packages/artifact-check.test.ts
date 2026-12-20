@@ -396,7 +396,7 @@ describe.skipIf(
     expect(installAndRun(dir, root).problems.join("\n")).toMatch(/spawnSync/);
   });
 
-  test("the harness alone may import what starts a program, and nothing else more", () => {
+  test("the harness and the dispatcher alone may import what starts a program, and nothing else more", () => {
     const problems = (name: unknown, program: string): string =>
       artifactProblems(
         artifact(undefined, program, { ...MANIFEST, name }),
@@ -405,11 +405,11 @@ describe.skipIf(
       'import { spawn } from "node:child_process";\nconsole.log(typeof spawn);\n';
     const loads = 'console.log(typeof require("child_process").spawn);\n';
     for (const program of [starts, loads]) {
-      expect(problems("@jig/harness", program)).toBe("");
+      for (const name of ["@jig/harness", "@jig/dispatcher"])
+        expect(problems(name, program)).toBe("");
       for (const name of [
         "@jig/probe",
         "@jig/hub",
-        "@jig/dispatcher",
         "@jig/harness-2",
         "constructor",
         undefined,

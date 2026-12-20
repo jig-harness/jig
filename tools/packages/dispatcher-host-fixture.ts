@@ -1,0 +1,307 @@
+// Scope: one whole execution host for the tests of its loop: a real Hub with
+// real storage, the installed harness with the suite's scripted agent, a real
+// repository, and the dispatcher as a process of its own that a test can kill.
+import { strict as assert } from "node:assert";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import type { Offer } from "../../packages/dispatcher/src/host/slot.ts";
+import type { HubHandler } from "../../packages/hub/src/server/types.ts";
+import { measureProgram } from "../../packages/protocol/src/package-digest.ts";
+import { git } from "../plugin/artifact.ts";
+import {
+  FORGE_HOST,
+  homeEnv,
+  installInto,
+  type Suite,
+} from "./harness/suite.ts";
+import {
+  enrollmentScratch,
+  openHost,
+  openHub,
+} from "./hub-enrollment-fixture.ts";
+import { OFFER, workOffers } from "./hub-offer-fixture.ts";
+
+const REPO = "acme/app";
+const ITEM = 12;
+const WAIT_MS = 30_000;
+
+type Event = Record<string, unknown> & { event: string };
+export type Call = Record<string, unknown> & { call: string };
+
+/** The feed a test writes: each event once after the cursor, in held polls. */
+function scriptedFeed() {
+  const events: { kind: string; payload: Record<string, unknown> }[] = [];
+  let polls = 0;
+  const handler: HubHandler = async ({ message, signal }) => {
+    const { id, payload } = message as {
+      id: string;
+      payload: { cursor: string | null; waitMs: number };
+    };
+    polls += 1;
+    const after = Number(payload.cursor ?? 0);
+    const until = performance.now() + payload.waitMs;
+    while (
+      events.length <= after &&
+      performance.now() < until &&
+      !signal.aborted
+    )
+      await Bun.sleep(20);
+    const nowMs = Temporal.Now.instant().epochMilliseconds;
+    return {
+      status: 200,
+      message: {
+        kind: "host.batch",
+        v: 1,
+        id: crypto.randomUUID(),
+        replyTo: id,
+        payload: {
+          cursor: String(events.length),
+          grantRevision: 1,
+          grantExpiresAtMs: nowMs + 86_400_000,
+          serverTimeMs: nowMs,
+          events: events.slice(after).map((event, index) => ({
+            ...event,
+            v: 1,
+            id: `event-${after + index + 1}`,
+            payload: { ...event.payload, streamSeq: after + index + 1 },
+          })),
+        },
+      },
+    };
+  };
+  return {
+    handler,
+    polls: () => polls,
+    push: (kind: string, payload: Record<string, unknown>) =>
+      events.push({ kind, payload }),
+  };
+}
+
+/** The loop's program as one bundle, whose digest the Hub admits. */
+async function buildProgram(directory: string) {
+  const built = await Bun.build({
+    entrypoints: [join(import.meta.dir, "dispatcher-host-program.ts")],
+    outdir: directory,
+    naming: "main.js",
+    target: "bun",
+  });
+  assert(built.success, built.logs.join("\n"));
+  writeFileSync(join(directory, "package.json"), '{"type":"module"}');
+}
+
+function createClone(at: string) {
+  mkdirSync(at);
+  const run = (...args: string[]) => git(at, args).trim();
+  run("init", "-q");
+  run("config", "user.name", "Jig");
+  run("config", "user.email", "jig@example");
+  run("remote", "add", "origin", `https://${FORGE_HOST}/${REPO}.git`);
+  writeFileSync(join(at, "README.md"), "The app.\n");
+  run("add", "README.md");
+  run("commit", "-qm", "base");
+  // A hook that ran for the host's own git would leave this file.
+  const hook = join(at, ".git", "hooks", "post-checkout");
+  writeFileSync(hook, `#!/bin/sh\ntouch '${at}.hooked'\n`);
+  chmodSync(hook, 0o755);
+  const baseSha = run("rev-parse", "HEAD");
+  writeFileSync(join(at, "README.md"), "The app, later.\n");
+  run("commit", "-qam", "later");
+  return baseSha;
+}
+
+const readLines = <T>(file: string): T[] =>
+  existsSync(file)
+    ? readFileSync(file, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as T)
+    : [];
+
+/** Poll until `read` finds something. */
+export async function eventually<T>(
+  what: string,
+  read: () => T | undefined | false,
+): Promise<T> {
+  const until = performance.now() + WAIT_MS;
+  for (;;) {
+    const found = read();
+    if (found !== undefined && found !== false) return found;
+    assert(performance.now() < until, `never saw: ${what}`);
+    await Bun.sleep(20);
+  }
+}
+
+export async function openExecutionHost(suite: Suite, name: string) {
+  const scratch = enrollmentScratch({ realTime: true });
+  const at = (...parts: string[]) => join(scratch.directory, ...parts);
+  const home = await installInto(suite, `host-${name}`);
+  expectSpawnExit(home.ran, 0, "jig install");
+  const program = at("program");
+  await buildProgram(program);
+  const baseSha = createClone(at("clone"));
+
+  const target = {
+    targetKind: "pickup" as const,
+    itemId: String(ITEM),
+    baseSha,
+  };
+  const feed = scriptedFeed();
+  const hostPackage = measureProgram(program);
+  const hub = await openHub(scratch, "hub", {
+    hostPackage,
+    offeredTarget: () => target,
+    feed: feed.handler,
+  });
+  const host = openHost(scratch, hub, "host", hostPackage);
+  await host.join();
+  const offerWork = await workOffers(hub, scratch);
+
+  const issueFile = at("issue.json");
+  const issue = {
+    number: ITEM,
+    state: "open",
+    title: "Add it",
+    body: "Why.",
+    repository_url: `https://api.${FORGE_HOST}/repos/${REPO}`,
+    labels: [{ name: "small" }],
+  };
+  const setIssue = (edit: object = {}) =>
+    writeFileSync(issueFile, JSON.stringify({ ...issue, ...edit }));
+  setIssue();
+  const gh = at("gh");
+  writeFileSync(
+    gh,
+    `#!/bin/sh\necho "$*" >> '${at("gh.log")}'\nexec /bin/cat '${issueFile}'\n`,
+  );
+  chmodSync(gh, 0o755);
+
+  const state = at("host");
+  const configFile = at("host.json");
+  const { harness, manifest } = home.record();
+  function configure(edit: { manifestDigest?: string } = {}) {
+    const config = {
+      instance: "hub",
+      state,
+      harness: {
+        program: harness.path,
+        manifestDigest: manifest.digest,
+        packageDigest: harness.digest,
+        ...edit,
+      },
+      repositories: { [REPO]: at("clone") },
+      execution: {
+        model: "gpt-6-codex",
+        effort: "high",
+        procedure: "do-item",
+        minutes: 5,
+      },
+      git: suite.git,
+      gh,
+    };
+    writeFileSync(configFile, JSON.stringify(config));
+  }
+  configure();
+  const callsFile = at("calls.jsonl");
+  writeFileSync(callsFile, "");
+
+  const started: Bun.Subprocess[] = [];
+  /** Start the dispatcher. Its events are read from its output file. */
+  function start() {
+    const output = at(`events-${started.length}.jsonl`);
+    const child = Bun.spawn(
+      [process.execPath, "--no-env-file", `${program}/main.js`, configFile],
+      {
+        cwd: scratch.directory,
+        env: homeEnv(suite, home.home),
+        stdout: Bun.file(output),
+        stderr: "inherit",
+      },
+    );
+    started.push(child);
+    return {
+      child,
+      async ended(code: number) {
+        const exitCode = await child.exited;
+        const stdout = readFileSync(output, "utf8");
+        expectSpawnExit({ exitCode, stdout, stderr: "" }, code, "dispatcher");
+      },
+      event: (event: string) =>
+        eventually(`the event ${event}`, () =>
+          readLines<Event>(output).find((each) => each.event === event),
+        ),
+    };
+  }
+
+  return {
+    hub,
+    host,
+    baseSha,
+    setIssue,
+    configure,
+    start,
+    feed,
+    clock: scratch.clock,
+    path: at,
+    slotFile: join(state, "hub.attempt.json"),
+    pauseFile: join(state, "hub.paused"),
+    /** An event that asks nothing of the host but to look again. */
+    branchMoved: () => ({
+      repo: REPO,
+      defaultBranch: "main",
+      previousSha: baseSha,
+      newSha: baseSha,
+      observedAtMs: scratch.clock.now(),
+    }),
+    calls: () => readLines<Call>(callsFile),
+    /** The attempt directories and worktrees that are left. */
+    leftovers: () => [
+      ...(existsSync(join(state, "attempts"))
+        ? readdirSync(join(state, "attempts"))
+        : []),
+      ...readdirSync(at("clone", ".git")).filter(
+        (each) => each === "worktrees",
+      ),
+    ],
+    /** Offer the work in storage and on the feed. */
+    async offer(edit: { offerId?: string; evaluation?: number } = {}) {
+      await offerWork(host, edit);
+      const { offerId = OFFER, evaluation = 1 } = edit;
+      const offer: Omit<Offer, "streamSeq"> = {
+        offerId,
+        workId: "work",
+        repo: REPO,
+        actionKind: "pickup",
+        target,
+        evidenceRevision: 1,
+        evaluationGeneration: evaluation,
+        grantRevision: host.state.current().grantRevision,
+        offerExpiresAtMs: scratch.clock.now() + 60_000,
+      };
+      feed.push("work.offered", offer);
+      return { ...offer, streamSeq: 1 };
+    },
+    async [Symbol.asyncDispose]() {
+      // With a failed test these say how far the host came.
+      for (const index of started.keys())
+        console.error(readFileSync(at(`events-${index}.jsonl`), "utf8"));
+      for (const child of started) {
+        child.kill("SIGKILL");
+        await child.exited;
+      }
+      await hub[Symbol.asyncDispose]();
+      scratch[Symbol.dispose]();
+    },
+  };
+}
+
+export const digestOfText = (text: string) =>
+  `sha256:${createHash("sha256").update(text).digest("hex")}`;
