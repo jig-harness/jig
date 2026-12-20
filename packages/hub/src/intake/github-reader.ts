@@ -28,6 +28,7 @@ import {
   againstBaseTip,
   comparisonMoved,
   readReadiness,
+  reviewPoints,
 } from "./github-readiness.ts";
 import {
   answerErrors,
@@ -285,6 +286,7 @@ class PullRead {
             ...facts,
             pullReadiness: {
               ...this.#readiness,
+              points: reviewPoints(found.item, this.threads.nodes),
               threadsComplete:
                 !this.#multiplePages && this.#readiness.threadsComplete,
             },
