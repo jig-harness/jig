@@ -442,9 +442,16 @@ describe("a run that jig run started", () => {
   });
 
   test("is refused when that repository is another one by now", async () => {
-    const proof = (await launched())
-      .replace(".jig-hub", "x")
-      .replace("9001 acme app", "9002 acme app");
+    const proof = JSON.stringify(
+      (JSON.parse(await launched()) as [string, string][]).map(
+        ([id, identity]) => [
+          id,
+          identity
+            .replace(".jig-hub", "x")
+            .replace('"ownerId":9001', '"ownerId":9002'),
+        ],
+      ),
+    );
     install({ [LAUNCH_PROOF]: proof });
     expect(await runs(["git", "push"])).toContain("is not what it was");
     install({ [LAUNCH_PROOF]: "{" });
@@ -479,12 +486,24 @@ describe("which commands publish", () => {
       ]);
   });
 
-  test("help and a version are read, and not when they are an option's value", () => {
-    expect(publishes("gh", "stack", "--version")).toBeNull();
-    expect(publishes("gh", "pr", "comment", "--help")).toBeNull();
+  test("help and a version are governed like every other unrecognised command", () => {
+    expect(publishes("gh", "stack", "--version")).not.toBeNull();
+    expect(publishes("gh", "pr", "comment", "--help")).not.toBeNull();
     expect(
       publishes("gh", "pr", "comment", "3", "--body", "--help"),
     ).not.toBeNull();
+  });
+
+  test("a push with an explicit repository option does not mistake its refspec for a remote", () => {
+    expect(
+      publishes("git", "push", "--repo", "origin", "HEAD:main")?.destination,
+    ).toBe("origin");
+  });
+
+  test("a later absolute -C directory replaces an earlier one", () => {
+    expect(publishes("git", "-C", "first", "-C", "/second", "push")?.cwd).toBe(
+      "/second",
+    );
   });
 
   test("a method or a repository given twice hides nothing", () => {
@@ -515,5 +534,24 @@ describe("which commands publish", () => {
         }),
       })?.nodes,
     ).toEqual(["I_1", "LA_2", "LA_1"]);
+  });
+
+  test("collects every inline node ID in a mutation list", () => {
+    expect(
+      publishes(
+        "gh",
+        "api",
+        "graphql",
+        "-f",
+        'query=mutation { update(input: { issueIds: ["I_1", "I_2"] }) { x } }',
+      )?.nodes,
+    ).toEqual(["I_1", "I_2"]);
+  });
+
+  test("refuses REST routes with a repository placeholder", () => {
+    expect(
+      publishes("gh", "api", "-X", "PATCH", "repos/{owner}/other/issues/1")
+        ?.unreadable,
+    ).toContain("unresolved repository placeholder");
   });
 });

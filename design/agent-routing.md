@@ -31,7 +31,9 @@ derives the route from the rules alone. The
 derivation and the complexity tiers ([build order](#build-order) steps 1
 and 2) are built, of step 4 the known-families list, `routing.family_tiers`
 and the loader's checks, and of step 5 the forwarding in dispatched passes behind a declared
-`routing` section; the rest is not.
+`routing` section; the rest is not. References below to `jig dispatch`, its
+pickup admission, and `route: rules` describe the frozen `main` release; this
+branch has no dispatcher producer for them.
 It builds on the agent selection that exists
 (`packages/harness/src/skills/do-item/determine_agent.ts`) and on the
 [work type](../GLOSSARY.md) derivation of item 27

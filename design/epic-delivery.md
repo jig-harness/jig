@@ -24,7 +24,9 @@ through acceptance closure without replacing the dispatcher's scheduling,
 parallelism, or merge guards.
 
 This is the design of [plan.md](plan.md) item 61. Nothing in its build order is
-built yet. Existing pieces it builds on:
+built yet. The `plugin/dispatch/` paths below belong to the frozen `main`
+release; they document the former integration boundary, not files an
+implementer can use on this branch. Existing pieces it builds on:
 
 - the verdict and waiver reader in `plugin/shared/epic-closure.ts`
   (`epicChildCensus`, `newestEpicVerdict`, `hasEpicWaiver`), repository

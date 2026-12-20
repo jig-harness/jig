@@ -174,10 +174,14 @@ function nodesIn(value: unknown, name = ""): string[] {
     : [];
 }
 
-/** The string values written inside a document in place of a variable: `threadId: "PRRT_1"`. */
+/** The string values written inside a document in place of a variable. */
 const inlineNodes = (document: string): string[] =>
-  [...document.matchAll(/\b(\w*ids?)\s*:\s*\[?\s*"([^"\\\n]+)"/gi)].flatMap(
-    ([, name = "", id = ""]) => (namesNode(name) ? [id] : []),
+  [
+    ...document.matchAll(/\b(\w*ids?)\s*:\s*(\[[^\]]*\]|"[^"\\\n]+")/gi),
+  ].flatMap(([, name = "", value = ""]) =>
+    !namesNode(name)
+      ? []
+      : [...value.matchAll(/"([^"\\\n]+)"/g)].map(([, id = ""]) => id),
   );
 
 /** What a GraphQL request publishes: nothing for a query. */
@@ -274,11 +278,6 @@ function apiMethod(args: readonly string[]): string {
 
 const READ_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
 
-/** Whether a `gh` run only prints its help or its version: the word ends it and is no option's value. */
-const onlyDescribes = (args: readonly string[]): boolean =>
-  ["--help", "--version"].includes(args.at(-1) ?? "") &&
-  !args.at(-2)?.startsWith("-");
-
 /** What a `gh` run with `args` publishes, or `null` when it only reads. */
 function ghPublication(
   args: readonly string[],
@@ -289,7 +288,7 @@ function ghPublication(
     (arg, at) =>
       !arg.startsWith("-") && !["-R", "--repo"].includes(args[at - 1] ?? ""),
   );
-  if (command === "" || onlyDescribes(args)) return null;
+  if (command === "") return null;
   const named = flagValues(args, ["-R", "--repo"]);
   const repositories = [
     ...(named.length > 0 ? named : [env.GH_REPO ?? ""]),
@@ -323,8 +322,15 @@ export function restPublication(
       repositories,
       unreadable: "its route names no repository",
     };
-  // gh fills `{owner}/{repo}` from GH_REPO or the checkout.
-  const named = owner.startsWith("{") ? [] : [`${owner}/${name}`];
+  // A placeholder is resolved by gh from its runtime context. This guard does
+  // not have that parser, so it must not prove a different literal target.
+  if (owner.startsWith("{") || name.startsWith("{"))
+    return {
+      ...about,
+      repositories,
+      unreadable: "its route contains an unresolved repository placeholder",
+    };
+  const named = [`${owner}/${name}`];
   return { ...about, repositories: [...repositories, ...named] };
 }
 
@@ -345,6 +351,7 @@ const PUSH_VALUED = new Set([
   "--push-option",
   "--receive-pack",
   "--exec",
+  "--repo",
 ]);
 
 /** Whether one of git's own options sends a push somewhere the checkout's settings do not say. */
@@ -370,13 +377,15 @@ function gitOptions(args: readonly string[]) {
 
 /** Where `git push` with `args` sends: its first argument that is no option, else its `--repo`. */
 function pushDestination(args: readonly string[]): string | undefined {
+  const named = flagValues(args, ["--repo"]).at(-1);
+  if (named !== undefined) return named;
   for (let at = 0; at < args.length; at += 1) {
     const arg = args[at] ?? "";
     if (arg === "--") return args[at + 1];
     if (!arg.startsWith("-")) return arg;
     if (PUSH_VALUED.has(arg)) at += 1;
   }
-  return flagValues(args, ["--repo"]).at(-1);
+  return undefined;
 }
 
 /** The git commands that publish, and those that do when `push` is their own command. */
@@ -412,7 +421,19 @@ function gitPublication(args: readonly string[]): Publication | null {
     repositories: [],
     nodes: [],
     ...(destination === undefined ? {} : { destination }),
-    ...(directories.length === 0 ? {} : { cwd: directories.join("/") }),
+    ...(directories.length === 0
+      ? {}
+      : {
+          cwd: directories.reduce(
+            (entered, directory) =>
+              /^(?:[\\/]|[a-z]:)/i.test(directory)
+                ? directory
+                : entered === ""
+                  ? directory
+                  : `${entered}/${directory}`,
+            "",
+          ),
+        }),
     ...(moved
       ? { unreadable: "its own options say where its remotes are" }
       : {}),

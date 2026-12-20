@@ -2,7 +2,9 @@
 import { defaultGitRunner } from "../../../../../plugin/shared/change-areas/resolve.ts";
 
 function changedLineCount(diff: string): number {
-  return diff.split("\n").filter((line) => /^[+-][^+-]/.test(line)).length;
+  return diff
+    .split("\n")
+    .filter((line) => /^[+-]/.test(line) && !/^(\+\+\+|---)/.test(line)).length;
 }
 
 export function main([base, ...excludes]: string[]): number {

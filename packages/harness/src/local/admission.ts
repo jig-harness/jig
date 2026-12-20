@@ -103,9 +103,31 @@ export type Proof = Repository & {
 /** What a local run gives the tool it starts: what was proven of each repository, by its ID. */
 export const LAUNCH_PROOF = "JIG_LOCAL_RUN_PROOF";
 
-/** What must stay the same of a repository while a run goes on: its owner, its name and who proved it. */
-export const identityOf = ({ ownerId, owner, name, registry }: Proof): string =>
-  [ownerId, owner, name, registry].join(" ").toLowerCase();
+/** What must stay the same of a repository while a run goes on. */
+export const identityOf = ({
+  ownerId,
+  owner,
+  name,
+  registry,
+  defaultBranch,
+  parent,
+  heads,
+}: Proof): string =>
+  JSON.stringify({
+    ownerId,
+    owner: owner.toLowerCase(),
+    name: name.toLowerCase(),
+    registry: registry.toLowerCase(),
+    defaultBranch,
+    parent:
+      parent === undefined
+        ? null
+        : {
+            owner: parent.owner.toLowerCase(),
+            name: parent.name.toLowerCase(),
+          },
+    heads: [...(heads ?? [])].sort(),
+  });
 
 export const writtenProof = (proof: readonly Proof[]): string =>
   JSON.stringify(proof.map((each) => [String(each.id), identityOf(each)]));
