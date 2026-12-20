@@ -3,7 +3,7 @@
 // never a second one, whenever the program ends.
 import { strict as assert } from "node:assert";
 import { Database } from "bun:sqlite";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -140,6 +140,57 @@ test("results that arrive at the same moment share the repository's copy", async
   expect(host.reports.map(({ outcome }) => outcome)).not.toContain("refused");
   const waiting = openPublications(join(host.state, "publisher")).waiting();
   expect(waiting).toHaveLength(attempts.length);
+});
+
+test("protected files are those of the default branch while rounds run", async () => {
+  await using host = publisherScratch();
+  const { remote } = host;
+  const protect = (path: string) => {
+    mkdirSync(join(host.root, "clone", ".config"), { recursive: true });
+    return remote.commit(
+      ".config/jig.yaml",
+      `pull_requests: { merge: { protected_paths: ["${path}"] } }\n`,
+    );
+  };
+  const baseSha = protect("README.md");
+  remote.git("push", "--quiet", "origin", "main");
+  const round = replyingRound(host);
+  const proposal = host.propose(host.patch());
+  // An agent's branch may say that nothing is protected.
+  const headSha = protect("nothing");
+  remote.git("push", "--quiet", "origin", `HEAD:refs/heads/${BRANCH}`);
+  const attempts = Array.from({ length: 8 }, (_, index) => index + 1);
+  const all = Promise.withResolvers<void>();
+  const previews: unknown[] = [];
+  let reports = 0;
+  const publisher = host.start({
+    settings: { dashboardApproval: true },
+    report(result) {
+      if ("publicationPreview" in result)
+        previews.push(result.publicationPreview);
+      reports += 1;
+      if (reports === 2 * attempts.length) {
+        host.stop.abort();
+        all.resolve();
+      }
+      return all.promise;
+    },
+  });
+  await Promise.all(
+    attempts.flatMap((attempt) => [
+      publisher.publish(
+        host.request({ ...proposal, attempt }, { attempt, baseSha }),
+      ),
+      publisher.publish({
+        ...round,
+        claim: { ...round.claim, attempt: attempt + 100, baseSha: headSha },
+        proposal: { ...round.proposal, attempt: attempt + 100 },
+      }),
+    ]),
+  );
+  expect(previews).toHaveLength(attempts.length);
+  for (const preview of previews)
+    expect(preview).toMatchObject({ protectedFiles: ["README.md"] });
 });
 
 test("by default nothing is pushed until the owner approves exactly this", async () => {
@@ -381,8 +432,8 @@ test("a branch that exists is never moved", async () => {
   expect(host.forge.pulls).toEqual([]);
 });
 
-test("a round whose reply is refused has not done its work", async () => {
-  await using host = publisherScratch();
+/** A round that only answers a review thread. */
+function replyingRound(host: ReturnType<typeof publisherScratch>) {
   host.remote.git("push", "--quiet", "origin", `HEAD:refs/heads/${BRANCH}`);
   const replies = [{ threadId: "thread-1", threadRevision: 1, body: "Done." }];
   const text = JSON.stringify({ replies });
@@ -407,14 +458,27 @@ test("a round whose reply is refused has not done its work", async () => {
       { threadId: "thread-1", threadRevision: 1, disposition: "replied" },
     ],
   } as Proposal;
-  expect(
-    await host
-      .start(trusting)
-      .publish(
-        host.request(answer, { round: { prNumber: 41, branch: BRANCH } }),
-      ),
-  ).toEqual({ state: "failed", reason: "1 of 1 replies were refused" });
+  return host.request(answer, { round: { prNumber: 41, branch: BRANCH } });
+}
+
+test("a round whose reply is refused has not done its work", async () => {
+  await using host = publisherScratch();
+  const round = replyingRound(host);
+  expect(await host.start(trusting).publish(round)).toEqual({
+    state: "failed",
+    reason: "1 of 1 replies were refused",
+  });
   expect(host.effects.handOvers).toEqual(["forge.write"]);
+});
+
+test("Work cannot approve a round, whose replies it does not show", async () => {
+  await using host = publisherScratch();
+  const round = replyingRound(host);
+  host.onWait(() => host.stop.abort());
+  await host.start({ settings: { dashboardApproval: true } }).publish(round);
+  expect(host.reports).toMatchObject([{ approvalId: expect.any(String) }]);
+  expect(host.reports[0]).not.toHaveProperty("publicationPreview");
+  expect(host.effects.handOvers).toEqual([]);
 });
 
 test("a push that git sent twice, because its answer was lost, counts once", async () => {

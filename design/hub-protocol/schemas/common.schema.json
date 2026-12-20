@@ -985,6 +985,60 @@
         }
       },
       "additionalProperties": false
+    },
+    "publicationPreview": {
+      "type": "object",
+      "required": [
+        "digest",
+        "commit",
+        "title",
+        "body",
+        "files",
+        "protectedFiles"
+      ],
+      "properties": {
+        "digest": {
+          "$ref": "#/$defs/sha256Digest"
+        },
+        "commit": {
+          "$ref": "#/$defs/gitSha40"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true
+        },
+        "protectedFiles": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "maxItems": 50,
+          "uniqueItems": true
+        },
+        "diff": {
+          "type": "string",
+          "maxLength": 24576
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

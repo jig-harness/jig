@@ -145,6 +145,9 @@ export async function runHost(
   }
 
   function receive(events: Feed["events"]) {
+    for (const event of events)
+      if (event.kind === "work.publication.approved")
+        ports.publicationApproved?.(event);
     if (events.some(({ kind }) => kind !== "work.offered"))
       for (const { renewNow } of open) renewNow();
     const fresh = events.flatMap((event) =>

@@ -5,8 +5,12 @@ import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { type SkippedRunner, skippedRunners } from "./host.ts";
 import { roundState, type RoundView } from "./drive-rounds.ts";
+import {
+  openedPulls,
+  type PublicationWithApproval,
+  publicationOf,
+} from "./publication.ts";
 import { pullJudgment } from "./pull-readiness.ts";
-import { openedPulls, type Publication, publicationOf } from "./publication.ts";
 import { keptEvents } from "./source-history.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { itemLinks } from "./source-links.ts";
@@ -27,7 +31,7 @@ export interface WorkAttempt {
   /** The model its agent runs. Absent until the agent was started. */
   readonly model?: string;
   /** Absent until it has a result. */
-  readonly publication?: Publication;
+  readonly publication?: PublicationWithApproval;
 }
 
 export interface WorkItem {
@@ -109,10 +113,12 @@ export function workItemOperations(db: Queries, now: () => number) {
       granted_ms: bigint;
       terminal: string | null;
       proposal: string | null;
+      generation: bigint;
       model: string | null;
     }>(
       db,
       sql`SELECT attempt_no,host_id,expires_ms,granted_ms,terminal,proposal,
+          (SELECT generation FROM instance_root WHERE singleton=1) AS generation,
           (SELECT json_extract(e.target_body,'$.model') FROM effect AS e
             WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
               AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL LIMIT 1) AS model
@@ -121,7 +127,14 @@ export function workItemOperations(db: Queries, now: () => number) {
     );
     if (!row) return undefined;
     const number = storedInteger(row.attempt_no, "attempt.attempt_no", 1);
-    const publication = publicationOf(db, workId, number, row.proposal);
+    const publication = publicationOf(
+      db,
+      workId,
+      number,
+      row.proposal,
+      now(),
+      storedInteger(row.generation, "authority generation", 1),
+    );
     return {
       grantedAtMs: storedInteger(row.granted_ms, "attempt.granted_ms"),
       attempt: {

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { hubEffects } from "../effects/hub.ts";
 import { openEffectJournal } from "../effects/journal.ts";
 import { effectLedger } from "../effects/ledger.ts";
+import { workDecisions } from "../publisher/decisions.ts";
 import { createPublisher } from "../publisher/publish.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import { hubResults } from "../publisher/results.ts";
@@ -16,7 +17,10 @@ import type { HostHub } from "./hub.ts";
 import { pause } from "./lease.ts";
 import { roundOf } from "./round.ts";
 
-type Effects = Pick<HostPorts, "ledger" | "finish" | "refuses" | "over">;
+type Effects = Pick<
+  HostPorts,
+  "ledger" | "finish" | "refuses" | "over" | "publicationApproved"
+>;
 
 /** What the publisher needs to know of a claim. */
 function claimOf({ offer, grant }: Finished) {
@@ -63,6 +67,8 @@ export function hostEffects(
   const { instance: instanceId, state } = config;
   const settings = readSettings(config.publisherFile);
   readToken(settings.tokenFile);
+  if (settings.dashboardApproval) hub.enablePublicationEvents();
+  const decisions = workDecisions();
   const ledger = effectLedger({
     journal: openEffectJournal(
       join(state, `${instanceId}.effects.sqlite`),
@@ -110,6 +116,7 @@ export function hostEffects(
       },
     },
     report: hubResults(hub.client, hub.self),
+    dashboardDecision: decisions.of,
     now,
     sleep: (ms, signal = new AbortController().signal) => pause(ms, signal),
     waits: ({ workId, attempt }, cause) =>
@@ -122,7 +129,11 @@ export function hostEffects(
       settings.repositories.includes(repo)
         ? undefined
         : "The publisher's settings do not name the repository",
-    over: ({ workId, attempt }) => publisher.over({ workId, attempt }),
+    publicationApproved: decisions.approved,
+    over: ({ workId, attempt }) => {
+      decisions.over({ workId, attempt });
+      publisher.over({ workId, attempt });
+    },
     async finish(finished) {
       const claim = claimOf(finished);
       if (!claim) return;

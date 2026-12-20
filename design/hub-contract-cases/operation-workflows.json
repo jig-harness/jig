@@ -29,6 +29,8 @@
     "OP-SRC-02": ["skill:do-item", "skill:drive-pr"],
     "OP-VIEW-09": ["skill:operator"],
     "OP-VIEW-13": ["skill:operator"],
+    "OP-VIEW-19": ["skill:operator"],
+    "OP-VIEW-20": ["skill:operator"],
     "OP-VIEW-15": ["cli:dispatch capacity"],
     "OP-VIEW-01": ["skill:operator"],
     "OP-VIEW-02": ["skill:operator"],

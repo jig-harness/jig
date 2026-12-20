@@ -44,7 +44,10 @@ type Effects = (
   hub: ReturnType<typeof hostHub>,
   clock: HostClock,
   hostId: string,
-) => Pick<HostPorts, "ledger" | "finish" | "refuses" | "over">;
+) => Pick<
+  HostPorts,
+  "ledger" | "finish" | "refuses" | "over" | "publicationApproved"
+>;
 
 /** Take the agent's sign-in out of this process's environment, which git and
  * gh inherit. */
