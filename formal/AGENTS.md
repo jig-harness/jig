@@ -86,6 +86,33 @@ freshness (fails closed when `lake` is absent):
 JIG_REQUIRE_LEAN=1 bun tools/formal/check-formal.ts --check
 ```
 
+Replay the recorded Lean and Quint cases through the contract subject and the
+real storage, and prove each seeded fault is caught (test readiness only; no
+Hub handler exists):
+
+```sh
+bun tools/formal/check-hub-replay.ts
+bun tools/formal/check-hub-replay.ts --write   # after the cases or a guard change
+```
+
+The Quint side of those cases is [quint/replay/](quint/replay/hubAdmission.qnt),
+which restates the Lean transition: change both together. Its recorded answers
+are checked without Quint, and compared with a fresh Quint run on request:
+
+```sh
+bun tools/formal/generate-hub-replay.ts --check
+bun tools/formal/generate-hub-replay.ts --verify
+```
+
+After a case changes, regenerate the vectors, then the Quint recording, then the
+archive:
+
+```sh
+bun tools/formal/check-formal.ts --write
+bun tools/formal/generate-hub-replay.ts --write
+bun tools/formal/check-hub-replay.ts --write
+```
+
 Regenerate committed vectors after changing a Lean model or [Main.lean](Main.lean):
 
 ```sh
