@@ -1,15 +1,10 @@
 // Scope: what a viewer reads of the work of a whole Hub that no host has
 // joined, over its real listeners and through the harness's own client.
 import { strict as assert } from "node:assert";
-import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
-import { connectHub } from "../../packages/harness/src/hub/client.ts";
 import {
-  repoPartition,
   sourceItemOf,
-  trackerPartition,
-  type TrustedRead,
   workIdOf,
 } from "../../packages/hub/src/storage/index.ts";
 import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
@@ -19,7 +14,6 @@ import { workReadHandlers } from "../../packages/hub/src/viewer/work-reads.ts";
 import {
   enrollmentScratch,
   FRONT_SECRET,
-  openHub,
   type TestHub,
 } from "./hub-enrollment-fixture.ts";
 import {
@@ -27,108 +21,29 @@ import {
   asAlice,
   ask,
   bearer,
-  browser,
   frame,
   hello,
-  issue,
   refused,
   signIn,
   terms,
-  tokens,
 } from "./hub-viewer-requests.ts";
+import {
+  cliToken,
+  client,
+  FORGE,
+  HIDDEN,
+  ISSUE,
+  keepIssue,
+  keepPull,
+  MINUTE,
+  openWork,
+  PULL,
+  storeWork,
+  WIDGETS,
+} from "./hub-work-fixture.ts";
 
-const FORGE = "github.com";
-const WIDGETS = { repositoryId: "1001", repoId: "sample/widgets" };
-const SECRETS = { repositoryId: "1002", repoId: "sample/secrets" };
-const ISSUE = `issue:${FORGE}:1001:12`;
-const PULL = `pull:${FORGE}:1001:7`;
-const HIDDEN = `issue:${FORGE}:1002:3`;
 const HOST = "d".repeat(32);
-const MINUTE = 60_000;
 const DAY = 1_440 * MINUTE;
-const ACCEPTED = { ok: true, changed: true } as const;
-
-type Tracker = Extract<TrustedRead, { kind: "tracker" }>["observation"];
-
-async function keep(
-  { hub }: TestHub,
-  workId: string,
-  sourceUpdatedAtMs: number,
-  read: TrustedRead,
-) {
-  const ref = sourceItemOf(workId);
-  assert(ref);
-  const captured = hub.captureSourceTarget({
-    partition: ref.partition,
-    target: ref.item,
-  });
-  const reads = [read];
-  expect(
-    await hub.recordTrustedRead({
-      captured,
-      sourceUpdatedAtMs,
-      coverage: "complete",
-      reads,
-    }),
-  ).toEqual(ACCEPTED);
-}
-
-/** An issue as a trusted read found it. */
-async function keepIssue(
-  hub: TestHub,
-  workId: string,
-  atMs: number,
-  facts: Partial<Tracker> = {},
-) {
-  const [, , namespace = "", itemId = ""] = workId.split(":");
-  await keep(hub, workId, atMs, {
-    kind: "tracker",
-    ...(namespace === "unbound" ? {} : { verifiedRepositoryId: namespace }),
-    observation: {
-      sourceInstanceId: FORGE,
-      namespace,
-      itemId,
-      observedAtMs: atMs + 1,
-      state: "open",
-      title: `Issue ${itemId}`,
-      ...facts,
-    },
-  });
-}
-
-type Forge = Extract<TrustedRead, { kind: "forge" }>["observation"];
-
-/** The pull request as a trusted read found it, with this approval history. */
-async function keepPull(
-  hub: TestHub,
-  atMs: number,
-  history: Pick<NonNullable<Forge["approvalEvidence"]>, "coverage" | "events">,
-  facts: Partial<Forge> = {},
-) {
-  await keep(hub, PULL, atMs, {
-    kind: "forge",
-    repositoryId: WIDGETS.repositoryId,
-    observation: {
-      sourceInstanceId: FORGE,
-      repo: WIDGETS.repoId,
-      prNumber: 7,
-      observedAtMs: atMs,
-      headSha: "a".repeat(40),
-      baseSha: "b".repeat(40),
-      mergeableState: "clean",
-      state: "open",
-      unresolvedThreadCount: 1,
-      title: "Add a widget",
-      author: "person-1",
-      approvalEvidence: {
-        baseRef: "main",
-        forgeDecision: "review-required",
-        ...history,
-      },
-      ...facts,
-    },
-  });
-}
 
 /** One review, `number` milliseconds after a given time. */
 const review = (atMs: number, number: number) => ({
@@ -151,51 +66,6 @@ async function shownHistory(hub: TestHub) {
   };
   const { coverage, events } = approvalHistory;
   return { coverage, ids: events.map(({ eventId }) => eventId) };
-}
-
-async function openWork(scratch: ReturnType<typeof enrollmentScratch>) {
-  const hub = await openHub(scratch, "hub", {
-    repositories: [WIDGETS, SECRETS],
-  });
-  for (const { repositoryId } of [WIDGETS, SECRETS])
-    expect(
-      await hub.hub.addPartition(repoPartition(FORGE, repositoryId)),
-    ).toEqual(ACCEPTED);
-  expect(await hub.hub.addPartition(trackerPartition(FORGE))).toEqual(ACCEPTED);
-  const start = scratch.clock.now();
-  await keepIssue(hub, ISSUE, start - 3 * MINUTE, {
-    title: "Fix the widget",
-    issueLabels: ["bug"],
-    assignee: null,
-  });
-  await keepIssue(hub, HIDDEN, start - MINUTE, { title: "A secret" });
-  await keepPull(hub, start - 2 * MINUTE, { coverage: "unknown", events: [] });
-  await hub.admin.allowViewer(terms);
-  return hub;
-}
-
-async function cliToken(hub: TestHub) {
-  const issued = await tokens(
-    hub,
-    await browser(hub),
-    "issue",
-    issue("issue-cli"),
-  );
-  expect(issued.status).toBe(200);
-  return issued.payload.token;
-}
-
-/** The harness's own client, as `jig hub` opens it. */
-function client(hub: TestHub, token: string) {
-  const connection = connectHub(
-    {
-      JIG_HUB_URL: hub.listeners.feed?.origin ?? "",
-      JIG_HUB_TOKEN: token,
-    },
-    new AbortController().signal,
-  );
-  assert("client" in connection);
-  return connection.client;
 }
 
 const show = (
@@ -393,12 +263,6 @@ test("the list has one page of the newest open work and refuses what it cannot d
     expect(await list(hub, unserved)).toEqual(refused(400, "invalid-request"));
 });
 
-/** Rows that the tracks which offer, claim and end work will store. */
-function storeWork(hub: TestHub, run: (db: Database) => void) {
-  using db = new Database(hub.config.databasePath, { readwrite: true });
-  run(db);
-}
-
 test("a row says whether its work is offered, running, held, stopped or ended", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
@@ -570,13 +434,13 @@ test("a closed pull request whose old approval events were trimmed says that its
     hub,
     start,
     { coverage: "complete", events },
-    { state: "closed" },
+    { facts: { state: "closed" } },
   );
   expect(await shownHistory(hub)).toEqual({
     coverage: "complete",
     ids: ["review-1", "review-2"],
   });
-  const partition = repoPartition(FORGE, WIDGETS.repositoryId);
+  const partition = sourceItemOf(PULL)?.partition ?? "";
   while (true) {
     const step = await hub.hub.maintainMeasurements(partition);
     assert(step.ok);

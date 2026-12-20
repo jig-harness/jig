@@ -144,12 +144,7 @@ function removeCharges(tx: Queries, { partition, name, throughMs }: Purge) {
   for (const charge of covered) removeCharge(tx, charge);
 }
 
-function forgetAnswers(tx: Queries, { partition }: Purge) {
-  for (const table of ["query_row", "query_snapshot"])
-    tx.run(sql`DELETE FROM ${sql.raw(table)} WHERE p=${partition}`);
-}
-
-const FIRST = [withdrawTotals, forgetTrimmed, removeCharges, forgetAnswers];
+const FIRST = [withdrawTotals, forgetTrimmed, removeCharges];
 
 const positionOf = (row: Evidence): Position => [
   countedAt(row),

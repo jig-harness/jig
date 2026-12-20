@@ -456,6 +456,4 @@ export const MEASUREMENT_TABLES = [
   "trimmed_evidence",
   "measurement_progress",
   "measurement_erasure",
-  "query_snapshot",
-  "query_row",
 ];

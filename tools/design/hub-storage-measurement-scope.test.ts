@@ -176,9 +176,6 @@ test("a narrowed grant hides the removed scope in rows and totals at once", asyn
   expect(spend(m, wide)).toEqual(dollars(2));
   for (const seen of ["beta-run", "beta-rules"])
     expect(JSON.stringify(rows(m, wide))).toContain(seen);
-  f.db.run(`INSERT INTO query_snapshot
-      VALUES ('work','person',${wide.grantRevision},'digest','cli','measure','query',1,'[]',9)`);
-  f.db.run("INSERT INTO query_row VALUES ('work',1,'a','b','beta')");
 
   const narrow = await m.grantReader(NARROW);
   const query = {
@@ -198,8 +195,6 @@ test("a narrowed grant hides the removed scope in rows and totals at once", asyn
   expect(hub.measurementTotals(narrow, query)).toMatchObject({
     covers: NARROW,
   });
-  for (const table of ["query_snapshot", "query_row"])
-    expect(f.db.query(`SELECT * FROM ${table}`).all()).toEqual([]);
 
   // Stored totals answer within the same bounds as the evidence did.
   m.clock.ms += DAY;
