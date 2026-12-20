@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 /** Review setup and policy execution without depending on the caller's shell. */
+import { skillArgv } from "../../../shared/skill-program.ts";
 import {
   existsSync,
   mkdtempSync,
@@ -639,11 +640,11 @@ function printFiles(state: Session): void {
 }
 async function locateRules(state: Session): Promise<void> {
   process.stdout.write(
-    await policy(
-      state,
-      resolve(import.meta.dir, "../../adr/scripts/locate.ts"),
-      [],
-    ),
+    await call(skillArgv("adr", "locate"), {
+      cwd: state.baseTree,
+      env: policyEnvironment(state),
+      reapGroup: true,
+    }),
   );
 }
 async function configuration(state: Session, args: string[]): Promise<void> {

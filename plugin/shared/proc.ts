@@ -55,7 +55,11 @@ import { fail } from "./cli.ts";
 import { traceEnv, traceGhRunner, traceRunner } from "./trace.ts";
 import { errnoCode, JigError } from "./errors.ts";
 import { detachedTreeRecord } from "./driven-tree.ts";
-import type { OutboundFailure } from "./outbound/failure.ts";
+import { type OutboundFailure, outboundFailure } from "./outbound/failure.ts";
+import {
+  guardedRunner,
+  type PublicationRefusal,
+} from "./outbound/publication.ts";
 
 /**
  * Validate a timeout environment variable the way `gh-deadline.sh` did: unset
@@ -501,7 +505,10 @@ if (!cancellation.handlerRegistered) {
  * says so directly instead: `spawnFailed`. Read that, never the
  * code, when the question is whether a child existed at all.
  */
-export const run = traceRunner<RunResult, RunOptions>(runProcess, {});
+export const run = traceRunner<RunResult, RunOptions>(
+  guardedRunner(runProcess, unpublishedRun),
+  {},
+);
 
 /**
  * `gh` with the GH_CALL_TIMEOUT deadline — the `gh_call` of the bash lib.
@@ -519,6 +526,11 @@ export const ghCall = traceGhRunner<RunResult, RunOptions>(
   heldRun,
   true,
 );
+
+/** What a run the publication guard refuses answers: a failed run that started nothing, the refusal its error output. */
+export function unpublishedRun(refusal: PublicationRefusal): RunResult {
+  return heldRun(outboundFailure("unauthorized", refusal.reason));
+}
 
 /** What a `gh` call this run holds answers: a failed run that sent nothing, its error output the failure's reason. */
 export function heldRun(failure: OutboundFailure): RunResult {

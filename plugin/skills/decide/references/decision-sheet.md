@@ -43,7 +43,7 @@ applies the rule, so do not judge it by eye. `<skill-dir>` is the directory of
 the `decide` skill (`${CLAUDE_SKILL_DIR}` in `SKILL.md`):
 
 ```bash
-bun "<skill-dir>/scripts/decision-sheet/decision-sheet.ts" trigger --facets technical,product --options 4
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide decision-sheet trigger --facets technical,product --options 4
 # {"sheet":true,"reasons":["2 stakeholder facets","a call with 4 options"]}
 ```
 
@@ -64,7 +64,7 @@ working copy in `.context/decide/<stem>/decision.json` (keep `.context/`
 out of version control), where `<stem>` is the issue key's file name: the
 key itself on Linear (`ENG-123`), `issue-123` for `#123` on GitHub Issues.
 The rendered sheet embeds the source, so the attachment is the durable
-copy. The typed shape is `scripts/decision-sheet/source.ts`. Its validator rejects unknown fields, so
+copy. The typed shape is [`source.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/decide/decision-sheet/source.ts). Its validator rejects unknown fields, so
 a misspelt field fails loudly instead of dropping a claim.
 
 | Field | What it holds |
@@ -169,7 +169,7 @@ pick for a ruled call.
 To turn a sheet's call into a drive's JSON park, select the call by its id:
 
 ```bash
-bun "<skill-dir>/../../shared/command.ts" --stdout-file .context/scratch/park.json -- bun "<skill-dir>/scripts/decision-sheet/decision-sheet.ts" park .context/decide/<stem>/decision.json --call a
+bun "<skill-dir>/../../shared/command.ts" --stdout-file .context/scratch/park.json -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide decision-sheet park .context/decide/<stem>/decision.json --call a
 ```
 
 The command writes a checked `parked-decision/v1` document. It uses the call's
@@ -182,8 +182,8 @@ same class. The `parkFromSheet(source, callId, context)` API also accepts
 explicit steps, already-done text and a sheet URL in its optional context.
 
 ```bash
-bun "<skill-dir>/scripts/decision-sheet/decision-sheet.ts" render .context/decide/<stem>/decision.json --require-fresh
-bun "<skill-dir>/scripts/ste-lint/ste-lint.ts" .context/decide/<stem>/<stem>-comment.md .context/decide/<stem>/<stem>-elaboration.md
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide decision-sheet render .context/decide/<stem>/decision.json --require-fresh
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide ste-lint .context/decide/<stem>/<stem>-comment.md .context/decide/<stem>/<stem>-elaboration.md
 ```
 
 `render` takes `--template compact|document` and defaults to `document`.
@@ -280,7 +280,7 @@ and pass it whole: its `attachment` fields name the sheet's path, file name,
 media type, size, title and subtitle, and `replace: true`.
 
 1. Render with the summary saved:
-   `bun "<skill-dir>/../../shared/command.ts" --stdout-file .context/decide/<stem>/summary.json -- bun "<skill-dir>/scripts/decision-sheet/decision-sheet.ts" render .context/decide/<stem>/decision.json --require-fresh`
+   `bun "<skill-dir>/../../shared/command.ts" --stdout-file .context/decide/<stem>/summary.json -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide decision-sheet render .context/decide/<stem>/decision.json --require-fresh`
    (with `--template` as above).
 2. Attach it:
    `bun "<skill-dir>/../do-item/scripts/tracker.ts" attach "<KEY>" --input .context/decide/<stem>/summary.json`.
@@ -342,9 +342,9 @@ the canonical outcome. Then make the sheet show the ruling:
    `.context/decide/<stem>/<stem>-decision-sheet.html`, with the `template`
    command below, and go on to step 3. Otherwise create `.context/decide/<stem>/`
    with the file-writing tool first, then save the extracted source:
-   `bun "<skill-dir>/../../shared/command.ts" --stdout-file .context/decide/<stem>/decision.json -- bun "<skill-dir>/scripts/decision-sheet/decision-sheet.ts" extract current.html`.
+   `bun "<skill-dir>/../../shared/command.ts" --stdout-file .context/decide/<stem>/decision.json -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide decision-sheet extract current.html`.
    Then read the layout of the posted sheet:
-   `bun "<skill-dir>/scripts/decision-sheet/decision-sheet.ts" template current.html`.
+   `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide decision-sheet template current.html`.
    It prints `compact` or `document`.
 3. Add `ruling` to the call that was decided:
    `{ "option": "<id>", "recordUrl": "<link to the human-decided comment>", "ruledAt": "YYYY-MM-DD" }`.
@@ -363,13 +363,13 @@ disappears once every call is ruled.
 
 ## What the renderer guarantees
 
-The tests in `__tests__/` (`decision-sheet.test.ts`,
+The [tests](https://github.com/jig-harness/jig/tree/main/tools/packages/harness/decide) (`decision-sheet.test.ts`,
 `decision-sheet-document.test.ts` and the browser test below) pin each of
 these:
 
 - **No claim absent from the source.** Every word on the sheet comes from
   the source or from the fixed label table in
-  `scripts/decision-sheet/labels.ts`. A label names a slot and states no
+  [`labels.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/decide/decision-sheet/labels.ts). A label names a slot and states no
   fact.
 - **Self-contained.** No external font, script, stylesheet or image. The
   embedded source is an inert `application/json` block, and every text field
@@ -382,14 +382,14 @@ these:
   sheet, every call is a section of one page, behind a call index.
 - **The compact layout is stable.** Its output for a source without
   reference tokens is byte-identical to a stored copy
-  (`__tests__/fixtures/decision-sheet/pilot.compact.html.txt`), so a change
+  (the fixture `decision-sheet/pilot.compact.html.txt`), so a change
   made for the document layout cannot alter it.
 - **References are explicit.** No pattern over prose links an option or a call.
 - **Pilot parity.** The pilot fixture
-  (`__tests__/fixtures/decision-sheet/pilot.json`) renders every claim of the
+  (`decision-sheet/pilot.json`) renders every claim of the
   stored pilot sheet.
 - **Contrast.** The colours are the sheet kit's own neutral palette
-  (`scripts/sheet-kit/html.ts` and `css.ts`). The outcome colours meet the
+  (`html.ts` and `css.ts` of the [sheet kit](https://github.com/jig-harness/jig/tree/main/packages/harness/src/skills/decide/sheet-kit)). The outcome colours meet the
   4.5:1 text contrast minimum of the Web Content Accessibility Guidelines
   against white. On the document sheet, every text on a tint meets that
   minimum: the ink on each outcome tile is darker than a mid-lightness step of the same
@@ -409,11 +409,9 @@ these:
 The reading system of the `document` layout is not specific to decisions:
 the frame, cited claims in the margin, terms in place, issue links, the top
 bar, print, escaping, the validator primitives and the freshness guard. It
-lives in `scripts/sheet-kit/`, and the explainer sheet of
+lives in [`sheet-kit/`](https://github.com/jig-harness/jig/tree/main/packages/harness/src/skills/decide/sheet-kit) of the [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), and the explainer sheet of
 [`/jig:explain`](../../explain/SKILL.md) uses it too. There is one copy:
-`explain` imports it by a relative path (`../../decide/scripts/sheet-kit/`),
-because the skills ship together in one plugin and a sibling skill's
-directory is always beside this one. A change to the kit changes both sheet
+both skills' scripts ship in one program. A change to the kit changes both sheet
 genres at once; run both skills' tests.
 
 The decision stylesheet and script interleave kit fragments and decision

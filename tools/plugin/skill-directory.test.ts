@@ -34,8 +34,7 @@ beforeAll(() => {
   scratch = fs.realpathSync.native(
     fs.mkdtempSync(join(tmpdir(), "jig-skill-dir-")),
   );
-  const home = join(scratch, "home");
-  fs.mkdirSync(home);
+  const home = fs.mkdtempSync(join(scratch, "no-harness-"));
   Object.assign(env, { HOME: home, USERPROFILE: home });
   writeWorkingArtifact(root, join(scratch, "artifact"));
   fs.renameSync(join(scratch, "artifact", "plugin"), join(scratch, "cache"));
@@ -58,35 +57,31 @@ test("every path a skill writes under its directory exists in the plugin copy", 
   expect(missing).toEqual([]);
 });
 
-test("a skill command runs from the plugin copy once its directory is filled in by hand", () => {
+test("a skill's harness command starts the plugin copy's launcher once its directory is filled in by hand", () => {
   const dir = join(cache, "code-stats");
   const line = fs
     .readFileSync(join(dir, "SKILL.md"), "utf8")
     .split("\n")
-    .find((l) =>
-      l.startsWith(`bun "${variable}/scripts/code-stats.ts" --json`),
-    );
+    .find((l) => l.includes(" -- skill code-stats code-stats --json"));
   expect(line).toBeDefined();
-  const consumer = join(scratch, "consumer");
-  fs.mkdirSync(consumer);
-  fs.writeFileSync(join(consumer, "README.md"), "# Shop\n");
-  for (const args of [
-    ["init", "-q"],
-    ["add", "-A"],
-  ]) {
-    const git = spawnSync("git", ["-C", consumer, ...args], { env });
-    expectSpawnExit({ ...git, exitCode: git.status }, 0);
-  }
-  const [, script, rest = ""] = (line as string)
-    .replace(variable, dir)
-    .replace(/\s+#.*$/, "")
-    .match(/^bun "([^"]+)"(.*)$/) as string[];
+  const [, launcher = "", rest = ""] =
+    (line ?? "")
+      .replace(variable, dir)
+      .replace(/\s+#.*$/, "")
+      .match(/^bun "([^"]+)"(.*)$/) ?? [];
+  const home = join(scratch, "no-harness");
+  fs.mkdirSync(home);
   const run = spawnSync(
     process.execPath,
-    [script as string, ...rest.trim().split(/\s+/)],
-    { cwd: consumer, env, encoding: "utf8" },
+    [launcher, ...rest.trim().split(/\s+/)],
+    {
+      cwd: home,
+      env: { ...env, HOME: home, JIG_HOME: join(home, ".jig") },
+      encoding: "utf8",
+    },
   );
-  expectSpawnExit({ ...run, exitCode: run.status }, 0);
-  const report = JSON.parse(run.stdout);
-  expect(report.totals.files).toBe(1);
+  // No harness is installed for this home, so the launcher runs nothing.
+  expectSpawnExit({ ...run, exitCode: run.status }, 4);
+  expect(run.stdout).toBe("");
+  expect(run.stderr).toContain("harness");
 });

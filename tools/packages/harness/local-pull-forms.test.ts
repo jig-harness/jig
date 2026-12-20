@@ -187,3 +187,89 @@ describe("do-item", () => {
     );
   });
 });
+
+describe.each([
+  "plan-epic",
+  "accept-epic",
+  "work-batch",
+  "file-issue",
+  "decide",
+  "explain",
+  "jig",
+] as const)("%s", (workflow) => {
+  test("reads the item it names, and refuses one that does not answer", async () => {
+    expect((await outcome(estate, workflow, ["#12"])).reason).toBe("starts");
+    estate.absent.add(12);
+    expect((await outcome(estate, workflow, ["#12"])).reason).toContain(
+      "issue 12 cannot be read",
+    );
+  });
+
+  test("still proves an address or owner/repo#N in its words", async () => {
+    for (const text of [
+      "see https://github.com/acme/secret/issues/3",
+      "see acme/secret#3",
+    ])
+      expect((await outcome(estate, workflow, [text])).reason).toContain(
+        "github.com/acme/secret",
+      );
+  });
+});
+
+test("the budget and the limit of work-batch are no items", async () => {
+  estate.absent.add(8);
+  expect(await outcome(estate, "work-batch", ["#12", "--budget", "8"])).toEqual(
+    { reason: "starts", args: ["#12", "--budget", "8"] },
+  );
+  expect((await outcome(estate, "work-batch", ["#12", "8"])).reason).toContain(
+    "issue 8 cannot be read",
+  );
+});
+
+describe.each([
+  "audit",
+  "priorities",
+  "adr",
+  "docs",
+  "code-stats",
+  "descar",
+  "design-brief-builder",
+  "red-team",
+  "orchestrate",
+] as const)("%s", (workflow) => {
+  test("keeps the skill's own arguments as they are", async () => {
+    for (const args of [
+      [],
+      ["origin/main"],
+      ["src/app", "App.Web/Pages/Home.cs", "--tier=2"],
+      ["12345678"],
+      ["--branch", "feature/x"],
+    ])
+      expect(await outcome(estate, workflow, args)).toEqual({
+        reason: "starts",
+        args,
+      });
+  });
+
+  test("proves the pull request it names, head included", async () => {
+    for (const args of [["#3"], ["--pr", "3"], ["--pr=3"]]) {
+      estate.heads.delete(3);
+      expect((await outcome(estate, workflow, args)).reason).toBe("starts");
+      estate.heads.set(3, "acme/secret");
+      expect((await outcome(estate, workflow, args)).reason).toContain(
+        "github.com/acme/secret",
+      );
+    }
+  });
+
+  test("still proves an address or owner/repo#N", async () => {
+    for (const text of [
+      "https://github.com/acme/secret/pull/3",
+      "github.com/acme/secret/pull/3",
+      "acme/secret#3",
+    ])
+      expect((await outcome(estate, workflow, [text])).reason).toContain(
+        "github.com/acme/secret",
+      );
+  });
+});

@@ -1,14 +1,17 @@
-import { facetPolicy } from "../../work-batch/__tests__/helpers.ts";
+import { facetPolicy } from "../../../../tools/packages/harness/work-batch/helpers.ts";
 import {
   batchScreenAllowance,
   readPool,
   toLabellingGaps,
-} from "../../work-batch/scripts/lib/gaps.ts";
-import { eligibilityReport } from "../../work-batch/scripts/candidates.ts";
+} from "../../../../packages/harness/src/skills/work-batch/lib/gaps.ts";
+import { eligibilityReport } from "../../../../packages/harness/src/skills/work-batch/candidates.ts";
 import { describe, expect, it } from "bun:test";
-import { parsePoolIssues } from "../../work-batch/scripts/lib/pool-input.ts";
-import { pacedWriter } from "../../file-issue/scripts/lib/pace.ts";
-import { sweep, sweepLines } from "../../file-issue/scripts/lib/sweep.ts";
+import { parsePoolIssues } from "../../../../packages/harness/src/skills/work-batch/lib/pool-input.ts";
+import { pacedWriter } from "../../../../packages/harness/src/skills/file-issue/lib/pace.ts";
+import {
+  sweep,
+  sweepLines,
+} from "../../../../packages/harness/src/skills/file-issue/lib/sweep.ts";
 import { checkedTracker } from "../../../shared/tracker/facets/complete.ts";
 import { JIG_TAXONOMY } from "./github-fixtures.ts";
 import { TYPES } from "./jira-facet-fixtures.ts";

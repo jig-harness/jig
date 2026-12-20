@@ -6,3 +6,9 @@ process.env.JIG_REVIEW_TRIAGE_CONFIG = join(
   "fixtures",
   "review-triage.yaml",
 );
+// The skills' scripts start each other through the harness: here, its source
+// without the publication guard (skill-program.ts).
+process.env.JIG_TEST_SKILL_PROGRAM = join(
+  import.meta.dirname,
+  "../../../../tools/packages/harness/skill-program.ts",
+);

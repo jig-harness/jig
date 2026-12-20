@@ -20,10 +20,7 @@ import { testReach } from "./test-reach.ts";
 
 test("on Jig's catalog an isolated plugin sub-area stays in the area profile without triggering website or drive-pr", () => {
   for (const [file, ownDir] of [
-    [
-      "plugin/skills/plan-epic/scripts/plan-epic.ts",
-      "./plugin/skills/plan-epic/",
-    ],
+    ["packages/harness/src/skills/plan-epic/plan-epic.ts", "./tools/packages/"],
     ["plugin/skills/fix-ci/scripts/parse-log.ts", "./plugin/skills/fix-ci/"],
     ["plugin/skills/followup/scripts/followup.ts", "./plugin/skills/followup/"],
   ] as const) {

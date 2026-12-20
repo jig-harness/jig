@@ -119,7 +119,7 @@ test("on Jig's catalog changes to the catalog or test-selection code run the ful
 
 test("on Jig's catalog an unmatched file, or code no own tests cover, runs every shard and every separate suite", () => {
   expect(
-    testLegs("plugin/skills/explain/scripts/sheet.ts", "stray-file.xyz"),
+    testLegs("packages/harness/src/skills/explain/sheet.ts", "stray-file.xyz"),
   ).toEqual(wholeSuite);
   expect(testLegs("plugin/jig.ts")).toEqual(wholeSuite);
   expect(testLegs("package.json")).toEqual(wholeSuite);

@@ -44,6 +44,7 @@ import {
   statusClass,
 } from "../outbound/failure.ts";
 import { guarded } from "../outbound/hold.ts";
+import { publicationRefusal } from "../outbound/publication.ts";
 import { retryRead } from "../outbound/retry.ts";
 import {
   operationName,
@@ -504,6 +505,18 @@ function cutShort(
   throw err;
 }
 
+/** Throws why a mutation may not be published, as the guard of this process says (`outbound/publication.ts`). */
+async function assertPublishable(): Promise<void> {
+  const refusal = await publicationRefusal({
+    system: LINEAR,
+    act: "Linear GraphQL",
+    repositories: [],
+    nodes: [],
+  });
+  if (refusal !== null)
+    throw new LinearApiError(refusal.reason, null, "unauthorized");
+}
+
 /**
  * One call: a query sent once more after a failure that may clear (`retryRead`),
  * a mutation once, both inside one `LINEAR_TIMEOUT_MS` deadline, through the
@@ -515,6 +528,7 @@ async function call(
   signal: AbortSignal | undefined,
 ): Promise<unknown> {
   if (cancelled(signal)) throw abortedError(signal);
+  if (isMutation(query)) await assertPublishable();
   const deadline = AbortSignal.timeout(LINEAR_TIMEOUT_MS);
   const bound =
     signal === undefined ? deadline : AbortSignal.any([deadline, signal]);

@@ -41,6 +41,11 @@ Run every command from the root of the repository you are measuring. Never
 `cd` into the skill directory: the script finds the repository and its
 configuration from the working directory (or `JIG_CONSUMER_ROOT`).
 
+A `skill …` command runs in the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
+exit `4` with a message from the launcher means that the harness is not
+installed or not verified, and nothing ran: report it, with the remedy it names.
+
 ## When to use it
 
 - Someone asks how big the repository is, what it is made of, the test to
@@ -56,10 +61,10 @@ or parse the code.
 ## Commands
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/code-stats.ts"                    # terminal summary
-bun "${CLAUDE_SKILL_DIR}/scripts/code-stats.ts" --json             # aggregates as JSON
-bun "${CLAUDE_SKILL_DIR}/scripts/code-stats.ts" --html [out.html]  # interactive report
-bun "${CLAUDE_SKILL_DIR}/scripts/code-stats.ts" --explain <path> [--json]
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill code-stats code-stats                    # terminal summary
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill code-stats code-stats --json             # aggregates as JSON
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill code-stats code-stats --html [out.html]  # interactive report
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill code-stats code-stats --explain <path> [--json]
 ```
 
 `--top N` sets how many modules the terminal summary lists (15).

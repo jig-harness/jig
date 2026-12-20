@@ -55,7 +55,7 @@ exclude_pathspecs:
 high_risk_path_patterns:
   - source: '^plugin/\.claude-plugin/'
   - source: '^plugin/\.codex-plugin/'
-  - source: '^plugin/skills/audit/scripts/'
+  - source: '^packages/harness/src/skills/audit/'
   - source: '^plugin/skills/audit/config-schema\.yaml$'
   - source: '^plugin/skills/audit/references/methodology\.md$'
   - source: '^plugin/skills/audit/references/survey-prompts/'

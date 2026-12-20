@@ -51,10 +51,12 @@ import {
   spawnOrFailure,
   readTimeoutEnv,
   registerRunCancellation,
+  unpublishedRun,
   writeChildInput,
 } from "../proc.ts";
 import { detachedTreeRecord } from "../driven-tree.ts";
 import type { OutboundFailure } from "../outbound/failure.ts";
+import { guardedRunner } from "../outbound/publication.ts";
 import { fail, testPacing } from "./cli.ts";
 import { currentMs } from "../time.ts";
 
@@ -701,7 +703,10 @@ const sleep = (ms: number): Promise<void> =>
  * says so directly instead: `spawnFailed`. Read that, never the
  * code, when the question is whether a child existed at all.
  */
-export const run = traceRunner<RunResult, RunOptions>(runProcess, {});
+export const run = traceRunner<RunResult, RunOptions>(
+  guardedRunner(runProcess, unpublishedRun),
+  {},
+);
 
 function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
   return new Promise((resolve) => {

@@ -14,8 +14,8 @@ finished) and lists the documents the project should have and lacks.
 ## The pass
 
 ```sh
-bun "<skill-dir>/scripts/docs.ts"            # text, findings grouped by file
-bun "<skill-dir>/scripts/docs.ts" --json     # the same report, schema docs-report/v1
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill docs docs            # text, findings grouped by file
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill docs docs --json     # the same report, schema docs-report/v1
 ```
 
 Run it from the repository's root. It runs, in order:
@@ -72,18 +72,17 @@ give the wiring per CI provider and hook manager.
 
 | Gate | README |
 |------|--------|
-| Frontmatter check, with its YAML subset and path-scoped rules | [scripts/frontmatter-check/](scripts/frontmatter-check/README.md) |
-| Index generator, orphan report and freshness check | [scripts/index/](scripts/index/README.md) |
-| Stale `last_updated` gate | [scripts/stale-last-updated/](scripts/stale-last-updated/README.md) |
-| Sticky date stamping for generators | [scripts/stamp/](scripts/stamp/README.md) |
-| De-scarring lint | [scripts/scar-lint/](scripts/scar-lint/README.md) |
-| Deferral references, static and live | [scripts/deferral-references/](scripts/deferral-references/README.md) |
+| Frontmatter check, with its YAML subset and path-scoped rules | [frontmatter-check/](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/docs/frontmatter-check/README.md) |
+| Index generator, orphan report and freshness check | [index/](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/docs/index/README.md) |
+| Stale `last_updated` gate | [stale-last-updated/](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/docs/stale-last-updated/README.md) |
+| Sticky date stamping for generators | [stamp/](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/docs/stamp/README.md) |
+| De-scarring lint | [scar-lint/](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/docs/scar-lint/README.md) |
+| Deferral references, static and live | [deferral-references/](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/docs/deferral-references/README.md) |
 
-They share one frontmatter reader, `scripts/lib/docs.ts`, which reads a
+They share one frontmatter reader, [`docs.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/docs/lib/docs.ts), which reads a
 stated subset of YAML and rejects everything outside it. The frontmatter
 check reads the schema with the plugin's vendored js-yaml
-(`shared/vendor/js-yaml.mjs`), so a copy of the gates keeps the plugin's
-layout: the skill's folder two levels below the folder holding `shared/`.
+(`shared/vendor/js-yaml.mjs`), built into the harness.
 
 ## Works with
 

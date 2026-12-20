@@ -15,9 +15,8 @@ from the repository's
 and checked against it before anything is written, a search for a
 duplicate first, and its sub-issues and relations recorded in the tracker.
 
-Without this skill, filing is improvised: labels are guessed from memory, a
-facet goes on without its umbrella, a gate's flag lands on the epic instead
-of the item that ships the change, and the same problem is filed twice.
+Without it, labels are guessed from memory, a facet lacks its umbrella, a
+gate's flag lands on the epic and not on the item, and a problem is filed twice.
 
 This is the runnable form of
 [M9 — Tasks & memory](https://github.com/jig-harness/jig/blob/main/modules/M9-tasks-memory/README.md):
@@ -29,21 +28,24 @@ taxonomy, priority and category set at creation. The human page is
 
 `${CLAUDE_SKILL_DIR}` in the commands below stands for the absolute path of
 the directory containing this `SKILL.md`. Claude Code fills it in. In any
-other harness, replace it with that path yourself before running a command:
-a shell would expand the unset variable to an empty string. Sibling skills
-are reached the same way, e.g.
-`${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts`.
+other harness, replace it with that path yourself before running a command: a
+shell would expand the unset variable to an empty string. Sibling skills are
+reached the same way: `${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts`.
 
-Run every command from the root of the repository the issue belongs to.
-Never `cd` into the skill directory: the scripts find the repository and its
-configuration from the working directory.
+Run every command from the root of the repository the issue belongs to, never
+from the skill directory: the scripts find the repository there. A `skill …`
+command runs in the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
+exit `4` from its launcher means that no verified harness is installed and
+nothing ran: report it, with the remedy it names. Before each write to the
+tracker it proves again that no hub manages the repository;
+`authority-unverified` means that this write was not sent: stop, report what
+was written before it, and do not send it another way.
 
 ### How to read the step markers
 
-- **exact** — follow as written; substitute only the documented inputs and
-  explicitly supported options.
-- **judgment** — the shape shown is illustrative; keep the required fields,
-  guards and data flow.
+- **exact** — follow as written; substitute only documented inputs and options.
+- **judgment** — the shape is illustrative; keep its fields, guards and data flow.
 
 ### Consumer configuration
 
@@ -144,8 +146,8 @@ level, which the level itself answers.
    size:
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/scripts/validate-labels.ts" --check-tracker --input .context/scratch/file-issue/<n>.json
-   bun "${CLAUDE_SKILL_DIR}/scripts/validate-labels.ts" --check-tracker --type <type> --priority <priority> --size <size> [--native-type <issue type>] <label>...
+   bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue validate-labels --check-tracker --input .context/scratch/file-issue/<n>.json
+   bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue validate-labels --check-tracker --type <type> --priority <priority> --size <size> [--native-type <issue type>] <label>...
    ```
 
    For an existing issue, pass `--native-type` the native type it will have
@@ -209,7 +211,7 @@ level, which the level itself answers.
 **exact** — Check the taxonomy, then read it and the label roles:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/check-label-taxonomy.ts"
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue check-label-taxonomy
 bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" labels
 ```
 
@@ -417,7 +419,7 @@ issue (this one, or the one that called it), the pull request it came from,
 and why, in one line:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/confirm-step.ts" --skill <skill> --pr <pull-request-url> --why "<one line>"
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue confirm-step --skill <skill> --pr <pull-request-url> --why "<one line>"
 ```
 
 It prints `confirm: <level>` or `skip: <level>`, then the filed-by line.
@@ -622,7 +624,7 @@ and the update that would remove them. Then record the relations as in
 triage through the tracker interface. Report first; it writes nothing:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/check-fields.ts" check
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue check-fields check
 ```
 
 It prints each facet's store and the tracker's counts, then, by key only,
@@ -682,7 +684,7 @@ the user keeps until the move is done.
    and writes the move record, the section in force now beside the target:
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/scripts/check-fields.ts" move --target .context/facet-move/target.yaml --record .context/facet-move/record.json
+   bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue check-fields move --target .context/facet-move/target.yaml --record .context/facet-move/record.json
    ```
 
    Show the user what each issue would get and every **unresolved** issue
@@ -696,7 +698,7 @@ the user keeps until the move is done.
    destination from its source and keeps the source:
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/scripts/check-fields.ts" move --record .context/facet-move/record.json --copy --yes
+   bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue check-fields move --record .context/facet-move/record.json --copy --yes
    ```
 
 4. **Switch.** The user commits the target section to the repository's
@@ -707,7 +709,7 @@ the user keeps until the move is done.
    since the copy:
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/scripts/check-fields.ts" move --record .context/facet-move/record.json --retire --yes
+   bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill file-issue check-fields move --record .context/facet-move/record.json --retire --yes
    ```
 
    Run it again until it exits `0`: an issue whose value it had to copy is
@@ -723,12 +725,11 @@ Closed issues keep their labels, and no label is deleted. Without `--yes`,
 every value the record says the move changed, where the store still holds
 what the move left, and then revert the configuration commit. Keep the
 record until the user no longer wants that way back. The record is locked
-for each command. Every attempt rechecks the live stores after pacing;
-changed issues are conflicts. Remote updates are not atomic with those
-reads, so run moves while other writers are idle. Overlapping physical
-stores and in-place map changes refuse, as does a move from Jira's required
-native priority. Map an unmapped nonempty destination before copying;
-restore retains the original label aliases.
+for each command. Every attempt rechecks the live stores after pacing; changed
+issues are conflicts. Updates are not atomic with those reads, so run moves
+while other writers are idle. Overlapping physical stores and in-place map
+changes refuse, as does a move from Jira's required native priority. Map an
+unmapped nonempty destination before copying; restore keeps the label aliases.
 
 Exit `0`: the phase is done for every open issue. Exit `3`: it finished
 with something left, each listed by key: an issue for the user to settle,
@@ -738,7 +739,6 @@ which the record shows; run it again once the cause is fixed. Exit `2`: a
 usage error, or a record or target it cannot read.
 
 After switching from custom facet labels, keep the former full facets section
-in a YAML file and pass `check --yes --retired-from former-facets.yaml` to the
-weekly sweep. It resolves retired labels from that section, preserving custom
-prefixes and mappings. Without this option it uses the default label stores.
-Keep the file while clients may still write the former representation.
+in a YAML file, while clients may still write the former representation, and
+pass `check --yes --retired-from former-facets.yaml` to the weekly sweep. It
+resolves retired labels, prefixes and mappings from it, not the default stores.

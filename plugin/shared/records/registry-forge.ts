@@ -230,7 +230,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "plan-epic-move-record",
     medium: "tracker",
-    owner: "skills/plan-epic/scripts/lib/move.ts",
+    owner: "harness:skills/plan-epic/lib/move.ts",
     at: "marked comments on an epic, naming the child that is leaving it",
     markers: ["plan-epic:move"],
     version: 0,
@@ -328,7 +328,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "issue-fields-sweep",
     medium: "tracker",
-    owner: "skills/file-issue/scripts/lib/sweep.ts",
+    owner: "harness:skills/file-issue/lib/sweep.ts",
     at: "a comment on an issue the weekly sweep found incomplete, naming what it lacks",
     markers: ["jig:issue-fields"],
     version: 0,

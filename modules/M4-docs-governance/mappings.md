@@ -21,11 +21,14 @@ The pattern throughout: hooks are the fast, bypassable convenience; CI
 re-runs the same checks and is the authority (see M1).
 
 The recipes name the scripts as `<m4>/…`, where `<m4>` is
-`plugin/skills/docs/scripts` inside a pinned Jig checkout: the gates are the
+`packages/harness/src/skills/docs` inside a pinned Jig checkout: the gates are the
 [`docs` skill](../../plugin/skills/docs/README.md)'s, which also runs them all
-in one pass. A vendored copy keeps the plugin's layout (the skill's folder
-under `skills/`, beside `shared/`; see below for why the frontmatter checker
-needs `shared/`).
+in one pass. A vendored copy keeps Jig's layout (`<m4>` and `plugin/shared/`
+under one root; see below for why the frontmatter checker needs
+`plugin/shared/`). It also brings the scar lint's self-test,
+`tools/packages/harness/docs/check-descarring-scars.test.ts`, with what that
+reads: `tools/packages/harness/docs/fixtures/scar-lint/` and
+`lib/test-helpers/expect-spawn-exit.ts`.
 
 ### GitHub Actions
 
@@ -41,7 +44,7 @@ jobs:
     env:
       BASE: origin/${{ github.base_ref }}  # the target branch, passed as data
       M4: <m4>
-      VENDORED: ""                     # a vendored copy: its <m4> and shared/ paths, space-separated
+      VENDORED: ""                     # a vendored copy: its <m4> and plugin/shared/ paths, space-separated
     steps:
       - uses: actions/checkout@<full-commit-sha> # v4
         with: { fetch-depth: 0 }        # the merge base, new-doc detection and the scar lint need history
@@ -70,7 +73,7 @@ jobs:
         run: bun "$M4/index/generate-index.ts" --check
       - name: Scar-lint self-test (blocking)
         if: steps.scope.outputs.docs
-        run: bun test "$M4/../__tests__/check-descarring-scars.test.ts"
+        run: bun test "$M4/../../../../../tools/packages/harness/docs/check-descarring-scars.test.ts"
       - name: Scar-lint scan (advisory)
         if: steps.scope.outputs.docs
         run: |
@@ -85,7 +88,7 @@ The schema is listed with the documents because a change to it changes what
 every document must satisfy: a new path rule or a narrowed enum is checked
 against the whole tree, not only the documents the pull request touches. A
 vendored checker counts the same way, so when you vendor it, set `VENDORED` to
-its `<m4>` and `shared/` paths: that one value feeds both the step that selects
+its `<m4>` and `plugin/shared/` paths: that one value feeds both the step that selects
 the work and the comparison that decides on the whole tree. On GitLab, add
 those paths to the job's `changes:` list as well as to `VENDORED`. Renamed
 documents (`R`) are checked at their new path, since a move into another
@@ -128,7 +131,7 @@ docs-governance:
       fi
     - DIFF_RANGE="$CI_MERGE_REQUEST_DIFF_BASE_SHA...HEAD" bun "$M4/stale-last-updated/stale-last-updated.ts" --ci
     - bun "$M4/index/generate-index.ts" --check
-    - bun test "$M4/../__tests__/check-descarring-scars.test.ts"
+    - bun test "$M4/../../../../../tools/packages/harness/docs/check-descarring-scars.test.ts"
   # advisory scar scan as a separate allow_failure job:
 docs-scars:
   allow_failure: true
@@ -162,13 +165,14 @@ GitLab's merge-request pipelines as above.
 
 The M4 scripts need only `<m4>` (`lib/docs.ts` and `stamp/` are shared inside
 it), except the frontmatter checker: it parses the schema with the js-yaml
-build the plugin vendors, at `../../../../shared/vendor/js-yaml.mjs` from
+build the plugin vendors, at
+`../../../../../../plugin/shared/vendor/js-yaml.mjs` from
 `<m4>/frontmatter-check/`. That is why `<m4>` sits in a checkout or a copy
-with the plugin's layout, `skills/docs/scripts/` with `shared/` two levels
-above the skill, and not on its own at the repository root. Without `shared/`
-the checker exits 2 rather than reading the schema another way. The scar
-lint's self-test sits beside `<m4>` in the skill's `__tests__/`, which a Jig
-checkout holds and a plugin install leaves out.
+with Jig's layout, `packages/harness/src/skills/docs/` and `plugin/shared/`
+under one root, and not on its own at the repository root. Without
+`plugin/shared/` the checker exits 2 rather than reading the schema another
+way. The scar lint's self-test is in `tools/packages/harness/docs/` of a Jig
+checkout.
 
 ## Hook managers (index auto-stage + fast frontmatter feedback)
 

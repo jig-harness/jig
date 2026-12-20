@@ -1,15 +1,24 @@
 import { existsSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isRecord } from "../guards.ts";
-import { type Lens, LensConfigError, readLensDir } from "./lens-file.ts";
+import {
+  type Lens,
+  LensConfigError,
+  readLensDir,
+  SEED_PREFIX,
+} from "./lens-file.ts";
 import {
   type LensConfig,
   parseLensConfig,
   requireKnownIds,
 } from "./lens-selection.ts";
 
-/** The seed lenses the plugin ships. */
-const SEED_DIR = join(import.meta.dir, "../../skills/review/lenses");
+/** The seed lenses in a plugin's directory. */
+export const seedLensDir = (plugin: string): string =>
+  join(plugin, "skills", "review", "lenses");
+/** The seed lenses of the plugin this module is part of. */
+const SEED_DIR = seedLensDir(join(import.meta.dir, "..", ".."));
+
 function escapes(part: string): boolean {
   return part === ".." || part.startsWith(`..${sep}`) || isAbsolute(part);
 }
@@ -29,9 +38,13 @@ function lensDir(root: string, dir: string): string {
   return absolute;
 }
 
-export function allLenses(root: string, config: LensConfig): Lens[] {
+export function allLenses(
+  root: string,
+  config: LensConfig,
+  seeds: string | null = SEED_DIR,
+): Lens[] {
   const lenses = [
-    ...readLensDir(SEED_DIR, "seed"),
+    ...(seeds === null ? [] : readLensDir(seeds, "seed")),
     ...(config.dir === null
       ? []
       : readLensDir(lensDir(root, config.dir), "repository", root)),
@@ -47,9 +60,30 @@ export function allLenses(root: string, config: LensConfig): Lens[] {
 
 /**
  * Refuse a `review.lenses` section that review would stop on: a malformed
- * entry, an unreadable lens file, or an id that names no lens.
+ * entry, an unreadable lens file, or an id that names no lens. A program that
+ * is not in the plugin says where the seed lenses are; with `null` it does not
+ * know, and the ids that name a seed lens are returned unchecked.
  */
-export function checkLensConfig(root: string, review: unknown): void {
+export function checkLensConfig(
+  root: string,
+  review: unknown,
+  seeds: string | null = SEED_DIR,
+): string[] {
   const config = parseLensConfig(isRecord(review) ? review.lenses : undefined);
-  requireKnownIds(allLenses(root, config), config, []);
+  const unchecked = [...config.off, ...Object.keys(config.triggers)].filter(
+    (id) => seeds === null && id.startsWith(SEED_PREFIX),
+  );
+  const named = (id: string): boolean => !unchecked.includes(id);
+  requireKnownIds(
+    allLenses(root, config, seeds),
+    {
+      ...config,
+      off: config.off.filter(named),
+      triggers: Object.fromEntries(
+        Object.entries(config.triggers).filter(([id]) => named(id)),
+      ),
+    },
+    [],
+  );
+  return unchecked;
 }

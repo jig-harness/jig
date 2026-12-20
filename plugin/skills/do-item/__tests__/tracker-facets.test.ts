@@ -30,7 +30,7 @@ import {
   linearTracker,
 } from "../../../shared/tracker/linear.ts";
 import { linearFacets } from "../../../shared/tracker/linear-facets.ts";
-import { movedFacets } from "../../file-issue/scripts/lib/move.ts";
+import { movedFacets } from "../../../../packages/harness/src/skills/file-issue/lib/move.ts";
 import { parseNewIssue, parsePatch } from "../scripts/tracker.ts";
 import { gitHub, issueNode, conn, JIG_TAXONOMY } from "./github-fixtures.ts";
 import { jira, routes } from "./jira-fixtures.ts";

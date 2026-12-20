@@ -78,7 +78,7 @@ value, so `Bar outcome: fail (two blockers)` is a second, failing outcome.
 2. Merge into a new scratch directory (the output must not already exist):
 
    ```sh
-   bun "<skill-dir>/scripts/handback.ts" merge design/prototypes/flow HEAD /tmp/flow-merged --ours "<saved-landed-commit>"
+   bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill design-brief-builder handback merge design/prototypes/flow HEAD /tmp/flow-merged --ours "<saved-landed-commit>"
    ```
 
    The recorded [export base](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), `Export base: <commit>`, in the saved README supplies the base.
@@ -87,7 +87,7 @@ value, so `Bar outcome: fail (two blockers)` is a second, failing outcome.
 3. Replace the canonical bundle directory with the staged result (remove it,
    then copy the staged directory in), so files the merge deleted do not
    survive from the raw delivery, and immediately run
-   `bun "<skill-dir>/scripts/handback.ts" check design/prototypes/flow` before
+   `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill design-brief-builder handback check design/prototypes/flow` before
    manual review. The initial failure lists forbidden text, external request
    attempts and other mechanical findings alongside the merge report. Resolve
    the files in that canonical directory. The JSON report lists conflicts and every
@@ -121,7 +121,7 @@ value, so `Bar outcome: fail (two blockers)` is a second, failing outcome.
 5. Run the mechanical landing check, then commit the accepted fixes:
 
    ```sh
-   bun "<skill-dir>/scripts/handback.ts" check design/prototypes/flow
+   bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill design-brief-builder handback check design/prototypes/flow
    ```
 
 The checker rejects forbidden text in files and rendered scenario text, conflict markers and unreviewed report
@@ -151,7 +151,7 @@ A consumer command prints a nonempty JSON object of named facts from its
 sources. Generate the Markdown table instead of counting entities by hand:
 
 ```sh
-bun "<skill-dir>/scripts/handback.ts" facts '["bun","scripts/export-design-facts.ts"]' /tmp/data-facts.md
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill design-brief-builder handback facts '["bun","scripts/export-design-facts.ts"]' /tmp/data-facts.md
 ```
 
 The generated file records the exact argument array, UTC generation timestamp

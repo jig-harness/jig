@@ -9,9 +9,9 @@ gaps left on purpose, the drift found, what was examined and the terms used. `re
 the sheet and a Markdown copy with the same content.
 
 The worked example is the execa calibration run: the report source at
-`<skill-dir>/__tests__/fixtures/report/execa.report.json`, rendered with the
+[`execa.report.json`](https://github.com/jig-harness/jig/tree/main/tools/packages/harness/audit/fixtures/report/execa.report.json), rendered with the
 record `<skill-dir>/calibration/2026-10-12-execa.jig-audit.yaml` and the
-configuration-fit report `__tests__/fixtures/report/execa.fit.json`.
+configuration-fit report [`execa.fit.json`](https://github.com/jig-harness/jig/tree/main/tools/packages/harness/audit/fixtures/report/execa.fit.json).
 `<skill-dir>` is the directory of the `audit` skill (`${CLAUDE_SKILL_DIR}` in
 `SKILL.md`). Render it from outside any git repository: inside one, `report.ts`
 refuses a record of a commit that repository does not hold.
@@ -227,9 +227,9 @@ recommendations, each saying why it is not for now.
 Run from the repository under audit:
 
 ```bash
-bun "<skill-dir>/../../shared/command.ts" --stdout-file <scratch>/fit.json --stdout-exit-code 1 -- bun "<skill-dir>/scripts/config-fit.ts" --json
-bun "<skill-dir>/scripts/report.ts" validate <scratch>/jig-audit.json --record <scratch>/jig-audit.next.yaml --fit <scratch>/fit.json [--profile <id> [--conditions M3,M12]]
-bun "<skill-dir>/scripts/report.ts" render <scratch>/jig-audit.json --record <scratch>/jig-audit.next.yaml --fit <scratch>/fit.json [--profile <id> [--conditions M3,M12]] [--prior .config/jig-audit.yaml [--history <record>]…] [--out <dir>]
+bun "<skill-dir>/../../shared/command.ts" --stdout-file <scratch>/fit.json --stdout-exit-code 1 -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill audit config-fit --json
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill audit report validate <scratch>/jig-audit.json --record <scratch>/jig-audit.next.yaml --fit <scratch>/fit.json [--profile <id> [--conditions M3,M12]]
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill audit report render <scratch>/jig-audit.json --record <scratch>/jig-audit.next.yaml --fit <scratch>/fit.json [--profile <id> [--conditions M3,M12]] [--prior .config/jig-audit.yaml [--history <record>]…] [--out <dir>]
 ```
 
 Run inside a git repository, both commands refuse (exit 2) a record whose
@@ -309,7 +309,7 @@ the configuration fit with the starter configuration when the fit report
 has one; the drift; what was examined; the terms; and the guide.
 
 The rungs' icons, from [Lucide](https://lucide.dev) (vendored with its
-licence in `<skill-dir>/scripts/report/lucide/`), differ in shape as well
+licence in [`report/lucide/`](https://github.com/jig-harness/jig/tree/main/packages/harness/src/skills/audit/report/lucide)), differ in shape as well
 as colour:
 
 | Rung | Icon |

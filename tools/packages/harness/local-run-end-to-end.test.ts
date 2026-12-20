@@ -15,6 +15,10 @@ import {
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import {
+  LAUNCH_PROOF,
+  launchProof,
+} from "../../../packages/harness/src/local/admission.ts";
 import { git } from "../../plugin/artifact.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
@@ -181,6 +185,10 @@ describe.skipIf(
       ]);
       expect(started?.cwd).toBe(checkout);
       expect(started?.env).toMatchObject({ GH_TOKEN: PERSON });
+      // What a script the tool starts later is held to.
+      expect(
+        launchProof((started?.env as Env | undefined)?.[LAUNCH_PROOF])?.size,
+      ).toBe(1);
       expect(estate.fake.requests.length).toBeGreaterThan(0);
       expectOnlyReads();
       expect(new Set(github.asked)).toEqual(new Set(["api.github.com:443"]));

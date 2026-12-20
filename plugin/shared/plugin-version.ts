@@ -18,10 +18,17 @@ export function manifestVersion(root: string): string | null {
   return null;
 }
 
+let declared: string | null = null;
+
+/** Names the plugin version this program was built with, when no manifest is beside its code. */
+export function declarePluginVersion(version: string): void {
+  declared = version;
+}
+
 /**
- * The version of the plugin this code belongs to, from its manifest, or
- * `null` when neither manifest is beside `shared/`.
+ * The version of the plugin this code belongs to: the declared one, else its
+ * manifest's, or `null` when neither manifest is beside `shared/`.
  */
 export function pluginVersion(): string | null {
-  return manifestVersion(dirname(import.meta.dir));
+  return declared ?? manifestVersion(dirname(import.meta.dir));
 }

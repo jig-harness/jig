@@ -1,0 +1,276 @@
+// Scope: the last word before anything a moved script does is published
+// (`OP-ID-11`): the repositories the act names, or that GitHub says its nodes
+// are in, and those of the checkout it runs in are proven unmanaged again on
+// fresh reads, every time. Where a run was started by `jig run`, each must
+// still be the repository that was proven then. Whatever cannot be read,
+// looked up or proven refuses as `authority-unverified`, and nothing is sent.
+import { resolve } from "node:path";
+import { failed } from "../../../../plugin/shared/outcome.ts";
+import {
+  AUTHORITY_UNVERIFIED,
+  type Publication,
+  type PublicationGuard,
+} from "../../../../plugin/shared/outbound/publication.ts";
+import {
+  type Environment,
+  MANAGED_MARK,
+  personEnv,
+  redirectingName,
+} from "../agent-env.ts";
+import { type Installed, type Place, readInstalled } from "../installed.ts";
+import { ok, type Outcome, type Refusal, refuse } from "../refusal.ts";
+import { now } from "../time.ts";
+import {
+  type Admission,
+  identityOf,
+  LAUNCH_PROOF,
+  launchProof,
+  type Proof,
+  provenTargets,
+  type VerifierMemory,
+} from "./admission.ts";
+import { GITHUB, GITHUB_API } from "./github.ts";
+import { pushRemotes, type Remote } from "./remotes.ts";
+import { checkoutTargets, type RunTargets } from "./run-targets.ts";
+
+/** How long looking up the repositories of what an act names may take. */
+const LOOKUP_MS = 5_000;
+
+const unverified = (problem: string): Refusal =>
+  refuse(AUTHORITY_UNVERIFIED, problem);
+
+/** The variables a moved script's own caller sets to say which tree and pull request a drive works on; what they name is proven, not refused. */
+const DRIVES = ["DRIVE_PR_WORKTREE", "DRIVE_PR_TARGET"];
+/** The repository gh works on when its arguments name none, which is proven with the act's own. */
+const NAMES_REPOSITORY = "GH_REPO";
+/** The variables that may name public GitHub, the one place anything is proven on. */
+const PUBLIC: Environment = {
+  GH_HOST: GITHUB,
+  JIG_GITHUB_API_URL: GITHUB_API,
+  JIG_GITHUB_GRAPHQL_URL: `${GITHUB_API}/graphql`,
+};
+
+/** A repository an act names, as `owner/name` or `host/owner/name`. */
+function remoteIn(named: string): Outcome<Remote> {
+  const parts = named
+    .replace(/^https?:\/\//i, "")
+    .replace(/\.git$/i, "")
+    .split("/");
+  const [name = "", owner = "", host = GITHUB] = parts.reverse();
+  return parts.length > 3 ||
+    parts.length < 2 ||
+    ![owner, name].every(
+      (part) => /^[A-Za-z0-9._-]+$/.test(part) && !/^\.+$/.test(part),
+    )
+    ? unverified("it names a repository this harness cannot read the name of")
+    : ok({ host: host.toLowerCase(), owner, name });
+}
+
+/** Each of `items` through `read`, or the first refusal. */
+function each<T, R>(
+  items: readonly T[],
+  read: (item: T) => Outcome<R>,
+): Outcome<readonly R[]> {
+  const found: R[] = [];
+  for (const item of items) {
+    const one = read(item);
+    if (!one.ok) return one;
+    found.push(one.value);
+  }
+  return ok(found);
+}
+
+/** Why the variables of the act's environment could send it somewhere else, or nothing. */
+function redirectionProblem(env: Environment): Refusal | undefined {
+  const others = Object.fromEntries(
+    Object.entries(env).filter(
+      ([name, value]) =>
+        ![...DRIVES, NAMES_REPOSITORY].includes(name) &&
+        (value === undefined || PUBLIC[name] !== value),
+    ),
+  );
+  const name = redirectingName(others);
+  return name === undefined
+    ? undefined
+    : unverified(
+        `${name} is set, which sends the work somewhere else than this checkout says`,
+      );
+}
+
+/** What the guard needs of the process it runs in; a test gives its own. */
+export interface GuardPlace {
+  readonly place: Place;
+  readonly env: Environment;
+  readonly installed: () => Outcome<Installed>;
+  readonly admission: (
+    installed: Installed,
+    cwd: string,
+    env: Environment,
+  ) => Outcome<Admission>;
+}
+
+/** Proves every act again and remembers what each repository was when it was first proven. */
+class Publisher {
+  readonly #at: GuardPlace;
+  readonly #memory: VerifierMemory = new Map();
+  readonly #known: Map<string, string> | undefined;
+  #installed: Outcome<Installed> | undefined;
+
+  constructor(at: GuardPlace) {
+    this.#at = at;
+    const launched = launchProof(at.env[LAUNCH_PROOF]);
+    this.#known = launched === undefined ? undefined : new Map(launched);
+  }
+
+  /** Why the act may not be published, or nothing when it may. */
+  async problem(act: Publication): Promise<Refusal | undefined> {
+    if (this.#at.env[MANAGED_MARK] !== undefined)
+      return refuse(
+        "effect-forbidden",
+        "a managed worker proposes and publishes nothing",
+      );
+    if (act.unreadable !== undefined) return unverified(act.unreadable);
+    if (act.system === "linear" || act.system === "jira")
+      return unverified(
+        `nothing ties a ${act.system === "jira" ? "Jira" : "Linear"} namespace to a registry yet, so it cannot be proven unmanaged`,
+      );
+    this.#installed ??= this.#at.installed();
+    if (!this.#installed.ok) return this.#installed;
+    return this.#proven(act, this.#installed.value);
+  }
+
+  async #proven(
+    act: Publication,
+    installed: Installed,
+  ): Promise<Refusal | undefined> {
+    const env = personEnv(act.env ?? this.#at.env);
+    const redirected = redirectionProblem(env);
+    if (redirected !== undefined) return redirected;
+    const cwd = resolve(this.#at.place.caller.cwd, act.cwd ?? ".");
+    const admission = this.#at.admission(installed, cwd, env);
+    if (!admission.ok) return admission;
+    const named = await this.#namedBy(
+      act,
+      env[NAMES_REPOSITORY],
+      admission.value,
+    );
+    if (!named.ok) return named;
+    const seen = () =>
+      targetsOf(act, named.value, installed.record.programs.git, cwd, env);
+    const before = seen();
+    if (!before.ok) return before;
+    const proof = await provenTargets(
+      before.value.targets,
+      () => admission,
+      this.#memory,
+    );
+    if (!proof.ok) return proof;
+    const after = seen();
+    if (!after.ok) return after;
+    return Bun.deepEquals(after.value, before.value)
+      ? this.#changed(proof.value)
+      : unverified("what this writes to changed while it was being proven");
+  }
+
+  /** The repositories the act names, the one its environment names for gh, and those its nodes are in. */
+  async #namedBy(
+    act: Publication,
+    byVariable: string | undefined,
+    { github }: Admission,
+  ): Promise<Outcome<readonly Remote[]>> {
+    const named = each(
+      [...act.repositories, ...(byVariable ? [byVariable] : [])],
+      remoteIn,
+    );
+    if (!named.ok || act.nodes.length === 0) return named;
+    const homes = await github.homesOf(act.nodes, now() + LOOKUP_MS);
+    if (!homes.ok) return unverified(homes.reason);
+    if (homes.value.length === 0 && named.value.length === 0)
+      return unverified("it names nothing that is in a repository");
+    const found = each(homes.value, remoteIn);
+    return found.ok ? ok([...named.value, ...found.value]) : found;
+  }
+
+  /** Why a repository is not the one proven before, or nothing; what is new is remembered. */
+  #changed(proofs: readonly Proof[]): Refusal | undefined {
+    if (this.#known === undefined)
+      return unverified(`${LAUNCH_PROOF} cannot be read`);
+    for (const proof of proofs) {
+      const id = String(proof.id);
+      const before = this.#known.get(id);
+      const current = identityOf(proof);
+      if (before !== undefined && before !== current)
+        return unverified(
+          `${proof.owner}/${proof.name} is not what it was when the run started (its owner, its name or its registry changed); start the run again`,
+        );
+      this.#known.set(id, current);
+    }
+    return undefined;
+  }
+}
+
+/** Everything the act writes to, with the checkout it runs in and a drive's own tree. */
+function targetsOf(
+  act: Publication,
+  named: readonly Remote[],
+  git: string,
+  cwd: string,
+  env: Record<string, string>,
+): Outcome<RunTargets> {
+  const places = [cwd, env.DRIVE_PR_WORKTREE].filter(
+    (at) => at !== undefined && at !== "",
+  );
+  const found = each([...new Set(places)] as string[], (at) =>
+    checkoutTargets({ git, cwd: at, env }, () => {
+      if (act.destination === undefined || at !== cwd)
+        return ok({ args: [], targets: named });
+      const pushed = pushRemotes({ program: git, env }, cwd, act.destination);
+      return pushed.ok
+        ? ok({ args: [], targets: [...named, ...pushed.value] })
+        : pushed;
+    }),
+  );
+  return found.ok
+    ? ok({ args: [], targets: found.value.flatMap(({ targets }) => targets) })
+    : found;
+}
+
+/** A guard that proves every publication again, for `guardPublications`. It says each refusal once on standard error. */
+export function unmanagedGuard(
+  at: GuardPlace,
+  say: (line: string) => void,
+): PublicationGuard {
+  const publisher = new Publisher(at);
+  return async (act) => {
+    const problem = await publisher.problem(act);
+    if (problem === undefined) return null;
+    const reason = `${problem.code}: ${act.act} was not sent: ${problem.reason}`;
+    say(`jig: ${reason}\n`);
+    return failed(AUTHORITY_UNVERIFIED, reason).failure;
+  };
+}
+
+/** The guard of this process, with the installed set and the person's own credential. */
+export function installedGuard(
+  place: Place,
+  admission: (
+    installed: Installed,
+    place: Place,
+    env: Environment,
+  ) => Outcome<Admission>,
+): PublicationGuard {
+  return unmanagedGuard(
+    {
+      place,
+      env: process.env,
+      installed: () => readInstalled(place),
+      admission: (installed, cwd, env) =>
+        admission(
+          installed,
+          { ...place, caller: { ...place.caller, cwd } },
+          env,
+        ),
+    },
+    (line) => process.stderr.write(line),
+  );
+}

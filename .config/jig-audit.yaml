@@ -237,7 +237,7 @@ criteria:
     evidence: "At b144696 the Bun version was repeated in mise.toml (1.4.3), package.json's packageManager (bun@1.4.3) and its @types/bun (1.4.2, a patch behind), and nothing compared them: no declaration named the source and its pin sites, and no check in scripts/gates.ts or the workflows read them; the workflows install Bun through mise, so they repeat no pin"
   M2/prose-facts-ci-checked:   # strict, requires mechanical
     # Derivable facts stated in prose (counts, rosters) are re-derived and compared by a CI check that commits no generated file.
-    # prior: convention: Some facts are re-derived in CI without a committed cache (manifest versions in scripts/check-changelog.ts, the 13-module count in plugin/skills/audit/__tests__/score.test.ts), but there is no registry of stated facts and README.md's counts are unchecked
+    # prior: convention: Some facts are re-derived in CI without a committed cache (manifest versions in scripts/check-changelog.ts, the 13-module count in tools/packages/harness/audit/score.test.ts), but there is no registry of stated facts and README.md's counts are unchecked
     score: convention
     evidence: "Some facts are re-derived without a committed cache (manifest version vs CHANGELOG in scripts/check-changelog.ts, the module count in the audit tests); no registry of stated facts; README.md counts unchecked"
   M2/schema-artifacts-use-ephemeral-replay:   # strict, requires mechanical
@@ -468,7 +468,7 @@ criteria:
     # The design-prototype loop's feedback into requirements and architecture is a written contract — the prototype may reopen the PRD and the architecture rather than being a rendering step at the end.
     # prior: expected-absent: Jig has no user-interface product (CLI skills, gates and Markdown), so the design-prototype loop does not apply
     score: absent
-    evidence: "Jig ships browser interfaces (the audit sheet with choices and copy, plugin/skills/audit/scripts/report/; decide's decision sheet), designed in design/audit-experience.md § The sheet; no written contract lets a prototype reopen the design (was expected-absent on the false premise that Jig has no user interface)"
+    evidence: "Jig ships browser interfaces (the audit sheet with choices and copy, packages/harness/src/skills/audit/report/; decide's decision sheet), designed in design/audit-experience.md § The sheet; no written contract lets a prototype reopen the design (was expected-absent on the false premise that Jig has no user interface)"
   # M7 pr-lifecycle-review
   M7/lifecycle-documented:   # lite, requires convention
     # The PR lifecycle is written down once — open as a draft (or Ready, where the repository declares that no reviewer reviews drafts), self-review, review, resolve threads, Ready (by a human or an adopted review driver), human merges — and referenced by the instructions.
@@ -651,7 +651,7 @@ criteria:
   M9/epic-scope-kept:   # standard, requires convention
     # An epic keeps only the work its designed scope needs: scope does not grow silently, only work that has not started is ever moved out, a person approves each move, and each move is recorded on the epic it left.
     score: convention
-    evidence: "docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md states the four rules and modules/M9-tasks-memory/README.md repeats them as work-item rules; plugin/skills/plan-epic proposes each move as an approval row that no plan_epic.scope setting waives, rechecks that the child has not started before it writes, records the move on the original epic first and reparents last (its tests: plugin/skills/plan-epic/__tests__/scope-moves.test.ts); not mechanical, because nothing refuses a person who parents a new child under an epic under way"
+    evidence: "docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md states the four rules and modules/M9-tasks-memory/README.md repeats them as work-item rules; plugin/skills/plan-epic proposes each move as an approval row that no plan_epic.scope setting waives, rechecks that the child has not started before it writes, records the move on the original epic first and reparents last (its tests: tools/packages/harness/plan-epic/scope-moves.test.ts); not mechanical, because nothing refuses a person who parents a new child under an epic under way"
   M9/epic-closure-requires-acceptance:   # standard, requires convention
     # An epic closes when its newest verdict accepts that its designed scope is delivered, or on a recorded human waiver that cannot override a rejection, never on its count of open children; tails it was never scoped to finish are linked back and given a comment naming the epic before they are extracted and it closes.
     score: absent
@@ -1069,7 +1069,7 @@ criteria:
   M15/typed-error-with-code:   # lite, requires convention
     # One shared module defines the typed error that crosses module boundaries, carrying the tag a caller branches on (the registered code and its metadata, severity, message key and recovery hint, where the system emits codes), and the one defect primitive beside it; a result type, where one is used, is one type whose error arm carries a tag (expected-absent where no failure crosses a module boundary to a caller that branches on it: a command-line tool whose every failure ends the process with a status and a message).
     score: absent
-    evidence: "No shared typed error: a dozen classes extend Error across lib/ and plugin/skills/ (git grep 'extends Error'), each its own family with no shared tag, and callers do branch on them (instanceof in lib/cli.ts, lib/module-gates.ts, plugin/skills/adr/scripts/locate.ts); no defect primitive; no result type"
+    evidence: "No shared typed error: a dozen classes extend Error across lib/ and plugin/skills/ (git grep 'extends Error'), each its own family with no shared tag, and callers do branch on them (instanceof in lib/cli.ts, lib/module-gates.ts, packages/harness/src/skills/adr/locate.ts); no defect primitive; no result type"
   M15/error-code-registry:   # lite, requires convention
     # Every error code the system can emit is declared once, in one registry (a data file or one code module), with its metadata (severity, message key, recovery hint, transport status) and in one declared code format; the error contract names the registry as the only place a code is minted (expected-absent where the system emits no codes because it reports failures to no caller beyond an exit status or a thrown typed error: a library, a command-line tool).
     score: expected-absent
@@ -1105,7 +1105,7 @@ criteria:
   M15/message-branch-linted:   # strict, requires mechanical
     # A lint flags a branch on an error's message text (equality, prefix, substring, a regular expression on .message, str(e), err.Error(), getMessage()) in a catch clause, blocking the merge directly or under a ratchet on its count.
     score: absent
-    evidence: "No such rule among biome.json's GritQL plugins; plugin/skills/decide/scripts/resolve-precedent.ts tests err.message with a regular expression inside a catch clause"
+    evidence: "No such rule among biome.json's GritQL plugins; packages/harness/src/skills/decide/resolve-precedent.ts tests err.message with a regular expression inside a catch clause"
   M15/error-code-orphans-audited:   # strict, requires mechanical
     # An audit in CI reports every registered code that nothing outside the registry references (an orphan) against a baseline that names each accepted orphan with its reason and fails on a stale entry, and every code-shaped literal in a hand-written document that no registry entry declares (a reverse orphan) (expected-absent where the system emits no codes because it reports failures to no caller beyond an exit status or a thrown typed error: a library, a command-line tool).
     score: expected-absent

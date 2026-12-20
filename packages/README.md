@@ -100,12 +100,14 @@ and its evidence, starts the agent tool, checks what the tool left and returns
 a proposal. A work order publishes nothing itself and reads no network. For a
 person it runs a skill on [work no hub manages](#without-a-hub), with the
 person's own credentials. Only `jig hub` talks to a hub. No release of it is
-published yet, and no skill starts it yet.
+published yet. The planning, audit and authoring skills of the plugin already
+start their scripts through it.
 
 | Command | What it does |
 | --- | --- |
 | `jig run <workflow> [arguments...]` | Runs a skill in the current checkout, once the work is proven [unmanaged](#without-a-hub). |
 | `jig run --request` | The same for another skill: one JSON request on standard input, one JSON answer on standard output. |
+| `jig skill <skill> <script> [arguments...]` | Runs one script of a skill. Before each thing the script publishes it proves again that no hub manages the target ([Skill scripts](#skill-scripts)). |
 | `jig stdio` | One session of the worker protocol on standard input and output. |
 | `jig install ...` | Installs a release after checking its signature. |
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
@@ -347,7 +349,9 @@ bun --no-env-file --config="$plugin/runtime/bunfig.toml" \
   run do-item '#12'
 ```
 
-`--tool claude-code` after `run` names the agent tool. The workflows are `do-item`, `drive-pr` and `followup`. Codex skill runs are
+`--tool claude-code` after `run` names the agent tool. The workflows are
+`do-item`, `drive-pr`, `followup` and the planning, audit and authoring skills
+(`src/local/workflows.ts`). Codex skill runs are
 refused (`effect-forbidden`): Codex takes no plugin folder for one run, so
 nothing shows which copy of the skill it would follow. A plugin or an agent
 program that is not the tested one is named on standard error and does not stop
@@ -373,13 +377,20 @@ beforehand is proven not to be managed by a hub:
   the tool is given the canonical address, not the person's text. A pull
   request GitHub does not show refuses, because GitHub answers 404 for what a
   token cannot read;
-- for `do-item`, which writes to the checkout and takes free text: every
-  address in it, `owner/repo#N` anywhere, and `acme/app` as an argument of its
+- for `do-item` and the skills that start from an item or from words
+  (`plan-epic`, `accept-epic`, `work-batch`, `file-issue`, `decide`, `explain`
+  and `jig`), which take free text: every address in it, `owner/repo#N` anywhere, and `acme/app` as an argument of its
   own. An address that names no repository on public GitHub refuses the run.
   Numbers in the text are no targets, except a number on its own (`12`, `#12`),
   which is the item and must answer when read as an issue of the checkout's one
-  repository. Text in which `and/or` should stay a word goes in one argument
-  with the rest of the sentence;
+  repository. The number after an option that counts (`work-batch`'s `--budget`
+  and `--limit`) is none either. Text in which `and/or` should stay a word goes
+  in one argument with the rest of the sentence;
+- for a skill that works on the checkout itself (`audit`, `priorities`, `adr`,
+  `docs`, `code-stats`, `descar`, `design-brief-builder`, `red-team` and
+  `orchestrate`): every address in the arguments, `owner/repo#N` anywhere, and
+  the checkout's pull requests named as `#N` or `--pr N`. The rest are the
+  skill's own words, files, branches and options;
 - for a named repository that the person's
   [`clones`](../plugin/CONFIGURATION.md#clones-user-file-only) setting maps to
   a clone, that clone's remotes and configuration;
@@ -467,9 +478,9 @@ checks cannot be turned off. GitHub Enterprise is not supported.
 **Proven again at launch.** Immediately before the tool starts, the whole proof
 is made again on fresh reads. The run refuses if anything differs: a
 repository's ID, owner or default branch, or the repository a fork was made
-from. This does not reach publication: the tools publish from their own
-scripts until their scripts move into the harness (#3717 to #3720), so what a
-tool writes to after it starts is not proven here.
+from. What a skill publishes later is proven by the script that publishes it,
+where that script runs in the harness ([Skill scripts](#skill-scripts)); the
+scripts still in the plugin (#3717 to #3719) are not proven again.
 
 **Stopping.** A stop signal sent to the harness (`SIGINT`, `SIGTERM`, `SIGHUP`),
 or the deadline, ends the tool and everything that still carries the run's
@@ -510,7 +521,32 @@ Some things are **not** proven:
   [known gap](hub/src/core/source-bindings/README.md#left-out) of the
   verification itself.
 
-**From a skill**, `jig run --request` reads one request, one line on standard
+### Skill scripts
+
+`jig skill <skill> <script> [arguments...]` runs one script of a skill in the
+current checkout, with the arguments, output and exit codes the script defines.
+The skills' texts start their scripts this way, through the plugin's launcher,
+and a script that starts another one does too. Each skill has a table of its
+scripts (`src/skills/<skill>/scripts.ts`). A script or a skill that is not in
+one refuses.
+
+A script that only reads needs no hub and no proof. Before each act that a
+script publishes (a GitHub write over the API or with `gh`, a `git push`, a
+write to another tracker), the harness proves again, on fresh reads, that no
+hub manages the repositories the act names, the ones its node IDs belong to and
+the checkout's own. After `jig run` each must also be the repository that was
+proven when the run started. When that cannot be shown, the act is refused as
+`authority-unverified` and is not sent. What the script published before stays,
+and the script reports it. A write to Linear or Jira is always refused, because
+nothing yet ties their namespaces to a registry.
+
+Jig's own checks and workflows run the same source files with Bun, in a
+checkout, with no harness installed. There is no proof in that form; it is how
+Jig's repository works on itself, and no plugin text uses it.
+
+### Requests from a skill
+
+`jig run --request` reads one request, one line on standard
 input, which ends with a newline and comes within two seconds:
 
 ```json
@@ -811,7 +847,8 @@ entry lifts one. Each package may read only its own
 directory, those of the workspace packages it declares and the repository
 folders its `package.json` lists in `bundledSources` (`harness` bundles
 `plugin/shared` and `plugin/skills/drive-pr/scripts`, the one source of code
-the skills also load; a bundled source must exist, lie outside `packages/`
+the skills also load, and the plugin's manifest and the criteria and personas
+that the `audit` and `red-team` skills keep in the plugin; a bundled source must exist, lie outside `packages/`
 and have a `globalDependencies` glob in `turbo.json`): a build or
 typecheck fails on any file it reads outside them (or on a git-ignored file
 the key does not hold, except an output of a package's `generate` task), and a

@@ -44,6 +44,10 @@ import {
   graphQLErrorsClass,
 } from "../../outbound/github.ts";
 import { guarded } from "../../outbound/hold.ts";
+import {
+  graphqlPublication,
+  publicationRefusal,
+} from "../../outbound/publication.ts";
 import { retryRead } from "../../outbound/retry.ts";
 import { credentialKey } from "../../outbound/budget.ts";
 import { admitPaced } from "../../outbound/forge-pacing.ts";
@@ -547,6 +551,33 @@ function receivedCutAnswer(
   return cutAnswer(named?.failure ?? status, bound);
 }
 
+/** Why a mutation may not be sent, or `null`; a query publishes nothing. */
+async function refusedMutation(payload: {
+  query: string;
+  variables: Record<string, unknown>;
+}): Promise<GitHubApiError | null> {
+  const publishes = graphqlPublication(payload.query, payload.variables, {
+    system: "github",
+    act: "GitHub GraphQL",
+    repositories: [],
+  });
+  const refusal =
+    publishes === null ? null : await publicationRefusal(publishes);
+  return refusal === null
+    ? null
+    : new GitHubApiError(refusal.reason, { code: "unauthorized" });
+}
+
+/** One HTTPS request's answer, or why its mutation was not sent. */
+async function postUnlessRefused(
+  ...request: Parameters<typeof postOnce>
+): Promise<Posted> {
+  const refused = await refusedMutation(request[3]);
+  return refused === null
+    ? await postOnce(...request)
+    : { answer: refused, headers: null, text: "" };
+}
+
 /** One HTTPS request's answer. */
 async function postOnce(
   fetchImpl: typeof fetch,
@@ -691,7 +722,7 @@ export function httpTransport(
             governedPost(
               governance,
               () =>
-                postOnce(
+                postUnlessRefused(
                   fetchImpl,
                   url,
                   token,

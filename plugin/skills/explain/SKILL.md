@@ -44,10 +44,12 @@ would expand the unset variable to an empty string.
 Run every command from the root of the repository the explainer describes.
 Never `cd` into the skill directory: the scripts find the repository, its
 history and its configuration from the working directory, or from
-`JIG_CONSUMER_ROOT` when it is set. The scripts import
-the sheet kit from the sibling `decide` skill
-(`${CLAUDE_SKILL_DIR}/../decide/scripts/sheet-kit/`), which the `jig`
-plugin always installs beside this one.
+`JIG_CONSUMER_ROOT` when it is set.
+
+A `skill …` command runs in the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
+exit `4` with a message from the launcher means that the harness is not
+installed or not verified, and nothing ran: report it, with the remedy it names.
 
 ### Consumer configuration
 
@@ -97,7 +99,7 @@ explainer's research.
    citation rules are in
    [`references/explainer-sheet.md`](references/explainer-sheet.md).
 3. **Validate:**
-   `bun "${CLAUDE_SKILL_DIR}/scripts/explainer-sheet/explainer-sheet.ts" validate <source.json>`.
+   `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill explain explainer-sheet validate <source.json>`.
 4. **Figures (optional).** A figure is a diagram drawn by
    [Archify](https://github.com/tt-a1i/archify), an open-source tool that
    draws architecture diagrams from typed JSON sources; it is the one diagram
@@ -107,7 +109,7 @@ explainer's research.
    (`explain.figure_build_command`, with the diagram's stem as the last
    argument). A repository without one writes explainers without figures.
 5. **Render for posting:**
-   `bun "${CLAUDE_SKILL_DIR}/scripts/explainer-sheet/explainer-sheet.ts" render <source.json> --require-fresh`.
+   `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill explain explainer-sheet render <source.json> --require-fresh`.
 6. **Read the sheet** in a browser. For a sheet that many people will read,
    have a second reader review it before posting.
 7. **Post** the sheet to the issue it serves, with the markdown as the
@@ -117,7 +119,7 @@ explainer's research.
 
 | Script | Purpose |
 |---|---|
-| `scripts/explainer-sheet/explainer-sheet.ts` | `render`, `validate` and `extract` |
-| `scripts/explainer-sheet/source.ts` | The source schema, validator and `{step:N}` tokens |
-| `scripts/explainer-sheet/figures.ts` | The check a built figure must pass before it is embedded |
-| `../decide/scripts/sheet-kit/` | The sheet kit, shared with `/jig:decide`: one copy, imported by relative path |
+| `skill explain explainer-sheet` | `render`, `validate` and `extract` |
+| [`source.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/explain/explainer-sheet/source.ts) | The source schema, validator and `{step:N}` tokens |
+| [`figures.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/explain/explainer-sheet/figures.ts) | The check a built figure must pass before it is embedded |
+| [`sheet-kit/`](https://github.com/jig-harness/jig/tree/main/packages/harness/src/skills/decide/sheet-kit) | The sheet kit, shared with `/jig:decide`: one copy |

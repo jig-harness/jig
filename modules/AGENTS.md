@@ -57,7 +57,7 @@ sense, and the template stays in the module.
   hook is configured), never quality judgments, scored on the enforcement
   ladder. They are part of the plugin, so a change to them is a plugin change
   ([plugin/AGENTS.md](../plugin/AGENTS.md): version bump and changelog), and
-  `bun plugin/skills/audit/scripts/score.ts --check` must still pass.
+  `bun packages/harness/src/skills/audit/score.ts --check` must still pass.
 - **`reference/`** gates are Bun/TypeScript commands with a paired self-test
   and fixtures. A reader adapts them, so they take their inputs as arguments
   and carry no repository's paths. Many share helpers in the repository's
