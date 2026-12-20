@@ -18,7 +18,12 @@ import { join } from "node:path";
 import { openRegularFile, readRegular, readRegularSync } from "./bounded.ts";
 import { Dependencies } from "./dependencies.ts";
 import { digestOf } from "./digest.ts";
-import { gitIgnore } from "./git-ignore.ts";
+import {
+  type ExcludeKey,
+  excludeProblem,
+  gitIgnore,
+  type GitIgnore,
+} from "./git-ignore.ts";
 import type { GitObjects } from "./git-objects.ts";
 import { type Identity, identityOf, sameIdentity } from "./identity.ts";
 import { listDirectory } from "./listing.ts";
@@ -438,6 +443,7 @@ interface Walk {
   readonly links: Map<string, Uint8Array>;
   readonly stack: { readonly dir: string; readonly prefix: string }[];
   readonly dependencies: Dependencies;
+  readonly ignore: GitIgnore;
 }
 
 interface Visited {
@@ -522,6 +528,8 @@ interface WalkResult {
   readonly links: ReadonlyMap<string, Uint8Array>;
   /** A digest of what the scan accepted below the installed dependency directories. */
   readonly dependencies: string;
+  /** The `info/exclude` state the scan consulted, or `undefined` when it never read it. */
+  readonly exclude?: ExcludeKey | undefined;
 }
 
 /** What a scan of the working tree is given. */
@@ -538,15 +546,16 @@ function newWalk(place: WalkPlace, checkpoint?: Checkpoint): Walk {
   const identities = new Map<string, Identity>();
   const links = new Map<string, Uint8Array>();
   const byPath = new Map(place.entries.map((entry) => [entry.path, entry]));
+  const ignore = gitIgnore({
+    objects: place.objects,
+    files: byPath,
+    commonDir: place.commonDir,
+    checkpoint,
+  });
   const dependencies = new Dependencies({
     names: place.dependencyDirs,
     workspace: place.workspace,
-    ignore: gitIgnore({
-      objects: place.objects,
-      files: byPath,
-      commonDir: place.commonDir,
-      checkpoint,
-    }),
+    ignore,
     indexPaths: () => byPath.keys(),
     identities,
     links,
@@ -559,6 +568,7 @@ function newWalk(place: WalkPlace, checkpoint?: Checkpoint): Walk {
     links,
     stack: [{ dir: place.workspace, prefix: "" }],
     dependencies,
+    ignore,
   };
 }
 
@@ -605,6 +615,7 @@ async function workingTreeProblem(
     identities,
     links,
     dependencies: dependencies.digest(),
+    exclude: walk.ignore.excludeKey,
   });
   try {
     identities.set("", identityOf(lstatSync(workspace, { bigint: true })));
@@ -619,6 +630,8 @@ interface WorktreeIdentity {
   readonly indexDigest: string;
   readonly identities: ReadonlyMap<string, Identity>;
   readonly links: ReadonlyMap<string, Uint8Array>;
+  /** The `info/exclude` state the scan consulted, or `undefined` when it never read it. */
+  readonly exclude?: ExcludeKey | undefined;
 }
 
 /** A verified worktree, whose identity can be rechecked synchronously. */
@@ -797,7 +810,7 @@ export async function verifyWorktree(
   place: WorktreePlace,
   checkpoint?: Checkpoint,
 ): Promise<{ readonly ok: true; readonly value: WorktreeVerified } | Problem> {
-  const { objects, workspace, gitDir, commit } = place;
+  const { objects, workspace, gitDir, commonDir, commit } = place;
   const named = treeOf(objects, commit, checkpoint);
   if (!named.ok) return named;
   const files = await treeEntries(objects, named.tree, "", 0, checkpoint);
@@ -817,6 +830,7 @@ export async function verifyWorktree(
     indexDigest: index.digest,
     identities: walked.identities,
     links: walked.links,
+    exclude: walked.exclude,
   };
   return {
     ok: true,
@@ -824,6 +838,7 @@ export async function verifyWorktree(
       dependencies: walked.dependencies,
       confirm: (at) =>
         confirmIndex(gitDir, identity, at) ??
+        excludeProblem(commonDir, identity.exclude, at) ??
         confirmTree(workspace, identity, at),
     },
   };

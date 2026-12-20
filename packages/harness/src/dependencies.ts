@@ -33,7 +33,12 @@ export interface DependencyOptions {
   /** The target bytes of each link. */
   readonly links: Map<string, Uint8Array>;
   readonly checkpoint?: Checkpoint | undefined;
+  /** The most entries one scan records; `MAX_DEPENDENCY_ENTRIES` when left out. */
+  readonly maxEntries?: number | undefined;
 }
+
+/** The most entries below all dependency directories together: each is held in memory until the agent starts. */
+const MAX_DEPENDENCY_ENTRIES = 1_000_000;
 
 /** What became of an untracked directory with a configured name. */
 export interface Placement {
@@ -203,6 +208,7 @@ export class Dependencies {
   readonly #names: ReadonlySet<string>;
   readonly #shared = new Map<string, SharedFile>();
   readonly #lines: string[] = [];
+  #recorded = 0;
   #root: string | undefined;
   #indexDirs: Set<string> | undefined;
 
@@ -285,6 +291,9 @@ export class Dependencies {
     stack: { dir: string; prefix: string }[],
   ): string | undefined {
     checkPoint(this.#options.checkpoint);
+    const most = this.#options.maxEntries ?? MAX_DEPENDENCY_ENTRIES;
+    if (++this.#recorded > most)
+      return `has more than ${most} entries below its dependency directories`;
     const path = `${at.prefix}/${name}`;
     const full = join(at.dir, name);
     let stat: BigIntStats;

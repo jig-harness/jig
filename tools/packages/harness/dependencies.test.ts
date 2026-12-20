@@ -17,6 +17,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -461,6 +462,40 @@ describe.skipIf(
       expect(confirmReason(checked)).toContain("since it was verified");
     });
 
+    test("a changed info/exclude is refused", async () => {
+      put("viaexclude/dep/index.js");
+      const checked = await accepted(["viaexclude"]);
+      expect(confirmReason(checked)).toBeUndefined();
+      const exclude = join(repository, ".git", "info", "exclude");
+      const saved = readFileSync(exclude);
+      try {
+        writeFileSync(exclude, "other/\n");
+        expect(confirmReason(checked)).toContain(
+          "has changed the repository's info/exclude since it was verified",
+        );
+      } finally {
+        writeFileSync(exclude, saved);
+      }
+      expect(confirmReason(checked)).toBeUndefined();
+    });
+
+    test("a removed info/exclude is refused", async () => {
+      put("viaexclude/dep/index.js");
+      const checked = await accepted(["viaexclude"]);
+      expect(confirmReason(checked)).toBeUndefined();
+      const exclude = join(repository, ".git", "info", "exclude");
+      const saved = readFileSync(exclude);
+      try {
+        unlinkSync(exclude);
+        expect(confirmReason(checked)).toContain(
+          "has changed the repository's info/exclude since it was verified",
+        );
+      } finally {
+        writeFileSync(exclude, saved);
+      }
+      expect(confirmReason(checked)).toBeUndefined();
+    });
+
     test("a stop at the checkpoint ends the walk below a dependency directory", async () => {
       for (let n = 0; n < 40; n += 1) put(`node_modules/p${n}/index.js`);
       const stop = refuse("deadline-passed", "the order's deadline passed");
@@ -505,6 +540,31 @@ describe.skipIf(
         ),
     };
   }
+
+  test("more entries than the scan may hold refuse the directory", async () => {
+    const base = join(scratch, "many");
+    const dir = join(base, "node_modules");
+    mkdirSync(dir, { recursive: true });
+    for (const name of ["a", "b", "c"]) writeFileSync(join(dir, name), "x\n");
+    const within = (maxEntries: number) =>
+      new Dependencies({
+        names: ["node_modules"],
+        workspace: base,
+        ignore: ignored,
+        indexPaths: () => [],
+        identities: new Map(),
+        links: new Map(),
+        maxEntries,
+      }).accept(
+        "node_modules",
+        dir,
+        identityOf(lstatSync(dir, { bigint: true })),
+      );
+    expect(await within(3)).toEqual({ accepted: true });
+    expect((await within(2)).problem).toBe(
+      "has more than 2 entries below its dependency directories",
+    );
+  });
 
   test("an ignore file that cannot be read refuses the directory with its reason", async () => {
     const { run } = dependenciesOver(repository, {

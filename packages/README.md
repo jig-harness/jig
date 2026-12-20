@@ -285,6 +285,9 @@ hands the worktree over. This is the rule for that dispatcher:
   it for every other attempt. Bun on Linux and pnpm share files with their
   global cache or store in this way. Use `bun install --backend=copyfile`, or
   `pnpm install --config.package-import-method=copy`. npm copies already.
+- **Keep them to a million entries.** The harness holds every file, directory
+  and link below the dependency directories in memory until the agent starts,
+  and refuses a worktree with more than 1,000,000 of them.
 - **Keep links inside the worktree.** A symbolic link below the directory may
   lead to any place inside the worktree (the links that Bun makes in
   `.bin`, and that Bun and pnpm make for packages, do). A link that leads outside it, into

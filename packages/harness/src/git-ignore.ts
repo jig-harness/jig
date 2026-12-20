@@ -4,8 +4,11 @@
 // repository's `info/exclude`. The person's global ignore file and
 // `core.excludesFile` are not read. Patterns come from repository content, so
 // they are matched by iterative matchers with no exponential case: one over
-// the bytes of a path segment, one over the segments of a path.
+// the bytes of a path segment, one over the segments of a path. The scan
+// records `info/exclude` when it reads it, so the handoff can recheck that
+// the rules which authorized a directory are still the same.
 import { readRegularSync } from "./bounded.ts";
+import { digestOf } from "./digest.ts";
 import type { GitObjects } from "./git-objects.ts";
 import { type Checkpoint, checkPoint, yieldInput } from "./time.ts";
 import { join } from "node:path";
@@ -21,9 +24,14 @@ export type IgnoreAnswer =
   | { readonly ok: true; readonly ignored: boolean }
   | { readonly ok: false; readonly problem: string };
 
+/** How the shared repository's `info/exclude` looked when the scan read it: a digest, or `absent`. */
+export type ExcludeKey = string;
+
 export interface GitIgnore {
   /** Whether git ignores `path` (relative to the worktree, `/`-separated). */
   check(path: string, isDirectory: boolean): Promise<IgnoreAnswer>;
+  /** The `info/exclude` state the scan read, or `undefined` when it never read it. */
+  readonly excludeKey?: ExcludeKey | undefined;
 }
 
 export interface IgnoreSource {
@@ -454,9 +462,14 @@ class Ignorer implements GitIgnore {
   readonly #directories = new Map<string, boolean>();
   #ruleBytes = 0;
   #exclude: readonly Rule[] | undefined;
+  #excludeKey: ExcludeKey | undefined;
 
   constructor(source: IgnoreSource) {
     this.#source = source;
+  }
+
+  get excludeKey(): ExcludeKey | undefined {
+    return this.#excludeKey;
   }
 
   async check(path: string, isDirectory: boolean): Promise<IgnoreAnswer> {
@@ -594,12 +607,44 @@ class Ignorer implements GitIgnore {
     const parsed: Rules = read.ok
       ? this.#parsed("the repository's info/exclude", read.bytes)
       : { ok: true, rules: [] };
-    if (parsed.ok) this.#exclude = parsed.rules;
+    if (parsed.ok) {
+      this.#exclude = parsed.rules;
+      this.#excludeKey = read.ok ? digestOf(read.bytes) : ABSENT_EXCLUDE;
+    }
     return parsed;
   }
 }
 
+const ABSENT_EXCLUDE = "absent";
+const EXCLUDE_CHANGED =
+  "has changed the repository's info/exclude since it was verified";
+
 /** A matcher over the rules the commit and the shared repository hold, reading them on first use. */
 export function gitIgnore(source: IgnoreSource): GitIgnore {
   return new Ignorer(source);
+}
+
+/**
+ * Why the shared repository's `info/exclude` is no longer what the scan read,
+ * or `undefined` when the scan never read it or it is unchanged.
+ */
+export function excludeProblem(
+  commonDir: string,
+  expected: ExcludeKey | undefined,
+  checkpoint?: Checkpoint,
+): string | undefined {
+  if (expected === undefined) return undefined;
+  checkPoint(checkpoint);
+  const read = readRegularSync(
+    join(commonDir, "info", "exclude"),
+    "the repository's info/exclude",
+    MAX_RULE_FILE_BYTES,
+    false,
+    checkpoint,
+  );
+  if (!read.ok) {
+    if (read.missing !== true) return read.problem;
+    return expected === ABSENT_EXCLUDE ? undefined : EXCLUDE_CHANGED;
+  }
+  return digestOf(read.bytes) === expected ? undefined : EXCLUDE_CHANGED;
 }
