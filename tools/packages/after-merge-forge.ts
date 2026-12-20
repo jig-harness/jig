@@ -1,0 +1,154 @@
+// Scope: what a person does with the pull requests of the loopback forge, and
+// its issues, as the three programs that read them see them: the Hub's reader,
+// the host's own `gh` and the publisher, which comments, files and closes.
+import { isRecord } from "../../plugin/shared/guards.ts";
+import type { Forge } from "./first-run-forge.ts";
+
+interface Written {
+  readonly body: string;
+  readonly created_at: string;
+  updated_at: string;
+}
+interface Issue extends Written {
+  readonly number: number;
+  readonly title: string;
+  readonly repository_url: string;
+  readonly labels: readonly string[];
+  state: "open" | "closed";
+}
+type Ended =
+  | { readonly state: "MERGED"; readonly sha: string; readonly at: string }
+  | { readonly state: "CLOSED" };
+
+const now = () => Temporal.Now.instant().toString();
+/** What a person reads of a text, without its hidden mark. */
+const seen = (body: string) => body.replace(/<!--[\s\S]*?-->/g, "").trim();
+
+export function openTracker(forge: Forge, repo: string) {
+  const issues: Issue[] = [];
+  const comments = new Map<number, Written[]>();
+  const ends = new Map<number, Ended>();
+  const pullOf = (number: number) =>
+    forge.pulls.find((pull) => pull.number === number);
+
+  function open(number: number, title: string, body: string): Issue {
+    const at = now();
+    const issue: Issue = {
+      number,
+      title,
+      body,
+      state: "open",
+      repository_url: `https://api.github.com/repos/${repo}`,
+      labels: [],
+      created_at: at,
+      updated_at: at,
+    };
+    issues.push(issue);
+    comments.set(number, []);
+    return issue;
+  }
+
+  const state = {
+    /** What happens after a comment is there and before the forge says so. */
+    afterComment: (() => undefined) as () => Promise<void> | void,
+    /** How many requests wrote something. */
+    writes: 0,
+    /** What the description of every pull request says. */
+    pullText: "Why.",
+  };
+
+  function shownPull(number: number) {
+    const pull = pullOf(number);
+    if (!pull) return Response.json({}, { status: 404 });
+    const end = ends.get(number);
+    const isMerged = end?.state === "MERGED";
+    return Response.json({
+      number,
+      title: pull.title,
+      body: state.pullText,
+      merged: isMerged,
+      merge_commit_sha: isMerged ? end.sha : null,
+      merged_at: isMerged ? end.at : null,
+      head: { ref: pull.head, sha: forge.head(pull.head) },
+      base: { ref: pull.base, sha: forge.baseSha },
+    });
+  }
+
+  async function write(request: Request, issue: Issue | undefined) {
+    const given: unknown = await request.json();
+    const { title, body } = isRecord(given) ? given : {};
+    state.writes += 1;
+    if (!issue)
+      return Response.json(
+        open(200 + issues.length, String(title), String(body)),
+        { status: 201 },
+      );
+    const at = now();
+    issue.updated_at = at;
+    if (request.method === "PATCH") {
+      issue.state = "closed";
+      return Response.json(issue);
+    }
+    const comment = { body: String(body), created_at: at, updated_at: at };
+    comments.get(issue.number)?.push(comment);
+    await state.afterComment();
+    return Response.json(comment, { status: 201 });
+  }
+
+  forge.tracker = async (request, path) => {
+    const [, kind, number, part] = path.split("/");
+    if (kind === "pulls" && number) return shownPull(Number(number));
+    if (kind !== "issues") return undefined;
+    const issue = issues.find((one) => one.number === Number(number));
+    if (number && !issue) return Response.json({}, { status: 404 });
+    if (request.method !== "GET") return await write(request, issue);
+    if (!issue) return Response.json(issues.toReversed());
+    return Response.json(
+      part === "comments" ? comments.get(issue.number) : issue,
+    );
+  };
+
+  return Object.assign(state, {
+    open: (number: number) => open(number, "Sample issue", "Say more."),
+    merge(number: number, how: "merge" | "squash") {
+      const sha = forge.merge(pullOf(number)?.head ?? "", how);
+      ends.set(number, { state: "MERGED", sha, at: now() });
+      return sha;
+    },
+    close: (number: number) => ends.set(number, { state: "CLOSED" }),
+    comment(number: number, body: string) {
+      const at = now();
+      comments.get(number)?.push({ body, created_at: at, updated_at: at });
+    },
+
+    /** What the Hub's reader gets for a pull request. */
+    read(number: number) {
+      const pull = pullOf(number);
+      if (!pull) return undefined;
+      const end = ends.get(number);
+      return {
+        state: end?.state ?? "OPEN",
+        isDraft: true,
+        headRefOid: forge.head(pull.head),
+        baseRefOid: forge.baseSha,
+        mergeable: "UNKNOWN",
+        mergeCommit: end?.state === "MERGED" ? { oid: end.sha } : null,
+      };
+    },
+    openPulls: () =>
+      forge.pulls.map(({ number }) => number).filter((one) => !ends.has(one)),
+
+    /** An issue as a person finds it. */
+    issue: (number: number) => ({
+      state: issues.find((one) => one.number === number)?.state,
+      comments: comments.get(number)?.map(({ body }) => seen(body)),
+    }),
+    /** What was filed by a follow-up. */
+    filed: () =>
+      issues
+        .filter(({ number }) => number >= 200)
+        .map(({ title, body }) => ({ title, body: seen(body) })),
+  });
+}
+
+export type Tracker = ReturnType<typeof openTracker>;

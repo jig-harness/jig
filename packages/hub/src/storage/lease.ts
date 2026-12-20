@@ -11,6 +11,7 @@ import {
   unchanged,
 } from "./connection.ts";
 import { roundHeld, roundOfAttempt, roundRuns } from "./drive-rounds.ts";
+import { followupOfAttempt, issueControls } from "./followup.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type CheckedHost, decidedNow, quarantined } from "./records.ts";
 import {
@@ -113,7 +114,8 @@ function lost(
 /** Extend a lease, or say why it must end. A stop is named before anything that
  * could pass by itself, because only a person can end it. So does a repair
  * round that has nothing left to repair, or whose branch moved on. A hold keeps the
- * lease: the attempt waits, and goes on when the hold is released. */
+ * lease: the attempt waits, and goes on when the hold is released. A follow-up
+ * obeys what is aimed at the issue it settles as well. */
 function renewed(
   tx: Queries,
   input: LeaseRenewal,
@@ -124,7 +126,11 @@ function renewed(
   const lease = storedLease(tx, held);
   const status = lost(lease, input);
   if (!lease || status) return { leaseId, status: status ?? "lease-lost" };
-  const controls = blockingControls(tx, workId, lease.target, nowMs);
+  const followup = followupOfAttempt(tx, workId, held.attempt);
+  const controls = [
+    ...blockingControls(tx, workId, lease.target, nowMs),
+    ...(followup ? issueControls(tx, followup, nowMs) : []),
+  ];
   if (controls.includes("stop"))
     return { leaseId, status: "work-stopped", stopReason: "stop" };
   const { attempt } = held;

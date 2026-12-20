@@ -134,12 +134,11 @@ export const target = {
 
 /** An effect that one attempt may have under way beside its launch. */
 export const otherEffect = {
-  effectKind: "tracker.write",
+  effectKind: "forge.write",
   target: {
-    sourceInstanceId: assignment.sourceInstanceId,
-    itemId: assignment.itemId,
-    action: "assign",
-    assignee: null,
+    action: "comment",
+    repo: "owner/repo",
+    prNumber: 1,
     bodyDigest: target.workspaceDigest,
     bindingAuthorityGeneration: 1,
   },

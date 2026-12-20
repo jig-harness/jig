@@ -7,7 +7,7 @@ import { h, link, timestamp } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
 import { FleetHealth } from "./fleet-health.ts";
 import { Frame, QuickLinks, themeControl } from "./frame.ts";
-import { InboxView } from "./inbox-view.ts";
+import { InboxView, unasked } from "./inbox-view.ts";
 import { type LiveState, LiveViewer } from "./live-viewer.ts";
 import { deviceUnlock } from "./local-unlock.ts";
 import { mergeStatus } from "./merge-evidence.ts";
@@ -37,7 +37,7 @@ const headings: Record<Section, readonly [title: string, hint: string]> = {
   work: ["All work", "Across your repositories"],
   merge: ["Ready to merge", "Choose a pull request to see what would change."],
   epic: ["Epic progress", "See progress and dependencies for an epic."],
-  inbox: ["Inbox", "Answer as yourself. Nothing is sent until you confirm it."],
+  inbox: ["Inbox", ""],
   health: ["Factory health", "Capacity and holds you can see"],
   account: ["Account", "The accounts Relay acts with from this browser."],
 };
@@ -89,6 +89,7 @@ function mountRelay(
   const ownPage = new Map<Section, MediaQueryList>([
     ["work", matchMedia("(max-width: 1050px)")],
     ["merge", matchMedia("(max-width: 965px)")],
+    ["inbox", matchMedia("(max-width: 760px)")],
   ]);
   const storage = browserStorage();
   const vault = new CredentialVault({
@@ -185,7 +186,7 @@ function mountRelay(
     pickLabel = undefined;
     if (route.section === "inbox") {
       const view = new InboxView(state, writes);
-      refresh = () => view.update(state, route.workId);
+      refresh = () => view.update(state, route.workId, opensFirst());
       content = view;
       grid.replaceChildren(view.root, view.detail);
     } else if (route.section === "health") {
@@ -224,17 +225,13 @@ function mountRelay(
     const open = asked.filter(
       (item) => writes.outcome(writes.answerSubject(item))?.state !== "sent",
     ).length;
-    const known = new Set(asked.map(({ workId }) => workId));
-    const unasked = [...(state.view?.rows.values() ?? [])].filter(
-      ({ workId, blockerKinds }) =>
-        blockerKinds?.includes("human-decision") && !known.has(workId),
-    );
+    const others = unasked(state.view);
     return {
       open,
-      total: open + unasked.length,
+      total: open + others.length,
       at: open
         ? relayHref("inbox")
-        : relayHref(unasked[0] ? "work" : "inbox", unasked[0]?.workId),
+        : relayHref(others[0] ? "work" : "inbox", others[0]?.workId),
     };
   }
 
@@ -279,6 +276,7 @@ function mountRelay(
         ? " · Source coverage is partial"
         : " Source coverage is partial.";
     setText(gaps, view?.health.degradedSources.length ? gap : "");
+    guidance.hidden = !guidance.textContent;
   }
 
   function paint() {

@@ -73,11 +73,14 @@ export const pullDelivery = (
   });
 
 /** A signed event about an issue of the bound repository. */
-export const issueDelivery = (updatedAt = "2026-12-16T10:00:00Z") =>
+export const issueDelivery = (
+  updatedAt = "2026-12-16T10:00:00Z",
+  number = 12,
+) =>
   githubDelivery(
     {
       action: "edited",
-      issue: { number: 12, updated_at: updatedAt },
+      issue: { number, updated_at: updatedAt },
       repository: repository(REPO_ID),
     },
     { secret: SECRETS.github[0], deliveryId: `delivery-issue-${updatedAt}` },
@@ -348,6 +351,27 @@ export async function openSources(
     /** The source queries so far, by operation name. */
     asked,
     state,
+    /** What GitHub says of each pull request, beside the sample's fields. Only
+     * the open ones are listed. */
+    showPulls(
+      read: (number: number) => Record<string, unknown> | undefined,
+      open: () => readonly number[],
+    ) {
+      answers.JigPullReadiness = (_state, { number = 0 }) => {
+        const found = read(number);
+        return repositoryAnswer({
+          policy: null,
+          pullRequest: found ? pullData({ number, ...found }) : null,
+        });
+      };
+      answers.JigPulls = () =>
+        repositoryAnswer({
+          pullRequests: {
+            nodes: open().map((number) => ({ number })),
+            pageInfo: noMore,
+          },
+        });
+    },
     /** What GitHub says of one pull request, beside the sample's fields. */
     showPull(read: () => Parameters<typeof pullData>[0] & { number: number }) {
       const policy = {
