@@ -233,7 +233,8 @@ function coordinatorWriter(
         sqlite.run("BEGIN IMMEDIATE");
         if (!ownsPosition()) return failure("stale-fence");
         const frame = await options.log.withCurrentFence(fence, () => {
-          if (paused || disposed) return failure("unavailable");
+          if (paused || disposed || !file.unchanged())
+            return failure("unavailable");
           if (
             host &&
             !hostGrantMatches(db, "work", {

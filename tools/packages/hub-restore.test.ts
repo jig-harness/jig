@@ -247,6 +247,38 @@ test.each(["before a decision", "while the log confirms it"])(
   },
 );
 
+test("no reply is signed once a copy replaced the database", async () => {
+  using hub = installation();
+  hub.start("decide");
+  copyFileSync(hub.storage.databasePath, hub.backup);
+  using port = openLocalRecoveryAnchor(hubFiles(hub.dir).anchor);
+  let signing = false;
+  const log: HostedRecoveryLog = {
+    ...port,
+    withCurrentFence(fence, emit) {
+      if (signing) hub.put("over");
+      return port.withCurrentFence(fence, emit);
+    },
+  };
+  const { authority } = await recoverAuthority(
+    { log, coordinator: port },
+    hub.storage,
+    createSystemClock(),
+    "reconcile",
+  );
+  using serving = authority;
+  expect(await serving.sign(() => "signed")).toEqual({
+    ok: true,
+    value: "signed",
+  });
+  await Bun.sleep(10);
+  signing = true;
+  expect(await serving.sign(() => "signed")).toEqual({
+    ok: false,
+    code: "unavailable",
+  });
+});
+
 test("a backup is a separate file that replaces nothing", () => {
   using hub = installation();
   hub.start("backup");
