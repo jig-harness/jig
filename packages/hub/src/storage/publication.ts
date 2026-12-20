@@ -23,9 +23,13 @@ export interface OpenedPull {
 
 const APPROVAL = /^[a-f0-9]{24}$/;
 
-const OPENED = sql`e.p='work' AND e.effect_kind='forge.write' AND e.status='confirmed-applied'
-  AND json_extract(e.target_body,'$.action')='pr-open'`;
-const NUMBER = sql`json_extract(e.evidence,'$.appliedProof.forgeRecordId')`;
+// The host proves what it opened. After an interruption the owner may have found
+// the pull request instead, and the Hub has read it.
+const NUMBER = sql`CASE e.status
+  WHEN 'confirmed-applied' THEN json_extract(e.evidence,'$.appliedProof.forgeRecordId')
+  WHEN 'operator-resolved' THEN json_extract(e.evidence,'$.operatorDecision.appliedEvidence.targetRef') END`;
+const OPENED = sql`e.p='work' AND e.effect_kind='forge.write'
+  AND json_extract(e.target_body,'$.action')='pr-open' AND ${NUMBER} IS NOT NULL`;
 
 const pullNumber = (recordId: string | null) =>
   recordId && /^[1-9]\d{0,14}$/.test(recordId) ? Number(recordId) : undefined;

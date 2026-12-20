@@ -10,6 +10,7 @@ import type {
 } from "../../packages/protocol/src/contract/entry.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import {
+  opened,
   openLedger,
   PATCH,
   pullRequest,
@@ -106,13 +107,8 @@ const lease = {
 };
 const hostLedger = (scratch: Scratch) =>
   openLedger(join(scratch.directory, "host"), "hub", scratch.clock.now);
-const seven = async () => ({
-  applied: {
-    kind: "forge-write-applied" as const,
-    forgeRecordId: "7",
-    observedAtMs: 1,
-  },
-});
+const branch = async () => ({ applied: pushed });
+const seven = async () => ({ applied: opened });
 
 test("a result waits for its owner, is published, and links the pull request to its issue", async () => {
   using scratch = enrollmentScratch();
@@ -129,9 +125,7 @@ test("a result waits for its owner, is published, and links the pull request to 
     reason: `The result of attempt 1 waits for the owner's approval. In the dispatcher's directory on its host, \`proposals\` shows it and this publishes it: \`bun --no-env-file --no-install main.js approve ${APPROVAL}\``,
   });
 
-  const applied = await ledger.perform(lease, push, async () => ({
-    applied: pushed,
-  }));
+  const applied = await ledger.perform(lease, push, branch);
   expect(applied).toMatchObject({ state: "applied" });
   const publishing = await alice.changed();
   expect(publishing).toMatchObject({
@@ -181,9 +175,11 @@ test("a result waits for its owner, is published, and links the pull request to 
 
 test("a pull request that names its issue still shows that an attempt opened it", async () => {
   using scratch = enrollmentScratch();
-  const { hub, alice, bob } = await running(scratch);
+  const { hub, propose, alice, bob } = await running(scratch);
   await using _ = hub;
   using ledger = hostLedger(scratch);
+  await propose();
+  await ledger.perform(lease, push, branch);
   await keepPull(hub, scratch.clock.now(), undefined, {
     repository: WIDGETS,
     closes: [WORK],
@@ -199,12 +195,45 @@ test("a pull request that names its issue still shows that an attempt opened it"
   expect(bob.row()).toMatchObject(stated);
 });
 
-test("a pull request of another repository is not taken for one of this", async () => {
+test("a pull request whose answer was lost is linked once the owner has found it", async () => {
   using scratch = enrollmentScratch();
-  const { hub } = await running(scratch);
+  const { hub, propose, alice } = await running(scratch);
   await using _ = hub;
   using ledger = hostLedger(scratch);
+  await propose();
+  await ledger.perform(lease, push, branch);
+  await ledger.perform(lease, pullRequest, async () => {
+    throw new Error("the answer is lost");
+  });
+  const { reservationId, invocationId } =
+    ledger.history(WORK, 1).at(-1) ?? assert.fail("no effect");
+  assert(reservationId && invocationId);
+  await alice.changed();
+  expect(alice.row()).toMatchObject({
+    reason: "The host is publishing the result of attempt 1.",
+  });
+  const found = await hub.hub.resolveEffect({
+    reservationId,
+    invocationId,
+    operatorId: "owner",
+    externalCheckSummary: "GitHub shows pull request 7.",
+    decision: "applied",
+    proof: opened,
+  });
+  expect(found).toMatchObject({ ok: true });
+  expect(await alice.changed()).toMatchObject({
+    reason: "Attempt 1 opened draft pull request #7.",
+  });
+});
+
+test("a pull request of another repository is not taken for one of this", async () => {
+  using scratch = enrollmentScratch();
+  const { hub, propose } = await running(scratch);
+  await using _ = hub;
+  using ledger = hostLedger(scratch);
+  await propose();
   await keepPull(hub, scratch.clock.now(), undefined, { repository: WIDGETS });
+  await ledger.perform(lease, push, branch);
   await ledger.perform(lease, pullRequest, seven);
   expect((await follow(hub, asAlice)).row()).toHaveProperty("linkedPulls");
   // As if the host's scope held a second repository, with a number 7 too.

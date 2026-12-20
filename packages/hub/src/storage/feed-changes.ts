@@ -71,8 +71,10 @@ export function feedChangeOf(
     const asked = row.effect_kind === "git.push" && !before;
     const opened =
       row.effect_kind === "forge.write" &&
-      after?.status === "confirmed-applied" &&
-      before?.status !== "confirmed-applied";
+      ["confirmed-applied", "operator-resolved"].includes(
+        String(after?.status),
+      ) &&
+      before?.status !== after?.status;
     if (asked) work.add(String(row.work_id));
     if (opened) items.add(String(row.work_id));
   }
