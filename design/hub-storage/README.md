@@ -105,6 +105,7 @@ table leaves out.
 | `inventory-scan` | Scan boundary ID, in the source partition | The canonical scope | The `scope`, `grantRevision`, `baselineEvidenceRevision`, `issuedAtMs`, `expiresAtMs` and, in the revision that closes the enumeration, `completedAtMs` | `OP-SRC-08` | `OP-SRC-08` |
 | `inventory-page` | Scan boundary ID, in the source partition, with the page sequence as revision | The canonical scope | The `presentIds` one page named, the `totalPages` it declared and whether it makes the enumeration `complete` | `OP-SRC-08` | `OP-SRC-08` |
 | `inventory-deletion` | Item, in its source partition | The scan boundary ID | The `scanBoundaryId`, `grantRevision`, the last `sourceRevision` and `evidenceRevision` of the deleted row, `verifiedAtMs` and `hubVerificationDigest` | `OP-SRC-08` | `OP-SRC-08`, and `OP-SRC-05` and `OP-SRC-06`, whose older reports cannot bring the item back |
+| `chat-link` | Chat user in a workspace, in the directory partition | The linked principal | The `workspaceId`, optional `enterpriseId`, `chatUserId`, verified `forgeLogin`, `principalId`, `linkedAtMs` and optional `revokedAtMs` | `OP-EXT-02` | `OP-EXT-02` |
 
 ### Delivery family lifecycle
 

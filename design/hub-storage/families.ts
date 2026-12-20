@@ -224,4 +224,21 @@ export const EVENT_FAMILIES = {
     writers: ["OP-SRC-08"],
     readers: ["OP-SRC-05", "OP-SRC-06", "OP-SRC-08"],
   },
+  "chat-link": {
+    name: "chat-link",
+    entity: "Chat user in a workspace, in the directory partition",
+    binding: "The linked principal",
+    body: "The Slack workspace, optional enterprise, chat user, verified forge login, linked principal, link time and optional revocation time",
+    bodyFields: [
+      "workspaceId",
+      "enterpriseId",
+      "chatUserId",
+      "forgeLogin",
+      "principalId",
+      "linkedAtMs",
+      "revokedAtMs",
+    ],
+    writers: ["OP-EXT-02"],
+    readers: ["OP-EXT-02"],
+  },
 } as const satisfies Record<string, EventFamily>;
