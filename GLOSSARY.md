@@ -3934,6 +3934,24 @@ make, use the entry's term instead.
   results, with an overall class, the worst of them. Hosts and the
   dashboard read it
   ([design](design/hub-observability.md)).
+- <a id="fleet-health"></a>**Fleet Health** — the Relay app's view of the
+  viewer snapshot's `health` summary and `host.capacity` pages. It shows
+  capacity, 24-hour token usage, account limits, [active holds](#hub-hold),
+  [degraded sources](#degraded-source) and [escalated effects](#escalated-effect)
+  within the viewer's access. An unreported reading appears as unknown.
+- <a id="hub-hold"></a>**Hub hold (active hold)** — an entry in
+  `health.hubCircuitBreakers.holds`. After an outbound call exhausts its
+  retries, the Hub's circuit breaker suspends calls in that scope and
+  records the cause, how long the hold has been active and when to probe
+  again. A due hold with an unknown result stays active until a validated
+  probe closes it.
+- <a id="degraded-source"></a>**Degraded source** — a source named in
+  `health.degradedSources[]`. [Fleet Health](#fleet-health) shows it as
+  degraded. A viewer without `health.read` cannot infer source health from
+  an empty list.
+- <a id="escalated-effect"></a>**Escalated effect** — a Hub-managed effect
+  whose outcome needs a person to settle. The Hub counts these effects in
+  `health.escalatedEffects`.
 - **Percentile** — the value a given share of samples stays at or under:
   the 95th percentile of a latency is the time 95 of every 100 calls took
   at most, which, unlike an average, shows the slow tail a few calls meet.
