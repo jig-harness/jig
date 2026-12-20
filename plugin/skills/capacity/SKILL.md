@@ -8,8 +8,8 @@ allowed-tools: "Read Edit Write Bash(bun *) Bash(jig dispatch capacity *)"
 
 # Capacity: what the fleet spends, and what a mix of plans would carry
 
-A dispatch host runs pickups, drive re-arms, follow-ups, steward passes and
-takeovers on several accounts, beside a person's own sessions and, where a
+A dispatch host runs pickups, drive re-arms, follow-ups, steward passes,
+epic acceptance and takeovers on several accounts, beside a person's own sessions and, where a
 team runs one, an external reviewer. This skill answers, from what the host
 already recorded and without asking a model to read transcripts: where do
 the tokens and agent-hours go, how much downstream work does each pickup
@@ -103,7 +103,7 @@ price from memory.
 
 - **Coupled stages** (`pickup`, `rearm`, `followup`, `takeover`,
   `ai-review`): their measured tokens are multiplied by the development
-  multiplier; `steward` and `interactive` stay as measured.
+  multiplier. `steward`, `epic-accept` and `interactive` stay as measured.
 - **Tiers**: frontier (M0's strategic and judgment), mid (execution),
   mechanical (scout); a model outside Jig's model families is
   unclassified, and any plan may serve it. A tier is served only by the

@@ -18,6 +18,7 @@
  *     drive: 1.5
  *     followup: 1
  *     steward: 1
+ *     epic-accept: 1
  * ```
  */
 import { isMapping } from "../../shared/config-layers.ts";
@@ -29,6 +30,7 @@ export const LOAD_KINDS: readonly LoadKind[] = [
   "drive",
   "followup",
   "steward",
+  "epic-accept",
 ];
 
 const GIB = 1024 ** 3;
@@ -65,6 +67,7 @@ export const LOAD_DEFAULTS: LoadSettings = {
     drive: 1.5 * GIB,
     followup: 1 * GIB,
     steward: 1 * GIB,
+    "epic-accept": 1 * GIB,
   },
 };
 

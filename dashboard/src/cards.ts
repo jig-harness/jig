@@ -35,6 +35,7 @@ export interface CardInfo {
 
 /** The station whose records a stage leaves (plugin/protocol/addresses.md). */
 function stationOf(stage: string): string {
+  if (stage === "epic-accept") return "pickup";
   return stage === "pickup" || stage === "followup" ? stage : "drive";
 }
 

@@ -230,7 +230,8 @@ export function defaultedTracker(inputs: DefaultInputs): Tracker {
               ),
           },
         }),
-    getIssue: (key) => on((t) => t.getIssue(key)),
+    getIssue: (key, signal) =>
+      on((t) => t.getIssue(key, signal), undefined, signal),
     ...(base.mergeItemEvidence === undefined
       ? {}
       : {

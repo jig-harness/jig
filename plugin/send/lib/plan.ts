@@ -74,6 +74,8 @@ export interface Plan {
 export interface PartSent {
   sent: string;
   unsent: string;
+  /** What to do about the rest, where running the same command again is not it. */
+  next?: string;
 }
 
 /** A refusal: a request the station cannot take, or one this machine will not write. */

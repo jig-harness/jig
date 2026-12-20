@@ -201,15 +201,13 @@ export interface AcceptanceRead {
   reading: EpicAcceptanceReading;
 }
 
-export type AcceptanceTracker = Pick<
+type EpicWatermarkTracker = Pick<
   Tracker,
-  | "getIssue"
-  | "listChildren"
-  | "issuesByKeys"
-  | "listRelations"
-  | "issueComments"
-  | "terminalTimestamps"
+  "getIssue" | "listChildren" | "issuesByKeys" | "terminalTimestamps"
 >;
+
+export type AcceptanceTracker = EpicWatermarkTracker &
+  Pick<Tracker, "listRelations" | "issueComments">;
 
 /** Fetch the integration branch and read the named entries at its head. */
 export type IntegrationReader = (
@@ -224,12 +222,13 @@ export interface SnapshotOptions {
 
 /** Every child, read twice and through the batch read, so a partial list is refused. */
 async function readChildren(
-  tracker: AcceptanceTracker,
+  tracker: EpicWatermarkTracker,
   epic: Issue,
+  signal?: AbortSignal,
 ): Promise<
   { child: IssueSummary; labels: string[]; terminalAt: string | null }[]
 > {
-  const listed = await tracker.listChildren(epic.identifier);
+  const listed = await tracker.listChildren(epic.identifier, signal);
   const keys = epic.children
     .map((child) => child.identifier)
     .sort((a, b) => a.localeCompare(b));
@@ -241,7 +240,7 @@ async function readChildren(
       `${epic.identifier}'s child list was truncated or changed during the read (${keys.length} on the epic, ${listedKeys.length} listed)`,
     );
   if (keys.length === 0) return [];
-  const facts = await tracker.issuesByKeys(keys);
+  const facts = await tracker.issuesByKeys(keys, signal);
   return epic.children.map((child) => {
     const fact = facts.get(child.identifier);
     if (fact === undefined)
@@ -329,26 +328,29 @@ async function checkEntries(
   };
 }
 
-/** Read the epic fresh and compute every deterministic fact an acceptance verdict binds. */
-export async function readAcceptance(
-  tracker: AcceptanceTracker,
+/** Read the epic and its complete child list before binding an acceptance record. */
+export async function readEpicWatermark(
+  tracker: EpicWatermarkTracker,
   key: string,
-  options: SnapshotOptions,
-): Promise<AcceptanceRead> {
-  const epic = await tracker.getIssue(key);
+  vocabulary: ReconcileVocabulary,
+  signal?: AbortSignal,
+): Promise<{
+  epic: Issue;
+  childDetail: AcceptanceChild[];
+  childWatermark: string;
+  epicDescHash: string;
+}> {
+  const epic = await tracker.getIssue(key, signal);
   if (epic === null || !epic.isEpic)
     throw new EpicSweepError(`${key} is not a readable epic`);
-  const read = await readChildren(tracker, epic);
+  const read = await readChildren(tracker, epic, signal);
   const childDetail: AcceptanceChild[] = read.map(
     ({ child, labels, terminalAt }) => ({
       key: child.identifier,
       title: child.title,
       stateType: child.state.type,
       stateName: child.state.name,
-      disposition: epicChildDisposition(
-        { ...child, labels },
-        options.vocabulary,
-      ),
+      disposition: epicChildDisposition({ ...child, labels }, vocabulary),
       terminalAt,
     }),
   );
@@ -356,7 +358,26 @@ export async function readAcceptance(
     terminalTimestampsAvailable: tracker.terminalTimestamps === true,
   });
   if (!watermark.ok) throw new EpicSweepError(watermark.failure.reason);
-  const descHash = epicDescHash(epic.description);
+  return {
+    epic,
+    childDetail,
+    childWatermark: watermark.value,
+    epicDescHash: epicDescHash(epic.description),
+  };
+}
+
+/** Read the epic fresh and compute every deterministic fact an acceptance verdict binds. */
+export async function readAcceptance(
+  tracker: AcceptanceTracker,
+  key: string,
+  options: SnapshotOptions,
+): Promise<AcceptanceRead> {
+  const {
+    epic,
+    childDetail,
+    childWatermark: watermark,
+    epicDescHash: descHash,
+  } = await readEpicWatermark(tracker, key, options.vocabulary);
   const status = statusPlan(epic, options.scope);
   const checked = await checkEntries(status, options.integration);
   const steps = operatorSteps(epic, options.vocabulary);
@@ -376,7 +397,7 @@ export async function readAcceptance(
       description: epic.description,
     },
     epicDescHash: descHash,
-    childWatermark: watermark.value,
+    childWatermark: watermark,
     baseHead: checked.commit,
     children: censusOf(childDetail),
     childDetail,
@@ -388,7 +409,7 @@ export async function readAcceptance(
     operatorSteps: steps ?? [],
     relations,
     comments: comments.map(snapshotComment),
-    acceptance: summarize(reading, watermark.value, descHash),
+    acceptance: summarize(reading, watermark, descHash),
   };
   return { snapshot, epic, comments, reading };
 }

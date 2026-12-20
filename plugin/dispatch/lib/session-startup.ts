@@ -394,6 +394,7 @@ function ownSession(record: LaunchRecord): boolean {
   return (
     record.action === "followup" ||
     record.action === "steward" ||
+    record.action === "epic-accept" ||
     (record.action === "pickup" && record.headless === true)
   );
 }

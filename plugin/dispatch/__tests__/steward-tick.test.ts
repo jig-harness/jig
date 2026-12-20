@@ -2,18 +2,6 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { LEASE_MS, DRAIN_MS } from "../../hub/core/claim-operations.ts";
-import {
-  generateIdentity,
-  openIdentity,
-  randomToken,
-} from "../../hub/core/host-crypto.ts";
-import {
-  NONCE_HEADER,
-  OWNER_LEASES_CAPABILITY,
-} from "../../hub/core/host-wire.ts";
-import { writeHubCredentials } from "../../hub/host/credentials.ts";
-import { currentMs } from "../../shared/time.ts";
 import {
   world,
   type World,
@@ -35,6 +23,7 @@ import {
   machineFile,
   dispatchState,
 } from "./launch-fixtures.ts";
+import { enrollOwner } from "./hub-enrolled-fixture.ts";
 import { withOrigin } from "./pickup-fixtures.ts";
 import { redriveAnnouncement } from "../lib/steward-recovery.ts";
 import { stateDb } from "../lib/state.ts";
@@ -87,90 +76,20 @@ async function tick(w: World) {
 describe("steward tick integration", () => {
   test("an enrolled steward's wrapper receives the owner effect deadline", async () => {
     const w = fixture();
-    const identity = await openIdentity(await generateIdentity());
-    const host = "a".repeat(32);
-    const repository = "example-org/example-repo";
-    expectSpawnExit(
-      Bun.spawnSync(
-        [
-          "git",
-          "-C",
-          w.repo,
-          "config",
-          "remote.origin.gh-resolved",
-          repository,
-        ],
-        { env: w.env },
-      ),
-      0,
-    );
-    let hellos = 0;
-    let renewals = 0;
-    const hub = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      async fetch(request) {
-        const path = new URL(request.url).pathname;
-        if (path === "/v1/hello") hellos += 1;
-        if (path === "/v1/renew") renewals += 1;
-        const at = currentMs();
-        const reply = await identity.signAnswer(
-          request.headers.get(NONCE_HEADER) ?? "",
-          {
-            status: 200,
-            headers: {},
-            body: JSON.stringify({
-              knownIncarnation: true,
-              acknowledgement: 0,
-              repositories: [repository],
-              capabilities: [OWNER_LEASES_CAPABILITY],
-              ownerAt: at,
-              ownerLeases: [
-                {
-                  repository,
-                  owner: host,
-                  leaseUntil: at + LEASE_MS,
-                  drainMs: DRAIN_MS,
-                  status: "leased",
-                },
-              ],
-            }),
-          },
-        );
-        return new Response(reply.body, {
-          status: reply.status,
-          headers: reply.headers,
-        });
-      },
-    });
+    const hub = await enrollOwner(w);
     try {
-      const root = dispatchState(w);
-      expect(
-        writeHubCredentials(
-          {
-            host,
-            credential: randomToken(),
-            watchCredential: randomToken(),
-            url: hub.url.origin,
-            fingerprint: identity.fingerprint,
-            expiresAt: currentMs() + LEASE_MS,
-          },
-          join(root, "hub", "credentials.json"),
-        ).ok,
-      ).toBe(true);
       const receipt = await tick(w);
       expect(receipt.hub).toBeUndefined();
       expect(receipt.repos[0]?.launches).toMatchObject([
         { action: "steward", outcome: "launched" },
       ]);
-      expect(hellos).toBe(1);
-      expect(renewals).toBe(0);
-      const row = stateDb(root)
+      expect(hub.calls).toEqual({ hello: 1, renew: 0 });
+      const row = stateDb(dispatchState(w))
         .query("SELECT record FROM launches WHERE action = 'steward'")
         .get() as { record: string };
       expect(JSON.parse(row.record).passTimeoutSec).toBe(30);
     } finally {
-      await hub.stop(true);
+      await hub.stop();
     }
   }, 60_000);
   test("owner schedules a standard-tier pass under a 15 minute deadline, and an unchanged backlog never schedules another", async () => {

@@ -68,6 +68,7 @@ it("reports, without --apply, the accounts each planned launch could use, and ea
     rearm: ["wide"],
     followup: ["narrow", "wide"],
     steward: ["wide"],
+    "epic-accept": ["wide"],
   });
   expect(receipt.accountWeights).toMatchObject([
     { account: "narrow", stages: ["pickup", "followup"] },

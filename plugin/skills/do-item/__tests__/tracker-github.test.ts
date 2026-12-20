@@ -281,11 +281,13 @@ describe("GitHub adapter: reading an issue", () => {
     );
   });
 
-  it("refuses a child list longer than one page", async () => {
+  it("refuses a child list with a repeated pagination cursor", async () => {
     const { t } = gitHub(() =>
       oneIssue(issueNode({ number: 1, extra: { subIssues: conn([], "c1") } })),
     );
-    await expect(t.getIssue("#1")).rejects.toThrow("partial");
+    await expect(t.getIssue("#1")).rejects.toThrow(
+      "pagination cursor missing or repeated",
+    );
   });
 
   it("marks comments trusted only from people who can write to the repository", async () => {

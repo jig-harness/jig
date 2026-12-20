@@ -26,16 +26,22 @@ describe("an account's stages in the machine file", () => {
     if (!read.ok) return;
     const work = read.value.accounts[0] as MachineAccount;
     expect(work.stages).toBeUndefined();
-    for (const stage of ["pickup", "rearm", "followup", "steward"])
+    for (const stage of [
+      "pickup",
+      "rearm",
+      "followup",
+      "steward",
+      "epic-accept",
+    ])
       expect(serves(work, stage)).toBe(true);
   });
 
   it("keeps a valid list", () => {
-    const read = parsed(", stages: [pickup, followup]");
+    const read = parsed(", stages: [pickup, followup, epic-accept]");
     expect(read.ok).toBe(true);
     if (!read.ok) return;
     const work = read.value.accounts[0] as MachineAccount;
-    expect(work.stages).toEqual(["pickup", "followup"]);
+    expect(work.stages).toEqual(["pickup", "followup", "epic-accept"]);
     expect(serves(work, "rearm")).toBe(false);
     expect(serves(work, "steward")).toBe(false);
   });
@@ -59,6 +65,7 @@ it("reports every account for every launching stage when none narrows its stages
     rearm: ["one", "two"],
     followup: ["one", "two"],
     steward: ["one", "two"],
+    "epic-accept": ["one", "two"],
   });
 });
 
@@ -109,6 +116,11 @@ describe("admission among accounts that serve some stages", () => {
       for (const last of [null, "narrow", "wide"])
         expect(admitted(state(accounts(), [], last), a)).toBe("wide");
     });
+
+  it("admits an epic acceptance pass on an account serving that stage", () => {
+    const epic = action("epic-accept", { target: "#12", record: "tracker" });
+    expect(admitted(state(accounts(), [], null), epic)).toBe("wide");
+  });
 
   for (const [name, a] of [
     ["a pickup", action("pickup")],

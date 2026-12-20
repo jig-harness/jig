@@ -213,6 +213,28 @@ describe("where the act route exists", () => {
 });
 
 describe("a plan, then a send", () => {
+  it("plans and sends an acceptance request through the pickup address", async () => {
+    const fake = fakeRunner();
+    const w = world({ run: fake.run });
+    const address = "pickup@owner/repo#14";
+    const plan = await planned(w, { address, verb: "accept" });
+    const sent = await post(w, "/act/send", {
+      nonce: plan.nonce,
+      digest: plan.digest,
+    });
+    expect(sent.status).toBe(200);
+    expect(fake.calls.map(({ argv }) => argv.slice(4))).toEqual([
+      ["send", "--dry-run", address, "accept"],
+      ["send", "--dry-run", address, "accept"],
+      ["send", address, "accept"],
+    ]);
+    expect(acts(w).at(-1)).toMatchObject({
+      verb: "accept",
+      address,
+      outcome: "sent",
+    });
+  });
+
   it("plans with a dry run, then sends that command once, without --dry-run, and logs it", async () => {
     const fake = fakeRunner();
     const w = world({

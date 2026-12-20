@@ -26,6 +26,7 @@ const MACHINE_STAGES = [
   "notify",
   "steer",
   "steward",
+  "epic-accept",
 ] as const;
 export type MachineStage = (typeof MACHINE_STAGES)[number];
 
@@ -35,6 +36,7 @@ export const SERVED_STAGES = [
   "rearm",
   "followup",
   "steward",
+  "epic-accept",
 ] as const;
 export type ServedStage = (typeof SERVED_STAGES)[number];
 

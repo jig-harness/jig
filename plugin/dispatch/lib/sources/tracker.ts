@@ -25,21 +25,22 @@ import {
   EPIC_PICKUP_REASON,
   isEpicPickup,
 } from "../../../shared/epic-pickup.ts";
+import { factoryPopulation, population } from "./factory-population.ts";
 import { factoryWalkView } from "./factory-walk-view.ts";
 import { cacheForTracker } from "./tracker-cache.ts";
-import { sharedView, type ServedView } from "./served-reads.ts";
+import {
+  PARKED_EPIC_STATES,
+  sharedView,
+  type ServedView,
+} from "./served-reads.ts";
+import { openEpic, type UnreadEpics } from "./served-epics.ts";
+import { isPickupClaim } from "./served-walk-inputs.ts";
 import { nativeQueueRequirements } from "../../../skills/do-item/scripts/lib/tracker/dispatch-source.ts";
 import { type AssignedBy, byTrustedAssigner } from "./trusted-assigner.ts";
 import { scopeFailureRow } from "./scope-failures.ts";
 import type { ServedPerson } from "../serve-config.ts";
 import { type PickupReads, pickupReads } from "../pickup-reads.ts";
-import {
-  CUT_AT_BOUND,
-  ended,
-  heldTo,
-  passedBefore,
-  within,
-} from "./bounded.ts";
+import { CUT_AT_BOUND, ended, heldTo, passedBefore } from "./bounded.ts";
 import { markClaims } from "./claim-markers.ts";
 import { freshPoolPickup, readPoolPickups } from "./ready-pool.ts";
 import {
@@ -52,6 +53,7 @@ import { freshParentHold } from "./served-walk-inputs.ts";
 import {
   readServedPickups,
   freshServedPickup,
+  type FinishedEpic,
   type ServedPolicy,
   type ServedOptions,
 } from "./served.ts";
@@ -67,23 +69,15 @@ import {
   isWorkingIssue,
   trackerStateMaps,
 } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
-import {
-  Defect,
-  type Failure,
-  failed,
-  ok,
-  type Outcome,
-} from "../../../shared/outcome.ts";
+import { Defect, type Failure } from "../../../shared/outcome.ts";
 import {
   combinedFailure,
   readFailureOf,
   readFailureOfError,
 } from "../read-failures.ts";
 import { failureText } from "../text.ts";
-import { failedBy, outboundFailure } from "../../../shared/outbound/failure.ts";
 import {
   type FacetBound,
-  assignmentReport,
   facetSummary,
   readFacetStores,
   reportBound,
@@ -100,8 +94,8 @@ import type {
 import { currentMs } from "../../../shared/time.ts";
 
 export interface TrackerReading {
-  /** Full started epic rows retained from the existing claimed read. */
-  epicRoots?: PoolIssue[];
+  finishedEpics?: FinishedEpic[];
+  unreadEpics?: UnreadEpics;
   factoryView?: ServedView | undefined;
   read: RecordRead;
   wanted: WantedItem[];
@@ -237,45 +231,6 @@ async function trustedAndClaimed(
   }
 }
 
-/**
- * The items assigned to `identity`, held to `bound` when there is one: not
- * started once it has ended (`stopped`), and given its signal so the
- * detection the read waits on ends with it; `unreadable` with what the
- * tracker's read threw.
- */
-async function readAssigned(
-  tracker: Tracker,
-  identity: string,
-  section: DispatchSection,
-  bound: FacetBound | undefined,
-): Promise<Outcome<PoolIssue[], "stopped" | "unreadable">> {
-  const states = section.states as CanonicalState[];
-  if (
-    bound !== undefined &&
-    (bound.signal.aborted || currentMs() >= bound.deadline)
-  )
-    return failedBy(
-      "stopped",
-      outboundFailure("unreachable", passedBefore("the read could start")),
-      passedBefore("the read could start"),
-    );
-  try {
-    return ok(
-      bound === undefined
-        ? await tracker.assignedIssues(identity, states)
-        : await within(
-            tracker.assignedIssues(identity, states, {
-              signal: bound.signal,
-              deadline: bound.deadline,
-            }),
-            bound,
-          ),
-    );
-  } catch (error) {
-    return failed("unreadable", failureText(error), error);
-  }
-}
-
 /** The failure class of a read the tracker did not answer, when a call failed it. */
 function failureField(failure: Failure): { failure?: ReadFailure } {
   const read = readFailureOf(failure);
@@ -320,27 +275,6 @@ function failedFactory(
   };
 }
 
-/** The repository's dispatch states applied to its own projection of the native queue. */
-function factoryItems(
-  tracker: Tracker,
-  section: DispatchSection,
-  view: ServedView,
-): PoolIssue[] {
-  const all = view.all?.() ?? [
-    ...view.open().map((h) => h.issue),
-    ...view.progress(),
-  ];
-  return all.filter((issue) =>
-    section.states.some(
-      (state) =>
-        tracker
-          .stateName(state as CanonicalState, issue.nativeType ?? null)
-          ?.trim()
-          .toLowerCase() === issue.state.name.trim().toLowerCase(),
-    ),
-  );
-}
-
 /** Native adapters consume the queue the tick prefetched; other adapters keep their bounded assigned read. */
 async function factoryView(
   tracker: Tracker,
@@ -354,7 +288,7 @@ async function factoryView(
     return undefined;
   tracker.dispatchSource.configure?.([
     ...(tracker.dispatchSource.requirements ?? []),
-    ...nativeQueueRequirements(tracker, states),
+    ...nativeQueueRequirements(tracker, [...states, ...PARKED_EPIC_STATES]),
   ]);
   const view = await sharedView(
     served.views,
@@ -437,13 +371,13 @@ async function readFactoryPickups(
     return limitedFactory(tracker, identity, view.limited, stores, view);
   if (view?.unavailable !== undefined)
     return unavailableFactory(tracker, identity, view, stores);
-  const assigned = await assignmentReport(
+  const assigned = await factoryPopulation(
     tracker,
-    view === undefined
-      ? await readAssigned(tracker, identity, section, bound)
-      : ok(factoryItems(tracker, section, view)),
-    stores,
+    section,
+    identity,
+    view,
     bound,
+    stores,
   );
   if (!assigned.ok && isRateLimited(assigned.failure.cause))
     return limitedFactory(
@@ -461,11 +395,14 @@ async function readFactoryPickups(
       stores,
       assigned.failure,
     );
-  const { issues, record } = assigned.value;
+  const { issues, record, queue } = assigned.value;
   const read = await trustedAndClaimed(
     tracker,
     identity,
-    issues,
+    issues.filter(
+      (issue) =>
+        !isEpicPickup(issue) || !issue.truncated?.includes("subIssues"),
+    ),
     cache,
     view,
     tick,
@@ -487,6 +424,7 @@ async function readFactoryPickups(
     return unavailable;
   }
   const { wanted, unplaced } = read;
+  const progress = progressRows(read.claimed);
   const claimed = await scopedClaims(
     tracker,
     identity,
@@ -507,14 +445,13 @@ async function readFactoryPickups(
     },
     wanted: wanted.filter((item) => served?.personHold?.(item.key) == null),
     unplaced,
-    epicRoots: epicRootsOf(read.claimed),
     factoryView:
       view ??
       factoryWalkView(
         tracker,
         identity,
-        issues,
-        progressRows(read.claimed),
+        queue,
+        progress,
         read.assigners,
         tick ?? bound,
       ),
@@ -528,14 +465,6 @@ function progressRows(
   return Array.isArray(claimed) ? claimed.map((row) => row.queueIssue) : [];
 }
 
-/** Full epic rows already paid for by the claimed-item read. */
-function epicRootsOf(
-  claimed: Array<ClaimedItem & { queueIssue: PoolIssue }> | Unplaced,
-): PoolIssue[] {
-  if (!Array.isArray(claimed)) return [];
-  return claimed.map((c) => c.queueIssue).filter((i) => i.hasOpenChildren);
-}
-
 /**
  * The claimed items as the stall watch reads them, with the rows for what
  * could not be read: under `dispatch.stalled_scope: claimed`, each marked
@@ -546,11 +475,12 @@ async function scopedClaims(
   tracker: Tracker,
   identity: string,
   section: DispatchSection,
-  claimed: ClaimedItem[] | Unplaced,
+  claimed: Array<ClaimedItem & { queueIssue: PoolIssue }> | Unplaced,
   cache: PickupReads,
   tick?: FacetBound,
 ): Promise<{ items: ClaimedItem[] | null; unplaced: Unplaced[] }> {
   if (!Array.isArray(claimed)) return { items: null, unplaced: [claimed] };
+  claimed = claimed.filter(({ queueIssue }) => isPickupClaim(queueIssue));
   if (section.stalledScope !== "claimed")
     return { items: claimed, unplaced: [] };
   const marks = await markClaims(tracker, identity, claimed, cache, tick);
@@ -667,6 +597,27 @@ function tickOf(facets: PickupBounds | undefined): FacetBound | undefined {
   return facets?.tick;
 }
 
+/** The factory's started parents and wanted items, whose children the served walk reads. */
+function factoryRoots({ factoryView, wanted }: TrackerReading): PoolIssue[] {
+  return [
+    ...(factoryView?.progress().filter((issue) => issue.hasOpenChildren) ?? []),
+    ...wanted.flatMap((i) =>
+      i.queueIssue === undefined ? [] : [i.queueIssue],
+    ),
+  ];
+}
+
+/** Whether the factory's queue leaves the served walk nothing: no root and no open epic. */
+function idleFactory(
+  { factoryView }: TrackerReading,
+  roots: readonly PoolIssue[],
+): boolean {
+  return (
+    roots.length === 0 &&
+    (factoryView === undefined || !population(factoryView).some(openEpic))
+  );
+}
+
 /** Factory and host-served work share the same plan and capacity checks. */
 export async function readPickups(
   open: () => Tracker,
@@ -689,6 +640,7 @@ export async function readPickups(
     unlabeled?: import("./served-repo.ts").UnlabeledMode;
     trackerNamespace?: string;
     passOver?: import("./served-epics.ts").PassOver;
+    vocabulary?: ServedPolicy["vocabulary"];
   },
 ): Promise<TrackerReading> {
   const served =
@@ -728,13 +680,9 @@ export async function readPickups(
   ) {
     return withClaimsUnread(factory, once().adapter, served?.people);
   }
-  const roots = [
-    ...(factoryReading.epicRoots ?? []),
-    ...factoryReading.wanted.flatMap((i) =>
-      i.queueIssue === undefined ? [] : [i.queueIssue],
-    ),
-  ];
-  if ((served?.people.length ?? 0) === 0 && roots.length === 0) return factory;
+  const roots = factoryRoots(factoryReading);
+  if ((served?.people.length ?? 0) === 0 && idleFactory(factoryReading, roots))
+    return factory;
   const extra = await readServedPickups(once(), served?.people ?? [], {
     ...(served === undefined
       ? { nowMs: currentMs(), headroom: true }
@@ -762,6 +710,8 @@ export async function readPickups(
       ),
     ],
     unplaced: onceEach([...factory.unplaced, ...extra.unplaced]),
+    finishedEpics: extra.finishedEpics,
+    unreadEpics: extra.unreadEpics,
     // A queue whose items in progress were not read leaves its claims
     // unknown, so none is judged on it. An item below the queue that did
     // not read leaves the claims known and only the wanted items partial.

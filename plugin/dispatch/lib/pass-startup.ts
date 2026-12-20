@@ -29,6 +29,7 @@ import type { SignInPhrase } from "../../shared/sign-in-phrase.ts";
 export function ownPass(record: LaunchRecord): boolean {
   return (
     record.action === "steward" ||
+    record.action === "epic-accept" ||
     record.action === "followup" ||
     (record.action === "pickup" && !isInteractive(record))
   );

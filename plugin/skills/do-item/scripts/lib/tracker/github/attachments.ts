@@ -28,9 +28,10 @@ import {
 import { matches } from "../../../../../../shared/shapes.ts";
 import { ATTACHMENT_MARKER_SHAPE } from "../../../../../../shared/records/marker-shapes.ts";
 import { attempt } from "../../../../../../shared/outcome.ts";
+import { commentPages } from "./comments.ts";
 import type { Client } from "./client.ts";
 import { PAGE, record, str } from "./read.ts";
-import { GitHubApiError, pageAll } from "./transport.ts";
+import { GitHubApiError } from "./transport.ts";
 
 /** The most characters GitHub takes in one comment's body. */
 export const GITHUB_COMMENT_LIMIT = 65_536;
@@ -278,16 +279,7 @@ function heldOf(node: Record<string, unknown>, where: string): Held | null {
 export function gitHubAttachments(client: Client): TrackerAttachments {
   async function held(key: string, signal?: AbortSignal): Promise<Held[]> {
     const ref = client.ref(key);
-    const nodes = await pageAll(
-      client.transport,
-      COMMENTS,
-      { owner: ref.owner, name: ref.name, number: ref.number },
-      (d) =>
-        record(record(d.repository, "repository").issue, `issue ${key}`)
-          .comments,
-      `comments of ${key}`,
-      signal,
-    );
+    const nodes = await commentPages(client, ref, key, COMMENTS, signal);
     return nodes.flatMap((n, i) => {
       const h = heldOf(
         record(n, `comments of ${key}[${i}]`),

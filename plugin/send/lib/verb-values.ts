@@ -36,6 +36,13 @@ export const SEND_VERBS = {
     meaning:
       "Hand the item to the line: assign it to the factory identity and, when it is in no dispatch state, move it into the first one, for the dispatcher's next tick to pick up",
   },
+  accept: {
+    stations: ["pickup"],
+    person: true,
+    args: "",
+    meaning:
+      "Request a fresh epic acceptance review for the current children and description. The owner host reads the request on the epic and starts its enabled epic-accept stage when ready",
+  },
   drive: {
     stations: ["drive"],
     person: true,

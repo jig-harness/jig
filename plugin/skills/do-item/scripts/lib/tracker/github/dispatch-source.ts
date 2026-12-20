@@ -16,6 +16,13 @@ import { credentialToken, GitHubApiError, pageAll } from "./transport.ts";
 import { issueBatch } from "./dispatch-reads.ts";
 import { assignmentActor, canWrite } from "./assigner.ts";
 import { keyOf, repoOf, type Repo } from "./refs.ts";
+import {
+  MAX_SUB_ISSUE_PAGES,
+  SUB_ISSUE_STATE,
+  expandSubIssues,
+  readSubIssues,
+  subIssueSelection,
+} from "./sub-issues.ts";
 
 const FIELD_NODES = `nodes {
   __typename
@@ -46,7 +53,7 @@ function fieldsOf(requirements: ReadonlySet<string>): string {
     ${requirements.has("issue-type") ? "issueType { name }" : ""}
     ${requirements.has("issue-fields") ? `issueFieldValues(first: 25) { pageInfo { hasNextPage } ${FIELD_NODES} }` : ""}
     ${board}
-    subIssues(first: 100) { pageInfo { hasNextPage } nodes { state } }
+    ${subIssueSelection(SUB_ISSUE_STATE)}
     ${DEPENDENCIES}`;
 }
 
@@ -174,24 +181,26 @@ export function dispatchSource(
     signal?: AbortSignal,
   ): Promise<DispatchRawIssue> => {
     refuseStopped(signal);
-    const raw = record(value, "dispatch issue");
-    const repository = record(raw.repository, "dispatch issue.repository");
+    const node = record(value, "dispatch issue");
+    const repository = record(node.repository, "dispatch issue.repository");
     const home = `${client.home.owner}/${client.home.name}`;
     const repositoryName = str(
       repository.nameWithOwner,
       "dispatch issue.repository.nameWithOwner",
     );
     if (
-      typeof raw.number !== "number" ||
-      !Number.isInteger(raw.number) ||
-      raw.number <= 0
+      typeof node.number !== "number" ||
+      !Number.isInteger(node.number) ||
+      node.number <= 0
     )
       throw new GitHubApiError(
         "dispatch issue.number: expected a positive integer",
       );
     const prefix =
       repositoryName.toLowerCase() === home.toLowerCase() ? "" : repositoryName;
-    const identifier = `${prefix}#${Number(raw.number)}`;
+    const identifier = `${prefix}#${node.number}`;
+    const ref = client.ref(identifier);
+    const raw = await expandSubIssues(client, ref, node, signal);
     const values = raw.issueFieldValues;
     if (values !== null && values !== undefined) {
       const connection = record(values, "dispatch issue.issueFieldValues");
@@ -200,7 +209,6 @@ export function dispatchSource(
         "dispatch issue.issueFieldValues.pageInfo",
       );
       if (info.hasNextPage === true) {
-        const ref = client.ref(identifier);
         const nodes = await pageAll(
           client.transport,
           `query TrackerDispatchFieldValues($owner: String!, $name: String!, $number: Int!, $after: String) {
@@ -319,22 +327,11 @@ export function dispatchSource(
       const signal = readSignal(options);
       refuseStopped(signal);
       const ref = client.ref(key);
-      const nodes = await pageAll(
-        client.transport,
-        `query TrackerDispatchChildren($owner: String!, $name: String!, $number: Int!, $after: String) {
-        repository(owner: $owner, name: $name) { issue(number: $number) { subIssues(first: 100, after: $after) {
-          pageInfo { hasNextPage endCursor } nodes { ${fields()} }
-        } } }
-      }`,
-        { owner: ref.owner, name: ref.name, number: ref.number },
-        (data) =>
-          record(
-            record(data.repository, "dispatch children repository").issue,
-            "dispatch children issue",
-          ).subIssues,
-        "the native children",
+      const nodes = await readSubIssues(client, ref, fields(), {
+        maxPages: MAX_SUB_ISSUE_PAGES,
         signal,
-      );
+        operation: "TrackerDispatchChildren",
+      });
       return Promise.all(
         nodes
           .filter((value) => record(value, "dispatch child").state === "OPEN")

@@ -102,3 +102,30 @@ describe("jig ask --waiting's question groups", () => {
     expect(answer.waiting.map((e) => e.questionGroup)).toEqual([id, id, null]);
   });
 });
+
+it("lists acceptance needs at the epic's pickup address with their person acts", () => {
+  const causes = [
+    "epic-acceptance-needed",
+    "epic-acceptance-ready",
+    "epic-acceptance-followups",
+    "epic-acceptance-rejected",
+  ] as const;
+  const needs: LineNeed[] = causes.map((cause, i) => ({
+    ...stalled(`#${41 + i}`),
+    cause,
+    stage: "epic-accept",
+    reason: ["/jig:accept-epic #41", "Clean ACCEPT", "Extract #50", "REJECT"][
+      i
+    ] as string,
+    decisions: [],
+  }));
+  const { waiting } = waitingAnswer(rootWith(needs));
+  expect(
+    waiting.map(({ address, needAct, reason }) => [address, needAct, reason]),
+  ).toEqual([
+    [`pickup@${REPO}#41`, "Do", "/jig:accept-epic #41"],
+    [`pickup@${REPO}#42`, "Authorize", "Clean ACCEPT"],
+    [`pickup@${REPO}#43`, "Authorize", "Extract #50"],
+    [`pickup@${REPO}#44`, "Decide", "REJECT"],
+  ]);
+});

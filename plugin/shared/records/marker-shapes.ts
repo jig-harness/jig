@@ -111,6 +111,7 @@ export const EPIC_ACCEPT_CLAIM_PAYLOAD_SHAPE = s.object({
   requestUrl: s.optional(s.nullable(s.string({ minLength: 1 }))),
   outcome: s.optional(s.nullable(s.enum(EPIC_ACCEPT_CLAIM_OUTCOMES))),
   endedAt: s.optional(s.nullable(s.string({ minLength: 1 }))),
+  stoodDown: s.optional(s.unknown()),
 });
 
 /** Explicit human request for a fresh epic acceptance pass on the current watermark. */

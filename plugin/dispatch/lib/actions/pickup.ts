@@ -327,7 +327,7 @@ async function workspaceFor(
 }
 
 /** The machine file's startup-failure threshold, carried on the record when set. */
-function startupThresholdField(machine: ApplyState["machine"]): {
+export function startupThresholdField(machine: ApplyState["machine"]): {
   startupFailureThreshold?: number;
 } {
   const threshold = machine.failures?.startupThreshold;

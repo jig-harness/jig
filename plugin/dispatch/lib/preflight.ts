@@ -95,6 +95,7 @@ export const HOST_NEED_REPO = "host";
 const TRACKER_STAGES: ReadonlySet<string> = new Set<Stage>([
   "followup",
   "pickup",
+  "epic-accept",
 ]);
 
 /** The maximum number of credential helper processes a tracker preflight starts at once. */

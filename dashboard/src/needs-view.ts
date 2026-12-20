@@ -132,10 +132,14 @@ function recordedWord(n: LineNeed, tracker: Tracker): string {
   if (n.cause === "epic-plan") return "epic plan cannot place its children";
   if (n.cause === "tracker-unreachable")
     return `${itemWords(tracker).name ?? "issues"} unreachable`;
-  return accountCauseWords[n.cause] ?? n.cause;
+  return causeWords[n.cause] ?? n.cause;
 }
 
-const accountCauseWords: Partial<Record<LineNeed["cause"], string>> = {
+const causeWords: Partial<Record<LineNeed["cause"], string>> = {
+  "epic-acceptance-needed": "acceptance review needed",
+  "epic-acceptance-ready": "epic accepted",
+  "epic-acceptance-followups": "epic accepted with follow-ups",
+  "epic-acceptance-rejected": "epic acceptance rejected",
   "account-sign-in": "sign-in refused",
   "account-credential-command": "credential command failed",
   "account-startup": "repeated startup failures",
@@ -284,7 +288,7 @@ export function needView(
   // The card leads with the oldest decision's options; the steps of every open decision go in its fold.
   const options = first?.options ?? [];
   const recommended = options.find((o) => o.recommended) ?? null;
-  const rows = decisionRows(n.decisions);
+  const rows = n.stage === "epic-accept" ? [] : decisionRows(n.decisions);
   const host = n.hostName ?? n.host;
   return {
     rowKey: host

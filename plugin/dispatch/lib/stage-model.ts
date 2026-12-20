@@ -95,7 +95,7 @@ export function stageRouting(
 export function stageModel(
   values: Record<string, unknown> | undefined,
   vendor: HarnessName,
-  stage: Stage,
+  stage: Stage | undefined,
   tier: Tier,
   env: Env = process.env,
 ): Outcome<string | null, "unreadable"> {

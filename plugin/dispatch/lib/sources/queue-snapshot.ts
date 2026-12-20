@@ -38,6 +38,16 @@ export interface Snapshot {
   progress: PoolIssue[];
   pool: Record<string, PoolIssue | null>;
   itemFacts?: Record<string, Record<string, unknown>>;
+  /** Answers their own reader judges for freshness, so a changed item or a full reading keeps them. */
+  judgedFacts?: Record<string, JudgedFact>;
+}
+
+/** One judged answer: the item it is about, when it was read, and the issues whose changes the probe watches. */
+export interface JudgedFact {
+  item: string;
+  at: number;
+  value: unknown;
+  watch: string[];
 }
 
 function poolIssue(
@@ -327,6 +337,21 @@ function poolEntry(value: unknown, adapter?: string, native = false): boolean {
   return value === null || poolIssue(value, adapter, native);
 }
 
+const judgedMap = (value: unknown): boolean =>
+  isRecord(value) &&
+  Object.values(value).every(
+    (entry) =>
+      isRecord(entry) &&
+      isString(entry.item) &&
+      typeof entry.at === "number" &&
+      Number.isFinite(entry.at) &&
+      isStringArray(entry.watch),
+  );
+
+/** The kept per-item answers, with the ones their own reader judges. */
+const savedFacts = (s: Record<string, unknown>): boolean =>
+  optional(s.itemFacts, factsMap) && optional(s.judgedFacts, judgedMap);
+
 /** The saved reading, or `null` for one that does not hold the shape the queue reads. */
 export function snapshotOf(value: unknown, adapter?: string): Snapshot | null {
   if (!isRecord(value)) return null;
@@ -354,7 +379,7 @@ export function snapshotOf(value: unknown, adapter?: string): Snapshot | null {
     ) &&
     optional(s.revisions, numberMap) &&
     optional(s.shape, isString) &&
-    optional(s.itemFacts, factsMap)
+    savedFacts(s)
     ? (s as unknown as Snapshot)
     : null;
 }
@@ -364,6 +389,10 @@ export function watched(s: Snapshot): string[] {
   const keys = new Set<string>([
     ...Object.keys(s.pool),
     ...Object.keys(s.itemFacts ?? {}),
+    ...Object.values(s.judgedFacts ?? {}).flatMap(({ item, watch }) => [
+      item,
+      ...watch,
+    ]),
   ]);
   for (const h of s.open) {
     keys.add(h.issue.identifier);

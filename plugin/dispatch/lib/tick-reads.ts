@@ -36,6 +36,7 @@ import {
   repositoryAuthorTrust,
 } from "../../shared/trusted-authors.ts";
 import { baseHeads, type ReadBaseHead } from "./sources/base-heads.ts";
+import { epicInspectionBudget } from "./sources/epic-acceptance-inspection.ts";
 import {
   type CloneReads,
   cloneReads,
@@ -117,6 +118,8 @@ export type RepositoryOutcome = Outcome<RepositoryRead, "unreadable">;
 export type CommentsOutcome = Outcome<CommentsRead, "unreadable">;
 
 export interface TickReads {
+  /** Shared allowance for the finished epic inspections of every repository. */
+  epicInspections?: ReturnType<typeof epicInspectionBudget>;
   /** The heads of `slug`'s base branches, read once a tick each; through the clone at `path` where the tick reads clones. */
   baseHead?: (slug: string, path?: string) => ReadBaseHead;
   /** The refs and files an enrolled tick reads through its checkouts' clones; absent on a tick without a hub. */
@@ -395,6 +398,7 @@ export function tickReads(
         reads.run(() => readBudget(sharedMedium)),
       ) as Promise<TickBudget>,
     pool: reads,
+    epicInspections: epicInspectionBudget(),
     ...(clone === undefined ? {} : { clone }),
     servedViews: Object.assign(new Map(), bound === undefined ? {} : { bound }),
     ...(bound === undefined ? {} : { bound }),

@@ -218,6 +218,10 @@ const isPosted = (need: LineNeed, decision: LineDecision): boolean =>
  */
 export const PUBLIC_NEEDS: Readonly<Record<NeedCause, boolean>> = {
   "double-claim": true,
+  "epic-acceptance-needed": true,
+  "epic-acceptance-ready": true,
+  "epic-acceptance-followups": true,
+  "epic-acceptance-rejected": true,
   "no-allowed-provider": true,
   "red-base": true,
   "busy-holder": true,

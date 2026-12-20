@@ -690,6 +690,16 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
     return str(node.id, `project '${name}'.id`);
   }
 
+  const childrenOf = (key: string, signal?: AbortSignal) =>
+    pageAll(
+      transport,
+      CHILDREN_QUERY,
+      { id: key },
+      (data) => record(data.issue, `issue ${key}`).children,
+      `children of ${key}`,
+      signal,
+    );
+
   const tracker: lf.CoreTracker = {
     adapter: "linear",
     team,
@@ -708,24 +718,17 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
       async (key, signal) => (await issueIdAndTeam(key, signal)).id,
     ),
 
-    async getIssue(key) {
+    async getIssue(key, signal) {
       const issue = await issueOrNull(
         transport,
         issueQuery(estimates.fields),
         key,
+        signal,
       );
       if (issue === null) return null;
       const children = record(issue.children, `issue ${key}.children`);
       if (!complete(children)) {
-        // Re-read the connection through the pager, which checks duplicate
-        // identities and cursors instead of trusting a partial child list.
-        const nodes = await pageAll(
-          transport,
-          CHILDREN_QUERY,
-          { id: key },
-          (d) => record(d.issue, `issue ${key}`).children,
-          `children of ${key}`,
-        );
+        const nodes = await childrenOf(key, signal);
         return parseIssue({
           ...issue,
           children: {
@@ -767,14 +770,8 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
       );
     },
 
-    async listChildren(key) {
-      const nodes = await pageAll(
-        transport,
-        CHILDREN_QUERY,
-        { id: key },
-        (d) => record(d.issue, `issue ${key}`).children,
-        `children of ${key}`,
-      );
+    async listChildren(key, signal) {
+      const nodes = await childrenOf(key, signal);
       return nodes.map((c, i) => summaryOf(c, `children of ${key}[${i}]`));
     },
 
@@ -812,7 +809,7 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
       assertMutationOk(data.commentCreate, `the comment on ${issue}`);
     },
 
-    async issuesByKeys(keys) {
+    async issuesByKeys(keys, signal) {
       const out = new Map<string, IssueFact>();
       const numbers = [
         ...new Set(
@@ -829,6 +826,7 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
           { teamKey: team, numbers: chunk },
           (d) => d.issues,
           "issues by number",
+          signal,
         ),
       );
       for (const n of nodes) {

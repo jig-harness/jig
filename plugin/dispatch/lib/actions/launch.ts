@@ -389,7 +389,11 @@ function outcome(
 /** The launch an action asks for. */
 function kindOf(action: Action): LaunchOutcome["action"] {
   if (action.stage === "steward") return "steward";
-  if (action.stage === "pickup" || action.stage === "followup")
+  if (
+    action.stage === "pickup" ||
+    action.stage === "followup" ||
+    action.stage === "epic-accept"
+  )
     return action.stage;
   return isTakeover(action) ? "takeover" : "rearm";
 }

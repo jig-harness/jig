@@ -28,7 +28,7 @@ export interface Metadata {
  * time alone (`assigner-reads.ts`), so a full reading asks only whether
  * each assigner can still write.
  */
-async function assigner(
+export async function assigner(
   tracker: Tracker,
   issue: PoolIssue,
   identity: string | null,
@@ -119,6 +119,22 @@ async function descriptionOf(
   );
 }
 
+async function metadataKey(
+  tracker: Tracker,
+  issue: PoolIssue,
+  identity: string | null,
+  acceptanceOnly: boolean,
+): Promise<string> {
+  const credential = (await tracker.dispatchSource?.credential()) ?? "";
+  const interpretation = JSON.stringify([
+    tracker.configKey ?? "",
+    tracker.readinessKey ?? "",
+    trackerStateMaps(tracker),
+  ]);
+  const scope = identity === null ? "plan" : "item";
+  return `${trackerScope(tracker)}:${credential}:${interpretation}:${scope}:${issue.identifier}:${identity}:${issue.hasOpenChildren ? "open-children" : ""}${acceptanceOnly ? ":acceptance" : ""}`;
+}
+
 /** Cache entries without a timestamp are never reused. */
 export async function metadata(
   tracker: Tracker,
@@ -127,15 +143,17 @@ export async function metadata(
   cache: PickupReads,
   carried: QueueRelation[] | null,
   view: ServedView,
+  acceptanceOnly = false,
 ): Promise<Metadata> {
-  const credential = (await tracker.dispatchSource?.credential()) ?? "";
-  const interpretation = JSON.stringify([
-    tracker.configKey ?? "",
-    tracker.readinessKey ?? "",
-    trackerStateMaps(tracker),
-  ]);
-  const scope = identity === null ? "plan" : "item";
-  const key = `${trackerScope(tracker)}:${credential}:${interpretation}:${scope}:${issue.identifier}:${identity}:${issue.hasOpenChildren ? "open-children" : ""}`;
+  const key = await metadataKey(tracker, issue, identity, acceptanceOnly);
+  // An epic's remaining children decide its acceptance, whoever assigned it.
+  const childrenFor = (assigned: Pick<Metadata, "by" | "noAssigner">) =>
+    membership(
+      tracker,
+      issue,
+      view,
+      acceptanceOnly ? { by: assigned.by } : assigned,
+    );
   const nativeGitHub =
     tracker.adapter === "github" && tracker.dispatchSource !== undefined;
   const kept = await cacheByVersion<Metadata>(
@@ -161,7 +179,7 @@ export async function metadata(
         relations,
         ...(nativeGitHub || identity === null
           ? { children: [], description: "" }
-          : await membership(tracker, issue, view, assigned)),
+          : await childrenFor(assigned)),
       };
       return value;
     },
@@ -177,7 +195,7 @@ export async function metadata(
             issue.updatedAt
               ? `${issue.updatedAt}:${view.membershipEpoch?.() ?? view.readAt}`
               : undefined,
-            () => membership(tracker, issue, view, kept),
+            () => childrenFor(kept),
             (value) => value.description !== null,
           )),
         }
@@ -186,3 +204,24 @@ export async function metadata(
     ? value
     : { ...value, relations: relationsOf(carried) };
 }
+
+/** What the walk needs to know of a node it places. */
+export const nodeMetadata = (
+  walk: {
+    tracker: Tracker;
+    identity: string;
+    cache: PickupReads;
+    view: ServedView;
+  },
+  node: { issue: PoolIssue; acceptanceOnly?: true | undefined },
+  carried: QueueRelation[] | null,
+): Promise<Metadata> =>
+  metadata(
+    walk.tracker,
+    node.issue,
+    walk.identity,
+    walk.cache,
+    carried,
+    walk.view,
+    node.acceptanceOnly,
+  );

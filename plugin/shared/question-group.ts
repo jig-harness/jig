@@ -148,6 +148,8 @@ function decisionKey(d: GroupedDecision, own: (text: string) => string) {
 export function questionGroupKey(need: GroupedNeed): string | null {
   if (need.decisions.length === 0 || need.decisions.some(standsAlone))
     return null;
+  // Each rejected epic has its own report, which the shared question does not quote.
+  if (need.cause === "epic-acceptance-rejected") return null;
   const own = (text: string) => replaceOwnTarget(text, need, TARGET);
   return JSON.stringify({
     act: actOfLineNeed(need),

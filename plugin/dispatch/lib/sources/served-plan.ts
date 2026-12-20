@@ -1,4 +1,7 @@
-import type { Tracker } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+import type {
+  PoolIssue,
+  Tracker,
+} from "../../../skills/do-item/scripts/lib/tracker/port.ts";
 import { planMergeEvidence, type PlanMergeReader } from "./plan-merges.ts";
 /** Execution-plan eligibility is shared with interactive pickup; absent merge proof holds a conflict. */
 import {
@@ -12,6 +15,11 @@ import {
 } from "../../../skills/do-item/scripts/lib/execution-plan.ts";
 import { failureText } from "../text.ts";
 import { PERSON_HOLD } from "../queue-rank.ts";
+import { isRateLimited } from "../../../shared/outbound/budget.ts";
+import { metadata } from "./served-metadata.ts";
+import { noteUnreadChild } from "./served-epics.ts";
+import type { PickupReads } from "../pickup-reads.ts";
+import type { ServedView } from "./served-reads.ts";
 
 /** Every issue a plan names (its steps and its edges' predecessors), after `first`, once each. */
 export function planKeys(
@@ -27,6 +35,93 @@ export function planKeys(
       ...(plan?.edges.map((e) => e.from) ?? []),
     ]),
   ];
+}
+
+/** Read the child and dependency facts used to select the plan's next steps. */
+export async function readChildStates(
+  ctx: {
+    tracker: Tracker;
+    identity: string;
+    options: { executionPlanBlock?: string };
+    cache: PickupReads;
+    view: ServedView;
+  },
+  children: PoolIssue[],
+  description: string,
+  options: {
+    planned: boolean;
+    unread: string[];
+    note: (child: PoolIssue, error: unknown) => void;
+    fail: (error: unknown) => void;
+  },
+): Promise<Record<string, LiveIssue>> {
+  const { tracker, identity, cache, view } = ctx;
+  const { planned, unread } = options;
+  const live: Record<string, LiveIssue> = {};
+  const keys = planKeys(
+    description,
+    ctx.options.executionPlanBlock,
+    children.map((c) => c.identifier),
+  );
+  const read = await Promise.all(
+    keys.map(
+      async (key) =>
+        children.find((c) => c.identifier === key) ?? (await view.pool(key)),
+    ),
+  );
+  // Keep each sibling's failure before a rate limit stops the walk.
+  const settledInfos = await Promise.allSettled(
+    read.map((child) =>
+      child === null ||
+      child.truncated.length ||
+      (!planned && child.assignee !== null)
+        ? null
+        : metadata(
+            tracker,
+            child,
+            // A directly assigned child's plan facts are read without its assigner.
+            child.assignee === null ? identity : null,
+            cache,
+            view.held(child.identifier)?.relations ?? null,
+            view,
+          ).catch((error: unknown) => {
+            if (planned) return Promise.reject(error);
+            return noteUnreadChild(unread, child.identifier, error, (e) =>
+              options.note(child, e),
+            );
+          }),
+    ),
+  );
+  const rejected = settledInfos.filter(
+    (r): r is PromiseRejectedResult => r.status === "rejected",
+  );
+  const wall = rejected.find((r) => isRateLimited(r.reason)) ?? rejected.at(0);
+  if (wall !== undefined) {
+    for (const r of rejected)
+      if (r !== wall && !isRateLimited(r.reason)) options.fail(r.reason);
+    return Promise.reject(wall.reason);
+  }
+  const blockers = new Set<string>();
+  keys.forEach((key, i) => {
+    const child = read[i];
+    const settled = settledInfos[i];
+    const info = settled?.status === "fulfilled" ? settled.value : null;
+    if (!child || !info || info.noAssigner !== undefined) return;
+    if (info.description === null && !unread.includes(key)) unread.push(key);
+    const blockedBy = info.relations
+      .filter((r) => r.type === "blocked_by")
+      .map((r) => r.issue);
+    live[key] = { state: child.state.type, blockedBy };
+    for (const blocker of blockedBy) blockers.add(blocker);
+  });
+  const blockerKeys = [...blockers];
+  const others = await Promise.all(blockerKeys.map((k) => view.pool(k)));
+  blockerKeys.forEach((blocker, i) => {
+    const other = others[i];
+    if (other != null && !other.truncated.length && live[blocker] === undefined)
+      live[blocker] = { state: other.state.type, blockedBy: [] };
+  });
+  return live;
 }
 
 export interface ServedPlan {

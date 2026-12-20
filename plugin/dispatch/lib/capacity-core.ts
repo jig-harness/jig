@@ -503,17 +503,21 @@ function dispatchStages(
       .get(s.launch?.action ?? "interactive")
       ?.add(s.session, s.telemetry.byModel);
   }
-  return DISPATCH_STAGES.map((stage) => {
+  return DISPATCH_STAGES.flatMap((stage) => {
     const launches = facts.launches.filter(
       (l) => l.action === stage && inWindow(l.createdMs, facts.window),
     );
     const sum = sums.get(stage) as StageSum;
-    return stageOf(
-      { stage },
-      sum,
-      stage === "interactive" ? null : launches.length,
-      addRecordedUsage(sum, launches, read, readSessions),
-    );
+    if (stage === "epic-accept" && launches.length === 0 && sum.sessions === 0)
+      return [];
+    return [
+      stageOf(
+        { stage },
+        sum,
+        stage === "interactive" ? null : launches.length,
+        addRecordedUsage(sum, launches, read, readSessions),
+      ),
+    ];
   });
 }
 

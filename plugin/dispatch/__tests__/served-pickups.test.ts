@@ -117,13 +117,10 @@ describe("served pickups", () => {
     expect(read.wanted.map((item) => item.key)).toContain("#6");
   });
 
-  it.each([
-    { isEpic: true, hasOpenChildren: false },
-    { isEpic: false, hasOpenChildren: false, hasChildren: true },
-  ])("shows why an assigned epic cannot be picked up", async (facts) => {
+  it("shows why an assigned epic without children cannot be picked up", async () => {
     const f = fake();
     f.tracker.assignedIssues = async (_, states) =>
-      states.includes("in_progress") ? [] : [{ ...issue("#7"), ...facts }];
+      states.includes("in_progress") ? [] : [{ ...issue("#7"), isEpic: true }];
     const read = await readServedPickups(f.tracker, people, {
       cache: f.cache,
       nowMs: 1,

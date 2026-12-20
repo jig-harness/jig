@@ -256,7 +256,11 @@ export function actYield(deps: ActYieldDeps): ActYield {
 /** The kind of launch a record's slot reserves load for. */
 function kindOf(record: LaunchRecord): LoadKind {
   if (record.action === "steward") return "steward";
-  if (record.action === "pickup" || record.action === "followup")
+  if (
+    record.action === "pickup" ||
+    record.action === "followup" ||
+    record.action === "epic-accept"
+  )
     return record.action;
   return "drive";
 }

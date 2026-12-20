@@ -44,6 +44,7 @@ export interface QueueItemView {
 function queueEvidence(q: LineQueued): EvidenceRow[] {
   const rows: EvidenceRow[] = [
     { k: "source", v: q.source },
+    ...(q.stage === "epic-accept" ? [{ k: "stage", v: q.stage }] : []),
     { k: "reason", v: q.why },
   ];
   if (q.assignedBy !== null) rows.push({ k: "assigned by", v: q.assignedBy });

@@ -92,9 +92,9 @@ import { tickHealthOf, withTick } from "./tick-health.ts";
 import { readStateStorage, stateStorageNeeds } from "./state-storage-need.ts";
 import { passTimeoutSeconds } from "../../skills/drive-pr/scripts/lib/driver/settings.ts";
 import { receiptJson, type TickReceipt } from "../receipts.ts";
-import type { ClaimedItem, DrivenPr, RepoReport, WantedItem } from "./types.ts";
+import type { DrivenPr, RepoReport, WantedItem } from "./types.ts";
+import type { Tracked } from "./tick-tracker.ts";
 import { type PrLinkText, workLinks } from "./work-links.ts";
-import type { IssueKeys } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
 import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 
 type VisibilityTracker = Pick<Tracker, "sharesVisibility">;
@@ -247,14 +247,10 @@ export function lineInputOf(
     merged: ReadonlyArray<{ number: number; url: string; title: string }>;
     linkTexts?: PrLinkText[];
   },
-  tracked: {
-    pickups: WantedItem[];
-    claimed: ClaimedItem[] | null;
-    keys?: IssueKeys | null;
-    adapter?: string | null;
-    issueRepository?: string | null;
-    tracker?: VisibilityTracker | null;
-  },
+  tracked: Pick<Tracked, "pickups" | "claimed"> &
+    Partial<
+      Pick<Tracked, "keys" | "adapter" | "issueRepository" | "unreadEpics">
+    > & { tracker?: VisibilityTracker | null },
   sessions: SessionsReport,
   repo: { slug: string; branchPattern: string } | null = null,
 ): RepoLineInput {
@@ -277,6 +273,7 @@ export function lineInputOf(
       : {}),
     ...(forge.disputed === undefined ? {} : { disputedDrives: forge.disputed }),
     claimsUnread: tracked.claimed === null,
+    unreadEpics: tracked.unreadEpics,
     known: [
       ...[...forge.open, ...forge.merged].map((p) => ({
         target: `PR #${p.number}`,

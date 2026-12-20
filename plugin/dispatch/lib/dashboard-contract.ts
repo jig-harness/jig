@@ -182,6 +182,10 @@ export type NeedCause =
   | Exclude<NotifyCause, "waiting" | "drifting" | "ready" | FailureCause>
   | "assigner-cannot-write"
   | "epic-plan"
+  | "epic-acceptance-needed"
+  | "epic-acceptance-ready"
+  | "epic-acceptance-followups"
+  | "epic-acceptance-rejected"
   | "tracker-unreachable"
   | "account-sign-in"
   | "account-credential-command"
@@ -506,8 +510,8 @@ export type QueueSource =
   | "assigned"
   | "merged";
 
-/** The stage a queued target waits for: a pickup's, a re-arm's or a follow-up's. */
-export type QueuedStage = "pickup" | "rearm" | "followup";
+/** The stage a queued target waits for. */
+export type QueuedStage = "pickup" | "rearm" | "followup" | "epic-accept";
 
 /**
  * What will happen to a queued target, which is how the page orders them:

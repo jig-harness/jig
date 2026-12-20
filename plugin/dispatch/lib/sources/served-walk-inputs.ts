@@ -1,4 +1,5 @@
 import { claimFromRefusal } from "../../../skills/do-item/scripts/lib/claim.ts";
+import { isEpicPickup } from "../../../shared/epic-pickup.ts";
 import {
   releasable,
   releasedByAncestry,
@@ -12,6 +13,10 @@ import type { Tracker } from "../../../skills/do-item/scripts/lib/tracker/port.t
 import type { PickupReads } from "../pickup-reads.ts";
 import type { ServedOptions, ServedPolicy } from "./served.ts";
 import type { pullBlockers } from "./served-pull.ts";
+import { openEpic } from "./served-epics.ts";
+
+export const isPickupClaim = (issue: PoolIssue): boolean =>
+  !isEpicPickup(issue) && !issue.truncated?.includes("subIssues");
 
 /** A served item in progress, as the claim dispatch monitors. */
 export function servedClaim(
@@ -34,18 +39,30 @@ export function servedClaim(
   };
 }
 
-/** Assigned work and active epics are roots even when the epic itself has not started. */
+export interface PersonRoot {
+  issue: PoolIssue;
+  acceptanceOnly?: true;
+}
+
+/** Additional epic states are visible to acceptance without granting new pickup authority. */
 export function personRoots(
   view: ServedView,
   identity: string,
   factory: { identity: string; roots: PoolIssue[] } | undefined,
   progress: PoolIssue[],
-): PoolIssue[] {
-  const assigned =
-    factory?.identity === identity
-      ? factory.roots
-      : view.open().map((held) => held.issue);
-  return [...assigned, ...progress.filter((issue) => issue.hasOpenChildren)];
+): PersonRoot[] {
+  const open = view.open().map(({ issue }) => issue);
+  const assigned = factory?.identity === identity ? factory.roots : open;
+  const roots = new Map<string, PersonRoot>();
+  for (const issue of [
+    ...assigned,
+    ...progress.filter((issue) => issue.hasOpenChildren),
+  ])
+    roots.set(issue.identifier, { issue });
+  for (const issue of view.all?.() ?? [...open, ...progress])
+    if (openEpic(issue) && !roots.has(issue.identifier))
+      roots.set(issue.identifier, { issue, acceptanceOnly: true });
+  return [...roots.values()];
 }
 
 /** A queue's already-read relations are reused by the metadata and blocker reads. */

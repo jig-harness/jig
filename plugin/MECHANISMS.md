@@ -636,6 +636,56 @@ development and shipped as a version.
   cannot be read leaves the pull request unplaced for the tick. A defect is a
   Jig change.
 
+### Epic acceptance on the dispatcher
+
+The dispatcher checks the open epics assigned to the factory identity or to
+a person it serves, once their children have finished or only person checks
+and work that can move out of the epic remain. It does not see an epic
+assigned to nobody.
+It reuses the saved comment and [watermark](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#watermark) reads
+while the epic and child facts are unchanged. On a tracker that cannot list
+the issues that changed, it reads them again after 15 minutes or when the
+epic changes. Each tick reads at most 5
+new or changed epics, the ones read longest ago first. An epic waiting for
+its turn keeps the need its last reading raised, and no pass starts from
+that older reading. A tracker call that fails leaves the epic unplaced for
+that tick. An epic whose records cannot be reviewed as they stand is listed
+with the reason, read once more, and after that read again when it changes.
+
+The owner host can enable the `epic-accept` stage to start a headless
+[`/jig:accept-epic`](skills/accept-epic/README.md) pass on an admitted
+account. Before the pass starts, the tick posts and verifies a tracker
+claim bound to the children and description. A pass starts by itself only
+for an epic that a repository writer assigned; for any other, the
+dispatcher asks a person. The earliest active claim
+wins. The wrapper records when the pass ends, and the next tick settles a
+local claim whose launch ended or disappeared. A claim expires after the
+pass deadline plus a grace period.
+
+A person's `jig send pickup@<owner>/<name> <EPIC> accept` posts a request
+bound to the same facts. The winning claim records the request's link
+before launch. A pending request waits while a pass holds its claim. A
+claim that dies or expires without a newer verdict has one retry, and
+an ended claim without a verdict calls for a person's review. A session
+that fails as it starts, on a spent quota for example, counts as a claim
+that died. When the host's tracker login has no verified write permission,
+its claim counts for nobody, so the dispatcher asks a person to run the
+review instead of claiming again.
+
+A claim or request whose author's permission does not read stops the epic
+for a day at most. After that the request is ignored, and the claim leaves
+the review to a person.
+
+The dashboard and `jig ask --waiting` link the current verified verdict, on
+the owner host and on the others. Only the owner host asks for a first
+review; a review that started and left no verdict shows on every host.
+`ACCEPT` calls for a person to authorize closure through
+`epic-sweep.ts --close-accepted`. `ACCEPT-WITH-FOLLOWUPS` calls for tail
+settlement through `--settle-followups`, status-page cleanup and another
+review. `REJECT` puts the gaps before the person. The
+[epic sweep](skills/do-item/references/epic-sweep.md) checks the current
+verdict and the scope of the person's confirmation before it acts.
+
 ### The drive: driver, locks, leases, ledger
 
 - **Deterministic.** `skills/drive-pr/scripts/drive.ts` is the loop

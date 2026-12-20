@@ -391,7 +391,7 @@ since its tab already shows it.
 **`--apply`** starts what the machine file
 ([`~/.jig/dispatch.yaml`](CONFIGURATION.md#the-machines-dispatch-file))
 enables for each repository: the `rearm` stage, and the `pickup`,
-`followup`, `notify`, `steer` and `steward` stages below. With `rearm`, each re-arm
+`followup`, `notify`, `steer`, `steward` and `epic-accept` stages below. With `rearm`, each re-arm
 of a stopped drive, and each takeover of a wedged driver this machine
 started (or another host did: see several hosts, below), or of a silent
 driver no launch started that ran on this host and whose run this host
@@ -816,8 +816,8 @@ follow-ups, with the admitted account's configuration directory and an
 identity check before launch. An interactive launch remains unavailable
 until the runtime can bind it to an account.
 
-Before a stage that touches the tracker launches (a follow-up, a pickup, or
-the steward's resume of one), the tick asks, headless, whether each account
+Before a stage that touches the tracker launches (a follow-up, a pickup, an
+epic's acceptance, or the steward's resume of one), the tick asks, headless, whether each account
 it could bill reaches the repository's tracker: it reads the tracker through
 the same port a pass uses, in the repository's checkout and the environment a
 pass on that account runs in, once per tick for each account and tracker
@@ -1036,6 +1036,16 @@ admitted vendor's complex-tier model, and runs at most three times an hour.
 Its digest and records stay in the owner's state database. A recovery class
 re-armed three times in a week proposes a reflection rule.
 See [steward](skills/steward/README.md) for setup and record boundaries.
+
+**Epic acceptance** (the `epic-accept` stage) starts one headless
+[`/jig:accept-epic`](skills/accept-epic/README.md) pass when the children of
+an open epic have finished, or only person checks and extractable
+follow-ups remain. It covers the epics assigned to the factory identity or
+to a person the host serves, and only the repository's owner host starts
+it. The pass posts a verdict and closes nothing: the line then asks a person
+to authorize the closure, settle the follow-ups or decide on a rejection.
+With the stage off, the line asks a person to run the review. See
+[Epic acceptance on the dispatcher](MECHANISMS.md#epic-acceptance-on-the-dispatcher).
 
 **Follow-ups** (the `followup` stage) start one headless pass per pull
 request merged in the [follow-up look-back](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) (7 days, never
@@ -2109,7 +2119,7 @@ whose configuration names the tracker.
 | --- | --- |
 | `holder` | the launch that holds the station now: its stage, its host (`this machine`, or another dispatching host as its launch claims name it), the drive's driver generation, whether its process is alive, dead or unknown, why, and when its launch began (`since`); the account, the session and the launch record where this machine's records name them; `none` when nobody holds it |
 | `state` | the station's state in its own words: for a drive, `running`, the [terminal-state](protocol/drive-exits.md) name of its last stop (`HITL_PARKED`, `CONVERGED`, …), `not driven`, `merged` or `closed`; for a pick-up, `assigned`, `claimed`, `stalled`, `doubly claimed`, `held` (a person's pickup hold on the dispatching host, shown even when the item already has a holder or an open need, which stay in `holder` and `waitsOn`), `not assigned` or `closed`; for a follow-up, `claimed`, `done`, `failed`, `not claimed` or `not merged` |
-| `waitsOn` | `none`; `waiting`, with what it waits for, when it settles by itself (a dispatcher's next tick, another driver); or `person`, with the act that settles it, one of `answer`, `re-arm`, `inspect the holding worktree`, `release the CI hold`, `merge`, `approve`, `request a review`, `update the branch`, `re-run a check`, `mark it ready`, `remove the label`, `open the pull request`, `re-run the follow-up`, `choose the session that keeps the item`, `look at the stalled pickup`, `settle the pickup's question, then return the item to the dispatch states`, `pick the item up again or leave it`, `answer the waiting session`, `assign the item as someone who can write`, `re-run the epic's planner or remove its plan`, `authorize the account's tracker credential`, `sign in to the account again`, `investigate the account's startup failures`, `investigate the account's credential command`, `add credit with the provider, then clear the park`, `inspect the quota spending`, `inspect Jig state storage`, `correct the host-local dispatch settings`, `configure an allowed provider account`, `inspect the failing caller`, `settle the launch that holds the drive`, `release the pickup hold`, `fix the base branch, or acknowledge its commit` or `shift the outside consumer or add quota to the shared account`; and `needAct`, what the person does as the dispatch dashboard groups it, one of [the acts](protocol/needs-and-answers.md#what-a-need-asks-of-a-person) (a park's comes from its decision class) |
+| `waitsOn` | `none`; `waiting`, with what it waits for, when it settles by itself (a dispatcher's next tick, another driver); or `person`, with the act that settles it, one of `answer`, `re-arm`, `inspect the holding worktree`, `release the CI hold`, `merge`, `approve`, `request a review`, `update the branch`, `re-run a check`, `mark it ready`, `remove the label`, `open the pull request`, `re-run the follow-up`, `choose the session that keeps the item`, `look at the stalled pickup`, `settle the pickup's question, then return the item to the dispatch states`, `pick the item up again or leave it`, `answer the waiting session`, `assign the item as someone who can write`, `re-run the epic's planner or remove its plan`, `run the epic acceptance review`, `authorize closing the accepted epic`, `authorize settling the epic's follow-ups`, `decide how to address the rejected epic`, `authorize the account's tracker credential`, `sign in to the account again`, `investigate the account's startup failures`, `investigate the account's credential command`, `add credit with the provider, then clear the park`, `inspect the quota spending`, `inspect Jig state storage`, `correct the host-local dispatch settings`, `configure an allowed provider account`, `inspect the failing caller`, `settle the launch that holds the drive`, `release the pickup hold`, `fix the base branch, or acknowledge its commit` or `shift the outside consumer or add quota to the shared account`; and `needAct`, what the person does as the dispatch dashboard groups it, one of [the acts](protocol/needs-and-answers.md#what-a-need-asks-of-a-person) (a park's comes from its decision class) |
 | `overlap`, `footprint` | for a pick-up still assigned, when the newest tick found it so: why it waits on [overlap](https://github.com/jig-harness/jig/blob/main/design/overlap-aware-admission.md#the-reason-a-person-sees) with the work in flight (the relation, `waits on overlap` or `waits on the overlap bound`; each pull request or pickup it waits on with its state and link; how many; and the sentence its `waitsOn` repeats), and the note on a footprint unknown or derived from area labels alone (`footprint unknown: …`). The dispatcher uses these tiers to order its pickup attempts |
 | `shadow` | for a pull request, when the repository's delegated merge policy is in [shadow mode](CONFIGURATION.md#shadow-mode): what the newest tick's shadow recorded about it: the merge it would have sent (`would merge PR #<n> at <head> under class <class>`), the reason a merging policy would refuse it, or a read it failed, each printed as `shadow merge: …` |
 | `last` | the last ended launch: its class from the [outcome log](#the-dispatcher)'s closed list and when, from this machine's outcome log or, elsewhere, from the end written on its launch claim; from the outcome log, its stage and its [closing report](#the-closing-report) (`last.report`: who wrote it, what it concluded, the next step it suggests and its cause, and for a run that left none the path of its transcript's copy, `transcript`), which the text prints as `last.run`: the stage, when it ended, what it concluded and the suggested next step, or that it ended without a report, naming the copy |
@@ -2239,6 +2249,7 @@ jig send <station>@<owner>/<name>#<key> <verb> [arguments] [--dry-run] [--as <lo
 | Verb | To | The record it writes | Read by |
 | --- | --- | --- | --- |
 | `assign` | `pickup` | the item assigned to the factory identity (`dispatch.identity`), moved into the first dispatch state (`dispatch.states`) when it is in none | the dispatcher's next tick, which starts the pick-up when the person who made the assignment can write to the repository |
+| `accept` | `pickup` | a tracker comment requesting a fresh acceptance review for the epic's current children and description | the owner host's `epic-accept` stage, which verifies the request writer and starts a pass when the epic is ready |
 | `drive` | `drive` | the `drive` [dispatch label](CONFIGURATION.md#dispatch) | the dispatcher's next tick, which arms a drive |
 | `rearm` | `drive` | a rearm request naming the stopped drive, plus its dispatch label | the dispatcher, which re-arms it on an admitted account |
 | `withdraw-rearm` | `drive` | withdrawal of the pending request and removal of its dispatch label | the dispatcher, which drops the pending request |
@@ -2262,6 +2273,8 @@ ask`'s readers, and refuses (exit `1`) a request the station cannot take:
   system user for `--as` and work outside a repository checkout;
 - `assign` on an item already assigned to anyone, claimed, in progress or
   closed, or in a repository that names no factory identity;
+- `accept` on a closed epic, an item without the tracker's epic marker, or
+  an epic whose child facts cannot be verified;
 - `drive` on a pull request that is not open, already has a drive ledger, or
   already carries the label; a second `hold`; a `release` with no `hold`;
 - `rearm` without an eligible stopped ledger,
@@ -2432,12 +2445,13 @@ once). The mailbox lets only a `stop` name a generation, so a `pause` or a
 generation that holds the drive when it is sent. A `resume` needs only the
 tree, so it also clears a directive a driver left behind.
 
-**It wakes the tick that reads its record.** After `assign`, `drive`, `rearm`,
+**It wakes the tick that reads its record.** After `assign`, `accept`, `drive`, `rearm`,
 `withdraw-rearm`, `hold`, `release`, `answer` or `start`, when this machine's
 [dispatch file](CONFIGURATION.md#the-machines-dispatch-file) lists the
 repository with the stage the tick acts under (`pickup` for `assign` and
 pickup holds and releases,
 `followup` for a follow-up's `hold` and `release`, `steward` for `start`,
+`epic-accept` for `accept`,
 `rearm` for the rest),
 `send` wakes that repository's tick: a [waiter](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) in the background runs `jig
 dispatch --apply --repo <path>` the way the installed timer does, when idle

@@ -20,6 +20,7 @@ import {
   unplacedQueueFields,
 } from "./person-pickup-holds.ts";
 import type { Action, Evidence, LaunchOutcome, Stage } from "./types.ts";
+import { isEpicAcceptanceCause } from "./epic-acceptance-decision.ts";
 
 export function text(evidence: Evidence, field: string): string | null {
   const value = evidence[field];
@@ -28,7 +29,10 @@ export function text(evidence: Evidence, field: string): string | null {
 
 /** The queue's stage for a stage the tick's plan names; `undefined` for a stage no account starts. */
 function queueStageOf(stage: Stage): QueuedStage | undefined {
-  return stage === "pickup" || stage === "rearm" || stage === "followup"
+  return stage === "pickup" ||
+    stage === "rearm" ||
+    stage === "followup" ||
+    stage === "epic-accept"
     ? stage
     : undefined;
 }
@@ -151,6 +155,19 @@ function plannedStage(view: RepoView, action: Action): LineQueued | null {
       },
       action.evidence,
     );
+  if (action.stage === "epic-accept")
+    return queued(
+      view,
+      {
+        source: "assigned",
+        group: groupOf(launch, "reported"),
+        stage: action.stage,
+        target: action.target,
+        why: action.reason,
+        ...launchFields,
+      },
+      action.evidence,
+    );
   return null;
 }
 
@@ -225,7 +242,12 @@ export function queueOf(view: RepoView): LineQueued[] {
     .filter((u) => u.reason.startsWith(SERIAL_UNDECIDED))
     .map((u) => entry("held", "held", u.target, u.reason, null, "pickup"));
   const refused = unplaced
-    .filter((u) => u.record === "tracker" && u.cause !== "epic-plan")
+    .filter(
+      (u) =>
+        u.record === "tracker" &&
+        u.cause !== "epic-plan" &&
+        !isEpicAcceptanceCause(u.cause),
+    )
     .map((u) => queued(view, { ...unplacedQueueFields(u), stage: "pickup" }));
   const redBase = view.report.quiet
     .filter((row) => row.class === "red-base")

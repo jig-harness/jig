@@ -3,7 +3,7 @@
 **What problem this solves.** A host that runs the
 [dispatcher](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) on
 several accounts spends tokens and agent-hours on many stages at once:
-pickups, drive re-arms, follow-ups, steward passes, takeovers, a person's
+pickups, drive re-arms, follow-ups, steward passes, epic acceptance, takeovers, a person's
 own sessions, an external reviewer. Without a measurement, choosing which
 plans to hold, or how much more development work the accounts would carry,
 is a guess: the facts are spread across the dispatcher's state, its tick
@@ -81,7 +81,7 @@ existing one is a new schema.
 | --- | --- |
 | `window` | `since`, `until`, `days` |
 | `accounts[]` | `name`, `harness`, `launches`, `agentHoursPerDay`, `tokens`, `ticks`, `safetyCeilingPct`, `wallHitPct`, `manualZeroPct`, `startup`, `quota` (`reading`, `wall`, `spentInWindow`, `spendGap`), `telemetryGap` |
-| `stages[]` | `stage` (`pickup`, `rearm`, `followup`, `steward`, `takeover`, `interactive`, `ai-review` with `tier`), `launches`, `sessions`, `launchesWithoutUsage`, `tokens`, `cacheHitPct`, `models[]` (`model`, `tier`, `tokens`, `sharePct`) |
+| `stages[]` | `stage` (`pickup`, `rearm`, `followup`, `steward`, `takeover`, `interactive`, `epic-accept` when present, `ai-review` with `tier`), `launches`, `sessions`, `launchesWithoutUsage`, `tokens`, `cacheHitPct`, `models[]` (`model`, `tier`, `tokens`, `sharePct`) |
 | `reviewSources[]` | each export's `source`, `reviews`, `rowsLeftOut` |
 | `coupling` | `pickups`, `rearmPerPickup`, `followupPerPickup`, `takeoverPerPickup`, `reviewPerPickup`, `concurrency` (`p50` to `p99`, `max`), `openLaunches` |
 | `findings[]` | `kind`, `subject`, `model`, `valuePct`, `thresholdPct` |
@@ -156,7 +156,7 @@ the tests run.
   outside the scenario; a dash is a count no brief reported.
 - **Scenario**: a development multiplier (0.75× to 2.5×) multiplies the
   measured tokens of pickups and of the stages a pickup brings (re-arms,
-  follow-ups, takeovers, reviews), and holds steward and interactive work
+  follow-ups, takeovers, reviews), and holds steward, epic acceptance and interactive work
   as measured. Each tier's demand is served only by the plans that cover
   it, flat-rate plans first, and work is assumed to move between the models
   of a tier (unclassified work to any plan with accounts, which the page

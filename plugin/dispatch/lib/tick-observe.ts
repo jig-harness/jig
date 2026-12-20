@@ -95,7 +95,7 @@ import { observeContention } from "./sources/contention.ts";
 import type { FilesObservation } from "./sources/pr-files.ts";
 import { type HolderReadings, readHolders } from "./sources/doctor.ts";
 import type { readDrives } from "./sources/ledgers.ts";
-import { pickupHeadroom } from "./tick-trackers.ts";
+import { pickupHeadroom, servedPeople } from "./tick-trackers.ts";
 import {
   CUT_AT_BOUND,
   cutRead,
@@ -403,9 +403,7 @@ export async function observeRepo(
                 section,
                 report: trackerReport,
                 where,
-                people: opened.stages.has("pickup")
-                  ? (context.options.machine?.serve ?? [])
-                  : [],
+                people: servedPeople(opened, context),
                 serveDefaults: context.options.machine?.serveDefaults,
                 nowMs,
                 root: stateRoot(),

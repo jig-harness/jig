@@ -53,6 +53,11 @@ mutation TrackerDeleteComment($id: String!) {
   commentDelete(id: $id) { success }
 }`;
 
+const COMMENT_UPDATE = `
+mutation TrackerUpdateComment($id: String!, $input: CommentUpdateInput!) {
+  commentUpdate(id: $id, input: $input) { success }
+}`;
+
 const ASSIGN = `
 mutation TrackerAssign($id: String!, $input: IssueUpdateInput!) {
   issueUpdate(id: $id, input: $input) { success }
@@ -87,6 +92,7 @@ export function claimOperations(
   | "user"
   | "assignUnassigned"
   | "deleteComment"
+  | "editComment"
 > {
   // The user each identity names, kept for the adapter's life (a dispatcher
   // tick opens its own), so many candidates of one person cost one lookup.
@@ -195,6 +201,14 @@ export function claimOperations(
       const data = record(await transport(COMMENT_DELETE, { id }), "data");
       if (record(data.commentDelete, "commentDelete").success !== true)
         throw new LinearClaimError(`Linear did not delete a comment on ${key}`);
+    },
+    async editComment(key, id, body, signal) {
+      const data = record(
+        await transport(COMMENT_UPDATE, { id, input: { body } }, signal),
+        "data",
+      );
+      if (record(data.commentUpdate, "commentUpdate").success !== true)
+        throw new LinearClaimError(`Linear did not edit a comment on ${key}`);
     },
     async user(identity, signal) {
       const who = identity.trim();

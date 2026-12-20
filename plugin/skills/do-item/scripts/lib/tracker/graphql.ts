@@ -29,6 +29,13 @@ export interface PageRules {
   fail: (message: string) => Error;
 }
 
+interface PageOptions {
+  /** Bounds a nested list that each row of an outer listing can require. */
+  maxPages?: number;
+  /** The connection the outer query already supplied, including its cursor. */
+  first?: { connection: unknown };
+}
+
 /** The nodes of one page, refusing a node seen on an earlier page. */
 function pageNodes(
   conn: Record<string, unknown>,
@@ -70,17 +77,26 @@ function nextCursor(
 export async function readConnection(
   read: PageReader,
   rules: PageRules,
+  options: PageOptions = {},
 ): Promise<unknown[]> {
   const out: unknown[] = [];
   const seen = new Set<string>();
   const ids = new Set<string>();
   let after: string | null = null;
+  let pages = 0;
   do {
-    admitCommentPage();
-    const data = await read(after);
-    if (!isRecord(data))
-      throw rules.fail(`${rules.where}: response is not an object`);
-    const conn = rules.pick(data);
+    if (pages === options.maxPages)
+      throw rules.fail(`${rules.where}: exceeds the ${pages}-page read limit`);
+    let conn: unknown;
+    if (pages === 0 && options.first !== undefined) {
+      conn = options.first.connection;
+    } else {
+      admitCommentPage();
+      const data = await read(after);
+      if (!isRecord(data))
+        throw rules.fail(`${rules.where}: response is not an object`);
+      conn = rules.pick(data);
+    }
     if (
       !isRecord(conn) ||
       !Array.isArray(conn.nodes) ||
@@ -89,6 +105,7 @@ export async function readConnection(
       throw rules.fail(`${rules.where}: unexpected connection shape`);
     out.push(...pageNodes(conn, ids, rules));
     after = nextCursor(conn.pageInfo, seen, rules);
+    pages += 1;
   } while (after !== null);
   return out;
 }
@@ -114,6 +131,7 @@ export function pager(rules: Pick<PageRules, "idOf" | "fail">) {
     pick: (data: Record<string, unknown>) => unknown,
     where: string,
     signal?: AbortSignal,
+    options?: PageOptions,
   ): Promise<unknown[]> =>
     readConnection(
       (after) =>
@@ -124,6 +142,7 @@ export function pager(rules: Pick<PageRules, "idOf" | "fail">) {
           signal,
         ),
       { ...rules, pick, where },
+      options,
     );
 }
 

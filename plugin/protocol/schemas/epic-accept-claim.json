@@ -110,7 +110,8 @@
               "type": "null"
             }
           ]
-        }
+        },
+        "stoodDown": true
       },
       "required": [
         "childWatermark",

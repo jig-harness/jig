@@ -227,8 +227,12 @@ function needMatchesRequest(need: LineNeed, request: ActRequest): boolean {
       need.target.trim().toLowerCase() === `pr #${request.key.toLowerCase()}`
     );
   }
-  if (request.station === "pickup")
-    return need.item === request.key || need.target === request.key;
+  if (request.station === "pickup") {
+    const key = request.key.toLowerCase();
+    return [need.item, need.target].some(
+      (item) => item?.replace(/^#/, "").toLowerCase() === key,
+    );
+  }
   return true;
 }
 
@@ -245,7 +249,9 @@ function decisionIdentity(
 ): DecisionIdentity {
   return {
     decisionKey: decision.key,
-    station: decision.answer?.station ?? "drive",
+    station:
+      decision.answer?.station ??
+      (need.stage === "epic-accept" ? "pickup" : "drive"),
     questionId:
       decision.inbox?.questionId ??
       durableQuestionId({

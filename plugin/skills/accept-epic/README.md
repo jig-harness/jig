@@ -1,6 +1,6 @@
 # accept-epic: a verdict on whether an epic delivered its designed scope
 
-When an epic's last child merges, someone has to say whether the epic as a
+When an epic's ordinary children finish, someone has to say whether the epic as a
 whole delivered what it was designed to deliver before it closes
 ([M9](https://github.com/jig-harness/jig/blob/main/modules/M9-tasks-memory/README.md#an-epic-closes-on-an-accepted-verdict)).
 Child-by-child completion does not answer that: a criterion can fall between
@@ -13,7 +13,7 @@ against the epic's acceptance criteria and records one of three
 | Verdict | Means | What follows |
 | --- | --- | --- |
 | `ACCEPT` | Every criterion is met, no child or tail is left, the status pages no longer list the epic, and no operator check is owed | A person closes the epic through the epic sweep's `--close-accepted` mode |
-| `ACCEPT-WITH-FOLLOWUPS` | The designed scope is delivered; tails, operator steps, status-page cleanup or follow-ups remain | A pull request cleans up the status pages, a person settles the tails through its `--settle-followups` mode, and a fresh review closes it |
+| `ACCEPT-WITH-FOLLOWUPS` | The designed scope is delivered, with tails, operator steps, status-page cleanup or follow-ups still owed | A pull request cleans up the status pages, a person settles the tails through `--settle-followups`, and the epic waits for a clean `ACCEPT` from a fresh review before a person closes it |
 | `REJECT` | A criterion is unmet, unmerged or contradicted | A person approves the proposed gap issues or revises the criteria |
 
 ## What it does and does not do
@@ -51,9 +51,17 @@ posted. Commands, inputs and exit codes are in [SKILL.md](SKILL.md).
 Closing is do-item's [epic sweep](../do-item/references/epic-sweep.md): run
 its `--close-accepted` mode without `--reply` to print the confirmation line, post that line on the epic, then run it again with the reply's link.
 
+The dispatcher lists acceptance needs under `jig ask --waiting` and on its
+dashboard. To request a fresh review when external evidence changed, preview
+`jig send pickup@<owner>/<name> <EPIC> accept --dry-run`, then send the
+request. The owner host checks it against the epic's current children and
+description before it starts a pass.
+
 ## Configuration
 
 It reads the tracker settings every skill reads (`issue_tracker.*` in
 `.config/jig.yaml`): the `manual_ops` label, the workflow states that decide
 whether a child is done, abandoned or a tail, and the extractable-tail labels
-([CONFIGURATION.md](../../CONFIGURATION.md)). It adds no setting of its own.
+([CONFIGURATION.md](../../CONFIGURATION.md)). The owner host enables automatic
+reviews by adding `epic-accept` to
+[`repositories[].stages`](../../CONFIGURATION.md#the-machines-dispatch-file).

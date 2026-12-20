@@ -202,6 +202,8 @@ const STAGE_MEANINGS: Record<Stage, string> = {
     "The one fixed prompt the dispatcher may send by itself: “continue”, to a session waiting after a usage limit that has since reset.",
   steward:
     "A pass on the owner's host that reads the stopped work and the assigned queue, and records the recoveries it may make and what needs a person.",
+  "epic-accept":
+    "A pass on the owner's host that reviews a finished epic and records a verdict for a person.",
 };
 
 /** What a stage does; a stage the page does not know says so. */

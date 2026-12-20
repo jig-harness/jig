@@ -271,6 +271,7 @@ are not proof that full CI passed.
 | hold a merged pull request's follow-up | `jig send followup@<owner>/<name> <PR> hold --dry-run` |
 | release a merged pull request's follow-up | `jig send followup@<owner>/<name> <PR> release --dry-run` |
 | drive a pull request that has no drive yet | `jig send drive@<owner>/<name> <PR> drive --dry-run` |
+| request a fresh acceptance review of an epic | `jig send pickup@<owner>/<name> <EPIC> accept --dry-run` |
 | retry an initial arm held at the current head | `jig send drive@<owner>/<name> <PR> rearm --dry-run` |
 | re-arm a stopped drive | `jig send drive@<owner>/<name> <PR> rearm --dry-run` |
 | answer a parked question in their own words | `jig send drive@<owner>/<name> <PR> answer <key> '<their words>' --dry-run` |
@@ -304,6 +305,14 @@ rolling hour is spent. The tick checks both again: a request either rule
 refuses then is dropped, and the tick's receipt and the dashboard's line
 for the repository say which rule refused it. A second `start` while one
 is pending leaves the first standing.
+
+`accept` requests a new review of the epic's current children and description.
+The owner host handles it with `epic-accept` enabled after any active pass ends.
+A clean `ACCEPT` asks the person to approve closing via
+the epic sweep’s `--close-accepted` option. `ACCEPT-WITH-FOLLOWUPS` asks for tail
+settlement via the sweep’s `--settle-followups` option, status-page cleanup and a
+fresh review. A `REJECT` asks the person how to address the gaps. Use
+`jig ask --waiting` to read these needs and their report links.
 
 `resume` names the directive it withdraws: `resume pause`, `resume
 hold-push` or `resume stop`. The mailbox verbs (`pause`, `hold-push`,
@@ -462,7 +471,7 @@ leaves the write uncertain, report that uncertainty to the coordinator. Rule
 A real send prints `sent` (the link to what it wrote, or the mailbox's
 path) and `next` (the reader that acts on it). Report both, and say that
 the effect comes at that reader's next run, not at once: the dispatcher's
-tick for a label, an assignment or a steward request (the send woke it, now or within a
+tick for a label, an assignment or a steward or epic acceptance request (the send woke it, now or within a
 minute, when `next` says so; otherwise its next tick), the re-arm for an
 answer, the
 driver's next round boundary (before its next push, for `hold-push`) for a

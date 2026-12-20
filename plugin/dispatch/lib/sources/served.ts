@@ -19,17 +19,20 @@ import {
   readyForWalk,
   carriedRelations,
   pulledNodes,
+  type PersonRoot,
+  isPickupClaim,
   servedClaim,
   servedStartRefusal,
   freshParentHold,
   freshStartRefusal,
 } from "./served-walk-inputs.ts";
 import type {
+  Assigner,
   CanonicalState,
   PoolIssue,
   Tracker,
 } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
-import { metadata, type Metadata } from "./served-metadata.ts";
+import { assigner, nodeMetadata, type Metadata } from "./served-metadata.ts";
 import { chainOf } from "./served-chain.ts";
 import { isUnavailable } from "../../../skills/do-item/scripts/lib/tracker/unavailable.ts";
 import { noCredentialFailure, scopeFailureRow } from "./scope-failures.ts";
@@ -51,7 +54,6 @@ import {
   servedParentSteps,
 } from "./served-parents.ts";
 import {
-  closed,
   openBlockers,
   pullBlockers,
   ready,
@@ -65,9 +67,14 @@ import {
 } from "./epic-plan-needs.ts";
 import {
   type PassOver,
+  type FinishedEpic,
+  type UnreadEpics,
   parkedOnPerson,
-  noteUnreadChild,
   type EpicWalk,
+  epicBelongsHere,
+  openEpic,
+  readChildren,
+  tailOnly,
 } from "./served-epics.ts";
 import {
   NEEDS_REPOSITORY_LABEL,
@@ -77,10 +84,13 @@ import {
   unlabeledOutcome,
 } from "./served-repo.ts";
 import { freshAuthority, freshPulledAuthority } from "./served-authority.ts";
-import { childMergeEvidence, planKeys, servedPlan } from "./served-plan.ts";
+import {
+  childMergeEvidence,
+  readChildStates,
+  servedPlan,
+} from "./served-plan.ts";
 import type { ServedView, ServedViews } from "./served-reads.ts";
 import { releasedBelow } from "../../../skills/do-item/scripts/lib/epic-release.ts";
-import type { LiveIssue } from "../../../skills/do-item/scripts/lib/execution-plan.ts";
 import type { ServedPerson } from "../serve-config.ts";
 import { pickupReads, type PickupReads } from "../pickup-reads.ts";
 import { PERSON_HOLD, queueHold, type QueueHoldPolicy } from "../queue-rank.ts";
@@ -88,11 +98,16 @@ import { seenOrHeld } from "../queue-rank.ts";
 import { failureText } from "../text.ts";
 import type { ClaimedItem, Unplaced, WantedItem } from "../types.ts";
 import { isoFromMs } from "../../../shared/time.ts";
+import type { ReconcileVocabulary } from "../../../skills/do-item/scripts/reconcile_parent_status.ts";
+
+export type { FinishedEpic } from "./served-epics.ts";
 
 export interface ServedReading {
   wanted: WantedItem[];
   unplaced: Unplaced[];
   claimed: ClaimedItem[];
+  finishedEpics: FinishedEpic[];
+  unreadEpics: UnreadEpics;
   /** The tracker refused the reads for its rate limit: until when, in ISO 8601. */
   limitedUntil?: string;
   /** A served identity's queue, or an item in it, failed to read for another reason: the wanted items are not all known. */
@@ -113,6 +128,8 @@ export interface ServedPolicy extends QueueHoldPolicy {
   unlabeled?: UnlabeledMode;
   /** Identity of the tracker whose unplaced items this reading reports. */
   trackerNamespace?: string;
+  /** The same tracker labels and workflows the acceptance pass reads. */
+  vocabulary?: ReconcileVocabulary | undefined;
 }
 export interface ServedOptions extends ServedPolicy {
   /** Factory roots already authorized by its bounded assignment read. */
@@ -142,6 +159,8 @@ const itemOf = (i: PoolIssue) => ({
 interface EpicState {
   walks: EpicWalk[];
   planNeeds: PlanNeeds;
+  finishedEpics: FinishedEpic[];
+  unreadEpics: UnreadEpics;
   /** Items whose failed read is already recorded, so a later visit does not report it again. */
   reported: Set<string>;
 }
@@ -184,6 +203,8 @@ async function readPerson(
   try {
     view = await personView(tracker, identity, options, cache);
     if (view.limited !== null) got.limited = { error: view.limited, view };
+    if (view.limited !== null || view.unavailable !== undefined)
+      shared.unreadEpics.all = true;
     if (view.unavailable !== undefined) {
       got.failures.push(view.unavailableCause ?? view.unavailable);
       got.unplaced.push(
@@ -198,9 +219,9 @@ async function readPerson(
     got.claimsUnread = claimsUnread(view);
     if (view.unavailable !== undefined) got.claimsCause = view.unavailableCause;
     const progress = view.progress();
-    got.claimed = progress.map((item) =>
-      servedClaim(item, identity, tracker.adapter === "github"),
-    );
+    got.claimed = progress
+      .filter(isPickupClaim)
+      .map((item) => servedClaim(item, identity, tracker.adapter === "github"));
     // Claims are monitored either way; an invalid scope only starts nothing.
     if (options.repoScope?.invalid !== undefined) return got;
     // The walk fills `got` as it goes, so a limit met in a later generation
@@ -211,6 +232,7 @@ async function readPerson(
       got,
     );
   } catch (error) {
+    shared.unreadEpics.all = true;
     if (view === null) {
       got.claimsUnread = claimsUnread(null, error);
       got.claimsCause = error;
@@ -246,12 +268,20 @@ export async function readServedPickups(
     options = withoutFactory;
   }
   const cache = cacheForTracker(tracker, options.cache ?? pickupReads);
-  const out: ServedReading = { wanted: [], unplaced: [], claimed: [] };
+  const out: ServedReading = {
+    wanted: [],
+    unplaced: [],
+    claimed: [],
+    finishedEpics: [],
+    unreadEpics: { all: false, keys: new Set() },
+  };
   const candidates: Candidate[] = [];
   const seen = new Set<string>();
   const shared: EpicState = {
     walks: [],
     planNeeds: new Map(),
+    finishedEpics: out.finishedEpics,
+    unreadEpics: out.unreadEpics,
     reported: new Set(),
   };
   let limited: PersonReading["limited"] = null;
@@ -308,6 +338,9 @@ export async function readServedPickups(
     out.limitedUntil = isoFromMs(limited.error.resetAt);
   }
   finishAdmission(candidates, shared, out, options);
+  out.finishedEpics.sort((a, b) =>
+    a.issue.identifier.localeCompare(b.issue.identifier),
+  );
   return out;
 }
 
@@ -383,8 +416,7 @@ export async function freshServedPickup(
   }
 }
 
-interface Pending {
-  issue: PoolIssue;
+interface Pending extends PersonRoot {
   ancestor: string | undefined;
   /** Every epic the walk passed through to reach the item, outermost to nearest. */
   ancestors?: string[] | undefined;
@@ -424,11 +456,11 @@ interface Found {
  */
 async function walk(
   ctx: WalkContext,
-  roots: PoolIssue[],
+  roots: PersonRoot[],
   all: Omit<Found, "pending">,
 ): Promise<Omit<Found, "pending">> {
-  let generation: Pending[] = roots.map((issue) => ({
-    issue,
+  let generation: Pending[] = roots.map((root) => ({
+    ...root,
     ancestor: undefined,
     by: undefined,
     epicOrder: undefined,
@@ -442,8 +474,12 @@ async function walk(
     const settled = await Promise.allSettled(visits);
     generation = [];
     settled.forEach((s, i) => {
-      const found = nodes[i]?.found;
-      if (found === undefined) return;
+      const visited = nodes[i];
+      if (visited === undefined) return;
+      const { node, found } = visited;
+      if (found.partial)
+        for (const key of [node.issue.identifier, ...(node.ancestors ?? [])])
+          ctx.unreadEpics.keys.add(key);
       all.unplaced.push(...found.unplaced);
       all.candidates.push(...found.candidates);
       all.failures.push(...found.failures);
@@ -468,81 +504,65 @@ async function walk(
   return all;
 }
 
-/**
- * Reads an epic's open children; one that cannot be read is reported and set
- * aside. A rate-limited read is thrown only once every sibling's result is
- * recorded, so a sibling's own defect is not lost to the limit.
- */
-async function readChildren(
+function noteFinished(
   ctx: WalkContext,
-  meta: Metadata,
-  found: Found,
-): Promise<{ children: PoolIssue[]; unread: string[] }> {
-  const { view } = ctx;
-  const read = await Promise.all(
-    meta.children.map(async (kept) => {
-      try {
-        return {
-          child: await view.pool(kept.identifier),
-          threw: false as const,
-        };
-      } catch (error) {
-        return { child: null, threw: true as const, error };
-      }
-    }),
-  );
-  const children: PoolIssue[] = [];
-  const unread: string[] = [];
-  const limits: unknown[] = [];
-  meta.children.forEach((kept, i) => {
-    const got = read[i];
-    const child = got?.child ?? null;
-    const threw = got?.threw === true;
-    const error = got?.threw ? got.error : undefined;
-    if (isRateLimited(error)) {
-      limits.push(error);
-      return;
-    }
-    if (child === null || child.truncated.length) {
-      unread.push(kept.identifier);
-      if (threw) itemFailed(found, error);
-      else itemFailed(found);
-      found.unplaced.push({
-        ...itemOf(kept),
-        record: "tracker",
-        reason: threw
-          ? `the child cannot be read: ${failureText(error)}`
-          : "the child cannot be read completely",
-      });
-    } else children.push(child);
+  { issue, ancestor }: Pending,
+  tailOnly: boolean,
+  by: () => Promise<Assigner | null>,
+): boolean {
+  if (ctx.view.limited !== null || ctx.view.unavailable !== undefined) {
+    ctx.unreadEpics.keys.add(issue.identifier);
+    return false;
+  }
+  ctx.finishedEpics.push({
+    issue,
+    view: ctx.view,
+    tailOnly,
+    writerAssigned: async () =>
+      ancestor !== undefined || (await by())?.trusted === true,
   });
-  if (limits.length > 0) return Promise.reject(limits[0]);
-  return { children, unread };
+  return true;
 }
 
 async function enqueueChildren(
   ctx: WalkContext,
   node: Pending,
   meta: Metadata,
-  candidate: Candidate,
   found: Found,
-): Promise<void> {
+  candidate?: Candidate,
+): Promise<boolean> {
   const { options } = ctx;
   const { issue } = node;
-  const { children, unread } = await readChildren(ctx, meta, found);
+  if (candidate === undefined && !epicBelongsHere(issue, options)) return false;
+  const { children, unread } = await readChildren(
+    ctx.view,
+    meta.children,
+    found,
+  );
+  if (candidate === undefined && !tailOnly(issue, children, unread, options))
+    return false;
   const planned = servedPlan(
     meta.description ?? "",
     issue.identifier,
     {},
     options.executionPlanBlock,
   ).present;
-  const live = await childStates(
-    ctx,
-    children,
-    meta,
-    found,
-    planned ? undefined : unread,
-  );
+  const live = await readChildStates(ctx, children, meta.description ?? "", {
+    unread,
+    planned,
+    note: (child, error) => {
+      // Another branch may visit this issue later. Keep its failure once.
+      if (ctx.reported.has(child.identifier)) return;
+      ctx.reported.add(child.identifier);
+      unreadable(child, failureText(error), found, [error]);
+    },
+    fail: (error) => itemFailed(found, error),
+  });
+  const recordTailOnly = () =>
+    !found.partial &&
+    tailOnly(issue, children, unread, options) &&
+    noteFinished(ctx, node, true, async () => meta.by);
+  if (candidate === undefined) return recordTailOnly();
   const selection = servedPlan(
     meta.description ?? "",
     issue.identifier,
@@ -553,18 +573,21 @@ async function enqueueChildren(
   const parked = selection.present
     ? []
     : children.filter((c) => parkedOnPerson(c, ctx.tracker, options));
-  ctx.walks.push({
-    key: issue.identifier,
-    children: children.map((c) => c.identifier),
-    unread,
-    working: children.some(
-      (child) => child.state.type === "started" && !parked.includes(child),
-    ),
-    parked: parked.map((c) => c.identifier),
-  });
+  const finished = recordTailOnly();
+  if (!finished)
+    ctx.walks.push({
+      key: issue.identifier,
+      children: children.map((c) => c.identifier),
+      unread,
+      working: children.some(
+        (child) => child.state.type === "started" && !parked.includes(child),
+      ),
+      parked: parked.map((c) => c.identifier),
+    });
   found.pending.push(
     ...childNodes(ctx, node, children, selection, candidate.by),
   );
+  return finished;
 }
 
 /** The walk's next nodes under an epic: its children, with the epic's ancestry, plan and release. */
@@ -608,7 +631,11 @@ function leavesNode(
   tracker: Pick<Tracker, "stateName">,
 ): boolean {
   const { issue } = node;
-  const walkedEpic = issue.hasOpenChildren && !closed(issue);
+  const walkedEpic =
+    openEpic(issue) &&
+    (issue.hasOpenChildren ||
+      issue.hasChildren === true ||
+      issue.truncated.length > 0);
   if (
     seenOrHeld(issue, options, seen) ||
     (!readyForWalk(issue, tracker, options, node.released) && !walkedEpic)
@@ -648,7 +675,9 @@ async function visitNode(
     found.unplaced.push({
       ...itemOf(issue),
       record: "tracker",
-      reason: "the item cannot be read completely",
+      reason: issue.truncated.includes("subIssues")
+        ? "the item's sub-issues cannot be read completely"
+        : "the item cannot be read completely",
     });
     return found;
   }
@@ -684,22 +713,87 @@ async function placeNode(
   node: Pending,
   found: Found,
 ): Promise<void> {
-  const { tracker, identity, options, cache, view } = ctx;
+  const { tracker, identity, options, view } = ctx;
   const { issue } = node;
   const unplace = unplacer(issue, options.trackerNamespace, found);
   if (isEpicPickup(issue) && !issue.hasOpenChildren)
-    return void unplace(EPIC_PICKUP_REASON);
+    return placeEpicWithoutOpenChildren(ctx, node, unplace);
+  if (node.acceptanceOnly && !epicBelongsHere(issue, options)) return;
   const carried = carriedRelations(view, issue.identifier);
-  const meta = await metadata(tracker, issue, identity, cache, carried, view);
+  const meta = await nodeMetadata(ctx, node, carried);
   // A kept no-assigner answer is reported as the item's unreadable row.
-  if (meta.noAssigner !== undefined)
+  if (meta.noAssigner !== undefined && !node.acceptanceOnly)
     return void unreadable(issue, meta.noAssigner, found);
   const initialHold = nodeHold(node, meta, identity, options, tracker);
-  if (initialHold !== null) {
-    // An epic whose description is unreadable hides its subtree: the claims below it are unknown.
-    if (meta.description === null) itemFailed(found);
-    return void unplace(initialHold);
+  if (node.acceptanceOnly || initialHold !== null)
+    return placeHeldNode(ctx, node, meta, found, unplace, initialHold);
+  await placeCandidate(ctx, node, meta, found, unplace, carried);
+}
+
+/** Without open children, an epic either awaits acceptance or still needs a child. */
+function placeEpicWithoutOpenChildren(
+  ctx: WalkContext,
+  node: Pending,
+  unplace: Unplace,
+): void {
+  const { options, tracker, identity, cache, view } = ctx;
+  const { issue } = node;
+  if (issue.hasChildren !== true) {
+    if (!node.acceptanceOnly) unplace(EPIC_PICKUP_REASON);
+    return;
   }
+  if (epicBelongsHere(issue, options)) {
+    noteFinished(
+      ctx,
+      node,
+      false,
+      async () => (await assigner(tracker, issue, identity, cache, view)).by,
+    );
+    return;
+  }
+  if (
+    unlabeledOutcome(issue.labels, options.repoScope, options.unlabeled) ===
+    "hold"
+  )
+    unplace(NEEDS_REPOSITORY_LABEL, "needs-repository-label");
+}
+
+/** A held node may reveal a finished epic while its children stay out of pickup. */
+async function placeHeldNode(
+  ctx: WalkContext,
+  node: Pending,
+  meta: Metadata,
+  found: Found,
+  unplace: Unplace,
+  hold: string | null,
+): Promise<void> {
+  // An unreadable description leaves the claims below the node unknown.
+  if (meta.description === null) itemFailed(found);
+  else if (
+    (node.acceptanceOnly || hold === null || hold === PERSON_HOLD) &&
+    node.planHold === undefined &&
+    meta.children.length > 0 &&
+    (await enqueueChildren(ctx, node, meta, found))
+  )
+    return;
+  if (hold !== null) {
+    // Nobody is asked to start an epic read for its acceptance, so only a failed read is shown.
+    if (!node.acceptanceOnly || meta.description === null) unplace(hold);
+  } else if (meta.children.length === 0 && node.issue.hasOpenChildren)
+    unreadChildren(found, unplace);
+}
+
+/** Apply live blockers and queue authority before admitting a leaf or walking its children. */
+async function placeCandidate(
+  ctx: WalkContext,
+  node: Pending,
+  meta: Metadata,
+  found: Found,
+  unplace: Unplace,
+  carried: ReturnType<typeof carriedRelations>,
+): Promise<void> {
+  const { identity, options, view } = ctx;
+  const { issue } = node;
   const open = await openBlockers(
     (k) => view.pool(k),
     carried ?? meta.relations,
@@ -710,19 +804,28 @@ async function placeNode(
   if (read !== undefined && read.parent !== undefined)
     candidate.queueRead = { relations: read.relations, parent: read.parent };
   const held = await heldReason(ctx, node, candidate, open, found);
-  if (held !== null) return void unplace(held);
-  if (meta.children.length > 0)
-    return enqueueChildren(ctx, node, meta, candidate, found);
-  if (issue.hasOpenChildren) {
-    itemFailed(found);
-    return void unplace(
-      "the epic reports open children but its children cannot be read",
-    );
+  if (held !== null) {
+    if (
+      meta.children.length > 0 &&
+      (await enqueueChildren(ctx, node, meta, found))
+    )
+      return;
+    return void unplace(held);
   }
+  if (meta.children.length > 0) {
+    await enqueueChildren(ctx, node, meta, found, candidate);
+    return;
+  }
+  if (issue.hasOpenChildren) return unreadChildren(found, unplace);
   await placeLeaf(ctx, candidate, found, unplace, node.released);
 }
 
 type Unplace = (reason: string, cause?: "needs-repository-label") => void;
+
+function unreadChildren(found: Found, unplace: Unplace): void {
+  itemFailed(found);
+  unplace("the epic reports open children but its children cannot be read");
+}
 
 /** Records an item the walk could not place, with the namespace it was read from. */
 function unplacer(
@@ -807,96 +910,6 @@ function nodeHold(
   return meta.description === null
     ? "the epic description cannot be read"
     : null;
-}
-
-async function childStates(
-  ctx: WalkContext,
-  children: PoolIssue[],
-  meta: Metadata,
-  found: Found,
-  unread?: string[],
-): Promise<Record<string, LiveIssue>> {
-  const { tracker, identity, options, cache, view } = ctx;
-  const live: Record<string, LiveIssue> = {};
-  const keys = planKeys(
-    meta.description ?? "",
-    options.executionPlanBlock,
-    children.map((c) => c.identifier),
-  );
-  const read = await Promise.all(
-    keys.map(
-      async (key) =>
-        children.find((c) => c.identifier === key) ?? (await view.pool(key)),
-    ),
-  );
-  // Every read settles, and each failure is recorded as observed, before a
-  // wall rejects: a sibling's slower failure is not lost to a faster limit.
-  const settledInfos = await Promise.allSettled(
-    read.map((child) =>
-      child === null ||
-      child.truncated.length ||
-      (unread !== undefined && child.assignee !== null)
-        ? null
-        : metadata(
-            tracker,
-            child,
-            // A direct assignment is authorized from its owner's queue.
-            // Here even an assigned child still contributes its plan facts.
-            child.assignee === null ? identity : null,
-            cache,
-            view.held(child.identifier)?.relations ?? null,
-            view,
-          ).catch((error: unknown) => {
-            // An epic with a plan keeps the failure: its consistency needs this read.
-            if (unread === undefined) return Promise.reject(error);
-            return noteUnreadChild(unread, child.identifier, error, (e) => {
-              // Recorded when observed: a later visit may never happen.
-              if (ctx.reported.has(child.identifier)) return;
-              ctx.reported.add(child.identifier);
-              unreadable(child, failureText(e), found, [e]);
-            });
-          }),
-    ),
-  );
-  // A rate limit outranks an ordinary failure, whichever child rejected first:
-  // only the limit carries the reset time the walk must stop on.
-  const rejected = settledInfos.filter(
-    (r): r is PromiseRejectedResult => r.status === "rejected",
-  );
-  const wall = rejected.find((r) => isRateLimited(r.reason)) ?? rejected.at(0);
-  if (wall !== undefined) {
-    // Only the selected wall propagates: every other ordinary failure is kept as this node's.
-    for (const r of rejected)
-      if (r !== wall && !isRateLimited(r.reason)) itemFailed(found, r.reason);
-    return Promise.reject(wall.reason);
-  }
-  const infos = settledInfos.map((r) =>
-    r.status === "fulfilled" ? r.value : null,
-  );
-  const blockersOf = new Map<string, string[]>();
-  keys.forEach((key, i) => {
-    const child = read[i];
-    const info = infos[i];
-    if (!child || !info || info.noAssigner !== undefined) return;
-    const blockedBy = info.relations
-      .filter((r) => r.type === "blocked_by")
-      .map((r) => r.issue);
-    live[key] = { state: child.state.type, blockedBy };
-    blockersOf.set(key, blockedBy);
-  });
-  const blockerKeys = [...new Set([...blockersOf.values()].flat())];
-  const others = await Promise.all(blockerKeys.map((k) => view.pool(k)));
-  blockerKeys.forEach((blocker, i) => {
-    const other = others[i];
-    if (
-      other !== null &&
-      other !== undefined &&
-      !other.truncated.length &&
-      live[blocker] === undefined
-    )
-      live[blocker] = { state: other.state.type, blockedBy: [] };
-  });
-  return live;
 }
 
 function candidateOf(

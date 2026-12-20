@@ -115,14 +115,10 @@ export async function openPullRequestWorkspace(
 }
 
 /**
- * The repository's notices workspace: its branch, cut from the
- * repository's base when new, with nothing linked. The dispatcher writes
- * only its comment and never launches an agent into it, so the
- * repository's create hook does not run there (what it installs would be
- * ignored content that keeps the workspace from being retired), and the first
- * terminal Orca gives a new workspace is closed (`orca terminal close
- * --all`): the card is its comment, not an idle shell. A close that fails
- * leaves the workspace opened, the failure in the receipt's detail.
+ * Open a notice or review branch from the repository's base with nothing
+ * linked. Skip the create hook so its installed files cannot prevent an idle
+ * workspace from being retired. Close the first terminal Orca opens. If
+ * closing it fails, keep the workspace and report the failure.
  */
 export async function openNoticesWorkspace(
   repo: { id: string; path: string },

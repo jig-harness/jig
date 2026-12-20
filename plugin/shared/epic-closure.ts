@@ -123,6 +123,11 @@ function commentAuthority(comment: TrustedComment): CommentAuthority {
   return "verified-writer";
 }
 
+/** An epic record requiring write permission cannot use an adapter's own read-back. */
+export function isVerifiedEpicWriter(comment: TrustedComment): boolean {
+  return commentAuthority(comment) === "verified-writer";
+}
+
 /**
  * Whether a verdict comment's author cannot supply one: an unreadable
  * permission, and the adapter's own read-back too, which proves the adapter

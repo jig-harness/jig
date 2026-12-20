@@ -481,6 +481,20 @@ export function jiraTracker(client: Client): Tracker {
     return values.map((v) => String(v.name));
   }
 
+  async function relationEndpoints(
+    key: string,
+    target: string,
+    signal?: AbortSignal,
+  ) {
+    const types = await client.linkTypes(signal);
+    const [from, to] = [
+      await client.mustIssue(key, signal),
+      await client.mustIssue(target, signal),
+    ];
+    refuseSameIssue([from.id, to.id], key, target, from.key);
+    return { types, from, to };
+  }
+
   /** Link `key` to `target` as the outward side, unless the link exists. */
   async function link(
     key: string,
@@ -489,12 +503,7 @@ export function jiraTracker(client: Client): Tracker {
     signal?: AbortSignal,
   ) {
     checkRelation(key, type, target);
-    const types = await client.linkTypes(signal);
-    const [from, to] = [
-      await client.mustIssue(key, signal),
-      await client.mustIssue(target, signal),
-    ];
-    refuseSameIssue([from.id, to.id], key, target, from.key);
+    const { types, from, to } = await relationEndpoints(key, target, signal);
     const existing = relationsOf(from, types);
     if (existing.some((r) => r.type === type && r.issue === to.key)) return;
     const first = types[type][0] as RelationLink;
@@ -521,12 +530,7 @@ export function jiraTracker(client: Client): Tracker {
     signal?: AbortSignal,
   ): Promise<boolean> {
     checkUnrelation(key, type, target);
-    const types = await client.linkTypes(signal);
-    const [from, to] = [
-      await client.mustIssue(key, signal),
-      await client.mustIssue(target, signal),
-    ];
-    refuseSameIssue([from.id, to.id], key, target, from.key);
+    const { types, from, to } = await relationEndpoints(key, target, signal);
     const held = from.links.filter((l) => {
       const relation = relationOfLink(l, types);
       return relation?.type === type && relation.issue === to.key;
@@ -574,10 +578,10 @@ export function jiraTracker(client: Client): Tracker {
       await client.fieldLabels(signal);
     },
 
-    async getIssue(key) {
-      const issue = await client.issue(key);
+    async getIssue(key, signal) {
+      const issue = await client.issue(key, signal);
       if (issue === null) return null;
-      const kids = await client.children(issue.key);
+      const kids = await client.children(issue.key, false, signal);
       return {
         id: issue.id,
         identifier: issue.key,
@@ -638,8 +642,10 @@ export function jiraTracker(client: Client): Tracker {
       return out;
     },
 
-    async listChildren(key) {
-      return (await client.children(key)).map((k) => summaryOf(k, client));
+    async listChildren(key, signal) {
+      return (await client.children(key, false, signal)).map((k) =>
+        summaryOf(k, client),
+      );
     },
 
     async transition(key, state, signal) {
@@ -707,6 +713,17 @@ export function jiraTracker(client: Client): Tracker {
         method: "DELETE",
         path: `${path(key)}/comment/${encodeURIComponent(id)}`,
       });
+    },
+
+    async editComment(key, id, body, signal) {
+      await transport(
+        {
+          method: "PUT",
+          path: `${path(key)}/comment/${encodeURIComponent(id)}`,
+          body: { body: markdownToAdf(body) },
+        },
+        signal,
+      );
     },
 
     ...reportOperations(client, stores),

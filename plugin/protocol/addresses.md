@@ -98,6 +98,7 @@ them. `--dry-run` shows what a verb would write without writing it.
 | Verb | Arguments | To | A person's command | Meaning |
 | --- | --- | --- | --- | --- |
 | `assign` | — | `pickup` | yes | Hand the item to the line: assign it to the factory identity and, when it is in no dispatch state, move it into the first one, for the dispatcher's next tick to pick up |
+| `accept` | — | `pickup` | yes | Request a fresh epic acceptance review for the current children and description. The owner host reads the request on the epic and starts its enabled epic-accept stage when ready |
 | `drive` | — | `drive` | yes | Ask for a drive on a pull request that has none: the drive command label, which the dispatcher's next tick arms a drive for |
 | `rearm` | — | `drive` | yes | Ask for a stopped drive to be re-armed by binding the request to that stop and adding the rearm command label |
 | `withdraw-rearm` | — | `drive` | yes | Withdraw a pending re-arm request and remove its rearm command label |

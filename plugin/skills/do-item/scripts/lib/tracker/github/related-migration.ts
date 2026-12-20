@@ -11,6 +11,7 @@
  */
 
 import type { RelationMigration } from "../port.ts";
+import { commentPages } from "./comments.ts";
 import type { Client } from "./client.ts";
 import { PAGE, onePage, record, str } from "./read.ts";
 import { type IssueRef, type Repo, keyOf, repoOf } from "./refs.ts";
@@ -68,7 +69,7 @@ export const ADD_RELATES_TO = `mutation TrackerAddRelatesTo($issueId: ID!, $rela
   addRelatesTo(input: { issueId: $issueId, relatedIssueId: $relatedIssueId }) { issue { id } }
 }`;
 
-const UPDATE_COMMENT = `mutation TrackerUpdateComment($id: ID!, $body: String!) {
+export const UPDATE_COMMENT = `mutation TrackerUpdateComment($id: ID!, $body: String!) {
   updateIssueComment(input: { id: $id, body: $body }) { issueComment { id } }
 }`;
 
@@ -108,16 +109,7 @@ async function commentsOf(
   const more =
     record(held.pageInfo, `${key}.comments.pageInfo`).hasNextPage === true;
   const nodes = more
-    ? await pageAll(
-        client.transport,
-        COMMENTS,
-        { owner: ref.owner, name: ref.name, number: ref.number },
-        (d) =>
-          record(record(d.repository, "repository").issue, `issue ${key}`)
-            .comments,
-        `comments of ${key}`,
-        signal,
-      )
+    ? await commentPages(client, ref, key, COMMENTS, signal)
     : onePage(held, `${key}.comments`);
   return nodes.map((c, n) => commentOf(c, `comments of ${key}[${n}]`));
 }

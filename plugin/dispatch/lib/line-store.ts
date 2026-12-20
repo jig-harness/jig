@@ -34,6 +34,7 @@ import {
   nullOr,
 } from "./line-fields.ts";
 import { withWorkerSlots } from "./line-worker-slots.ts";
+import { LOAD_KINDS } from "./load-config.ts";
 import { readLocalView } from "./local-view-store.ts";
 import { hostTimeZone } from "./host-time.ts";
 import { readOnlyStateDb, SCHEMA_VERSION, stateDb } from "./state.ts";
@@ -168,8 +169,7 @@ const LOAD_GAUGES = [
   "forge",
   "accounts",
 ];
-const LOAD_KINDS = ["pickup", "drive", "followup", "steward"];
-const oneOf = (values: string[]) => (value: unknown) =>
+const oneOf = (values: readonly string[]) => (value: unknown) =>
   typeof value === "string" && values.includes(value);
 
 /** The load factor's report (`LineLoad`). */

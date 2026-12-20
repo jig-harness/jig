@@ -16,6 +16,7 @@ import {
   ISO_SHAPE,
   MODEL_SHAPE,
   NAME_SHAPE,
+  REQUIRED_DISPATCH_STAGES,
   REVIEW_STAGE,
   REVIEW_TIERS,
   SOURCE_SHAPE,
@@ -236,11 +237,11 @@ function totals(value: Value, at: string): void {
       fail(`${at}.models`);
 }
 
-/** Every dispatch stage once, and each review tier at most once. */
+/** Required stages once, epic acceptance and each review tier at most once. */
 function stageSet(stages: readonly Value[]): void {
   const keys = stages.map((s) => `${s.stage} ${s.tier ?? ""}`);
   if (new Set(keys).size !== keys.length) fail("stages");
-  for (const name of DISPATCH_STAGES)
+  for (const name of REQUIRED_DISPATCH_STAGES)
     if (!keys.includes(`${name} `)) fail(`stages.${name}`);
 }
 

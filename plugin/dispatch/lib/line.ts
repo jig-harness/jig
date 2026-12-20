@@ -17,6 +17,7 @@ import type {
   LineSnapshot,
   NeedCause,
 } from "./dashboard-contract.ts";
+import type { UnreadEpics } from "./sources/served-epics.ts";
 import type { LaunchAction, ReadRecord } from "./launches.ts";
 import { pullUrl } from "./forge.ts";
 import { itemBases, itemLinkFrom } from "../../shared/item-links.ts";
@@ -35,6 +36,8 @@ import {
 export { decisionOf } from "./line-decision.ts";
 import { holds, targetOf } from "./launches.ts";
 import { unplacedNeedCause } from "./person-pickup-holds.ts";
+import { isEpicAcceptanceCause } from "./epic-acceptance-decision.ts";
+import { epicRejectionDecision } from "./plan-epic-acceptance.ts";
 import { isFailureCause } from "./failure-notices.ts";
 import { type LedgerFindings, outboundNeeds } from "./outbound-report.ts";
 import { preflightNeeds } from "./preflight.ts";
@@ -89,6 +92,8 @@ export interface RepoLineInput {
   openBeforeForgeFailure?: number[];
   disputedDrives?: ReadonlySet<number>;
   claimsUnread?: boolean;
+  /** The epics the tracker walk could not read to the end. */
+  unreadEpics?: UnreadEpics | undefined;
   known: Array<{ target: string; title: string; url: string | null }>;
   sessions: SessionsReport;
   /** The repository's configured tracker; `null` when its configuration does not read. */
@@ -190,6 +195,7 @@ const LAUNCH_ACTIONS: ReadonlySet<string> = new Set<LaunchAction>([
   "pickup",
   "followup",
   "steward",
+  "epic-accept",
 ]);
 
 /** The stage a need is about: the launch's own, for a cause about one launch record, else its cause's. */
@@ -561,31 +567,37 @@ function needsOf(
     .filter(isNeed)
     .map((action) => needOf(view, action, nowIso, previous));
   const refused = view.report.unplaced.flatMap((u): LineNeed[] => {
-    const cause = unplacedNeedCause(u);
+    const cause = isEpicAcceptanceCause(u.cause)
+      ? u.cause
+      : unplacedNeedCause(u);
     if (cause === null) return [];
+    const stage = isEpicAcceptanceCause(cause) ? "epic-accept" : "pickup";
     return [
       {
         cause,
         act: actOfNeed({ cause }),
-        stage: "pickup",
+        stage,
         repo: view.slug,
         target: u.target,
         pr: null,
         item: u.target,
-        url: view.url(u.target),
+        url: u.url ?? view.url(u.target),
         title: view.title(u.target),
         ...view.linksOf(null, u.target),
         workspace: needWorkspace(
           view.report,
           u.target,
-          "pickup",
+          stage,
           view.input?.sessions,
           view.records,
         ),
         since: firstSeen(previous, view.slug, u.target, cause) ?? nowIso,
         reason: u.reason,
         question: null,
-        decisions: [],
+        decisions:
+          cause === "epic-acceptance-rejected"
+            ? [epicRejectionDecision(view.slug, u.target)]
+            : [],
         notified: null,
         workspaces: [],
       },

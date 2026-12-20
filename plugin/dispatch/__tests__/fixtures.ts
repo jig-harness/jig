@@ -261,7 +261,12 @@ export function checkoutOn(
   git("-C", path, "checkout-index", "-a", "-q");
 }
 
-export function world(): World {
+export function world(
+  trackerAnswer?: (
+    operation: string | undefined,
+    variables: Record<string, unknown>,
+  ) => unknown,
+): World {
   const forge = fakeForge([], { login: "drive-bot" });
   const root = mkdtempSync(join(tmpdir(), "dispatch-tick-"));
   const dir = forge.dir;
@@ -326,13 +331,15 @@ export function world(): World {
       const op = /(?:query|mutation)\s+(\w+)/.exec(query)?.[1];
       ops.push(op ?? "");
       // The tracker preflight's read, which every repository of the world answers.
-      const data = op?.startsWith("TrackerFacet")
-        ? { repository: noFacetStores(query) }
-        : op === "TrackerRepository"
-          ? { repository: { id: "R_repo" } }
-          : op === "TrackerIssuesByNumber"
-            ? issuesByNumber(query, issues)
-            : answer(op, variables);
+      const data =
+        trackerAnswer?.(op, variables) ??
+        (op?.startsWith("TrackerFacet")
+          ? { repository: noFacetStores(query) }
+          : op === "TrackerRepository"
+            ? { repository: { id: "R_repo" } }
+            : op === "TrackerIssuesByNumber"
+              ? issuesByNumber(query, issues)
+              : answer(op, variables));
       return Response.json(
         data === undefined
           ? { errors: [{ message: `unhandled ${op}` }] }

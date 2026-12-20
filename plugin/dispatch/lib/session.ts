@@ -727,6 +727,21 @@ export function pickupPassArgv(
   );
 }
 
+/** Run a fresh acceptance review in its own bounded headless session. */
+export function epicAcceptPassArgv(
+  record: LaunchRecord,
+  passArgs: readonly string[],
+): string[] {
+  const skill = resolve(import.meta.dir, "../../skills/accept-epic/SKILL.md");
+  const prompt = [
+    `Run /jig:accept-epic ${record.item}. Read and follow the acceptance skill at ${JSON.stringify(skill)}.`,
+    "Review the epic against the integration branch and post the sourced acceptance report using the skill's script. Leave closure and follow-up scope decisions to the person.",
+    FOREGROUND_LINE,
+    ...deadlineLines(record),
+  ].join("\n");
+  return headlessArgv(record, passArgs, prompt, true);
+}
+
 /** A steward runs on the model its record holds (the standard tier's, `stage-model.ts`, or the agent's own) and submits records under its launch token. */
 export function stewardPassArgv(
   record: LaunchRecord,

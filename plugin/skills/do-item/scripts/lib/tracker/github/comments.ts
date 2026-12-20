@@ -26,12 +26,12 @@ import {
   isAppBotLogin,
   repositoryAuthorTrust,
 } from "../../../../../../shared/trusted-authors.ts";
-import { UNKNOWN_ASSOCIATION } from "../comment-port.ts";
+import { type CommentFact, UNKNOWN_ASSOCIATION } from "../comment-port.ts";
 import type { TrackerUser } from "../port.ts";
 import { collaboratorPermission } from "./assigner.ts";
 import type { Client } from "./client.ts";
 import { PAGE, record, str } from "./read.ts";
-import { repoOf, slug } from "./refs.ts";
+import { type IssueRef, repoOf, slug } from "./refs.ts";
 import { GitHubApiError, pageAll } from "./transport.ts";
 
 const COMMENTS = `
@@ -47,29 +47,11 @@ query TrackerComments($owner: String!, $name: String!, $number: Int!, $after: St
   }
 }`;
 
-export interface CommentNode {
-  id: string;
-  body: string;
-  createdAt: string;
-  trusted: boolean;
-  unverifiedAuthority?: boolean;
-  /** GitHub's `authorAssociation`, as it gave it. */
-  association: string;
-  /** Whether the signed-in credential wrote the comment. */
-  self: boolean;
-  /** The viewer's own write permission: `null` when it could not be read; `false` for a verified non-writer. */
-  authorRepositoryWriter?: boolean | null;
-  /**
-   * True for the adapter's own write whose permission the forge cannot read:
-   * its app bot token's comment, or its own comment the forge names no
-   * author for. The read-back proves the adapter wrote it, so it authorizes
-   * the adapter's own records (a waiver) and never a person's verdict.
-   */
-  ownReadBack?: boolean;
-  author: TrackerUser | null;
-  url?: string;
-  editedAt: string | null;
-}
+/** The port's comment facts with the ones GitHub always answers. */
+export type CommentNode = CommentFact &
+  Required<
+    Pick<CommentFact, "id" | "association" | "self" | "author" | "editedAt">
+  >;
 
 /** The user a comment names, or `null` for a deleted account (GitHub's ghost). */
 function authorOf(v: unknown): TrackerUser | null {
@@ -210,4 +192,23 @@ export async function readComments(
   );
 
   return { id, comments };
+}
+
+/** Read every page of a caller's issue comment query. The caller interprets the authors. */
+export function commentPages(
+  client: Client,
+  ref: IssueRef,
+  key: string,
+  query: string,
+  signal?: AbortSignal,
+) {
+  return pageAll(
+    client.transport,
+    query,
+    { owner: ref.owner, name: ref.name, number: ref.number },
+    (d) =>
+      record(record(d.repository, "repository").issue, `issue ${key}`).comments,
+    `comments of ${key}`,
+    signal,
+  );
 }

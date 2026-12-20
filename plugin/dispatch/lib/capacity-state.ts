@@ -11,7 +11,10 @@
 import type { Database } from "bun:sqlite";
 import { realpathSync, statSync } from "node:fs";
 import { modelLabel } from "../../shared/agent-harness/token-anatomy.ts";
-import type { AccountTelemetry } from "../../shared/capacity/snapshot.ts";
+import {
+  type AccountTelemetry,
+  DISPATCH_STAGES,
+} from "../../shared/capacity/snapshot.ts";
 import { isMapping } from "../../shared/config-layers.ts";
 import { attempt, failed, ok } from "../../shared/outcome.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
@@ -31,7 +34,9 @@ const DAY_MS = 86_400_000;
 /** How far before the window a launch with no recorded end may have started and still count as running into it. */
 const LOOKBACK_MS = 2 * DAY_MS;
 
-const ACTIONS = new Set(["pickup", "rearm", "followup", "steward", "takeover"]);
+const ACTIONS = new Set<string>(
+  DISPATCH_STAGES.filter((stage) => stage !== "interactive"),
+);
 
 /** Recorded prices for dispatch launches that started within the report window. */
 export interface DispatchCost {

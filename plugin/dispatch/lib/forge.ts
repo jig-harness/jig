@@ -174,8 +174,9 @@ export async function repoTarget(
  */
 export async function defaultBranchConfig(
   repo: RepoTarget,
+  signal?: AbortSignal,
 ): Promise<Outcome<string | null, "unreadable">> {
-  return defaultBranchFile(repo, OVERLAY_RELPATH);
+  return defaultBranchFile(repo, OVERLAY_RELPATH, signal);
 }
 
 /**
@@ -185,6 +186,7 @@ export async function defaultBranchConfig(
 export async function defaultBranchFile(
   repo: RepoTarget,
   path: string,
+  signal?: AbortSignal,
 ): Promise<Outcome<string | null, "unreadable">> {
   const where = `${path} on ${repo.slug}@${repo.defaultBranch}`;
   const encoded = path.split("/").map(encodeURIComponent).join("/");
@@ -193,7 +195,11 @@ export async function defaultBranchFile(
       "api",
       `repos/${repo.slug}/contents/${encoded}?ref=${encodeURIComponent(repo.defaultBranch)}`,
     ],
-    { stderr: "pipe", env: ghRepoEnv() },
+    {
+      stderr: "pipe",
+      env: ghRepoEnv(),
+      ...(signal === undefined ? {} : { signal }),
+    },
   );
   const outbound = ghRunFailure(r);
   if (outbound !== null) {

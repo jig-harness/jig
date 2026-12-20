@@ -145,11 +145,16 @@ export function reportOperations(
   async function byKeys(
     keys: ReadonlyArray<string>,
     bound: boolean,
+    signal?: AbortSignal,
   ): Promise<Map<string, JiraIssue>> {
     const out = new Map<string, JiraIssue>();
     const unique = [...new Set(keys)];
     for (let i = 0; i < unique.length; i += BATCH)
-      for (const issue of await batchByKeys(unique.slice(i, i + BATCH), bound))
+      for (const issue of await batchByKeys(
+        unique.slice(i, i + BATCH),
+        bound,
+        signal,
+      ))
         out.set(issue.key, issue);
     return out;
   }
@@ -158,13 +163,14 @@ export function reportOperations(
   async function batchByKeys(
     keys: string[],
     bound: boolean,
+    signal?: AbortSignal,
   ): Promise<JiraIssue[]> {
     let batch = keys;
     while (batch.length > 0) {
       const clause = `key in ${keyList(batch)}`;
       const jql = bound ? inProject(project, clause) : `${clause}${ORDER}`;
       const read = await client
-        .search(jql, `issues ${batch.join(", ")}`)
+        .search(jql, `issues ${batch.join(", ")}`, signal)
         .catch((err: unknown) => err);
       if (Array.isArray(read)) return read;
       const missing = missingKeys(read, batch);
@@ -175,7 +181,10 @@ export function reportOperations(
   }
 
   /** Facts of `issues`, each with its parent chain read in full. */
-  async function facts(issues: JiraIssue[]): Promise<IssueFact[]> {
+  async function facts(
+    issues: JiraIssue[],
+    signal?: AbortSignal,
+  ): Promise<IssueFact[]> {
     const known = new Map(issues.map((i) => [i.key, i]));
     let frontier = issues;
     for (let depth = 0; depth < PARENT_DEPTH; depth++) {
@@ -183,7 +192,7 @@ export function reportOperations(
         .map((i) => i.parent?.key)
         .filter((k): k is string => k !== undefined && !known.has(k));
       if (wanted.length === 0) break;
-      const found = await byKeys(wanted, false);
+      const found = await byKeys(wanted, false, signal);
       for (const [k, v] of found) known.set(k, v);
       frontier = [...found.values()];
     }
@@ -487,11 +496,12 @@ export function reportOperations(
         children.length > 0,
       );
     }),
-    async issuesByKeys(keys) {
+    async issuesByKeys(keys, signal) {
       const own = keys.filter((k) => ownKey.test(k));
-      const found = await byKeys(own, true);
+      const found = await byKeys(own, true, signal);
       const out = new Map<string, IssueFact>();
-      for (const f of await facts([...found.values()])) out.set(f.id, f);
+      for (const f of await facts([...found.values()], signal))
+        out.set(f.id, f);
       return out;
     },
 

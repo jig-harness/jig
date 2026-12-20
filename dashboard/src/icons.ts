@@ -29,6 +29,9 @@ import {
   CirclePause,
   CirclePlus,
   CircleSlash2,
+  CircleX,
+  ClipboardCheck,
+  ClipboardList,
   Clock,
   ClockAlert,
   Coins,
@@ -52,6 +55,7 @@ import {
   Link,
   ListFilter,
   ListOrdered,
+  ListTodo,
   ListX,
   Lock,
   type LucideIcon,
@@ -193,6 +197,7 @@ export const STAGE_ICONS = {
   notify: is(Bell, "notify"),
   steer: is(Navigation, "steer"),
   steward: is(Hammer, "steward"),
+  "epic-accept": is(ClipboardCheck, "epic acceptance"),
 } satisfies Record<Stage, IconWord>;
 
 export const SOURCE_ICONS = {
@@ -264,6 +269,10 @@ export const CAUSE_ICONS = {
   "double-claim": is(CopyX, "double-claim"),
   "assigner-cannot-write": is(UserRoundX, "assigner-cannot-write"),
   "epic-plan": is(ListOrdered, "epic plan"),
+  "epic-acceptance-needed": is(ClipboardList, "acceptance review needed"),
+  "epic-acceptance-ready": is(ClipboardCheck, "epic accepted"),
+  "epic-acceptance-followups": is(ListTodo, "epic accepted with follow-ups"),
+  "epic-acceptance-rejected": is(CircleX, "epic acceptance rejected"),
   "tracker-unreachable": is(Unplug, "issues unreachable"),
   "low-quota": is(Gauge, "low-quota"),
   "calls-failing": is(ServerCrash, "calls failing"),

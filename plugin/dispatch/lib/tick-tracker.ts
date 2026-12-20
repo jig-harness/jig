@@ -27,6 +27,8 @@ import { directTrackerOf } from "./hub-github-tracker.ts";
 import type { HubPullLookup } from "./hub-pull-reads.ts";
 import { endedPassOver } from "./actions/pickup-hold.ts";
 import type { ReadRecord } from "./launches.ts";
+import { epicClaimHost } from "./epic-acceptance-claims.ts";
+import { hostOf } from "./shared-launches.ts";
 import { batchSafePickups } from "./queue-batch-areas.ts";
 import { pool as proofPool, type Pool } from "./pool.ts";
 import { combinedFailure, readFailureOfError } from "./read-failures.ts";
@@ -41,7 +43,14 @@ import {
 import { planMergeReader } from "./sources/plan-merges.ts";
 import { pickupReads } from "./pickup-reads.ts";
 import { sharedView, type ServedView } from "./sources/served-reads.ts";
-import { readPickups } from "./sources/tracker.ts";
+import type { ServedPolicy } from "./sources/served.ts";
+import { readPickups, type TrackerReading } from "./sources/tracker.ts";
+import {
+  epicInspectionBudget,
+  inspectFinishedEpics,
+  type EpicAcceptanceInspection,
+} from "./sources/epic-acceptance-inspection.ts";
+import type { UnreadEpics } from "./sources/served-epics.ts";
 import { facetBound } from "./sources/tracker-facets.ts";
 import { trackerRefusal } from "./configuration-refusals.ts";
 import { failureText } from "./text.ts";
@@ -59,7 +68,7 @@ import type {
 export interface Tracked {
   conditionalHolds?: PersonPickupHold[];
   conditionalBlockers?: PersonPickupHold[];
-  servedPolicy?: import("./sources/served.ts").ServedPolicy;
+  servedPolicy?: ServedPolicy;
   keys: IssueKeys | null;
   /** The configured adapter (`issue_tracker.adapter`); `null` when the tracker configuration does not read. */
   adapter: string | null;
@@ -73,6 +82,8 @@ export interface Tracked {
   /** The tracker opened for the read, for the pickups' fresh reads; `null` when none was. */
   tracker: Tracker | null;
   view?: ServedView | undefined;
+  epicAcceptances?: EpicAcceptanceInspection[];
+  unreadEpics?: UnreadEpics | undefined;
 }
 
 /** What one repository's tracker read is asked with. */
@@ -226,14 +237,59 @@ function servedPolicyOf(
       config.team ?? "",
       config.jira.site,
     ),
+    vocabulary: {
+      labels: config.labels,
+      states: config.states,
+      statesByType: config.adapter === "jira" ? config.jira.statesByType : {},
+    },
   };
+}
+
+/** Inspect the finished epics, and report each one that did not read. */
+async function inspectAcceptances(
+  tracker: Tracker,
+  { finishedEpics: epics, unreadEpics }: TrackerReading,
+  { repo, records, report, root }: TrackerRequest,
+  vocabulary: ServedPolicy["vocabulary"],
+  budget: TickReads["epicInspections"],
+  bound: TickBound | undefined,
+): Promise<EpicAcceptanceInspection[]> {
+  if (epics === undefined || epics.length === 0 || vocabulary === undefined)
+    return [];
+  const endedRecords = new Set(
+    records
+      .filter(
+        ({ record, state }) =>
+          record.repo === repo.slug &&
+          record.action === "epic-accept" &&
+          (state.kind === "ended" || state.kind === "died"),
+      )
+      .map(({ record }) => record.id),
+  );
+  const { read, unread, standing } = await inspectFinishedEpics(
+    tracker,
+    epics,
+    {
+      vocabulary,
+      budget: budget ?? epicInspectionBudget(),
+      bound,
+      endedRecords,
+      host: epicClaimHost(hostOf(root)),
+    },
+  );
+  report.unplaced.push(...unread);
+  for (const key of standing) unreadEpics?.keys.add(key);
+  return read;
 }
 
 /** The tracker's part of a repository's tick: the pickups wanted, and the items claimed. */
 export async function readTracker(
   request: TrackerRequest,
   bound: TickBound | undefined,
-  reads: Pick<TickReads, "budget" | "servedViews" | "pool" | "clone">,
+  reads: Pick<
+    TickReads,
+    "budget" | "servedViews" | "pool" | "clone" | "epicInspections"
+  >,
 ): Promise<Tracked> {
   const { values, repo, section, report, where, nowMs, records } = request;
   const tracked: Tracked = {
@@ -386,6 +442,15 @@ export async function readTracker(
     report.records.push(reading.read);
     report.unplaced.push(
       ...reading.unplaced.filter((row) => !byKey.has(row.target)),
+    );
+    tracked.unreadEpics = reading.unreadEpics;
+    tracked.epicAcceptances = await inspectAcceptances(
+      directTracker,
+      reading,
+      request,
+      tracked.servedPolicy.vocabulary,
+      reads.epicInspections,
+      bound,
     );
     tracked.pickups = await batchSafePickups(
       repo,

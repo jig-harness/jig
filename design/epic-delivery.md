@@ -1,19 +1,18 @@
 # Epic delivery: design
 
-**What problem this solves.** Today Jig knows how to plan an
-[epic](../GLOSSARY.md) (`/jig:plan-epic`) and how to deliver each child issue
-through the [line](../GLOSSARY.md) (`/jig:do-item`, `/jig:work-batch`,
-`/jig:drive-pr`, `/jig:followup`, orchestrated deterministically by
-`jig dispatch`), but nothing owns the epic itself from planning to verified
-closure. Once an epic's children are running, a person who wants to see how the
-whole epic is moving must stitch together the tracker, the
+**What problem this solves.** Jig plans an [epic](../GLOSSARY.md)
+(`/jig:plan-epic`) and delivers each child issue through the
+[line](../GLOSSARY.md) (`/jig:do-item`, `/jig:work-batch`, `/jig:drive-pr`,
+`/jig:followup`, orchestrated deterministically by `jig dispatch`), but the
+epic itself also needs an owner from planning to verified closure. Once an
+epic's children are running, a person who wants to see how the whole epic is
+moving must stitch together the tracker, the
 [execution plan](../GLOSSARY.md), the [dispatcher](../GLOSSARY.md)'s queue,
-open pull requests, and parked needs by hand. When the last child merges, the
-epic stalls silently in an open state: the dispatcher drops finished-but-open
-epics from its pickup walk without raising a need or starting an acceptance
-review, and no skill in Jig performs the fresh-context acceptance review that
+open pull requests, and parked needs by hand. When the last child merges, an
+epic that nothing reviews stalls silently in an open state, although
 [M9](../modules/M9-tasks-memory/README.md#an-epic-closes-on-an-accepted-verdict)
-requires before an epic closes. With this built, Jig closes the epic loop
+requires a fresh-context acceptance review before it closes. Jig closes the
+epic loop
 through coordinated layers: an **epic acceptance stage** (`/jig:accept-epic`
 plus a deterministic dispatcher trigger when an epic finishes its children)
 that verifies delivered code, tests, docs, plan removal, and open
@@ -23,8 +22,9 @@ that verifies delivered code, tests, docs, plan removal, and open
 through acceptance closure without replacing the dispatcher's scheduling,
 parallelism, or merge guards.
 
-This is the design of [plan.md](plan.md) item 61. Nothing in its build order is
-built yet. Existing pieces it builds on:
+This is the design of [plan.md](plan.md) item 61. Steps 1 to 4 of its build
+order are built (Wave 1, the acceptance stage); steps 5 to 9 are not.
+Existing pieces it builds on:
 
 - the verdict and waiver reader in `plugin/shared/epic-closure.ts`
   (`epicChildCensus`, `newestEpicVerdict`, `hasEpicWaiver`), repository
@@ -511,16 +511,17 @@ In `plugin/dispatch/lib/sources/served.ts`,
 #### Outbound budget (`ADR-0021`) and owner-host multi-host deduplication
 
 - **Cached inspection and per-tick cap (`ADR-0021`).** Finished-epic comment
-  and child-watermark reads are cached in `view.itemFact`
+  and child-watermark reads are cached in `view.judged`
   (`plugin/dispatch/lib/sources/served-reads.ts`) keyed to the epic's
   metadata/membership epoch and the revisions of every child fact used by the
   derived watermark. A changed child invalidates the epic-derived fact even
   when the parent itself is unchanged, while steady ticks with unchanged
   dependencies issue zero extra tracker calls. Newly changed finished epics are
   inspected under a per-tick cap (at most 5 per tick; the rest wait for the next
-  tick). On
+  tick). An adapter that cannot list what changed has its reading kept until the
+  epic changes or 15 minutes pass. On
   `TrackerRateLimited` or `OutboundError`, the tick records the unread epic in
-  `failedReads` / `unplaced`, launches nothing, and raises no false need.
+  `unplaced`, launches nothing, and raises no false need.
 - **Owner-host restriction and shared tracker claim lifecycle.** Because launch
   records are host-local (`plugin/MECHANISMS.md`), only the repository's
   **owner host** plans or launches `epic-accept` passes (the same owner-host
@@ -824,7 +825,7 @@ tests, documentation, and the audit where applicable.
    `got.claimed`. Replace the hard `onePage` throw for >100 GitHub sub-issues
    in `plugin/skills/do-item/scripts/lib/tracker/github/reports.ts` and
    `dispatch-source.ts` with a bounded check that isolates single-epic failures.
-   Cache finished-epic reads via `view.itemFact`, cap per-tick inspections at 5,
+   Cache finished-epic reads via `view.judged`, cap per-tick inspections at 5,
    restrict `epic-accept` launches to the owner host with `epic-accept-claim`
    deduplication (exit settlement, tick backstop reconciliation, bounded crash
    lease expiry, supersession by a newer `epic-accept-request`, and request

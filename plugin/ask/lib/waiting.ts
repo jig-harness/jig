@@ -52,6 +52,10 @@ const ACTS: Record<NeedCause, PersonAct> = {
   "pickup-ended": "pick the item up again or leave it",
   "assigner-cannot-write": "assign the item as someone who can write",
   "epic-plan": "re-run the epic's planner or remove its plan",
+  "epic-acceptance-needed": "run the epic acceptance review",
+  "epic-acceptance-ready": "authorize closing the accepted epic",
+  "epic-acceptance-followups": "authorize settling the epic's follow-ups",
+  "epic-acceptance-rejected": "decide how to address the rejected epic",
   "tracker-unreachable": "authorize the account's tracker credential",
   "account-sign-in": "sign in to the account again",
   "account-credential-command": "investigate the account's credential command",
@@ -112,7 +116,7 @@ export interface WaitingAnswer {
 function stationOf(need: LineNeed): Station {
   if (need.cause === "release-owed") return "pickup";
   if (need.stage === "followup") return "followup";
-  if (need.stage === "pickup") return "pickup";
+  if (need.stage === "pickup" || need.stage === "epic-accept") return "pickup";
   if (need.stage === "steer") return need.item === null ? "drive" : "pickup";
   return "drive";
 }

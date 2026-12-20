@@ -61,6 +61,23 @@ version: 1
 # Fields of the separate dispatcher machine file. These are never read
 # from the repository configuration above.
 machine_fields:
+  repositories:
+    type: list
+    items:
+      fields:
+        path: path
+        stages:
+          type: list
+          items: { type: enum, values: [rearm, drive, pickup, followup, notify, steer, steward, epic-accept] }
+          distinct: true
+          nullable: true
+        followup_since: any
+        owner: { type: boolean, nullable: true }
+        owner_release_proof: { type: string, nullable: true }
+      optional: [stages, followup_since, owner, owner_release_proof]
+    default: []
+    read_by: [dispatch]
+    since: next
   steward.remit:
     type: list
     items: { type: enum, values: [settle, redrive, rerun-checks, retry-followup] }
@@ -81,6 +98,14 @@ machine_fields:
     default: 1
     read_by: [dispatch]
     since: 0.288.0
+  load.reservations_gb:
+    type: map
+    keys: [pickup, drive, followup, steward, epic-accept]
+    values_type: { type: number, min: 5.0e-324 }
+    nullable: true
+    default: { pickup: 2, drive: 1.5, followup: 1, steward: 1, epic-accept: 1 }
+    read_by: [dispatch]
+    since: next
   notify.channels:
     type: list
     items:

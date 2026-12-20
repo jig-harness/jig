@@ -118,7 +118,15 @@ export async function readTrackerConfig(
 export async function openTrackerHere(
   ctx: AskContext,
   checkout: string | null,
-): Promise<Outcome<TrackerHere, "refused">> {
+): Promise<
+  Outcome<
+    TrackerHere & {
+      config: ReturnType<typeof trackerConfigOf>;
+      keys: TrackerKeyForm;
+    },
+    "refused"
+  >
+> {
   if (checkout === null)
     return refused("no checkout of the repository is known here");
   const { repo } = ctx.address;
@@ -139,6 +147,7 @@ export async function openTrackerHere(
   return opened.ok
     ? ok({
         tracker: opened.value,
+        config,
         identity: section.identity,
         owner: ownsRepository(repo),
         keys: (input: string) => keys.normalize(input),

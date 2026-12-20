@@ -53,6 +53,7 @@ import {
 } from "./lib/account.ts";
 import { openTrackerHere, planTrackerAnswer } from "./lib/answer-tracker.ts";
 import { planAssign } from "./lib/assign.ts";
+import { planEpicAccept } from "./lib/epic-accept.ts";
 import { planPickupHold } from "./lib/pickup-hold.ts";
 import {
   type PickupCondition,
@@ -190,6 +191,8 @@ async function planFor(
     return refused("account requests use a local host address");
   const r = reading();
   if (request.verb === "assign") return planAssignHere(resolved, as);
+  if (request.verb === "accept")
+    return planEpicAccept(contextFor(resolved, r, null), as);
   const held = planPickupHoldHere(resolved, request, as, condition);
   if (held !== null) return held;
   if (request.verb === "answer" && !request.all) {
@@ -401,6 +404,7 @@ export async function sendMain(args: SendArguments): Promise<number> {
       second,
       usage,
       request.verb === "assign" ||
+        request.verb === "accept" ||
         isPickupHold(written.value.station, request.verb),
     );
   // A pick-up's answer first meets the tracker the default branch names, its key as written.
@@ -446,7 +450,7 @@ async function sendPlan(
   if (part === null) return SEND_EXIT.SENT;
   console.error(
     shown(
-      `jig send: partly sent: ${part.unsent}; run the same command with --dry-run again, which lists what is still open, and send what it prints`,
+      `jig send: partly sent: ${part.unsent}; ${part.next ?? "run the same command with --dry-run again, which lists what is still open, and send what it prints"}`,
     ),
   );
   return SEND_EXIT.REFUSED;
@@ -469,7 +473,10 @@ function dispatchedPath(resolved: ResolvedAddress, plan: Plan): string | null {
   );
   return (
     machine.value.repositories.find(
-      (r) => paths.has(r.path) && r.stages.includes(tick.stage),
+      (r) =>
+        paths.has(r.path) &&
+        r.stages.includes(tick.stage) &&
+        (tick.stage !== "epic-accept" || r.owner),
     )?.path ?? null
   );
 }

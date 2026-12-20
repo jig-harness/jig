@@ -39,7 +39,6 @@ import {
   completedAt,
   type GhIssue,
   nativeTypeOf,
-  onePage,
   PAGE,
   parseAncestors,
   parseIssue,
@@ -48,6 +47,11 @@ import {
   wholeLabels,
 } from "./read.ts";
 import { GitHubApiError } from "./transport.ts";
+import {
+  SUB_ISSUE_STATE,
+  subIssueFlags,
+  subIssueSelection,
+} from "./sub-issues.ts";
 import type { CommentNode, ReadCommentsOptions } from "./comments.ts";
 import { isoFromMs } from "../../../../../../shared/time.ts";
 
@@ -90,7 +94,7 @@ export interface Readers {
 const PARENT_DEPTH = 5;
 
 /** Whether each sub-issue is open, for `hasOpenChildren`. */
-const OPEN_CHILDREN = `subIssues(first: ${PAGE}) { pageInfo { hasNextPage } nodes { state } }`;
+const OPEN_CHILDREN = subIssueSelection(SUB_ISSUE_STATE);
 
 /** The canonical states that only a closed issue is in. */
 const CLOSED_STATES: ReadonlySet<string> = new Set([
@@ -177,7 +181,7 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
     const labels = wholeLabels(issue);
     const state = model.stateOf({ ...issue, labels });
     const term = CLOSED_STATES.has(state) ? issue.closedAt : null;
-    const kids = onePage(raw.subIssues, `issue ${issue.key}.subIssues`);
+    const children = await subIssueFlags(client, issue, raw, signal);
     const assigneeCount = record(raw.assignees, "issue assignees").totalCount;
     return {
       identifier: issue.key,
@@ -201,11 +205,7 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
           : { id: issue.assignee.id, name: issue.assignee.login },
       ...(typeof assigneeCount === "number" ? { assigneeCount } : {}),
       labels: model.visibleLabels(labels),
-      ...(kids.length > 0 ? { hasChildren: true } : {}),
-      hasOpenChildren: kids.some(
-        (k) => record(k, "sub-issue").state === "OPEN",
-      ),
-      truncated: [],
+      ...children,
     };
   }
 
@@ -392,7 +392,7 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
     dispatchSource: dispatchSource(client, (raw, signal) =>
       pool(parseIssue(raw, ctx), raw, signal),
     ),
-    async issuesByKeys(keys) {
+    async issuesByKeys(keys, signal) {
       const out = new Map<string, IssueFact>();
       const numbers = [
         ...new Set(
@@ -417,7 +417,7 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
               owner: home.owner,
               name: home.name,
             },
-            undefined,
+            signal,
             true,
           );
         } catch (err) {

@@ -63,23 +63,14 @@ practice.
 
 ### 61. Epic delivery: acceptance review and line-steering
 
-Once an epic's children finish, a fresh agent checks the merged code, tests,
-documents and open follow-up items against the epic's scope. It records a
-sourced verdict (`ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT`) through
-`/jig:accept-epic`. A later verdict that was edited or cannot be trusted
-blocks every older one. The [dispatcher](GLOSSARY.md) spots finished epics,
-runs that review once per child state, and sends a person a clear choice to
-close the epic or file gaps. Only a clean `ACCEPT` closes an epic: after
-`ACCEPT-WITH-FOLLOWUPS`, a person moves the open follow-up items out and
-removes the epic's plan and roadmap entries, then a fresh review must
-`ACCEPT`. A re-run a person asks for is recorded before its review starts,
-so a host crash repeats only a review that never finished. Opt-in automatic
-closure on a clean `ACCEPT` waits for separate pass credentials or attested
-human confirmation, the shared-login risk recorded in the
-[mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions). Next,
-`jig ask --epic` combines one epic's tracker and line state. `/jig:do-epic`
-then lets a person steer one epic from planning to closure, on a dispatch
-host or locally without one.
+`jig ask --epic` will combine one epic's tracker state with its work and
+decisions on the dispatcher's line. `/jig:do-epic` will use that view to
+steer the epic from planning through acceptance and closure, with a local
+workflow for people without a dispatcher.
+
+Opt-in automatic closure on a clean `ACCEPT` waits for separate pass
+credentials or attested human confirmation. The shared-login risk is
+described in the [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions).
 
 ### 50. What the line hands a person: each class of need settled at its source
 

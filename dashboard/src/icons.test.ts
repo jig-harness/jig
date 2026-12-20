@@ -36,6 +36,7 @@ const DECLARED_IN = [
   "plugin/dispatch/lib/host-contract.ts",
   "plugin/dispatch/lib/types.ts",
   "plugin/dispatch/lib/launches.ts",
+  "plugin/dispatch/lib/runtime/port.ts",
   "plugin/shared/decision-card.ts",
   "dashboard/src/view.ts",
 ].map((file) => readFileSync(join(ROOT, file), "utf8"));

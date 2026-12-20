@@ -218,9 +218,8 @@ export interface PullRequestTarget {
 }
 
 /**
- * The workspace a repository's notifications go to when their target has
- * no workspace of its own that can take one: a branch of the default
- * branch, into which the dispatcher never launches an agent.
+ * A workspace cut from the default branch without a tracker or pull request
+ * link. The notices card and read-only review stages use dedicated branches.
  */
 export interface NoticesTarget {
   notices: string;
@@ -421,7 +420,8 @@ export type NamedStage =
   | "rearm"
   | "takeover"
   | "followup"
-  | "steward";
+  | "steward"
+  | "epic-accept";
 
 /** The name a workspace the dispatcher creates carries: the mark, the stage and the key. */
 function dispatchedName(stage: NamedStage, key: string): string {
@@ -474,7 +474,7 @@ export interface MarkLine {
 
 /** A launch's mark line: a stage the dispatcher names, a key without spaces and a launch record's id. */
 const MARK_LINE = new RegExp(
-  `^(${DISPATCHED}${SEPARATOR}(?:pickup|rearm|takeover|followup|steward) \\S+)${LAUNCH}(\\d{8}T\\d{6}Z-[a-f\\d]{8})$`,
+  `^(${DISPATCHED}${SEPARATOR}(?:pickup|rearm|takeover|followup|steward|epic-accept) \\S+)${LAUNCH}(\\d{8}T\\d{6}Z-[a-f\\d]{8})$`,
 );
 
 /**

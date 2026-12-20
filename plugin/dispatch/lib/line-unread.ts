@@ -125,9 +125,28 @@ export function readNothing(
   return refused.length > 0 && refused.length >= tick.repos.length;
 }
 
+/** Whether this tick left unread the epic a need is about, or the queue that names it. */
+function epicUnread(
+  need: LineNeed,
+  report: Pick<RepoReport, "unplaced">,
+  input: RepoLineInput | undefined,
+): boolean {
+  return (
+    input?.claimsUnread === true ||
+    input?.unreadEpics?.all === true ||
+    input?.unreadEpics?.keys.has(need.target) === true ||
+    report.unplaced.some(
+      (row) =>
+        row.target === need.target &&
+        row.record === "tracker" &&
+        row.readFailed === true,
+    )
+  );
+}
+
 /** Keep a waiting card when the tick could not reread the facts that produced it. */
 export function unreadNeeds(
-  report: Pick<RepoReport, "slug" | "quiet">,
+  report: Pick<RepoReport, "slug" | "quiet" | "unplaced">,
   input: RepoLineInput | undefined,
   previous: readonly LineNeed[],
   current: readonly LineNeed[],
@@ -164,6 +183,7 @@ export function unreadNeeds(
       freshTargets.has(`${need.stage}:${need.target}`)
     )
       return false;
+    if (need.stage === "epic-accept") return epicUnread(need, report, input);
     if (need.cause === "stalled")
       return input?.claimsUnread === true || unreadStalls.has(need.target);
     if (need.cause === "double-claim") return input?.claimsUnread === true;

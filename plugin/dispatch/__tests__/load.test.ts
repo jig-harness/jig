@@ -382,6 +382,7 @@ describe("each kind's reservation", () => {
       { kind: "drive", bytes: 4.5 * GIB, samples: 10, measured: true },
       { kind: "followup", bytes: 1 * GIB, samples: 0, measured: false },
       { kind: "steward", bytes: 1 * GIB, samples: 0, measured: false },
+      { kind: "epic-accept", bytes: 1 * GIB, samples: 0, measured: false },
     ]);
   });
 });

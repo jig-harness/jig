@@ -15,6 +15,7 @@ import {
   type StationFacts,
 } from "../decisions/station.ts";
 import { dispatcherDecisionDigest } from "../decisions/station-digest.ts";
+import { epicRejectionDecision } from "../../dispatch/lib/plan-epic-acceptance.ts";
 import {
   questionGroupId,
   questionGroupKey,
@@ -288,4 +289,18 @@ describe("replaceOwnTarget", () => {
       ),
     ).toBe("How should the stopped drive of X go on? PR #70 waits.");
   });
+});
+
+it("keeps each rejected epic on a card of its own", () => {
+  const rejected = ["#8", "#9"].map(
+    (target): LineNeed => ({
+      ...BASE,
+      stage: "epic-accept",
+      cause: "epic-acceptance-rejected",
+      target,
+      item: target,
+      decisions: [epicRejectionDecision(BASE.repo, target)],
+    }),
+  );
+  expect(questionGroups(rejected)).toHaveLength(2);
 });

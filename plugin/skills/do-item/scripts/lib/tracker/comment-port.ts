@@ -89,3 +89,14 @@ export interface IssueComments {
   uuid: string;
   comments: CommentFact[];
 }
+
+/** Editing a comment in place, which an adapter may not support. */
+export interface TrackerCommentEdits {
+  /** Replace the body of the comment `CommentFact.id` names. */
+  editComment?(
+    issue: string,
+    id: string,
+    body: string,
+    signal?: AbortSignal,
+  ): Promise<void>;
+}

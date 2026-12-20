@@ -21,7 +21,7 @@ export const sendCommand = command(
   object({
     words: multiple(
       argument(string({ metavar: "WORD" }), {
-        description: message`The address (station@owner/name#key, or the address and its key as two words: drive@jig 456; a steward address names its repository alone: steward@owner/name; a local account uses account@host#name), then the verb and its arguments. The verbs: assign (pickup); drive, rearm, answer <key> <text>, answer --all --approve, answer [<key>] --all --choose <option>, pause, resume <hold-push|pause|stop>, stop, hold-push (drive); answer <key> --approve|--choose <option> (drive, followup, pickup); hold, release (drive, followup, pickup); start (steward); retest, clear, quota-failure (account).`,
+        description: message`The address (station@owner/name#key, or the address and its key as two words: drive@jig 456; a steward address names its repository alone: steward@owner/name; a local account uses account@host#name), then the verb and its arguments. The verbs: assign, accept (pickup); drive, rearm, answer <key> <text>, answer --all --approve, answer [<key>] --all --choose <option>, pause, resume <hold-push|pause|stop>, stop, hold-push (drive); answer <key> --approve|--choose <option> (drive, followup, pickup); hold, release (drive, followup, pickup); start (steward); retest, clear, quota-failure (account).`,
       }),
     ),
     approve: option("--approve", {
@@ -85,7 +85,7 @@ export const sendCommand = command(
   }),
   {
     brief: message`Tell a station of the line what to do: write the one record its reader acts on.`,
-    description: message`Checks the request against the station's records first, as jig ask reads them, prints the repository, the login it writes as, the record and its reader, then writes the record: a tracker assignment, a dispatch label, an answer comment, a directive in a drive's mailbox on this machine, or a request for a steward pass on the dispatcher host that owns the repository.`,
+    description: message`Checks the request against the station's records, prints the repository, the login it writes as, the record and its reader, then writes the record. Examples include a tracker assignment, a dispatch label, an answer comment, a directive to a running drive, a steward request and an epic acceptance request.`,
   },
 );
 

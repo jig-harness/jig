@@ -15,14 +15,19 @@ import type { TokenAnatomy } from "../agent-harness/token-anatomy.ts";
 
 export const CAPACITY_SCHEMA = "capacity-snapshot/v1";
 
-/** The dispatcher's stages a snapshot measures, and `interactive`: every other session on a dispatch account. */
-export const DISPATCH_STAGES = [
+/** The stage rows every v1 snapshot has, including sessions started outside the dispatcher. */
+export const REQUIRED_DISPATCH_STAGES = [
   "pickup",
   "rearm",
   "followup",
   "steward",
   "takeover",
   "interactive",
+] as const;
+/** Each stage a snapshot measures, with epic acceptance reported when present. */
+export const DISPATCH_STAGES = [
+  ...REQUIRED_DISPATCH_STAGES,
+  "epic-accept",
 ] as const;
 export type DispatchStage = (typeof DISPATCH_STAGES)[number];
 

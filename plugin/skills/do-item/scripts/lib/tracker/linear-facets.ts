@@ -337,8 +337,8 @@ export function estimateStore(
                 ) => pool(await native.project(raw, options), options?.signal),
               },
             }),
-        async getIssue(key) {
-          const issue = await core.getIssue(key);
+        async getIssue(key, signal) {
+          const issue = await core.getIssue(key, signal);
           return issue === null ? null : issueOf(issue);
         },
         openIssues: async (query) => pools(await core.openIssues(query)),

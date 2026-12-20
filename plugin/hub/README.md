@@ -491,8 +491,11 @@ reflection findings require a lease verified within the last 15 seconds
 with at least 60 seconds left (reusing a recent `hello` or `/v1/renew`
 within that window, and renewing before the next effect once it passes).
 A steward pass on a hub-enrolled host has a 30-second deadline.
-The same launch guard covers the `epic-accept` stage when it is
-available. Drives, pickups and repeatable reads continue on an outage.
+The same launch guard covers the `epic-accept` stage: posting its tracker
+claim and starting the pass both need the lease. The pass itself runs
+under its account's pass deadline, because the claim keeps every other
+host from reviewing the same epic until the pass ends or the claim's
+lease expires. Drives, pickups and repeatable reads continue on an outage.
 Leased owner duties remain paused until the host can verify its permission
 again. An explicitly designated owner can work offline after a release.
 After 30 minutes the tick raises a need on its receipt and dashboard.

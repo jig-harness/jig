@@ -34,9 +34,11 @@
  *   the walk reports the limit once (`served.ts`).
  */
 import { coalesce } from "../../../shared/outbound/coalesce.ts";
+import { isEpicPickup } from "../../../shared/epic-pickup.ts";
 import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
 import { OutboundError } from "../../../shared/outbound/failure.ts";
 import { cacheForTracker } from "./tracker-cache.ts";
+import { type JudgedFacts, judgedFacts } from "./judged-facts.ts";
 import { ended, within } from "./bounded.ts";
 import type { FacetBound } from "./tracker-facets.ts";
 import { failureText } from "../text.ts";
@@ -65,11 +67,13 @@ import type { PickupReads } from "../pickup-reads.ts";
 import { isoFromMs, parseMs } from "../../../shared/time.ts";
 
 /** How old a reading may be before it is taken whole again. */
-const REREAD_MS = 15 * 60_000;
+export const REREAD_MS = 15 * 60_000;
 /** How far before a full read the next probe looks, for the clocks of the host and the tracker. */
 const SKEW_MS = 60_000;
 
 export const SERVED_OPEN_STATES = ["triage", "backlog", "todo"] as const;
+/** The states an epic waits in once its children are finished. */
+export const PARKED_EPIC_STATES = ["in_review", "ops_pending"] as const;
 
 export type { HeldIssue };
 
@@ -93,9 +97,11 @@ export interface ServedView {
   metadataEpoch?(key: string): number;
   /** Membership can change without updating its former parent. */
   membershipEpoch?(): number;
+  /** The tracker names no changed issues, so every reading is a whole one and says nothing of what moved. */
+  readonly unprobed?: true | undefined;
   /** The assigned issues in the open states and the `blocked` state (the dispatch's queue). */
   open(): HeldIssue[];
-  /** Every projected native row, before the served queue narrows its states. */
+  /** Every projected queue row, including epics outside the pickup states. */
   all?(): PoolIssue[];
   /** The assigned issues in progress. */
   progress(): PoolIssue[];
@@ -115,6 +121,8 @@ export interface ServedView {
   once<T>(key: string, read: (bound?: FacetBound) => Promise<T>): Promise<T>;
   /** Keep a successful per-item answer until the change check or full refresh invalidates it. */
   itemFact?<T>(item: string, kind: string, read: () => Promise<T>): Promise<T>;
+  /** Answers their own reader judges for freshness (`judged-facts.ts`). */
+  readonly judged?: JudgedFacts;
   /** Keep the reading for the next tick. */
   save(): void;
 }
@@ -135,6 +143,31 @@ const blockedStates = (tracker: Tracker): CanonicalState[] =>
     ? ["blocked"]
     : [];
 
+/** Parked epics remain visible to acceptance after their children settle. */
+export function servedOpenStates(tracker: Tracker): CanonicalState[] {
+  return [
+    ...SERVED_OPEN_STATES,
+    ...blockedStates(tracker),
+    ...PARKED_EPIC_STATES,
+  ];
+}
+
+function pickupOpen(tracker: Tracker, issue: PoolIssue): boolean {
+  const name = issue.state.name.trim().toLowerCase();
+  const stateMatches = (state: CanonicalState) =>
+    tracker
+      .stateName(state, issue.nativeType ?? null)
+      ?.trim()
+      .toLowerCase() === name;
+  return (
+    !PARKED_EPIC_STATES.some(stateMatches) ||
+    [...SERVED_OPEN_STATES, "blocked" as const].some(stateMatches)
+  );
+}
+
+const keepOpen = (tracker: Tracker, issue: PoolIssue): boolean =>
+  isEpicPickup(issue) || pickupOpen(tracker, issue);
+
 /** The queue, read in one request where the adapter can. */
 async function readQueue(
   tracker: Tracker,
@@ -147,13 +180,10 @@ async function readQueue(
       : { signal: bound.signal, deadline: bound.deadline };
   const bounded = <T>(read: Promise<T>): Promise<T> =>
     bound === undefined ? read : within(read, bound);
+  const openStates = servedOpenStates(tracker);
   if (tracker.queueIssues === undefined) {
     const open = await bounded(
-      tracker.assignedIssues(
-        identity,
-        [...SERVED_OPEN_STATES, ...blockedStates(tracker)],
-        options,
-      ),
+      tracker.assignedIssues(identity, openStates, options),
     );
     if (ended(bound))
       return Promise.reject(
@@ -163,11 +193,13 @@ async function readQueue(
       tracker.assignedIssues(identity, workingStates(tracker), options),
     );
     return {
-      open: open.map((issue) => ({
-        issue,
-        relations: null,
-        parent: undefined,
-      })),
+      open: open
+        .filter((issue) => keepOpen(tracker, issue))
+        .map((issue) => ({
+          issue,
+          relations: null,
+          parent: undefined,
+        })),
       progress: progress.filter(
         (issue) =>
           tracker.stateMaps === undefined || isWorkingIssue(tracker, issue),
@@ -176,17 +208,13 @@ async function readQueue(
   }
   const working = workingStates(tracker);
   const read = await bounded(
-    tracker.queueIssues(
-      identity,
-      [...SERVED_OPEN_STATES, ...blockedStates(tracker), ...working],
-      options,
-    ),
+    tracker.queueIssues(identity, [...openStates, ...working], options),
   );
   const open: HeldIssue[] = [];
   const progress: PoolIssue[] = [];
   for (const { relations, parent, ...issue } of read)
     if (isWorkingIssue(tracker, issue)) progress.push(issue);
-    else open.push({ issue, relations, parent });
+    else if (keepOpen(tracker, issue)) open.push({ issue, relations, parent });
   return { open, progress };
 }
 
@@ -346,6 +374,8 @@ interface Plan {
   limited: TrackerRateLimited | null;
   unavailable?: string;
   unavailableCause?: unknown;
+  /** The last reading's judged answers, which a full reading keeps too. */
+  judged?: Snapshot["judgedFacts"];
 }
 
 /** Read the change probe only while the tick can still use its result. */
@@ -376,7 +406,10 @@ async function changedSince(
 
 /** A full dispatcher may skip the queue probe unless it has per-item answers to verify. */
 function canSkipProbe(headroom: boolean, kept: Snapshot): boolean {
-  return !headroom && Object.keys(kept.itemFacts ?? {}).length === 0;
+  const answers = [kept.itemFacts, kept.judgedFacts];
+  return (
+    !headroom && answers.every((facts) => Object.keys(facts ?? {}).length === 0)
+  );
 }
 
 /** Whether the kept reading serves, needs part re-read, or must be taken whole. */
@@ -590,6 +623,9 @@ function assemble(
   );
   const once = factReader(p, gate);
   const facts = itemFactsOf(p, once, () => view.save());
+  const judged = judgedFacts(p.judged ?? kept?.judgedFacts, nowMs, () =>
+    view.save(),
+  );
   const readAt = queue === undefined ? (kept?.readAt ?? 0) : nowMs;
   const view: ServedView = {
     source: p.source,
@@ -601,7 +637,9 @@ function assemble(
     readAt,
     metadataEpoch: versions.epoch,
     membershipEpoch: () => versions.membershipAt,
-    open: () => open,
+    ...(tracker.changedSince === undefined ? { unprobed: true } : {}),
+    open: () => open.filter(({ issue }) => pickupOpen(tracker, issue)),
+    all: () => [...open.map(({ issue }) => issue), ...progress],
     progress: () => progress,
     async pool(key) {
       const value = await load(key);
@@ -612,6 +650,7 @@ function assemble(
     parentBody: (key) => parents.get(key),
     once,
     itemFact: facts.read,
+    judged,
     save: () =>
       save?.({
         ...snapshotMarks(p, versions, readAt),
@@ -619,6 +658,7 @@ function assemble(
         progress,
         pool: Object.fromEntries(resolved),
         itemFacts: facts.saved(),
+        judgedFacts: judged.saved(),
       }),
   };
   return view;
@@ -766,6 +806,7 @@ async function openView(
       options.bound,
     );
     if (options.bound !== undefined) p.bound = options.bound;
+    p.judged = previous?.judgedFacts;
   } catch (error) {
     return failedView(tracker, kept, error);
   }
@@ -833,9 +874,8 @@ export async function sharedView(
       probe: savedProbe,
       credential: (tracker, key) => credentialScopes.set(tracker, key),
     });
-  if (views === undefined) return openView(tracker, identity, options, cache);
+  const open = () => openView(tracker, identity, options, cache);
+  if (views === undefined) return open();
   const key = `${tracker.adapter}:${tracker.team}:${identity}:${configIdentity(tracker)}`;
-  return coalesce(views, key, () =>
-    openView(tracker, identity, options, cache),
-  );
+  return coalesce(views, key, open);
 }

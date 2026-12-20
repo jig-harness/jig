@@ -40,6 +40,7 @@ import { newPreflight, trackerTargetOf } from "./preflight.ts";
 import { applyPrOpenMoves } from "./actions/pr-open-moves.ts";
 import { timeLeftMs } from "./actions/launch.ts";
 import { applySteward } from "./actions/steward.ts";
+import { applyEpicAcceptances } from "./actions/epic-acceptance.ts";
 import { applyStewardRecords } from "./steward-apply.ts";
 import { stewardRedriveAllowed } from "./steward-redrive.ts";
 import { applySteers, retireSteers } from "./actions/steer.ts";
@@ -347,29 +348,29 @@ export async function actObserved(
       ),
     apply: (group) =>
       applyStages(apply, opened.stages, report, inputs, group, hooks.guard),
-    finish: () =>
-      hooks
-        .guard("steward", () =>
-          applySteward(
-            apply,
-            observation,
-            stationContextOf(repo.slug, context.lineInputs.get(report.path)),
-          ),
-        )
-        .then(() =>
-          applyStages(
-            apply,
-            opened.stages,
-            report,
-            inputs,
-            "finish",
-            hooks.guard,
-            hooks.project,
-          ).then(() =>
-            // `after` times its own phases: a boundary of its own, outside the apply timer.
-            hooks.guard("close", hooks.after, false),
-          ),
+    finish: async () => {
+      await hooks.guard("epic-accept", () =>
+        applyEpicAcceptances(apply, observation),
+      );
+      await hooks.guard("steward", () =>
+        applySteward(
+          apply,
+          observation,
+          stationContextOf(repo.slug, context.lineInputs.get(report.path)),
         ),
+      );
+      await applyStages(
+        apply,
+        opened.stages,
+        report,
+        inputs,
+        "finish",
+        hooks.guard,
+        hooks.project,
+      );
+      // `after` times its own phases outside the apply timer.
+      await hooks.guard("close", hooks.after, false);
+    },
   });
 }
 

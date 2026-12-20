@@ -19,7 +19,7 @@ import { stageCapBlock } from "./account-stage-caps.ts";
 import { driversOf } from "./host-drivers.ts";
 import { pickupReads } from "./pickup-reads.ts";
 import { trackerConfigOf } from "./section.ts";
-import { sharedView } from "./sources/served-reads.ts";
+import { PARKED_EPIC_STATES, sharedView } from "./sources/served-reads.ts";
 import { allRecords, tickBound, type TickContext } from "./tick-context.ts";
 import { facetBound } from "./sources/tracker-facets.ts";
 import type { OpenedRepo } from "./tick-observe.ts";
@@ -40,8 +40,12 @@ export function trackerFor(opened: OpenedRepo): Tracker {
 }
 
 /** The people whose queues a repository's pickups read: the machine's, where it picks up. */
-function servedPeople(repo: OpenedRepo, context: Pick<TickContext, "options">) {
-  return repo.stages.has("pickup")
+export function servedPeople(
+  repo: OpenedRepo,
+  context: Pick<TickContext, "options">,
+) {
+  return repo.stages.has("pickup") ||
+    (repo.owner && repo.stages.has("epic-accept"))
     ? (context.options.machine?.serve ?? [])
     : [];
 }
@@ -94,13 +98,16 @@ function trackerHeadroom(context: TickContext): boolean {
   return pickupHeadroom(context, allRecords(context));
 }
 
-/** The native state superset needed by this repository's factory, served queues and claim watch. */
-function queueRequirements(
+/** The native state superset needed by this repository's factory, served queues, claim watch and finished epics. */
+export function queueRequirements(
   repo: OpenedRepo,
   tracker: Tracker,
   served: boolean,
 ): string[] {
-  const states = new Set<CanonicalState>(workingStates(tracker));
+  const states = new Set<CanonicalState>([
+    ...workingStates(tracker),
+    ...PARKED_EPIC_STATES,
+  ]);
   if (repo.section.identity !== null)
     for (const state of repo.section.states)
       states.add(state as CanonicalState);

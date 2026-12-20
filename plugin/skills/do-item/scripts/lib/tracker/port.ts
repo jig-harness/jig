@@ -41,6 +41,7 @@ import type {
   FoundComment,
   IssueComment,
   IssueComments,
+  TrackerCommentEdits,
   TrackerUser,
 } from "./comment-port.ts";
 import type { DispatchSource } from "./dispatch-source.ts";
@@ -628,6 +629,7 @@ export interface Tracker
   extends TrackerAttachments,
     TrackerAssignmentWindow,
     TrackerBlockedFields,
+    TrackerCommentEdits,
     TrackerFootprints,
     TrackerScopeProbe,
     TrackerVisibility {
@@ -684,7 +686,7 @@ export interface Tracker
 
   // ── Issue pickup ──
   /** One issue with its labels and children; `null` when it does not exist. */
-  getIssue(key: string): Promise<Issue | null>;
+  getIssue(key: string, signal?: AbortSignal): Promise<Issue | null>;
   /** The read-only status needed before posting a follow-up reference comment. */
   archiveStatus?(
     key: string,
@@ -702,7 +704,7 @@ export interface Tracker
   /** Every comment on an issue, oldest first. */
   listComments(key: string, signal?: AbortSignal): Promise<IssueComment[]>;
   /** Every child of an issue. */
-  listChildren(key: string): Promise<IssueSummary[]>;
+  listChildren(key: string, signal?: AbortSignal): Promise<IssueSummary[]>;
   /** Move an issue to a canonical state. */
   transition(
     key: string,
@@ -719,7 +721,10 @@ export interface Tracker
   // A read by the epic label (`issue_tracker.labels.epic`) also takes the
   // issues of the native types `issue_tracker.labels.epic_types` lists.
   /** Issues of this team named by key; a key that resolves to nothing is absent. */
-  issuesByKeys(keys: ReadonlyArray<string>): Promise<Map<string, IssueFact>>;
+  issuesByKeys(
+    keys: ReadonlyArray<string>,
+    signal?: AbortSignal,
+  ): Promise<Map<string, IssueFact>>;
   /** Issues created (or completed) in a window, optionally of one label. */
   issuesInWindow(query: {
     label?: string;

@@ -32,7 +32,9 @@ import type { TickBudget } from "./tick-reads.ts";
 /** The kind of launch a record is: a re-arm or takeover is a drive pass. */
 function kindOfRecord(record: LaunchRecord): LoadKind {
   if (record.action === "steward") return "steward";
-  return record.action === "pickup" || record.action === "followup"
+  return record.action === "pickup" ||
+    record.action === "followup" ||
+    record.action === "epic-accept"
     ? record.action
     : "drive";
 }

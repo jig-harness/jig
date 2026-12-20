@@ -92,7 +92,8 @@ function launchedAtOf({ record, state }: ReadRecord): string {
 function passOf(read: ReadRecord): ValidationPass | null {
   const { record, state } = read;
   const { action } = record;
-  if (action === "followup" || action === "steward") return null;
+  if (action === "followup" || action === "steward" || action === "epic-accept")
+    return null;
   if (!holds(state) && state.kind !== "ended") return null;
   return {
     kind: action === "pickup" ? action : "drive",

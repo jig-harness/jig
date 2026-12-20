@@ -20,11 +20,35 @@ import {
   machineOf,
   reviewDb,
   collect,
+  record,
 } from "./capacity-fixtures.ts";
 
 afterEach(removeWorlds);
 
 describe("what the report reads beside the session files", () => {
+  it("counts an epic acceptance launch and reads snapshots from before the stage", () => {
+    const w = world();
+    record(w, {
+      id: "epic-accept-1",
+      action: "epic-accept",
+      item: "#14",
+      endedAt: isoFromMs(NOW - HOUR),
+    });
+    const read = collect(w);
+    if (!read.ok) throw new Error(read.failure.reason);
+    const report = read.value;
+    expect(report.stages).toContainEqual(
+      expect.objectContaining({ stage: "epic-accept", launches: 1 }),
+    );
+    expect(validateSnapshot(report).ok).toBe(true);
+    expect(
+      validateSnapshot({
+        ...report,
+        stages: report.stages.filter((stage) => stage.stage !== "epic-accept"),
+      }).ok,
+    ).toBe(true);
+  });
+
   it("carries the usage windows the dispatcher kept for a provider account, and no weekly estimate without its sessions", () => {
     const w = world();
     const machine = machineOf(w);

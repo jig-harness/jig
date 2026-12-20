@@ -126,17 +126,13 @@ export { targetOf } from "./launch-target.ts";
 import type { SessionResult } from "./session-result-types.ts";
 import { type ControlRows, controlRows, EMPTY } from "./launch-control-rows.ts";
 import { settleStewardRequestInTx } from "./steward-requests.ts";
+import type { NamedStage } from "./runtime/port.ts";
 import { matchesLaunchIdentity, type LaunchRow } from "./launch-identity.ts";
 export type { LaunchRow } from "./launch-identity.ts";
 import { isoOf, parseMs } from "../../shared/time.ts";
 
-/** What a launch starts: a re-arm of a stopped drive, a takeover of a wedged one, a pickup's `do-item` session, or a merge's follow-up pass. */
-export type LaunchAction =
-  | "rearm"
-  | "takeover"
-  | "pickup"
-  | "followup"
-  | "steward";
+/** The stage a launch starts and names on its workspace. */
+export type LaunchAction = NamedStage;
 
 export { holds, isDrive, isInteractive } from "./launch-kind.ts";
 
@@ -161,6 +157,12 @@ export interface LaunchRecord extends RoutineFields, RelaunchFields {
   stewardDecision?: number;
   stewardContext?: string;
   stewardRequest?: string;
+  /** The claim that reserved this acceptance launch and its repository configuration ref. */
+  epicAccept?: {
+    comment: string;
+    leaseExpiresAt: string;
+    defaultBranch: string;
+  };
   version: 1;
   id: string;
   /** The plugin release that launched it (`release.ts`), stamped when the record is first written; absent on a record written before releases were named. */
@@ -490,11 +492,11 @@ export function redrivenChanges(redrive: StaleCause): string[] {
 
 /** A record as this version reads it: the fields an earlier version did not write, at their defaults. */
 function normalized(value: LaunchRecord): LaunchRecord {
-  const pickup = value.action === "pickup";
+  const item = value.action === "pickup" || value.action === "epic-accept";
   return {
     ...value,
-    pr: pickup ? null : value.pr,
-    item: pickup ? value.item : null,
+    pr: item ? null : value.pr,
+    item: item ? value.item : null,
     agentId: value.agentId ?? null,
     model: value.model ?? null,
     effort: value.effort ?? null,

@@ -128,6 +128,15 @@
     },
     {
       "kind": "verb",
+      "name": "accept",
+      "key": null,
+      "stations": "pickup",
+      "person": true,
+      "args": null,
+      "meaning": "Request a fresh epic acceptance review for the current children and description. The owner host reads the request on the epic and starts its enabled epic-accept stage when ready"
+    },
+    {
+      "kind": "verb",
       "name": "drive",
       "key": null,
       "stations": "drive",

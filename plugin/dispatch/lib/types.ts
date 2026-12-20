@@ -32,7 +32,8 @@ export type Stage =
   | "followup"
   | "notify"
   | "steer"
-  | "steward";
+  | "steward"
+  | "epic-accept";
 
 /** Evidence as the report prints it: field, value. */
 export type Evidence = Record<string, string | number | boolean | null>;
@@ -363,7 +364,11 @@ export interface Unplaced {
    * whose execution plan holds children no rule will release
    * (`sources/epic-plan-needs.ts`).
    */
-  cause?: "assigner-cannot-write" | "needs-repository-label" | "epic-plan";
+  cause?:
+    | "assigner-cannot-write"
+    | "needs-repository-label"
+    | "epic-plan"
+    | import("./epic-acceptance-decision.ts").EpicAcceptanceCause;
   /** A person held this pickup on the dispatcher host. */
   pickupHold?: { by: string; at: string };
   /** Set when reading the record failed (a comment listing, an unreadable ledger), as against a state the record legitimately leaves unplaced. */
@@ -542,7 +547,7 @@ export interface DetachedCheckout {
 /** What `--apply` did with one planned launch. */
 export interface LaunchOutcome {
   target: string;
-  action: "rearm" | "takeover" | "pickup" | "followup" | "steward";
+  action: import("./launches.ts").LaunchAction;
   /**
    * `launched`: the runtime started the wrapper; `retried`: a pending
    * record's launch was called again under its own key; `lost`: no answer
@@ -746,6 +751,7 @@ export type RepoPhase =
 export type ApplyStage =
   | "merge"
   | "steward"
+  | "epic-accept"
   | "rearm"
   | "pickup"
   | "followup"

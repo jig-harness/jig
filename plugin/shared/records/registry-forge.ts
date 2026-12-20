@@ -474,7 +474,7 @@ export const TRACKER: RecordKind[] = [
     version: 1,
     key: TRACKER_ITEM_KEY,
     meaning:
-      "The owner host's shared claim to launch one epic acceptance pass for a child watermark and description hash, recording its host digest, launch record id, lease expiry, the URL of any `epic-accept-request` comment it consumes before launch, and its settlement outcome (`ended` or `died`). Of concurrent active write-verified claims for one watermark, the earliest wins.",
+      "The owner host's shared claim to launch one epic acceptance pass for a child watermark and description hash, recording its host digest, launch record id, lease expiry, the URL of any `epic-accept-request` comment it consumes before launch, and its settlement outcome (`ended` or `died`). Of concurrent active write-verified claims for one watermark, the earliest wins. A losing claim records `stoodDown: true`, leaving the request and retry available to the winner.",
   },
   {
     name: "epic-accept-request",

@@ -112,7 +112,7 @@ function needsOf(ctx: AskContext): LineNeed[] {
   );
 }
 
-/** The tick's needs that still hold of the item as the tracker reads it now: a closed item, or one neither the factory identity nor a local served pickup holds, has none. */
+/** The tick's needs that still hold. An epic can wait on acceptance outside the factory's pickup lists. */
 function currentNeeds(
   needs: LineNeed[],
   issue: Issue,
@@ -125,7 +125,7 @@ function currentNeeds(
     member.claimed === false &&
     member.assigned === false
   )
-    return [];
+    return needs.filter((need) => need.stage === "epic-accept");
   return needs;
 }
 
@@ -180,7 +180,10 @@ function needWhy(need: LineNeed): string {
 /** The newest tick's queue entry for this item as an assigned pickup, where it planned one. */
 function queuedOf(ctx: AskContext): LineQueued | undefined {
   return lineQueue(ctx).find(
-    (q) => q.item === ctx.address.key && q.source === "assigned",
+    (q) =>
+      q.item === ctx.address.key &&
+      q.source === "assigned" &&
+      q.stage !== "epic-accept",
   );
 }
 

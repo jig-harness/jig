@@ -65,6 +65,7 @@ import { stationContextOf } from "./line-station.ts";
 import { readTerminalWaivers } from "./followup-waivers.ts";
 import type { ServedStage } from "./account-stages.ts";
 import { assignPickupTiers } from "./pickup-tier.ts";
+import { planEpicAcceptances } from "./plan-epic-acceptance.ts";
 
 /** Put the steward's recorded queue order on the tracked pickups, where this host owns the repository. */
 function orderTracked(
@@ -277,6 +278,7 @@ export async function planObserved(
     allRecords(context),
   );
   holdInvalidPolicyPickups(report, priorities.enforce === true);
+  planEpicAcceptances(opened, observation.tracked, context.nowMs);
   await planProviderNeed(context, observation);
   // The merges planned other than done stay in view past the look-back.
   if (forge.ok && input.section.followupCommand !== null)
@@ -334,7 +336,10 @@ function readyLaunches(
   for (const { stage, release, tier } of actions) {
     if (stage === "followup" && release !== undefined) continue;
     if (
-      (stage === "pickup" || stage === "rearm" || stage === "followup") &&
+      (stage === "pickup" ||
+        stage === "rearm" ||
+        stage === "followup" ||
+        stage === "epic-accept") &&
       stages.has(stage)
     )
       ready.set(

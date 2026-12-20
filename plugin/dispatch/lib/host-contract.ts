@@ -16,7 +16,12 @@ export type LoadGauge =
   | "accounts";
 
 /** The kinds of launch, each with its own memory reservation. */
-export type LoadKind = "pickup" | "drive" | "followup" | "steward";
+export type LoadKind =
+  | "pickup"
+  | "drive"
+  | "followup"
+  | "steward"
+  | "epic-accept";
 
 /** One gauge as the tick read it, under the act lock. */
 export interface LineLoadGauge {

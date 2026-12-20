@@ -92,6 +92,8 @@ import {
   withReleaseHandoff,
 } from "./shared-launch-ends.ts";
 import { stateDb } from "./state.ts";
+import { settleEpicAcceptanceAtExit } from "./epic-acceptance-exit.ts";
+import { epicClaimHost } from "./epic-acceptance-claims.ts";
 import type { DrivenPr, FollowupMarker, MarkedPr } from "./types.ts";
 import { currentIso, currentMs, parseMs } from "../../shared/time.ts";
 
@@ -861,6 +863,8 @@ export async function settleAtExit(
   root = stateRoot(),
   medium?: unknown,
 ): Promise<string[]> {
+  if (r.record.action === "epic-accept")
+    return settleEpicAcceptanceAtExit(r, epicClaimHost(hostOf(root)), root);
   // A retry's marker deletion needs the tick's current scope and dispute checks.
   if (retryableFollowup(r) || routineEnd(r) || waitEnd(r, root)) return [];
   const nowIso = currentIso();

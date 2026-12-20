@@ -63,6 +63,7 @@ import {
   ADD_RELATES_TO,
   legacyTargets,
   migrateRelations,
+  UPDATE_COMMENT,
 } from "./related-migration.ts";
 import {
   type CommentNode,
@@ -70,18 +71,11 @@ import {
   type ReadCommentsOptions,
 } from "./comments.ts";
 import { GitHubApiError, pageAll } from "./transport.ts";
-
-const SUB_ISSUES = (fields: string) => `
-query TrackerChildren($owner: String!, $name: String!, $number: Int!, $after: String) {
-  repository(owner: $owner, name: $name) {
-    issue(number: $number) {
-      subIssues(first: ${PAGE}, after: $after) {
-        pageInfo { hasNextPage endCursor }
-        nodes { ${fields} }
-      }
-    }
-  }
-}`;
+import {
+  MAX_SUB_ISSUE_PAGES,
+  readSubIssues,
+  subIssueSelection,
+} from "./sub-issues.ts";
 
 const SEARCH = (fields: string) => `
 query TrackerSearch($q: String!, $after: String) {
@@ -187,15 +181,13 @@ export function gitHubTracker(client: Client): Tracker {
     signal?: AbortSignal,
   ): Promise<Array<{ issue: GhIssue; raw: Record<string, unknown> }>> {
     const ref = client.ref(key);
-    const nodes = await pageAll(
-      client.transport,
-      SUB_ISSUES(`${client.fields} ${extra}`),
-      { owner: ref.owner, name: ref.name, number: ref.number },
-      (d) =>
-        record(record(d.repository, "repository").issue, `issue ${key}`)
-          .subIssues,
-      `children of ${key}`,
-      signal,
+    const nodes = await readSubIssues(
+      client,
+      ref,
+      `${client.fields} ${extra}`,
+      {
+        signal,
+      },
     );
     return nodes.map((n) => {
       const raw = record(n, `children of ${key}`);
@@ -603,16 +595,22 @@ export function gitHubTracker(client: Client): Tracker {
       await client.repositoryId(signal);
     },
 
-    async getIssue(key) {
+    async getIssue(key, signal) {
+      const ref = client.ref(key);
       const found = await client.issue(
-        client.ref(key),
-        `${ISSUE_TYPE} subIssues(first: ${PAGE}) { pageInfo { hasNextPage } nodes { ${fields} } }`,
+        ref,
+        `${ISSUE_TYPE} ${subIssueSelection(fields)}`,
+        signal,
       );
       if (found === null) return null;
       const { issue, raw } = found;
-      const kids = onePage(raw.subIssues, `issue ${key}.subIssues`).map((n) =>
-        summaryOf(parseIssue(n, ctx), model),
-      );
+      const kids = (
+        await readSubIssues(client, ref, fields, {
+          first: raw,
+          maxPages: MAX_SUB_ISSUE_PAGES,
+          signal,
+        })
+      ).map((n) => summaryOf(parseIssue(n, ctx), model));
       const labels = wholeLabels(issue);
       const workflow = { ...issue, labels };
       return {
@@ -627,7 +625,7 @@ export function gitHubTracker(client: Client): Tracker {
           ? { conflictingWorkflowLabels: true }
           : {}),
         labels: model.visibleLabels(issue.labels),
-        ...(await client.facets.read(issue, raw, labels)),
+        ...(await client.facets.read(issue, raw, labels, signal)),
         nativeType: nativeTypeOf(raw.issueType, `issue ${key}`),
         parent:
           issue.parent === null
@@ -654,8 +652,10 @@ export function gitHubTracker(client: Client): Tracker {
       );
     },
 
-    async listChildren(key): Promise<IssueSummary[]> {
-      return (await children(key)).map(({ issue }) => summaryOf(issue, model));
+    async listChildren(key, signal): Promise<IssueSummary[]> {
+      return (await children(key, "", signal)).map(({ issue }) =>
+        summaryOf(issue, model),
+      );
     },
 
     async transition(key, state, signal) {
@@ -683,6 +683,11 @@ export function gitHubTracker(client: Client): Tracker {
     async deleteComment(key, id) {
       refuseForeign(key, "comment");
       await client.transport(M.deleteComment, { id });
+    },
+
+    async editComment(key, id, body, signal) {
+      refuseForeign(key, "comment");
+      await client.mutate(UPDATE_COMMENT, { id, body }, signal);
     },
 
     ...reportOperations(client, { comments, children }),

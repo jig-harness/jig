@@ -37,6 +37,7 @@ export type LabelVerb =
 /** One request, its arguments parsed. */
 export type Request =
   | { verb: "assign" }
+  | { verb: "accept" }
   | { verb: "start" }
   | { verb: "retest" | "clear" }
   | { verb: "quota-failure" }

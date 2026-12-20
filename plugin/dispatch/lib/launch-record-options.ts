@@ -129,6 +129,7 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
       "heads",
       "startedBy",
     ].every((k) => optionalText(value[k])) &&
+    optionalEpicAccept(value.epicAccept) &&
     [value.marker, value.round].every(
       (v) => v === undefined || v === null || typeof v === "number",
     ) &&
@@ -154,10 +155,7 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
       value.startupFailureThreshold,
     ].every(optionalPositiveInteger) &&
     booleanFlagsShape(value) &&
-    (value.standing === undefined ||
-      value.standing === null ||
-      isStandingAnswer(value.standing)) &&
-    (value.answered === undefined || isCarriedAnswer(value.answered)) &&
+    answerShapes(value) &&
     [
       value.endedAt,
       value.cancelledAt,
@@ -167,6 +165,30 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
     ].every(optionalTime) &&
     optionalTestLockWait(value.testLockWait) &&
     isRedrive(value.redrive)
+  );
+}
+
+/** A record's optional standing and carried answers. */
+function answerShapes(value: Record<string, unknown>): boolean {
+  return (
+    (value.standing === undefined ||
+      value.standing === null ||
+      isStandingAnswer(value.standing)) &&
+    (value.answered === undefined || isCarriedAnswer(value.answered))
+  );
+}
+
+/** A record's optional acceptance claim: its comment, its lease and the branch its settlement reads configuration from. */
+function optionalEpicAccept(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (isMapping(value) &&
+      typeof value.comment === "string" &&
+      value.comment !== "" &&
+      typeof value.leaseExpiresAt === "string" &&
+      Number.isFinite(parseMs(value.leaseExpiresAt)) &&
+      typeof value.defaultBranch === "string" &&
+      value.defaultBranch !== "")
   );
 }
 
@@ -317,6 +339,10 @@ export function namesTarget(value: Record<string, unknown>): boolean {
     return value.pr === null && value.item === null;
   if (value.action === "pickup")
     return typeof value.item === "string" && value.item !== "";
+  if (value.action === "epic-accept")
+    return (
+      value.pr === null && typeof value.item === "string" && value.item !== ""
+    );
   return (
     (value.action === "rearm" ||
       value.action === "takeover" ||

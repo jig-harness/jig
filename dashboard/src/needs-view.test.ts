@@ -418,6 +418,10 @@ describe("the person's list", () => {
       ["followup-failed", "Investigate"],
       ["nudge-unanswered", "Reply"],
       ["assigner-cannot-write", "Do"],
+      ["epic-acceptance-needed", "Do"],
+      ["epic-acceptance-ready", "Authorize"],
+      ["epic-acceptance-followups", "Authorize"],
+      ["epic-acceptance-rejected", "Decide"],
     ];
     for (const [cause, head] of heads) {
       const [first] = needRows(
@@ -426,6 +430,42 @@ describe("the person's list", () => {
       );
       expect(first).toEqual({ type: "head", head });
     }
+  });
+
+  it("shows a rejecting verdict's framing and manual steps on the epic", () => {
+    const url = "https://github.com/example-org/web/issues/17#issuecomment-1";
+    const review = needView(
+      {
+        ...NEED,
+        cause: "epic-acceptance-rejected",
+        stage: "epic-accept",
+        target: "#17",
+        item: "#17",
+        pr: null,
+        url,
+        decisions: [
+          {
+            key: "epic-acceptance",
+            kind: "finding",
+            decisionClass: "reopen-or-waive",
+            question: "How will the epic address the gaps?",
+            lines: ["How will the epic address the gaps?"],
+            recommendation: null,
+            steps: ["Review the report and confirm which gaps to file"],
+          },
+        ],
+      },
+      CLOCK,
+    );
+    expect(review).toMatchObject({
+      act: "Decide",
+      recorded: "epic acceptance rejected",
+      url,
+      question: "How will the epic address the gaps?",
+      steps: ["Review the report and confirm which gaps to file"],
+      rows: [],
+    });
+    expect(review.classNote).toContain("reopen-or-waive");
   });
 
   it("adds the sessions not moving under their own heading", () => {

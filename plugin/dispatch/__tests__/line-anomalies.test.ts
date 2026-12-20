@@ -14,7 +14,7 @@ import { continues } from "../lib/need-identity.ts";
 import type { ReadRecord } from "../lib/launches.ts";
 import type { Action } from "../lib/types.ts";
 import type { RepoLineInput } from "../lib/line.ts";
-import type { DrivenPr } from "../lib/types.ts";
+import type { DrivenPr, RepoReport } from "../lib/types.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { input, NOTHING_STORED, record, report } from "./line-fixtures.ts";
 
@@ -352,7 +352,7 @@ describe("incident folding", () => {
       }),
     ]);
     const retained = unreadNeeds(
-      { slug: "example-org/web", quiet: [] },
+      { slug: "example-org/web", quiet: [], unplaced: [] },
       {
         drives: [{ number: 2, readFailed: true } as DrivenPr],
       } as RepoLineInput,
@@ -367,5 +367,43 @@ describe("incident folding", () => {
         title: "second drive",
       }),
     ]);
+  });
+
+  it("keeps an epic's acceptance need only while its epic or the queue did not read", () => {
+    const previous = [
+      need({
+        target: "#8",
+        item: "#8",
+        pr: null,
+        stage: "epic-accept",
+        cause: "epic-acceptance-ready",
+      }),
+    ];
+    const report = (unplaced: RepoReport["unplaced"]) => ({
+      slug: "example-org/web",
+      quiet: [],
+      unplaced,
+    });
+    const input = { drives: [] } as unknown as RepoLineInput;
+    const row = {
+      target: "#8",
+      record: "tracker" as const,
+      reason: "the tracker did not answer",
+    };
+    expect(
+      unreadNeeds(report([{ ...row, readFailed: true }]), input, previous, []),
+    ).toHaveLength(1);
+    expect(
+      unreadNeeds(report([]), { ...input, claimsUnread: true }, previous, []),
+    ).toHaveLength(1);
+    for (const [unreadEpics, kept] of [
+      [{ all: true, keys: new Set<string>() }, 1],
+      [{ all: false, keys: new Set(["#8"]) }, 1],
+      [{ all: false, keys: new Set(["#9"]) }, 0],
+    ] as const)
+      expect(
+        unreadNeeds(report([]), { ...input, unreadEpics }, previous, []),
+      ).toHaveLength(kept);
+    expect(unreadNeeds(report([]), input, previous, [])).toEqual([]);
   });
 });
