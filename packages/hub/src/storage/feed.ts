@@ -1,0 +1,295 @@
+// Scope: what a viewer's feed reads: where it stands, which work changed since
+// then, and the copied rows of a snapshot that needs more than one page. The
+// caller applies the viewer's scope to every row it builds from them.
+import { sql } from "drizzle-orm/sql";
+import {
+  type Decision,
+  first,
+  HubStorageError,
+  type Queries,
+  readQuery,
+  storedInteger,
+} from "./connection.ts";
+import { FEED_DECISIONS, type FeedChange } from "./feed-changes.ts";
+import { parseStoredJson } from "./records.ts";
+import { readPosition } from "./recover.ts";
+import { controlInForce } from "./work.ts";
+import { sourceItemOf, workIdOf } from "./work-id.ts";
+
+/** Changed work one read collects. Past it, a new snapshot costs less. */
+const MAX_CHANGED = 2_000;
+const SNAPSHOT_LIFETIME_MS = 5 * 60_000;
+/** Snapshots kept for one viewer. A new one drops the oldest. */
+const SNAPSHOTS_PER_VIEWER = 4;
+
+/** The last decision a reader has seen, and when it looked. A lease, an offer
+ * or a hold can end between two reads without a decision. */
+export interface FeedPosition {
+  readonly serial: number;
+  readonly atMs: number;
+}
+
+export interface FeedChanges {
+  readonly position: FeedPosition;
+  /** Each changed work ID with the repositories it left. */
+  readonly work: ReadonlyMap<string, readonly string[]>;
+}
+
+/** Whose snapshot it is, and of which query. */
+export interface SnapshotKey {
+  readonly principalId: string;
+  readonly grantRevision: number;
+  readonly scopeDigest: string;
+  readonly audience: string;
+  readonly queryDigest: string;
+}
+
+export interface SnapshotRow {
+  readonly sort: string;
+  readonly workId: string;
+  readonly body: string;
+}
+
+export interface SnapshotPage {
+  readonly rows: readonly SnapshotRow[];
+  readonly total: number;
+  readonly position: FeedPosition;
+}
+
+type KeepDerived = <T>(
+  run: (db: Queries) => T,
+) => Promise<
+  { ok: true; changed: true; value: T } | Extract<Decision, { ok: false }>
+>;
+
+const list = (values: Iterable<string>) => JSON.stringify([...values]);
+
+const owned = (key: SnapshotKey) =>
+  sql`p='work' AND principal=${key.principalId} AND grant_rev=${key.grantRevision}
+    AND scope_digest=${key.scopeDigest} AND audience=${key.audience}
+    AND operation='viewer.snapshot' AND query_digest=${key.queryDigest}`;
+
+function storedPosition(body: string): FeedPosition {
+  const value = parseStoredJson(body) as Partial<FeedPosition> | null;
+  if (typeof value?.serial !== "number" || typeof value.atMs !== "number")
+    throw new HubStorageError("invalid-database", "invalid stored feed place");
+  return { serial: value.serial, atMs: value.atMs };
+}
+
+/** Work whose lease or offer ended in this time, and the targets of its holds. */
+function lapsed(db: Queries, fromMs: number, toMs: number) {
+  const ended = sql`expires_ms>${fromMs} AND expires_ms<=${toMs}`;
+  const work = db.all<{ id: string }>(
+    sql`SELECT work_id AS id FROM attempt WHERE p='work' AND terminal IS NULL AND ${ended}
+      UNION SELECT work_id FROM offer WHERE p='work' AND status='pending' AND ${ended}`,
+  );
+  const targets = db.all<{ id: string }>(
+    sql`SELECT DISTINCT target AS id FROM control_request WHERE p='work'
+      AND ${controlInForce(fromMs)} AND NOT (${controlInForce(toMs)})`,
+  );
+  return {
+    work: work.map(({ id }) => id),
+    targets: targets.map(({ id }) => id),
+  };
+}
+
+/** A row shows details of the items it is linked to, so it changes with them.
+ * A change of an item the reader may not see gives no sign on the other end. */
+function linkedWork(
+  db: Queries,
+  workId: string,
+  left: readonly string[],
+  repositoryIds: readonly string[],
+): string[] {
+  const ref = sourceItemOf(workId);
+  if (!ref) return [];
+  const bound = first<{ repo: string | null }>(
+    db,
+    sql`SELECT repo FROM source_item WHERE p=${ref.partition} AND item=${ref.item}`,
+  );
+  if (![...left, bound?.repo ?? ""].some((id) => repositoryIds.includes(id)))
+    return [];
+  return db
+    .all<{ partition: string; item: string }>(
+      sql`SELECT peer_p AS partition,peer AS item FROM item_edge
+          WHERE p=${ref.partition} AND item=${ref.item}
+        UNION SELECT p,item FROM item_edge
+          WHERE peer_p=${ref.partition} AND peer=${ref.item}`,
+    )
+    .map(workIdOf)
+    .filter((id) => id !== undefined);
+}
+
+export function feedOperations(db: Queries, keepDerived: KeepDerived) {
+  const serialNow = () =>
+    storedInteger(readPosition(db)?.serial ?? 0, "recovery serial");
+
+  function entriesSince(serial: number): readonly FeedChange[] {
+    return db
+      .all<{ delta: string }>(
+        sql`SELECT delta FROM stream_delta WHERE p='work' AND audience='viewer'
+          AND stream_seq>${serial} ORDER BY stream_seq`,
+      )
+      .map(({ delta }) => parseStoredJson(delta) as unknown as FeedChange);
+  }
+
+  function collect(
+    since: FeedPosition,
+    nowMs: number,
+    repositoryIds: readonly string[],
+  ) {
+    const entries = entriesSince(since.serial);
+    const ended = lapsed(db, since.atMs, nowMs);
+    const targets = new Set([
+      ...entries.flatMap((entry) => entry.targets),
+      ...ended.targets,
+    ]);
+    const held = targets.size
+      ? db.all<{ id: string }>(
+          sql`SELECT work_id AS id FROM work_order WHERE p='work'
+            AND target IN (SELECT value FROM json_each(${list(targets)}))`,
+        )
+      : [];
+    const items = new Set(entries.flatMap((entry) => entry.items));
+    const left = new Map<string, readonly string[]>();
+    for (const entry of entries)
+      for (const [workId, repositoryId] of Object.entries(entry.left))
+        left.set(workId, [...(left.get(workId) ?? []), repositoryId]);
+    return new Map(
+      [
+        ...items,
+        ...[...items].flatMap((workId) =>
+          linkedWork(db, workId, left.get(workId) ?? [], repositoryIds),
+        ),
+        ...entries.flatMap((entry) => entry.work),
+        ...targets,
+        ...ended.work,
+        ...held.map(({ id }) => id),
+      ].map((workId) => [workId, left.get(workId) ?? []]),
+    );
+  }
+
+  return {
+    feedPosition: (atMs: number): FeedPosition => ({
+      serial: readQuery(serialNow),
+      atMs,
+    }),
+
+    /** The work that changed since a position, for a reader of these
+     * repositories. It may name work of others, which the reader must drop.
+     * Undefined when the feed no longer reaches back to the position and the
+     * reader needs a new snapshot. */
+    feedChanges(
+      since: FeedPosition,
+      nowMs: number,
+      repositoryIds: readonly string[],
+    ): FeedChanges | undefined {
+      return readQuery(() => {
+        const serial = serialNow();
+        if (since.serial > serial || since.serial < serial - FEED_DECISIONS)
+          return undefined;
+        const work = collect(since, nowMs, repositoryIds);
+        if (work.size > MAX_CHANGED) return undefined;
+        return {
+          position: { serial, atMs: Math.max(since.atMs, nowMs) },
+          work,
+        };
+      });
+    },
+
+    /** Whether an item was deleted or left its repository after a position, so
+     * that nothing built before then may still be sent. */
+    workLeftSince: (serial: number): boolean =>
+      readQuery(() =>
+        entriesSince(serial).some(({ left }) => Object.keys(left).length > 0),
+      ),
+
+    /** Copy the rows of a snapshot for its later pages. `build` runs when no
+     * decision can come between it and the copy. Gives the snapshot's number,
+     * which no other has. */
+    keepSnapshot(
+      key: SnapshotKey,
+      nowMs: number,
+      build: () => {
+        readonly position: FeedPosition;
+        readonly rows: readonly SnapshotRow[];
+      },
+    ) {
+      return keepDerived((tx) => {
+        const { position, rows } = build();
+        tx.run(
+          sql`DELETE FROM query_snapshot WHERE p='work' AND valid_until<=${nowMs}`,
+        );
+        tx.run(sql`DELETE FROM query_snapshot WHERE p='work' AND watermark IN (
+          SELECT watermark FROM query_snapshot WHERE p='work' AND principal=${key.principalId}
+          ORDER BY watermark DESC LIMIT -1 OFFSET ${SNAPSHOTS_PER_VIEWER - 1})`);
+        const last = first<{ watermark: bigint | null }>(
+          tx,
+          sql`SELECT MAX(watermark) AS watermark FROM query_snapshot WHERE p='work'`,
+        );
+        const watermark = Math.max(
+          nowMs,
+          storedInteger(last?.watermark ?? 0, "snapshot watermark") + 1,
+        );
+        tx.run(sql`INSERT INTO query_snapshot (p,principal,grant_rev,scope_digest,audience,
+            operation,query_digest,watermark,stream_heads,valid_until)
+          VALUES ('work',${key.principalId},${key.grantRevision},${key.scopeDigest},${key.audience},
+            'viewer.snapshot',${key.queryDigest},${watermark},${JSON.stringify(position)},${nowMs + SNAPSHOT_LIFETIME_MS})`);
+        for (const { sort, workId, body } of rows)
+          tx.run(sql`INSERT INTO query_row (p,watermark,sort_tuple,stable_id,body)
+            VALUES ('work',${watermark},${sort},${workId},${body})`);
+        return watermark;
+      });
+    },
+
+    /** One page of a kept snapshot, or undefined once it is not there for this
+     * viewer and query any more. */
+    snapshotPage(
+      key: SnapshotKey,
+      watermark: number,
+      after: Pick<SnapshotRow, "sort" | "workId">,
+      limit: number,
+      nowMs: number,
+    ): SnapshotPage | undefined {
+      return readQuery(() => {
+        const header = first<{ stream_heads: string; total: bigint }>(
+          db,
+          sql`SELECT stream_heads,(SELECT COUNT(*) FROM query_row AS r
+              WHERE r.p='work' AND r.watermark=${watermark}) AS total
+            FROM query_snapshot
+            WHERE ${owned(key)} AND watermark=${watermark} AND valid_until>${nowMs}`,
+        );
+        if (!header) return undefined;
+        const rows = db.all<{
+          sort_tuple: string;
+          stable_id: string;
+          body: string;
+        }>(
+          sql`SELECT sort_tuple,stable_id,body FROM query_row
+            WHERE p='work' AND watermark=${watermark}
+              AND (sort_tuple,stable_id)>(${after.sort},${after.workId})
+            ORDER BY sort_tuple,stable_id LIMIT ${limit}`,
+        );
+        return {
+          rows: rows.map(({ sort_tuple, stable_id, body }) => ({
+            sort: sort_tuple,
+            workId: stable_id,
+            body,
+          })),
+          total: storedInteger(header.total, "snapshot row count"),
+          position: storedPosition(header.stream_heads),
+        };
+      });
+    },
+
+    /** Work with an outside effect whose outcome waits for a person. */
+    escalatedWork: (): readonly string[] =>
+      readQuery(() =>
+        db
+          .all<{ work_id: string }>(
+            sql`SELECT work_id FROM effect WHERE p='work' AND status='escalated'`,
+          )
+          .map(({ work_id }) => work_id),
+      ),
+  };
+}

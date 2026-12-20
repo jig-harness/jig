@@ -2,7 +2,7 @@
 // OP-VIEW-05), for whoever the listener has already verified.
 import type { WorkListRequest, WorkShowRequest } from "@jig/protocol/contract";
 import { createRecoveredWorkProjection } from "../adapters/viewer/recovered-work-projection.ts";
-import type { BoundRepository } from "../adapters/viewer/recovered-work-projection.ts";
+import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { ViewerAccess } from "../core/viewer/ports.ts";
 import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
