@@ -88,30 +88,34 @@ async function live(
       added: hub.partitionHead(repository)?.sequence,
     }),
   );
-  for (const step of steps) {
-    if (step === "kill") process.kill(process.pid, "SIGKILL");
-    else if (step === "backup")
-      await writeBackup(storage, backup, (copy) =>
-        rehearseRestore(ports, copy),
-      );
-    else if (step === "copy")
+  const decide = async (decided: Promise<{ ok: boolean; code?: string }>) => {
+    const { ok, code } = await decided;
+    if (!ok) throw new HubFixtureError(code ?? "refused");
+  };
+  const actions: Record<Step, () => unknown> = {
+    kill: () => process.kill(process.pid, "SIGKILL"),
+    backup: () =>
+      writeBackup(storage, backup, (copy) => rehearseRestore(ports, copy)),
+    copy() {
       for (const suffix of ["", "-wal"])
         copyFileSync(storage.databasePath + suffix, backup + suffix);
-    else if (step === "nonce") await recordNonce(hub);
-    else if (step === "hammer") for (;;) await recordNonce(hub);
-    else if (step === "nonces") await fillLog(storage.databasePath, hub);
-    else {
-      const decided =
-        step === "partition"
-          ? await hub.addPartition(repository)
-          : await hub.recordDirectoryGrant({
-              ...grant,
-              subject: crypto.randomUUID(),
-              destinations: ["work"],
-            });
-      if (!decided.ok) throw new HubFixtureError(decided.code);
-    }
-  }
+    },
+    nonce: () => recordNonce(hub),
+    nonces: () => fillLog(storage.databasePath, hub),
+    async hammer() {
+      for (;;) await recordNonce(hub);
+    },
+    partition: () => decide(hub.addPartition(repository)),
+    decide: () =>
+      decide(
+        hub.recordDirectoryGrant({
+          ...grant,
+          subject: crypto.randomUUID(),
+          destinations: ["work"],
+        }),
+      ),
+  };
+  for (const step of steps) await actions[step]();
   await hub.stop();
 }
 

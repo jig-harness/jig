@@ -261,5 +261,3 @@ export function runCommits(
     },
   };
 }
-
-export type RunCommits = ReturnType<typeof runCommits>;
