@@ -300,4 +300,24 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
     ).toMatchObject({ state: "credential-revoked" });
     expect(await limits({})).toMatchObject({ state: "unknown" });
   }, 60_000);
+
+  test("refuses a result that holds a Google token, and blanks one on standard error", async () => {
+    const access = `ya29.${"a".repeat(40)}`;
+    const renewal = `1//${"r".repeat(40)}`;
+    const files = reviewFiles(false);
+    planAgent(suite, {
+      files: {
+        ...files,
+        "replies.json": JSON.stringify({
+          replies: [{ ...THREAD, body: `the token is ${renewal}` }],
+        }),
+      },
+      stdout: SUCCESS_STDOUT,
+      stderr: `refreshed ${access}\n`,
+    });
+    const { answer, ran } = await order("token", review);
+    expect(payloadOf(answer).code).toBe("internal-defect");
+    expect(String(payloadOf(answer).reason)).toContain("sign-in");
+    expect(ran.stderr).not.toContain(access);
+  }, 60_000);
 });

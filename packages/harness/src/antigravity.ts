@@ -89,6 +89,16 @@ const UNSAFE_RULE_PATH_RE = /[()*\p{Cc}]/u;
 const held = <T>(parsed: Parsed<T>): T | undefined =>
   parsed.ok ? parsed.value : undefined;
 
+/**
+ * The shapes of a Google sign-in's access and renewal tokens. The agent can
+ * read its own sign-in, and the harness never opens it, so a file of the
+ * agent's that holds one of these is refused as if it held the value.
+ */
+export const GOOGLE_TOKENS: readonly RegExp[] = [
+  /(?<![A-Za-z0-9._-])ya29\.[A-Za-z0-9._-]{20,}/,
+  /(?<![A-Za-z0-9._-])1\/\/[A-Za-z0-9._-]{20,}/,
+];
+
 /** Scrub raw Google OAuth tokens, JWTs, API keys, and bearer credentials from any diagnostic text. */
 export function redactOAuthText(text: string): string {
   return text

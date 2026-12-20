@@ -4,6 +4,7 @@
 // for and the dispatcher confirms the evidence still stands.
 import { join } from "node:path";
 import { agentEnv, MANAGED_MARK } from "./agent-env.ts";
+import { redactOAuthText } from "./antigravity.ts";
 import { type Agent, type AgentEnd, startAgent } from "./agent.ts";
 import { checkoutRules, verifyCheckout } from "./checkout.ts";
 import { confirm } from "./confirm.ts";
@@ -41,10 +42,15 @@ import {
 function stderrRules(tool: ToolId, isolation: Isolation | undefined) {
   if (isolation === undefined) return {};
   const secrets = signInsOf(tool, process.env);
+  // Antigravity's sign-in is never seen by the harness: its tokens are known by their shape.
+  const shaped =
+    tool === "antigravity" ? redactOAuthText : (text: string) => text;
   return {
     stderrWatch: VERDICT,
     redactStderr: (text: string): string =>
-      secrets.reduce((said, one) => said.replaceAll(one, "[sign-in]"), text),
+      shaped(
+        secrets.reduce((said, one) => said.replaceAll(one, "[sign-in]"), text),
+      ),
   };
 }
 

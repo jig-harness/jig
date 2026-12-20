@@ -86,13 +86,20 @@ function contentOf(
   return holds(value) ? { value } : { problem: "does not fit its schema" };
 }
 
+/** A sign-in's value, or the shape of one where the harness never sees the value. */
+export type Secret = string | RegExp;
+
 /** Discards the attempt's output when any file examined holds the agent's sign-in. */
 export function isDiscarded(
   outputDir: string,
   bytes: Buffer,
-  secrets: readonly string[],
+  secrets: readonly Secret[],
 ): boolean {
-  const isHeld = secrets.some((secret) => bytes.includes(secret));
+  const isHeld = secrets.some((secret) =>
+    typeof secret === "string"
+      ? bytes.includes(secret)
+      : secret.test(bytes.toString("latin1")),
+  );
   if (isHeld) removeAttemptDirectory(outputDir);
   return isHeld;
 }
@@ -102,8 +109,8 @@ export function collectArtifacts(
   listed: readonly ListedArtifact[],
   rules: ArtifactRules,
   checks: ContentChecks,
-  /** Values no file may hold. */
-  secrets: readonly string[],
+  /** Values, or shapes of values, no file may hold. */
+  secrets: readonly Secret[],
 ): Outcome<Collected> {
   const problem = listProblem(listed, rules);
   if (problem !== undefined) return unusable(problem);

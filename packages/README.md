@@ -460,14 +460,17 @@ sign-in itself, and the harness never opens it:
   expired sign-in refuses the order as `credential-revoked` and nothing
   starts. The harness then copies the sign-in file, and nothing else of the
   directory, into a home of the attempt's own, which goes with the attempt.
-  Google's renewal token serves again, so runs side by side renew their own
-  copies.
+  Runs side by side renew their own copies. That holds while Google's
+  renewal token serves more than once, which no signed-in run has shown yet;
+  nothing is written back, so an agent cannot replace the runner's sign-in.
 - **Google's hosts alone.** The way out takes `cloudcode-pa.googleapis.com`
   and `oauth2.googleapis.com` on port 443 and refuses the rest, the client's
   telemetry and its updater included. `JIG_ANTIGRAVITY_HOSTS` lists others as
   `host:port` separated by commas.
 
-The agent can read its sign-in, as with Claude Code. Antigravity names no limit
+The agent can read its sign-in, as with Claude Code. A result or file of its
+that holds a Google access or renewal token is refused, and the tokens are
+blanked in what the harness passes on from standard error. Antigravity names no limit
 before an agent starts: `jig limits antigravity` says `credential-revoked` when
 the sign-in is missing and `unknown` otherwise. Its result names no reset time.
 

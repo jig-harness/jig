@@ -2,7 +2,7 @@
 // its own report, the files it lists as this harness measured them, and the
 // tokens its tool reported.
 import type { AgentEnd } from "./agent.ts";
-import { classifyAntigravityFailure } from "./antigravity.ts";
+import { classifyAntigravityFailure, GOOGLE_TOKENS } from "./antigravity.ts";
 import { collectArtifacts, isDiscarded } from "./artifacts.ts";
 import { CONTENT_CHECKS, ORDER_KINDS, proposalPayload } from "./orders.ts";
 import { isolationRefusal, signInsOf } from "./isolation.ts";
@@ -131,7 +131,11 @@ export function proposalOf(
   );
   if (!body.ok) return refuse("proposal-mismatch", body.reason);
   const secrets = signInsOf(prepared.tool.id, process.env);
-  if (isDiscarded(prepared.outputDir, body.value, secrets))
+  const held = [
+    ...secrets,
+    ...(prepared.tool.id === "antigravity" ? GOOGLE_TOKENS : []),
+  ];
+  if (isDiscarded(prepared.outputDir, body.value, held))
     return refuse("internal-defect", "the agent's result held its sign-in");
   const proposal = parseResult(
     body.value.toString("utf8"),
@@ -149,7 +153,7 @@ export function proposalOf(
     proposal.value.artifacts,
     artifacts,
     CONTENT_CHECKS,
-    secrets,
+    held,
   );
   if (!made.ok) return made;
   const usage = usageOf(order, prepared.tool, end, startedAtMs, secrets);
