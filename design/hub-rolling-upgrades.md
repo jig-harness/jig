@@ -42,11 +42,17 @@ contracts to the artifact digest. Track installed, active, staged and
 last verified versions and digests by installation, platform and scope,
 including last contact, interface versions, schema and outstanding jobs.
 Distinguish absent optional components from unreachable installations.
-Keep browser build reports advisory. Serving an app, including a cached
-desktop or phone app, uses the [viewer exchange](hub-protocol/catalog-identity-and-sources.md#op-view-01--viewerhello-v-1)
-as its separately versioned operation contract; the server enforces app
-membership by exact manifest digest, permissions and message versions
-independently on every operation, and rejects an unlisted digest.
+Serving an app, including a cached desktop or phone app, uses the
+[viewer exchange](hub-protocol/catalog-identity-and-sources.md#op-view-01--viewerhello-v-1)
+as its separately versioned operation contract. The server enforces
+message versions and permissions independently on every operation and
+rejects an incompatible version. Browser build reports, including the
+optional `packageDigest` in `viewer.hello`, stay advisory: the schema
+cannot attest the running browser assets, so a reported or omitted
+digest never establishes app membership. The service operator checks
+cached desktop and phone clients against the signed set on reconnect,
+and refuses a cached app that cannot negotiate a supported exchange
+version until it reloads or installs a verified successor.
 
 ### Authorize a path
 
