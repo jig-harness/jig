@@ -15,8 +15,10 @@ convention. Run the resource-lock script from a pinned Jig checkout, keeping
 `plugin/shared/` at its relative path for the shared lock and process cleanup
 registry. Point one variable at the module in that checkout and build
 paths from it, exactly as the other modules do. The change-note commands
-ship inside the plugin; run them from its installed cache with the consumer
-repository as the working directory.
+ship in the standalone harness: run `jig skill changelog check` or
+`jig skill changelog release` with the consumer repository as the working
+directory. In continuous integration, use the pinned
+[`jig changelog` action](../../plugin/skills/changelog/action.yml).
 
 | Utility | Runs where | Signal it reads |
 |---------|-----------|-----------------|
