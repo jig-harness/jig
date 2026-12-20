@@ -180,6 +180,8 @@ export function createViewerTokens(
         if (
           (payload.tokenClass === "service-read") !==
             (grant.principalKind === "service") ||
+          capabilities.length === 0 ||
+          capabilities.includes("work.merge") ||
           repos.some((repo) => !grant.repositories.includes(repo)) ||
           capabilities.some(
             (capability) => !grant.capabilities.includes(capability),

@@ -2923,9 +2923,7 @@ make, use the entry's term instead.
   the agent tool's `jig` marketplace holds: its git tree id equals the
   `plugin` folder of the marketplace clone's current commit (a *release
   channel* commit, the tag a pin names, or `main`) or of a commit in the clone
-  that records the copy's version, which no rollback has withdrawn. The
-  plugin's older *launcher* runs only a released copy and refuses any other
-  with a named reason ([plugin/MECHANISMS.md](plugin/MECHANISMS.md#the-jig-command)).
+  that records the copy's version, which no rollback has withdrawn.
 - **Trusted publishing** — publishing to a package registry without a
   stored token: the registry is told once which repository and workflow may
   publish a package, the publishing job proves it is that workflow with a
@@ -3295,8 +3293,7 @@ make, use the entry's term instead.
   issue to a file the agent reads, chooses the repository from the issue's
   label and opens a workspace for the agent through a *workspace provider*.
   It left with the `hub-1.0` cutover and lives on `main`. Not the
-  plugin's launchers, which start the *standalone harness* and the jobs
-  earlier releases wrote.
+  plugin's launcher, which starts only the *standalone harness*.
 - **Workspace runtime** — the app or terminal tool that creates an agent's
   workspace, usually a git *worktree*, and runs the agent session in it.
   Jig's practices name none; its tooling targets Herdr first and also

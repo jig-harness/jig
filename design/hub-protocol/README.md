@@ -386,7 +386,9 @@ can be added post-cutover without breaking clients:
 
 1. **Closed read-versus-mutate viewer `capabilities[]`.** `viewer.hello`
    (`OP-VIEW-01`) returns a closed list of granted capability tokens
-   (`work.read`, `health.read`, `fleet.read`, `work.operate`, `fleet.admin`).
+   (`work.read`, `health.read`, `fleet.read`, `work.operate`, `fleet.admin`, `work.merge`).
+   Only a human with a recorded forge login may hold `work.merge`, and the
+   Hub exposes it to their dashboard session.
    Operator mutation endpoints (`OP-VIEW-09`–`OP-VIEW-12`) enforce
    `work.operate`, while central host configuration (`OP-EXT-18`) and host
    ownership/team reassignment (`OP-EXT-19`) enforce `fleet.admin` (plus
