@@ -101,6 +101,16 @@ function sourceDefect({ stage, partition, cause }: IntakeDefect): LogInput {
   };
 }
 
+/** Say whether GitHub is asked to send the deliveries this Hub missed again. */
+function logDeliveryRepair(logger: BoundedLogger, { sources }: Config) {
+  if (sources?.github)
+    logger.log({
+      level: "info",
+      event: "hub.delivery-repair",
+      fields: { state: sources.github.app ? "on" : "off" },
+    });
+}
+
 async function serve(
   config: Config,
   clock: ReturnType<typeof createSystemClock>,
@@ -304,12 +314,7 @@ async function serve(
       fields: { listener, port: Number(url.port || 80) },
     });
   }
-  if (sources?.github)
-    logger.log({
-      level: "info",
-      event: "hub.delivery-repair",
-      fields: { state: sources.github.app ? "on" : "off" },
-    });
+  logDeliveryRepair(logger, config);
   console.log(
     JSON.stringify({
       listeners: hub.listeners,
