@@ -69,7 +69,7 @@ const unverified = (what: string) =>
   );
 
 /** The expected message of a reply that verified, or the hub's refusal. */
-function answer<T>(status: number, bytes: Buffer, isReply: Guard<T>): T {
+function answer<T>(bytes: Buffer, isReply: Guard<T>): T {
   let message: unknown;
   try {
     message = JSON.parse(bytes.toString("utf8"));
@@ -80,8 +80,7 @@ function answer<T>(status: number, bytes: Buffer, isReply: Guard<T>): T {
     const { code, reason, retryMs } = message.payload;
     throw new HubRefusal(code, reason, retryMs);
   }
-  if (status !== 200 || !isReply(message))
-    throw unverified("it is not the expected answer");
+  if (!isReply(message)) throw unverified("it is not the expected answer");
   return message;
 }
 
@@ -165,7 +164,7 @@ export function createHubClient(pin: HubPin, clock: HostClock, knownEpoch = 0) {
       throw unverified("it comes from before the hub's last recovery");
     recoveryEpoch = epoch;
     hubKey = wireKey;
-    return answer(response.status, bytes, isReply);
+    return answer(bytes, isReply);
   }
 
   /** A request the hub answers over a fresh challenge, without a credential. */

@@ -216,6 +216,7 @@ export type HubHandlers = Partial<
 /** Capacities for authenticated execution lanes, and the busy retry delay. */
 export interface HubLanes {
   readonly normal?: number;
+  readonly viewer?: number;
   readonly renew?: number;
   readonly ack?: number;
   readonly effect?: number;

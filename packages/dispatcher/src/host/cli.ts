@@ -33,10 +33,16 @@ const clock: HostClock = {
 const log: HostPorts["log"] = (event, details) =>
   console.log(JSON.stringify({ event, ...details }));
 
+/** What carries out the effects of an attempt, as the process `hub` speaks for. */
+type Effects = (
+  hub: ReturnType<typeof hostHub>,
+  clock: HostClock,
+) => Pick<HostPorts, "ledger" | "finish">;
+
 /** Run the loop until the unit stops it. */
 export async function follow(
   config: HostConfig,
-  effects: Pick<HostPorts, "ledger" | "finish">,
+  effects: Effects,
 ): Promise<void> {
   const state = openEnrollmentState(config.state, config.instance);
   const digest = measureProgram(import.meta.dir);
@@ -47,7 +53,7 @@ export async function follow(
     process.once(signal, () => shutdown.abort());
   const isOver = await runHost(
     {
-      ...effects,
+      ...effects(hub, clock),
       config,
       hub,
       slot: openSlot(join(config.state, `${config.instance}.attempt.json`)),
@@ -72,7 +78,7 @@ function perform(command: Command, file: string): Promise<void> | void {
           "invalid-arguments",
           "Only the unit starts the loop, because it ends what the loop cannot",
         );
-      return follow(config, { finish: () => Promise.resolve() });
+      return follow(config, () => ({ finish: () => Promise.resolve() }));
     case "pause":
       writePrivate(config.pauseFile, "");
       return log("paused");

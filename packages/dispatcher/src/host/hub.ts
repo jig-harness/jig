@@ -66,6 +66,10 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
   const client = createHubClient(opened, clock, opened.recoveryEpoch);
   let { incarnation } = opened;
 
+  // The key is read each time, because a rotation replaces it. The process is
+  // not: one that the hub fenced must not go on under its successor's name.
+  const self = () => signer(state.current(), incarnation);
+
   function ask<Reply>(
     path: string,
     kind: string,
@@ -74,18 +78,13 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
     limits?: RequestLimits,
   ): Promise<Reply> {
     const message = { kind, v: 1, id: randomId(), payload };
-    // The key is read each time, because a rotation replaces it. The process is
-    // not: one that the hub fenced must not go on under its successor's name.
-    return client.signed(
-      path,
-      message,
-      signer(state.current(), incarnation),
-      isReply,
-      limits,
-    );
+    return client.signed(path, message, self(), isReply, limits);
   }
 
   return {
+    client,
+    self,
+
     /** Speak for the process that just became the host's one. */
     speakAs(current: string) {
       incarnation = current;

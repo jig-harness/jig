@@ -76,6 +76,14 @@ describe.skipIf(
       .flat();
   };
 
+  /** What the Hub holds of each attempt's launch. */
+  const launchesOf = (world: Awaited<ReturnType<typeof openExecutionHost>>) => {
+    using db = new Database(world.hub.config.databasePath, { readonly: true });
+    return db
+      .query("SELECT attempt_no,status FROM effect ORDER BY attempt_no")
+      .values();
+  };
+
   test(
     "an offer runs to a proposal in a worktree at the offered commit",
     async () => {
@@ -86,13 +94,13 @@ describe.skipIf(
       await loop.event("released");
       expect(world.calls().map(({ call }) => call)).toEqual([
         "recover",
-        "reserved",
-        "spent",
+        "perform",
         "handed-over",
+        "performed",
         "exited",
         "finish",
       ]);
-      const [reserved, finish] = ["reserved", "finish"].map((name) =>
+      const [reserved, finish] = ["perform", "finish"].map((name) =>
         world.calls().find(({ call }) => call === name),
       );
       const { baseSha } = world;
@@ -127,6 +135,7 @@ describe.skipIf(
       expect(readFileSync(world.path("gh.log"), "utf8")).toContain(
         "api --method GET repos/acme/app/issues/12",
       );
+      expect(launchesOf(world)).toEqual([[1, "settled"]]);
       expect(terminalOf(world)).toEqual(["released:completed"]);
       expect(world.leftovers()).toEqual([]);
       expect(existsSync(world.slotFile)).toBe(false);
@@ -200,8 +209,14 @@ describe.skipIf(
       expect(await eventually("the second attempt", released)).toMatchObject({
         attempt: 2,
       });
-      const spent = world.calls().filter(({ call }) => call === "spent");
-      expect(spent.map(({ attempt }) => attempt)).toEqual([1, 2]);
+      const launched = world
+        .calls()
+        .filter(({ call }) => call === "handed-over");
+      expect(launched.map(({ attempt }) => attempt)).toEqual([1, 2]);
+      expect(launchesOf(world)).toEqual([
+        [1, "settled"],
+        [2, "settled"],
+      ]);
     },
     SLOW,
   );

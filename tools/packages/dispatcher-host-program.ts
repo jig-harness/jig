@@ -1,9 +1,16 @@
-// Scope: the dispatcher's loop as the host tests run it: the real program,
-// with a launch ledger and a publisher that only write down what they were
+// Scope: the dispatcher's loop as the host tests run it: the real program with
+// the real ledger of effects, and a publisher that only writes down what it was
 // asked. `calls.jsonl` beside the configuration holds that.
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { HostPorts } from "../../packages/dispatcher/src/host/attempt.ts";
+import { hubEffects } from "../../packages/dispatcher/src/effects/hub.ts";
+import { openEffectJournal } from "../../packages/dispatcher/src/effects/journal.ts";
+import {
+  effectLedger,
+  type LedgerOptions,
+} from "../../packages/dispatcher/src/effects/ledger.ts";
+import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
+import type { LaunchLedger } from "../../packages/dispatcher/src/host/attempt.ts";
 import { follow } from "../../packages/dispatcher/src/host/cli.ts";
 import { readHostConfig } from "../../packages/dispatcher/src/host/config.ts";
 
@@ -12,29 +19,76 @@ const calls = join(dirname(file), "calls.jsonl");
 const note = (call: string, details: object) =>
   appendFileSync(calls, `${JSON.stringify({ call, ...details })}\n`);
 
-const ledger: HostPorts["ledger"] = {
-  async perform(lease, effect, handOver) {
-    const { workId, attempt } = lease;
-    const spent = readFileSync(calls, "utf8").split("\n");
-    const name = JSON.stringify({ call: "spent", workId, attempt });
-    if (spent.includes(name)) return { state: "uncertain" };
-    note("reserved", { lease, effect });
-    note("spent", { workId, attempt });
-    const handed = await handOver();
-    note("handed-over", handed);
-    return { state: "applied" in handed ? "running" : "refused" };
-  },
-  async exited(workId, attempt, proof) {
-    note("exited", { workId, attempt, proof });
-  },
-  async recover() {
-    note("recover", {});
-  },
-};
+const config = readHostConfig(file);
+const { state, instance: instanceId } = config;
+const { hostId } = openEnrollmentState(state, instanceId).current();
 
-await follow(readHostConfig(file), {
-  ledger,
-  async finish({ answer, offer, grant }) {
-    note("finish", { answer, repo: offer.repo, attempt: grant.attempt });
-  },
+await follow(config, (hub, { now }) => {
+  /** When the loop recovers, nothing of an earlier process runs any more. The
+   * ledger asks of this process's own launch too, and that one may run. */
+  const observe: LedgerOptions["observe"] = async (effect) => {
+    const { started, incarnation, invocationId } = effect;
+    const { incarnation: current } = hub.self();
+    if (incarnation === current) return undefined;
+    const atMs = now();
+    if (started?.kind === "launch-started")
+      return {
+        applied: {
+          kind: "launch-exited",
+          workerRunId: started.workerRunId,
+          exitCode: 255,
+          zeroLiveProcesses: true,
+          exitedAtMs: atMs,
+        },
+      };
+    return {
+      fenced: {
+        kind: "runtime-fence",
+        previousIncarnation: incarnation,
+        currentIncarnation: current,
+        workerRunId: `${invocationId}`,
+        runtimeHandleId: `cgroup:${invocationId}`,
+        fenceKind: "cgroup-exited",
+        observedProcesses: 0,
+        terminalExitObservedAtMs: atMs,
+        checkedAtMs: atMs,
+      },
+    };
+  };
+  const effects = effectLedger({
+    journal: openEffectJournal(
+      join(state, "effects.sqlite"),
+      join(state, "guard", "handed-over"),
+      { instanceId, hostId },
+    ),
+    hub: hubEffects(hub.client, hub.self),
+    identity: () => ({ instanceId, hostId, ...hub.self() }),
+    now,
+    observe,
+  });
+  const ledger: LaunchLedger = {
+    async perform(lease, effect, handOver) {
+      note("perform", { lease, effect });
+      const { attempt } = lease;
+      const outcome = await effects.perform(lease, effect, async () => {
+        note("handed-over", { attempt });
+        return await handOver();
+      });
+      note("performed", { attempt, ...outcome });
+      return outcome;
+    },
+    async exited(workId, attempt, proof) {
+      const outcome = await effects.exited(workId, attempt, proof);
+      note("exited", { attempt, ...outcome });
+    },
+    async recover() {
+      note("recover", { effects: await effects.recover() });
+    },
+  };
+  return {
+    ledger,
+    async finish({ answer, offer, grant }) {
+      note("finish", { answer, repo: offer.repo, attempt: grant.attempt });
+    },
+  };
 });

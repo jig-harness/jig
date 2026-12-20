@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
-import { canonicalDigest } from "../../packages/hub/src/storage/burn.ts";
+import { canonicalDigest } from "../../packages/protocol/src/effect-journal.ts";
 import {
   type HubRecoveryOptions,
   type RecoveredHubStorage,
