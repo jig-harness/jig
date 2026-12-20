@@ -1,5 +1,6 @@
 // Scope: the trusted GitHub reader (OP-SRC-03): pull requests, issues and the
 // checks of a commit, each bound to the repository's stable ID.
+import { changedFiles, COMPARE_OPERATION } from "./github-changed-files.ts";
 import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import { repoPartition, trackerPartition } from "../storage/records.ts";
@@ -21,6 +22,7 @@ import {
   ISSUES_QUERY,
   OPEN_ISSUES_QUERY,
   PULL_QUERY,
+  PULL_COMPARISON_QUERY,
   PULL_READINESS_QUERY,
   PULLS_QUERY,
 } from "./github-queries.ts";
@@ -57,7 +59,13 @@ import {
   scopeNamespace,
   targetNamespace,
 } from "./targets.ts";
-import { instantMs, itemNumber, type Json, stableId } from "./values.ts";
+import {
+  commitSha,
+  instantMs,
+  itemNumber,
+  type Json,
+  stableId,
+} from "./values.ts";
 
 /** One repository this reader may ask about. Its IDs decide; its name only
  * addresses the query and may go out of date. */
@@ -72,6 +80,7 @@ export interface GithubRepository {
 export interface GithubReaderOptions extends GovernedSource {
   readonly forgeId: string;
   readonly repositories: readonly GithubRepository[];
+  readonly comparisonFiles?: boolean;
   readonly tracksReadiness?: (repo: string, number: number) => boolean;
 }
 
@@ -174,6 +183,7 @@ interface Session {
   readonly forgeId: string;
   readonly repository: GithubRepository;
   readonly pages: PageReader;
+  readonly comparisonFiles: boolean;
 }
 
 const address = ({ owner, name }: GithubRepository) => ({ owner, name });
@@ -319,6 +329,69 @@ function pullReadFailure(reason: CoverageGapReason, managed: boolean) {
     : answer;
 }
 
+async function withChangedFiles(
+  session: Session,
+  number: number,
+  found: Found,
+  answer: ReadOutcome<TargetAnswer>,
+): Promise<ReadOutcome<TargetAnswer>> {
+  if (
+    !answer.ok ||
+    answer.value.kind !== "found" ||
+    !answer.value.pullReadiness ||
+    found.item.state !== "OPEN"
+  )
+    return answer;
+  const headSha = commitSha(found.item.headRefOid);
+  const baseSha = commitSha(found.item.baseRefOid);
+  if (!headSha || !baseSha) return pullReadFailure("source-moved", true);
+  const files = await session.pages.page({
+    operation: COMPARE_OPERATION,
+    query: "",
+    variables: { ...address(session.repository), base: baseSha, head: headSha },
+  });
+  const inventory = files.ok
+    ? changedFiles(files.value.data, { headSha, baseSha })
+    : null;
+  if (inventory) {
+    const current = await seek(
+      session,
+      {
+        operation: "JigPullComparison",
+        query: PULL_COMPARISON_QUERY,
+        variables: { number },
+      },
+      { field: "pullRequest", id: "number", value: number },
+    );
+    if (
+      !current.ok ||
+      current.value.kind !== "item" ||
+      current.value.partial ||
+      current.value.item.state !== "OPEN" ||
+      comparisonMoved(againstBaseTip(current.value.item)) ||
+      comparison(againstBaseTip(current.value.item)) !== comparison(found.item)
+    )
+      return pullReadFailure("source-moved", true);
+  }
+  return ok({
+    ...answer.value,
+    pullReadiness: { ...answer.value.pullReadiness, changedFiles: inventory },
+  });
+}
+
+function finishPull(
+  session: Session,
+  number: number,
+  found: Found,
+  read: PullRead,
+  managed: boolean,
+) {
+  const answer = read.finish(session, found);
+  return managed && session.comparisonFiles
+    ? withChangedFiles(session, number, found, answer)
+    : answer;
+}
+
 async function readPull(
   session: Session,
   number: number,
@@ -348,7 +421,7 @@ async function readPull(
     const found = read.compared(located.value);
     const broken = read.take(found);
     if (broken) return pullReadFailure(broken, managed);
-    if (read.done) return read.finish(session, found);
+    if (read.done) return finishPull(session, number, found, read, managed);
   }
   return unread("incomplete-read");
 }
@@ -616,6 +689,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     forgeId,
     repository,
     pages: startRead(options, subject(repository), signal),
+    comparisonFiles: options.comparisonFiles === true,
   });
 
   return {

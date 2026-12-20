@@ -81,6 +81,18 @@ export const PULL_READINESS_QUERY = pullQuery(
     } } }`,
 );
 
+export const PULL_COMPARISON_QUERY = `query JigPullComparison($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    databaseId nameWithOwner
+    owner { ... on User { databaseId } ... on Organization { databaseId } }
+    pullRequest(number: $number) {
+      number state updatedAt headRefOid baseRefName
+      headRef { target { oid } }
+      baseRef { target { oid } }
+    }
+  }
+}`;
+
 export const ISSUE_QUERY = `query JigIssue($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     databaseId nameWithOwner
