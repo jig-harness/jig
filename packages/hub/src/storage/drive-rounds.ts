@@ -7,6 +7,7 @@ import {
   nextRound,
   repairedItself,
   type RoundDecision,
+  roundsLike,
 } from "../drives/round.ts";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
@@ -140,11 +141,17 @@ export function roundState(db: Queries, workId: string, nowMs: number) {
     rounds: rounds.map(({ round }) => round),
   });
   const task = rounds.at(-1)?.round.task;
-  return { ref, rounds: rounds.length, decision, ...(task ? { task } : {}) };
+  const like = task
+    ? roundsLike(
+        task,
+        rounds.map(({ round }) => round),
+      )
+    : 0;
+  return { ref, rounds: like, decision, ...(task ? { task } : {}) };
 }
 
 export interface RoundView {
-  /** How many rounds were started. */
+  /** How many rounds of the newest one's kind were started. */
   readonly rounds: number;
   readonly decision: RoundDecision;
   /** What the newest of them does. */

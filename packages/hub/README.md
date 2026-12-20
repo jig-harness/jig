@@ -689,10 +689,10 @@ replies wait for `approve <id>` together.
   stops at any point. It carries a hidden mark by which the publisher finds it
   again.
 
-After five rounds, or after two in a row that left the head as it was, the Hub
-offers no more and [Work](#follow-the-work) says that a person takes over. A
-round counts once it was claimed, also when its host stopped. A commit that
-someone else pushes lifts the second limit.
+After five rounds for comments and checks, or after two in a row that left the
+head as it was, the Hub offers no more and [Work](#follow-the-work) says that a
+person takes over. A round counts once it was claimed, also when its host
+stopped. A commit that someone else pushes lifts the second limit.
 
 A round replies and leaves the threads open. It also resolves the threads it
 fixed in each repository that `resolveThreads` in `publisher.json` names:
@@ -744,13 +744,16 @@ newer base conflicts.
 
 `proposals` shows what differs from Git's own merge. `merge` is `conflict` for a
 file that Git left in conflict, `outside` for any other file that the agent
-changed, and the change `=` means that Git's version was kept. `body` is what
-the agent says of its work. With approval off, nobody is shown this before the
-push.
+changed, and the change `=` means that Git's version was kept. `side` says that a
+file in conflict is exactly the version of the `branch` or of the `base`, so
+what the other one changed in it is gone. `body` is what the agent says of its
+work. With approval off, nobody is shown this before the push. The message of
+the merge commit gives the number of files `outside` and of files with a `side`.
 
-Conflict rounds count toward the limit of five, so a busy base branch cannot
-start agents without end. A round that a newer base overtook does not count
-toward the two in a row that left the head as it was.
+Conflict rounds have a limit of five of their own. A busy base branch cannot
+start agents without end, and leaves the rounds for comments and checks alone. A
+round that a newer base overtook does not count toward the two in a row that
+left the head as it was.
 
 ## Let a viewer in
 

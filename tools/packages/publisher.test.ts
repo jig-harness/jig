@@ -438,6 +438,30 @@ test("a conflict round pushes one merge of both commits, and shows what it chang
   expect(host.effects.handOvers).toEqual(["git.push"]);
 });
 
+test.each([
+  ["changes beside it", { ...BOTH, "NOTES.md": "newer\n" }, 1, 0, undefined],
+  ["keeps of one side", { ...BOTH, "README.md": "three\n" }, 0, 1, "base"],
+  ["resolves as asked", BOTH, 0, 0, undefined],
+])(
+  "a merge tells what the agent %s",
+  async (_name, files, outside, whole, side) => {
+    await using host = publisherScratch();
+    const { resolved, claim } = host.conflict();
+    const request = host.request(host.propose(resolved(files)), claim);
+    let shown: { path: string; side?: string }[] = [];
+    host.onWait(() => {
+      const listed = JSON.parse(host.cli("proposals").stdout);
+      shown = listed.files;
+      expectSpawnExit(host.cli("approve", listed.id), 0);
+    });
+    expect(await host.start().publish(request)).toEqual(published);
+    expect(shown.find(({ path }) => path === "README.md")?.side).toBe(side);
+    expect(host.remote.show("show", "-s", "--format=%b", BRANCH)).toBe(
+      `Files changed that had no conflict: ${outside}\nFiles in conflict that are one side's version whole: ${whole}`,
+    );
+  },
+);
+
 const marked = (width: number) =>
   `${"<".repeat(width)} HEAD\ntwo\n${"=".repeat(width)}\nthree\n${">".repeat(width)} main\n`;
 const MARKED = marked(7);
@@ -520,7 +544,7 @@ test("every path of a conflict counts as in conflict", async () => {
   expect(files).toEqual([
     { change: "M", path: "README.md", merge: "conflict" },
     { change: "D", path: "new/b.md", merge: "conflict" },
-    { change: "A", path: "old/b.md", merge: "conflict" },
+    { change: "A", path: "old/b.md", merge: "conflict", side: "base" },
   ]);
 });
 

@@ -38,7 +38,7 @@ const ROUND_WAITS: Record<
     "The next repair round waits until the checks of this commit have finished.",
   reviewer:
     "The next repair round waits until the reviewer of this commit has finished.",
-  "round-limit": `Jig used its ${MAX_ROUNDS} repair rounds, so a person takes over.`,
+  "round-limit": `Jig used its ${MAX_ROUNDS} rounds for this, so a person takes over.`,
   "no-progress":
     "Two repair rounds in a row left the commit as it was, so a person takes over.",
 };
@@ -180,7 +180,7 @@ export function attemptText(
   if (result.length) return result;
   const running =
     work.item.kind === "pull"
-      ? `${resolvesConflict(work) ? "Resolving a conflict" : "Repairing"}: round ${number} of ${MAX_ROUNDS} is running`
+      ? `${resolvesConflict(work) ? "Resolving a conflict" : "Repairing"}: round ${work.repair?.rounds ?? number} of ${MAX_ROUNDS} is running`
       : `Attempt ${number} is running`;
   return [hostVisible ? `${running}; its lease ends${lease}.` : `${running}.`];
 }

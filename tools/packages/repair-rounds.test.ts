@@ -516,7 +516,7 @@ test.skipIf(isSkipped)(
         expect(world.attempts(PULL)).toHaveLength(5);
         await world.control("release", PULL);
         await world.tell();
-        await world.says("used its 5 repair rounds");
+        await world.says("used its 5 rounds for this");
         expect(forge.pushes).toBe(2);
       });
     });

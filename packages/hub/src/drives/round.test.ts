@@ -266,6 +266,27 @@ const cases: [string, Partial<RoundFacts>, object][] = [
     },
     { kind: "person", reason: "round-limit" },
   ],
+  [
+    "and leaves the review and the checks their own rounds",
+    {
+      rounds: rounds(
+        ["1", "1"],
+        ["2", "2"],
+        ["3", "3"],
+        ["4", "4"],
+        ["5", "5"],
+      ),
+    },
+    { kind: "round", round: { task: "ci.repair" } },
+  ],
+  [
+    "as those leave a conflict its own",
+    {
+      readiness: conflicting,
+      rounds: rounds(["1"], ["2"], ["3"], ["4"], ["5"]),
+    },
+    { kind: "round", round: { task: "conflict.resolve" } },
+  ],
 ];
 
 for (const [name, facts, expected] of cases)

@@ -51,6 +51,9 @@ export interface ChangedFile {
   /** Of a merge: whether Git left a conflict in the file, or merged it by
    * itself and the agent changed the outcome. */
   readonly merge?: "conflict" | "outside";
+  /** Of a file in conflict that is exactly one side's: whose. What the other
+   * side changed in it is gone. */
+  readonly side?: "branch" | "base";
 }
 
 /** What Git makes of a merge: its tree, and each path in a conflict. The last
@@ -268,9 +271,14 @@ export function gitRepository(
       );
     await requireResolved([head, base, tree], conflicts);
     const changed = await changes(own, tree);
-    const sinceHead = new Set(
-      (await changes(head, tree)).map(({ path }) => path),
-    );
+    const since = async (side: string) =>
+      new Set((await changes(side, tree)).map(({ path }) => path));
+    const [sinceHead, sinceBase] = [await since(head), await since(base)];
+    const sideOf = (path: string) => {
+      if (sinceHead.has(path) === sinceBase.has(path)) return {};
+      const side = sinceBase.has(path) ? "branch" : "base";
+      return { side } as const;
+    };
     const undone = changed.find(
       ({ path }) => !conflicts.has(path) && !sinceHead.has(path),
     );
@@ -285,13 +293,17 @@ export function gitRepository(
       // only one side deleted.
       ...[...conflicts]
         .filter((path) => !isChanged.has(path))
-        .map((path) => ({ change: "=", path, merge: "conflict" as const })),
-      ...changed.map((file) => ({
-        ...file,
-        merge: conflicts.has(file.path)
-          ? ("conflict" as const)
-          : ("outside" as const),
-      })),
+        .map((path) => ({
+          change: "=",
+          path,
+          merge: "conflict" as const,
+          ...sideOf(path),
+        })),
+      ...changed.map((file) =>
+        conflicts.has(file.path)
+          ? { ...file, merge: "conflict" as const, ...sideOf(file.path) }
+          : { ...file, merge: "outside" as const },
+      ),
     ];
   }
 
@@ -364,12 +376,19 @@ export function gitRepository(
           : await changes(baseSha, tree);
         if (files.length === 0 && !merges)
           throw new PublicationProblem("failed", "The patch changes nothing");
+        // Only numbers, because an agent chooses the names of files. They tell
+        // the reader of the pull request when nobody had to approve the push.
+        const count = (is: (file: ChangedFile) => unknown) =>
+          files.filter(is).length;
+        const note = merges
+          ? `\n\nFiles changed that had no conflict: ${count((file) => file.merge === "outside")}\nFiles in conflict that are one side's version whole: ${count((file) => file.side)}`
+          : "";
         const date = `@${seconds} +0000`;
         const sha = await done(
           [
             ...["commit-tree", tree, "-p", baseSha],
             ...(merges ? ["-p", merges] : []),
-            ...["-m", title],
+            ...["-m", `${title}${note}`],
           ],
           {
             GIT_AUTHOR_NAME: name,
