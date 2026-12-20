@@ -2,6 +2,7 @@
 // buttons that ask a running attempt to end.
 import { expect, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
+import { timestamp } from "../dom.ts";
 import { HubActions } from "../hub-actions.ts";
 import { ViewerError } from "../protocol.ts";
 import {
@@ -104,8 +105,8 @@ test("a reason keeps its commands whole and reads its times as local ones", () =
   expect(text.querySelector(".command")?.textContent).toBe(
     "bun main.js approve 1",
   );
-  expect(text.textContent).not.toContain("09:55:54.24Z");
-  expect(text.textContent).toContain("2026");
+  const local = timestamp(Date.parse("2026-12-20T09:55:54.24Z")).textContent;
+  expect(text.textContent).toStartWith(`Ends at ${local}. `);
 });
 
 test("a row says once that a review is needed", async () => {
