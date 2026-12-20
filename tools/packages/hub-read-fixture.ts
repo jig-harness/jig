@@ -1,6 +1,7 @@
 // Scope: the trusted readers over a provisioned storage with a scripted
 // transport, and answers in the shape each source sends. Nothing here reaches
 // a network: a test says what every query answers.
+import { object } from "../../packages/hub/src/server/wire.ts";
 import {
   createHarness,
   probeOk,
@@ -50,6 +51,21 @@ const REPOSITORY = {
   name: "Sample",
 } as const;
 
+/** A source answers only what a query asks for. The scripted answers carry the
+ * repository's owner, so it is left out when the query does not name it. */
+function withAskedFields(request: SourceRequest, reply: Reply): Reply {
+  if (reply.kind !== "success" || request.query.includes("owner {"))
+    return reply;
+  const data = object(reply.value.data);
+  const repository = object(data?.repository);
+  if (!data || !repository) return reply;
+  const { owner: _unasked, ...asked } = repository;
+  return {
+    ...reply,
+    value: { ...reply.value, data: { ...data, repository: asked } },
+  };
+}
+
 export const PULL = { partition: REPO_PARTITION, target: '["pull",7]' };
 
 export async function openReads(
@@ -70,7 +86,7 @@ export async function openReads(
       requests.push(request);
       const answer = answers.get(request.operation);
       if (!answer) return { kind: "refused", code: "invalid-reply" };
-      return await answer(request);
+      return withAskedFields(request, await answer(request));
     },
   };
   const readers = [

@@ -199,7 +199,7 @@ export async function openIntake(
         local: EMPTY_HEAD,
         anchor: EMPTY_HEAD,
         recoveryEpoch: RECOVERY_EPOCH,
-        quarantineActive: false,
+        quarantineEndsAtMs: null,
       },
     },
     listeners: {

@@ -87,6 +87,7 @@ const listQuery = (
 ) => `query ${operation}($owner: String!, $name: String!, $cursor: String) {
   repository(owner: $owner, name: $name) {
     databaseId
+    owner { ... on User { databaseId } ... on Organization { databaseId } }
     ${field} {
       nodes { number }
       pageInfo { hasNextPage endCursor }
