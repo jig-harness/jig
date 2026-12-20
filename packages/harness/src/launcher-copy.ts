@@ -4,7 +4,7 @@
 // change what starts the harness. Each folder is named by what it holds: an
 // install writes the new one whole beside the copy in use, and the command's
 // script, replaced in one rename, is what selects it.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
   mkdirSync,
@@ -13,6 +13,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { errnoCode, swallow } from "../../../plugin/shared/errors.ts";
@@ -61,34 +62,62 @@ export function staleLauncherFiles(directory: string): string[] {
   });
 }
 
+/** Writes one launcher file whole beside its target, then renames it over the target. */
+function writeLauncherFile(target: string, contents: string): void {
+  mkdirSync(dirname(target), { recursive: true });
+  const temporary = join(
+    dirname(target),
+    `.jig-${process.pid}-${randomUUID()}.tmp`,
+  );
+  let created = false;
+  try {
+    writeFileSync(temporary, contents, { flag: "wx", mode: 0o444 });
+    created = true;
+    renameSync(temporary, target);
+  } finally {
+    if (created) rmSync(temporary, { force: true });
+  }
+}
+
+/** Whether the directory is there as a folder. */
+function directoryPresent(directory: string): boolean {
+  try {
+    return statSync(directory).isDirectory();
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT") return false;
+    throw error;
+  }
+}
+
 /**
- * Writes this harness's copy whole: every file under a staging name first,
- * then one rename. A copy already there holds damaged files, so it goes first.
+ * Writes this harness's copy whole: a new copy under a staging name first,
+ * then one rename. A copy already there holds damaged files, so each file is
+ * rewritten under its own staging name and renamed over it, without removing
+ * the directory a start may be reading.
  */
 export function writeLauncherCopy(home: string): void {
   const directory = launcherDirectory(home);
   const root = launcherRoot(home);
   mkdirSync(root, { recursive: true, mode: 0o700 });
-  const staged = mkdtempSync(join(root, STAGING));
-  try {
-    for (const name of LAUNCHER_FILES) {
-      const target = join(staged, name);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, LAUNCHER_SOURCES[name] ?? "", { mode: 0o444 });
+  if (!directoryPresent(directory)) {
+    const staged = mkdtempSync(join(root, STAGING));
+    try {
+      for (const name of LAUNCHER_FILES)
+        writeLauncherFile(join(staged, name), LAUNCHER_SOURCES[name] ?? "");
+      chmodSync(staged, 0o700);
+      renameSync(staged, directory);
+    } finally {
+      rmSync(staged, { recursive: true, force: true });
     }
-    chmodSync(staged, 0o700);
-    rmSync(directory, { recursive: true, force: true });
-    renameSync(staged, directory);
-  } finally {
-    rmSync(staged, { recursive: true, force: true });
+    return;
   }
+  chmodSync(directory, 0o700);
+  for (const name of LAUNCHER_FILES)
+    writeLauncherFile(join(directory, name), LAUNCHER_SOURCES[name] ?? "");
 }
 
-/** Removes every copy but those in `keep`, an unfinished one included. */
-export function pruneLauncherCopies(
-  home: string,
-  keep: readonly string[],
-): void {
+/** Removes unfinished copies; a complete earlier copy stays for a start already reading it. */
+export function removeUnfinishedLauncherCopies(home: string): void {
   const root = launcherRoot(home);
   let names: string[];
   try {
@@ -97,8 +126,7 @@ export function pruneLauncherCopies(
     if (errnoCode(error) === "ENOENT") return;
     throw error;
   }
-  for (const name of names) {
-    const path = join(root, name);
-    if (!keep.includes(path)) rmSync(path, { recursive: true, force: true });
-  }
+  for (const name of names)
+    if (name.startsWith(STAGING))
+      rmSync(join(root, name), { recursive: true, force: true });
 }

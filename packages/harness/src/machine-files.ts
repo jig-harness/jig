@@ -10,9 +10,12 @@ import { join } from "node:path";
 import { decodeJson, isRecord } from "../../../plugin/shared/guards.ts";
 import { exclusiveInstallLock } from "../../../plugin/shared/gc-lock.ts";
 import { run } from "../../../plugin/shared/proc.ts";
-import { refreshCodexHook } from "./codex-hook.ts";
-import { refreshGcJob } from "./gc/refresh-job.ts";
+import { personEnv } from "./agent-env.ts";
+import { HOOK_TARGET, refreshCodexHook } from "./codex-hook.ts";
+import { GC_JOB_TARGET, refreshGcJob } from "./gc/refresh-job.ts";
 import { REFRESH_COMMAND } from "./install-args.ts";
+import { installationRevision, toolDrift } from "./installed.ts";
+import type { ReleaseManifest } from "./manifest.ts";
 import {
   isDefaultHome,
   type MachineResult,
@@ -29,6 +32,7 @@ export interface MachineRefresh {
   readonly home: string;
   /** The record that is now in force. */
   readonly record: InstallationRecord;
+  readonly manifest: ReleaseManifest;
   /** The Bun the `jig` command should run, when the install was asked to write it. */
   readonly bun?: string | undefined;
   /** Whether this install is still the one the record names, checked under the lock. */
@@ -66,7 +70,7 @@ async function guarded(
 
 /** The Codex hook, from the verified recorded plugin of the `codex` tool. */
 async function hookStep(request: MachineRefresh): Promise<MachineResult> {
-  const target = "codex turn-budget hook";
+  const target = HOOK_TARGET;
   const skipped = (detail: string): MachineResult => ({
     target,
     outcome: "skipped",
@@ -77,9 +81,12 @@ async function hookStep(request: MachineRefresh): Promise<MachineResult> {
     return skipped("a trial install under another Jig home leaves it alone");
   if (codex === undefined)
     return skipped("codex is not among the recorded tools");
-  return guarded(target, request.stillCurrent, () =>
-    refreshCodexHook({ pluginHooks: join(codex.pluginRoot, "hooks") }),
-  );
+  return guarded(target, request.stillCurrent, () => {
+    const drift = toolDrift(request.manifest, codex);
+    return drift === undefined
+      ? refreshCodexHook({ pluginHooks: join(codex.pluginRoot, "hooks") })
+      : failure(target, drift.reason);
+  });
 }
 
 /** Refreshes every machine file in this process, which is the installed program; one result for each, in a fixed order. */
@@ -95,15 +102,23 @@ export async function refreshMachineFiles(
 }
 
 const OUTCOMES = ["refreshed", "unchanged", "skipped", "failed"];
+const RESULT_TARGETS = [GC_JOB_TARGET, "jig command", HOOK_TARGET];
 
 const isResults = (value: unknown): value is MachineResult[] =>
   Array.isArray(value) &&
+  value.length === RESULT_TARGETS.length &&
+  RESULT_TARGETS.every(
+    (target) =>
+      value.filter((result) => isRecord(result) && result.target === target)
+        .length === 1,
+  ) &&
   value.every(
     (result) =>
       isRecord(result) &&
       typeof result.target === "string" &&
-      typeof result.detail === "string" &&
-      OUTCOMES.includes(String(result.outcome)),
+      typeof result.outcome === "string" &&
+      OUTCOMES.includes(result.outcome) &&
+      typeof result.detail === "string",
   );
 
 /** Has the program `record` names refresh the machine files; one failed result when it cannot say what became of them. */
@@ -113,8 +128,13 @@ export async function refreshThroughInstalled(
 ): Promise<MachineResult[]> {
   const program = record.harness.path;
   const ran = await run(
-    [program, REFRESH_COMMAND, ...(bun === undefined ? [] : ["--bun", bun])],
-    { timeoutSec: REFRESH_TIMEOUT_SEC },
+    [
+      program,
+      REFRESH_COMMAND,
+      installationRevision(record),
+      ...(bun === undefined ? [] : ["--bun", bun]),
+    ],
+    { timeoutSec: REFRESH_TIMEOUT_SEC, env: personEnv(process.env) },
   );
   const failed = (why: string) => [
     failure("machine files", `${program} could not refresh them: ${why}`),

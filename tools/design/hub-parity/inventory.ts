@@ -6,6 +6,7 @@
  * maps it to reproducible cases or to an explicit design retirement, and
  * require every case to pass.
  */
+import { personEnv } from "../../../packages/harness/src/agent-env.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isRecord } from "../../../lib/record.ts";
@@ -67,11 +68,15 @@ const HARNESS_MAIN = "packages/harness/src/main.ts";
 /** Runs this tree's `jig` command, the standalone harness's source, from the repository root. */
 function treeRunner(root: string): JigRunner {
   return (args) => {
-    const result = Bun.spawnSync([process.execPath, HARNESS_MAIN, ...args], {
-      cwd: root,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
+    const result = Bun.spawnSync(
+      [process.execPath, "--no-env-file", HARNESS_MAIN, ...args],
+      {
+        env: personEnv(process.env),
+        cwd: root,
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
     return {
       exit: result.exitCode ?? 1,
       stdout: result.stdout.toString(),

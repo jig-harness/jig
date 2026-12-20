@@ -16,6 +16,7 @@ import {
   jobChanged,
   jobFiles,
   rewriteJob,
+  type Scheduler,
   snapshotScheduler,
 } from "./scheduler/scheduler.ts";
 
@@ -45,19 +46,25 @@ const sameHome = (env: Record<string, string>): boolean =>
 const message = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-const TARGET = "jig-gc job";
+export const GC_JOB_TARGET = "jig-gc job";
+const TARGET = GC_JOB_TARGET;
 
 const result = (
   outcome: MachineResult["outcome"],
   detail: string,
 ): MachineResult => ({ target: TARGET, outcome, detail });
 
-/** This machine's scheduler, or null when there is none to hold a job. */
-function presentScheduler() {
+/** This machine's scheduler, or why one cannot be reached. */
+type PresentScheduler =
+  | { readonly ok: true; readonly value: Scheduler }
+  | { readonly ok: false; readonly reason: string };
+
+function presentScheduler(): PresentScheduler {
   const scheduler = detectScheduler();
-  return !scheduler.ok || (scheduler.value === "cron" && !Bun.which("crontab"))
-    ? null
-    : scheduler.value;
+  if (!scheduler.ok) return { ok: false, reason: scheduler.failure.reason };
+  if (scheduler.value === "cron" && !Bun.which("crontab"))
+    return { ok: false, reason: "crontab is not on PATH" };
+  return { ok: true, value: scheduler.value };
 }
 
 /** Why a removal leaves the machine's job alone, and whether that is a failure. */
@@ -73,12 +80,12 @@ interface JobKept {
  */
 export async function jobNotToRemove(home: string): Promise<JobKept | null> {
   const scheduler = presentScheduler();
-  if (scheduler === null)
+  if (!scheduler.ok)
     return {
-      why: "no scheduler on this machine, so no job is removed; any entries stay in jig.yaml",
-      failed: false,
+      why: `no scheduler on this machine (${scheduler.reason}), so no job is removed; any entries stay in jig.yaml`,
+      failed: true,
     };
-  const read = await snapshotScheduler(scheduler, gcJobSpec());
+  const read = await snapshotScheduler(scheduler.value, gcJobSpec());
   const installed = read.ok ? readInstalledJob(read.value) : null;
   if (installed !== null)
     return sameHome(installed.env)
@@ -108,8 +115,11 @@ export async function refreshGcJob(
   try {
     const scheduler = presentScheduler();
     // With no scheduler program there is no job to move.
-    if (scheduler === null)
-      return result("skipped", "no scheduler on this machine");
+    if (!scheduler.ok)
+      return result(
+        "skipped",
+        `no scheduler on this machine (${scheduler.reason})`,
+      );
     return await exclusiveInstallLock(async () => {
       // An install that a newer one replaced while this waited leaves the job to it.
       const current = stillCurrent();
@@ -120,7 +130,7 @@ export async function refreshGcJob(
       if (!current.value)
         return result("skipped", "a newer install owns the job");
       const spec = gcJobSpec();
-      const read = await snapshotScheduler(scheduler, spec);
+      const read = await snapshotScheduler(scheduler.value, spec);
       if (!read.ok)
         return failure(`the job could not be read (${read.failure.reason})`);
       const installed = readInstalledJob(read.value);
@@ -133,7 +143,7 @@ export async function refreshGcJob(
       if (installed.schedule === null)
         return failure("the installed job's schedule cannot be read");
       const { schedule, description, timerDescription } = installed;
-      const files = jobFiles(scheduler, {
+      const files = jobFiles(scheduler.value, {
         command: [program, ...argumentsOf(installed.command)],
         env: keptEnvironment(installed.env),
         spec: {

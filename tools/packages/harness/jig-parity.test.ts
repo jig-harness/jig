@@ -46,6 +46,7 @@ describe.skipIf(
   () => {
     let suite: Suite;
     let frozen: FrozenPlugin;
+    let runWrapper: (args: string[]) => Promise<Ran>;
     let scratch: string;
     let run: (args: string[]) => Promise<Ran>;
     const used = new Set<Difference>();
@@ -54,6 +55,7 @@ describe.skipIf(
       suite = await startSuite();
       const m = makeMachine(suite, "parity");
       await installMachine(suite, m);
+      runWrapper = (args) => runAs(suite, m, m.command, args, {}, m.work);
       run = (args) => runAs(suite, m, programOf(m), args, {}, m.work);
       scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-parity-")));
       frozen = archiveFrozenPlugin(scratch);
@@ -88,7 +90,7 @@ describe.skipIf(
         );
       });
 
-    for (const [name, { help }] of Object.entries(REPLACED_HELP))
+    for (const [name, { help, refusal }] of Object.entries(REPLACED_HELP))
       test(`jig ${name} --help is the declared replacement of the captured one, and an unknown argument is still refused`, async () => {
         const want = frozen.record.workflows.find(
           (w) => w.id === `cli:${name}`,
@@ -99,10 +101,10 @@ describe.skipIf(
         expectSpawnExit(printed, want.result.exit as number);
         expect(printed.stdout).toBe(help);
         expect(want.result.output).not.toBe(help);
-        expectSpawnExit(
-          await run([name, UNKNOWN_ARGUMENT]),
-          want.refusal?.exit as number,
-        );
+        const refused = await run([name, UNKNOWN_ARGUMENT]);
+        expectSpawnExit(refused, want.refusal?.exit as number);
+        expect(refused.stdout).toBe(refusal.stdout);
+        expect(refused.stderr).toBe(refusal.stderr);
       });
 
     for (const args of [
@@ -126,7 +128,7 @@ describe.skipIf(
       });
 
     test("bare jig prints the identity the package checks read", async () => {
-      const ran = await run([]);
+      const ran = await runWrapper([]);
       expectSpawnExit(ran, 0);
       expect(JSON.parse(ran.stdout)).toMatchObject({ package: "@jig/harness" });
     });
@@ -139,6 +141,15 @@ describe.skipIf(
       }
     });
 
+    test.each(["stdio", "version"])(
+      "%s refuses extra arguments",
+      async (name) => {
+        const ran = await run([name, UNKNOWN_ARGUMENT]);
+        expectSpawnExit(ran, 2);
+        expect(ran.stderr).toContain(`usage: jig ${name}`);
+      },
+    );
+
     test("an option the verbs retired is an unknown option", async () => {
       for (const option of [
         "--channel",
@@ -150,8 +161,11 @@ describe.skipIf(
         "--codex-program",
         "--jobs-only",
       ]) {
-        const ran = await run(["upgrade", option]);
+        const ran = await run(["upgrade", "--release", "unused", option]);
         expectSpawnExit(ran, 2, `jig upgrade ${option}`);
+        expect(ran.stderr).toContain(
+          `Unexpected option or subcommand: \`${option}\``,
+        );
       }
       for (const retired of [
         ["run", "gc"],

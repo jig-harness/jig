@@ -124,6 +124,16 @@ describe.skipIf(
     return { ran, of: (id: string) => checks.find((c) => c.id === id) };
   };
 
+  test("doctor diagnoses a changed wrapper without probing its interpreter", async () => {
+    const m = makeMachine(suite, "wrapper-changed");
+    await installMachine(suite, m);
+    writeFileSync(m.command, readFileSync(m.command, "utf8") + "\n# changed\n");
+    const { ran, of } = await checksOf(m);
+    expectSpawnExit(ran, 1);
+    expect(of("command")).toMatchObject({ status: "fail" });
+    expect(of("bun")).toMatchObject({ status: "skip" });
+  });
+
   test("an agent program that is not the recorded one answers 4 and is never run", async () => {
     const m = makeMachine(suite, "agent-replaced");
     await installMachine(suite, m);

@@ -138,7 +138,11 @@ export function pluginCheck(
     );
   }
   if (loaded === "unasked")
-    return check(id, "pass", `${tool.pluginRoot} (tested tree)`);
+    return check(
+      id,
+      "skip",
+      `${tool.pluginRoot} (tested tree); ${tool.id} cannot list the copy it loads, so its loaded copy is unverified`,
+    );
   if (loaded === null)
     return check(
       id,

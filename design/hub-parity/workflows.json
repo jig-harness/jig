@@ -481,12 +481,12 @@
     {
       "id": "cli:run",
       "entryPoint": "jig run",
-      "inputs": "the name of a component",
+      "inputs": "a skill and its arguments in an unmanaged checkout, or a request on standard input",
       "arguments": ["COMPONENT"],
-      "result": "runs what each timer runs, now",
-      "failures": ["a component cannot be checked"],
+      "result": "runs the requested skill in the current unmanaged checkout",
+      "failures": ["the checkout is managed or its ownership cannot be proven"],
       "duties": [],
-      "evidence": "local-work: running a component by name is retired, since `jig gc --scheduled` runs what the timer runs; the harness's `jig run` starts a skill on unmanaged work instead.",
+      "evidence": "The captured COMPONENT argument was for timers. That behavior now belongs to jig gc --scheduled. The harness's local-run tests cover the unmanaged skill and managed-checkout refusal.",
       "cases": ["local-work"]
     },
     {

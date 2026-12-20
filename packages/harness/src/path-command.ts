@@ -15,6 +15,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { errnoCode } from "../../../plugin/shared/errors.ts";
@@ -24,12 +25,15 @@ import {
   LAUNCHER_ENTRY,
   launcherDirectory,
   launcherRoot,
-  pruneLauncherCopies,
+  removeUnfinishedLauncherCopies,
   staleLauncherFiles,
   writeLauncherCopy,
 } from "./launcher-copy.ts";
 import { insideCheckout } from "./outside-checkout.ts";
 import { errorName, type Outcome, ok, refuse } from "./refusal.ts";
+
+/** The Bun Jig tests with: `mise.toml`'s, kept equal by `bun run pins`. */
+export const TESTED_BUN = "1.5.0";
 
 /** The line that marks the script as one an install wrote. */
 export const MARKER = "jig: written by jig install";
@@ -225,12 +229,17 @@ export function checkCommandPath(
 /** Writes the script whole: staged beside it, then renamed. */
 function writeScript(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.${process.pid}.tmp`;
+  const temporary = join(
+    dirname(path),
+    `.jig-${process.pid}-${randomUUID()}.tmp`,
+  );
+  let created = false;
   try {
-    writeFileSync(temporary, text, { mode: 0o755 });
+    writeFileSync(temporary, text, { flag: "wx", mode: 0o755 });
+    created = true;
     renameSync(temporary, path);
   } finally {
-    rmSync(temporary, { force: true });
+    if (created) rmSync(temporary, { force: true });
   }
 }
 
@@ -263,18 +272,12 @@ function refreshDetail(
     .join("; ");
 }
 
-/** The launcher copy the script of `state` runs, or "" when it names none. */
-const earlierCopy = (state: CommandState): string =>
-  state.kind === "ours" && state.launcher?.endsWith(join(sep, LAUNCHER_ENTRY))
-    ? state.launcher.slice(0, -join(sep, LAUNCHER_ENTRY).length)
-    : "";
-
 /**
  * Brings the command to this release's form: the launcher copy from this
  * harness and the script that runs it, keeping the Bun the script names (or
  * `bun`, when given). A file Jig did not write, a command of another Jig
  * home, or no command and no `bun`, is left alone. The copy the earlier
- * script ran stays until the next refresh, for a start under way.
+ * script ran stays for starts that may still be reading it.
  */
 export function refreshCommand(
   home: string,
@@ -302,18 +305,27 @@ export function refreshCommand(
         "failed",
         `cannot read what ${path} runs; install again with --bun <path>`,
       );
+    const bad = bunProblem(chosen);
+    if (bad !== undefined)
+      return result(
+        "failed",
+        `${bad}; run jig install --bun <the absolute path of Bun ${TESTED_BUN} or newer> to write it`,
+      );
     const text = commandText(chosen, directory, platform);
     if (!text.ok) return result("failed", text.reason);
     const stale = staleLauncherFiles(directory);
-    const changed = state.kind !== "ours" || state.text !== text.value;
+    const changed =
+      state.kind !== "ours" ||
+      state.text !== text.value ||
+      (platform !== "win32" && (statSync(path).mode & 0o100) === 0);
     if (stale.length === 0 && !changed) {
-      pruneLauncherCopies(home, [directory]);
+      removeUnfinishedLauncherCopies(home);
       return result("unchanged", "its launcher copy and script are current");
     }
     // The copy lands before the script that names it.
     if (stale.length > 0) writeLauncherCopy(home);
     if (changed) writeScript(path, text.value);
-    pruneLauncherCopies(home, [directory, earlierCopy(state)]);
+    removeUnfinishedLauncherCopies(home);
     return result(
       "refreshed",
       refreshDetail(path, directory, stale.length > 0, changed),

@@ -201,7 +201,7 @@ export function parseLaunch(
   argv: readonly string[],
 ): Outcome<LaunchRequest, "invalid-request"> {
   const line = splitLine(argv);
-  if (line === null || line.args.length === 0)
+  if (line === null || (line.args.length === 0 && line.own.length > 0))
     return invalid(
       "the harness's own arguments go after --, its command first",
     );

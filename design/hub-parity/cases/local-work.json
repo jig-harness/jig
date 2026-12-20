@@ -987,7 +987,7 @@
       "workflow": "cli:run",
       "duty": "result",
       "outcome": "ok",
-      "result": "runs what each timer runs, now"
+      "result": "runs the requested skill in the current unmanaged checkout"
     },
     {
       "type": "exercise",
@@ -995,7 +995,7 @@
       "workflow": "cli:run",
       "duty": "failure",
       "outcome": "failed",
-      "result": "a component cannot be checked"
+      "result": "the checkout is managed or its ownership cannot be proven"
     },
     {
       "type": "exercise",

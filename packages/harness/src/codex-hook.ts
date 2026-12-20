@@ -21,7 +21,7 @@
  * is and reported. A host that rewrites the file (a workspace app that
  * manages it) loses the entry until the next refresh writes it again.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -227,12 +227,17 @@ function readDocument(path: string): Outcome<unknown, "unreadable"> {
 
 function writeAtomically(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.jig-${process.pid}.tmp`;
+  const temporary = join(
+    dirname(path),
+    `.jig-${process.pid}-${randomUUID()}.tmp`,
+  );
+  let created = false;
   try {
-    writeFileSync(temporary, text);
+    writeFileSync(temporary, text, { flag: "wx" });
+    created = true;
     renameWithRetry(temporary, path);
   } finally {
-    rmSync(temporary, { force: true });
+    if (created) rmSync(temporary, { force: true });
   }
 }
 
@@ -324,8 +329,10 @@ function staleFiles(
  * Nothing is written where nothing differs, and a Codex home that does not
  * exist, as on a machine without Codex, is left alone.
  */
+export const HOOK_TARGET = "codex turn-budget hook";
+
 export function refreshCodexHook(places: HookPlaces): MachineResult {
-  const target = "codex turn-budget hook";
+  const target = HOOK_TARGET;
   const result = (
     outcome: MachineResult["outcome"],
     detail: string,

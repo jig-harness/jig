@@ -6,7 +6,7 @@
 // machine files once the record is in force.
 import { install } from "./install.ts";
 import type { InstallationRecord } from "./record.ts";
-import { type Place, readInstalled } from "./installed.ts";
+import { driftedTools, type Place, readInstalled } from "./installed.ts";
 import type { InstallPlace } from "./install.ts";
 import { printResults, refreshThroughInstalled } from "./machine-files.ts";
 import {
@@ -79,6 +79,8 @@ export async function upgradeMain(
 ): Promise<number> {
   const before = readInstalled(at);
   if (!before.ok) return refused(before);
+  const drifted = driftedTools(before.value);
+  if (drifted.length > 0) return refused(drifted[0]);
   if (args.bun !== undefined) {
     const problem = bunProblem(args.bun);
     if (problem !== undefined)

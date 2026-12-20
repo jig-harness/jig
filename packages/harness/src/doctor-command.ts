@@ -2,7 +2,8 @@
 // project- and local-scope installs of the plugin in Claude Code, the `jig`
 // command on PATH with its Bun and launcher copy, and the Codex hook.
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { statSync } from "node:fs";
+import { delimiter, dirname, join, resolve } from "node:path";
 import {
   claudeUserInstall,
   directoryState,
@@ -19,11 +20,12 @@ import {
   commandPath,
   isDefaultHome,
   readCommand,
+  TESTED_BUN,
+  bunProblem,
 } from "./path-command.ts";
 import type { InstallationRecord } from "./record.ts";
 
-/** The Bun Jig tests with: `mise.toml`'s, kept equal by `bun run pins`. */
-export const TESTED_BUN = "1.5.0";
+export { TESTED_BUN };
 
 /** -1, 0 or 1 as dotted version `a` is older than, equal to or newer than `b`. */
 export function compareVersions(a: string, b: string): number {
@@ -57,15 +59,26 @@ export function scopesCheck(record: InstallationRecord): DoctorCheck {
     );
     const named = scoped.map((install) => {
       const where = directoryState(install.project);
+      const folder =
+        install.installPath === undefined
+          ? null
+          : directoryState(install.installPath);
       const problem =
         where === "gone"
           ? "its directory no longer exists"
           : where !== "present"
             ? where
-            : user !== null &&
-                compareVersions(install.version, user.version) < 0
-              ? `older than the user-scope ${user.version}`
-              : null;
+            : folder === "gone"
+              ? "its plugin folder no longer exists"
+              : folder !== null && folder !== "present"
+                ? folder
+                : user === null
+                  ? "its version cannot be compared with a user-scope install"
+                  : compareVersions(install.version, user.version) < 0
+                    ? `older than the user-scope ${user.version}`
+                    : compareVersions(install.version, user.version) > 0
+                      ? `newer than the user-scope ${user.version}, which is the tested copy`
+                      : null;
       return {
         line: `${install.project} (${install.scope} scope) ${install.version}${problem === null ? "" : `: ${problem}`}`,
         problem,
@@ -106,11 +119,13 @@ export function scopesCheck(record: InstallationRecord): DoctorCheck {
 const repairFix = (record: InstallationRecord, bun?: string): string =>
   `${record.harness.path} upgrade --release <the folder of release ${record.sequence}>${bun === undefined ? "" : ` --bun ${bun}`}`;
 
-/** The Bun the command runs: it exists and is at least the tested version. */
+/** The Bun the command runs: it is a program at a trusted path and at least the tested version. */
 function bunCheck(bun: string | null, fix: string): DoctorCheck {
   const id = "bun";
   if (bun === null)
     return check(id, "fail", "cannot read the Bun the jig script runs", fix);
+  const unsafe = bunProblem(bun);
+  if (unsafe !== undefined) return check(id, "fail", unsafe, fix);
   const asked = spawnSync(bun, ["--version"], {
     encoding: "utf8",
     timeout: 30_000,
@@ -175,22 +190,26 @@ export function commandChecks(
       check("command", "skip", `${path} belongs to another Jig home`),
     ];
   const otherBun = `<the absolute path of Bun ${TESTED_BUN} or newer>`;
-  // The Bun the script names is the one that failed, so its own fix asks for another.
+  // A script not in this release's form is not trusted with a version probe.
+  if (!state.current)
+    return [
+      check(
+        "bun",
+        "skip",
+        `${path} is not in this release's form, so its Bun is not checked`,
+      ),
+      check(
+        "command",
+        "fail",
+        `${path} does not run the launcher copy in ${directory} in this form`,
+        repairFix(record, otherBun),
+      ),
+    ];
   const bun = bunCheck(state.bun, repairFix(record, otherBun));
   const fix = repairFix(
     record,
     bun.status === "fail" ? otherBun : (state.bun ?? otherBun),
   );
-  if (!state.current)
-    return [
-      bun,
-      check(
-        "command",
-        "fail",
-        `${path} does not run the launcher copy in ${directory} in this form`,
-        fix,
-      ),
-    ];
   const stale = staleLauncherFiles(directory);
   return [
     bun,
@@ -202,7 +221,64 @@ export function commandChecks(
           `${stale.join(" and ")} in ${directory} differ from this harness's launcher`,
           fix,
         ),
+    executableCheck(path),
+    shadowCheck(path),
   ];
+}
+
+/** The `jig` executable the PATH finds first: its resolved path, or null when none is executable. */
+function firstJigOnPath(): string | null {
+  const name = process.platform === "win32" ? "jig.cmd" : "jig";
+  for (const entry of (process.env.PATH ?? "").split(delimiter)) {
+    if (entry === "") continue;
+    const candidate = join(entry, name);
+    try {
+      const stat = statSync(candidate);
+      if (
+        stat.isFile() &&
+        (process.platform === "win32" || (stat.mode & 0o111) !== 0)
+      )
+        return resolve(candidate);
+    } catch {
+      // Not an executable here; keep looking.
+    }
+  }
+  return null;
+}
+
+/** Whether `path` is executable by this user (Windows resolves the script by its extension). */
+function executableCheck(path: string): DoctorCheck {
+  const id = "command:mode";
+  if (process.platform === "win32")
+    return check(id, "skip", "Windows resolves the script by its extension");
+  try {
+    const stat = statSync(path);
+    return (stat.mode & 0o111) !== 0
+      ? check(id, "pass", `${path} is executable`)
+      : check(id, "fail", `${path} is not executable`, `chmod 755 ${path}`);
+  } catch (error) {
+    return check(
+      id,
+      "fail",
+      `${path} cannot be read: ${message(error)}`,
+      `chmod 755 ${path}`,
+    );
+  }
+}
+
+/** Whether the PATH finds `path` first, or what executable takes precedence over it. */
+function shadowCheck(path: string): DoctorCheck {
+  const id = "command:path";
+  const found = firstJigOnPath();
+  if (found === null) return check(id, "skip", `${path} is not on PATH`);
+  return found === resolve(path)
+    ? check(id, "pass", `${found} is the jig on PATH`)
+    : check(
+        id,
+        "fail",
+        `${found} takes precedence over ${path} on PATH`,
+        `put ${dirname(path)} before ${dirname(found)} on PATH, or remove ${found}`,
+      );
 }
 
 /** The Codex turn-budget hook: its entry, shim and pointer are as this harness writes them for the recorded plugin. */

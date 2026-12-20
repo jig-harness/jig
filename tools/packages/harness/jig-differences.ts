@@ -214,15 +214,32 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
  * timers; it now installs a signed release.
  */
 export const REPLACED_HELP: Readonly<
-  Record<string, { readonly help: string; readonly reason: string }>
+  Record<
+    string,
+    {
+      readonly help: string;
+      readonly refusal: { readonly stdout: string; readonly stderr: string };
+      readonly reason: string;
+    }
+  >
 > = {
   install: {
     help: "Install a signed release folder: --release DIRECTORY --trust-key FILE --git PATH [--gh PATH] [--tool ID=ROOT,PROGRAM]... [--forge HOST=API]... [--dependencies NAME]... [--bun PATH].\nUsage: jig install\n\n",
+    refusal: {
+      stdout: "",
+      stderr:
+        "jig: invalid-request: Unknown option '--hub-parity-unknown-argument'; usage: jig install --release <directory> --trust-key <file> --git <absolute path> [--gh <absolute path>] [--tool <id>=<plugin root>,<program>]... [--forge <host>=<api base>]... [--dependencies <directory name>]... [--bun <absolute path>]\n",
+    },
     reason:
       "install records the signed harness and the tested plugin copies; `jig gc install` schedules collection, `--bun` writes the command, and `--repo`, `--no-upgrade`, `--env`, `--yes` and the component operands are retired",
   },
   uninstall: {
     help: "Remove what install wrote.\nUsage: jig uninstall [--machine] [--yes]\n\nWith --machine, previews removing (and with --yes as well, removes) the gc job and its entries, the jig command with its launcher copies, and the Codex hook. The installed harness folder stays.\n\n  --machine                   Remove the gc job and its entries, the jig command with its launcher copies, and the Codex hook.\n  --yes                       Make the change the preview shows. Without it, only the preview.\n\n",
+    refusal: {
+      stdout: "",
+      stderr:
+        "Usage: jig --help\n       jig install\n       jig uninstall [--machine] [--yes]\n       jig upgrade --release FOLDER [--tool ID=ROOT,PROGRAM...] [--bun PATH] [--json]\n       jig verify\n       jig version\n       jig doctor [--json] [COMPONENT...]\n       jig status [--json] [COMPONENT...]\n       jig receipts COMPONENT [DATE|RUN-ID]\n       jig run\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+    },
     reason:
       "uninstall acts on the machine only; `jig gc install --uninstall --repo PATH --yes` removes one repository from collection",
   },

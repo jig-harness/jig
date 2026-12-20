@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   mkdirSync,
   readFileSync,
@@ -5,7 +6,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { canonicalPath, cloneCheckouts, primaryCheckout } from "./checkout.ts";
 import {
   gcConfiguration,
@@ -27,7 +28,9 @@ import {
   updateJob,
 } from "./scheduler/scheduler.ts";
 import { gcJobSpec } from "./job-spec.ts";
+import { jobNotToRemove } from "./refresh-job.ts";
 import { stopped } from "./runner.ts";
+import { jigHome } from "../record.ts";
 
 /** What `jig gc install` was asked to do. */
 export interface InstallOptions {
@@ -201,6 +204,13 @@ async function writeEntry(plan: {
     console.log("Scheduler unchanged: the job still serves the others");
     return 0;
   }
+  // A job another Jig home owns is never removed, even if it was installed
+  // after the preview.
+  const kept = await jobNotToRemove(jigHome(process.env.JIG_HOME));
+  if (kept !== null) {
+    console.log(`The gc job: ${kept.why}`);
+    return kept.failed ? 1 : 0;
+  }
   // Captured before anything changes, so a failure can put back the job
   // that was actually running rather than one rebuilt from this copy.
   const scheduler = detectScheduler();
@@ -320,12 +330,17 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 function writeMachine(path: string, text: string): void {
-  const temporary = `${path}.${process.pid}.tmp`;
+  const temporary = join(
+    dirname(path),
+    `.jig-${process.pid}-${randomUUID()}.tmp`,
+  );
+  let created = false;
   try {
     writeFileSync(temporary, text, { flag: "wx", mode: 0o600 });
+    created = true;
     renameSync(temporary, path);
   } finally {
-    rmSync(temporary, { force: true });
+    if (created) rmSync(temporary, { force: true });
   }
 }
 /** A failed scheduler update restores the previous file and the previous job. */

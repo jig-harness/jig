@@ -1906,6 +1906,12 @@ clones:
 |-------|------|-------------|---------|--------------|
 | `clones` | map of `owner/name` to a local clone path, absolute or starting with `~/` | No clone is known: arming another repository's pull request prints the command to run in a checkout of it | drive-pr | The drive is armed in that clone's primary checkout, as for a pull request with no working tree: in the tree that holds the pull request, else in a new one under that repository's `gc.worktree_roots`. The clone must be a checkout of the repository its key names. Keys compare without regard to case |
 
+## `upgrade` (user file only)
+
+The standalone harness uses signed successor releases. Remove the legacy
+`upgrade:` setting from the user file when installing the standalone harness.
+See [The Jig command](README.md#the-jig-command) for the upgrade procedure.
+
 ## `gc`
 
 The resource collector reads repository declarations separately from machine

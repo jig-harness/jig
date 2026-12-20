@@ -147,7 +147,7 @@ describe.skipIf(
       { PATH: join(bare.home, "nothing") },
       bare.work,
     );
-    expectSpawnExit(ran, 0, "uninstalling without a scheduler");
+    expectSpawnExit(ran, 1, "uninstalling without a scheduler");
     expect(ran.stdout).toContain("no scheduler on this machine");
     expect(existsSync(bare.command)).toBe(false);
   }, 120_000);

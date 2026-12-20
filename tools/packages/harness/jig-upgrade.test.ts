@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import {
   chmodSync,
-  existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -33,17 +33,6 @@ import {
 } from "./jig-fixture.ts";
 import { buildName, makeRelease } from "./release.ts";
 import { releaseWith, startSuite, type Suite } from "./suite.ts";
-
-/** Polls until `found` returns a value, or the deadline passes. */
-async function until<T>(found: () => T | undefined, what: string): Promise<T> {
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    const value = found();
-    if (value !== undefined) return value;
-    await Bun.sleep(25);
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
 
 describe.skipIf(
   skipsOnWindows("file-system", "the installed files carry POSIX modes"),
@@ -192,7 +181,7 @@ describe.skipIf(
       expect(checks.find((check) => check.id === id)).toMatchObject({
         status: "pass",
       });
-    // The copy an earlier start may still read goes with the next refresh.
+    // The copy an earlier start may still read stays through an identical refresh.
     expect(readdirSync(launcherRoot(m.jigHome)).sort()).toEqual(
       [earlier, used].map((path) => basename(path)).sort(),
     );
@@ -200,8 +189,26 @@ describe.skipIf(
       await runAs(suite, m, programOf(m), ["upgrade", "--release", release]),
       0,
     );
-    expect(readdirSync(launcherRoot(m.jigHome))).toEqual([basename(used)]);
+    expect(readdirSync(launcherRoot(m.jigHome)).sort()).toEqual(
+      [earlier, used].map((path) => basename(path)).sort(),
+    );
   }, 300_000);
+
+  test("upgrade refuses a changed recorded executable and keeps the existing record", async () => {
+    const m = makeMachine(suite, "changed-program");
+    await installMachine(suite, m);
+    const before = readFileSync(m.recordFile, "utf8");
+    writeFileSync(m.agent, readFileSync(m.agent, "utf8") + "\n# changed\n");
+    const release = successor("changed-program-4", 4);
+    const ran = await runAs(suite, m, programOf(m), [
+      "upgrade",
+      "--release",
+      release,
+    ]);
+    expectSpawnExit(ran, 4);
+    expect(ran.stderr).toContain("codex");
+    expect(readFileSync(m.recordFile, "utf8")).toBe(before);
+  });
 
   test("a release signed by another key, and one with a lower sequence, are refused with the earlier set in force", async () => {
     const m = makeMachine(suite, "refused");
@@ -232,61 +239,21 @@ describe.skipIf(
     await expectEarlierSet(m, bytes);
   });
 
-  test("an upgrade interrupted before the record is renamed leaves the earlier set verified", async () => {
-    const m = makeMachine(suite, "interrupted");
+  test("an upgrade refuses a non-regular release program before changing the record", async () => {
+    const m = makeMachine(suite, "release-directory");
     await installMachine(suite, m);
     const bytes = readFileSync(m.recordFile, "utf8");
-    // The successor's program is a pipe nobody writes to: copying it blocks.
-    const release = successor("interrupted-4", 4);
-    rmSync(join(release, buildName()));
-    expectSpawnExit(
-      Bun.spawnSync(["mkfifo", join(release, buildName())], {
-        stdout: "pipe",
-        stderr: "pipe",
-      }),
-      0,
-      "making the pipe",
-    );
-    const harnessDir = join(m.jigHome, "harness");
-    const child = Bun.spawn([programOf(m), "upgrade", "--release", release], {
-      cwd: suite.checkout,
-      env: m.env,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    await until(
-      () =>
-        readdirSync(harnessDir).some((name) => name.startsWith(".staging-"))
-          ? true
-          : undefined,
-      "the upgrade to stage the release",
-    );
-    child.kill("SIGKILL");
-    await child.exited;
-    expect(child.signalCode).toBe("SIGKILL");
-    await expectEarlierSet(m, bytes);
-    // The interrupted install left its lock: the next one says so and changes nothing.
-    const lock = join(harnessDir, "install.lock");
-    expect(existsSync(lock)).toBe(true);
-    const next = successor("after-4", 4);
-    const blocked = await runAs(suite, m, programOf(m), [
+    const release = successor("release-directory-4", 4);
+    const build = join(release, buildName());
+    rmSync(build);
+    mkdirSync(build);
+    const ran = await runAs(suite, m, programOf(m), [
       "upgrade",
       "--release",
-      next,
+      release,
     ]);
-    expectSpawnExit(blocked, 1, "an upgrade over a stale lock");
-    expect(blocked.stderr).toContain("interrupted");
+    expectSpawnExit(ran, 4);
+    expect(ran.stderr).toContain("not a regular file");
     await expectEarlierSet(m, bytes);
-    rmSync(lock);
-    const finished = await runAs(suite, m, programOf(m), [
-      "upgrade",
-      "--release",
-      next,
-    ]);
-    expectSpawnExit(finished, 0, "an upgrade after the lock is removed");
-    expect(m.record().sequence).toBe(4);
-    expect(
-      readdirSync(harnessDir).filter((name) => name.startsWith(".staging-")),
-    ).toEqual([]);
   });
 });

@@ -26,7 +26,8 @@ import {
   type Place,
   readInstalled,
   runningHere,
-  stillRecorded,
+  installationRevision,
+  stillRecordedRevision,
 } from "./installed.ts";
 import { PROTOCOL } from "./manifest.ts";
 import { jigHome, recordPath } from "./record.ts";
@@ -105,24 +106,35 @@ async function refreshCommand(args: readonly string[]): Promise<number> {
     return refused(
       refuse("effect-forbidden", "a managed worker refreshes nothing"),
     );
-  const [option, bun, ...rest] = args;
+  const [revision, option, bun, ...rest] = args;
   if (
+    revision === undefined ||
     rest.length > 0 ||
     (option !== undefined && (option !== "--bun" || bun === undefined))
   )
     return refused(
-      refuse("invalid-request", `usage: jig ${REFRESH_COMMAND} [--bun <path>]`),
+      refuse(
+        "invalid-request",
+        `usage: jig ${REFRESH_COMMAND} <revision> [--bun <path>]`,
+      ),
     );
   const at = place();
   const installed = readInstalled(at);
   if (!installed.ok) return refused(installed);
+  const drifted = driftedTools(installed.value);
+  if (drifted.length > 0) return refused(drifted[0]);
   const { record } = installed.value;
+  if (installationRevision(record) !== revision)
+    return refused(
+      refuse("stale-revision", "the installation changed before the refresh"),
+    );
   const { refreshMachineFiles } = await machineFiles();
   const results = await refreshMachineFiles({
     home: installPlace().home,
     record,
+    manifest: installed.value.manifest,
     bun,
-    stillCurrent: () => stillRecorded(at, record.harness.path),
+    stillCurrent: () => stillRecordedRevision(at, revision),
   });
   print(JSON.stringify(results));
   return EXIT.done;
@@ -211,7 +223,9 @@ const COMMANDS: Readonly<
   [REFRESH_COMMAND]: refreshCommand,
   install: installCommand,
   verify: verifyCommand,
-  version: () => {
+  version: (args) => {
+    if (args.length > 0)
+      return refused(refuse("invalid-request", "usage: jig version"));
     print(`jig ${manifest.version} (protocol ${PROTOCOL})`);
     return EXIT.done;
   },
@@ -230,6 +244,8 @@ async function main(args: readonly string[]): Promise<number> {
     );
   const [name, ...rest] = args;
   if (name === undefined) return identity();
+  if (name === "stdio" && rest.length > 0 && !asksForHelp(args))
+    return refused(refuse("invalid-request", "usage: jig stdio"));
   const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
   if (command !== undefined && !asksForHelp(args)) return command(rest);
   // Help, completion, an unknown command and the verbs that manage the installation.

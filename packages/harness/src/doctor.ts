@@ -116,11 +116,18 @@ async function checksOf(at: Place, home: string): Promise<DoctorCheck[]> {
 
 /** Runs `jig doctor`: 0 when every check passes, 4 when the installed set is not the tested one, 1 when only other checks fail. */
 export async function doctorMain(
-  args: { json: boolean },
+  args: { json: boolean; components?: readonly string[] },
   at: Place,
 ): Promise<number> {
   const home = dirname(dirname(at.recordPath));
-  const checks = await checksOf(at, home);
+  const all = await checksOf(at, home);
+  const selected = args.components ?? [];
+  const checks =
+    selected.length === 0
+      ? all
+      : all.filter(
+          (check) => !check.id.startsWith("gc:") || selected.includes("gc"),
+        );
   const failed = checks.filter((check) => check.status === "fail");
   if (args.json)
     console.log(JSON.stringify({ ok: failed.length === 0, checks }, null, 2));

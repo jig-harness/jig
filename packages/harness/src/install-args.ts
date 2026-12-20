@@ -4,6 +4,7 @@ import {
   dependencyDirName,
   type Forge,
   forgeEntry,
+  type InstallationRecord,
   programEntries,
   type RequestedTool,
   requestedTool,
@@ -21,6 +22,8 @@ export interface InstallRequest {
   readonly release: string;
   /** The release signer's public key. */
   readonly key: KeySource;
+  /** The installation record an upgrade was built from, which must still be the one in force. */
+  readonly expectedRecord?: InstallationRecord;
   readonly tools: readonly RequestedTool[];
   readonly programs: { readonly git: string; readonly gh?: string };
   readonly forges: readonly Forge[];

@@ -34,6 +34,7 @@ export function upgradeRequest(
   return {
     release: args.release,
     key: { text: record.trustedKey },
+    expectedRecord: record,
     tools,
     programs: record.programs,
     forges: record.forges,
