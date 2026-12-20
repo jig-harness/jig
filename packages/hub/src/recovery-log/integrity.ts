@@ -8,6 +8,7 @@ import {
   type RecoveryEntry,
   type RecoveryEvidenceKey,
   type RecoveryFailureCode,
+  type FenceAdvance,
   type RecoveryFence,
   type RecoveryPurgeMarker,
   type RecoveryResult,
@@ -93,6 +94,20 @@ export function validFence(fence: RecoveryFence): boolean {
     validText(fence.instanceId) &&
     validCounter(fence.coordinatorFenceToken, 1) &&
     validCounter(fence.recoveryEpoch)
+  );
+}
+
+export function validAdvance(
+  expected: RecoveryFence,
+  advance: FenceAdvance,
+): boolean {
+  const { coordinatorFenceToken, recoveryEpoch } = expected;
+  return (
+    validFence(expected) &&
+    coordinatorFenceToken < Number.MAX_SAFE_INTEGER &&
+    (advance === "reconcile" ||
+      (recoveryEpoch < Number.MAX_SAFE_INTEGER &&
+        validCounter(advance.authorityGeneration, 2)))
   );
 }
 
