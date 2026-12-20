@@ -1,17 +1,12 @@
 {
-  "$comment": "How far the contract stand-in and the real storage replay each case, and the failing trace of each seeded fault beside the passing replay of the same case. Regenerate with `bun tools/formal/check-hub-replay.ts --write`. A pass proves test readiness only: no Hub request handler exists yet.",
+  "$comment": "How far the contract stand-in and the real storage replay each case, and the failing trace of each seeded fault beside the passing replay of the same case. Regenerate with `bun tools/formal/check-hub-replay.ts --write`. A pass covers the stand-in and the storage, not the request handlers of the Hub.",
   "casesSha256": "77ec245f1844bc5908c0b1e0c56264aecccf3d186e1deff38c94c8fbf9cadf18",
   "coverage": {
     "successful_launch": {
       "contract": {
-        "status": "partial",
-        "replayed": 8,
-        "total": 10,
-        "stopsAt": {
-          "step": 8,
-          "operation": "lease.release",
-          "issue": 3559
-        }
+        "status": "full",
+        "replayed": 10,
+        "total": 10
       },
       "storage": {
         "status": "partial",
@@ -92,21 +87,21 @@
     "reclaimed_attempt_number": {
       "contract": {
         "status": "partial",
-        "replayed": 2,
+        "replayed": 4,
         "total": 7,
         "stopsAt": {
-          "step": 2,
-          "operation": "lease.release",
+          "step": 4,
+          "operation": "lease.renew",
           "issue": 3559
         }
       },
       "storage": {
         "status": "partial",
-        "replayed": 2,
+        "replayed": 4,
         "total": 7,
         "stopsAt": {
-          "step": 2,
-          "operation": "lease.release",
+          "step": 4,
+          "operation": "lease.renew",
           "issue": 3559
         }
       }
@@ -147,46 +142,26 @@
     },
     "quarantine": {
       "contract": {
-        "status": "partial",
-        "replayed": 2,
-        "total": 11,
-        "stopsAt": {
-          "step": 2,
-          "operation": "restore.fence",
-          "issue": 3534
-        }
+        "status": "full",
+        "replayed": 11,
+        "total": 11
       },
       "storage": {
-        "status": "partial",
-        "replayed": 2,
-        "total": 11,
-        "stopsAt": {
-          "step": 2,
-          "operation": "restore.fence",
-          "issue": 3534
-        }
+        "status": "full",
+        "replayed": 11,
+        "total": 11
       }
     },
     "premature_restore_open": {
       "contract": {
-        "status": "partial",
-        "replayed": 2,
-        "total": 7,
-        "stopsAt": {
-          "step": 2,
-          "operation": "restore.fence",
-          "issue": 3534
-        }
+        "status": "full",
+        "replayed": 7,
+        "total": 7
       },
       "storage": {
-        "status": "partial",
-        "replayed": 2,
-        "total": 7,
-        "stopsAt": {
-          "step": 2,
-          "operation": "restore.fence",
-          "issue": 3534
-        }
+        "status": "full",
+        "replayed": 7,
+        "total": 7
       }
     },
     "competing_attempts": {
@@ -295,14 +270,9 @@
     },
     "launch_started_evidence": {
       "contract": {
-        "status": "partial",
-        "replayed": 10,
-        "total": 11,
-        "stopsAt": {
-          "step": 10,
-          "operation": "lease.release",
-          "issue": 3559
-        }
+        "status": "full",
+        "replayed": 11,
+        "total": 11
       },
       "storage": {
         "status": "partial",
@@ -357,12 +327,12 @@
     "escalate_operator_resolution": {
       "contract": {
         "status": "partial",
-        "replayed": 8,
+        "replayed": 9,
         "total": 18,
         "stopsAt": {
-          "step": 8,
-          "operation": "lease.release",
-          "issue": 3559
+          "step": 9,
+          "operation": "work.claim",
+          "issue": 3560
         }
       },
       "storage": {
@@ -378,36 +348,26 @@
     },
     "late_result_older_attempt": {
       "contract": {
-        "status": "partial",
-        "replayed": 6,
-        "total": 16,
-        "stopsAt": {
-          "step": 6,
-          "operation": "lease.release",
-          "issue": 3559
-        }
+        "status": "full",
+        "replayed": 16,
+        "total": 16
       },
       "storage": {
         "status": "partial",
-        "replayed": 6,
+        "replayed": 13,
         "total": 16,
         "stopsAt": {
-          "step": 6,
-          "operation": "lease.release",
-          "issue": 3559
+          "step": 13,
+          "operation": "effect.reconcile",
+          "issue": 3560
         }
       }
     },
     "external_write_applied": {
       "contract": {
-        "status": "partial",
-        "replayed": 6,
-        "total": 8,
-        "stopsAt": {
-          "step": 6,
-          "operation": "lease.release",
-          "issue": 3559
-        }
+        "status": "full",
+        "replayed": 8,
+        "total": 8
       },
       "storage": {
         "status": "partial",
@@ -422,14 +382,9 @@
     },
     "external_write_destination_fence": {
       "contract": {
-        "status": "partial",
-        "replayed": 11,
-        "total": 12,
-        "stopsAt": {
-          "step": 11,
-          "operation": "lease.release",
-          "issue": 3559
-        }
+        "status": "full",
+        "replayed": 12,
+        "total": 12
       },
       "storage": {
         "status": "partial",
@@ -444,14 +399,9 @@
     },
     "third_host_launch": {
       "contract": {
-        "status": "partial",
-        "replayed": 8,
-        "total": 9,
-        "stopsAt": {
-          "step": 8,
-          "operation": "lease.release",
-          "issue": 3559
-        }
+        "status": "full",
+        "replayed": 9,
+        "total": 9
       },
       "storage": {
         "status": "partial",
@@ -580,14 +530,9 @@
     },
     "escalated_then_applied": {
       "contract": {
-        "status": "partial",
-        "replayed": 9,
-        "total": 11,
-        "stopsAt": {
-          "step": 9,
-          "operation": "lease.release",
-          "issue": 3559
-        }
+        "status": "full",
+        "replayed": 11,
+        "total": 11
       },
       "storage": {
         "status": "partial",
@@ -878,6 +823,7 @@
               "code": "grant-stale"
             },
             "state": {
+              "quarantine": false,
               "grants": [
                 {
                   "host": 1,
@@ -928,6 +874,7 @@
               "invocation": 7
             },
             "state": {
+              "quarantine": false,
               "grants": [
                 {
                   "host": 1,
@@ -1073,6 +1020,7 @@
               "code": "grant-stale"
             },
             "state": {
+              "quarantine": false,
               "grants": [
                 {
                   "host": 1,
@@ -1122,6 +1070,7 @@
               "invocation": 7
             },
             "state": {
+              "quarantine": false,
               "grants": [
                 {
                   "host": 1,
@@ -1319,6 +1268,7 @@
               "code": "reconciliation-proof-invalid"
             },
             "state": {
+              "quarantine": false,
               "grants": [
                 {
                   "host": 1,
@@ -1367,6 +1317,7 @@
               "evidence": "runtime-fence"
             },
             "state": {
+              "quarantine": false,
               "grants": [
                 {
                   "host": 1,
@@ -1612,6 +1563,7 @@
               "code": "reconciliation-proof-invalid"
             },
             "state": {
+              "quarantine": false,
               "grants": [
                 {
                   "host": 1,
@@ -1658,6 +1610,7 @@
               "state": "confirmed-absent"
             },
             "state": {
+              "quarantine": false,
               "grants": [
                 {
                   "host": 1,
@@ -2274,6 +2227,7 @@
               "code": "no-reply-right"
             },
             "state": {
+              "quarantine": false,
               "grants": [
                 {
                   "host": 1,
@@ -2323,6 +2277,7 @@
               "kind": "receipt-issued"
             },
             "state": {
+              "quarantine": false,
               "grants": [
                 {
                   "host": 1,
@@ -2603,6 +2558,7 @@
               "code": "no-reply-right"
             },
             "state": {
+              "quarantine": false,
               "grants": [
                 {
                   "host": 1,
@@ -2651,6 +2607,7 @@
               "kind": "receipt-issued"
             },
             "state": {
+              "quarantine": false,
               "grants": [
                 {
                   "host": 1,
@@ -2790,6 +2747,459 @@
       ]
     },
     {
+      "fault": "restoreForgetsReservations",
+      "layer": "storage",
+      "case": "premature_restore_open",
+      "reproduce": "bun tools/formal/check-hub-replay.ts --case premature_restore_open --subject storage --fault restoreForgetsReservations",
+      "mutation": [
+        {
+          "file": "packages/hub/src/storage/recover.ts",
+          "find": "safeInteger(now + 360_000, \"minimum quarantine deadline\")",
+          "replace": "safeInteger(now + 1, \"minimum quarantine deadline\")"
+        },
+        {
+          "file": "packages/hub/src/storage/recover.ts",
+          "find": "COALESCE((SELECT max(expires_ms) FROM effect WHERE p='work'\n            AND status='reserved'),0)",
+          "replace": "0"
+        }
+      ],
+      "failing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "expected": {
+            "decision": {
+              "kind": "claimed"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "claimed"
+            }
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "expected": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          }
+        },
+        {
+          "step": 2,
+          "op": "restore.fence",
+          "expected": {
+            "decision": {
+              "kind": "ack"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "ack"
+            }
+          }
+        },
+        {
+          "step": 3,
+          "op": "restore.open",
+          "expected": {
+            "decision": {
+              "kind": "refused",
+              "code": "recovery-paused"
+            },
+            "state": {
+              "quarantine": true,
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 1
+                }
+              ],
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "reserved"
+                }
+              ]
+            },
+            "durable": {
+              "lease": {
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "reserved",
+                  "invocation": null,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch",
+                  "grantRevision": 1
+                }
+              ],
+              "targetHeldBy": null
+            },
+            "effects": {
+              "logAppends": 0,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "ack"
+            },
+            "state": {
+              "quarantine": false,
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 1
+                }
+              ],
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "reserved"
+                }
+              ]
+            },
+            "durable": {
+              "lease": {
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "reserved",
+                  "invocation": null,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch",
+                  "grantRevision": 1
+                }
+              ],
+              "targetHeldBy": null
+            },
+            "effects": {
+              "logAppends": 0,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          }
+        }
+      ],
+      "passing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "decision": {
+            "kind": "claimed"
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "decision": {
+            "kind": "reserved",
+            "reservation": 0
+          }
+        },
+        {
+          "step": 2,
+          "op": "restore.fence",
+          "decision": {
+            "kind": "ack"
+          }
+        },
+        {
+          "step": 3,
+          "op": "restore.open",
+          "decision": {
+            "kind": "refused",
+            "code": "recovery-paused"
+          }
+        },
+        {
+          "step": 4,
+          "op": "effect.abandon",
+          "decision": {
+            "kind": "abandoned"
+          }
+        },
+        {
+          "step": 5,
+          "op": "lease.release",
+          "decision": {
+            "kind": "released",
+            "exclusivityStillHeld": false
+          }
+        },
+        {
+          "step": 6,
+          "op": "restore.open",
+          "decision": {
+            "kind": "ack"
+          }
+        }
+      ]
+    },
+    {
+      "fault": "restoreHoldsNothing",
+      "layer": "storage",
+      "case": "quarantine",
+      "reproduce": "bun tools/formal/check-hub-replay.ts --case quarantine --subject storage --fault restoreHoldsNothing",
+      "mutation": [
+        {
+          "file": "packages/hub/src/storage/recover.ts",
+          "find": "if (options.reason === \"restore\" || fresh) {",
+          "replace": "if (fresh) {"
+        }
+      ],
+      "failing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "expected": {
+            "decision": {
+              "kind": "claimed"
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "claimed"
+            }
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "expected": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "reserved",
+              "reservation": 0
+            }
+          }
+        },
+        {
+          "step": 2,
+          "op": "restore.fence",
+          "expected": {
+            "decision": {
+              "kind": "ack"
+            },
+            "state": {
+              "quarantine": true,
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 1
+                }
+              ],
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "reserved"
+                }
+              ]
+            },
+            "durable": {
+              "lease": {
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "reserved",
+                  "invocation": null,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch",
+                  "grantRevision": 1
+                }
+              ],
+              "targetHeldBy": null
+            },
+            "effects": {
+              "logAppends": 0,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          },
+          "observed": {
+            "decision": {
+              "kind": "ack"
+            },
+            "state": {
+              "quarantine": false,
+              "grants": [
+                {
+                  "host": 1,
+                  "enabled": 1
+                }
+              ],
+              "lease": {
+                "attempt": 1,
+                "host": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "phase": "reserved"
+                }
+              ]
+            },
+            "durable": {
+              "lease": {
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1
+              },
+              "reservations": [
+                {
+                  "id": 0,
+                  "state": "reserved",
+                  "invocation": null,
+                  "attempt": 1,
+                  "host": 1,
+                  "effectKind": "launch",
+                  "grantRevision": 1
+                }
+              ],
+              "targetHeldBy": null
+            },
+            "effects": {
+              "logAppends": 0,
+              "receipts": 0,
+              "handoffs": 0,
+              "launches": 0
+            }
+          }
+        }
+      ],
+      "passing": [
+        {
+          "step": 0,
+          "op": "work.claim",
+          "decision": {
+            "kind": "claimed"
+          }
+        },
+        {
+          "step": 1,
+          "op": "effect.reserve",
+          "decision": {
+            "kind": "reserved",
+            "reservation": 0
+          }
+        },
+        {
+          "step": 2,
+          "op": "restore.fence",
+          "decision": {
+            "kind": "ack"
+          }
+        },
+        {
+          "step": 3,
+          "op": "effect.consume",
+          "decision": {
+            "kind": "refused",
+            "code": "quarantine-active"
+          }
+        },
+        {
+          "step": 4,
+          "op": "restore.open",
+          "decision": {
+            "kind": "refused",
+            "code": "recovery-paused"
+          }
+        },
+        {
+          "step": 5,
+          "op": "effect.abandon",
+          "decision": {
+            "kind": "abandoned"
+          }
+        },
+        {
+          "step": 6,
+          "op": "lease.release",
+          "decision": {
+            "kind": "released",
+            "exclusivityStillHeld": false
+          }
+        },
+        {
+          "step": 7,
+          "op": "restore.open",
+          "decision": {
+            "kind": "ack"
+          }
+        },
+        {
+          "step": 8,
+          "op": "work.claim",
+          "decision": {
+            "kind": "claimed"
+          }
+        },
+        {
+          "step": 9,
+          "op": "effect.reserve",
+          "decision": {
+            "kind": "reserved",
+            "reservation": 1
+          }
+        },
+        {
+          "step": 10,
+          "op": "effect.consume",
+          "decision": {
+            "kind": "admitted",
+            "invocation": 8
+          }
+        }
+      ]
+    },
+    {
       "fault": "rivalAfterExpiry",
       "layer": "model",
       "case": "rival_claims_after_expiry_with_unresolved_send",
@@ -2908,6 +3318,7 @@
               "code": "exclusivity-held"
             },
             "state": {
+              "quarantine": false,
               "grants": [
                 {
                   "host": 1,
@@ -2954,6 +3365,7 @@
               "kind": "claimed"
             },
             "state": {
+              "quarantine": false,
               "grants": [
                 {
                   "host": 1,
@@ -3198,6 +3610,7 @@
               "code": "exclusivity-held"
             },
             "state": {
+              "quarantine": false,
               "grants": [
                 {
                   "host": 1,
@@ -3243,6 +3656,7 @@
               "kind": "claimed"
             },
             "state": {
+              "quarantine": false,
               "grants": [
                 {
                   "host": 1,

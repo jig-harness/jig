@@ -75,8 +75,13 @@ export interface ReplaySubject {
   fieldGaps: readonly FieldGap[];
   /** Records this layer keeps another way than the model. */
   projections: readonly Projection[];
-  /** Owed because of the model's state before the step, never the layer's answer. */
-  owedByContext(step: ReplayStep, previous: StateSummary): Owed | undefined;
+  /** Owed because of the model's steps and state before this one, never the
+      layer's answer. */
+  owedByContext(
+    step: ReplayStep,
+    previous: StateSummary,
+    earlier: readonly ReplayStep[],
+  ): Owed | undefined;
   boundaryAt?(step: ReplayStep, previous: StateSummary): Boundary | undefined;
   open(replayCase: ReplayCase): Promise<Session>;
 }
@@ -185,6 +190,7 @@ function stopBefore(
   index: number,
   step: ReplayStep,
   previous: StateSummary,
+  earlier: readonly ReplayStep[],
 ): StepContext["rule"] | undefined {
   const rule = stepRule(subject, step);
   if (rule === undefined) {
@@ -194,7 +200,9 @@ function stopBefore(
     return undefined;
   }
   const owed =
-    rule.mode === "owed" ? rule : subject.owedByContext(step, previous);
+    rule.mode === "owed"
+      ? rule
+      : subject.owedByContext(step, previous, earlier);
   if (owed === undefined) return rule.mode === "owed" ? undefined : rule;
   run.status = "partial";
   run.stopsAt = {
@@ -269,7 +277,8 @@ export async function replayCase(
   try {
     let previous = replayCase.initial;
     for (const [index, step] of replayCase.steps.entries()) {
-      const rule = stopBefore(run, subject, index, step, previous);
+      const earlier = replayCase.steps.slice(0, index);
+      const rule = stopBefore(run, subject, index, step, previous, earlier);
       if (rule === undefined) break;
       const boundary = subject.boundaryAt?.(step, previous);
       const context: StepContext = { index, step, previous, rule, boundary };
