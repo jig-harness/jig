@@ -9,7 +9,7 @@ requests and a scoped service token for automated reads.
 
 ```sh
 jig hub work list --repo sample/widgets --json
-jig hub work show w7 --json
+jig hub work show issue:github.com:1001:12 --json
 jig hub snapshot --views inbox,health --json
 jig hub thread get w7 t4 --json
 jig hub receipt get w7 r3 --json
