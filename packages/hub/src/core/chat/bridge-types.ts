@@ -257,9 +257,9 @@ export interface ChatInteractionJournal {
     signal: AbortSignal,
   ): Awaitable<Outcome<AdmitInteractionResult, "store-unavailable">>;
   /**
-   * Persist the final outcome once (`pending -> done | refused`). Implementations
-   * must not overwrite an already-settled receipt so concurrent redeliveries
-   * never clobber a completed receipt.
+   * Persist the final outcome (`pending -> done | refused`). A `done` receipt is
+   * final. It also replaces a refusal, because the Hub recorded the request even
+   * if a concurrent redelivery was refused first.
    */
   settle(
     input: {

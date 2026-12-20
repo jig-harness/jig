@@ -24,6 +24,12 @@ const DIRECTORY_PARTITION = "directory";
 const CHAT_LINK_FAMILY = "chat-link";
 const WORK_PARTITION = "work";
 const ACTION_DESTINATION_PREFIX = "slack-action:";
+const WORK_KINDS: ReadonlySet<string> = new Set([
+  "work.retry",
+  "work.hold",
+  "work.release",
+  "work.stop",
+]);
 const DATABASE_CODES = new Set([
   "SQLITE_BUSY",
   "SQLITE_CONSTRAINT",
@@ -310,7 +316,10 @@ function settledShapeValid(settled: Partial<StoredJournalReceipt>): boolean {
   const receipt: unknown = settled.receipt;
   return (
     isJsonObject(receipt) &&
-    (receipt.kind === "work-request" || receipt.kind === "decision-answer") &&
+    (receipt.kind === "decision-answer" ||
+      (receipt.kind === "work-request" &&
+        typeof receipt.requestKind === "string" &&
+        WORK_KINDS.has(receipt.requestKind))) &&
     typeof receipt.idempotencyKey === "string" &&
     isJsonObject(receipt.receipt) &&
     typeof receipt.receipt.requestId === "string" &&
@@ -412,12 +421,13 @@ export function createSqliteInteractionJournal(
       };
       try {
         database.run(
-          "UPDATE pending_delivery SET receipt = ? WHERE p = ? AND destination = ? AND occurrence = ? AND receipt IS NULL",
+          "UPDATE pending_delivery SET receipt = ? WHERE p = ? AND destination = ? AND occurrence = ? AND (receipt IS NULL OR (? = 'done' AND json_extract(receipt, '$.status') = 'refused'))",
           [
             JSON.stringify(payload),
             WORK_PARTITION,
             destination,
             input.interactionId,
+            input.status,
           ],
         );
         return ok(undefined);

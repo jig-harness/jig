@@ -587,6 +587,51 @@ describe("OP-EXT-02 Slack bridge security and failure-handling regressions", () 
     if (!outcome.ok) expect(outcome.failure.code).toBe("unauthorized");
   });
 
+  test("a recorded request replaces the refusal of a concurrent redelivery, never the reverse", async () => {
+    const h = setupHarness();
+    const signal = new AbortController().signal;
+    const key = { workspaceId: "T1", interactionId: "I1" };
+    const admission = { ...key, payloadDigest: "d1", nowMs: 1 };
+    const receipt = {
+      kind: "work-request",
+      requestKind: "work.stop",
+      idempotencyKey: "slack:T1:I1",
+      receipt: {
+        requestId: "request-1",
+        requestRevision: 1,
+        state: "recorded",
+        recordedAtMs: 1,
+      },
+      attribution: {
+        via: "chat",
+        bridgeIdentity: "jig-chat-bridge",
+        workspaceId: "T1",
+        enterpriseId: null,
+        chatUserId: "U1",
+        forgeLogin: "alice",
+        principalId: "principal-alice",
+        interactionId: "I1",
+      },
+    } as const;
+    const refused = {
+      ...key,
+      status: "refused",
+      refusalCode: "unauthorized",
+      refusalReason: "No grant.",
+    } as const;
+    for (const journal of [h.journal, createMemoryInteractionJournal()]) {
+      await journal.admit(admission, signal);
+      await journal.settle(refused, signal);
+      await journal.settle({ ...key, status: "done", receipt }, signal);
+      await journal.settle(refused, signal);
+      const again = await journal.admit(admission, signal);
+      expect(again).toMatchObject({
+        ok: true,
+        value: { kind: "existing", record: { status: "done", receipt } },
+      });
+    }
+  });
+
   test("fails closed on a settled journal row with an incomplete receipt", async () => {
     const h = setupHarness();
     const signal = new AbortController().signal;

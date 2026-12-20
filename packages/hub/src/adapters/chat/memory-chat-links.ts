@@ -88,9 +88,16 @@ export function createMemoryInteractionJournal(): ChatInteractionJournal {
     settle(input) {
       const key = keyOf(input.workspaceId, input.interactionId);
       const existing = entries.get(key);
-      if (existing !== undefined && existing.status === "pending") {
+      if (existing === undefined || existing.status === "done")
+        return ok(undefined);
+      if (existing.status === "pending" || input.status === "done") {
+        const { workspaceId, interactionId, payloadDigest, admittedAtMs } =
+          existing;
         entries.set(key, {
-          ...existing,
+          workspaceId,
+          interactionId,
+          payloadDigest,
+          admittedAtMs,
           status: input.status,
           ...(input.receipt === undefined ? {} : { receipt: input.receipt }),
           ...(input.refusalCode === undefined

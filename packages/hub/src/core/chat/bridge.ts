@@ -361,7 +361,7 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
       {
         ok: true,
         requestId: result.receipt.requestId,
-        text: recordedReply(result, envelope.action.workId),
+        text: recordedReply(result, envelope.action),
       },
       signal,
       options.onDiagnostic,

@@ -207,6 +207,10 @@ test("a press gets the refusals of a viewer command and the same limits on its e
     expect(stopped.reply).toContain("until a person releases it");
     expect(stopped.reply).toContain(running);
     expect((await press("alice", "hold", hold)).reply).toContain(running);
+    const timed = { ...hold, holdUntilAtMs: now + 60_000 };
+    expect((await press("alice", "timed", timed)).reply).toContain(
+      "until its end time, or until someone releases it",
+    );
     expect(await press("alice", "retry", onWork("work.retry"))).toMatchObject({
       code: "work-stopped",
     });
@@ -219,12 +223,12 @@ test("a press gets the refusals of a viewer command and the same limits on its e
     expect(
       await press("alice", "elsewhere", { ...stop, workId: "work-order" }),
     ).toMatchObject({ code: "not-found" });
-    expect(fx.entries).toHaveLength(2);
+    expect(fx.entries).toHaveLength(3);
     const released = await press("alice", "free", onWork("work.release"));
     expect(released.reply).toContain("may not start at once");
     const retried = await press("alice", "again", onWork("work.retry"));
     expect(retried.reply).toContain("may not start at once");
-    expect(fx.entries).toHaveLength(4);
+    expect(fx.entries).toHaveLength(5);
   } finally {
     fx.close();
   }

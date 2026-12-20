@@ -63,12 +63,13 @@ const RECORDED_NOTES: Record<SlackWorkAction["kind"], string> = {
 /** The private reply to a person whose action the Hub recorded. */
 export function recordedReply(
   result: ChatActionReceipt,
-  workId: string,
+  action: SlackActionPayload,
 ): string {
-  const recorded = `Recorded request ${escapeSlackReply(result.receipt.requestId)} for ${escapeSlackReply(workId)}.`;
-  return result.kind === "work-request"
-    ? `${recorded} ${RECORDED_NOTES[result.requestKind]}`
-    : recorded;
+  const recorded = `Recorded request ${escapeSlackReply(result.receipt.requestId)} for ${escapeSlackReply(action.workId)}.`;
+  if (result.kind !== "work-request") return recorded;
+  return action.kind === "work.hold" && action.holdUntilAtMs !== undefined
+    ? `${recorded} The hold blocks new work until its end time, or until someone releases it. ${RUNNING}`
+    : `${recorded} ${RECORDED_NOTES[result.requestKind]}`;
 }
 
 function validToken(value: unknown): value is string {
