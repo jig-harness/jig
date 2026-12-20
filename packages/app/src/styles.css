@@ -773,6 +773,7 @@ pre.command-text { margin: 0; max-height: 320px; overflow: auto; overflow-wrap: 
   border: 1px solid var(--line);
   border-radius: 12px;
 }
+.merge-confirmation[open] { display: grid; gap: 8px; }
 .merge-confirmation::backdrop {
   background: rgb(0 0 0 / 55%);
 }

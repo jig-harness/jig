@@ -272,6 +272,12 @@ test("Chromium confirms the shown comparison and waits for GitHub proof", async 
     await page
       .getByText("In line", { exact: true })
       .waitFor({ timeout: 8_000 });
+    // A silent host turns new merges off. The waiting one can still be cancelled.
+    await ask({ ...POLL, isolated: false });
+    await page.reload();
+    await page
+      .getByRole("button", { name: "Cancel merge", exact: true })
+      .waitFor({ timeout: 8_000 });
     expect(wishKeys).toHaveLength(3);
     expect(new Set(wishKeys).size).toBe(1);
     await tick();
