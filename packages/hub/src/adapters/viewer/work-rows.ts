@@ -14,6 +14,7 @@ import {
   controlText,
   isPublished,
   repairText,
+  settledText,
   stateOf,
   time,
 } from "./attempt-facts.ts";
@@ -67,8 +68,10 @@ function reasonOf(
   const { attempt, offeredUntilMs, order, item } = work;
   const idle = attempt?.terminal !== null;
   const ended = sourceEnd(item);
+  const isSettled = work.settled !== undefined;
   return [
-    ...(ended ? [ENDED[ended]] : []),
+    ...(ended && (item.kind === "issue" || !isSettled) ? [ENDED[ended]] : []),
+    ...settledText(work),
     ...controlText(work, nowMs),
     ...attemptText(work, nowMs, hostVisible),
     ...(offeredUntilMs === undefined
@@ -77,6 +80,7 @@ function reasonOf(
     ...skippedText(work, visibleHostIds),
     ...repairText(work),
     ...(idle &&
+    !isSettled &&
     item.kind === "issue" &&
     order?.remaining === 0 &&
     !(hostVisible && isPublished(work))

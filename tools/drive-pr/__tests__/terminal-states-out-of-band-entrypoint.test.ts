@@ -412,6 +412,20 @@ describe("runCheck — the outOfBand name-pairing check reaches the real entry p
     );
   });
 
+  test("runCheck refuses an outOfBand call moved outside its dispatch branch", async () => {
+    const paths = healthyPaths();
+    const dispatch = "  if (bump.code === DRIVE_HELD_ELSEWHERE_EXIT) {";
+    expect(healthyDriveStatusSource).toContain(dispatch);
+    paths.driveStatusTsSource = fixture(
+      "unanchored-drive-status-source.ts",
+      healthyDriveStatusSource.replace(
+        dispatch,
+        `${dispatch}\n    return 0;\n  } else {`,
+      ),
+    );
+    await withSeams(paths, async () => expect(await runCheck()).toBe(1));
+  });
+
   test("an outOfBand() call NAME swapped to the wrong sibling state fails runCheck(), even though its enclosing comparison branch is unchanged", async () => {
     const paths = healthyPaths();
     paths.driveStatusTsSource = fixture(

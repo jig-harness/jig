@@ -404,7 +404,15 @@ export class GitHubDoor {
   ): Promise<string> {
     const path = `${repoPath(repo)}/issues/${integer(number)}/comments`;
     const answer = record(await this.#call("POST", path, { body }));
-    return commentUrl(answer?.html_url, repo, number);
+    const url = typeof answer?.html_url === "string" ? answer.html_url : "";
+    const item = url.slice(0, url.lastIndexOf("#")).toLowerCase();
+    const base = `https://github.com/${repo.toLowerCase()}`;
+    if (
+      !/#issuecomment-\d+$/.test(url) ||
+      (item !== `${base}/issues/${number}` && item !== `${base}/pull/${number}`)
+    )
+      throw new GitHubError("invalid", { uncertain: true });
+    return url;
   }
 
   /** Adds one assignee; GitHub ignores a login it cannot assign, so read the reply. */

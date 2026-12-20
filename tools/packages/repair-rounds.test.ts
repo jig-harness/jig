@@ -23,6 +23,7 @@ import {
   provisionAnchor,
   withProgram,
 } from "./hub-program-install.ts";
+import { openTracker } from "./after-merge-forge.ts";
 import { openReview, type Review } from "./repair-rounds-forge.ts";
 
 const SLOW = 420_000;
@@ -57,6 +58,7 @@ function plan(
     patch: "a.patch",
     "pr-draft": "pr.json",
     "review-reply": "replies.json",
+    "followup-verdict": "verdict.json",
   };
   const kinds = Object.keys(artifacts);
   planAgent(suite, {
@@ -418,6 +420,52 @@ test.skipIf(isSkipped)(
       },
       { approval: false, resolveThreads: [REPO] },
     );
+  },
+  SLOW,
+);
+
+test.skipIf(isSkipped)(
+  "end a round when its pull request is merged, and follow the merge up",
+  async () => {
+    await withPull(async (world, serve) => {
+      const { forge, review, apis } = world;
+      await serve(async () => {
+        planRepair(world, "The sample, too late.\n", true);
+        review.check("FAILURE");
+        await world.tell();
+        await agentEvent(suite, "staying");
+        await world.says("Repairing: round 1 of 5 is running");
+
+        // A person merges it as it is. The round ends and changes nothing.
+        const tracker = openTracker(forge, REPO);
+        tracker.open(ISSUE);
+        const mergeSha = tracker.merge(41, "squash");
+        const merged = { ...review.read(), ...tracker.read(41), number: 41 };
+        apis.showPull(() => merged);
+        // The first three follow-ups hand over nothing that can be used.
+        plan({}, {}, false);
+        await world.tell();
+        await world.says("a person takes over or retries");
+        expect(world.attempts(PULL)).toHaveLength(4);
+        expect(world.proposals()).toEqual([]);
+        expect(forge.pushes).toBe(1);
+        expect(tracker.writes).toBe(0);
+
+        const settledArms = ["tracker", "deferrals"].map((armId) => ({
+          armId,
+          status: "settled",
+        }));
+        const verdict = { mergeSha, settledArms, summary: "It is there." };
+        plan({ "followup-verdict": JSON.stringify(verdict) }, {}, false);
+        await world.control("retry", PULL);
+        await world.approveRound();
+        await world.says("Its follow-up is done");
+        expect(world.attempts(PULL)).toHaveLength(5);
+        expect(world.attempts(PULL).at(-1)).toBe("completed");
+        expect(tracker.issue(ISSUE).comments).toEqual(["It is there."]);
+        expect(tracker.writes).toBe(1);
+      });
+    });
   },
   SLOW,
 );

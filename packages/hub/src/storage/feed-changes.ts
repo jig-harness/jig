@@ -65,11 +65,11 @@ export function feedChangeOf(
     unlinked.set(workId, [...(unlinked.get(workId) ?? []), peer]);
   }
 
-  /** An admitted launch says which model runs. A push that is asked for ends
-   * the wait for approval, and a pull request that was opened links two items.
-   * No other step of an effect shows. */
+  /** An admitted launch says which model runs. The first write that is asked
+   * for ends the wait for approval, and a pull request that was opened links two
+   * items. No other step of an effect shows. */
   function effect({ before, after }: RowWrite, row: StoredCells) {
-    const asked = row.effect_kind === "git.push" && !before;
+    const asked = row.effect_kind !== "launch" && !before;
     const opened =
       row.effect_kind === "forge.write" &&
       ["confirmed-applied", "operator-resolved"].includes(
@@ -101,9 +101,12 @@ export function feedChangeOf(
         if (moved(write, ORDER_COLUMNS)) work.add(String(row.work_id));
         break;
       case "offer":
-      case "attempt":
-        work.add(String(row.work_id));
+      case "attempt": {
+        // The row of an issue tells of work on the pull request it led to.
+        const workId = String(row.work_id);
+        (workId.startsWith("pull:") ? items : work).add(workId);
         break;
+      }
       case "effect":
         effect(write, row);
         break;

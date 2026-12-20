@@ -89,7 +89,10 @@ function inMergeQueue(status: MergeStatus): boolean {
 }
 
 /** Where the work runs, in the words of the bar above its title. */
-function hostText(row: ViewerRowUpdate, state: LiveState): string | undefined {
+export function hostText(
+  row: ViewerRowUpdate,
+  state: LiveState,
+): string | undefined {
   if (!row.hostId) return undefined;
   const host = visibleHosts(state).find(({ hostId }) => hostId === row.hostId);
   return host?.displayName ?? "On a host";
