@@ -280,24 +280,31 @@ function outputProblems(
   return problems;
 }
 
-/** A generated-tree marker is itself an output and declares every file under
- * its directory. Keep the marker when missing so validation reports it. */
+/** The directory declared by a generated-tree marker, if this is one. */
+export function generatedTreeDirectory(output: string): string | undefined {
+  const path = slashes(output);
+  if (
+    !path.endsWith("/.generated-tree") ||
+    isAbsolute(output) ||
+    posix.isAbsolute(path) ||
+    path.split("/").includes("..")
+  )
+    return undefined;
+  return posix.dirname(posix.normalize(path));
+}
+
+/** Include the marker even if it is missing, so validation reports it. */
 function expandOutputs(outputs: string[], files: string[]): string[] {
   return outputs.flatMap((output) => {
-    const path = slashes(output);
-    if (
-      !path.endsWith("/.generated-tree") ||
-      isAbsolute(output) ||
-      posix.isAbsolute(path) ||
-      path.split("/").includes("..")
-    )
-      return [output];
-    const marker = posix.normalize(path);
-    const directory = `${posix.dirname(marker)}/`;
-    const members = files.filter(
-      (file) => file.startsWith(directory) && file !== marker,
-    );
-    return [output, ...members];
+    const directory = generatedTreeDirectory(output);
+    if (directory === undefined) return [output];
+    const marker = posix.normalize(slashes(output));
+    return [
+      output,
+      ...files.filter(
+        (file) => file.startsWith(`${directory}/`) && file !== marker,
+      ),
+    ];
   });
 }
 

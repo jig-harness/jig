@@ -4,7 +4,8 @@
 // (scripts/trace-reads.ts) holds the model to what the check is seen to read.
 //
 // A check's inputs are the union of:
-//   * its entry's declared `source` globs and its `outputs`;
+//   * its entry's declared `source` globs and its `outputs`, including trees
+//     declared through a generated-tree marker;
 //   * its code: every repository file the check command names, the files
 //     they reach through relative imports (static, re-exports and literal
 //     dynamic imports), and every file beside each of them, so a sibling a
@@ -21,6 +22,8 @@
 import { posix } from "node:path";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+
+import { generatedTreeDirectory } from "../modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts";
 
 /** What a tree holds at a path. */
 export type Kind = "file" | "link" | "dir" | "other";
@@ -462,6 +465,10 @@ export function checkInputs(
   const check = (entries[0] as ModelEntry).check;
   const globs = entries.flatMap((entry) => entry.source.map(normal));
   const paths = new Set(entries.flatMap((entry) => entry.outputs.map(normal)));
+  for (const path of paths) {
+    const directory = generatedTreeDirectory(path);
+    if (directory !== undefined) globs.push(`${directory}/**`);
+  }
   const listed = new Set<string>([""]);
   try {
     const named = commandPaths(tree, check);

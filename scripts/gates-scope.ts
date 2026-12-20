@@ -89,6 +89,8 @@ export const ROUTING_ENTRIES: readonly string[] = [
 export const ALWAYS_RUN: Readonly<Record<string, string>> = {
   "bun tools/formal/check-formal.ts --check":
     "runs Lake, which reads through io_uring",
+  "bun tools/design/hub-freeze-inputs.ts":
+    "reads the repository paths named by the reviewed contract input set",
   "bun tools/protocol/generate.ts --check":
     "reads the stable chapters at the merge base and the branch's change notes through git",
   "bun tools/formal/check-hub-replay.ts":
