@@ -10,6 +10,8 @@ import type { SourcesConfig } from "../../packages/hub/src/program/sources-confi
 import { until } from "./hub-sources-fixture.ts";
 
 const MINUTE_MS = 60_000;
+/** The entries the stand-in puts on one page. */
+const PAGE = 3;
 const SOURCES: SourcesConfig = {
   registries: [],
   checkpointKeys: [],
@@ -62,12 +64,17 @@ function repairOver(entries: () => readonly Entry[]) {
         retried.push(new URL(url).pathname.split("/").at(-2) ?? "");
         return new Response(null, { status: 202 });
       }
-      const rows = entries().map(
+      const all = entries();
+      const from = Number(new URL(url).searchParams.get("cursor") ?? 0);
+      const rows = all.slice(from, from + PAGE).map(
         ({ id, minutesAgo, status = 200, guid = `guid-${id}` }) =>
           `{"id":${id},"guid":"${guid}","repository_id":1001,"redelivery":false,
             "status_code":${status},"delivered_at":"${Temporal.Instant.fromEpochMilliseconds(startedAtMs - minutesAgo * MINUTE_MS)}"}`,
       );
-      return new Response(`[${rows.join(",")}]`);
+      const next = `<https://api.github.com/app/hook/deliveries?cursor=${from + PAGE}>; rel="next"`;
+      return new Response(`[${rows.join(",")}]`, {
+        headers: from + PAGE < all.length ? { link: next } : {},
+      });
     },
   });
   const repair = startDeliveryRepair({
@@ -113,10 +120,10 @@ test("a delivery is sent again though older entries are out of order", async () 
     { id: "0", minutesAgo: 90 },
     { id: "4", minutesAgo: 11, status: 503 },
     { id: "2", minutesAgo: 20.1 },
-    { id: "1", minutesAgo: 20 },
+    { id: "1", minutesAgo: 20, status: 503 },
   ]);
   await repair.settled();
-  expect(repair.retried).toEqual(["4", "3"]);
+  expect(repair.retried).toEqual(["1", "4", "3"]);
   expect(repair.faults).toEqual([]);
 });
 
