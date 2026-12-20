@@ -533,6 +533,8 @@ export function runScript(
      * `--git-common-dir` (one no other test's writes have touched) passes
      * its own throwaway repo instead. */
     cwd?: string;
+    /** What starts the script in place of its own file. */
+    start?: string[];
   } = {},
 ) {
   const env: Record<string, string> = {
@@ -581,12 +583,16 @@ export function runScript(
       // what a test staging that condition is asking for.
     }
   }
-  const r = spawnSync(process.execPath, [join(SCRIPTS, script), ...args], {
-    encoding: "utf8",
-    cwd: opts.cwd ?? repoDir,
-    input: opts.stdin,
-    env,
-  });
+  const r = spawnSync(
+    process.execPath,
+    [...(opts.start ?? [join(SCRIPTS, script)]), ...args],
+    {
+      encoding: "utf8",
+      cwd: opts.cwd ?? repoDir,
+      input: opts.stdin,
+      env,
+    },
+  );
   return {
     code: r.status ?? -1,
     stdout: r.stdout ?? "",
