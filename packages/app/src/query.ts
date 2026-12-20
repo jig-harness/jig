@@ -93,7 +93,9 @@ export const namedOrders = [
 /** The repositories of the work this viewer can see now. */
 export function visibleRepositories(state: LiveState): string[] {
   const rows = [...(state.view?.rows.values() ?? [])];
-  return [...new Set(rows.map(({ repoId }) => repoId))].sort();
+  return [...new Set(rows.map(({ repoId }) => repoId))].sort((a, b) =>
+    a.localeCompare(b),
+  );
 }
 
 export function withTieBreak(

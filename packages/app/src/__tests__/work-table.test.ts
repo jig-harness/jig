@@ -50,13 +50,13 @@ test("a line tells no priority from one the tracker does not state", () => {
 
 test("a line invents no diff, comments or host the Hub did not send", () => {
   expect([cell(issue, "diff"), cell(issue, "comments")]).toEqual(["—", "—"]);
-  expect(cell(issue, "updated")).toBe("17 min ago");
+  expect(cell(issue, "updated")).toBe("Updated 17 min ago");
   const named = line(issue, new Map([["host-1", "Cedar"]]));
   expect(named.querySelector(".record-updated small")?.textContent).toBe(
     "Cedar",
   );
   const pull = { ...ready, additions: 14, deletions: 4, commentCount: 1 };
-  expect(cell(pull, "diff")).toBe("+14 −4");
+  expect(cell(pull, "diff")).toBe("Lines changed +14 −4");
   // How many threads are open is a separate fact, and it did not come.
   expect(cell(pull, "comments")).toBe("1 comment? open");
 });
@@ -183,6 +183,24 @@ test("an order of one's own does not pass for a named one", async () => {
   list.dispose();
 });
 
+test("the repository in the bar applies alone, whatever Filters names", async () => {
+  const { list, asked } = await openList();
+  const form = list.root.querySelector("form");
+  const named = [...list.root.querySelectorAll("label")]
+    .find(({ textContent }) => textContent === "Repositories")
+    ?.querySelector("textarea");
+  const repository = list.root.querySelector<HTMLSelectElement>(
+    "[aria-label='Repository']",
+  );
+  if (!form || !named || !repository) throw new Error("No form");
+  named.value = "example/other";
+  form.requestSubmit();
+  expect(asked.at(-1)?.filter?.repoIds).toEqual(["example/other"]);
+  choose(repository, "example/app");
+  expect(asked.at(-1)?.filter?.repoIds).toEqual(["example/app"]);
+  list.dispose();
+});
+
 test("what is chosen while the Hub is away is asked once it is back", async () => {
   const { fixture, list, asked } = await openList();
   list.update(fixture.set({ phase: "offline" }), undefined);
@@ -260,7 +278,11 @@ test("the tabs count what waits, and only Work is left without feeds", () => {
   ]);
   expect(
     frame.root.querySelector("nav [aria-current]")?.getAttribute("href"),
-  ).toBe("#merge/w7");
+  ).toBe("#merge");
+  // The other list opens at the same item.
+  expect(frame.root.querySelector("nav a")?.getAttribute("href")).toBe(
+    "#work/w7",
+  );
   const account = frame.root.querySelector("[aria-label='Account']");
   expect(account?.getAttribute("href")).toBe("#account");
   frame.update({
@@ -296,7 +318,7 @@ test("a line that grows older keeps the focus on its links", async () => {
   first?.focus();
   list.update(fixture.set({ now: NOW + 120_000 }), undefined, true);
   expect(list.root.querySelector(".record-updated")?.textContent).toBe(
-    "19 min ago",
+    "Updated 19 min ago",
   );
   expect(page()).not.toBe(first);
   expect(document.activeElement).toBe(page());

@@ -105,16 +105,25 @@ export class Frame {
         // The words are for those who do not see where the number stands.
         count.replaceChildren(String(number), h("span", "sr-only", words));
     }
-    const record = shown === "work" || shown === "merge" ? workId : undefined;
-    for (const name of ["work", "merge"] as const) {
-      const tab = this.#tabs.get(name);
-      if (tab) tab.node.href = relayHref(name, record);
-    }
+    this.#linkLists(shown, workId);
     this.find.hidden = listed;
     setCurrent(this.#account, section === "account");
     const text = phaseText[phase];
     if (this.#phase.textContent !== text) this.#phase.textContent = text;
     this.#phase.dataset.phase = phase;
+  }
+
+  /** Each list opens the item that stands open in the other one. The tab of the
+   * list itself leads back to it. */
+  #linkLists(shown: string, workId: string | undefined): void {
+    for (const [name, other] of [
+      ["work", "merge"],
+      ["merge", "work"],
+    ] as const) {
+      const tab = this.#tabs.get(name);
+      if (tab)
+        tab.node.href = relayHref(name, shown === other ? workId : undefined);
+    }
   }
 }
 

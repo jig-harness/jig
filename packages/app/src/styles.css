@@ -90,7 +90,7 @@ code, kbd, .mono { font-family: var(--mono); font-size: 0.86em; }
 kbd { color: var(--muted); font-size: 0.76em; font-weight: normal; }
 small { font-size: 11.5px; font-weight: 500; }
 .icon { flex: 0 0 auto; }
-.sr-only {
+.sr-only, .updated-word {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -593,8 +593,8 @@ pre.command-text { margin: 0; max-height: 320px; overflow: auto; overflow-wrap: 
   .record-comments { grid-area: 3 / 1; }
   .record-columns > .none { display: none; }
   .record-diff { grid-area: 3 / 2; text-align: end; }
-  .record-updated { grid-column: 1 / -1; display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
-  .record-updated::before { content: "Updated"; margin-inline-end: 4px; }
+  .record-updated { grid-column: 1 / -1; display: flex; color: var(--muted); font-size: 12px; }
+  .updated-word { position: static; width: auto; height: auto; clip-path: none; white-space: pre; }
   .record-updated small { margin-inline-start: auto; }
   .quick-link { padding: 11px 8px; }
   .quick-link .icon:last-child { display: none; }

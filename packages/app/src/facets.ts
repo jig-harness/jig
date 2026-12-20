@@ -373,13 +373,13 @@ export function makeFacets(
     error.hidden = !message;
   };
   const readScope = (filter: WorkListFilter) => {
-    const repoIds = lines(repos.value.toLowerCase(), "Repositories", 100, 200);
+    // The repository in the bar is the one that applies while it is chosen.
+    const repoIds = repository.value
+      ? [repository.value]
+      : lines(repos.value.toLowerCase(), "Repositories", 100, 200);
     if (repoIds.some((repo) => !/^[a-z0-9._-]+\/[a-z0-9._-]+$/.test(repo))) {
       throw new FilterError("Enter repositories as owner/repo.");
     }
-    // One repository from the list above counts with those named here.
-    if (repository.value && !repoIds.includes(repository.value))
-      repoIds.push(repository.value);
     const hostIds = [...hosts.selectedOptions].map(({ value }) => value);
     if (hostIds.length > 20) throw new FilterError("Select up to 20 hosts.");
     if (repoIds.length) filter.repoIds = repoIds;
@@ -433,8 +433,7 @@ export function makeFacets(
     try {
       const filter = lookupFilter(query.value);
       // What stands open in the bar itself needs no count.
-      const open =
-        Object.keys(filter).length + (repository.value && !repos.value ? 1 : 0);
+      const open = Object.keys(filter).length + (repository.value ? 1 : 0);
       readScope(filter);
       readPeople(filter);
       readStates(filter);

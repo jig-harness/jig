@@ -44,6 +44,7 @@ function diffCell(row: ViewerRowUpdate): HTMLElement {
   return h(
     "span",
     "record-diff",
+    h("span", "sr-only", "Lines changed "),
     h(
       "code",
       "",
@@ -113,6 +114,7 @@ export function tableRow(
   const updated = h(
     "span",
     "record-updated",
+    h("span", "updated-word", "Updated "),
     `${age(row.updatedAtMs, now)} ago`,
   );
   const host = row.hostId && hosts.get(row.hostId);
