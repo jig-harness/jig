@@ -220,6 +220,17 @@ identifiers and complete reply in one source partition decision,
 including an outcome when every observation was stale. Replaying a
 confirmed append after a crash must restore that exact outcome.
 
+Compare an observation with the stored one at the same source revision
+by its canonical content, leaving out `observedAtMs`: a later re-read
+of an unchanged revision is a repeat. Compare the coverage a connector
+claims, never the coverage the hub stores after a dispute.
+Recognise a repeat before checking history, because the retained
+history can already hold corrections that the replayed revision
+predates. A repeat changes nothing and counts in `ignoredStaleCount`;
+the other observations in the batch are still recorded. Different
+content at an equal revision rejects the whole batch with
+`409 stale-revision`.
+
 For [delivery history](catalog-identity-and-sources.md#delivery-history),
 apply the outer source fence before folding inner events. Key them by
 canonical source, target and event ID. Check that the event kind and
