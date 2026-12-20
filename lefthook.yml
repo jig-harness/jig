@@ -124,8 +124,10 @@ pre-push:
     # commands above ran still stops the push. Armed only by guarded-push.ts
     # (DRIVE_PR_HOLD_RECHECK_PR), so an ordinary push skips it before bun
     # starts. It runs through the harness's `skill` command so the publication
-    # guard is installed and re-proves the destination. It must stay the last
+    # guard is installed and re-proves the destination. The harness starts with
+    # no Bun variable set, and some terminals set the crash reporting one, so it
+    # is taken away. It must stay the last
     # command.
     push-hold-recheck:
       priority: 2
-      run: '[ -z "${DRIVE_PR_HOLD_RECHECK_PR+x}" ] && exit 0; bun --no-env-file --config=plugin/runtime/bunfig.toml packages/harness/src/main.ts skill drive-pr push-hold-recheck'
+      run: '[ -z "${DRIVE_PR_HOLD_RECHECK_PR+x}" ] && exit 0; env -u BUN_ENABLE_CRASH_REPORTING bun --no-env-file --config=plugin/runtime/bunfig.toml packages/harness/src/main.ts skill drive-pr push-hold-recheck'
