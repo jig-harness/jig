@@ -8,7 +8,7 @@ import {
   type HostSigner,
   type HubClient,
   randomId,
-} from "../enrollment/hub-client.ts";
+} from "@jig/protocol/hub-client";
 
 /** `signer` is asked for each request, because a rotation replaces the key. */
 export function hubResults(client: HubClient, signer: () => HostSigner) {

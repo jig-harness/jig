@@ -449,3 +449,65 @@ describe("a whole scan", () => {
     ]);
   });
 });
+
+describe("a connector's whole scan", () => {
+  const enumerate = (reads: Reads, present: readonly number[]) => {
+    const scan = {
+      ...SCAN,
+      scanBoundaryId: "connector-scan",
+      grantRevision: 4,
+    };
+    const { storage } = reads;
+    expect(
+      storage.startInventoryScan({ ...scan, nowMs: CLOCK_MS }),
+    ).toMatchObject({ ok: true });
+    expect(
+      storage.recordInventoryPage({
+        ...scan,
+        pageSeq: 1,
+        totalPages: 1,
+        complete: true,
+        presentIds: present.map(String),
+        nowMs: CLOCK_MS,
+      }),
+    ).toMatchObject({ ok: true });
+    return { ...scan, pages: 1 };
+  };
+
+  test("loses only the rows the Hub's own read finds absent", async () => {
+    using reads = await openReads();
+    await withPulls(reads, [1, 2, 3]);
+    const known = direct(reads).length;
+    const scan = enumerate(reads, [1]);
+    expect(rows(reads)).toEqual({
+      1: "current",
+      2: "stale-unverified",
+      3: "stale-unverified",
+    });
+    reads.answer("JigPull", ({ variables }) =>
+      variables.number === 2
+        ? absentPull
+        : pullAnswer({ number: variables.number }),
+    );
+    await reads.scanner.confirmMissing(scan);
+    expect(rows(reads)).toEqual({ 1: "current", 3: "current" });
+    expect(direct(reads).slice(known)).toEqual([2, 3]);
+  });
+
+  test("of a source this Hub cannot read loses nothing", async () => {
+    using reads = await openReads();
+    await withPulls(reads, [1, 2]);
+    const known = direct(reads).length;
+    const scan = enumerate(reads, [1]);
+    await reads.bindings.transfer(repositorySubject(REPO_ID), {
+      fromInstanceId: "test-hub",
+      toInstanceId: "other-hub",
+      expectedGeneration: 1,
+      unresolvedSends: 0,
+      drained: true,
+    });
+    await reads.scanner.confirmMissing(scan);
+    expect(rows(reads)).toEqual({ 1: "current", 2: "stale-unverified" });
+    expect(direct(reads)).toHaveLength(known);
+  });
+});

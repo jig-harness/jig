@@ -274,6 +274,10 @@ bun --no-env-file --no-install main.js approve hub.json "<code>" \
   --encryption-key-fingerprint "sha256:<encryption key>" --owner-eligible
 ```
 
+A host that only reports about sources joins with `--role integration` and is
+approved without `--owner-eligible`, as
+[private connectors](#private-connectors) describes.
+
 A code lives ten minutes, and five mismatched fingerprints end it. The host
 then holds its enrollment in a private file below `~/.jig/dispatcher/`.
 
@@ -1131,8 +1135,9 @@ refusal.
 - An issue that moves to another visible team leaves a `stale-unverified` row
   in the old team. The Hub reads it again every hour, and only a scan that finds
   the issue in no visible team removes it.
-- The last page of a scan marks every row it missed in one transaction, however
-  many there are.
+- One write settles at most 200 of the rows a whole scan missed. The rest
+  follow right after it, so a page read in between can still show some of them
+  as current.
 
 The [installed walkthrough](../../tools/packages/hub-sources-program.test.ts)
 sends signed, forged and repeated deliveries to the installed Hub, ends it
@@ -1143,6 +1148,136 @@ HTTP to a running Hub over real storage. The
 [fact](../../tools/packages/hub-source-facts.test.ts) and
 [scan](../../tools/packages/hub-inventory-scan.test.ts) suites script what the
 sources answer.
+
+## Private connectors
+
+Some sources cannot send webhooks to the Hub, or cannot be reached from it. A
+[private connector](../integration/README.md) runs beside such a source and
+reports what it reads there. A report is a hint, like a webhook: it never
+authorizes work, and it never overrides what the Hub has read itself. Where the
+Hub can read the source, a report makes it do so. Where it cannot, the item
+shows what the connector said, marked as unconfirmed.
+
+### Enrolling a connector
+
+A connector joins as any host does, with a role and a scope of its own. The
+scope names each source, what the connector may say about it and nothing else:
+
+```json
+{
+  "repositories": [],
+  "queues": [],
+  "sourceBindings": [
+    {
+      "sourceInstanceId": "tracker.example",
+      "scope": "engineering",
+      "factFamilies": ["tracker", "inventory"],
+      "trackerFactFamilies": ["issue-state", "assignee", "labels", "links"]
+    },
+    {
+      "sourceInstanceId": "forge.example",
+      "scope": "acme/app",
+      "factFamilies": ["forge", "ci"],
+      "ciProviders": ["buildkite"]
+    }
+  ]
+}
+```
+
+```sh
+bun --no-env-file --no-install main.js join --hub https://hub.example \
+  --instance hub --fingerprint "sha256:<hub key fingerprint>" \
+  --role integration --scope scope.json --label connector
+```
+
+- **`scope`** is the repository's present `owner/name`, or the namespace the
+  Hub keeps the tracker's issues under: the team ID for Linear, the repository
+  ID for GitHub issues.
+- **`inventory`** lets the connector list a whole scope, next to the family it
+  lists.
+- **One connector for each source.** The Hub refuses a join or a grant with
+  `host-conflict` when another enrolled connector already reports the same
+  facts of the same scope. Revoke that one first, or change its grant.
+- **The credential reaches nothing else.** A work claim, an effect, a launch or
+  a write to a source is refused with `outside-scope`.
+
+`grant hub.json <host> --scope <file>` changes what it may report, and takes
+effect for a batch that is already on its way: the Hub checks the grant again
+in the transaction that stores the batch, and refuses it with `grant-stale`.
+
+### Configuring connectors
+
+Enrolling is enough for a tracker. `connectors` in `hub.json` names what else
+the Hub has to know. The whole part and each of its fields are optional:
+
+```json
+"connectors": {
+  "repositories": [
+    {
+      "sourceInstanceId": "forge.example",
+      "repositoryId": "1001",
+      "name": "acme/app",
+      "formerNames": ["acme/old-app"]
+    }
+  ],
+  "snapshotKeys": [
+    {
+      "providerId": "tracker-vendor",
+      "sourceInstanceId": "tracker.example",
+      "publicKey": "<Ed25519 public key, base64url>"
+    }
+  ]
+}
+```
+
+- **`repositories`** gives the stable ID of each repository that only a
+  connector reads. Reports about one the Hub does not know are refused. Those
+  under `sources.github` are known already as `github.com` and are not repeated.
+  A report may still use one of the `formerNames`. A grant may not.
+- **`snapshotKeys`** pins the key of a provider that signs whole inventories. It
+  is a public key, so it stands in the file itself.
+
+### What a connector's request does
+
+`createSourceIntakeHandlers` and `createInventoryIntakeHandlers` serve the host
+listener. Every request is one transaction of the recovered storage, which
+keeps the complete reply under the host's ID and the request's key. So a
+connector that was killed before it saw the reply sends the same request again
+and gets the same reply, also from the Hub's next process. The same key with
+other content is refused with `key-reused`. A new signing key changes nothing
+about this.
+
+The first report of an approved source [adds its partition](#adding-a-partition).
+After a report is stored, the work partition hears of it, and the
+[schedule](#what-the-hub-schedules) reads the item if the Hub reads that source.
+Webhooks and reports wake the same reader, so those that arrive together lead to
+one read.
+
+A connector's inventory has the rules of the Hub's own
+[scan](#finding-deleted-items), with a boundary the Hub issues for 15 minutes.
+A missing page or an expired boundary changes no row, and a repeated request
+for the boundary returns the first one with its first expiry. When the last
+page has arrived, the rows the scan missed are marked unverified, up to 200 in
+one write and the rest right after it or at the next start. A scan that began
+before another one of the same scope and ended after it changes no row. A row
+is removed only in one of two ways:
+
+- The Hub reads the item itself and finds it absent. It asks about the missed
+  rows when the scan ends, and every five minutes while the boundary lives about
+  those it could not read. A later whole scan of the scope ends this.
+- The last page carries a snapshot of the whole scope, taken after the scan began
+  and signed with a key in `snapshotKeys`. The provider's clock must not be
+  behind the Hub's, or the Hub refuses the snapshot.
+
+Without either, the rows stay marked for a person to settle.
+
+The [connector suite](../../tools/packages/hub-connector.test.ts) sends signed
+requests of an enrolled connector to a running Hub. The
+[restart suite](../../tools/packages/integration-hub.test.ts) kills the
+installed poller on either side of the reply of a Hub in the test process. The
+[installed walkthrough](../../tools/packages/hub-connector-program.test.ts)
+runs the installed Hub on PostgreSQL and sends it requests through the poller's
+transport, without the poller itself.
 
 ## Independent Hub recovery log
 

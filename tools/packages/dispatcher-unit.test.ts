@@ -18,7 +18,7 @@ import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   EnrollmentFailure,
   HubRefusal,
-} from "../../packages/dispatcher/src/enrollment/failure.ts";
+} from "../../packages/protocol/src/enrollment-failure.ts";
 import { parseHostConfig } from "../../packages/dispatcher/src/host/config.ts";
 import type { Grant, Renewal } from "../../packages/dispatcher/src/host/hub.ts";
 import { readOpenIssue } from "../../packages/dispatcher/src/host/issue.ts";

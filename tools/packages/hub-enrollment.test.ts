@@ -4,7 +4,7 @@ import { readFileSync, statSync } from "node:fs";
 import { createPrivateKey } from "node:crypto";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { createHubClient } from "../../packages/dispatcher/src/enrollment/hub-client.ts";
+import { createHubClient } from "../../packages/protocol/src/hub-client.ts";
 import { joinHub } from "../../packages/dispatcher/src/enrollment/join.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import {

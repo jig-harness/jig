@@ -6,12 +6,12 @@ import { expect, test } from "bun:test";
 import { copyFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  type HubStorage,
-  openHubStorage,
+  type RecoveredHubStorage,
   recoverHubStorage,
   type SourceObservation,
 } from "../../packages/hub/src/storage/index.ts";
-import { accepted, fixture } from "./hub-storage-fixture.ts";
+import { submit } from "./hub-connector-fixture.ts";
+import { accepted } from "./hub-storage-fixture.ts";
 import {
   approvedBy,
   issue,
@@ -23,7 +23,6 @@ import {
   pullHint,
   pullRead,
   readCommit,
-  readNow,
   sha,
 } from "./hub-storage-read-fixture.ts";
 import { open, recoveryFixture } from "./hub-storage-recovery-fixture.ts";
@@ -31,18 +30,33 @@ import { open, recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 const stale = { ok: false, code: "stale-evidence" } as const;
 const REQUIREMENTS = `sha256:${"e".repeat(64)}`;
 
-function report(store: HubStorage, observation: SourceObservation) {
-  return store.recordConnectorBatch([observation], () => undefined, {
-    credentialId: "reader",
-    recordedAtMs: 1_000,
-  });
-}
+const report = (
+  store: RecoveredHubStorage,
+  ...observations: SourceObservation[]
+) => submit(store, observations);
 
-function reported(store: HubStorage, observation: SourceObservation) {
-  expect(report(store, observation)).toMatchObject({
+async function reported(
+  store: RecoveredHubStorage,
+  observation: SourceObservation,
+) {
+  expect(await report(store, observation)).toMatchObject({
     ok: true,
     payload: { acceptedCount: 1 },
   });
+}
+
+/** Capture and commit at once: a read nothing interrupted. */
+async function readNow(
+  store: RecoveredHubStorage,
+  target: typeof pull,
+  reads: Parameters<typeof readCommit>[1],
+  rest?: Parameters<typeof readCommit>[2],
+) {
+  expect(
+    await store.recordTrustedRead(
+      readCommit(store.captureSourceTarget(target), reads, rest),
+    ),
+  ).toEqual(accepted);
 }
 
 const approvalHint = (reviews: readonly string[], sourceRevision: number) =>
@@ -50,9 +64,9 @@ const approvalHint = (reviews: readonly string[], sourceRevision: number) =>
 
 /** The decision an emitter would rest on at `nowMs`. */
 const emitted = (
-  store: Pick<HubStorage, "liveApproval">,
+  store: Pick<RecoveredHubStorage, "liveApproval">,
   nowMs: number,
-  bound: Partial<Parameters<HubStorage["liveApproval"]>[0]> = {},
+  bound: Partial<Parameters<RecoveredHubStorage["liveApproval"]>[0]> = {},
 ) =>
   store.liveApproval({
     partition: pull.partition,
@@ -77,16 +91,20 @@ const disputes = ({ db }: { readonly db: Database }) =>
 const HISTORY = JSON.stringify(["forge", pull.target]);
 const MERGE = JSON.stringify(["forge", pull.target, "merge"]);
 
-test("a trusted read that omits the approval ends the earlier one", () => {
+test("a trusted read that omits the approval ends the earlier one", async () => {
   for (const coverage of ["partial", "complete"] as const) {
-    using f = fixture();
-    using store = openHubStorage(f.config);
-    readNow(store, pull, [pullRead({ approvalEvidence: approvedBy(["one"]) })]);
+    using f = recoveryFixture();
+    using store = await open(f);
+    await readNow(store, pull, [
+      pullRead({ approvalEvidence: approvedBy(["one"]) }),
+    ]);
     expect(emitted(store, 2_000)).toMatchObject({
       ok: true,
       value: { decision: "approved" },
     });
-    readNow(store, pull, [pullRead({ observedAtMs: 1_500 })], { coverage });
+    await readNow(store, pull, [pullRead({ observedAtMs: 1_500 })], {
+      coverage,
+    });
     expect(item(store, pull).approval).toMatchObject({
       decision: "approved",
       observedAtMs: 1_000,
@@ -96,16 +114,16 @@ test("a trusted read that omits the approval ends the earlier one", () => {
   }
 });
 
-test("an approval lives ten minutes, or until the first thing it rests on expires", () => {
+test("an approval lives ten minutes, or until the first thing it rests on expires", async () => {
   for (const [evidenceExpiresAtMs, expiresAtMs] of [
     [undefined, 601_000],
     [900_000, 601_000],
     [31_000, 31_000],
     [1_000, null],
   ] as const) {
-    using f = fixture();
-    using store = openHubStorage(f.config);
-    readNow(
+    using f = recoveryFixture();
+    using store = await open(f);
+    await readNow(
       store,
       pull,
       [pullRead({ approvalEvidence: approvedBy(["one"]) })],
@@ -118,11 +136,11 @@ test("an approval lives ten minutes, or until the first thing it rests on expire
   }
 });
 
-test("an approval is evidence for its own head, base and requirements only", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
+test("an approval is evidence for its own head, base and requirements only", async () => {
+  using f = recoveryFixture();
+  using store = await open(f);
   expect(emitted(store, 1_000)).toEqual(stale);
-  readNow(store, pull, [
+  await readNow(store, pull, [
     pullRead({
       approvalEvidence: {
         ...approvedBy(["one"]),
@@ -156,19 +174,19 @@ test("an approval is evidence for its own head, base and requirements only", () 
     expect(emitted(store, 2_000, { ...bound, ...other })).toEqual(stale);
 });
 
-test("a disputed approval is unknown until a trusted read settles it, once", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
-  reported(store, approvalHint(["one", "two"], 1));
-  reported(store, approvalHint(["one"], 2));
+test("a disputed approval is unknown until a trusted read settles it, once", async () => {
+  using f = recoveryFixture();
+  using store = await open(f);
+  await reported(store, approvalHint(["one", "two"], 1));
+  await reported(store, approvalHint(["one"], 2));
   expect(disputes(f)).toEqual([[HISTORY, "open"]]);
   expect(item(store, pull)).toMatchObject({
     historyCoverage: "unknown",
     approval: { coverage: "unknown", expiresAtMs: null },
   });
   // Neither the missing review again nor any other claim settles it.
-  reported(store, approvalHint(["one", "two"], 3));
-  reported(store, approvalHint(["one", "two", "three"], 4));
+  await reported(store, approvalHint(["one", "two"], 3));
+  await reported(store, approvalHint(["one", "two", "three"], 4));
   expect(disputes(f)).toEqual([[HISTORY, "open"]]);
   expect(item(store, pull)).toMatchObject({
     historyCoverage: "unknown",
@@ -178,7 +196,7 @@ test("a disputed approval is unknown until a trusted read settles it, once", () 
 
   const before = store.captureSourceTarget(pull).watermark;
   const { evidenceRevision } = item(store, pull);
-  readNow(store, pull, [
+  await readNow(store, pull, [
     pullRead({ approvalEvidence: approvedBy(["one", "three"]) }),
   ]);
   expect(store.captureSourceTarget(pull).watermark).toBe(before + 1);
@@ -206,20 +224,22 @@ test("a disputed approval is unknown until a trusted read settles it, once", () 
   expect(emitted(store, 2_000).ok).toBe(true);
 });
 
-test("a settled history is disputed again only over what the source confirmed", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
-  reported(store, approvalHint(["one", "two"], 1));
-  reported(store, approvalHint(["one"], 2));
-  readNow(store, pull, [pullRead({ approvalEvidence: approvedBy(["one"]) })]);
+test("a settled history is disputed again only over what the source confirmed", async () => {
+  using f = recoveryFixture();
+  using store = await open(f);
+  await reported(store, approvalHint(["one", "two"], 1));
+  await reported(store, approvalHint(["one"], 2));
+  await readNow(store, pull, [
+    pullRead({ approvalEvidence: approvedBy(["one"]) }),
+  ]);
   const settled = [
     [HISTORY, "open"],
     [HISTORY, "settled"],
   ];
   // The source never had the second review, so leaving it out is right.
-  reported(store, approvalHint(["one"], 3));
+  await reported(store, approvalHint(["one"], 3));
   expect(disputes(f)).toEqual(settled);
-  reported(store, approvalHint([], 4));
+  await reported(store, approvalHint([], 4));
   expect(disputes(f)).toEqual([...settled, [HISTORY, "open"]]);
   expect(item(store, pull)).toMatchObject({
     historyCoverage: "unknown",
@@ -230,10 +250,10 @@ test("a settled history is disputed again only over what the source confirmed", 
     { target: pull.target },
   ]);
   // Once the source states the second review, leaving it out is a dispute.
-  readNow(store, pull, [
+  await readNow(store, pull, [
     pullRead({ approvalEvidence: approvedBy(["one", "two"]) }),
   ]);
-  reported(store, approvalHint(["one"], 5));
+  await reported(store, approvalHint(["one"], 5));
   expect(disputes(f)).toEqual([
     ...settled,
     [HISTORY, "open"],
@@ -242,43 +262,45 @@ test("a settled history is disputed again only over what the source confirmed", 
   ]);
 });
 
-test("a read that cannot vouch for the whole history settles nothing", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
-  reported(store, approvalHint(["one", "two"], 1));
-  reported(store, approvalHint(["one"], 2));
-  const open = [[HISTORY, "open"]];
+test("a read that cannot vouch for the whole history settles nothing", async () => {
+  using f = recoveryFixture();
+  using store = await open(f);
+  await reported(store, approvalHint(["one", "two"], 1));
+  await reported(store, approvalHint(["one"], 2));
+  const unsettled = [[HISTORY, "open"]];
   for (const approvalEvidence of [
     undefined,
     { ...approvedBy(["one"]), coverage: "complete" } as const,
     { ...approvedBy(["one"]), coverage: "partial" } as const,
     { ...approvedBy(["one"]), coverage: "unknown" } as const,
   ]) {
-    readNow(
+    await readNow(
       store,
       pull,
       [pullRead(approvalEvidence ? { approvalEvidence } : {})],
       { coverage: "partial" },
     );
-    expect(disputes(f)).toEqual(open);
+    expect(disputes(f)).toEqual(unsettled);
     expect(item(store, pull).historyCoverage).not.toBe("complete");
     expect(emitted(store, 2_000)).toEqual(stale);
   }
   // A trusted read that itself drops a confirmed review settles nothing.
-  readNow(store, pull, [pullRead({ approvalEvidence: approvedBy([]) })]);
-  expect(disputes(f)).toEqual(open);
+  await readNow(store, pull, [pullRead({ approvalEvidence: approvedBy([]) })]);
+  expect(disputes(f)).toEqual(unsettled);
   expect(emitted(store, 2_000)).toEqual(stale);
-  readNow(store, pull, [pullRead({ approvalEvidence: approvedBy(["one"]) })]);
-  expect(disputes(f)).toEqual([...open, [HISTORY, "settled"]]);
+  await readNow(store, pull, [
+    pullRead({ approvalEvidence: approvedBy(["one"]) }),
+  ]);
+  expect(disputes(f)).toEqual([...unsettled, [HISTORY, "settled"]]);
   expect(emitted(store, 2_000).ok).toBe(true);
 });
 
-test("a whole read of a pull whose history is partial leaves a dispute open", () => {
+test("a whole read of a pull whose history is partial leaves a dispute open", async () => {
   const partial = (reviews: readonly string[]) =>
     pullRead({
       approvalEvidence: { ...approvedBy(reviews), coverage: "partial" },
     });
-  const undecided = (store: HubStorage) => {
+  const undecided = (store: RecoveredHubStorage) => {
     expect(item(store, pull)).toMatchObject({
       historyCoverage: "unknown",
       approval: { coverage: "unknown", expiresAtMs: null },
@@ -286,26 +308,26 @@ test("a whole read of a pull whose history is partial leaves a dispute open", ()
     expect(emitted(store, 2_000)).toEqual(stale);
   };
   {
-    using f = fixture();
-    using store = openHubStorage(f.config);
-    reported(store, approvalHint(["one", "two"], 1));
-    reported(store, approvalHint(["one"], 2));
-    readNow(store, pull, [partial(["one"])]);
+    using f = recoveryFixture();
+    using store = await open(f);
+    await reported(store, approvalHint(["one", "two"], 1));
+    await reported(store, approvalHint(["one"], 2));
+    await readNow(store, pull, [partial(["one"])]);
     expect(disputes(f)).toEqual([[HISTORY, "open"]]);
     undecided(store);
   }
   // So does one between two reads of the source itself.
-  using f = fixture();
-  using store = openHubStorage(f.config);
+  using f = recoveryFixture();
+  using store = await open(f);
   const whole = (reviews: readonly string[]) =>
     readNow(store, pull, [pullRead({ approvalEvidence: approvedBy(reviews) })]);
-  whole(["one", "two"]);
+  await whole(["one", "two"]);
   expect(emitted(store, 2_000).ok).toBe(true);
-  whole(["one"]);
+  await whole(["one"]);
   undecided(store);
-  readNow(store, pull, [partial(["one"])]);
+  await readNow(store, pull, [partial(["one"])]);
   undecided(store);
-  whole(["one", "two"]);
+  await whole(["one", "two"]);
   expect(disputes(f)).toEqual([
     [HISTORY, "open"],
     [HISTORY, "settled"],
@@ -313,7 +335,7 @@ test("a whole read of a pull whose history is partial leaves a dispute open", ()
   expect(emitted(store, 2_000).ok).toBe(true);
 });
 
-test("two merges of one pull stay disputed until the source names one", () => {
+test("two merges of one pull stay disputed until the source names one", async () => {
   const landed = (eventId: string, revision = 1) =>
     ({
       eventId,
@@ -322,18 +344,18 @@ test("two merges of one pull stay disputed until the source names one", () => {
       beforeSha: pullFacts.baseSha,
       afterSha: pullFacts.headSha,
     }) as const;
-  using f = fixture();
-  using store = openHubStorage(f.config);
+  using f = recoveryFixture();
+  using store = await open(f);
   const merged = (eventId: string, sourceRevision: number) =>
     pullHint({ state: "merged", landed: landed(eventId) }, sourceRevision);
-  reported(store, merged("first", 1));
-  reported(store, merged("second", 2));
+  await reported(store, merged("first", 1));
+  await reported(store, merged("second", 2));
   expect(disputes(f)).toEqual([[MERGE, "open"]]);
-  readNow(store, pull, [
+  await readNow(store, pull, [
     pullRead({ state: "merged", approvalEvidence: approvedBy([]) }),
   ]);
   expect(disputes(f)).toEqual([[MERGE, "open"]]);
-  readNow(store, pull, [
+  await readNow(store, pull, [
     pullRead({ state: "merged", landed: landed("second") }),
   ]);
   const settled = [
@@ -341,21 +363,21 @@ test("two merges of one pull stay disputed until the source names one", () => {
     [MERGE, "settled"],
   ];
   expect(disputes(f)).toEqual(settled);
-  reported(store, merged("second", 3));
+  await reported(store, merged("second", 3));
   expect(disputes(f)).toEqual(settled);
-  reported(store, merged("first", 4));
+  await reported(store, merged("first", 4));
   expect(disputes(f)).toEqual([...settled, [MERGE, "open"]]);
   // A read of an unmerged pull bears neither out. Claimed again, they disagree.
-  readNow(store, pull, [pullRead({ state: "open" })]);
+  await readNow(store, pull, [pullRead({ state: "open" })]);
   const unmerged = [...settled, ...settled];
   expect(disputes(f)).toEqual(unmerged);
-  reported(store, merged("first", 5));
+  await reported(store, merged("first", 5));
   expect(disputes(f)).toEqual(unmerged);
-  reported(store, merged("second", 6));
+  await reported(store, merged("second", 6));
   expect(disputes(f)).toEqual([...unmerged, [MERGE, "open"]]);
 });
 
-test("a merge dispute keeps a trusted read's approval unknown until settled", () => {
+test("a merge dispute keeps a trusted read's approval unknown until settled", async () => {
   const landed = (eventId: string) => ({
     eventId,
     revision: 1,
@@ -363,15 +385,15 @@ test("a merge dispute keeps a trusted read's approval unknown until settled", ()
     beforeSha: pullFacts.baseSha,
     afterSha: pullFacts.headSha,
   });
-  using f = fixture();
-  using store = openHubStorage(f.config);
+  using f = recoveryFixture();
+  using store = await open(f);
   const merged = (eventId: string, sourceRevision: number) =>
     pullHint({ state: "merged", landed: landed(eventId) }, sourceRevision);
-  reported(store, merged("first", 1));
-  reported(store, merged("second", 2));
+  await reported(store, merged("first", 1));
+  await reported(store, merged("second", 2));
   expect(disputes(f)).toEqual([[MERGE, "open"]]);
   // A complete read that leaves the merge unstated settles nothing.
-  readNow(store, pull, [
+  await readNow(store, pull, [
     pullRead({ state: "merged", approvalEvidence: approvedBy(["one"]) }),
   ]);
   expect(disputes(f)).toEqual([[MERGE, "open"]]);
@@ -380,7 +402,7 @@ test("a merge dispute keeps a trusted read's approval unknown until settled", ()
     approval: { coverage: "unknown", expiresAtMs: null },
   });
   expect(emitted(store, 2_000)).toEqual(stale);
-  readNow(store, pull, [
+  await readNow(store, pull, [
     pullRead({
       state: "merged",
       landed: landed("second"),
@@ -398,25 +420,27 @@ test("a merge dispute keeps a trusted read's approval unknown until settled", ()
   expect(emitted(store, 2_000).ok).toBe(true);
 });
 
-test("a complete report cannot omit an event only a trusted read confirmed", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
-  readNow(store, pull, [
+test("a complete report cannot omit an event only a trusted read confirmed", async () => {
+  using f = recoveryFixture();
+  using store = await open(f);
+  await readNow(store, pull, [
     pullRead({ approvalEvidence: approvedBy(["one", "two"]) }),
   ]);
-  reported(store, approvalHint(["one"], 2));
+  await reported(store, approvalHint(["one"], 2));
   expect(disputes(f)).toEqual([[HISTORY, "open"]]);
   // Sending the omitted event again does not settle the dispute.
-  reported(store, approvalHint(["one", "two"], 3));
+  await reported(store, approvalHint(["one", "two"], 3));
   expect(disputes(f)).toEqual([[HISTORY, "open"]]);
   // A whole read that leaves the confirmed event out still confirms nothing.
-  readNow(store, pull, [pullRead({ approvalEvidence: approvedBy(["one"]) })]);
+  await readNow(store, pull, [
+    pullRead({ approvalEvidence: approvedBy(["one"]) }),
+  ]);
   expect(item(store, pull)).toMatchObject({
     historyCoverage: "unknown",
     approval: { coverage: "unknown", expiresAtMs: null },
   });
   expect(emitted(store, 2_000)).toEqual(stale);
-  readNow(store, pull, [
+  await readNow(store, pull, [
     pullRead({ approvalEvidence: approvedBy(["one", "two"]) }),
   ]);
   expect(disputes(f)).toEqual([
@@ -430,9 +454,9 @@ test("a complete report cannot omit an event only a trusted read confirmed", () 
   expect(emitted(store, 2_000).ok).toBe(true);
 });
 
-test("a report that regresses a read's confirmed event revision is disputed", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
+test("a report that regresses a read's confirmed event revision is disputed", async () => {
+  using f = recoveryFixture();
+  using store = await open(f);
   const revised = (revision: number) => ({
     ...approvedBy(["one"]),
     events: approvedBy(["one"]).events.map((event) => ({
@@ -440,22 +464,22 @@ test("a report that regresses a read's confirmed event revision is disputed", ()
       revision,
     })),
   });
-  readNow(store, pull, [pullRead({ approvalEvidence: revised(2) })]);
-  reported(store, approvalHint(["one"], 2));
+  await readNow(store, pull, [pullRead({ approvalEvidence: revised(2) })]);
+  await reported(store, approvalHint(["one"], 2));
   expect(disputes(f)).toEqual([[HISTORY, "open"]]);
 });
 
-test("connector claims must match the contents of confirmed reviews", () => {
+test("connector claims must match the contents of confirmed reviews", async () => {
   for (const [revision, actorId, disputed] of [
     [1, "user-one", true],
     [2, "user-other", true],
     [2, "user-one", false],
   ] as const) {
-    using f = fixture();
-    using store = openHubStorage(f.config);
+    using f = recoveryFixture();
+    using store = await open(f);
     const evidence = approvedBy(["one"]);
-    readNow(store, pull, [pullRead({ approvalEvidence: evidence })]);
-    reported(
+    await readNow(store, pull, [pullRead({ approvalEvidence: evidence })]);
+    await reported(
       store,
       pullHint(
         {
@@ -478,37 +502,35 @@ test("connector claims must match the contents of confirmed reviews", () => {
   }
 });
 
-test("a stale connector member cannot dispute a history in a changing batch", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
-  reported(store, approvalHint(["one", "two"], 3));
-  readNow(store, pull, [
+test("a stale connector member cannot dispute a history in a changing batch", async () => {
+  using f = recoveryFixture();
+  using store = await open(f);
+  await reported(store, approvalHint(["one", "two"], 3));
+  await readNow(store, pull, [
     pullRead({ approvalEvidence: approvedBy(["one", "two"]) }),
   ]);
   const before = store.captureSourceTarget(pull);
   expect(
-    store.recordConnectorBatch(
-      [approvalHint(["one"], 2), pullHint({ prNumber: 8 }, 1)],
-      () => undefined,
-      { credentialId: "reader", recordedAtMs: 1_000 },
-    ),
+    await report(store, approvalHint(["one"], 2), pullHint({ prNumber: 8 }, 1)),
   ).toMatchObject({ ok: true, payload: { acceptedCount: 1 } });
   expect(disputes(f)).toEqual([]);
   expect(store.captureSourceTarget(pull)).toEqual(before);
   expect(emitted(store, 2_000).ok).toBe(true);
 });
 
-test("a stale connector report still retains independent event revisions", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
+test("a stale connector report still retains independent event revisions", async () => {
+  using f = recoveryFixture();
+  using store = await open(f);
   const recent = { ...approvedBy(["one"]), coverage: "partial" as const };
-  reported(store, pullHint({ approvalEvidence: recent }, 3));
-  readNow(store, pull, [pullRead({ approvalEvidence: approvedBy(["one"]) })]);
+  await reported(store, pullHint({ approvalEvidence: recent }, 3));
+  await readNow(store, pull, [
+    pullRead({ approvalEvidence: approvedBy(["one"]) }),
+  ]);
   const before = store.captureSourceTarget(pull);
   const retained = f.db.query(`SELECT revision FROM event_record
     WHERE family='connector-approval' AND entity='[7,"event-two"]'`);
   expect(retained.values()).toEqual([]);
-  expect(report(store, approvalHint(["one", "two"], 2))).toMatchObject({
+  expect(await report(store, approvalHint(["one", "two"], 2))).toMatchObject({
     ok: true,
     payload: { acceptedCount: 0 },
   });
@@ -518,9 +540,9 @@ test("a stale connector report still retains independent event revisions", () =>
   expect(emitted(store, 2_000).ok).toBe(true);
 });
 
-test("a complete issue report cannot omit an event only a trusted read confirmed", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
+test("a complete issue report cannot omit an event only a trusted read confirmed", async () => {
+  using f = recoveryFixture();
+  using store = await open(f);
   const workflow = {
     eventKind: "workflow" as const,
     eventId: "started",
@@ -539,12 +561,12 @@ test("a complete issue report cannot omit an event only a trusted read confirmed
   const history = (
     events: readonly (typeof workflow | ReturnType<typeof scope>)[],
   ) => ({ coverage: "complete" as const, events: [...events] });
-  readNow(store, issue, [
+  await readNow(store, issue, [
     issueRead({
       deliveryHistory: history([workflow, scope("one"), scope("two")]),
     }),
   ]);
-  reported(
+  await reported(
     store,
     issueHint({ deliveryHistory: history([workflow, scope("one")]) }, 2),
   );
@@ -552,16 +574,16 @@ test("a complete issue report cannot omit an event only a trusted read confirmed
     "open",
   ]);
   expect(
-    report(
+    await report(
       store,
       issueHint({ deliveryHistory: history([scope("one"), scope("two")]) }, 3),
     ),
   ).toMatchObject({ ok: false });
-  readNow(store, issue, [
+  await readNow(store, issue, [
     issueRead({ deliveryHistory: history([workflow, scope("one")]) }),
   ]);
   expect(item(store, issue).historyCoverage).toBe("unknown");
-  readNow(store, issue, [
+  await readNow(store, issue, [
     issueRead({
       deliveryHistory: history([workflow, scope("one"), scope("two")]),
     }),
@@ -569,35 +591,39 @@ test("a complete issue report cannot omit an event only a trusted read confirmed
   expect(item(store, issue).historyCoverage).toBe("complete");
 });
 
-test("a review claimed again after the source left it out counts again", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
-  reported(store, approvalHint(["one", "two"], 1));
-  readNow(store, pull, [pullRead({ approvalEvidence: approvedBy(["one"]) })]);
-  reported(store, approvalHint(["one"], 2));
+test("a review claimed again after the source left it out counts again", async () => {
+  using f = recoveryFixture();
+  using store = await open(f);
+  await reported(store, approvalHint(["one", "two"], 1));
+  await readNow(store, pull, [
+    pullRead({ approvalEvidence: approvedBy(["one"]) }),
+  ]);
+  await reported(store, approvalHint(["one"], 2));
   expect(disputes(f)).toEqual([]);
-  reported(store, approvalHint(["one", "two"], 3));
-  reported(store, approvalHint(["one"], 4));
+  await reported(store, approvalHint(["one", "two"], 3));
+  await reported(store, approvalHint(["one"], 4));
   expect(disputes(f)).toEqual([[HISTORY, "open"]]);
 });
 
-test("a review the source states in part of its history counts again", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
-  reported(store, approvalHint(["one", "two"], 1));
-  readNow(store, pull, [pullRead({ approvalEvidence: approvedBy(["one"]) })]);
-  readNow(store, pull, [
+test("a review the source states in part of its history counts again", async () => {
+  using f = recoveryFixture();
+  using store = await open(f);
+  await reported(store, approvalHint(["one", "two"], 1));
+  await readNow(store, pull, [
+    pullRead({ approvalEvidence: approvedBy(["one"]) }),
+  ]);
+  await readNow(store, pull, [
     pullRead({
       approvalEvidence: { ...approvedBy(["two"]), coverage: "partial" },
     }),
   ]);
-  reported(store, approvalHint(["one"], 2));
+  await reported(store, approvalHint(["one"], 2));
   expect(disputes(f)).toEqual([[HISTORY, "open"]]);
 });
 
-test("a connector may leave out a workflow change the source does not have", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
+test("a connector may leave out a workflow change the source does not have", async () => {
+  using f = recoveryFixture();
+  using store = await open(f);
   const history = (ids: readonly string[]) => ({
     coverage: "complete" as const,
     events: ids.map((eventId) => ({
@@ -610,17 +636,21 @@ test("a connector may leave out a workflow change the source does not have", () 
   });
   const claim = (ids: readonly string[], sourceRevision: number) =>
     issueHint({ deliveryHistory: history(ids) }, sourceRevision);
-  reported(store, claim(["started", "moved"], 1));
-  expect(report(store, claim(["started"], 2))).toMatchObject({ ok: false });
-  readNow(store, issue, [issueRead({ deliveryHistory: history(["started"]) })]);
-  reported(store, claim(["started"], 3));
+  await reported(store, claim(["started", "moved"], 1));
+  expect(await report(store, claim(["started"], 2))).toMatchObject({
+    ok: false,
+  });
+  await readNow(store, issue, [
+    issueRead({ deliveryHistory: history(["started"]) }),
+  ]);
+  await reported(store, claim(["started"], 3));
   expect(item(store, issue).historyCoverage).toBe("complete");
-  expect(report(store, claim(["moved"], 4))).toMatchObject({ ok: false });
+  expect(await report(store, claim(["moved"], 4))).toMatchObject({ ok: false });
 });
 
-test("an issue's disputed history is settled the same way", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
+test("an issue's disputed history is settled the same way", async () => {
+  using f = recoveryFixture();
+  using store = await open(f);
   const history = (ids: readonly string[]) => ({
     coverage: "complete" as const,
     events: [
@@ -641,19 +671,29 @@ test("an issue's disputed history is settled the same way", () => {
       })),
     ],
   });
-  reported(store, issueHint({ deliveryHistory: history(["one", "two"]) }, 1));
-  reported(store, issueHint({ deliveryHistory: history(["one"]) }, 2));
+  await reported(
+    store,
+    issueHint({ deliveryHistory: history(["one", "two"]) }, 1),
+  );
+  await reported(store, issueHint({ deliveryHistory: history(["one"]) }, 2));
   expect(item(store, issue).historyCoverage).toBe("unknown");
-  readNow(store, issue, [issueRead({ deliveryHistory: history(["one"]) })], {
-    coverage: "partial",
-  });
+  await readNow(
+    store,
+    issue,
+    [issueRead({ deliveryHistory: history(["one"]) })],
+    {
+      coverage: "partial",
+    },
+  );
   expect(item(store, issue).historyCoverage).toBe("unknown");
   expect(disputes(f).map(([, status]: readonly unknown[]) => status)).toEqual([
     "open",
   ]);
-  readNow(store, issue, [issueRead({ deliveryHistory: history(["one"]) })]);
+  await readNow(store, issue, [
+    issueRead({ deliveryHistory: history(["one"]) }),
+  ]);
   expect(item(store, issue).historyCoverage).toBe("complete");
-  reported(store, issueHint({ deliveryHistory: history(["one"]) }, 3));
+  await reported(store, issueHint({ deliveryHistory: history(["one"]) }, 3));
   expect(disputes(f).map(([, status]: readonly unknown[]) => status)).toEqual([
     "open",
     "settled",
@@ -663,10 +703,10 @@ test("an issue's disputed history is settled the same way", () => {
 test("a dispute and its settlement survive a restore from the recovery log", async () => {
   using f = recoveryFixture();
   {
-    using reader = fixture();
-    using store = openHubStorage(reader.config);
-    reported(store, approvalHint(["one", "two"], 1));
-    reported(store, approvalHint(["one"], 2));
+    using reader = recoveryFixture();
+    using store = await open(reader);
+    await reported(store, approvalHint(["one", "two"], 1));
+    await reported(store, approvalHint(["one"], 2));
     f.db.query("ATTACH ? AS reader").run(reader.config.databasePath);
     f.db.run("INSERT INTO event_record SELECT * FROM reader.event_record");
     f.db.run("DETACH reader");
