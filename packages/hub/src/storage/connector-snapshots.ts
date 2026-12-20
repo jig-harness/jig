@@ -17,6 +17,14 @@ import {
 } from "./connector-approvals.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 
+const MEBIBYTE = 1024 * 1024;
+
+/** What one credential may hold of histories the Hub cannot use yet. */
+const PULL_BOUND = { pages: 1024, bytes: 8 * MEBIBYTE };
+const PARTITION_BOUND = { pages: 4096, bytes: 32 * MEBIBYTE };
+/** A snapshot whose last page is this much older than a report is abandoned. */
+const ABANDONED_AFTER_MS = 86_400_000;
+
 function invalid(): never {
   throw new HubStorageError(
     "invalid-input",
@@ -76,15 +84,15 @@ function assemble(
   // A delayed page may complete the current snapshot only when no connector
   // observation of this pull superseded its generation. Pages of this snapshot
   // share its digest; any other connector observation after the earliest page
-  // began the snapshot fences assembly.
+  // began the snapshot fences assembly. Pages newer than that observation stay,
+  // so a fresh copy of the superseded ones can still complete the snapshot.
   const generationStart = Math.min(
     ...slices.map((slice) => slice.sourceRevision),
   );
   const target = canonicalJson(["pull", observation.prNumber]);
-  if (
-    first(
-      tx,
-      sql`SELECT 1 FROM observation
+  const fence = first<{ latest: bigint | null }>(
+    tx,
+    sql`SELECT MAX(revision) AS latest FROM observation
     WHERE p=${partition} AND source='forge' AND revision>${generationStart}
     AND (event_id=${`connector:${target}`} OR
       (event_id=${target} AND json_extract(details,'$.trust')='connector'))
@@ -92,11 +100,14 @@ function assemble(
       CASE WHEN json_valid(details) THEN
         json_extract(details,'$.observation.approvalEvidence.historySnapshot.snapshotDigest')
       END,
-      '')<>${snapshot.snapshotDigest}
-    LIMIT 1`,
-    )
-  )
+      '')<>${snapshot.snapshotDigest}`,
+  );
+  if (fence && fence.latest !== null) {
+    tx.run(sql`DELETE FROM event_record
+    WHERE p=${partition} AND family='connector-slice' AND entity=${entity}
+    AND json_extract(body,'$.sourceRevision')<${fence.latest}`);
     return;
+  }
   const observedAtMs = Math.max(
     ...pages.map((page) =>
       storedInteger(page.occurred_ms, "snapshot timestamp"),
@@ -110,6 +121,91 @@ function assemble(
     })
   )
     invalid();
+  releaseSnapshot(tx, partition, entity);
+}
+
+function releaseSnapshot(tx: Queries, partition: string, entity: string) {
+  tx.run(sql`DELETE FROM event_record
+  WHERE p=${partition} AND family='connector-slice' AND entity=${entity}`);
+}
+
+/**
+ * Release the pages a newly accepted observation of their pull superseded.
+ * Every retained page is older than it, so only its own history can continue.
+ */
+export function releaseSupersededPages(
+  tx: Queries,
+  partition: string,
+  { prNumber, approvalEvidence }: ForgeObservation,
+) {
+  const current = approvalEvidence?.historySnapshot?.snapshotDigest ?? "";
+  // The entity starts with the pull number followed by a comma. The next ASCII
+  // character bounds that exact prefix in the primary index.
+  tx.run(sql`DELETE FROM event_record
+  WHERE p=${partition} AND family='connector-slice'
+  AND entity>=${`[${prNumber},`} AND entity<${`[${prNumber}-`}
+  AND json_extract(entity,'$[1]')<>${current}`);
+}
+
+function fits(
+  used: Map<string, { pages: number; bytes: number }>,
+  key: string,
+  size: { pages: number; bytes: number },
+  bound: { pages: number; bytes: number },
+) {
+  const prior = used.get(key);
+  const pages = (prior?.pages ?? 0) + size.pages;
+  const bytes = (prior?.bytes ?? 0) + size.bytes;
+  return pages <= bound.pages && bytes <= bound.bytes
+    ? { pages, bytes }
+    : undefined;
+}
+
+/**
+ * Keep each credential's most recently observed snapshots that fit its bounds
+ * and release the others, with every snapshot abandoned before `observedAtMs`.
+ * Returns whether any page was released.
+ */
+export function boundApprovalPages(
+  tx: Queries,
+  partition: string,
+  observedAtMs: number,
+): boolean {
+  const snapshots = tx.all<{
+    entity: string;
+    pull: bigint;
+    credential: string;
+    pages: bigint;
+    bytes: bigint;
+    observed: bigint;
+  }>(sql`
+  SELECT entity,json_extract(entity,'$[0]') AS pull,json_extract(entity,'$[2]') AS credential,
+    COUNT(*) AS pages,SUM(octet_length(body)) AS bytes,MAX(occurred_ms) AS observed
+  FROM event_record WHERE p=${partition} AND family='connector-slice'
+  GROUP BY entity ORDER BY observed DESC,entity`);
+  const used = new Map<string, { pages: number; bytes: number }>();
+  let released = false;
+  for (const { entity, pull, credential, observed, ...stored } of snapshots) {
+    const size = {
+      pages: storedInteger(stored.pages, "retained approval pages", 1),
+      bytes: storedInteger(stored.bytes, "retained approval bytes", 1),
+    };
+    const partitionKey = canonicalJson([credential]);
+    const pullKey = canonicalJson([credential, Number(pull)]);
+    const inPartition = fits(used, partitionKey, size, PARTITION_BOUND);
+    const inPull = fits(used, pullKey, size, PULL_BOUND);
+    const abandoned =
+      storedInteger(observed, "snapshot timestamp") <
+      observedAtMs - ABANDONED_AFTER_MS;
+    if (inPartition && inPull && !abandoned) {
+      used.set(partitionKey, inPartition);
+      used.set(pullKey, inPull);
+    } else {
+      releaseSnapshot(tx, partition, entity);
+      released = true;
+    }
+  }
+  return released;
 }
 
 function retainedPages(
@@ -143,10 +239,14 @@ function retainedPages(
 }
 
 // Save untrusted slices before applying the outer revision fence. Only the
-// complete, digest-checked sequence enters the retained event history.
+// complete, digest-checked sequence enters the retained event history. Each
+// credential assembles its own pages, so one cannot displace or contradict
+// another's. Neither commit is part of the digest or of the pages' binding: a
+// push leaves an unchanged history valid.
 export function recordApprovalSlice(
   tx: Queries,
   partition: string,
+  credentialId: string,
   observation: ForgeObservation,
   repositoryId: string,
 ): boolean {
@@ -159,13 +259,12 @@ export function recordApprovalSlice(
   )
     return invalid();
   const { snapshotDigest, totalPages, page } = snapshot;
-  const entity = canonicalJson([observation.prNumber, snapshotDigest]);
-  const binding = canonicalJson([
-    totalPages,
-    comparison(evidence),
-    observation.headSha,
-    observation.baseSha,
+  const entity = canonicalJson([
+    observation.prNumber,
+    snapshotDigest,
+    credentialId,
   ]);
+  const binding = canonicalJson([totalPages, comparison(evidence)]);
   const { sourceRevision } = observation;
   const body = canonicalJson({ evidence, sourceRevision });
   const retained = retainedPages(

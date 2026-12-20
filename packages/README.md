@@ -456,6 +456,13 @@ active grant lookup. The handlers check the whole batch and repeat the
 permission check inside the storage transaction. Reports remain unverified
 and cannot authorize work.
 
+The handlers hold each credential to the
+[intake quota](../design/hub-protocol/catalog-identity-and-sources.md#intake-quota)
+whatever the listener's optional `rateLimit` hook does. Create them once for
+each Hub, since each set counts on its own. Storage bounds the pages of
+incomplete approval histories for each credential and releases them under the
+[approval replay rules](../design/hub-protocol/ordering-and-recovery.md#approval-replay).
+
 This package interface still needs production enrollment, program startup
 wiring, shared reader coordination, inventory storage and replay of the
 original keyed reply. The restart test uses a simulated Hub for that reply.

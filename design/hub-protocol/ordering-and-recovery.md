@@ -275,6 +275,36 @@ the final one as `invalid-request`. Withhold all assembled-history conclusions
 until every page and the final marker are present. The marker confirms delivery
 of that snapshot only; every paged slice remains `coverage: "partial"`.
 
+The digest covers neither the head nor the base commit. Accept an unchanged
+history reported again at a new commit, including when the commit moved
+between two of its pages, and record each event once.
+
+Keep the pages of each reporting credential apart, so one credential can
+neither displace nor contradict the pages of another. For each
+credential, retain at most:
+
+| Scope | Pages | Page content |
+| --- | --- | --- |
+| One pull request | 1,024 | 8 MiB |
+| One source partition | 4,096 | 32 MiB |
+
+Past a bound, keep the most recently observed snapshots that fit and drop the
+others whole. Dropping is chosen over refusing the batch because a refused
+page would stop the connector's other reports. A dropped snapshot, or one
+larger than the bound, never yields an assembled history until all its pages
+arrive again within the bound. The observations that carried its pages stand
+with their `partial` coverage.
+
+Release the pages of a snapshot when:
+
+- it completes and its events are recorded;
+- a newer connector observation of the pull that does not belong to the same
+  snapshot supersedes it. A page that arrives after that observation is
+  held within the same bounds, and is released when its snapshot turns out
+  to be complete but superseded; or
+- it is abandoned: its latest page was observed more than 24 hours before the
+  newest observation of a later batch in the partition.
+
 Fence each trusted read against newer observations and grant changes.
 A delayed response cannot replace a newer decision. Keep unconfirmed
 claims separate and request a governed refresh. They cannot overwrite

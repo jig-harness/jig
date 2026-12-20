@@ -3,11 +3,16 @@ import type { IntakeAcceptedReply } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { recordConnectorApprovals } from "./connector-approvals.ts";
 import { recordConnectorTrackerHistory } from "./connector-history.ts";
-import { recordApprovalSlice } from "./connector-snapshots.ts";
+import {
+  boundApprovalPages,
+  recordApprovalSlice,
+  releaseSupersededPages,
+} from "./connector-snapshots.ts";
 import {
   changed,
   first,
   HubStorageError,
+  identifier,
   type Mutate,
   type Queries,
   refuse,
@@ -52,12 +57,19 @@ function subjectId(source: SourceObservation): string {
 
 function retainApprovalPage(
   tx: Queries,
+  credentialId: string,
   { partition, input }: BatchMember,
 ): boolean {
   return (
     input.kind === "forge" &&
     input.observation.approvalEvidence?.historySnapshot !== undefined &&
-    recordApprovalSlice(tx, partition, input.observation, input.repositoryId)
+    recordApprovalSlice(
+      tx,
+      partition,
+      credentialId,
+      input.observation,
+      input.repositoryId,
+    )
   );
 }
 
@@ -102,6 +114,7 @@ function readRevision(
 function applyObservations(
   tx: Queries,
   partition: string,
+  credentialId: string,
   members: readonly BatchMember[],
   assignments: EvidenceAssignments,
 ) {
@@ -112,16 +125,26 @@ function applyObservations(
   });
   let retainedPage = false;
   for (const member of members) {
-    if (retainApprovalPage(tx, member)) retainedPage = true;
+    if (retainApprovalPage(tx, credentialId, member)) retainedPage = true;
     const history = checkHistory(tx, partition, member.target, member.input);
     const decision = source.recordSourceObservation(history.effective);
     if (!decision.ok) return decision;
     history.record();
     if (!recordObservationHistory(tx, member))
       throw new HubStorageError("invalid-input", "invalid connector history");
-    if (decision.changed) assignments.push(readRevision(tx, member));
+    if (!decision.changed) continue;
+    assignments.push(readRevision(tx, member));
+    if (member.input.kind === "forge")
+      releaseSupersededPages(tx, partition, member.input.observation);
   }
-  return retainedPage || assignments.length > 0 ? changed : unchanged;
+  const releasedPages = boundApprovalPages(
+    tx,
+    partition,
+    Math.max(...members.map(({ input }) => input.observation.observedAtMs)),
+  );
+  return retainedPage || releasedPages || assignments.length > 0
+    ? changed
+    : unchanged;
 }
 
 interface InvalidInputFailure {
@@ -138,12 +161,17 @@ function invalidInput(cause?: unknown): InvalidInputFailure {
 
 export function sourceBatchOperations(mutate: Mutate) {
   return {
-    /** Commit connector observations and all their invalidations together. */
+    /**
+     * Commit connector observations and all their invalidations together. The
+     * pages of an incomplete approval history count against `credentialId`.
+     */
     recordConnectorBatch(
       observations: readonly SourceObservation[],
       checkGrant: () => void,
+      credentialId: string,
     ) {
       try {
+        identifier(credentialId);
         const members = observations.map(batchMember);
         const partition = members[0]?.partition;
         if (
@@ -169,6 +197,7 @@ export function sourceBatchOperations(mutate: Mutate) {
           const decision = applyObservations(
             tx,
             partition,
+            credentialId,
             members,
             assignedEvidenceRevisions,
           );

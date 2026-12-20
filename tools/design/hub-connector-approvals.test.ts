@@ -160,6 +160,7 @@ test.each([false, true])(
           },
         ],
         () => undefined,
+        "reader",
       );
     }
     const events = () =>
@@ -186,6 +187,7 @@ test.each([false, true])(
             },
           ],
           () => undefined,
+          "reader",
         ).ok,
       ).toBe(true);
     }
@@ -245,6 +247,7 @@ test("a delayed page cannot complete a snapshot after an intervening observation
         },
       ],
       () => undefined,
+      "reader",
     );
   }
   const events = () =>
@@ -269,6 +272,7 @@ test("a delayed page cannot complete a snapshot after an intervening observation
         },
       ],
       () => undefined,
+      "reader",
     ).ok,
   ).toBe(true);
   expect(save(last, 1, 13)).toMatchObject({ ok: true });
