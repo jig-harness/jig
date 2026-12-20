@@ -168,3 +168,17 @@ export function askGateway(
     socket.write(`CONNECT ${target} HTTP/1.1${HEAD_END}`);
   });
 }
+
+/** Test the TCP route from inside the isolated network namespace. */
+export function reachSocket(host: string, port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ host, port, timeout: 1_500 });
+    const finish = (connected: boolean) => {
+      socket.destroy();
+      resolve(connected);
+    };
+    socket.once("connect", () => finish(true));
+    socket.once("timeout", () => finish(false));
+    socket.once("error", () => finish(false));
+  });
+}

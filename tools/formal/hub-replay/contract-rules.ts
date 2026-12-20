@@ -37,11 +37,13 @@ export const CONTRACT_OPERATIONS = {
     3532,
     "host sessions and incarnations have no contract route",
   ),
-  "restore.fence": owed(3534, "the restore fence has no contract route"),
-  "restore.open": owed(3534, "opening after a restore has no contract route"),
+  // A restore is server administration and has no route to call. The stand-in
+  // itself answers the claim or consume that meets the quarantine.
+  "restore.fence": seeded,
+  "restore.open": seeded,
   "work.claim": answered,
   "lease.renew": owed(3559, "lease renewal has no contract route"),
-  "lease.release": owed(3559, "lease release has no contract route"),
+  "lease.release": seeded,
   "lease.expire": driven,
   "effect.reserve": seeded,
   "effect.consume": answered,
@@ -60,10 +62,7 @@ export const CONTRACT_OPERATIONS = {
   "hub.confirm-authoritative-applied": seeded,
   "effect.reconcile": seeded,
   "effect.escalate": seeded,
-  "effect.abandon": owed(
-    3560,
-    "abandoning a reservation has no contract route",
-  ),
+  "effect.abandon": seeded,
   "admin.effect.resolve": owed(
     3560,
     "administrator resolution has no contract route",
@@ -101,6 +100,12 @@ const NO_GRANT_REVISION =
 
 /** Fields of the model the contract's records do not hold. */
 export const CONTRACT_GAPS: readonly FieldGap[] = [
+  {
+    facet: "state",
+    field: "quarantine",
+    reason:
+      "the replay writes the flag into the stand-in's records and no route of it changes the flag; its refusal of a consume shows that it reads it",
+  },
   {
     facet: "durable",
     field: "lease.grantRevision",
@@ -146,11 +151,6 @@ export function contractOwed(
   previous: StateSummary,
 ): Owed | undefined {
   const { op } = step.event;
-  if ((op === "work.claim" || op === "effect.consume") && previous.quarantine)
-    return {
-      issue: 3534,
-      reason: "the contract handlers have no quarantine check",
-    };
   if (op === "work.claim" && holdsWithoutLease(previous))
     return {
       issue: 3560,

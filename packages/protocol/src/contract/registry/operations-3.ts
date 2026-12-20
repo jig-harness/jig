@@ -31,6 +31,20 @@ function mergeOperation(
 
 export const operationsPart3: readonly OperationEntry[] = [
   {
+    opId: "OP-EFF-10",
+    kind: "merge.send",
+    route: "POST /v1/merge/send",
+    audience: "host",
+    direction: "client-to-hub",
+    version: 1,
+    scope: "later",
+    idempotencyClass: "at-most-once-no-retry",
+    requestKind: "merge.send",
+    requestSchemaRef: "effects.schema.json#/$defs/publisherMergeRequest",
+    replyKind: "merge.send.reply",
+    replySchemaRef: "effects.schema.json#/$defs/publisherMergeReply",
+  },
+  {
     opId: "OP-EXT-18",
     kind: "host.config.manage",
     route: "POST /feed/fleet/hosts/:hostId/config",

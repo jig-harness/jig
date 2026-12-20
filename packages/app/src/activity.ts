@@ -234,6 +234,8 @@ export class Activity {
   #due = true;
   #readAtMs = 0;
   #moved = 0;
+  /** Set while a failed read waits for its next try. */
+  #pausing = false;
   #known: readonly Epic[] = [];
   #epicsFrom: readonly unknown[] = [];
   #signal: AbortController | undefined;
@@ -306,6 +308,7 @@ export class Activity {
     this.#signal?.abort();
     this.#signal = undefined;
     clearTimeout(this.#timer);
+    this.#pausing = false;
     this.#due = true;
   }
 
@@ -316,7 +319,7 @@ export class Activity {
   }
 
   #refresh(): void {
-    if (!this.#due || this.#signal || !this.#serves()) return;
+    if (!this.#due || this.#signal || this.#pausing || !this.#serves()) return;
     if (this.#state.phase !== "live") return;
     this.#due = false;
     this.#readAtMs = this.#state.now;
@@ -346,8 +349,10 @@ export class Activity {
           this.#read = true;
           this.#whole = false;
         }
+        this.#pausing = true;
         this.#timer = setTimeout(
           () => {
+            this.#pausing = false;
             this.#due = true;
             this.#refresh();
           },

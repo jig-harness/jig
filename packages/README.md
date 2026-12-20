@@ -1069,8 +1069,9 @@ error and never free text. What lives there today follows
   stalled writer never blocks a caller.
 
 `hub/src/adapters/` holds what needs a platform: the system clock, the
-in-memory breaker store and budget (the isolated storage until the database
-adapters land), a plain JSON-lines writer on standard error and a writer that
+in-memory breaker store and budget (for tests, and for the check before a
+restore, which has no database yet), `recovered-outbound.ts`, which keeps the
+same breaker records and budget in the Hub's storage and recovery log, a plain JSON-lines writer on standard error and a writer that
 routes the same records through [LogTape](../GLOSSARY.md#logtape), which stays
 inside that one adapter. `window-budget.ts` gives each dependency its own number
 of requests an hour, `sources/` sends the Hub's governed requests to GitHub and

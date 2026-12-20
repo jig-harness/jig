@@ -664,6 +664,57 @@ access to the contents, pull requests and issues of these repositories and
 nothing else. The issues are for [the follow-up of a merge](#after-the-merge). `server`, such as `https://github.example.com`, names a GitHub Enterprise
 server.
 
+### Send dashboard merges from this host
+
+Dashboard merges are disabled by default. Give the dashboard owner the
+`work.merge` capability with their GitHub login. Enable merge commits on the
+target repository. For installations without a Jig merge-check runner, set
+`pull_requests.merge.check: none` in `.config/jig.yaml` on the branch that the
+pull requests merge into. GitHub's required checks and Jig's existing readiness checks still
+apply.
+
+Add a `merge` object to the private `publisher.json`. Set `dashboardOrigin`
+to the dashboard's HTTPS origin, `browserState` to the absolute path holding
+its browser authentication state, and `frontSecretFile` to the absolute path
+of the front's shared secret. Keep these paths and the merge token outside
+agent workspaces, checkouts, and system mounts. The installed harness tests
+that the files and origin are unreachable from the agent namespace. A missing
+or stale report keeps new sends off.
+
+Use the default `"identity": "app"` with a separate private `merge.tokenFile`
+holding a refreshed GitHub App installation token. Give the App permission to
+read branch protection and write merges. Configure a protected base branch
+with administrator enforcement and no bypass allowances. The publisher
+requires readable branch protection and an empty list of repository and
+inherited rulesets to prove that guard. An unreadable or unsupported branch
+policy leaves the wish waiting.
+
+For one dispatcher and one person with `work.merge`, the owner may set
+`"identity": "publisher"` and omit `merge.tokenFile` to reuse the existing
+publisher token. This setting gives up GitHub's branch rules as an independent
+guard when the account can bypass them. The publisher requires GitHub to
+report the exact comparison as `CLEAN` before a send.
+
+GitHub's write pins the head. The publisher checks the base just before the
+write and checks both parents on read-back. If the base moves between the read
+and the write, read-back can detect it after the merge.
+
+An unanswered send stays in Verifying. The publisher reads the pull request
+and its merge commit to settle it. A contradictory result keeps the repository
+paused for a person. After checking the result on GitHub, a Hub administrator
+can release the repository by running `jig hub resolve-effect CONFIG REQUEST_ID
+--merge-contradiction --checked "what GitHub showed"`. This records the
+acknowledgment and never authorizes another send for that wish.
+
+A host that stops after the Hub admitted a send, and before GitHub took it,
+leaves a wish in Verifying that GitHub never confirms. It holds the repository's
+other merges. The dispatcher's log names its request ID as `merge-unconfirmed`.
+A dispatcher never writes later than 25 seconds after the Hub admitted the
+send; it checks the wall clock as well, so a host that slept does not send when
+it wakes. When GitHub still shows the pull request open after ten minutes, and
+the dispatcher that held the send has stopped or restarted since, the same
+command ends the wish, and the person can press again.
+
 Unless the settings say `"approval": false`, the publisher waits for the
 owner of the host before each push. A push can start the repository's CI with
 the new code, so look at the changed files first:
@@ -674,6 +725,13 @@ the new code, so look at the changed files first:
 | `approve <id>` | Approves exactly that commit and text. |
 
 Both commands take the dispatcher's directory as `--state` when it is not the default.
+
+After a restart, the dispatcher checks the remote branch for the exact
+approved commit and finishes the original attempt's draft while its lease is
+valid. It finds an accepted draft by a hidden mark from `publisher/mark-secret`.
+Keep that file with the dispatcher's state. Work shows why recovery stops if
+the branch is missing or points to another commit. A hold pauses publication
+until release, and a stop or a lost lease ends it.
 
 From Work, **Review result** shows the proposed title, body, commit, changed
 files and the diff when it fits. **Approve result** asks the host to publish
@@ -1199,9 +1257,9 @@ the Hub reads only the other.
   read access to its metadata and contents, given an attestation.
 - **`callsPerHour`** is the most requests the Hub sends to that source in an
   hour of its clock. Verifying the bindings has its own budget of 4,500. A
-  restart starts the hour again. After a jump of the clock the next hour starts
-  only when its time can be trusted. Allow for the hourly scan, which reads
-  each open pull request of a GitHub repository.
+  restart or a restore does not start the hour again. After a jump of the clock
+  the next hour starts only when its time can be trusted. Allow for the hourly
+  scan, which reads each open pull request of a GitHub repository.
 - **`app`** enables GitHub delivery repair for one configured repository.
   Set `sources.github.app.id` to the App ID as a string and
   `sources.github.app.privateKeyFile` to the absolute path of the private
@@ -1349,7 +1407,11 @@ and every scan has its own turn, so a busy source holds up no other.
   back on the next pass.
 - **Recovery checks.** When the hold of an open circuit breaker ends, it sends
   one small query, and never repeats it. Reads start again only when that
-  query is answered.
+  query is answered. The hold is stored, so it and its end survive a restart
+  and a restore. A Hub that died during the check waits until its time is over.
+  When the query cannot even be made, for example because the token's file is
+  missing, the Hub stops asking. Correct the cause and restart the Hub: it asks
+  again within 30 seconds.
 - **Scans.** It starts a scan of each repository and team every hour. One that
   did not finish starts again after five minutes, or when the hold that stopped
   it ends.
@@ -1371,16 +1433,28 @@ service as an error in an HTTP success. The transports report those as failures
 too, so that the budget and the breaker learn of them. An answer larger than
 16 MiB is refused.
 
-The log's `hub.source` event names the step that failed. The
-`hub.webhook.refused` event records the status, closed refusal code and
-process-wide refusal count without request content. An error message could quote a credential,
-so the event holds only the kind of the error and the leading codes of a
-refusal.
+The log's `hub.source` event names the step that failed. The fault
+`outbound-record-damaged` names a source whose stored hold or budget cannot be
+read, and `outbound-storage-failed` one the database failed for, such as on a
+full disk. The Hub sends that source nothing. Each is logged once for each
+source. The `hub.webhook.refused` event records the status, closed refusal code
+and process-wide refusal count without request content. An error message could
+quote a credential, so the event holds only the kind of the error and the
+leading codes of a refusal.
 
 ### Limits
 
-- The breaker and the budget live in memory, so a restart forgets an open hold
-  and the requests of the hour.
+- A restart costs a source at most one block of its hour: a twentieth of
+  `callsPerHour`, and what was about to be sent. A Hub that restarts again and
+  again can so spend the hour without a request.
+- A Hub whose clock went back sends nothing to a source until the hour it
+  recorded comes, when that is the next one. From two hours ahead on, it takes
+  the recorded time for wrong. The budget then starts this hour again as soon
+  as the time can be trusted, and a restart checks a held source again within 30
+  seconds. Each such step of the clock can let one more `callsPerHour`
+  through.
+- The check of the bindings before a restore has no storage yet. It counts its
+  requests by itself and does not see an open hold.
 - Nothing lists the open pull requests of a repository or the issues of a
   Linear team for a read, so one the Hub has never read waits for its next
   delivery. So does a pull request whose approval has expired.
@@ -1561,10 +1635,12 @@ for the operator, each with its own connection credentials.
   payload. It then locks the coordinator and partition head, verifies the
   expected fence, epoch, sequence and digest, and commits the decision, its
   sensitive evidence and the new head together. A refused append keeps none of
-  them, so no evidence stays that no decision names. It refuses when the newest
-  entry of that partition, or its payload, is missing or changed, so a Hub that
-  is already serving pauses at its next decision there. Damage further back is
-  found at the next start, backup or restore.
+  them, so no evidence stays that no decision names. A damaged log also
+  refuses it, so a Hub that is already serving pauses at its next decision. In
+  PostgreSQL that is when the newest entry of that partition, or its payload, is
+  missing or changed. A file refuses when another program wrote to it. Damage
+  further back, or by the disk itself, is found at the next start, backup or
+  restore.
 - `advanceFence` compares the current coordinator state and advances its fence.
   A restore also increments the [recovery epoch](../../GLOSSARY.md#recovery-epoch)
   and, in the same commit, records the Hub's new authority generation in

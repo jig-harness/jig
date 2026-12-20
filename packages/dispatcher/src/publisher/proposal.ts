@@ -37,6 +37,7 @@ export type Proposal = (
 export interface RoundClaim {
   readonly prNumber: number;
   readonly branch: string;
+  readonly comparisonBaseSha?: string;
   /** The commit of the base branch that a conflict round merges into it. */
   readonly merges?: string;
 }

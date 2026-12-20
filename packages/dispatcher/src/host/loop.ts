@@ -1,12 +1,14 @@
+import { SettingsProblem } from "../publisher/settings.ts";
 // Scope: the host's loop. It first settles what an earlier process left, then
 // follows the feed and carries out one offer at a time. The feed is followed
 // while an attempt runs, because that is how a stop arrives at once.
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { type HostPorts, hostAttempts } from "./attempt.ts";
-import { CLEANUP_MS } from "./harness.ts";
-import { isDisowned, mayAnswerLater } from "./hub.ts";
-import { pause } from "./lease.ts";
+import { type CancelReason, CLEANUP_MS } from "./harness.ts";
+import { isDisowned, mayAnswerLater, type ReleaseReason } from "./hub.ts";
+import { keepLease, pause } from "./lease.ts";
 import { endLeftover } from "./process.ts";
+import type { ResumePublication } from "./publication.ts";
 import type { Held, Offer } from "./slot.ts";
 
 const RETRY_MS = 5_000;
@@ -17,6 +19,7 @@ type Feed = Awaited<ReturnType<HostPorts["hub"]["feed"]>>;
 export interface LoopPorts extends HostPorts {
   /** Become the host's one process: the hub fences every earlier one. */
   readonly takeOver: () => Promise<unknown>;
+  readonly resume?: ResumePublication;
 }
 
 /** How the lease of an attempt ends that an earlier process held. */
@@ -48,7 +51,7 @@ export async function runHost(
       }
   }
 
-  /** End the attempt an earlier process held. It is never continued. */
+  /** Settle old effects and continue an approved publication, if one is saved. */
   async function recover() {
     const found = slot.read();
     // Only the process that claimed can learn what a lost answer said, so ask
@@ -63,7 +66,43 @@ export async function runHost(
     if (!held || held.phase === "claiming") return;
     const { workId, attempt } = held.grant;
     log("recovered", { workId, attempt, phase: held.phase });
-    await attempts.release(held.offer, held.grant, reasonOf(held));
+    const resume = held.phase === "launched" && ports.resume?.(held);
+    if (!resume) {
+      await attempts.release(held.offer, held.grant, reasonOf(held));
+      return;
+    }
+    current = resumePublication(held, resume);
+  }
+
+  async function resumePublication(
+    { offer, grant }: Exclude<Held, { phase: "claiming" }>,
+    resume: NonNullable<ReturnType<ResumePublication>>,
+  ) {
+    const stoppedAttempt = new AbortController();
+    const signal = AbortSignal.any([ending, stoppedAttempt.signal]);
+    let reason: ReleaseReason = "completed";
+    const stop = (why: CancelReason) => {
+      log("stopping", { workId: grant.workId, reason: why });
+      if (why === "work-stopped") reason = "stopped";
+      else reason = "host-shutdown";
+      stoppedAttempt.abort(why);
+    };
+    try {
+      {
+        await using lease = keepLease(hub, clock, grant, stop, true);
+        renewNow = lease.renewNow;
+        renewNow();
+        await resume({ signal, obstacle: lease.obstacle, recheck: renewNow });
+      }
+      if (!ending.aborted) await attempts.release(offer, grant, reason);
+    } catch (error) {
+      failure ??= { error };
+      stopped.abort();
+    } finally {
+      renewNow = nothing;
+      current = undefined;
+      poll.abort();
+    }
   }
 
   let current: Promise<void> | undefined;
@@ -121,10 +160,28 @@ export async function runHost(
   }
 
   let nextRecovery = clock.now() + RECOVER_MS;
-  async function recoverIfIdle() {
-    if (current || clock.now() < nextRecovery) return;
-    await ports.ledger?.recover();
-    nextRecovery = clock.now() + RECOVER_MS;
+  async function serviceIdle(isFree: boolean) {
+    if (current !== undefined) return;
+    if (clock.now() >= nextRecovery) {
+      await ports.ledger?.recover();
+      nextRecovery = clock.now() + RECOVER_MS;
+    }
+    if (isFree) await mergeWhileIdle();
+  }
+
+  async function mergeWhileIdle() {
+    try {
+      await ports.mergeTick?.(ending);
+    } catch (error) {
+      log("merge-publisher-waiting", {
+        reason:
+          error instanceof HubRefusal
+            ? error.code
+            : error instanceof SettingsProblem
+              ? error.message
+              : "unanswered",
+      });
+    }
   }
 
   async function follow() {
@@ -134,7 +191,7 @@ export async function runHost(
       const isFree = !current && !config.isPaused();
       // Offers that passed while the host took none may still be open.
       if (isFree && !wasFree) cursor = null;
-      await recoverIfIdle();
+      await serviceIdle(isFree);
       wasFree = isFree;
       poll = new AbortController();
       const signal = AbortSignal.any([ending, poll.signal]);
