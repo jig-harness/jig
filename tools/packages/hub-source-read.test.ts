@@ -12,6 +12,7 @@ import {
 import {
   absentPull,
   deliver,
+  forbidden,
   forbiddenPull,
   hiddenRepository,
   list,
@@ -213,6 +214,17 @@ describe("pages of one pull request", () => {
     expect(await reads.refresher.refresh(PULL)).toEqual(REFRESHED);
     expect(reads.requests).toHaveLength(2);
     expect(pullRow(reads)?.unresolvedThreadCount).toBe(2);
+  });
+
+  test("are a partial read when the source hid something on any of them", async () => {
+    using reads = await openReads();
+    const hidden = forbidden("repository", "pullRequest", "author");
+    reads.answer("JigPull", ({ variables }) =>
+      variables.threads === null ? pullAnswer(firstPage, hidden) : pullAnswer(),
+    );
+    expect(await reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+    expect(pullRow(reads)?.families.state?.coverage).toBe("partial");
+    expect(pullRow(reads)?.approval?.expiresAtMs ?? null).toBe(null);
   });
 
   test.each([

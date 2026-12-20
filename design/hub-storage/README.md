@@ -395,7 +395,9 @@ covered assertion. A set of links stated beside an observation retracts only
 in a complete read, because one with gaps can miss a link that still holds.
 A list inside an observation, such as `blockedBy[]`, is whole whenever it is
 present. Left out, it retracts nothing: it stays as last known, or `absent`
-when nobody has stated it. Collapse authorized surviving assertions by endpoint
+when nobody has stated it. When the trusted read that left it out was not
+complete, the coverage of that family becomes `unknown`, so a blocker list
+nobody could read again is not shown as confirmed empty. Collapse authorized surviving assertions by endpoint
 pair and relationship. Traverse both indexes for `linkedIssues[]` and `linkedPulls[]` and deduplicate
 independent assertions. Use `epicId`, parent and directed `blockedBy[]`
 edges. Flag cycles or incomplete visibility as unknown eligibility.

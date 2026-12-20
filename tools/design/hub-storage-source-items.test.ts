@@ -188,15 +188,23 @@ test("a list a read leaves out stays known, or stays unknown", () => {
     blockedBy: "value",
     issueLabels: "value",
   });
-  for (const coverage of ["partial", "complete"] as const) {
+  for (const [coverage, confirmed] of [
+    ["complete", "complete"],
+    ["partial", "unknown"],
+    // A later whole read that says nothing about it confirms nothing either.
+    ["complete", "unknown"],
+  ] as const) {
     readNow(store, issue, [issueRead({ title: coverage })], { coverage });
     const view = item(store, issue);
     expect(view.title).toBe(coverage);
     expect(view.labels).toEqual(["kept"]);
     expect(view.presence).toEqual({ ...known.presence, title: "value" });
-    expect(view.families.blockedBy).toEqual(
-      known.families.blockedBy as NonNullable<typeof known.families.blockedBy>,
-    );
+    expect(view.families.blockedBy).toEqual({
+      ...(known.families.blockedBy as NonNullable<
+        typeof known.families.blockedBy
+      >),
+      coverage: confirmed,
+    });
     expect(links()).toMatchObject([
       { relation: "blocked-by", peer: { item: '["team","blocker"]' } },
     ]);
@@ -210,6 +218,21 @@ test("a list a read leaves out stays known, or stays unknown", () => {
     requestedReviewers: ["someone"],
     presence: { pullLabels: "value", requestedReviewers: "value" },
   });
+});
+
+test("shows an empty list as confirmed only while reads see all of it", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const blocked = () => item(store, issue).families.blockedBy?.coverage;
+  const whole = () =>
+    readNow(store, issue, [issueRead({ blockedBy: [], issueLabels: [] })]);
+  whole();
+  expect(blocked()).toBe("complete");
+  readNow(store, issue, [issueRead()], { coverage: "partial" });
+  expect(blocked()).toBe("unknown");
+  expect(item(store, issue).families.issueLabels?.coverage).toBe("unknown");
+  whole();
+  expect(blocked()).toBe("complete");
 });
 
 test("finds every namespace that keeps a row of an issue", () => {

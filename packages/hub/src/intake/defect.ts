@@ -1,6 +1,7 @@
 // Scope: what the supervisor may learn about a fault no caller sees. It names
-// the kind of fault and never repeats a message, because the message of a
-// transport or a driver can quote a credential or a payload.
+// the kind of a thrown error and never repeats its message, because the message
+// of a transport or a driver can quote a credential or a payload. A refused
+// source binding adds the registry's reason, scrubbed and cut short.
 import { safeToken, scrub } from "../core/redact.ts";
 
 export interface IntakeDefect {

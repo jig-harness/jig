@@ -113,6 +113,27 @@ function mergeFamily(row: ItemRow, facts: FactFamily, next: Decided): boolean {
   return true;
 }
 
+/** Families another read or the binding decides, never the item's own read. */
+const DECIDED_ELSEWHERE: readonly string[] = [
+  CHECKS_FAMILY,
+  APPROVAL_FAMILY,
+  REPOSITORY_FAMILY,
+];
+
+/** A confirmed read that missed something may have missed what it left out, so
+ * such a fact keeps its last value and is no longer shown as confirmed whole. */
+function doubtOmitted(
+  row: ItemRow,
+  stated: readonly FactFamily[],
+  { trust, coverage }: Pick<FactSource, "trust" | "coverage">,
+) {
+  if (trust !== "trusted" || coverage === "complete") return;
+  const settled = [...DECIDED_ELSEWHERE, ...stated.map(({ family }) => family)];
+  for (const [name, family] of Object.entries(row.families))
+    if (family.trust === "trusted" && !settled.includes(name))
+      row.families[name] = { ...family, coverage: "unknown" };
+}
+
 function forgetFamily(
   row: ItemRow,
   family: string,
@@ -312,18 +333,15 @@ function mergeObservation(
   };
   if (input.kind === "tracker") {
     if (binding) bindRepository(row, next, binding);
-    return trackerFacts(input.observation, source).filter((facts) =>
-      mergeFamily(row, facts, next),
-    );
+    const stated = trackerFacts(input.observation, source);
+    doubtOmitted(row, stated, source);
+    return stated.filter((facts) => mergeFamily(row, facts, next));
   }
   if (input.kind === "ci") return [];
   if (approvalChanged(tx, recorded)) row.columns.readiness_expires = null;
-  const merged = mergePull(
-    row,
-    forgeFacts(input.observation, source),
-    next,
-    input.observation,
-  );
+  const stated = forgeFacts(input.observation, source);
+  doubtOmitted(row, stated, source);
+  const merged = mergePull(row, stated, next, input.observation);
   mergeChecks(tx, row);
   return merged;
 }

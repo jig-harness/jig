@@ -222,6 +222,7 @@ async function readPull(
 ): Promise<ReadOutcome<TargetAnswer>> {
   const read = new PullRead();
   const { threads, timeline } = read;
+  let partial = false;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const variables = {
       number,
@@ -238,6 +239,8 @@ async function readPull(
     if (located.value.kind === "absent")
       return page === 0 ? ok(located.value) : unread("source-moved");
     const pull = located.value.item;
+    // An error on any page is a part of the pull that this read did not see.
+    partial ||= located.value.partial;
     const broken = read.take(pull);
     if (broken) return unread(broken);
     if (read.done) {
@@ -246,7 +249,8 @@ async function readPull(
         threads: threads.nodes,
         timeline: timeline.nodes,
       };
-      const facts = pullFacts(gathered, factContext(session, located.value));
+      const context = factContext(session, { ...located.value, partial });
+      const facts = pullFacts(gathered, context);
       return facts ? ok(facts) : unread("invalid-reply");
     }
   }

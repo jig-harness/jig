@@ -211,7 +211,8 @@ An answer is kept as the source gave it. A value the source left out or
 failed to give stays absent, which differs from an empty list and from a
 confirmed "none". A list that was cut short or partly hidden makes the read
 partial. It never takes back a known blocker or link, and one that shows no
-member at all is left out. The forge's review decision is recorded beside the
+member at all is left out. The last known value then stays, and its coverage
+becomes `unknown` until a read sees the whole list again. The forge's review decision is recorded beside the
 reviews, never computed from them, and it holds for ten minutes after the read.
 Linear links a pull request by its web address, so give `createLinearReader`
 the forge and the stable IDs of its repositories. If it cannot name every pull
@@ -250,7 +251,9 @@ source may send a spent rate limit or an unavailable service as an error in an
 HTTP success. The transport must report those as failures, so that the budget
 and the breaker learn of them. Supply `onDefect` to learn why a delivery, a
 binding check, a read or a drain failed. An error message could quote a
-credential, so only the kind of the error is reported.
+credential, so only the kind of a thrown error is reported. A binding check
+adds the registry's own reason, with anything that looks like a credential
+removed.
 
 ### Limits
 
