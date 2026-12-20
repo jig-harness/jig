@@ -3,7 +3,7 @@
 // its result and how it ended are details of the host that ran it, for a viewer
 // who may see that host.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
-import type { WorkItem } from "../../storage/index.ts";
+import type { WorkAttempt, WorkItem } from "../../storage/index.ts";
 import { isLiveAttempt, readinessOf, sourceEnd } from "./merge-facts.ts";
 
 /** How an attempt ended is shown only while it is a short code. */
@@ -13,6 +13,19 @@ const DISPATCHER = "bun --no-env-file --no-install main.js";
 
 export const time = (atMs: number) =>
   Temporal.Instant.fromEpochMilliseconds(atMs).toString();
+
+/** The agents by the models they run, as a host's harness chooses them. */
+const AGENTS: readonly (readonly [RegExp, string])[] = [
+  [/^claude-/, "Claude"],
+  [/^(?:gpt-|o[0-9]|codex-)/, "Codex"],
+];
+
+/** An attempt's number, with its agent and model once that started. */
+function named({ number, model }: WorkAttempt): string {
+  if (!model) return `${number}`;
+  const [, agent] = AGENTS.find(([models]) => models.test(model)) ?? [];
+  return `${number} (${agent ? `${agent}, ` : ""}${model})`;
+}
 
 export const isPublished = ({ attempt }: WorkItem): boolean =>
   attempt?.publication?.state === "opened";
@@ -77,17 +90,18 @@ export function controlText(work: WorkItem, nowMs: number): string[] {
 function resultText(work: WorkItem): string[] {
   const { attempt } = work;
   if (!attempt?.publication) return [];
-  const { number, publication } = attempt;
+  const { publication } = attempt;
+  const name = named(attempt);
   if (publication.state === "opened")
     return [
-      `Attempt ${number} opened draft pull request #${publication.pullNumber}.`,
+      `Attempt ${name} opened draft pull request #${publication.pullNumber}.`,
     ];
   if (work.controls.length) return [];
   if (publication.state === "publishing")
-    return [`The host is publishing the result of attempt ${number}.`];
+    return [`The host is publishing the result of attempt ${name}.`];
   return [
-    `Attempt ${number} waits for the owner's approval.`,
-    `In its host's dispatcher folder, \`proposals\` shows it and this publishes it: \`${DISPATCHER} approve ${publication.approvalId} --state <dir>\`.`,
+    `Attempt ${name} waits for approval.`,
+    `In its dispatcher folder, \`proposals\` shows and this publishes it: \`${DISPATCHER} approve ${publication.approvalId} --state <dir>\`.`,
     // The Hub does not know the directory, and other viewers must not see it.
     "<dir>: its `state`, or ~/.jig/dispatcher.",
   ];
@@ -95,15 +109,15 @@ function resultText(work: WorkItem): string[] {
 
 function endText(
   work: WorkItem,
-  number: number,
+  attempt: WorkAttempt,
   terminal: string,
   hostVisible: boolean,
 ): string[] {
   if (hostVisible && isPublished(work)) return resultText(work);
   return [
     hostVisible && SHORT_CODE.test(terminal)
-      ? `Attempt ${number} ended: ${terminal}.`
-      : `Attempt ${number} ended.`,
+      ? `Attempt ${named(attempt)} ended: ${terminal}.`
+      : `Attempt ${attempt.number} ended.`,
   ];
 }
 
@@ -116,7 +130,7 @@ export function attemptText(
   const { attempt } = work;
   if (!attempt) return [];
   const { number, terminal, leaseExpiresAtMs, publication } = attempt;
-  if (terminal !== null) return endText(work, number, terminal, hostVisible);
+  if (terminal !== null) return endText(work, attempt, terminal, hostVisible);
   const lease = hostVisible ? ` at ${time(leaseExpiresAtMs)}` : "";
   if (!isLiveAttempt(work, nowMs))
     return [
@@ -128,7 +142,7 @@ export function attemptText(
   if (result.length) return result;
   return [
     hostVisible
-      ? `Attempt ${number} is running; its lease ends${lease}.`
+      ? `Attempt ${named(attempt)} is running; its lease ends${lease}.`
       : `Attempt ${number} is running.`,
   ];
 }

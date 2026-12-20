@@ -11,7 +11,9 @@ import {
   isWorkerRefusedReply,
   type PickupExecuteOrder,
   type PickupProposedReply,
+  type ErrorEnvelope,
   type WorkerCancelNotice,
+  type WorkerRefusedReply,
 } from "@jig/protocol/contract";
 import { type HostClock, randomId } from "@jig/protocol/hub-client";
 import {
@@ -47,9 +49,26 @@ export type Answer =
       readonly kind: "proposed";
       readonly proposal: PickupProposedReply["payload"];
     }
-  | { readonly kind: "refused"; readonly code: string; readonly reason: string }
+  | {
+      readonly kind: "refused";
+      readonly code: string;
+      readonly reason: string;
+      /** When to try again, if the harness said so. */
+      readonly retryAtMs?: number;
+    }
   /** The session ended without a word. */
   | { readonly kind: "ended" };
+
+function refusalOf({ payload, meta }: WorkerRefusedReply | ErrorEnvelope) {
+  const { code, reason } = payload;
+  const { serverTimeMs = 0, retryMs = null } = meta ?? {};
+  return {
+    kind: "refused" as const,
+    code,
+    reason,
+    ...(retryMs === null ? {} : { retryAtMs: serverTimeMs + retryMs }),
+  };
+}
 
 /** The frames of a program's output, one at a time. */
 function frameReader(output: NodeJS.ReadableStream) {
@@ -174,8 +193,7 @@ export async function startHarness(
         if (payload.workId === workId && payload.attempt === attempt)
           return { kind: "proposed", proposal: payload };
       } else if (isWorkerRefusedReply(frame) || isErrorEnvelope(frame)) {
-        const { code, reason } = frame.payload;
-        return { kind: "refused", code, reason };
+        return refusalOf(frame);
       }
     }
   }

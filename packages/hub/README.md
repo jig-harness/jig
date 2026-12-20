@@ -523,17 +523,38 @@ agent, with a number of slots:
 
 | Field | What it says |
 | --- | --- |
-| `name` | What the journal calls the runner. |
-| `kind` | The agent's program: `claude`. |
-| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. |
+| `name` | What the journal and Work call the runner. |
+| `kind` | The agent's program: `claude` or `codex`. |
+| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind. |
+| `signIn` | Where the runner's sign-in is, as an absolute path. For `claude`, a private file like `agent.env`; without it, `agent.env` itself. For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`. |
 | `slots` | How many agents of this runner may run at once. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
 
-A new attempt takes the first runner in the list that has a free slot. The host
-looks again at the offers beyond the slots as soon as a slot is free. An offer
-ends after ten minutes. The Hub then replaces the offer of an issue with the
-[pickup label](#offers-without-the-command), so that issue keeps waiting. An
-issue that you offered with `dispatch` needs the command again.
+A new attempt takes the first runner in the list that has a free slot and can
+work. A later attempt of the same work chooses again, so it may run on another
+runner. The host looks again at the offers beyond the slots as soon as a slot is
+free. An offer ends after ten minutes. The Hub then replaces the offer of an
+issue with the [pickup label](#offers-without-the-command), so that issue keeps
+waiting. An issue that you offered with `dispatch` needs the command again.
+
+**To choose the runner of one issue**, give the issue the label `runner:<name>`
+before you dispatch it. Then it waits for that runner. The host does not claim an
+issue that names two runners, or one it does not have.
+
+**A runner that cannot work is skipped**: one whose account has reached its
+limit, until the time the limit ends, and one whose sign-in failed, until the
+sign-in changes. When nobody says how long, the host tries again after an hour.
+The journal says `runner-skipped` with the reason, and Work names the runner
+beside an issue that is offered. For Codex the host asks before each claim and
+again just before the start. Claude Code says it only when an agent ends.
+
+An attempt moves to another runner only while no agent was started for it. When
+no runner can work, a claimed attempt keeps its lease and waits. An agent that
+meets the limit at work has spent its attempt: grant another one with `jig hub
+work retry`.
+
+Work shows each attempt with its agent and model, such as `Attempt 1 (Codex,
+gpt-6.2-sol) is running`, to whoever may see the host.
 
 An agent keeps its slot until nothing of it runs any more. An attempt whose
 proposal [waits for your approval](#publish-what-an-attempt-made) therefore

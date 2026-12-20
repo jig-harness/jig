@@ -65,8 +65,9 @@ export function feedChangeOf(
     unlinked.set(workId, [...(unlinked.get(workId) ?? []), peer]);
   }
 
-  /** A push that is asked for ends the wait for approval, and a pull request
-   * that was opened links two items. No other step of an effect shows. */
+  /** An admitted launch says which model runs. A push that is asked for ends
+   * the wait for approval, and a pull request that was opened links two items.
+   * No other step of an effect shows. */
   function effect({ before, after }: RowWrite, row: StoredCells) {
     const asked = row.effect_kind === "git.push" && !before;
     const opened =
@@ -75,7 +76,11 @@ export function feedChangeOf(
         String(after?.status),
       ) &&
       before?.status !== after?.status;
-    if (asked) work.add(String(row.work_id));
+    const launched =
+      row.effect_kind === "launch" &&
+      row.consumed_ms !== null &&
+      !before?.consumed_ms;
+    if (asked || launched) work.add(String(row.work_id));
     if (opened) items.add(String(row.work_id));
   }
 

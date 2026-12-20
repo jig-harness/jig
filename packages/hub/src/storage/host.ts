@@ -10,6 +10,7 @@ import {
   first,
   HubStorageError,
   type Mutate,
+  type Queries,
   refuse,
   storedInteger,
   unchanged,
@@ -20,6 +21,7 @@ import {
   decidedNow,
   hostGrantMatches,
   hostPartition,
+  parseStoredJson,
 } from "./records.ts";
 
 function recordHostObservation<Result>(
@@ -63,6 +65,39 @@ function recordHostObservation<Result>(
         FROM partition_head WHERE p=${partition}`);
     return changed;
   });
+}
+
+/** A runner that its host passes over. */
+export interface SkippedRunner {
+  readonly name: string;
+  /** When its account's limit ends, or null while its sign-in fails. */
+  readonly untilMs: number | null;
+}
+
+/** The runners a host passes over now, by the newest word of it. */
+export function skippedRunners(
+  db: Queries,
+  hostId: string,
+  nowMs: number,
+): SkippedRunner[] {
+  const row = first<{ details: string }>(
+    db,
+    sql`SELECT details FROM observation WHERE p=${hostPartition(hostId)}
+      AND source='host-status' ORDER BY observed_ms DESC,revision DESC LIMIT 1`,
+  );
+  if (!row) return [];
+  const { payload } = parseStoredJson(row.details) as {
+    payload: HostStatusRequest["payload"];
+  };
+  return (payload.accountWalls ?? [])
+    .filter(
+      ({ state, resetsAtMs }) =>
+        state === "exhausted" && (resetsAtMs === null || resetsAtMs > nowMs),
+    )
+    .map(({ provider, resetsAtMs }) => ({
+      name: provider,
+      untilMs: resetsAtMs,
+    }));
 }
 
 export function hostOperations<Result>(

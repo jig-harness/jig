@@ -3,6 +3,7 @@
 // first; an item outside them is found no more than one that does not exist.
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
+import { type SkippedRunner, skippedRunners } from "./host.ts";
 import { pullJudgment } from "./pull-readiness.ts";
 import { openedPulls, type Publication, publicationOf } from "./publication.ts";
 import { keptEvents } from "./source-history.ts";
@@ -22,6 +23,8 @@ export interface WorkAttempt {
   readonly leaseExpiresAtMs: number;
   /** How it ended, or null while it is open. */
   readonly terminal: string | null;
+  /** The model its agent runs. Absent until the agent was started. */
+  readonly model?: string;
   /** Absent until it has a result. */
   readonly publication?: Publication;
 }
@@ -41,6 +44,11 @@ export interface WorkItem {
   readonly attempt?: WorkAttempt;
   /** When the offer that a host may still claim ends. */
   readonly offeredUntilMs?: number;
+  /** The host of that offer, and the runners it passes over now. */
+  readonly offeredTo?: {
+    readonly hostId: string;
+    readonly skipped: readonly SkippedRunner[];
+  };
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   readonly controls: readonly ("hold" | "stop")[];
 }
@@ -98,9 +106,14 @@ export function workItemOperations(db: Queries, now: () => number) {
       granted_ms: bigint;
       terminal: string | null;
       proposal: string | null;
+      model: string | null;
     }>(
       db,
-      sql`SELECT attempt_no,host_id,expires_ms,granted_ms,terminal,proposal FROM attempt
+      sql`SELECT attempt_no,host_id,expires_ms,granted_ms,terminal,proposal,
+          (SELECT json_extract(e.target_body,'$.model') FROM effect AS e
+            WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
+              AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL LIMIT 1) AS model
+        FROM attempt AS a
         WHERE p='work' AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
     );
     if (!row) return undefined;
@@ -113,18 +126,27 @@ export function workItemOperations(db: Queries, now: () => number) {
         hostId: row.host_id,
         leaseExpiresAtMs: storedInteger(row.expires_ms, "attempt.expires_ms"),
         terminal: row.terminal,
+        ...(row.model === null ? {} : { model: row.model }),
         ...(publication ? { publication } : {}),
       },
     };
   }
 
-  function offeredUntil(workId: string, nowMs: number): number | undefined {
-    const row = first<{ expires_ms: bigint }>(
+  function openOffer(workId: string, nowMs: number) {
+    const row = first<{ expires_ms: bigint; host_id: string }>(
       db,
-      sql`SELECT expires_ms FROM offer WHERE p='work' AND work_id=${workId}
+      sql`SELECT expires_ms,host_id FROM offer WHERE p='work' AND work_id=${workId}
         AND status='pending' AND expires_ms>${nowMs} ORDER BY expires_ms DESC LIMIT 1`,
     );
-    return row && storedInteger(row.expires_ms, "offer.expires_ms");
+    return (
+      row && {
+        offeredUntilMs: storedInteger(row.expires_ms, "offer.expires_ms"),
+        offeredTo: {
+          hostId: row.host_id,
+          skipped: skippedRunners(db, row.host_id, nowMs),
+        },
+      }
+    );
   }
 
   function orderOf(workId: string) {
@@ -161,7 +183,6 @@ export function workItemOperations(db: Queries, now: () => number) {
     const nowMs = now();
     const ordered = orderOf(workId);
     const newest = newestAttempt(workId);
-    const offeredUntilMs = offeredUntil(workId, nowMs);
     const judgment = pullJudgment(db, item, nowMs);
     return {
       workId,
@@ -171,7 +192,7 @@ export function workItemOperations(db: Queries, now: () => number) {
       ...(judgment ? { pullJudgment: judgment } : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
-      ...(offeredUntilMs === undefined ? {} : { offeredUntilMs }),
+      ...openOffer(workId, nowMs),
       controls: blockingControls(db, workId, ordered?.target ?? workId, nowMs),
     };
   }

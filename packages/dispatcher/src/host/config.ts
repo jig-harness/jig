@@ -9,19 +9,30 @@ import type { HarnessRelease } from "./harness.ts";
 
 const EFFORTS = ["low", "medium", "high", "max"] as const;
 type Effort = (typeof EFFORTS)[number];
-const KINDS = ["claude"] as const;
+/** The kinds of agent, each with the models it runs. The model alone tells the
+ * harness which program to start. */
+const KINDS = {
+  claude: /^claude-[a-z0-9.-]{1,64}$/,
+  codex: /^(?:gpt-|o[0-9]|codex-)[a-z0-9.-]{0,64}$/,
+} as const;
+type Kind = keyof typeof KINDS;
+const isKind = (value: unknown): value is Kind =>
+  typeof value === "string" && Object.hasOwn(KINDS, value);
 const MOST_SLOTS = 200;
 
 /** One agent this host may start: which, how, and how many at once. */
 export interface Runner {
   readonly name: string;
-  readonly kind: (typeof KINDS)[number];
+  readonly kind: Kind;
   readonly model: string;
   readonly effort?: Effort;
   readonly procedure: string;
   /** How long one attempt may take. */
   readonly minutes: number;
   readonly slots: number;
+  /** Where its sign-in is: a private file for Claude Code, and a directory for
+   * Codex. Without one, Claude Code gets the sign-in of the unit. */
+  readonly signIn?: string;
 }
 
 export interface HostConfig {
@@ -158,10 +169,16 @@ function readExecution(execution: Fields) {
 }
 
 function readRunner(value: unknown): Runner {
-  const allowed = ["name", "kind", "slots", ...EXECUTION];
+  const allowed = ["name", "kind", "slots", "signIn", ...EXECUTION];
   const runner = fields(value, "A runner", allowed);
-  const kind = KINDS.find((name) => name === runner.kind);
-  if (!kind) throw invalid(`"kind" is ${KINDS.join(", ")}`);
+  const { kind } = runner;
+  if (!isKind(kind))
+    throw invalid(`"kind" is ${Object.keys(KINDS).join(" or ")}`);
+  const execution = readExecution(runner);
+  if (!KINDS[kind].test(execution.model))
+    throw invalid(`${execution.model} is not a model of ${kind}`);
+  if (kind === "codex" && runner.signIn === undefined)
+    throw invalid('A codex runner names its "signIn" directory');
   return {
     name: text(
       runner,
@@ -171,7 +188,8 @@ function readRunner(value: unknown): Runner {
     ),
     kind,
     slots: count(runner, "slots", MOST_SLOTS),
-    ...readExecution(runner),
+    ...execution,
+    ...(runner.signIn === undefined ? {} : { signIn: path(runner, "signIn") }),
   };
 }
 

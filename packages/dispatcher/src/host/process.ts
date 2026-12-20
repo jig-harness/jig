@@ -152,7 +152,15 @@ export async function endLeftover(
 export function runTool(
   program: string,
   args: readonly string[],
-  { signal, timeoutMs }: { signal: AbortSignal; timeoutMs: number },
+  {
+    signal,
+    timeoutMs,
+    env,
+  }: {
+    signal: AbortSignal;
+    timeoutMs: number;
+    env?: Readonly<Record<string, string>>;
+  },
 ): Promise<string> {
   const { promise, resolve, reject } = Promise.withResolvers<string>();
   execFile(
@@ -165,6 +173,7 @@ export function runTool(
       maxBuffer: OUTPUT_LIMIT,
       env: {
         ...process.env,
+        ...env,
         GIT_TERMINAL_PROMPT: "0",
         GH_PROMPT_DISABLED: "1",
       },

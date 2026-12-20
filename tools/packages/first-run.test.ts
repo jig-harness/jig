@@ -123,6 +123,10 @@ test.skipIf(isSkipped)(
         await world.dispatch(12);
         const proposal = await world.waiting(12, "approval");
         expect(started()).toBe(1);
+        expect(await world.event("started", 12)).toMatchObject({
+          runner: "claude",
+        });
+        expect(world.passedOver()).toEqual(["unsigned"]);
         expect(world.ghEnvironment()).not.toContain(SIGN_IN);
         await world.control("hold", 12);
         world.approve(proposal);

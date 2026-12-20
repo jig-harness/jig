@@ -7,8 +7,10 @@ import { CLEANUP_MS } from "./harness.ts";
 import { isDisowned, mayAnswerLater } from "./hub.ts";
 import { pause } from "./lease.ts";
 import { endLeftover } from "./process.ts";
+import { openRunners } from "./runners.ts";
 import { openSeats } from "./seats.ts";
 import type { Held, Offer } from "./slot.ts";
+import { statusReport } from "./status.ts";
 
 const RETRY_MS = 5_000;
 const RECOVER_MS = 60_000;
@@ -37,8 +39,16 @@ export async function runHost(
   const ending = AbortSignal.any([shutdown, stopped.signal]);
   /** Ends the held poll when more can be taken. */
   let poll = new AbortController();
-  const seats = openSeats(config, () => poll.abort());
-  const attempts = hostAttempts(ports, seats, ending);
+  const runners = openRunners({
+    config,
+    unitSignIn: ports.signIn ?? {},
+    clock,
+    log,
+    changed: (skipped) => status.say(skipped),
+  });
+  const seats = openSeats(config, runners.isUsable, () => poll.abort());
+  const status = statusReport(ports, seats.counts, ending);
+  const attempts = hostAttempts(ports, seats, runners, ending);
 
   async function patiently(ask: () => Promise<unknown>) {
     for (;;)
@@ -84,9 +94,13 @@ export async function runHost(
   let taking: Promise<void> | undefined;
   let failure: { readonly error: unknown } | undefined;
   const considered = new Set<string>();
-  /** Offers passed while nothing could be taken. They may still be open. */
-  let hasMissed = false;
-  const canTake = () => !taking && seats.hasRoom() && !config.isPaused();
+  /** Offers that were passed over may still be open. `unless` names the runners
+   * that were free and did not suit: with the same ones, looking again finds
+   * nothing new. */
+  let missed: { readonly unless?: string } | undefined;
+  const canTake = () => !taking && seats.open() !== "" && !config.isPaused();
+  const canRetry = () =>
+    missed !== undefined && canTake() && missed.unless !== seats.open();
 
   /** What this host cannot account for ends every attempt of it. */
   function fail(error: unknown) {
@@ -109,12 +123,16 @@ export async function runHost(
     try {
       for (const offer of offers) {
         if (ending.aborted) break;
-        if (!seats.hasRoom() || config.isPaused()) {
-          hasMissed = true;
+        if (seats.open() === "" || config.isPaused()) {
+          missed = {};
           break;
         }
-        considered.add(offer.offerId);
         const taken = await attempts.take(offer);
+        if (taken === "no-runner") {
+          missed ??= { unless: seats.open() };
+          continue;
+        }
+        considered.add(offer.offerId);
         if (taken) void keepTrack(taken);
       }
     } catch (error) {
@@ -135,7 +153,7 @@ export async function runHost(
     );
     if (fresh.length === 0) return;
     if (canTake()) taking = takeFrom(fresh);
-    else hasMissed = true;
+    else missed = {};
   }
 
   let nextRecovery = clock.now() + RECOVER_MS;
@@ -158,8 +176,8 @@ export async function runHost(
     let cursor: string | null = null;
     while (!ending.aborted) {
       recoverNowAndThen();
-      if (hasMissed && canTake()) {
-        hasMissed = false;
+      if (canRetry()) {
+        missed = undefined;
         cursor = null;
       }
       poll = new AbortController();
@@ -181,6 +199,8 @@ export async function runHost(
 
   try {
     await recover();
+    // It also ends what the last process said of its runners.
+    status.say([]);
     log("following", { paused: config.isPaused(), limit: config.limit });
     await follow();
   } catch (error) {
@@ -191,6 +211,7 @@ export async function runHost(
     await taking;
     await Promise.allSettled([...open].map(({ ended }) => ended));
     await recovering;
+    await status.ended();
   }
   if (!failure) return true;
   if (isDisowned(failure.error)) {

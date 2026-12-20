@@ -6,6 +6,7 @@ import { effectHandlers } from "../effects/handlers.ts";
 import { administration } from "./administration.ts";
 import type { HubHandler } from "../server/types.ts";
 import { controlHandlers, type RepositoryOfWork } from "../work/controls.ts";
+import { hostStatusHandlers } from "../work/host-status.ts";
 import { resultHandlers } from "../work/results.ts";
 import { hostAuth } from "./authentication.ts";
 import { type HubIdentityOptions, identityContext } from "./context.ts";
@@ -45,6 +46,7 @@ export async function createHubIdentity({
         ...leaseHandlers({ ...context, offeredTarget }),
         ...effectHandlers(context),
         ...resultHandlers(context),
+        ...hostStatusHandlers(context),
       },
       auth: { ...auth, ...controls },
       feed: { ...feed, ...controls },

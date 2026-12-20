@@ -225,6 +225,17 @@ export async function openExecutionHost(
   const state = at("host");
   const configFile = at("host.json");
   const { harness, manifest } = home.record();
+  /** Let a stand-in answer for Codex, and the installed harness for the rest. */
+  function planCodex(plan: object) {
+    writeFileSync(at("codex.json"), JSON.stringify(plan));
+    mkdirSync(at("codex-home"), { recursive: true });
+    const stand = join(import.meta.dir, "codex-harness-program.ts");
+    writeFileSync(
+      at("harness"),
+      `#!/bin/sh\n[ -n "$CODEX_HOME" ] && exec '${process.execPath}' --no-env-file '${stand}' '${scratch.directory}' "$@"\nexec '${harness.path}' "$@"\n`,
+    );
+    chmodSync(at("harness"), 0o755);
+  }
   function configure(
     edit: { manifestDigest?: string } = {},
     runners?: { runners: readonly object[]; limit?: number },
@@ -239,7 +250,7 @@ export async function openExecutionHost(
       instance: "hub",
       state,
       harness: {
-        program: harness.path,
+        program: existsSync(at("harness")) ? at("harness") : harness.path,
         manifestDigest: manifest.digest,
         packageDigest: harness.digest,
         ...edit,
@@ -337,6 +348,9 @@ export async function openExecutionHost(
     baseSha,
     setIssue,
     configure,
+    planCodex,
+    /** What the stand-in for Codex was asked. */
+    codexCalls: () => readLines<Call>(at("codex.jsonl"), names("call")),
     start,
     startUnit,
     feed,
@@ -372,13 +386,19 @@ export async function openExecutionHost(
     ],
     /** Offer the work in storage and on the feed. */
     async offer(
-      edit: { item?: number; offerId?: string; evaluation?: number } = {},
+      edit: {
+        item?: number;
+        offerId?: string;
+        evaluation?: number;
+        labels?: readonly string[];
+      } = {},
     ) {
       await offerWork(host, edit);
       const { item = ITEM, offerId = OFFER, evaluation = 1 } = edit;
       const target = targetOf(item);
       targets.set(offerId, target);
-      if (item !== ITEM) setIssue({}, item);
+      const labels = edit.labels?.map((name) => ({ name }));
+      if (item !== ITEM) setIssue(labels && { labels }, item);
       const offer: Omit<Offer, "streamSeq"> = {
         offerId,
         workId: workIdOf(item),

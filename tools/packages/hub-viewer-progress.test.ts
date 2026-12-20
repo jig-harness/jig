@@ -123,7 +123,7 @@ test("a result waits for its owner, is published, and links the pull request to 
   expect(waiting).toMatchObject({
     state: "waiting",
     blockerKinds: ["human-decision"],
-    reason: `Attempt 1 waits for the owner's approval. In its host's dispatcher folder, \`proposals\` shows it and this publishes it: \`bun --no-env-file --no-install main.js approve ${APPROVAL} --state <dir>\`. <dir>: its \`state\`, or ~/.jig/dispatcher.`,
+    reason: `Attempt 1 waits for approval. In its dispatcher folder, \`proposals\` shows and this publishes it: \`bun --no-env-file --no-install main.js approve ${APPROVAL} --state <dir>\`. <dir>: its \`state\`, or ~/.jig/dispatcher.`,
   });
 
   const applied = await ledger.perform(lease, push, branch);
@@ -240,6 +240,54 @@ test("a pull request whose answer was lost is linked once the owner has found it
   expect(await alice.changed()).toMatchObject({
     reason: "Attempt 1 opened draft pull request #7.",
   });
+});
+
+test("an attempt names its agent and model to who may see its host", async () => {
+  using scratch = enrollmentScratch();
+  const { hub, report, propose, alice, bob } = await running(scratch);
+  await using _ = hub;
+  using ledger = hostLedger(scratch);
+  const workerRunId = "7".repeat(32);
+  const startedAtMs = scratch.clock.now();
+  await ledger.perform(
+    lease,
+    {
+      effectKind: "launch",
+      target: {
+        workflow: "pickup",
+        model: "gpt-6.2-sol",
+        workspaceDigest: PATCH,
+        bindingAuthorityGeneration: 1,
+      },
+    },
+    async () => ({
+      applied: { kind: "launch-started", workerRunId, startedAtMs },
+    }),
+  );
+  await alice.changed();
+  expect(alice.row()?.reason).toStartWith(
+    "Attempt 1 (Codex, gpt-6.2-sol) is running; its lease ends at ",
+  );
+  await ledger.exited(WORK, 1, {
+    kind: "launch-exited",
+    workerRunId,
+    exitCode: 0,
+    zeroLiveProcesses: true,
+    exitedAtMs: startedAtMs,
+  });
+  await propose({ approvalId: APPROVAL });
+  await alice.changed();
+  expect(alice.row()?.reason).toStartWith(
+    "Attempt 1 (Codex, gpt-6.2-sol) waits for approval. ",
+  );
+  expect(alice.row()?.reason).toEndWith("or ~/.jig/dispatcher.");
+  await report({ outcome: "failed" }, "2".repeat(32));
+  await alice.changed();
+  expect(alice.row()?.reason).toStartWith(
+    "Attempt 1 (Codex, gpt-6.2-sol) ended: failed.",
+  );
+  await bob.changed();
+  expect(JSON.stringify(bob.row())).not.toContain("gpt");
 });
 
 test("a pull request of another repository is not taken for one of this", async () => {

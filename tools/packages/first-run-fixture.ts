@@ -112,11 +112,17 @@ export async function openFirstRun(suite: Suite, program: Program) {
         packageDigest: harness.digest,
       },
       repositories: { [REPO]: forge.clone },
-      execution: {
+      // The first has no sign-in yet, so the second does the work.
+      runners: ["unsigned", "claude"].map((name) => ({
+        name,
+        kind: "claude",
         model: "claude-sonnet-5-5",
         procedure: "do-item",
         minutes: 5,
-      },
+        slots: 1,
+        ...(name === "unsigned" ? { signIn: at("no-sign-in.env") } : {}),
+      })),
+      limit: 1,
       git: suite.git,
       gh,
     }),
@@ -306,6 +312,18 @@ globalThis.setTimeout = Object.assign(
         );
         return found.length >= count && found.at(-1);
       }),
+    /** The runners the host passes over, as the Hub last heard. */
+    passedOver: () =>
+      readHub(config.databasePath, (db) =>
+        db
+          .query(
+            `SELECT json_extract(w.value,'$.provider') FROM observation AS o,
+              json_each(o.details,'$.payload.accountWalls') AS w
+              WHERE o.source='host-status' AND o.observed_ms=
+                (SELECT MAX(observed_ms) FROM observation WHERE source='host-status')`,
+          )
+          .values(),
+      ).flat(),
     /** Every attempt of an issue, by how it ended. */
     attempts: (issue: number) =>
       readHub(config.databasePath, (db) =>

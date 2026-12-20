@@ -42,10 +42,25 @@ const ENDED = {
   closed: "Closed at its source.",
 } as const;
 
+/** Why the host of an open offer may not take it yet. A runner's name is the
+ * host's, so only whoever may see the host reads it. */
+function skippedText(
+  { offeredTo }: WorkItem,
+  visibleHostIds: readonly string[],
+): string[] {
+  if (!offeredTo || !visibleHostIds.includes(offeredTo.hostId)) return [];
+  return offeredTo.skipped.map(({ name, untilMs }) =>
+    untilMs === null
+      ? `Its host skips ${name}: the sign-in failed.`
+      : `Its host skips ${name} until ${time(untilMs)}: the limit is reached.`,
+  );
+}
+
 /** Why the work is where it is, for a person. */
 function reasonOf(
   work: WorkItem,
   nowMs: number,
+  visibleHostIds: readonly string[],
   hostVisible: boolean,
 ): string[] {
   const { attempt, offeredUntilMs, order, item } = work;
@@ -58,6 +73,7 @@ function reasonOf(
     ...(offeredUntilMs === undefined
       ? []
       : [`Offered to a host until ${time(offeredUntilMs)}.`]),
+    ...skippedText(work, visibleHostIds),
     ...(idle && order?.remaining === 0 && !(hostVisible && isPublished(work))
       ? ["No attempts remain."]
       : []),
@@ -184,7 +200,10 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
         : []),
       ...blockersOf(work, nowMs),
     ];
-    const reason = fitted(reasonOf(work, nowMs, hostVisible), lastSentence);
+    const reason = fitted(
+      reasonOf(work, nowMs, visibleHostIds, hostVisible),
+      lastSentence,
+    );
     // A request to the Hub about this work names the revision it was judged at.
     const evidenceRevision = order?.evidenceRevision ?? item.evidenceRevision;
     return {

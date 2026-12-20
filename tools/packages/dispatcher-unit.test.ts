@@ -6,10 +6,12 @@ import { afterAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,6 +36,11 @@ import {
   ProgramFailed,
   StillRunning,
 } from "../../packages/dispatcher/src/host/process.ts";
+import {
+  CLAUDE_SIGN_IN,
+  openRunners,
+  type Skip,
+} from "../../packages/dispatcher/src/host/runners.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
 import {
@@ -49,7 +56,7 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const RUNNER = {
   name: "claude",
   kind: "claude",
-  model: "m",
+  model: "claude-sonnet-5-5",
   procedure: "do-item",
   minutes: 60,
   slots: 2,
@@ -350,37 +357,159 @@ describe("an issue", () => {
 
 describe("the host's slots", () => {
   const [first, second] = runnersWith(1, 2);
+  const always = () => true;
+  const ignore = () => undefined;
 
   test("are taken in the configured order and never more than there are", () => {
     const seats = openSeats(
       { runners: [first, second], limit: 3 },
-      () => undefined,
+      always,
+      ignore,
     );
     const taken = [seats.take(), seats.take(), seats.take()];
-    expect(taken.map((seat) => seat?.runner.name)).toEqual(["a", "b", "b"]);
-    expect(seats.hasRoom()).toBe(false);
+    expect(taken.map((seat) => seat?.runner().name)).toEqual(["a", "b", "b"]);
+    expect(seats.open()).toBe("");
     expect(seats.take()).toBeUndefined();
     taken[0]?.leave();
-    expect(seats.take()?.runner.name).toBe("a");
+    expect(seats.take()?.runner().name).toBe("a");
   });
 
   test("are free once the agent ended, up to the limit of held attempts", () => {
     let freed = 0;
-    const seats = openSeats({ runners: [first], limit: 2 }, () => {
+    const seats = openSeats({ runners: [first], limit: 2 }, always, () => {
       freed += 1;
     });
     const waits = seats.take();
-    expect(seats.hasRoom()).toBe(false);
+    expect(seats.open()).toBe("");
     waits?.agentEnded();
     waits?.agentEnded();
     expect(freed).toBe(1);
     seats.take()?.agentEnded();
-    expect(seats.hasRoom()).toBe(false);
+    expect(seats.open()).toBe("");
     waits?.leave();
     waits?.leave();
-    expect(seats.hasRoom()).toBe(true);
+    expect(seats.open()).toBe("a");
     seats.take();
-    expect(seats.hasRoom()).toBe(false);
+    expect(seats.open()).toBe("");
+  });
+
+  test("pass over a runner that cannot work, and keep to the one an issue names", () => {
+    const passed = new Set<Runner>();
+    const seats = openSeats(
+      { runners: [first, second], limit: 9 },
+      (runner) => !passed.has(runner),
+      ignore,
+    );
+    const seat = seats.take();
+    const named = seats.take("b");
+    expect(named?.runner().name).toBe("b");
+    passed.add(first);
+    expect(seat?.move()).toBe(true);
+    expect(seat?.runner().name).toBe("b");
+    expect(seats.take("a")).toBeUndefined();
+    passed.add(second);
+    expect(seat?.move()).toBe(false);
+    expect(seats.counts()).toEqual({
+      totalSlots: 3,
+      availableSlots: 0,
+      activeAttempts: 2,
+    });
+  });
+});
+
+describe("a runner that cannot work", () => {
+  const harness = (said: string) => ({
+    program: script(`limits-${crypto.randomUUID()}`, said),
+    manifestDigest: "",
+    packageDigest: "",
+  });
+  const limits = (state: string, resetsAtMs: number | null) =>
+    `echo '${JSON.stringify({ schema: "jig-runner-limits/v1", state, resetsAtMs, reason: "Said so" })}'`;
+  const { signal } = new AbortController();
+  let nowMs = 1_000_000;
+  const clock = { now: () => nowMs, sleep: () => Promise.resolve() };
+  const codexHome = join(scratch, "codex");
+  mkdirSync(codexHome, { recursive: true });
+  const auth = join(codexHome, "auth.json");
+  const codex: Runner = {
+    ...RUNNER,
+    name: "codex",
+    kind: "codex",
+    model: "gpt-6.2-sol",
+    signIn: codexHome,
+  };
+
+  function open(said: string, runner = codex) {
+    const told: (readonly Skip[])[] = [];
+    const runners = openRunners({
+      config: { harness: harness(said), runners: [runner] },
+      unitSignIn: { [CLAUDE_SIGN_IN]: "of-the-unit" },
+      clock,
+      log: () => undefined,
+      changed: (skipped) => told.push(skipped),
+    });
+    return { runners, told };
+  }
+
+  test("is passed over until its limit ends", async () => {
+    writeFileSync(auth, "{}");
+    const untilMs = nowMs + 600_000;
+    const { runners, told } = open(limits("rate-limited", untilMs));
+    expect(await runners.ready(codex, signal)).toBeUndefined();
+    expect(runners.isUsable(codex)).toBe(false);
+    nowMs = untilMs;
+    expect(runners.isUsable(codex)).toBe(true);
+    expect(told).toEqual([[{ runner: "codex", why: "limit", untilMs }], []]);
+  });
+
+  test("with a failed sign-in is used again once that is renewed", async () => {
+    writeFileSync(auth, "{}");
+    const { runners, told } = open(limits("credential-revoked", null));
+    expect(await runners.ready(codex, signal)).toBeUndefined();
+    expect(told).toEqual([
+      [{ runner: "codex", why: "sign-in", untilMs: nowMs + 3_600_000 }],
+    ]);
+    utimesSync(auth, 1, 1);
+    expect(runners.isUsable(codex)).toBe(true);
+  });
+
+  test.each([
+    ["an older harness", "exit 2"],
+    ["no known state", limits("unknown", null)],
+    ["something else", "echo hello"],
+    ["an account that may work", limits("ok", null)],
+  ])("is not assumed from %s", async (_name, said) => {
+    expect(await open(said).runners.ready(codex, signal)).toEqual({
+      CODEX_HOME: codexHome,
+    });
+  });
+
+  test("is known by what ended its agent, and by nothing else", () => {
+    const { runners } = open("exit 2");
+    const refused = (code: string) =>
+      runners.learn(codex, { kind: "refused", code, reason: "It ended" });
+    refused("dependency-unavailable");
+    runners.learn(codex, { kind: "ended" });
+    expect(runners.isUsable(codex)).toBe(true);
+    refused("budget-exhausted");
+    expect(runners.isUsable(codex)).toBe(false);
+  });
+
+  test("reads Claude Code's sign-in from its own file, or the unit's", async () => {
+    const { signIn: _, ...own } = { ...codex, ...RUNNER, kind: "claude" };
+    const claude = own as Runner;
+    const unit = open("exit 2", claude).runners;
+    expect(await unit.ready(claude, signal)).toEqual({
+      [CLAUDE_SIGN_IN]: "of-the-unit",
+    });
+    const file = join(scratch, "claude.env");
+    const withFile = { ...claude, signIn: file };
+    const { runners } = open("exit 2", withFile);
+    expect(await runners.ready(withFile, signal)).toBeUndefined();
+    writeFileSync(file, `${CLAUDE_SIGN_IN}=of-the-file\n`);
+    expect(await runners.ready(withFile, signal)).toEqual({
+      [CLAUDE_SIGN_IN]: "of-the-file",
+    });
   });
 });
 
@@ -413,10 +542,18 @@ describe("a configuration", () => {
 
   test("with runners holds as many attempts as they have slots, or its limit", () => {
     const { execution, ...others } = config;
-    const runner = { kind: "claude", ...execution };
+    const runner = { ...RUNNER, minutes: execution.minutes };
     const runners = [
       { ...runner, name: "first", slots: 2 },
-      { ...runner, name: "second", slots: 1, effort: "max" },
+      {
+        ...runner,
+        name: "second",
+        slots: 1,
+        effort: "max",
+        kind: "codex",
+        model: "gpt-6.2-sol",
+        signIn: "/srv/jig/codex",
+      },
     ];
     expect(parseHostConfig({ ...others, runners })).toMatchObject({
       runners,
@@ -429,6 +566,14 @@ describe("a configuration", () => {
     ["no runner", { runners: [] }],
     ["no slot", { runners: [{ ...RUNNER, slots: 0 }] }],
     ["an unknown kind", { runners: [{ ...RUNNER, kind: "other" }] }],
+    [
+      "a model of another kind",
+      { runners: [{ ...RUNNER, model: "gpt-6.2-sol" }] },
+    ],
+    [
+      "codex and no sign-in",
+      { runners: [{ ...RUNNER, kind: "codex", model: "gpt-6.2-sol" }] },
+    ],
     ["the same name twice", { runners: [RUNNER, RUNNER] }],
     ["a limit and no runners", { runners: undefined, limit: 2 }],
     ["both forms", { execution: config.execution }],

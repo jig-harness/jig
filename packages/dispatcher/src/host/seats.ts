@@ -6,7 +6,10 @@ import type { HostConfig, Runner } from "./config.ts";
 
 /** The place of one attempt. */
 export interface Seat {
-  readonly runner: Runner;
+  readonly runner: () => Runner;
+  /** Go to the first runner that can start an agent now, the present one too.
+   * False when there is none, and then nothing changes. */
+  readonly move: () => boolean;
   /** The agent has ended, so its slot is free. */
   readonly agentEnded: () => void;
   /** The attempt is over for this host. */
@@ -16,36 +19,66 @@ export interface Seat {
 /** `freed` is told whenever another attempt may fit. */
 export function openSeats(
   { runners, limit }: Pick<HostConfig, "runners" | "limit">,
+  isUsable: (runner: Runner) => boolean,
   freed: () => void,
 ) {
   const running = new Map<Runner, number>();
   let held = 0;
+  const count = (runner: Runner, change: number) =>
+    running.set(runner, (running.get(runner) ?? 0) + change);
 
-  /** The first runner in the configured order that has a free slot. */
-  const next = () =>
-    held < limit
-      ? runners.find((each) => (running.get(each) ?? 0) < each.slots)
-      : undefined;
+  /** The runners that can start an agent now, in the configured order. An
+   * issue may name one, and then no other is taken. */
+  const free = (name?: string) =>
+    runners.filter(
+      (each) =>
+        (name === undefined || each.name === name) &&
+        (running.get(each) ?? 0) < each.slots &&
+        isUsable(each),
+    );
+  const open = (name?: string) => (held < limit ? free(name) : []);
 
   return {
-    hasRoom: () => next() !== undefined,
+    /** The names of the runners a new attempt could take now. */
+    open: (): string =>
+      open()
+        .map(({ name }) => name)
+        .join(" "),
 
-    take(): Seat | undefined {
-      const runner = next();
-      if (!runner) return undefined;
-      const count = (change: number) =>
-        running.set(runner, (running.get(runner) ?? 0) + change);
-      count(1);
+    counts: () => ({
+      totalSlots: runners.reduce((sum, { slots }) => sum + slots, 0),
+      availableSlots:
+        held < limit
+          ? free().reduce(
+              (sum, each) => sum + each.slots - (running.get(each) ?? 0),
+              0,
+            )
+          : 0,
+      activeAttempts: held,
+    }),
+
+    take(name?: string): Seat | undefined {
+      const [first] = open(name);
+      if (!first) return undefined;
+      let at = first;
+      count(at, 1);
       held += 1;
       let state: "runs" | "waits" | "left" = "runs";
       const agentEnded = () => {
         if (state !== "runs") return;
         state = "waits";
-        count(-1);
+        count(at, -1);
         freed();
       };
       return {
-        runner,
+        runner: () => at,
+        move() {
+          count(at, -1);
+          const [next] = free(name);
+          if (next) at = next;
+          count(at, 1);
+          return next !== undefined;
+        },
         agentEnded,
         leave() {
           agentEnded();

@@ -30,6 +30,7 @@ import {
 import { readIssue } from "./issue.ts";
 import { keepLease, type KeptLease, pause } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed } from "./process.ts";
+import type { Runners } from "./runners.ts";
 import type { Seat, Seats } from "./seats.ts";
 import type { Offer, Slot, Slots } from "./slot.ts";
 import {
@@ -44,6 +45,8 @@ const READ_MS = 20_000;
 /** The harness waits five seconds for its answer. */
 const REFRESH_MS = 4_000;
 const RETRY_MS = 5_000;
+/** A label of an issue that names the runner of its attempts. */
+const NAMES_RUNNER = "runner:";
 
 type Reserve = EffectReserveRequest["payload"];
 type Launch = Pick<
@@ -119,7 +122,7 @@ export interface HostPorts {
   readonly refuses?: (offer: Offer) => string | undefined;
   /** An attempt is over for this host, however it ended. */
   readonly over?: (grant: Grant) => void;
-  /** The agent's sign-in, for the harness alone. */
+  /** The unit's sign-in for Claude Code, for the harness alone. */
   readonly signIn?: Readonly<Record<string, string>>;
   readonly clock: HostClock;
   readonly log: (event: string, details?: object) => void;
@@ -150,9 +153,12 @@ async function untilAnswered<T>(
 export function hostAttempts(
   ports: HostPorts,
   seats: Seats,
+  runners: Runners,
   shutdown: AbortSignal,
 ) {
   const { config, hub, slots, clock, log } = ports;
+  /** The runner each offered issue names. A changed issue is a new offer. */
+  const wishes = new Map<string, string | undefined>();
 
   const rootOf = ({ leaseId }: Grant) => join(config.attempts, leaseId);
   const workspaceOf = (offer: Offer, grant: Grant) =>
@@ -163,8 +169,8 @@ export function hostAttempts(
       config.registries[offer.repo] ?? [],
     );
 
-  /** Why this host does not take an offer, or undefined. */
-  async function obstacle(offer: Offer): Promise<string | undefined> {
+  /** Why this host takes no such offer, or undefined. */
+  function unfit(offer: Offer): string | undefined {
     if (!ports.ledger) return "This build cannot reserve a launch";
     if (offer.target.targetKind !== "pickup")
       return `This host does not take ${offer.actionKind} work`;
@@ -172,13 +178,62 @@ export function hostAttempts(
       return "This host has no context bundles or connectors";
     if (!config.repositories[offer.repo])
       return "No checkout of the repository is set up on this host";
-    const refused = ports.refuses?.(offer);
-    if (refused) return refused;
+    return ports.refuses?.(offer);
+  }
+
+  async function harnessProblem(signIn: SignIn): Promise<string | undefined> {
     const scratch = mkdtempSync(join(tmpdir(), "jig-probe-"));
     try {
-      return await incompatibility(config.harness, scratch, ports.signIn);
+      return await incompatibility(config.harness, scratch, signIn);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
+    }
+  }
+
+  /** The runner that the issue names in a label, if it names one. */
+  async function wishOf({ offerId, repo, target }: Offer) {
+    if (wishes.has(offerId) || target.targetKind !== "pickup")
+      return wishes.get(offerId);
+    const { labels } = await readIssue(config.gh, repo, target.itemId, {
+      signal: shutdown,
+      timeoutMs: READ_MS,
+    });
+    const named = labels
+      .filter((label) => label.startsWith(NAMES_RUNNER))
+      .map((label) => label.slice(NAMES_RUNNER.length));
+    const [wish] = named;
+    if (named.length > 1)
+      throw new ProgramFailed("The issue names more than one runner");
+    if (wish !== undefined && !config.runners.some((r) => r.name === wish))
+      throw new ProgramFailed(`This host has no runner named ${wish}`);
+    wishes.set(offerId, wish);
+    return wish;
+  }
+
+  /** The sign-in of the seat's runner, after a move to another one if it
+   * cannot work now. Undefined when none can. */
+  async function signInAt(
+    seat: Seat,
+    signal: AbortSignal,
+  ): Promise<SignIn | undefined> {
+    for (;;) {
+      const signIn = await runners.ready(seat.runner(), signal);
+      if (signIn || !seat.move()) return signIn;
+    }
+  }
+
+  /** The same for an attempt that is claimed. It has started nothing, so it
+   * waits for a runner and is not given up. */
+  async function waitForSignIn(
+    { seat, grant }: Claimed,
+    signal: AbortSignal,
+  ): Promise<SignIn> {
+    for (let hasWaited = false; ; hasWaited = true) {
+      const signIn = await signInAt(seat, signal);
+      if (signIn || signal.aborted) return signIn ?? {};
+      const { workId, attempt } = grant;
+      if (!hasWaited) log("waiting-for-runner", { workId, attempt });
+      await pause(RETRY_MS, signal);
     }
   }
 
@@ -287,7 +342,7 @@ export function hostAttempts(
     { slot, offer, grant, seat }: Claimed,
     ledger: LaunchLedger,
     baseSha: string,
-    signal: AbortSignal,
+    { signIn, signal }: { signIn: SignIn; signal: AbortSignal },
   ) {
     const { workId, attempt, leaseId, grantRevision, evidenceRevision } = grant;
     const runId = randomId();
@@ -307,7 +362,7 @@ export function hostAttempts(
           effectKind: "launch",
           target: {
             workflow: "pickup",
-            model: seat.runner.model,
+            model: seat.runner().model,
             workspaceDigest: workspaceDigest(offer.repo, baseSha),
             bindingAuthorityGeneration: grant.authorityGeneration,
           },
@@ -322,7 +377,7 @@ export function hostAttempts(
             session = await startHarness(
               config.harness,
               rootOf(grant),
-              ports.signIn,
+              signIn,
               group && { group, clock },
             );
           } catch (error) {
@@ -406,17 +461,24 @@ export function hostAttempts(
     };
     const { baseSha } = target;
     await workspace.create({ sha: baseSha, base: baseSha }, signal);
+    const signIn = await waitForSignIn(claimed, signal);
+    if (signal.aborted) return "refused-before-launch";
     const snapshot = await evidence("1", READ_MS);
     if (signal.aborted) return "refused-before-launch";
-    const started = await launch(claimed, ledger, target.baseSha, signal);
+    const started = await launch(claimed, ledger, target.baseSha, {
+      signIn,
+      signal,
+    });
     if (!started) return "refused-before-launch";
+    const runner = seat.runner();
     // The launch may have waited for another attempt's, so the time starts now.
-    const order = orderFor(offer, grant, target, snapshot, seat.runner);
+    const order = orderFor(offer, grant, target, snapshot, runner);
     const { session, runId, mismatch } = started;
     log("started", {
       workId,
       attempt,
-      runner: seat.runner.name,
+      runner: runner.name,
+      model: runner.model,
       process: session.name?.pid,
     });
     let reads = 1;
@@ -429,6 +491,7 @@ export function hostAttempts(
         ? { kind: "ended" }
         : await answerOrHalt(session, order, refresh, halt);
     const exitCode = await session.end();
+    runners.learn(runner, answer);
     seat.agentEnded();
     log("ended", { workId, attempt, answer: answer.kind, exitCode });
     await ledger.exited(workId, attempt, {
@@ -498,18 +561,30 @@ export function hostAttempts(
 
   return {
     /** Claim an offer for a free slot and start on it, unless something stands
-     * against it. */
-    async take(offer: Offer): Promise<Taken | undefined> {
-      const seat = seats.take();
-      if (!seat) return undefined;
+     * against it. `no-runner` says that it may be taken later. */
+    async take(offer: Offer): Promise<Taken | "no-runner" | undefined> {
+      const { ledger } = ports;
+      const refuse = (reason: string | undefined) => {
+        log("not-claimed", { workId: offer.workId, reason });
+        return undefined;
+      };
+      const against = unfit(offer);
+      if (against || !ledger) return refuse(against);
+      let wish: string | undefined;
+      try {
+        wish = await wishOf(offer);
+      } catch (error) {
+        if (error instanceof ProgramFailed) return refuse(error.message);
+        throw error;
+      }
+      const seat = seats.take(wish);
+      if (!seat) return "no-runner";
       let taken: Taken | undefined;
       try {
-        const against = await obstacle(offer);
-        const { ledger } = ports;
-        if (against || !ledger) {
-          log("not-claimed", { workId: offer.workId, reason: against });
-          return undefined;
-        }
+        const signIn = await signInAt(seat, shutdown);
+        if (!signIn) return "no-runner";
+        const problem = await harnessProblem(signIn);
+        if (problem) return refuse(problem);
         if (shutdown.aborted || config.isPaused()) return undefined;
         const slot = slots.open();
         const grant = await claim(slot, offer);
@@ -524,6 +599,8 @@ export function hostAttempts(
     release,
   };
 }
+
+type SignIn = Readonly<Record<string, string>>;
 
 /** An attempt that the hub granted, and its place on this host. */
 interface Claimed {
