@@ -572,6 +572,49 @@ test("a token request that a new grant overtook changes no token", async () => {
   expect(await current(revokeOf(tokenId))).toMatchObject({ status: 200 });
 });
 
+test("a token refreshed all day takes one of the twenty places", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  await hub.admin.allowViewer(terms);
+  const alice = await browser(hub);
+  const ttlMs = 24 * HOUR;
+  const { payload } = await tokens(hub, alice, "issue", issue("0", { ttlMs }));
+  let { tokenId } = payload;
+  for (let hour = 1; hour <= 22; hour += 1) {
+    scratch.advance(HOUR);
+    const next = refreshOf(tokenId, String(hour));
+    const answer = await tokens(hub, alice, "refresh", next);
+    expect(answer.status).toBe(200);
+    ({ tokenId } = answer.payload);
+  }
+  scratch.advance(HOUR);
+  expect(hub.admin.viewers()).toMatchObject([{ tokens: [{ tokenId }] }]);
+  expect(await tokens(hub, alice, "issue", issue("other"))).toMatchObject({
+    status: 200,
+  });
+});
+
+test("a token that ran out before its refresh was recorded has no successor", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  await hub.admin.allowViewer(terms);
+  const alice = await browser(hub);
+  const { payload } = await tokens(hub, alice, "issue", issue("one"));
+  const held = hub.hub.findToken(payload.tokenId);
+  assert(held);
+  const successor = { ...held, tokenId: "b".repeat(32), secretHash: "b" };
+  const rotation = {
+    successorId: successor.tokenId,
+    grantRevision: 1,
+    graceEndsAtMs: scratch.clock.now() + 60_000,
+  };
+  const prior = { ...held, rotation };
+  scratch.advance(HOUR);
+  expect(
+    await hub.hub.admitToken(successor, "refresh:late", { prior }),
+  ).toMatchObject({ ok: false, code: "grant-unavailable" });
+});
+
 test("a token that was just revoked cannot revoke its successor", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub");

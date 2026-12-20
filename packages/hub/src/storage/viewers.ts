@@ -181,13 +181,23 @@ function insertToken(
 }
 
 /** Note on a token what replaced it. A token revoked meanwhile gets none. */
-function recordRotation(tx: Queries, prior: ViewerTokenRecord): boolean {
+/** A token still admits requests: not revoked, within its time, and within the
+ * grace that a refresh left it. */
+const isLive = (nowMs: number) =>
+  sql`revoked_ms IS NULL AND expires_ms>${nowMs}
+    AND ifnull(json_extract(scope_body,'$.rotation.graceEndsAtMs'),expires_ms)>${nowMs}`;
+
+function recordRotation(
+  tx: Queries,
+  prior: ViewerTokenRecord,
+  nowMs: number,
+): boolean {
   const rotation = canonicalJson(prior.rotation);
   // The empty prefix keeps the JSON subtype out of the row capture.
   return (
     tx.all(sql`UPDATE credential SET scope_body='' || json_set(scope_body,'$.rotation',json(${rotation}))
       WHERE p='directory' AND credential_id=${prior.tokenId} AND kind='viewer-token'
-        AND revoked_ms IS NULL RETURNING credential_id`).length === 1
+        AND ${isLive(nowMs)} RETURNING credential_id`).length === 1
   );
 }
 
@@ -213,13 +223,11 @@ function holdsGrant(
 }
 
 function liveToken(tx: Queries, tokenHash: string, nowMs: number): boolean {
-  const row = first<TokenRow>(
+  return !!first(
     tx,
-    sql`SELECT ${TOKEN_COLUMNS} FROM credential WHERE p='directory' AND kind='viewer-token'
-      AND secret_hash=${tokenHash} AND revoked_ms IS NULL AND expires_ms>${nowMs}`,
+    sql`SELECT 1 FROM credential WHERE p='directory' AND kind='viewer-token'
+      AND secret_hash=${tokenHash} AND ${isLive(nowMs)}`,
   );
-  const { rotation } = row ? readToken(row) : {};
-  return !!row && (!rotation || rotation.graceEndsAtMs > nowMs);
 }
 
 function openSession(
@@ -323,7 +331,7 @@ function tokenDecisions(mutate: RecoveryMutation, clock: () => number) {
           return refuse("grant-unavailable");
         const ended = endedProof(tx, principalId, proof, clock());
         if (ended) return ended;
-        if (prior && !recordRotation(tx, prior))
+        if (prior && !recordRotation(tx, prior, clock()))
           return refuse("grant-unavailable");
         insertToken(tx, record, requestKey);
         return changed;
@@ -411,7 +419,7 @@ function viewerReads(read: Queries, clock: () => number) {
     findToken: (tokenId: string) => tokens(sql`credential_id=${tokenId}`)[0],
     tokensOf: (principalId: string, nowMs: number) =>
       tokens(
-        sql`subject=${principalId} AND revoked_ms IS NULL AND expires_ms>${nowMs} ORDER BY credential_id`,
+        sql`subject=${principalId} AND ${isLive(nowMs)} ORDER BY credential_id`,
       ),
     tokensAfter: (principalId: string, after: string, limit: number) =>
       tokens(
