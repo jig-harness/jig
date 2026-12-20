@@ -232,11 +232,13 @@ export function createRecoveredWorkProjection({
   function approvalHistory(item: SourceItemView): ApprovalHistory {
     const { approval } = item;
     if (!approval) return undefined;
-    const events = storage.approvalEvents(item);
+    const { events, whole } = storage.approvalEvents(item);
+    const { historyCoverage } = item;
     return {
       baseRef: approval.baseRef,
       forgeDecision: approval.decision,
-      coverage: item.historyCoverage,
+      coverage:
+        historyCoverage === "complete" && !whole ? "partial" : historyCoverage,
       events: events.slice(-MAX_EVENTS),
     } as ApprovalHistory;
   }

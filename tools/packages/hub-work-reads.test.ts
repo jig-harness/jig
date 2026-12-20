@@ -45,6 +45,7 @@ const PULL = `pull:${FORGE}:1001:7`;
 const HIDDEN = `issue:${FORGE}:1002:3`;
 const HOST = "d".repeat(32);
 const MINUTE = 60_000;
+const DAY = 1_440 * MINUTE;
 const ACCEPTED = { ok: true, changed: true } as const;
 
 type Tracker = Extract<TrustedRead, { kind: "tracker" }>["observation"];
@@ -102,6 +103,7 @@ async function keepPull(
   hub: TestHub,
   atMs: number,
   history: Pick<NonNullable<Forge["approvalEvidence"]>, "coverage" | "events">,
+  facts: Partial<Forge> = {},
 ) {
   await keep(hub, PULL, atMs, {
     kind: "forge",
@@ -123,8 +125,32 @@ async function keepPull(
         forgeDecision: "review-required",
         ...history,
       },
+      ...facts,
     },
   });
+}
+
+/** One review, `number` milliseconds after a given time. */
+const review = (atMs: number, number: number) => ({
+  eventId: `review-${number}`,
+  revision: 1,
+  occurredAtMs: atMs + number,
+  reviewerId: "person-2",
+  reviewerKind: "human" as const,
+  actorId: "person-2",
+  actorKind: "human" as const,
+  reviewId: `review-${number}`,
+  action: "commented" as const,
+  reviewedHeadSha: "a".repeat(40),
+});
+
+async function shownHistory(hub: TestHub) {
+  const { payload } = await show(hub, PULL);
+  const { approvalHistory } = payload as unknown as {
+    approvalHistory: { coverage: string; events: { eventId: string }[] };
+  };
+  const { coverage, events } = approvalHistory;
+  return { coverage, ids: events.map(({ eventId }) => eventId) };
 }
 
 async function openWork(scratch: ReturnType<typeof enrollmentScratch>) {
@@ -520,26 +546,6 @@ test("a pull request shows its newest approval events, oldest first", async () =
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
   const start = scratch.clock.now();
-  const review = (number: number) => ({
-    eventId: `review-${number}`,
-    revision: 1,
-    occurredAtMs: start + number,
-    reviewerId: "person-2",
-    reviewerKind: "human" as const,
-    actorId: "person-2",
-    actorKind: "human" as const,
-    reviewId: `review-${number}`,
-    action: "commented" as const,
-    reviewedHeadSha: "a".repeat(40),
-  });
-  const history = async () => {
-    const { payload } = await show(hub, PULL);
-    const { approvalHistory } = payload as unknown as {
-      approvalHistory: { coverage: string; events: { eventId: string }[] };
-    };
-    const { coverage, events } = approvalHistory;
-    return { coverage, ids: events.map(({ eventId }) => eventId) };
-  };
   const ids = (from: number, to: number) =>
     Array.from({ length: to - from }, (_, at) => `review-${from + at}`);
   for (const [from, to, coverage, shown] of [
@@ -548,11 +554,38 @@ test("a pull request shows its newest approval events, oldest first", async () =
   ] as const) {
     // As a source may send them, newest first.
     const events = Array.from({ length: to - from }, (_, at) =>
-      review(to - 1 - at),
+      review(start, to - 1 - at),
     );
     await keepPull(hub, start + to, { coverage, events });
-    expect(await history()).toEqual({ coverage, ids: [...shown] });
+    expect(await shownHistory(hub)).toEqual({ coverage, ids: [...shown] });
   }
+});
+
+test("a closed pull request whose old approval events were trimmed says that its history is partial", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const start = scratch.clock.now();
+  const events = [review(start - 40 * DAY, 1), review(start - MINUTE, 2)];
+  await keepPull(
+    hub,
+    start,
+    { coverage: "complete", events },
+    { state: "closed" },
+  );
+  expect(await shownHistory(hub)).toEqual({
+    coverage: "complete",
+    ids: ["review-1", "review-2"],
+  });
+  const partition = repoPartition(FORGE, WIDGETS.repositoryId);
+  while (true) {
+    const step = await hub.hub.maintainMeasurements(partition);
+    assert(step.ok);
+    if (!step.changed) break;
+  }
+  expect(await shownHistory(hub)).toEqual({
+    coverage: "partial",
+    ids: ["review-2"],
+  });
 });
 
 test("work names its repository while that repository is bound", async () => {

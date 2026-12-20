@@ -355,7 +355,9 @@ ends and how it ended show only to a viewer whose scope has
 `"fleetScope": "all"`.
 A fact the source never stated is left out of the row. A history that was not
 delivered in full says so: in `approvalHistory.coverage` for a pull request
-whose approval is known, and in the `reason` of `work.show` otherwise.
+whose approval is known, and in the `reason` of `work.show` otherwise. The
+history of a closed pull request also turns `partial` once the Hub has
+[trimmed](#how-long-measurements-are-kept) one of its events.
 
 The Hub shows items of the repositories in its `sources.github`
 configuration. An item of another repository, one bound to none and one that
