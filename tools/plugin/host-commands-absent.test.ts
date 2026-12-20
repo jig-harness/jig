@@ -45,11 +45,13 @@ const ABSENT = [
 const ROOT = resolve(import.meta.dir, "../..");
 
 let scratch: string;
+let artifact: string;
 let plugin: string;
 beforeAll(() => {
   scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-absent-")));
-  writeWorkingArtifact(ROOT, join(scratch, "a"));
-  plugin = join(scratch, "a", "plugin");
+  artifact = join(scratch, "a");
+  writeWorkingArtifact(ROOT, artifact);
+  plugin = join(artifact, "plugin");
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -70,6 +72,21 @@ function retiredLauncherPath(): string {
   if (path === undefined)
     throw new Error("the catalog has no Plugin-cache launcher row with a path");
   return path;
+}
+
+/** References to `retired`, either from the artifact root or relative to `file`. */
+function retiredLauncherReferences(file: string, retired: string): string[] {
+  const text = readFileSync(file, "utf8");
+  const references = text.matchAll(/(?:^|[\s"'`])((?:\.{1,2}\/)[\w./-]+)/gm);
+  return [
+    ...(text.includes(retired) ? [retired] : []),
+    ...[...references]
+      .flatMap((match) => (match[1] === undefined ? [] : [match[1]]))
+      .filter(
+        (reference) =>
+          resolve(dirname(file), reference) === join(artifact, retired),
+      ),
+  ];
 }
 
 test("the shipped artifact holds no host command or retired launcher", () => {
@@ -96,10 +113,11 @@ test("nothing the artifact ships imports a host command's file", () => {
 test("the catalog's retired plugin-cache launcher is absent, and nothing shipped names it", () => {
   const retired = retiredLauncherPath();
   expect(existsSync(join(ROOT, retired))).toBe(false);
-  expect(existsSync(join(scratch, "a", retired))).toBe(false);
-  const name = retired.slice("plugin/".length);
-  const naming = files(plugin).filter((path) =>
-    readFileSync(path, "utf8").includes(name),
+  expect(existsSync(join(artifact, retired))).toBe(false);
+  const naming = files(artifact).flatMap((path) =>
+    retiredLauncherReferences(path, retired).length
+      ? [relative(artifact, path)]
+      : [],
   );
-  expect(naming.map((path) => relative(plugin, path))).toEqual([]);
+  expect(naming).toEqual([]);
 });
