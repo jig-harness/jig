@@ -180,15 +180,28 @@ interface SourceState {
 }
 
 /** What each source query answers while a source works. */
-const ANSWERS: Readonly<Record<string, (state: SourceState) => object>> = {
+const ANSWERS: Readonly<
+  Record<string, (state: SourceState, variables: { number?: number }) => object>
+> = {
   JigPull: () => repositoryAnswer({ pullRequest: pullData() }),
   JigPulls: () =>
     repositoryAnswer({
       pullRequests: { nodes: [{ number: 7 }], pageInfo: noMore },
     }),
+  JigIssue: ({ issue }) => repositoryAnswer({ issue: issueData(issue) }),
+  JigBase: () =>
+    repositoryAnswer({
+      defaultBranchRef: { target: { oid: pullData().baseRefOid } },
+    }),
+  JigOpenIssues: ({ issue }) =>
+    repositoryAnswer({
+      issues: {
+        nodes: [issueData(issue)],
+        pageInfo: noMore,
+      },
+    }),
   JigIssues: () =>
     repositoryAnswer({ issues: { nodes: [], pageInfo: noMore } }),
-  JigIssue: ({ issue }) => repositoryAnswer({ issue: issueData(issue) }),
   JigCommit: () =>
     repositoryAnswer({
       object: {
@@ -255,6 +268,7 @@ export async function openSources(instanceId: string) {
   await bind(registry, instanceId);
   const asked: string[] = [];
   const state: SourceState = { down: false, issue: {} };
+  const answers = { ...ANSWERS };
 
   async function answer(request: Request): Promise<Response> {
     const { pathname, search } = new URL(request.url);
@@ -278,7 +292,9 @@ export async function openSources(instanceId: string) {
     const operation = /^query (\w+)/.exec(JSON.parse(body).query)?.[1] ?? "";
     asked.push(operation);
     if (state.down) return new Response("unavailable", { status: 503 });
-    return Response.json(ANSWERS[operation]?.(state) ?? { data: null });
+    return Response.json(
+      answers[operation]?.(state, JSON.parse(body).variables) ?? { data: null },
+    );
   }
 
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: answer });
@@ -289,6 +305,16 @@ export async function openSources(instanceId: string) {
     /** The source queries so far, by operation name. */
     asked,
     state,
+    /** The issues that are open at GitHub from now on. */
+    open(issues: readonly Parameters<typeof issueData>[0][]) {
+      const all = issues.map(issueData);
+      answers.JigOpenIssues = () =>
+        repositoryAnswer({ issues: { nodes: all, pageInfo: noMore } });
+      answers.JigIssue = (_state, { number }) =>
+        repositoryAnswer({
+          issue: all.find((issue) => issue.number === number) ?? null,
+        });
+    },
     start: {
       preload: PRELOAD,
       env: { JIG_TEST_SOURCES_URL: server.url.href },
