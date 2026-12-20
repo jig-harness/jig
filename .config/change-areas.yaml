@@ -945,6 +945,11 @@ areas:
           difference from Lean or from the fixture.
       - outputs: ["formal/hub/replay-archive.json"]
         source:
+          - "design/hub-contract-cases/**"
+          - "design/hub-parity/workflows.json"
+          - "design/hub-protocol/**"
+          - "formal/hub/index.json"
+          - "formal/quint/replay/hubAdmission.qnt"
           - "formal/vectors/hub-admission.json"
           - "packages/hub/src/storage/**"
           - "tools/design/hub-contract/**"
@@ -952,6 +957,7 @@ areas:
           - "tools/design/hub-storage-fixture.ts"
           - "tools/design/hub-storage-recovery-fixture.ts"
           - "tools/formal/check-hub-replay.ts"
+          - "tools/formal/fixtures/hub-replay-quint.json"
           - "tools/formal/hub-replay/**"
         command: "bun tools/formal/check-hub-replay.ts --write"
         check: "bun tools/formal/check-hub-replay.ts"
