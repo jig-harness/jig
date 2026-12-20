@@ -135,6 +135,36 @@ test("the list is ordered by rank, then by number, or by its last update", () =>
   expect(order("Oldest update")).toEqual(["10", "9", "5", "3"]);
 });
 
+test("what blocks an issue follows the rule of its tracker", () => {
+  const needs = (rows: ViewerRowUpdate[]) =>
+    queueItems(stateOf(rows)).map(({ row, needs }) => [row.issueKey, needs]);
+  // On GitHub a blocker that closed is gone, or says so.
+  expect(
+    needs([
+      issue(2, { blockedBy: [ref(1), ref(3)] }),
+      issue(1, { issueLabels: [], state: "closed" }),
+      issue(3, { issueLabels: [], state: "running" }),
+      // A pull request may carry the facts of the issue it closes.
+      { ...ready, workId: "pr-9", issueRef: ref(3), state: "closed" },
+    ]),
+  ).toEqual([["2", ["3"]]]);
+  const linear = (number: number, facts: Partial<ViewerRowUpdate> = {}) =>
+    issue(number, {
+      workId: `linear-${number}`,
+      workflowState: "queued",
+      issueLabels: [],
+      ...facts,
+    });
+  // Elsewhere one that is not done blocks, also when nobody shows it.
+  expect(
+    needs([
+      linear(2, { blockedBy: [ref(1), ref(3), ref(4)] }),
+      linear(1, { workflowState: "done" }),
+      linear(3, { workflowState: "in-progress" }),
+    ]),
+  ).toEqual([["2", ["3", "4"]]]);
+});
+
 test("a line tells what an issue waits for and who has it", () => {
   const { blockedBy, ...silent } = issue(5);
   expect(blockedBy).toEqual([]);
@@ -149,6 +179,8 @@ test("a line tells what an issue waits for and who has it", () => {
       silent,
       hidden,
       issue(7, { issueLabels: [], state: "running", hostId: "a".repeat(32) }),
+      // A host the viewer may not see is no less a host.
+      issue(8, { hostId: "b".repeat(32) }),
     ]),
   );
   expect(said(view, ".rq-dep")).toEqual([
@@ -157,6 +189,7 @@ test("a line tells what an issue waits for and who has it", () => {
     "Dependencies closed",
     "Deps unknown",
     "No dependencies",
+    "No dependencies",
   ]);
   expect(said(view, ".rq-host")).toEqual([
     "UnclaimedOffered",
@@ -164,10 +197,11 @@ test("a line tells what an issue waits for and who has it", () => {
     "UnclaimedStopped",
     "Unclaimed",
     "Unknown",
+    "On a host",
   ]);
   expect(said(view, ".rq-priority")).toEqual(["Urgent priority"]);
   expect(said(view, ".rq-facets button")).toEqual([
-    "All 5",
+    "All 6",
     "Unclaimed 4",
     "Dependency 1",
   ]);
@@ -253,6 +287,12 @@ test("a line can be dragged, and an update meanwhile does not end the drag", () 
   at(2, "drop");
   expect(keys(view)).toEqual([2, 3, 1, 4]);
   expect(view.root.querySelector(".over")).toBeNull();
+  // A line above the held one leaves while it is held.
+  at(1, "dragstart", ".rq-grip");
+  view.update(stateOf([issue(1), issue(3), issue(4)]));
+  // The lines stay as they were until the drop, which lands on #1.
+  at(2, "drop");
+  expect(keys(view)).toEqual([1, 3, 4]);
 });
 
 test("an empty queue is told apart from one nobody reports", () => {
@@ -276,4 +316,8 @@ test("a long queue says how much of it is shown", () => {
   expect(said(view, ".rq-more")).toEqual([
     "The first 200 of 205 are shown. Search for the others.",
   ]);
+  // A preview orders all of them, and offers no search.
+  press(view, "Preview order");
+  expect(keys(view)).toHaveLength(205);
+  expect(said(view, ".rq-more")).toEqual([]);
 });

@@ -430,7 +430,7 @@ function sameIssue(a: IssueDependencyRef, b: IssueDependencyRef): boolean {
  * that closes and still names it here, so for a hosted issue only a row that is
  * there blocks. GitHub's own list is read before every write and settles the rest.
  */
-export function openDependencies(row: ViewerRowUpdate, state: LiveState) {
+function openDependencies(row: ViewerRowUpdate, state: LiveState): string[] {
   if (!row.blockedBy?.length) return [];
   const hosted = hostedIssue(row);
   const rows = [...(state.view?.rows.values() ?? [])];

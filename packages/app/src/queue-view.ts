@@ -82,8 +82,9 @@ function dispatch(
   );
 }
 
+/** By issue, since the feed may move the lines while one is held. */
 interface Drag {
-  readonly from: number;
+  readonly id: string;
   over: number;
 }
 
@@ -232,7 +233,7 @@ export class QueueView {
     const from = this.#indexAt(event);
     const id = this.#preview?.[from];
     if (!id) return;
-    this.#drag = { from, over: from };
+    this.#drag = { id, over: from };
     event.dataTransfer?.setData("text/plain", id);
     if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
   }
@@ -250,10 +251,11 @@ export class QueueView {
   #drop(event: DragEvent): void {
     if (!this.#drag) return;
     event.preventDefault();
-    const { from } = this.#drag;
-    const to = this.#indexAt(event);
+    const { id } = this.#drag;
+    const target = this.#preview?.[this.#indexAt(event)];
     this.#release();
-    this.#move(from, to);
+    const order = this.#preview ?? [];
+    if (target) this.#move(order.indexOf(id), order.indexOf(target));
   }
 
   #release(): void {
@@ -367,11 +369,13 @@ export class QueueView {
       ].map((name) => h("span", "", name)),
     );
     head.setAttribute("aria-hidden", "true");
+    // A preview orders all of them, so it shows all of them.
+    const cut = preview ? shown.length : SHOWN_MAX;
     const lines = h(
       "ol",
       "",
       ...shown
-        .slice(0, SHOWN_MAX)
+        .slice(0, cut)
         .map((item, index) => this.#line(item, index, shown.length, hosts)),
     );
     lines.setAttribute("aria-label", "Queued issues");
@@ -379,7 +383,7 @@ export class QueueView {
       this.#list,
       head,
       lines,
-      ...(shown.length > SHOWN_MAX
+      ...(shown.length > cut
         ? [
             h(
               "p",

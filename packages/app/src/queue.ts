@@ -2,7 +2,8 @@
 // person can read them in. Nothing here says when a host takes one.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { LiveState } from "./live-viewer.ts";
-import { hostedIssue, openDependencies } from "./personal-write.ts";
+import { issueIdentity } from "./epic-graph.ts";
+import { hostedIssue } from "./personal-write.ts";
 
 export const queueOrders = [
   "Priority",
@@ -38,10 +39,35 @@ function queuedOnGitHub(row: ViewerRowUpdate, label: string | undefined) {
   );
 }
 
+type ByIssue = ReadonlyMap<string, readonly ViewerRowUpdate[]>;
+
+/** What still stands in the way, by the rule the Inbox's writes follow. The
+ * feed drops a GitHub issue that closes, so there only a row that is there
+ * blocks. Elsewhere only one that is done does not. */
+function needsOf(row: ViewerRowUpdate, byIssue: ByIssue): string[] {
+  const hosted = hostedIssue(row);
+  return (row.blockedBy ?? [])
+    .filter((ref) => {
+      const known = byIssue.get(issueIdentity(ref)) ?? [];
+      return hosted
+        ? known.some(({ state }) => state !== "closed")
+        : !known.some(({ workflowState }) => workflowState === "done");
+    })
+    .map(({ issueKey }) => issueKey);
+}
+
 /** The issues that wait in their tracker's queue. */
 export function queueItems(state: LiveState): QueueItem[] {
   const label = state.authority?.githubPickupLabel;
-  return [...(state.view?.rows.values() ?? [])]
+  const rows = [...(state.view?.rows.values() ?? [])];
+  // Once for all of them, as a long queue would ask again for each.
+  const byIssue = new Map<string, ViewerRowUpdate[]>();
+  for (const row of rows)
+    if (row.issueRef) {
+      const id = issueIdentity(row.issueRef);
+      byIssue.set(id, [...(byIssue.get(id) ?? []), row]);
+    }
+  return rows
     .filter(
       (row) =>
         row.issueKey !== undefined &&
@@ -52,7 +78,7 @@ export function queueItems(state: LiveState): QueueItem[] {
     )
     .map((row) => ({
       row,
-      needs: row.blockedBy && openDependencies(row, state),
+      needs: row.blockedBy && needsOf(row, byIssue),
     }));
 }
 
