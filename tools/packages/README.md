@@ -268,7 +268,8 @@ Use a disposable local PostgreSQL primary with a running synchronous replica
 and a fresh database named `jig_recovery_test`. The test applies the production
 schema and documented grants, creates the writer and operator roles, and
 temporarily changes the primary's required standby to simulate a loss of
-synchronous replication. Use a disposable cluster because those roles and
+synchronous replication. It then runs the Hub's
+[partition cases](../design/hub-storage-partition-cases.ts) on that log. Use a disposable cluster because those roles and
 the database fixtures stay in place after the test.
 
 Run the suite with a local database owner URL for a login that can create roles

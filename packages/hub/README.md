@@ -214,11 +214,11 @@ decisions written through `openHubStorage`. It refuses a database that holds
 any, and a schema migration does not convert them.
 
 Use the `reconcile` reason after a crash, a lost append reply or a failed
-commit. Such a database misses at most one decision and carries the anchor's
-current recovery epoch. An older copy that misses more, or that carries an
-earlier epoch, returns `restore-required`. So does a database whose restore
-stopped before its local commit. Open each of them with the `restore` reason,
-which advances the epoch and starts a new quarantine.
+commit. Such a database misses at most one decision or one added partition,
+and carries the anchor's current recovery epoch. An older copy that misses
+more, or that carries an earlier epoch, returns `restore-required`. So does a
+database whose restore stopped before its local commit. Open each of them with
+the `restore` reason, which advances the epoch and starts a new quarantine.
 
 Always use `restore` for a database that came from a backup. Recovery cannot
 tell a copy from the current epoch that misses at most one decision from a
@@ -266,11 +266,28 @@ covered bytes. Recovery loads those markers before serving and preserves
 unresolved reservations and their locks. Retain the independent markers
 through the lifetime of every recoverable copy.
 
+### Adding a partition
+
+Each host, repository and tracker needs its own
+[partition](../../GLOSSARY.md#hub-partition) before the Hub can record a
+decision for it. Until then the decision returns `missing-partition`. Call
+`addPartition` on the recovered storage with the key from `hostPartition`,
+`repoPartition` or `trackerPartition`. It returns `changed: true` once and
+`changed: false` for a partition that exists, so a caller can repeat it.
+
+The independent log creates the partition first, then SQLite commits its own
+row. If the Hub stops between the two writes, the next start copies the
+partition from the log. A restore does the same for a backup that predates any
+number of partitions, then replays their decisions. Recovery refuses a
+partition that only the database has.
+
 The [storage suite](../../tools/design/hub-storage-recovery.test.ts) forces
 SQLite commit failures, terminates a writer after confirmed append, and
 checks independent fencing, signatures and backup restore. The
 [admission suite](../../tools/design/hub-storage-admission.test.ts) covers
 concurrent decisions, host restarts and burn escalation. The
+[partition suite](../../tools/design/hub-storage-partitions.test.ts) stops the
+Hub at each write of an addition and restores older backups. The
 [joined replay](../../tools/formal/check-hub-replay.ts) compares admission, lost
 replies and crashes with the recorded Lean and Quint cases at every step. The
 [Quint replay](../../tools/formal/hub-storage-quint-replay.test.ts) exercises
@@ -319,7 +336,8 @@ GRANT EXECUTE ON FUNCTION
   public.recovery_append(text, text, bigint, bigint, bigint, text, integer, text, text, text, text),
   public.recovery_hold_fence(text, bigint, bigint),
   public.recovery_store_evidence(text, bigint, bigint, text, bigint, text, bytea),
-  public.recovery_purge_evidence(text, bigint, bigint, text, bigint)
+  public.recovery_purge_evidence(text, bigint, bigint, text, bigint),
+  public.recovery_add_partition(text, bigint, bigint, text)
   TO hub_writer;
 
 GRANT SELECT ON public.coordinator TO recovery_operator;
@@ -328,11 +346,12 @@ GRANT EXECUTE ON FUNCTION
   TO recovery_operator;
 ```
 
-Provision each instance and its partition heads as the database owner.
-Start the coordinator at fence `1` and epoch `0`. Set each new head's
+Provision each instance and its `directory` and `work` heads as the database
+owner. Start the coordinator at fence `1` and epoch `0`. Set each new head's
 sequence to `0` and its digest to
 `EMPTY_RECOVERY_CHECKPOINT.digest` from the recovery log port.
-A missing head pauses recovery.
+A missing head pauses recovery. The running Hub
+[adds every other head](#adding-a-partition) itself.
 
 [The verification suite](../../tools/packages/recovery-log.test.ts) uses
 separate writer and local anchor processes with a disposable anchor
@@ -406,3 +425,36 @@ The `onFailure` option of `recoverHubStorage` receives the cause when one of
 these requests or its lookup fails, including when the database is locked. It
 receives the cause of a pause once, not again for each request refused
 afterwards. The viewer receives only a general code.
+
+## Slack notifications and Socket Mode chat bridge
+
+Read-only notifications (`OP-EXT-01`, `chat.slack.notify`) and interactive
+Slack actions (`OP-EXT-02`, `chat.slack.action`) are built as separate paths:
+
+- **Read-only notifications (`createSlackNotifier`, `createSqliteDeliveryStore`,
+  `createSlackWebhookTransport`).** Formats a scrubbed, Slack-escaped plain-text
+  payload with link and media previews disabled (`unfurl_links: false`,
+  `unfurl_media: false`) and rejects any interactive fields (`actions`, `blocks`,
+  `buttons`, `attachments`). Deduplicates delivery once per
+  `(destination, occurrence)` in the Hub's `pending_delivery` table and sends
+  through `governedCall` under the circuit breaker, shared outbound budget, and
+  a 5-second default deadline without storing or returning the webhook URL. It
+  posts only to Slack's webhook hosts and follows no redirect. A post whose
+  outcome is unknown is not sent again, but a Hub that dies between a post and
+  its stored receipt sends that one notice again.
+- **Slack Socket Mode action bridge (`createSlackActionBridge`,
+  `createSqliteChatLinkStore`, `createSqliteInteractionJournal`,
+  `startSlackSocketModeClient`).** Opens an outbound Socket Mode WebSocket via
+  `apps.connections.open` and binds no listening socket. Verifies the pinned app,
+  workspace, enterprise, full workspace membership, `chat-link` record (stored
+  in `event_record` family `chat-link`), and live rights through the
+  `ChatActorDirectory` port. Admits each interaction durably before acknowledging
+  within Slack's 3-second budget and turns each verified interaction—including
+  redeliveries—into one checked Hub request receipt (`OP-VIEW-09`–`OP-VIEW-12`
+  or the named bridge decision port under ADR-0022). The recorded request names
+  the linked principal as its actor, and its retry key names the workspace and
+  the interaction. The private reply states the limits a viewer command states:
+  a hold or stop does not interrupt running work. The links and the interaction
+  journal are not in the recovery log yet. Live directory grants,
+  source-raised notices, owner-duty notice routing (`OP-HOST-10`), and program
+  mounting plug into these ports as their upstream waves land.

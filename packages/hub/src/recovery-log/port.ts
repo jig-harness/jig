@@ -100,6 +100,13 @@ export interface HostedRecoveryLog extends RecoveryLogPort {
   readPartitions(
     expected: RecoveryFence,
   ): Promise<RecoveryResult<readonly string[]>>;
+  /** Creates the empty head of a host, repository or tracker partition. An
+   * existing head is a `duplicate-operation`. An unavailable reply has an
+   * unknown outcome, as for an append. */
+  addPartition(
+    expected: RecoveryFence,
+    partition: string,
+  ): Promise<RecoveryResult<void>>;
   /** Runs a synchronous boundary while the anchor prevents a fence advance. */
   withCurrentFence<T>(
     expected: RecoveryFence,
