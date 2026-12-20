@@ -446,6 +446,16 @@ async function authenticateRequest(
   }
 }
 
+/** The paths whose own deadline is shorter than their lane's. */
+const PATH_DEADLINE_MS: Readonly<Record<string, number>> = {
+  "/v1/join-redeem": 5_000,
+  "/v1/intake/tracker": 5_000,
+  "/v1/intake/forge": 5_000,
+  "/v1/intake/ci": 5_000,
+  "/v1/intake/inventory/start": 10_000,
+  "/v1/intake/inventory/submit": 10_000,
+};
+
 async function runRequest(
   context: DispatchContext,
   listener: HubListener,
@@ -455,12 +465,7 @@ async function runRequest(
   correlation: ReplyCorrelation,
 ): Promise<HubReply> {
   const timeoutMs =
-    route.target.path === "/v1/join-redeem" ||
-    route.target.path === "/v1/intake/tracker" ||
-    route.target.path === "/v1/intake/forge" ||
-    route.target.path === "/v1/intake/ci"
-      ? 5_000
-      : REQUEST_DEADLINE_MS[route.lane];
+    PATH_DEADLINE_MS[route.target.path] ?? REQUEST_DEADLINE_MS[route.lane];
   return await withinRequestDeadline(
     raw.socket,
     context.now(),

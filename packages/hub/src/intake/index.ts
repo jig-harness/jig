@@ -13,8 +13,9 @@ export {
   type DrainResult,
   type DrainStorage,
   drainSourceInvalidations,
+  notifyWork,
 } from "./drain.ts";
-export type { IntakeDefect } from "./defect.ts";
+export { faultKind, type IntakeDefect } from "./defect.ts";
 export {
   type BoundScopeOptions,
   type ConfiguredSource,
@@ -68,6 +69,8 @@ export {
 } from "./refresh.ts";
 export {
   createInventoryScanner,
+  type EnumeratedScan,
+  settleScan,
   type InventoryScanOptions,
   type ScanRequest,
   type ScanResult,

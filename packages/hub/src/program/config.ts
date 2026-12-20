@@ -9,8 +9,10 @@ import {
 } from "../server/startup.ts";
 import type { HubListener } from "../server/types.ts";
 import { ConfigurationError, exact, path } from "./fields.ts";
+import { readConnectors } from "./connectors-config.ts";
 import { readSecretFile } from "./secret-file.ts";
 import {
+  readRepositories,
   readSources,
   readSourceSecrets,
   type SourceSecrets,
@@ -67,15 +69,21 @@ function dashboardHosts(value: unknown): readonly string[] {
 function splitFields(value: unknown) {
   if (!value || typeof value !== "object")
     throw new ConfigurationError("Missing or unknown configuration field");
-  // A Hub that reads no source leaves the field out.
-  const { sources, dashboardApprovalHosts, ...input } = value as Record<
-    string,
-    unknown
-  >;
+  // A Hub that reads no source, or serves no private connector, leaves the
+  // field out.
+  const {
+    sources: sourceFields,
+    connectors,
+    dashboardApprovalHosts,
+    ...input
+  } = value as Record<string, unknown>;
+  const sources =
+    sourceFields === undefined ? undefined : readSources(sourceFields);
   // Only a Hub that trusts a front needs the secret that proves it.
   const trustsFront = "authMode" in input && input.authMode !== "hub";
   return {
-    sources: sources === undefined ? undefined : readSources(sources),
+    sources,
+    connectors: readConnectors(connectors, readRepositories(sources)),
     input,
     dashboardApprovalHosts: dashboardHosts(dashboardApprovalHosts),
     trustsFront,
@@ -83,7 +91,7 @@ function splitFields(value: unknown) {
 }
 
 function readBase(value: unknown) {
-  const { sources, input, trustsFront, dashboardApprovalHosts } =
+  const { sources, connectors, input, trustsFront, dashboardApprovalHosts } =
     splitFields(value);
   exact(input, [
     ...(trustsFront ? ["frontSecretFile"] : []),
@@ -147,6 +155,7 @@ function readBase(value: unknown) {
     shutdownMs,
     sources,
     dashboardApprovalHosts,
+    connectors,
     server: {
       instanceId,
       authMode,

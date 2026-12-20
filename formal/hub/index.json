@@ -2019,10 +2019,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "ed3805889b6bcb942939911d55d1a0c6a2311a0f0f4d53bbe69feb5d66e817b4",
+      "specSha256": "f3ba7be4fbff0d889e33acd3762a53c947751ce1eae3f00e00edadffb2f6c153",
       "disposition": "modeled",
       "rules": ["dependency-recovery"],
-      "unchangedReason": "Page retention, quota limits and how long a connector's dispute row stays open are storage bounds outside the models' state; the decisions the models cover are unchanged."
+      "unchangedReason": "Page retention, quota limits, which now also count inventory requests, and how long a connector's dispute row stays open are storage bounds outside the models' state; the decisions the models cover are unchanged."
     },
     {
       "id": "OP-SRC-05",
@@ -2063,10 +2063,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "4b756442b4785b4c0daae6b877d6610a8c328747c32f1aee3c376240ccc216ac",
+      "specSha256": "7ef2c2d74511c9aba167cfede52b9425dedcb531b3381e99ca81d88189a81c7f",
       "disposition": "modeled",
       "rules": ["source-intake"],
-      "unchangedReason": "Only the wording about merging from a phone's browser changed; intake and its inventory are unchanged."
+      "unchangedReason": "The section now says in which form the page digests of a signed snapshot are joined, links to the relocated drive readiness implementation, and words merging from a phone's browser differently. The model takes a verified snapshot as given and has no digests."
     },
     {
       "id": "OP-VIEW-01",

@@ -6,7 +6,7 @@ import type {
   WorkPublicationApprovedEvent,
   WorkResultRequest,
 } from "@jig/protocol/contract";
-import { HubRefusal } from "../enrollment/failure.ts";
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type {
   AppliedProof,
   AttemptLease,

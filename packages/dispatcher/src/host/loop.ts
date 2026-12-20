@@ -1,7 +1,7 @@
 // Scope: the host's loop. It first settles what an earlier process left, then
 // follows the feed and carries out one offer at a time. The feed is followed
 // while an attempt runs, because that is how a stop arrives at once.
-import { HubRefusal } from "../enrollment/failure.ts";
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { type HostPorts, hostAttempts } from "./attempt.ts";
 import { CLEANUP_MS } from "./harness.ts";
 import { isDisowned, mayAnswerLater } from "./hub.ts";

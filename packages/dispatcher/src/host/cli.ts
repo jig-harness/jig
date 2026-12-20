@@ -5,8 +5,11 @@ import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { measureProgram } from "@jig/protocol/package-digest";
-import { EnrollmentFailure, HubRefusal } from "../enrollment/failure.ts";
-import type { HostClock } from "../enrollment/hub-client.ts";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "@jig/protocol/enrollment-failure";
+import type { HostClock } from "@jig/protocol/hub-client";
 import { hostLifecycle } from "../enrollment/lifecycle.ts";
 import { openEnrollmentState } from "../enrollment/state.ts";
 import { SettingsProblem } from "../publisher/settings.ts";

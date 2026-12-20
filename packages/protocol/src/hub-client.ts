@@ -6,14 +6,14 @@ import {
   type EpochCurrentReply,
   isEpochCurrentReply,
   isErrorEnvelope,
-} from "@jig/protocol/contract";
+} from "./contract/entry.ts";
 import {
   hubReplyBytes,
   keyFingerprint,
   readPublicKey,
   signHostRequest,
-} from "@jig/protocol/host-proof";
-import { EnrollmentFailure, HubRefusal } from "./failure.ts";
+} from "./host-proof.ts";
+import { EnrollmentFailure, HubRefusal } from "./enrollment-failure.ts";
 
 export interface HubPin {
   readonly hubUrl: string;
@@ -68,14 +68,17 @@ const unverified = (what: string) =>
     `The reply did not come from the pinned hub: ${what}`,
   );
 
-/** The expected message of a reply that verified, or the hub's refusal. */
-function answer<T>(bytes: Buffer, isReply: Guard<T>): T {
-  let message: unknown;
+function parsed(body: string): unknown {
   try {
-    message = JSON.parse(bytes.toString("utf8"));
+    return JSON.parse(body);
   } catch {
     throw unverified("it is not JSON");
   }
+}
+
+/** The expected message of a reply that verified, or the hub's refusal. */
+function answer<T>(body: string, isReply: Guard<T>): T {
+  const message = parsed(body);
   if (isErrorEnvelope(message)) {
     const { code, reason, retryMs } = message.payload;
     throw new HubRefusal(code, reason, retryMs);
@@ -84,7 +87,11 @@ function answer<T>(bytes: Buffer, isReply: Guard<T>): T {
   return message;
 }
 
-export function createHubClient(pin: HubPin, clock: HostClock, knownEpoch = 0) {
+export function createHubClient(
+  pin: HubPin,
+  clock: Pick<HostClock, "now">,
+  knownEpoch = 0,
+) {
   let recoveryEpoch = knownEpoch;
   let hubKey = "";
 
@@ -122,12 +129,7 @@ export function createHubClient(pin: HubPin, clock: HostClock, knownEpoch = 0) {
   }
 
   /** The body of a reply the pinned key signed for this very request. */
-  function verified<T>(
-    response: Response,
-    bytes: Buffer,
-    nonce: string,
-    isReply: Guard<T>,
-  ): T {
+  function verified(response: Response, bytes: Buffer, nonce: string): string {
     const field = (name: string) => response.headers.get(name) ?? "";
     const wireKey = field("x-jig-public-key");
     const key = readPublicKey("Ed25519", wireKey);
@@ -164,7 +166,7 @@ export function createHubClient(pin: HubPin, clock: HostClock, knownEpoch = 0) {
       throw unverified("it comes from before the hub's last recovery");
     recoveryEpoch = epoch;
     hubKey = wireKey;
-    return answer(bytes, isReply);
+    return bytes.toString("utf8");
   }
 
   /** A request the hub answers over a fresh challenge, without a credential. */
@@ -173,14 +175,20 @@ export function createHubClient(pin: HubPin, clock: HostClock, knownEpoch = 0) {
     message: { readonly id: string },
     challenge: string,
     isReply: Guard<T>,
+    limits?: RequestLimits,
   ): Promise<T> {
-    const { response, bytes } = await post(path, JSON.stringify(message), {
-      "X-Jig-Recovery-Epoch": String(recoveryEpoch),
-    });
-    return verified(response, bytes, challenge, isReply);
+    const { response, bytes } = await post(
+      path,
+      JSON.stringify(message),
+      { "X-Jig-Recovery-Epoch": String(recoveryEpoch) },
+      limits,
+    );
+    return answer(verified(response, bytes, challenge), isReply);
   }
 
-  async function fetchEpoch(): Promise<EpochCurrentReply["payload"]> {
+  async function fetchEpoch(
+    limits?: RequestLimits,
+  ): Promise<EpochCurrentReply["payload"]> {
     const challenge = randomToken();
     const { payload } = await challenged(
       "/v1/epoch",
@@ -192,17 +200,17 @@ export function createHubClient(pin: HubPin, clock: HostClock, knownEpoch = 0) {
       } as { id: string },
       challenge,
       isEpochCurrentReply,
+      limits,
     );
     return payload;
   }
 
-  async function signedOnce<T>(
+  async function signedOnce(
     path: string,
     body: string,
     signer: HostSigner,
-    isReply: Guard<T>,
     limits?: RequestLimits,
-  ): Promise<T> {
+  ): Promise<string> {
     const nonce = randomToken();
     const createdSec = Math.floor(clock.now() / 1_000);
     const digest = createHash("sha256").update(body).digest("base64");
@@ -231,7 +239,27 @@ export function createHubClient(pin: HubPin, clock: HostClock, knownEpoch = 0) {
       { ...identity, ...signature },
       limits,
     );
-    return verified(response, bytes, nonce, isReply);
+    return verified(response, bytes, nonce);
+  }
+
+  /** One signed request and its reply, refusals included. A hub that recovered
+   * since the last one first tells its new epoch, and the request is signed
+   * again under it. */
+  async function exchange(
+    path: string,
+    body: string,
+    signer: HostSigner,
+    limits?: RequestLimits,
+  ): Promise<string> {
+    const reply = await signedOnce(path, body, signer, limits);
+    const message = parsed(reply);
+    if (
+      !isErrorEnvelope(message) ||
+      message.payload.code !== "stale-recovery-epoch"
+    )
+      return reply;
+    await fetchEpoch(limits);
+    return await signedOnce(path, body, signer, limits);
   }
 
   return {
@@ -241,8 +269,9 @@ export function createHubClient(pin: HubPin, clock: HostClock, knownEpoch = 0) {
     fetchEpoch,
     challenged,
 
-    /** One signed request. A hub that recovered since the last one first tells
-     * its new epoch, and the request is signed again under it. */
+    exchange,
+
+    /** One signed request, answered with the expected message. */
     async signed<T>(
       path: string,
       message: { readonly id: string },
@@ -250,18 +279,10 @@ export function createHubClient(pin: HubPin, clock: HostClock, knownEpoch = 0) {
       isReply: Guard<T>,
       limits?: RequestLimits,
     ): Promise<T> {
-      const body = JSON.stringify(message);
-      try {
-        return await signedOnce(path, body, signer, isReply, limits);
-      } catch (error) {
-        if (
-          !(error instanceof HubRefusal) ||
-          error.code !== "stale-recovery-epoch"
-        )
-          throw error;
-        await fetchEpoch();
-        return await signedOnce(path, body, signer, isReply, limits);
-      }
+      return answer(
+        await exchange(path, JSON.stringify(message), signer, limits),
+        isReply,
+      );
     },
   };
 }

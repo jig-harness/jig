@@ -8,13 +8,16 @@ import {
   isHostLeftReply,
 } from "@jig/protocol/contract";
 import { keyFingerprint } from "@jig/protocol/host-proof";
-import { EnrollmentFailure, HubRefusal } from "./failure.ts";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "@jig/protocol/enrollment-failure";
 import {
   createHubClient,
   type HostClock,
   type HostSigner,
   randomId,
-} from "./hub-client.ts";
+} from "@jig/protocol/hub-client";
 import {
   exportKey,
   freshKeys,
@@ -22,7 +25,8 @@ import {
   unsealed,
   waitsItOut,
 } from "./join.ts";
-import type { Enrollment, EnrollmentState } from "./state.ts";
+import type { Enrollment } from "@jig/protocol/enrollment-file";
+import type { EnrollmentState } from "./state.ts";
 
 const LEAVE_PATIENCE_MS = 60_000;
 

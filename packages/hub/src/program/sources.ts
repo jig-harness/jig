@@ -41,6 +41,7 @@ import {
   createSourceRefresher,
   createWebhookHandlers,
   createWebhookVerifier,
+  type EnumeratedScan,
   type IntakeDefect,
   type SourceSchedule,
   startSourceSchedule,
@@ -70,6 +71,9 @@ export interface SourceIntakeOptions {
 export interface SourceIntake {
   readonly webhook: NonNullable<HubAuth["webhook"]>;
   readonly handlers: NonNullable<HubHandlers["webhooks"]>;
+  /** A connector reported a source: read soon what that left stale. */
+  wake(): void;
+  confirmMissing(scan: EnumeratedScan): void;
   /** What a command needs to read one GitHub issue now. */
   readonly issues?: IssueSource;
   /** Reads a repository, when a GitHub source is configured. */
@@ -361,6 +365,8 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         return reply;
       },
     },
+    wake: () => schedule?.wake(),
+    confirmMissing: (scan) => schedule?.confirmMissing(scan),
     ...(github && githubReader
       ? {
           issues: {

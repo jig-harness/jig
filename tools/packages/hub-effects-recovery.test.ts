@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { expect, test } from "bun:test";
 import type { EffectTry } from "../../packages/dispatcher/src/effects/journal.ts";
 import { MAX_TRIES } from "../../packages/dispatcher/src/effects/ledger.ts";
-import { EnrollmentFailure } from "../../packages/dispatcher/src/enrollment/failure.ts";
+import { EnrollmentFailure } from "../../packages/protocol/src/enrollment-failure.ts";
 import { openAdministration } from "../../packages/hub/src/program/administration-channel.ts";
 import {
   type EffectEscalateReply,
