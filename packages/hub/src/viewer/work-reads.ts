@@ -1,12 +1,13 @@
 // Scope: the Work reads on the `feed` and `auth` listeners (OP-VIEW-04 and
 // OP-VIEW-05), for whoever the listener has already verified.
+import type { WorkListRequest, WorkShowRequest } from "@jig/protocol/contract";
 import { createRecoveredWorkProjection } from "../adapters/viewer/recovered-work-projection.ts";
 import type { BoundRepository } from "../adapters/viewer/recovered-work-projection.ts";
-import type { ViewerProjection } from "../core/viewer/ports.ts";
+import type { ViewerAccess } from "../core/viewer/ports.ts";
 import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
-import type { HubHandler } from "../server/types.ts";
+import type { HubHandler, HubReply, HubRequest } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 
 export interface WorkReadOptions {
@@ -17,7 +18,6 @@ export interface WorkReadOptions {
 }
 
 type Route = "work.list" | "work.show";
-type Payload = Parameters<ViewerProjection[Route]>[0];
 
 export function workReadHandlers({
   hub,
@@ -31,39 +31,63 @@ export function workReadHandlers({
     now,
   });
 
-  const serve =
-    (route: Route): HubHandler =>
-    async (request) => {
-      const { access } = sessionOf(request);
-      const message = request.message as { id: string; payload: Payload };
-      const read = projection[route] as ViewerProjection[Route];
-      // The grant may have changed since the listener read it. Nothing else
-      // runs between this check and the read.
-      viewerValue(viewers.verifyAccess(access));
-      const value = viewerValue<object>(
-        await read(message.payload as never, {
-          access,
-          signal: request.signal,
-        }),
-      );
-      const { scopeDigest, grantRevision, grantExpiresAtMs } = access;
-      return {
-        status: 200,
-        message: {
-          kind: route,
-          v: 1,
-          id: crypto.randomUUID(),
-          replyTo: message.id,
-          payload: {
-            ...value,
-            scopeDigest,
-            grantRevision,
-            grantExpiresAtMs,
-            serverTimeMs: now(),
-          },
-        },
-      };
-    };
+  /** The grant may have changed since the listener read it. Nothing else runs
+   * between this check and the read. The catalog gives each read its own code
+   * for that. */
+  function context(
+    { signal }: HubRequest,
+    access: ViewerAccess,
+    changed: "grant-changed" | "grant-stale",
+  ) {
+    const current = viewers.verifyAccess(access);
+    viewerValue(
+      !current.ok && current.code === "grant-changed"
+        ? { ...current, code: changed }
+        : current,
+    );
+    return { access, signal };
+  }
 
-  return { "work.list": serve("work.list"), "work.show": serve("work.show") };
+  const answer = (
+    kind: Route,
+    { id }: { readonly id: string },
+    value: object,
+    { scopeDigest, grantRevision, grantExpiresAtMs }: ViewerAccess,
+  ): HubReply => ({
+    status: 200,
+    message: {
+      kind,
+      v: 1,
+      id: crypto.randomUUID(),
+      replyTo: id,
+      payload: {
+        ...value,
+        scopeDigest,
+        grantRevision,
+        grantExpiresAtMs,
+        serverTimeMs: now(),
+      },
+    },
+  });
+
+  return {
+    async "work.list"(request) {
+      const { access } = sessionOf(request);
+      const message = request.message as WorkListRequest;
+      const read = projection["work.list"](
+        message.payload,
+        context(request, access, "grant-changed"),
+      );
+      return answer("work.list", message, viewerValue(await read), access);
+    },
+    async "work.show"(request) {
+      const { access } = sessionOf(request);
+      const message = request.message as WorkShowRequest;
+      const read = projection["work.show"](
+        message.payload,
+        context(request, access, "grant-stale"),
+      );
+      return answer("work.show", message, viewerValue(await read), access);
+    },
+  };
 }

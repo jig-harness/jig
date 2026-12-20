@@ -38,6 +38,7 @@ export interface RecoveredWorkProjectionOptions {
 }
 
 const PAGE = 50;
+/** The contract's limit. A complete history never has more. */
 const MAX_EVENTS = 64;
 const MAX_REASON = 256;
 /** How an attempt ended is shown only while it is a short code. */
@@ -69,41 +70,71 @@ function stateOf(work: WorkItem, nowMs: number): Row["state"] {
   return order?.remaining === 0 ? "blocked" : "waiting";
 }
 
-function attemptText({ attempt }: WorkItem, nowMs: number): string[] {
+/** Where the newest attempt stands. When its lease ends and how it ended are
+ * details of the host that ran it, for a viewer who may see that host. */
+function attemptText(
+  { attempt }: WorkItem,
+  nowMs: number,
+  hostVisible: boolean,
+): string[] {
   if (!attempt) return [];
   const { number, terminal, leaseExpiresAtMs } = attempt;
   if (terminal !== null)
     return [
-      SHORT_CODE.test(terminal)
+      hostVisible && SHORT_CODE.test(terminal)
         ? `Attempt ${number} ended: ${terminal}.`
         : `Attempt ${number} ended.`,
     ];
-  const lease = time(leaseExpiresAtMs);
+  const lease = hostVisible ? ` at ${time(leaseExpiresAtMs)}` : "";
+  if (leaseExpiresAtMs <= nowMs)
+    return [`Attempt ${number} has no result, and its lease ended${lease}.`];
   return [
-    leaseExpiresAtMs > nowMs
-      ? `Attempt ${number} is running; its lease ends at ${lease}.`
-      : `Attempt ${number} has no result, and its lease ended at ${lease}.`,
+    hostVisible
+      ? `Attempt ${number} is running; its lease ends${lease}.`
+      : `Attempt ${number} is running.`,
   ];
 }
 
+const ENDED = {
+  merged: "Merged at its source.",
+  closed: "Closed at its source.",
+} as const;
+
 /** Why the work is where it is, for a person. */
-function reasonOf(work: WorkItem, nowMs: number): string[] {
+function reasonOf(
+  work: WorkItem,
+  nowMs: number,
+  hostVisible: boolean,
+): string[] {
   const { attempt, controls, offeredUntilMs, order, item } = work;
   const idle = attempt?.terminal !== null;
+  const ended = sourceEnd(item);
   return [
+    ...(ended ? [ENDED[ended]] : []),
     ...(controls.includes("stop")
       ? ["Stopped until a person releases it."]
       : []),
     ...(controls.includes("hold") ? ["On hold."] : []),
-    ...attemptText(work, nowMs),
+    ...attemptText(work, nowMs, hostVisible),
     ...(offeredUntilMs === undefined
       ? []
       : [`Offered to a host until ${time(offeredUntilMs)}.`]),
     ...(idle && order?.remaining === 0 ? ["No attempts remain."] : []),
-    ...(attempt || offeredUntilMs !== undefined || sourceEnd(item)
+    ...(attempt || offeredUntilMs !== undefined || ended
       ? []
       : ["No offer to a host is open."]),
   ];
+}
+
+/** As many whole sentences as fit, and `last` always. */
+function fitted(sentences: readonly string[], last: string): string {
+  let text = "";
+  for (const sentence of sentences) {
+    const longer = text ? `${text} ${sentence}` : sentence;
+    if (longer.length + (last ? last.length + 1 : 0) > MAX_REASON) break;
+    text = longer;
+  }
+  return [text, last].filter(Boolean).join(" ");
 }
 
 /** The facts the source stated. A field it never reported is left out, so a
@@ -151,14 +182,16 @@ function rowOf(
   repoId: string,
   access: ViewerAccess,
   nowMs: number,
-  reason = reasonOf(work, nowMs),
+  lastSentence = "",
 ): Row {
   const { item, order, attempt, controls } = work;
   const blockerKinds = [
     ...(controls.includes("stop") ? ["stopped" as const] : []),
     ...(controls.includes("hold") ? ["hold" as const] : []),
   ];
-  const text = reason.join(" ").slice(0, MAX_REASON);
+  const hostVisible =
+    attempt !== undefined && access.visibleHostIds.includes(attempt.hostId);
+  const reason = fitted(reasonOf(work, nowMs, hostVisible), lastSentence);
   return {
     workId: work.workId,
     repoId,
@@ -167,12 +200,10 @@ function rowOf(
     // A request to the Hub about this work names the revision it was judged at.
     evidenceRevision: order?.evidenceRevision ?? item.evidenceRevision,
     updatedAtMs: work.changedAtMs,
-    ...(text ? { reason: text } : {}),
+    ...(reason ? { reason } : {}),
     ...(item.verification === "stale-unverified" ? { checking: true } : {}),
     ...(blockerKinds.length ? { blockerKinds } : {}),
-    ...(attempt && access.visibleHostIds.includes(attempt.hostId)
-      ? { hostId: attempt.hostId }
-      : {}),
+    ...(hostVisible ? { hostId: attempt.hostId } : {}),
   };
 }
 
@@ -205,10 +236,7 @@ export function createRecoveredWorkProjection({
     return {
       baseRef: approval.baseRef,
       forgeDecision: approval.decision,
-      coverage:
-        events.length > MAX_EVENTS && item.historyCoverage === "complete"
-          ? "partial"
-          : item.historyCoverage,
+      coverage: item.historyCoverage,
       events: events.slice(-MAX_EVENTS),
     } as ApprovalHistory;
   }
@@ -223,11 +251,14 @@ export function createRecoveredWorkProjection({
       const { item, attempt } = work;
       const history = approvalHistory(item);
       return succeed({
-        row: rowOf(work, repoId, access, nowMs, [
-          ...reasonOf(work, nowMs),
+        row: rowOf(
+          work,
+          repoId,
+          access,
+          nowMs,
           // The contract has no field for the coverage of an issue's history.
-          ...(history ? [] : [`History coverage: ${item.historyCoverage}.`]),
-        ]),
+          history ? "" : `History coverage: ${item.historyCoverage}.`,
+        ),
         ...(history ? { approvalHistory: history } : {}),
         activeAttempt: attempt?.terminal === null ? attempt.number : null,
       });

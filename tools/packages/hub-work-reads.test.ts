@@ -13,6 +13,7 @@ import {
   workIdOf,
 } from "../../packages/hub/src/storage/index.ts";
 import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
+import type { ViewerReadContext } from "../../packages/hub/src/core/viewer/ports.ts";
 import type { HubRequest } from "../../packages/hub/src/server/types.ts";
 import { workReadHandlers } from "../../packages/hub/src/viewer/work-reads.ts";
 import {
@@ -94,6 +95,38 @@ async function keepIssue(
   });
 }
 
+type Forge = Extract<TrustedRead, { kind: "forge" }>["observation"];
+
+/** The pull request as a trusted read found it, with this approval history. */
+async function keepPull(
+  hub: TestHub,
+  atMs: number,
+  history: Pick<NonNullable<Forge["approvalEvidence"]>, "coverage" | "events">,
+) {
+  await keep(hub, PULL, atMs, {
+    kind: "forge",
+    repositoryId: WIDGETS.repositoryId,
+    observation: {
+      sourceInstanceId: FORGE,
+      repo: WIDGETS.repoId,
+      prNumber: 7,
+      observedAtMs: atMs,
+      headSha: "a".repeat(40),
+      baseSha: "b".repeat(40),
+      mergeableState: "clean",
+      state: "open",
+      unresolvedThreadCount: 1,
+      title: "Add a widget",
+      author: "person-1",
+      approvalEvidence: {
+        baseRef: "main",
+        forgeDecision: "review-required",
+        ...history,
+      },
+    },
+  });
+}
+
 async function openWork(scratch: ReturnType<typeof enrollmentScratch>) {
   const hub = await openHub(scratch, "hub", {
     repositories: [WIDGETS, SECRETS],
@@ -110,29 +143,7 @@ async function openWork(scratch: ReturnType<typeof enrollmentScratch>) {
     assignee: null,
   });
   await keepIssue(hub, HIDDEN, start - MINUTE, { title: "A secret" });
-  await keep(hub, PULL, start - 2 * MINUTE, {
-    kind: "forge",
-    repositoryId: WIDGETS.repositoryId,
-    observation: {
-      sourceInstanceId: FORGE,
-      repo: WIDGETS.repoId,
-      prNumber: 7,
-      observedAtMs: start - 2 * MINUTE,
-      headSha: "a".repeat(40),
-      baseSha: "b".repeat(40),
-      mergeableState: "clean",
-      state: "open",
-      unresolvedThreadCount: 1,
-      title: "Add a widget",
-      author: "person-1",
-      approvalEvidence: {
-        baseRef: "main",
-        forgeDecision: "review-required",
-        coverage: "unknown",
-        events: [],
-      },
-    },
-  });
+  await keepPull(hub, start - 2 * MINUTE, { coverage: "unknown", events: [] });
   await hub.admin.allowViewer(terms);
   return hub;
 }
@@ -289,16 +300,8 @@ test("an item outside the grant answers as one that does not exist", async () =>
   await keepIssue(hub, unbound, scratch.clock.now());
   const absent = await show(hub, `issue:${FORGE}:1001:999`);
   expect(absent).toEqual(refused(404, "not-found"));
-  const { traceId: _, ...shape } = absent.payload as unknown as {
-    traceId: string;
-  };
-  for (const workId of [HIDDEN, unbound, "work-1"]) {
-    const { status, payload } = await show(hub, workId);
-    expect({ status, payload }).toEqual({
-      status: 404,
-      payload: expect.objectContaining(shape),
-    });
-  }
+  for (const workId of [HIDDEN, unbound, "work-1"])
+    expect(await show(hub, workId)).toEqual(absent);
   // Nor does a list count it, also when asked for by name.
   expect(await listed(hub)).toMatchObject({
     ids: [PULL, ISSUE],
@@ -307,6 +310,10 @@ test("an item outside the grant answers as one that does not exist", async () =>
   expect(
     await listed(hub, { filter: { repoIds: ["sample/secrets"] } }),
   ).toMatchObject({ ids: [], page: { totalEstimate: 0 } });
+  // What the Hub decides about hidden work moves nothing the viewer sees.
+  const before = await listed(hub);
+  await keepIssue(hub, HIDDEN, scratch.clock.now(), { title: "Changed" });
+  expect(await listed(hub)).toEqual(before);
   // A viewer without `work.read` reads no work at all.
   await hub.admin.allowViewer({ ...terms, capabilities: ["health.read"] });
   expect(await show(hub, ISSUE)).toEqual(refused(403, "outside-scope"));
@@ -372,10 +379,20 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
   const start = scratch.clock.now();
   const at = (minutes: number) =>
     Temporal.Instant.fromEpochMilliseconds(start + minutes * MINUTE).toString();
-  const rowOf = async (headers?: Record<string, string>) => {
-    const { status, payload } = await show(hub, ISSUE, headers);
-    expect(status).toBe(200);
-    return payload as unknown as {
+  // No grant of this fixture covers a host, so the fleet scope is given here.
+  let seen: readonly string[] = [HOST];
+  const rowOf = async () => {
+    const reads = createRecoveredWorkProjection({
+      storage: hub.hub,
+      repositories: [WIDGETS],
+      now: scratch.clock.now,
+    });
+    const shown = await reads["work.show"]({ workId: ISSUE }, {
+      access: { repositories: ["sample/widgets"], visibleHostIds: seen },
+      signal: new AbortController().signal,
+    } as unknown as ViewerReadContext);
+    assert(shown.ok);
+    return shown.value as unknown as {
       row: { state: string; reason: string };
       activeAttempt: number | null;
     };
@@ -420,9 +437,15 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
     },
     1,
   );
-  // Running work comes first, and its host shows only to who may see hosts.
   expect((await listed(hub)).ids).toEqual([ISSUE, PULL]);
+  // The host and its lease show only to a viewer who may see hosts.
+  seen = [];
+  await expectRow(
+    { state: "running", reason: `Attempt 1 is running. ${history}` },
+    1,
+  );
   expect((await rowOf()).row).not.toHaveProperty("hostId");
+  seen = [HOST];
 
   scratch.advance(5 * MINUTE);
   await expectRow(
@@ -432,6 +455,17 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
     },
     1,
   );
+  // Closed at its source, it stays listed until the attempt has a result.
+  const closedAtMs = scratch.clock.now();
+  await keepIssue(hub, ISSUE, closedAtMs, { state: "closed", closedAtMs });
+  expect((await listed(hub)).ids).toEqual([ISSUE, PULL]);
+  storeWork(hub, (db) => db.run("UPDATE attempt SET terminal='completed'"));
+  await expectRow({
+    state: "closed",
+    reason: `Closed at its source. Attempt 1 ended: completed. ${history}`,
+  });
+  expect((await listed(hub)).ids).toEqual([PULL]);
+  await keepIssue(hub, ISSUE, closedAtMs + 1, { closedAtMs: null });
 
   storeWork(hub, (db) => {
     db.run("UPDATE attempt SET terminal='refused'");
@@ -461,13 +495,64 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
     reason: `Attempt 1 ended. No attempts remain. ${history}`,
   });
 
-  // Closed at its source, it leaves the list and still shows by name.
-  await keepIssue(hub, ISSUE, scratch.clock.now(), {
-    state: "closed",
-    closedAtMs: scratch.clock.now(),
+  // However much there is to say, the history's coverage is never cut off.
+  storeWork(hub, (db) => {
+    db.run(`UPDATE attempt SET attempt_no=${Number.MAX_SAFE_INTEGER},
+      terminal='released:${"a".repeat(55)}'`);
+    db.run("UPDATE control_request SET disposition=NULL");
+    db.run(
+      "INSERT INTO control_request VALUES ('work','hold-2',?,'hold','hub',1,'{}',NULL)",
+      [ISSUE],
+    );
+    db.run("UPDATE offer SET status='pending',expires_ms=expires_ms+?", [
+      60 * MINUTE + 1,
+    ]);
   });
-  await expectRow({ state: "closed" });
-  expect((await listed(hub)).ids).toEqual([PULL]);
+  await keepIssue(hub, ISSUE, closedAtMs + 2, { state: "closed", closedAtMs });
+  const { reason } = (await rowOf()).row;
+  expect(reason.length).toBeLessThanOrEqual(256);
+  expect(reason).toStartWith("Closed at its source. Stopped until");
+  expect(reason).toEndWith(`. ${history}`);
+  expect(reason).not.toContain("No attempts remain");
+});
+
+test("a pull request shows its newest approval events, oldest first", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const start = scratch.clock.now();
+  const review = (number: number) => ({
+    eventId: `review-${number}`,
+    revision: 1,
+    occurredAtMs: start + number,
+    reviewerId: "person-2",
+    reviewerKind: "human" as const,
+    actorId: "person-2",
+    actorKind: "human" as const,
+    reviewId: `review-${number}`,
+    action: "commented" as const,
+    reviewedHeadSha: "a".repeat(40),
+  });
+  const history = async () => {
+    const { payload } = await show(hub, PULL);
+    const { approvalHistory } = payload as unknown as {
+      approvalHistory: { coverage: string; events: { eventId: string }[] };
+    };
+    const { coverage, events } = approvalHistory;
+    return { coverage, ids: events.map(({ eventId }) => eventId) };
+  };
+  const ids = (from: number, to: number) =>
+    Array.from({ length: to - from }, (_, at) => `review-${from + at}`);
+  for (const [from, to, coverage, shown] of [
+    [0, 40, "complete", ids(0, 40)],
+    [40, 80, "partial", ids(16, 80)],
+  ] as const) {
+    // As a source may send them, newest first.
+    const events = Array.from({ length: to - from }, (_, at) =>
+      review(to - 1 - at),
+    );
+    await keepPull(hub, start + to, { coverage, events });
+    expect(await history()).toEqual({ coverage, ids: [...shown] });
+  }
 });
 
 test("work names its repository while that repository is bound", async () => {
@@ -515,5 +600,5 @@ test("a read that a new grant overtook on its way is refused", async () => {
     } as unknown as HubRequest);
   expect(await read()).toMatchObject({ status: 200 });
   await hub.admin.allowViewer({ ...terms, repositories: ["sample/secrets"] });
-  await expect(read()).rejects.toEqual(new RequestRefusal("grant-changed"));
+  await expect(read()).rejects.toEqual(new RequestRefusal("grant-stale"));
 });

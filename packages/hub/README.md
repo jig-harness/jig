@@ -117,8 +117,8 @@ out still work.
 2. Try signing in with `GET /auth/login` on the auth listener. Expect
    `not-found`: sign-in through an identity provider comes after the cutover.
 3. Request an item with `POST /feed/work/show` on the same dashboard
-   origin as Relay. An anonymous request returns `unauthorized`. A
-   [viewer](#let-a-viewer-in) gets the [work item](#follow-the-work).
+   origin as Relay. An anonymous request returns `unauthorized`. To read a
+   stored item, let a viewer in and [follow the work](#follow-the-work).
 4. Send SIGTERM or press Ctrl+C. The Hub withdraws readiness, stops
    accepting requests and drains pending work within `shutdownMs` before
    closing storage and flushing the log.
@@ -273,7 +273,7 @@ than ignore it.
 
 | `state` | The work |
 | --- | --- |
-| `queued` | Has an offer that a host may still claim. |
+| `queued` | Has a pending offer that has not expired. The Hub still checks the host and the evidence when the offer is claimed. |
 | `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`. |
 | `checking` | Has an attempt without a result whose lease has ended. |
 | `waiting` | Is on hold, has no open offer, or waits after its last attempt. |
@@ -281,17 +281,18 @@ than ignore it.
 | `stopped` | Was stopped, also while an attempt is still open. |
 | `merged`, `closed` | Ended at its source. |
 
-`reason` says why in a sentence, with the time the offer or lease ends and how
-the last attempt ended. The host shows only to a viewer who may see the fleet.
+`reason` says why in a sentence or two. The host of an attempt, when its lease
+ends and how it ended show only to a viewer whose scope has
+`"fleetScope": "all"`.
 A fact the source never stated is left out of the row. A history that was not
 delivered in full says so: in `approvalHistory.coverage` for a pull request
 whose approval is known, and in the `reason` of `work.show` otherwise.
 
 The Hub shows items of the repositories in its `sources.github`
 configuration. An item of another repository, one bound to none and one that
-does not exist all give the same `not-found`. An item whose source ID has
-characters outside letters, digits, `.`, `_` and `-` has no work ID and is not
-shown.
+does not exist all give the same `not-found`. An item has a work ID, and is
+shown, only if each part has nothing but letters, digits, `.`, `_` and `-` and
+the whole ID has at most 128 characters.
 
 ## Starting the server
 

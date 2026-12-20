@@ -3,7 +3,6 @@
 // first; an item outside them is found no more than one that does not exist.
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
-import { readPosition } from "./recover.ts";
 import { keptEvents } from "./source-history.ts";
 import { pageLimit, sourceItemOperations } from "./source-items.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
@@ -38,7 +37,8 @@ export interface WorkItems {
   readonly items: readonly WorkItem[];
   /** Items the read may see over every page. */
   readonly total: number;
-  /** Grows with every decision of this Hub. */
+  /** The highest evidence revision among those items, or 0 for none. It moves
+   * only with what the read may see. */
   readonly revision: number;
 }
 
@@ -138,6 +138,7 @@ export function workItemOperations(db: Queries, now: () => number) {
   /** The work ID and last change of every item that is open at its source or
    * has an open attempt, newest first. */
   function candidates(repositoryIds: readonly string[]) {
+    if (!repositoryIds.length) return [];
     const started = new Map(
       db
         .all<{ work_id: string; granted_ms: bigint; open: bigint }>(
@@ -152,20 +153,30 @@ export function workItemOperations(db: Queries, now: () => number) {
       .filter((ref) => ref !== undefined)
       .map(({ partition, item }) => [partition, item]);
     return db
-      .all<{ p: string; item: string; changed: bigint | null }>(
-        sql`SELECT i.p,i.item,${changedMs} AS changed FROM source_item AS i
+      .all<{
+        p: string;
+        item: string;
+        evidence_rev: bigint;
+        changed: bigint | null;
+      }>(
+        sql`SELECT i.p,i.item,i.evidence_rev,${changedMs} AS changed FROM source_item AS i
           WHERE ${within(repositoryIds)} AND (${isOpen} OR (i.p,i.item) IN
             (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]')
               FROM json_each(${JSON.stringify(running)})))`,
       )
-      .flatMap(({ p, item, changed }) => {
+      .flatMap(({ p, item, evidence_rev, changed }) => {
         const ref = { partition: p, item };
         const workId = workIdOf(ref);
         if (workId === undefined) return [];
         const sourceChangedMs = storedInteger(changed ?? 0, "item change");
         const grantedMs = started.get(workId)?.granted_ms ?? 0;
         const changedAtMs = Math.max(sourceChangedMs, Number(grantedMs));
-        return [{ ref, workId, sourceChangedMs, changedAtMs }];
+        const revision = storedInteger(
+          evidence_rev,
+          "source_item.evidence_rev",
+          1,
+        );
+        return [{ ref, workId, revision, sourceChangedMs, changedAtMs }];
       })
       .sort(
         (a, b) =>
@@ -207,9 +218,9 @@ export function workItemOperations(db: Queries, now: () => number) {
             )
             .filter((item) => item !== undefined),
           total: found.length,
-          revision: storedInteger(
-            readPosition(db)?.serial ?? 0,
-            "recovery_position.serial",
+          revision: found.reduce(
+            (highest, { revision }) => Math.max(highest, revision),
+            0,
           ),
         };
       });
