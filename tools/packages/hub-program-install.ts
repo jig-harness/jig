@@ -1,13 +1,18 @@
 import { expect } from "bun:test";
 import { SQL } from "bun";
-import { generateKeyPairSync } from "node:crypto";
+import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../packages/hub/src/recovery-log/port.ts";
+import {
+  keyFingerprint,
+  wirePublicKey,
+} from "../../packages/protocol/src/host-proof.ts";
 import { installEnv } from "./artifact-check.ts";
 import { buildPackage } from "./build-package.ts";
+import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 import { within } from "./hub-server-inbox.ts";
@@ -86,12 +91,18 @@ async function install(cwd: string) {
   const installed = join(cwd, "hub");
   const relay = await buildPackage(root, "packages/app", relayPath);
   const hub = await buildPackage(root, "packages/hub", installed);
+  const dispatcher = await buildPackage(
+    root,
+    "packages/dispatcher",
+    join(cwd, "dispatcher"),
+  );
   const config = {
     instanceId: "hub",
     generation: 1,
     databasePath: join(cwd, "hub.sqlite"),
     expectedManifestDigest: "a".repeat(64),
     expectedPackageDigest: hub.digest,
+    compatiblePackageDigests: [dispatcher.digest],
     expectedRelayDigest: relay.digest,
     relayPath,
     recoveryUrlFile: join(cwd, "anchor"),
@@ -107,9 +118,10 @@ async function install(cwd: string) {
     },
     shutdownMs: 2000,
   };
+  const signer = generateKeyPairSync("ed25519").privateKey;
   writeFileSync(
     config.signingKeyFile,
-    generateKeyPairSync("ed25519").privateKey.export({
+    signer.export({
       type: "pkcs8",
       format: "pem",
     }),
@@ -211,7 +223,14 @@ async function install(cwd: string) {
       await errors;
     }
   }
-  return { config, run, serve };
+  /** The installed programs of one host that trusts this Hub's key. */
+  const enrollment = (hubUrl: string) =>
+    enrollmentPrograms(cwd, env, {
+      instanceId: config.instanceId,
+      hubUrl: new URL(hubUrl).origin,
+      hubKeyFingerprint: keyFingerprint(wirePublicKey(createPublicKey(signer))),
+    });
+  return { config, run, serve, enrollment };
 }
 
 async function readLine(output: ReadableStream<Uint8Array>) {

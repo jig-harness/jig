@@ -1,0 +1,310 @@
+// Scope: whole Hubs for the enrollment tests, each with its own database,
+// recovery log, key and listeners, plus the real host client that talks to
+// them. Both sides share one clock, so a test can move three months.
+import { strict as assert } from "node:assert";
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  randomBytes,
+} from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type {
+  HostClock,
+  HubPin,
+} from "../../packages/dispatcher/src/enrollment/hub-client.ts";
+import {
+  joinHub,
+  type JoinRequest,
+} from "../../packages/dispatcher/src/enrollment/join.ts";
+import { hostLifecycle } from "../../packages/dispatcher/src/enrollment/lifecycle.ts";
+import {
+  type Enrollment,
+  openEnrollmentState,
+} from "../../packages/dispatcher/src/enrollment/state.ts";
+import { createHostIdentity } from "../../packages/hub/src/identity/index.ts";
+import {
+  EMPTY_RECOVERY_CHECKPOINT,
+  type HostedRecoveryLog,
+} from "../../packages/hub/src/recovery-log/port.ts";
+import { startHub } from "../../packages/hub/src/server.ts";
+import { recoverHubStorage } from "../../packages/hub/src/storage/index.ts";
+import { provision } from "../../packages/hub/src/storage/program.ts";
+import {
+  keyFingerprint,
+  type SignedComponents,
+  signHostRequest,
+  wirePublicKey,
+} from "../../packages/protocol/src/host-proof.ts";
+import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
+
+const systemNow = () => Temporal.Now.instant().epochMilliseconds;
+const HOST_PACKAGE = "c".repeat(64);
+const HUB_PACKAGE = "b".repeat(64);
+const MANIFEST = "a".repeat(64);
+const listener = { hostname: "127.0.0.1", port: 0 };
+
+/** The same bytes for the same seed, so two Hubs can name everything alike. */
+function seededRandom(seed: string) {
+  let draw = 0;
+  return (size: number) => {
+    draw += 1;
+    return createHash("sha512")
+      .update(`${seed}:${draw}`)
+      .digest()
+      .subarray(0, size);
+  };
+}
+
+/** Time stands still until a test advances it, unless it is the real time. */
+export function enrollmentScratch({ realTime = false } = {}) {
+  const directory = mkdtempSync(join(tmpdir(), "jig-enrollment-"));
+  let nowMs = 1_800_000_000_000;
+  const clock: HostClock = {
+    now: realTime ? systemNow : () => nowMs,
+    sleep: () => Promise.resolve(),
+  };
+  return {
+    directory,
+    clock,
+    advance(ms: number) {
+      nowMs += ms;
+    },
+    [Symbol.dispose]: () => rmSync(directory, { recursive: true, force: true }),
+  };
+}
+
+export type Scratch = ReturnType<typeof enrollmentScratch>;
+
+export async function openHub(
+  scratch: Scratch,
+  instanceId: string,
+  options: {
+    readonly seed?: string;
+    readonly hostPackage?: string;
+    readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
+  } = {},
+) {
+  const config = {
+    databasePath: join(scratch.directory, `${instanceId}.sqlite`),
+    instance: { instanceId, generation: 1, manifestDigest: MANIFEST },
+  };
+  provision(config);
+  const anchor = openLocalRecoveryAnchor(
+    join(scratch.directory, `${instanceId}.anchor`),
+    { instanceId, partitions: ["directory", "work"] },
+  );
+  const { privateKey: signingKey } = generateKeyPairSync("ed25519");
+  const random = seededRandom(options.seed ?? instanceId);
+
+  async function start(port = 0) {
+    const fence = await anchor.readCoordinator(instanceId);
+    assert(fence.ok);
+    const recovered = await recoverHubStorage(config, {
+      log: options.wrapLog?.(anchor) ?? anchor,
+      coordinator: anchor,
+      expectedFence: fence.value,
+      reason: "reconcile",
+      now: scratch.clock.now,
+    });
+    assert(recovered.ok);
+    const hub = recovered.value;
+    assert((await hub.resumeGrants()).ok);
+    const identity = createHostIdentity({
+      hub,
+      instance: config.instance,
+      signingKey,
+      dashboardOrigin: "https://hub.example.test",
+      quarantine: { quarantineActive: false },
+      now: scratch.clock.now,
+      random,
+    });
+    const head = EMPTY_RECOVERY_CHECKPOINT;
+    const started = await startHub({
+      instanceId,
+      recoveryEpoch: hub.fence.recoveryEpoch,
+      startup: {
+        expectedManifestDigest: MANIFEST,
+        expectedPackageDigest: HUB_PACKAGE,
+        packageDigest: HUB_PACKAGE,
+        compatiblePackageDigests: [options.hostPackage ?? HOST_PACKAGE],
+        schemaVersion: 3,
+        recovery: {
+          local: head,
+          anchor: head,
+          recoveryEpoch: hub.fence.recoveryEpoch,
+          quarantineActive: false,
+        },
+      },
+      listeners: {
+        host: { ...listener, port },
+        webhooks: listener,
+        feed: listener,
+      },
+      authMode: "front",
+      signingKey,
+      authority: hub,
+      auth: identity.auth,
+      handlers: { host: identity.handlers },
+      onDefect: ({ cause }) => {
+        console.error(cause);
+      },
+      now: scratch.clock.now,
+    });
+    assert(started.ok, JSON.stringify(started));
+    return { hub, identity, server: started.value };
+  }
+
+  let running = await start();
+  async function stop() {
+    await running.server.stop(0);
+    running.hub[Symbol.dispose]();
+  }
+  return {
+    config,
+    anchor,
+    get hub() {
+      return running.hub;
+    },
+    get admin() {
+      return running.identity.administration;
+    },
+    get pin(): HubPin {
+      return {
+        hubUrl: running.server.listeners.host.origin,
+        instanceId,
+        hubKeyFingerprint: keyFingerprint(
+          wirePublicKey(createPublicKey(signingKey)),
+        ),
+      };
+    },
+    async restart(port = 0) {
+      await stop();
+      running = await start(port);
+    },
+    async [Symbol.asyncDispose]() {
+      await stop();
+      anchor[Symbol.dispose]();
+    },
+  };
+}
+
+/** The fingerprints a host displays reach the administrator another way. */
+export const ignore = () => undefined;
+
+export type TestHub = Awaited<ReturnType<typeof openHub>>;
+
+export const scope = { repositories: ["sample/widgets"], queues: ["default"] };
+
+export const request: JoinRequest = {
+  role: "dispatcher",
+  hostKind: "shared",
+  totalSlots: 4,
+  label: "runner",
+  scope,
+};
+
+/** Every request of an enrolled host as the wire carries it, unsent. */
+export function signedBy(
+  enrollment: Enrollment,
+  hub: HubPin,
+  clock: HostClock,
+  path: string,
+  message: object,
+  changed: Partial<SignedComponents> = {},
+) {
+  const body = JSON.stringify(message);
+  const createdSec = Math.floor(clock.now() / 1_000);
+  const components: SignedComponents = {
+    "@method": "POST",
+    "@authority": new URL(hub.hubUrl).host,
+    "@path": path,
+    "@query": "?",
+    "content-digest": `sha-256=:${createHash("sha256").update(body).digest("base64")}:`,
+    "x-jig-instance-id": enrollment.instanceId,
+    "x-jig-credential-id": enrollment.credentialId,
+    "x-jig-incarnation": enrollment.incarnation,
+    "x-jig-authority-generation": "1",
+    "x-jig-recovery-epoch": "0",
+    ...changed,
+  };
+  const signature = signHostRequest(
+    components,
+    {
+      createdSec,
+      expiresSec: createdSec + 30,
+      nonce: randomBytes(16).toString("base64url"),
+    },
+    createPrivateKey(enrollment.privateKey),
+  );
+  const headers = Object.fromEntries(
+    Object.entries(components).filter(([name]) => !name.startsWith("@")),
+  );
+  return async () => {
+    const response = await fetch(`${hub.hubUrl}${path}`, {
+      method: "POST",
+      body,
+      headers: {
+        "Content-Type": "application/json",
+        ...headers,
+        ...signature,
+      },
+    });
+    const reply = (await response.json()) as {
+      kind: string;
+      payload: { code?: string };
+    };
+    return { status: response.status, ...reply };
+  };
+}
+
+export const hello = (previousIncarnation?: string) => ({
+  kind: "host.hello",
+  v: 1,
+  id: "hello",
+  payload: {
+    hostMode: "dispatcher",
+    packageDigest: `sha256:${HOST_PACKAGE}`,
+    protocolVersions: [1],
+    capabilities: [],
+    ownerEligible: false,
+    ...(previousIncarnation ? { previousIncarnation } : {}),
+  },
+});
+
+/** A host with its own private directory and the program's own client. */
+export function openHost(scratch: Scratch, hub: TestHub, name = "host") {
+  const state = openEnrollmentState(
+    join(scratch.directory, name),
+    hub.pin.instanceId,
+  );
+  return {
+    state,
+    ...hostLifecycle(state, HOST_PACKAGE, scratch.clock),
+    /** Join and let the administrator approve what the host displays. */
+    join: (
+      asked: JoinRequest = request,
+      approval: Partial<Parameters<TestHub["admin"]["approve"]>[0]> = {},
+    ) => {
+      const clock: HostClock = {
+        ...scratch.clock,
+        async sleep() {
+          const [pending] = hub.admin
+            .joins()
+            .filter(({ status }) => status === "pending");
+          if (pending)
+            await hub.admin.approve({
+              ...pending,
+              ownerEligible: true,
+              actor: "operator",
+              ...approval,
+            });
+        },
+      };
+      return joinHub(hub.pin, asked, state, ignore, clock);
+    },
+  };
+}

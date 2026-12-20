@@ -1,0 +1,321 @@
+// Scope: the decisions of a host join: start, approval and the one redemption
+// (OP-ID-02, OP-ID-03 and OP-ID-05). Each is one directory decision.
+import type { HostScope } from "@jig/protocol/contract";
+import { sql } from "drizzle-orm/sql";
+import {
+  changed,
+  first,
+  identifier,
+  type Queries,
+  readQuery,
+  refuse,
+  safeInteger,
+} from "./connection.ts";
+import {
+  insertCredential,
+  insertEvent,
+  keyIsEnrolled,
+  openJoins,
+  readEnrollment,
+  readEnrollments,
+  readJoin,
+  type StoredJoin,
+  writeEnrollment,
+} from "./enrollment-records.ts";
+import type { RecoveryMutation } from "./recovered.ts";
+import { canonicalJson } from "./records.ts";
+
+const DAY = 86_400_000;
+const JOIN_LIFETIME = 600_000;
+const MAX_FAILURES = 5;
+const MAX_OPEN_JOINS = 64;
+const MAX_HOSTS = 200;
+export const CREDENTIAL_LIFETIME = 90 * DAY;
+
+export type NewJoin = Omit<
+  StoredJoin,
+  | "version"
+  | "recoveryEpoch"
+  | "attempts"
+  | "startedAtMs"
+  | "expiresAtMs"
+  | "status"
+  | "approval"
+>;
+
+export interface ApproveJoin {
+  readonly userCode: string;
+  readonly keyFingerprint: string;
+  readonly encryptionKeyFingerprint: string;
+  /** A subset of the requested scope. Omit it to approve all of it. */
+  readonly scope?: HostScope;
+  readonly ownerEligible: boolean;
+  /** A revoked host whose identity this machine continues. */
+  readonly rejoinHostId?: string;
+  readonly newHostId: string;
+  readonly redeemChallenge: string;
+  readonly actor: string;
+}
+
+export interface RedeemJoin {
+  readonly joinId: string;
+  readonly boot: string;
+  readonly credentialId: string;
+  readonly credentialHash: string;
+}
+
+function subset<T>(
+  asked: readonly T[] = [],
+  allowed: readonly T[] = [],
+): boolean {
+  const held = new Set(allowed.map(canonicalJson));
+  return asked.every((value) => held.has(canonicalJson(value)));
+}
+
+export function scopeWithin(scope: HostScope, allowed: HostScope): boolean {
+  return (
+    subset(scope.repositories, allowed.repositories) &&
+    subset(scope.queues, allowed.queues) &&
+    subset(scope.integrationNamespaces, allowed.integrationNamespaces) &&
+    subset(scope.sourceBindings, allowed.sourceBindings)
+  );
+}
+
+/** The checks that approval and redemption both make. */
+function enrollmentConflict(
+  tx: Queries,
+  hostId: string,
+  generation: number,
+  keyFingerprint: string,
+  nowMs: number,
+) {
+  const prior = readEnrollment(tx, hostId);
+  const active = readEnrollments(tx).filter(
+    ({ status }) => status === "active",
+  );
+  return (
+    (prior ? prior.generation + 1 : 1) !== generation ||
+    prior?.status === "active" ||
+    active.length >= MAX_HOSTS ||
+    keyIsEnrolled(tx, keyFingerprint, nowMs)
+  );
+}
+
+export function joinOperations(
+  mutate: RecoveryMutation,
+  read: Queries,
+  recoveryEpoch: number,
+  now: () => number,
+) {
+  const clock = () => safeInteger(now(), "Hub clock");
+
+  return {
+    /** Store one join attempt. Its code and poll token stay unique while open. */
+    startJoin(join: NewJoin) {
+      identifier(join.joinId);
+      return mutate("directory", [], (tx) => {
+        const nowMs = clock();
+        const open = openJoins(tx, recoveryEpoch, nowMs);
+        if (open.length >= MAX_OPEN_JOINS) return refuse("rate-limited");
+        if (open.some(({ userCode }) => userCode === join.userCode))
+          return refuse("host-conflict");
+        const record: StoredJoin = {
+          ...join,
+          version: 1,
+          recoveryEpoch,
+          attempts: 0,
+          startedAtMs: nowMs,
+          expiresAtMs: nowMs + JOIN_LIFETIME,
+          status: "pending",
+          approval: null,
+        };
+        insertEvent(
+          tx,
+          "join",
+          join.joinId,
+          1,
+          join.pollTokenHash,
+          nowMs,
+          record,
+        );
+        return { ...changed, join: record };
+      });
+    },
+
+    openJoins: () => readQuery(() => openJoins(read, recoveryEpoch, clock())),
+
+    /** A join of this epoch. A restore ends the joins that were under way. */
+    findJoin(joinId: string): StoredJoin | undefined {
+      const join = readQuery(() => readJoin(read, joinId))?.record;
+      return join?.recoveryEpoch === recoveryEpoch ? join : undefined;
+    },
+
+    /**
+     * Approve the join that shows this code. Both fingerprints must match what
+     * the joining host displays. Each mismatch is recorded against the join,
+     * and the fifth locks it.
+     */
+    approveJoin(input: ApproveJoin) {
+      const { actor, redeemChallenge } = input;
+      identifier(actor);
+      return mutate("directory", [], (tx) => {
+        const nowMs = clock();
+        const open = openJoins(tx, recoveryEpoch, nowMs).find(
+          ({ userCode, status }) =>
+            userCode === input.userCode && status === "pending",
+        );
+        const stored = open && readJoin(tx, open.joinId);
+        if (!stored) return refuse("not-found");
+        const { record: join, revision } = stored;
+        function save(next: StoredJoin) {
+          insertEvent(
+            tx,
+            "join",
+            join.joinId,
+            revision + 1,
+            join.pollTokenHash,
+            nowMs,
+            next,
+          );
+          insertEvent(tx, "audit", join.joinId, revision + 1, "join", nowMs, {
+            version: 1,
+            actor,
+            action: "join.approve",
+            target: join.joinId,
+            decision: next.status,
+            recordedAtMs: nowMs,
+            revision: revision + 1,
+          });
+          return { ...changed, join: next };
+        }
+        if (
+          join.keyFingerprint !== input.keyFingerprint ||
+          join.encryptionKeyFingerprint !== input.encryptionKeyFingerprint
+        ) {
+          const attempts = join.attempts + 1;
+          return save({
+            ...join,
+            attempts,
+            status: attempts >= MAX_FAILURES ? "denied" : "pending",
+          });
+        }
+        const scope = input.scope ?? join.requestedScope;
+        if (
+          !scopeWithin(scope, join.requestedScope) ||
+          (join.role === "integration" && input.ownerEligible)
+        )
+          return refuse("outside-scope");
+        const prior = input.rejoinHostId
+          ? readEnrollment(tx, input.rejoinHostId)
+          : undefined;
+        if (input.rejoinHostId && !prior) return refuse("not-found");
+        const hostId = prior?.hostId ?? input.newHostId;
+        const generation = prior ? prior.generation + 1 : 1;
+        if (
+          enrollmentConflict(tx, hostId, generation, join.keyFingerprint, nowMs)
+        )
+          return refuse("host-conflict");
+        return save({
+          ...join,
+          status: "approved",
+          approval: {
+            hostId,
+            generation,
+            scope,
+            actor,
+            redeemChallenge,
+            ownerEligible: input.ownerEligible,
+          },
+        });
+      });
+    },
+
+    /**
+     * Spend an approval once: consume the join and create the enrollment, its
+     * credential, its first incarnation and the grant in one decision. Every
+     * check of the approval is made again.
+     */
+    redeemJoin(input: RedeemJoin) {
+      const { joinId, boot, credentialId, credentialHash } = input;
+      identifier(boot);
+      return mutate("directory", [], (tx) => {
+        const nowMs = clock();
+        const stored = readJoin(tx, joinId);
+        const join = stored?.record;
+        const approval = join?.approval;
+        if (
+          !stored ||
+          !join ||
+          !approval ||
+          join.status !== "approved" ||
+          join.recoveryEpoch !== recoveryEpoch ||
+          join.expiresAtMs <= nowMs
+        )
+          return refuse("not-found");
+        const { hostId, generation, ownerEligible, scope } = approval;
+        const { keyFingerprint, publicKey, role, hostKind, totalSlots, label } =
+          join;
+        if (enrollmentConflict(tx, hostId, generation, keyFingerprint, nowMs))
+          return refuse("host-conflict");
+        if (
+          first(
+            tx,
+            sql`SELECT 1 FROM incarnation_history WHERE p='directory' AND host_id=${hostId} AND boot=${boot}`,
+          )
+        )
+          return refuse("incarnation-fenced");
+        insertEvent(
+          tx,
+          "join",
+          joinId,
+          stored.revision + 1,
+          join.pollTokenHash,
+          nowMs,
+          { ...join, status: "redeemed" },
+        );
+        const expiresAtMs = nowMs + CREDENTIAL_LIFETIME;
+        insertCredential(tx, {
+          credentialId,
+          hostId,
+          generation,
+          publicKey,
+          keyFingerprint,
+          secretHash: credentialHash,
+          staged: false,
+          predecessor: null,
+          expiresAtMs,
+        });
+        tx.run(
+          sql`INSERT INTO incarnation_history(p,host_id,boot) VALUES ('directory',${hostId},${boot})`,
+        );
+        const enrollment = writeEnrollment(
+          tx,
+          {
+            hostId,
+            generation,
+            credentialId,
+            credentialHash,
+            keyFingerprint,
+            boot,
+            role,
+            hostKind,
+            ownerEligible,
+            totalSlots,
+            label,
+            scope,
+            grantExpiresAtMs: expiresAtMs,
+            status: "active",
+          },
+          approval.actor,
+          nowMs,
+        );
+        const profile = canonicalJson({ version: 1, label, role });
+        tx.run(sql`INSERT INTO host_profile(p,host_id,host_kind,slots,revision,config_rev,profile)
+          VALUES ('directory',${hostId},${hostKind},${totalSlots},${enrollment.grantRevision},1,${profile})
+          ON CONFLICT(p,host_id) DO UPDATE SET host_kind=excluded.host_kind,slots=excluded.slots,
+            revision=excluded.revision,config_rev=config_rev+1,profile=excluded.profile`);
+        return { ...changed, enrollment };
+      });
+    },
+  };
+}

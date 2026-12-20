@@ -1,0 +1,87 @@
+import { expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
+import { readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { openAdministration } from "../../packages/hub/src/program/administration-channel.ts";
+import { installEnv } from "./artifact-check.ts";
+import { buildPackage } from "./build-package.ts";
+import { enrollmentScratch, openHub } from "./hub-enrollment-fixture.ts";
+import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
+import { prepareProtocol } from "./hub-server-install.ts";
+
+const root = join(import.meta.dirname, "../..");
+
+test("the installed dispatcher and administration commands carry one host from join to leave", async () => {
+  await prepareProtocol();
+  using scratch = enrollmentScratch({ realTime: true });
+  const cwd = scratch.directory;
+  const [dispatcher] = await Promise.all(
+    ["dispatcher", "hub"].map((name) =>
+      buildPackage(root, `packages/${name}`, join(cwd, name)),
+    ),
+  );
+  for (const name of ["dispatcher", "hub"])
+    expect(readdirSync(join(cwd, name)).sort()).toEqual([
+      "main.js",
+      "package.json",
+    ]);
+  await using hub = await openHub(scratch, "hub", {
+    hostPackage: dispatcher?.digest ?? "",
+  });
+  const { databasePath } = hub.config;
+  const address = { hostname: "127.0.0.1", port: 0 };
+  const digest = "a".repeat(64);
+  // The commands read the Hub's own configuration and open no storage.
+  writeFileSync(
+    join(cwd, "signer"),
+    generateKeyPairSync("ed25519").privateKey.export({
+      type: "pkcs8",
+      format: "pem",
+    }),
+  );
+  writeFileSync(join(cwd, "anchor"), "postgres://writer@127.0.0.1:1/unused");
+  writeFileSync(
+    join(cwd, "config.json"),
+    JSON.stringify({
+      instanceId: "hub",
+      generation: 1,
+      databasePath,
+      expectedManifestDigest: digest,
+      expectedPackageDigest: digest,
+      compatiblePackageDigests: [],
+      expectedRelayDigest: digest,
+      relayPath: cwd,
+      recoveryUrlFile: join(cwd, "anchor"),
+      recoveryOperatorUrlFile: join(cwd, "anchor"),
+      signingKeyFile: join(cwd, "signer"),
+      authMode: "front",
+      dashboardOrigin: "http://viewer.test",
+      listeners: { webhooks: address, host: address, feed: address },
+      shutdownMs: 2000,
+    }),
+  );
+  const env = installEnv(cwd, join(cwd, "denied.log"));
+  const programs = enrollmentPrograms(cwd, env, hub.pin);
+  expect(await programs.administer(["hosts"], 1)).toBe("hub-unreachable");
+  {
+    await using _foreign = await openAdministration(
+      databasePath,
+      "other",
+      hub.admin,
+      console.error,
+    );
+    expect(await programs.administer(["hosts"], 1)).toStartWith(
+      "instance-mismatch:",
+    );
+  }
+  await using _administration = await openAdministration(
+    databasePath,
+    "hub",
+    hub.admin,
+    console.error,
+  );
+  expect(
+    await programs.administer(["revoke", "host", "absent"], 1),
+  ).toStartWith("not-found:");
+  await programs.walk();
+}, 60_000);
