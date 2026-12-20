@@ -724,6 +724,46 @@ minutes, reconcile outstanding effects to settlement or explicit
 escalation with locks, then advance and verify external authority
 bindings before admitting work. Follow [the recovery sequence](../hub-protocol/ordering-and-recovery.md).
 
+### A recovery log in a file
+
+The log can be a second SQLite file instead of a PostgreSQL service. No server
+enforces its rules then, so the
+[adapter](../../packages/hub/src/recovery-log/sqlite.ts) does:
+
+- Each write checks the fence inside its transaction. A signature holds the
+  write lock. The handle of the running Hub has no operation that moves the
+  fence.
+- Payload, evidence, entry and head commit together, with write-ahead logging
+  and full synchronization. Both settings are read back when the log is opened.
+- Only provisioning creates a log. A start without one is refused. So is
+  provisioning beside the files that a lost log left.
+- The log records its path, inode and creation time. A note beside it records
+  the main file's last change that the Hub made. A moved, copied or replaced
+  log is refused, and a Hub that serves stops at its next append or signature.
+- The main file changes only while the write lock is held and the note says so.
+  A kill or a power cut during the change therefore does not look like a copy.
+  The note then holds how many changes the file had counted before, so an older
+  copy is still refused.
+- A purge overwrites the evidence and empties the write-ahead log. While
+  another process reads the log, the next write after it ends does that.
+- A network file system, another owner, a mode that lets others in and a
+  directory in which others can write are refused. A full disk and a failed
+  write stop the Hub.
+- A recovery reads at most 512 MiB of missing payloads into memory.
+
+These limits remain, as
+[ADR-0016](../../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-20--the-recovery-log-is-a-sqlite-file-by-default-v113)
+states:
+
+- The log shares a disk with the database. It survives a crash, a power cut and
+  a damaged or restored database. Losing the disk loses both, and a new
+  instance must be provisioned.
+- A snapshot of the whole disk or virtual machine takes back both files and the
+  identity of each. Nothing detects that, so never start a Hub from one.
+- The Hub's account can rewrite the log. Agents must run where they cannot open
+  it.
+- A disk that hangs also hangs the Hub.
+
 ## Other engines
 
 Documentation assessment on 2026-12-17, with no support claim or trial.

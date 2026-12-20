@@ -12,7 +12,8 @@
     "./intake": "./src/intake/index.ts",
     "./storage": "./src/storage/index.ts",
     "./recovery-log": "./src/recovery-log/port.ts",
-    "./recovery-log/postgres": "./src/recovery-log/postgres.ts"
+    "./recovery-log/postgres": "./src/recovery-log/postgres.ts",
+    "./recovery-log/sqlite": "./src/recovery-log/sqlite.ts"
   },
   "dependencies": {
     "@jig/protocol": "workspace:*",
