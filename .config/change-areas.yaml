@@ -268,7 +268,7 @@ areas:
   resolve-conflicts:
     title: "resolve-conflicts skill"
     category: skill
-    paths: ["plugin/skills/resolve-conflicts/**", "packages/harness/src/skills/resolve-conflicts/**", "tools/packages/harness/resolve-conflicts/**", "plugin/shared/conflicts/**"]
+    paths: ["plugin/skills/resolve-conflicts/**", "packages/harness/src/skills/resolve-conflicts/**", "packages/harness/src/shared/conflicts/**", "tools/packages/harness/resolve-conflicts/**"]
     workspace: []
     impliedBy: [drive-pr, do-item, changelog, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
@@ -301,13 +301,13 @@ areas:
   runtime:
     title: "The plugin launcher runtime"
     category: library
-    paths: ["plugin/runtime/**"]
+    paths: ["plugin/runtime/**", "packages/harness/src/plugin-tools/**", "tools/packages/harness/plugin-tools/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/runtime/"
+      ownTests: "bun run test ./plugin/runtime/ ./tools/packages/harness/plugin-tools/ ./tools/plugin/"
 
   hooks:
     title: "Plugin lifecycle hooks"

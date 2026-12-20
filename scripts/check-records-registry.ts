@@ -1,8 +1,8 @@
 // Every record the plugin keeps is registered in the records registry
 // (`plugin/shared/records/registry.ts`, the view a person reads is
 // `plugin/RECORDS.md`). The registry declares; this gate derives. Under
-// `plugin/` and the standalone harness's skill scripts
-// (`packages/harness/src/skills/`), outside `__tests__/`, `fixtures/` and
+// `plugin/` and the harness's skill and marketplace code, outside
+// `__tests__/`, `fixtures/` and
 // `vendor/`, it finds:
 //
 // - every hidden-marker literal in the code: `<!--` followed by a name, in a
@@ -68,11 +68,16 @@ const REMEDY = `register the record in the records registry, in the module for i
 /** The drive's state library, whose patterns carry their family. */
 export const STATE_LIBRARY = "packages/harness/src/skills/drive-pr/lib/state/";
 
-/** Where the code that keeps records lives: the plugin, and the skill scripts the standalone harness runs. */
+/** Source roots for the plugin and the code moved into the standalone harness. */
 const PLUGIN_ROOT = "plugin";
 const HARNESS_ROOT = "packages/harness/src";
 const HARNESS_OWNER = "harness:";
-const ROOTS = [`${PLUGIN_ROOT}/`, `${HARNESS_ROOT}/skills/`];
+const ROOTS = [
+  `${PLUGIN_ROOT}/`,
+  `${HARNESS_ROOT}/skills/`,
+  `${HARNESS_ROOT}/shared/`,
+  `${HARNESS_ROOT}/plugin-tools/`,
+];
 
 const CODE = /\.(?:[cm]?ts|[cm]?js)$/;
 

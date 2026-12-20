@@ -60,8 +60,8 @@ import {
 } from "../../../../../../plugin/shared/review-lenses/lens-config-check.ts";
 import { installedPlugin } from "../../plugin-skills.ts";
 import { parseReflection } from "../../../../../../plugin/shared/reflection/settings.ts";
-import { parseObligations } from "../../../../../../plugin/shared/conflicts/obligations.ts";
-import { readMigrationGroups } from "../../../../../../plugin/shared/conflicts/migration-config.ts";
+import { parseObligations } from "../../../shared/conflicts/obligations.ts";
+import { readMigrationGroups } from "../../../shared/conflicts/migration-config.ts";
 import {
   parseWorkBatchSection,
   sizePointsMismatch,

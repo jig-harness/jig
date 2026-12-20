@@ -17,8 +17,8 @@
  */
 import { convert } from "../../../../../../plugin/shared/changelog/convert.ts";
 import { attempt } from "../../../../../../plugin/shared/outcome.ts";
-import { askForge } from "../../../../../../plugin/shared/conflicts/earlier-base.ts";
-import { startMerge } from "../../../../../../plugin/shared/conflicts/start-merge.ts";
+import { askForge } from "../../../shared/conflicts/earlier-base.ts";
+import { startMerge } from "../../../shared/conflicts/start-merge.ts";
 import { git } from "../../../../../../plugin/shared/drive/proc.ts";
 
 /**

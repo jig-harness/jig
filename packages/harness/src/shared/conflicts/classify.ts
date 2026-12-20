@@ -26,13 +26,13 @@
  */
 import { posix } from "node:path";
 import { LOCKFILES } from "./lockfiles.ts";
-import { globProblem, matchesGlob } from "../glob.ts";
-import { OUTPUT_PATH_RE } from "../change-areas/catalog.ts";
-import { catalogPathFromOverlay } from "../pickup/agent-routing.ts";
-import { fail } from "../cli.ts";
-import { fieldInMessage } from "../config-layers.ts";
-import { readConfig, sourceIn } from "../consumer.ts";
-import { isRecord } from "../guards.ts";
+import { globProblem, matchesGlob } from "../../../../../plugin/shared/glob.ts";
+import { OUTPUT_PATH_RE } from "../../../../../plugin/shared/change-areas/catalog.ts";
+import { catalogPathFromOverlay } from "../../../../../plugin/shared/pickup/agent-routing.ts";
+import { fail } from "../../../../../plugin/shared/cli.ts";
+import { fieldInMessage } from "../../../../../plugin/shared/config-layers.ts";
+import { readConfig, sourceIn } from "../../../../../plugin/shared/consumer.ts";
+import { isRecord } from "../../../../../plugin/shared/guards.ts";
 import {
   detectMigrationGroups,
   isMigrationMetadata,
