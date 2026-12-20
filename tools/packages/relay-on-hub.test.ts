@@ -9,9 +9,11 @@ import {
   LiveViewer,
 } from "../../packages/app/src/live-viewer.ts";
 import { ViewerProtocol } from "../../packages/app/src/protocol.ts";
-import { openRows } from "../../packages/app/src/query.ts";
 import { createFront } from "../../packages/front/src/front.ts";
 import { browser } from "../../packages/app/src/__tests__/binding.ts";
+import { sortFields } from "../../packages/app/src/query.ts";
+import type { WorkListRequest } from "../../packages/protocol/src/contract/entry.ts";
+import { viewerPart1 } from "../../packages/protocol/src/contract/definitions/viewer-1.ts";
 import {
   enrollmentScratch,
   FRONT_SECRET,
@@ -28,6 +30,7 @@ const full = {
   capabilities: ["work.read", "work.operate", "fleet.read"],
   fleetScope: "all",
 } as const;
+type WorkQuery = WorkListRequest["payload"];
 const { signal } = new AbortController();
 
 /** A page of Alice's, as Tailscale Serve and the front carry its calls. */
@@ -128,19 +131,6 @@ test("Relay follows a whole Hub and asks it only for what it answers", async () 
   expect(page.row()?.reason).toContain(`approve ${APPROVAL}`);
   expect(asked.filter((path) => path === "/feed/snapshot")).toHaveLength(1);
 
-  // This Hub has one order. The page finds out once and uses its own rows.
-  expect(viewer.filters).toBe(true);
-  await expect(
-    viewer.list(
-      { sort: [{ field: "updatedAtMs", direction: "desc" }] },
-      signal,
-    ),
-  ).rejects.toMatchObject({ code: "invalid-request" });
-  expect(viewer.filters).toBe(false);
-  expect(
-    openRows(viewer.state.view?.rows.values() ?? []).map((row) => row.workId),
-  ).toEqual([WORK]);
-
   expect((await viewer.tokens(undefined, signal)).items).toEqual([]);
   expect(viewer.state.phase).toBe("live");
 
@@ -157,6 +147,40 @@ test("Relay follows a whole Hub and asks it only for what it answers", async () 
     () => page.row()?.blockerKinds?.includes("stopped") === true,
   );
   expect(page.row()?.state).toBe("running");
+});
+
+test("the Hub answers every filter and every order that Relay can send", async () => {
+  // By its path, because only the app's own type check knows a browser.
+  const asked: { relayQueries(): Promise<readonly WorkQuery[]> } = await import(
+    join(import.meta.dir, "../../packages/app/src/__tests__/relay-queries.ts")
+  );
+  const queries = await asked.relayQueries();
+  await using page = await openPage();
+  await until(page, "the first rows", isLive);
+  const refused: object[] = [];
+  for (const query of queries)
+    await page.viewer.list(query, signal).catch((error: unknown) => {
+      refused.push({ query, error: String(error) });
+    });
+  expect(refused).toEqual([]);
+
+  // Relay can ask for all that the contract has. It names no pull request
+  // itself, because a typed number may be an issue as well.
+  const { properties: fields } = viewerPart1.workListFilter;
+  const sent = new Set(
+    queries.flatMap(({ filter }) => Object.keys(filter ?? {})),
+  );
+  expect(Object.keys(fields).filter((field) => !sent.has(field))).toEqual([
+    "pullRefs",
+  ]);
+  const terms = new Set(
+    queries.flatMap(({ sort = [] }) =>
+      sort.map(({ field, direction }) => `${field} ${direction}`),
+    ),
+  );
+  for (const [field] of sortFields)
+    for (const direction of ["asc", "desc"])
+      expect(terms).toContain(`${field} ${direction}`);
 });
 
 test("Relay gets over a restart and a restored Hub, and never calls old rows current", async () => {

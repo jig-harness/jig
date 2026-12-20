@@ -3,7 +3,7 @@ import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { EpicView } from "../epic-view.ts";
 import { LiveViewer, type LiveState } from "../live-viewer.ts";
 import { WorkList } from "../work-list.ts";
-import { ViewerError, ViewerProtocol } from "../protocol.ts";
+import { ViewerProtocol } from "../protocol.ts";
 import { browser } from "./binding.ts";
 import { until, useDocument } from "./dom.ts";
 import { hello, NOW, ready, scope, snapshot } from "./fixtures.ts";
@@ -354,39 +354,37 @@ test("a plain list shows where each item is and asks for nothing more", () => {
   expect(list.root.querySelector("form")?.hidden).toBe(true);
 });
 
-test("a Hub that refuses filters gets one question, and its feed fills the pages", async () => {
-  const { viewer, batch } = setup();
-  const rows = Array.from({ length: 110 }, (_, index) => ({
-    ...second,
-    workId: `w${index}`,
-    title: `Pull request ${index}`,
-    updatedAtMs: NOW - index,
+test("a later page that has emptied gives way to the one before it", async () => {
+  const pages = new Map<string | undefined, ViewerRowUpdate[]>([
+    [undefined, [first]],
+    ["page-two", [second]],
+  ]);
+  const { viewer, batch, starts } = setup((cursor) => ({
+    items: pages.get(cursor) ?? [],
+    page: cursor ? {} : { hasMore: true, nextCursor: "page-two" },
   }));
-  batch(new Map(rows.map((row) => [row.workId, row])));
-  let filters = true;
-  let asked = 0;
-  Object.defineProperty(viewer, "filters", { get: () => filters });
-  spyOn(viewer, "list").mockImplementation(() => {
-    asked += 1;
-    filters = false;
-    return Promise.reject(new ViewerError("invalid-request"));
-  });
   const list = new WorkList(viewer, "work", () => undefined);
-  const titles = () =>
-    [...list.root.querySelectorAll(".record-title")].map(
-      (node) => node.textContent,
-    );
-  await until(() => list.root.querySelector("form")?.hidden === true);
-  expect(titles()).toHaveLength(50);
-  expect(list.root.textContent).not.toContain("unavailable");
-  expect(titles()[0]).toBe("Pull request 0");
-  control(list.root, "Next").click();
-  expect(titles()).toEqual(rows.slice(50, 100).map((row) => row.title));
-  control(list.root, "Next").click();
-  expect(titles()).toEqual(rows.slice(100).map((row) => row.title));
-  // Every later page went away, so the first one is shown.
+  const next = control(list.root, "Next");
+  await until(() => !next.disabled);
+  next.click();
+  await until(() => !!list.root.textContent?.includes(second.title));
+  pages.delete("page-two");
   list.update(batch(new Map([[first.workId, first]])), undefined);
-  expect(titles()).toEqual(["First pull request"]);
-  expect(asked).toBe(1);
+  await until(() => !!list.root.textContent?.includes(first.title));
+  expect(starts).toEqual([undefined, "page-two", "page-two", undefined]);
+  expect(list.root.querySelector(".list-summary")?.textContent).toContain(
+    "Page 1",
+  );
+  list.dispose();
+});
+
+test("an empty first page says there is no open work, not that nothing matched", async () => {
+  const { viewer } = setup(() => ({
+    items: [],
+    page: { hasMore: false, nextCursor: null, totalEstimate: 0 },
+  }));
+  const list = new WorkList(viewer, "work", () => undefined);
+  await until(() => !!list.root.textContent?.includes("Page 1 · About 0"));
+  expect(list.root.textContent).toContain("No open work in your repositories.");
   list.dispose();
 });

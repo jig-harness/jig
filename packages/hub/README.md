@@ -382,10 +382,19 @@ jig hub work show issue:github.com:1001:12
 ```
 
 `work.list` gives one page of the open work and of everything with an open
-attempt, newest change first: 50 rows, or `--limit` up to 200. `hasMore` and
-`totalEstimate` say what the page leaves out. The only filter is the
-repository. The Hub refuses another filter, an order or a page cursor rather
-than ignore it.
+attempt, newest change first: 50 rows, or `--limit` up to 200. `totalEstimate`
+counts every match, and `nextCursor` asks for the page after this one. A cursor
+serves only the same question by the same viewer under the same grant.
+
+A dashboard, a script or an MCP client can also send each `filter` field and up
+to four `sort` terms of the contract. The values of one field are alternatives,
+and each further field narrows the list. The Hub judges the rows as the viewer
+reads them: a host the viewer may not see matches nothing, and a fact that the
+source never stated sorts last. `query` finds part of a title or an issue key,
+or, for a number such as `42` or `app#42`, that pull request or issue.
+`includeRecentlyDone` adds what closed at its source in the last 14 days. With
+more than 2,000 open items, the Hub answers a filter or an order with
+`hub-busy`.
 
 | Work ID | Names |
 | --- | --- |

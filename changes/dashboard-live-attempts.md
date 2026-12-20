@@ -3,6 +3,8 @@
 - The Hub's dashboard, Relay, follows work from the offer to the draft pull
   request without a reload: offered, running, waiting for your approval with
   the command to run, and the pull request with a link. Items link to GitHub.
+- Work, Merge and the search filter, sort and page through everything you can
+  see. A row that no host has started on says so.
 - Stop or hold a running attempt from its row. The row says that a stop was
   requested until the host confirms it or its lease ends.
 - After a lost connection, a Hub restart or a sleeping laptop, Relay reconnects

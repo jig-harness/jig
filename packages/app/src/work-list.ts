@@ -20,7 +20,7 @@ import {
   mergeStatus,
 } from "./merge-evidence.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
-import { displayHost, KeysetPages, openRows, visibleHosts } from "./query.ts";
+import { displayHost, KeysetPages, visibleHosts } from "./query.ts";
 import {
   approvalSummary,
   progress,
@@ -34,7 +34,7 @@ import { dispatchFault } from "./personal-write.ts";
 import { relayHref } from "./routes.ts";
 import { isDispatchable } from "./work-actions.ts";
 
-type ListPage = Pick<WorkListReply["payload"], "items" | "page">;
+type ListPage = WorkListReply["payload"];
 const queueReadiness = ["ready", "checking"] as const;
 type Roster = ReadonlyMap<string, ViewerRowUpdate>;
 type ListedRow = {
@@ -79,8 +79,7 @@ function rowCard(
   const host = h(
     "div",
     "row-host",
-    // Most listed work has no host yet, which is nothing to point out.
-    listed && row.hostId == null ? undefined : displayHost(row, hosts),
+    displayHost(row, hosts),
     h("div", "muted", timestamp(row.updatedAtMs)),
   );
   const facts = h(
@@ -217,30 +216,6 @@ export class WorkList {
     return this.#state.view?.listed !== undefined;
   }
 
-  /** One page of the feed's rows, where the Hub gives no filtered list. */
-  #ownPage(): ListPage {
-    const { rows, streamSeq = 0 } = this.#state.view ?? {};
-    const found = openRows(rows?.values() ?? [], (row) => {
-      if (this.#section === "work") return true;
-      const status = mergeStatus(row, this.#state.now);
-      return status === "ready" || status === "checking";
-    });
-    const { limit } = this.#query;
-    const start = Number(this.#pages.cursor ?? 0);
-    const end = start + limit;
-    const hasMore = found.length > end;
-    return {
-      items: found.slice(start, end),
-      page: {
-        limit,
-        hasMore,
-        nextCursor: hasMore ? String(end) : null,
-        watermarkRevision: streamSeq,
-        totalEstimate: found.length,
-      },
-    };
-  }
-
   #request(preserve = false): void {
     this.dispose();
     if (this.#state.phase !== "live") return;
@@ -250,18 +225,9 @@ export class WorkList {
       this.#render();
       return;
     }
-    this.#message = undefined;
-    if (!this.#viewer.filters) {
-      this.#page = this.#ownPage();
-      while (!this.#page.items.length && this.#pages.index > 1) {
-        this.#pages.back();
-        this.#page = this.#ownPage();
-      }
-      this.#render();
-      return;
-    }
     const controller = new AbortController();
     this.#signal = controller;
+    this.#message = undefined;
     const filter: WorkListFilter =
       this.#section === "merge" && !this.#query.filter.mergeReadiness
         ? {
@@ -284,8 +250,14 @@ export class WorkList {
       )
       .then((page) => {
         if (controller.signal.aborted) return;
-        this.#page = page;
         this.#signal = undefined;
+        // The rows of a later page may be gone by now.
+        if (!page.items.length && this.#pages.index > 1) {
+          this.#pages.back();
+          this.#request(preserve);
+          return;
+        }
+        this.#page = page;
         this.#render();
       })
       .catch((error: unknown) => {
@@ -301,11 +273,6 @@ export class WorkList {
           return;
         }
         if (error instanceof ViewerError && error.code === "superseded") return;
-        if (!this.#viewer.filters) {
-          this.#pages.reset();
-          this.#request();
-          return;
-        }
         this.#message = diagnostic(error, "Work results unavailable.");
         this.#render();
       });
@@ -388,8 +355,8 @@ export class WorkList {
   #emptyMessage(): string {
     if (this.#message) return this.#message;
     if (this.#signal) return "Loading work…";
-    if (this.#listed || (!this.#viewer.filters && this.#section === "work"))
-      return "No open work in your repositories.";
+    const plain = this.#section === "work" && this.#page && this.#defaultPage();
+    if (this.#listed || plain) return "No open work in your repositories.";
     if (this.#page) {
       return this.#section === "merge"
         ? "No ready or checking pull requests match."
@@ -444,11 +411,8 @@ export class WorkList {
     const state = this.#state;
     const live = state.phase === "live";
     const availableHosts = visibleHosts(state);
-    const own = !this.#viewer.filters;
-    this.#facets.form.hidden = this.#listed || own;
-    this.#navigation.hidden =
-      this.#listed ||
-      (own && this.#pages.index === 1 && !this.#page?.page.hasMore);
+    this.#facets.form.hidden = this.#listed;
+    this.#navigation.hidden = this.#listed;
     this.#facets.update(availableHosts, live);
     const rows = this.#listedRows();
     if (this.#section === "merge") {

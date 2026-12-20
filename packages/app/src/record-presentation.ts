@@ -190,17 +190,16 @@ export function pullFacts(row: PullFacts): HTMLElement {
   return list;
 }
 
+/** Approval has its own expiry. What the merge still waits for is the row's
+ * readiness, which is shown beside it. */
 function approvalFresh(
   approval: ViewerApproval,
-  row: ViewerRowUpdate,
   state: LiveState,
   committed: boolean,
 ): boolean {
   return (
     committed &&
     state.phase === "live" &&
-    row.checking !== true &&
-    row.mergeReadiness !== "checking" &&
     approval.observedAtMs <= state.now &&
     approval.expiresAtMs != null &&
     approval.expiresAtMs > state.now
@@ -222,7 +221,7 @@ export function approvalSummary(
 ): HTMLElement | undefined {
   const approval = currentApproval(row);
   if (!approval) return undefined;
-  if (!approvalFresh(approval, row, state, committed)) {
+  if (!approvalFresh(approval, state, committed)) {
     return h(
       "p",
       "approval muted",
@@ -230,23 +229,28 @@ export function approvalSummary(
       timestamp(approval.observedAtMs),
     );
   }
-  const forge =
-    approval.forgeDecision === "approved"
-      ? "Forge approved"
-      : `Forge review ${approval.forgeDecision.replace(/^review-/, "").replaceAll("-", " ")}`;
-  const summary = h("p", "approval", forge);
+  const facts: string[] = [];
+  if (approval.forgeDecision === "approved") facts.push("Forge approved");
+  // The badge "Review needed" already says what the forge requires.
+  else if (
+    approval.forgeDecision !== "review-required" ||
+    !row.blockerKinds?.includes("review-needed")
+  )
+    facts.push(
+      `Forge review ${approval.forgeDecision.replace(/^review-/, "").replaceAll("-", " ")}`,
+    );
   if (approval.jigRequirement === "pending")
-    summary.append(" · ", jigReasons[approval.jigReason]);
+    facts.push(jigReasons[approval.jigReason]);
   if (
     approval.approvalWait === "only-blocker" &&
     approval.blockersComplete &&
     approval.coverage === "complete"
   )
-    summary.append(" · Only approval remains");
+    facts.push("Only approval remains");
   else if (approval.approvalWait === "concurrent")
-    summary.append(" · Other checks pending");
-  if (approval.coverage !== "complete") summary.append(" · Partial evidence");
-  return summary;
+    facts.push("Other checks pending");
+  if (approval.coverage !== "complete") facts.push("Partial evidence");
+  return facts.length ? h("p", "approval", facts.join(" · ")) : undefined;
 }
 
 function approvalEvent(

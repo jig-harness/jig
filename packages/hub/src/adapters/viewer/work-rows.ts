@@ -201,6 +201,9 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       ...(reason ? { reason } : {}),
       ...(item.verification === "stale-unverified" ? { checking: true } : {}),
       ...(blockerKinds.length ? { blockerKinds } : {}),
+      // Null says that nobody has taken it. A host the viewer may not see is
+      // left out instead.
+      ...(attempt ? {} : { hostId: null }),
       ...(hostVisible ? { hostId: attempt.hostId } : {}),
     };
   }

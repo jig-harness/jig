@@ -173,8 +173,11 @@ export function workItemOperations(db: Queries, now: () => number) {
   }
 
   /** The work ID and last change of every item that is open at its source or
-   * has an open attempt, newest first. */
-  function candidates(repositoryIds: readonly string[]) {
+   * has an open attempt, and of those that closed since then, newest first. */
+  function candidates(
+    repositoryIds: readonly string[],
+    closedSinceMs?: number,
+  ) {
     if (!repositoryIds.length) return [];
     const started = new Map(
       db
@@ -198,7 +201,7 @@ export function workItemOperations(db: Queries, now: () => number) {
         open: bigint;
       }>(
         sql`SELECT i.p,i.item,i.evidence_rev,${changedMs} AS changed,${isOpen} AS open FROM source_item AS i
-          WHERE ${within(repositoryIds)} AND (${isOpen} OR (i.p,i.item) IN
+          WHERE ${within(repositoryIds)} AND (${isOpen} OR i.closed_ms>=${closedSinceMs ?? null} OR (i.p,i.item) IN
             (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]')
               FROM json_each(${JSON.stringify(running)})))`,
       )
@@ -251,10 +254,15 @@ export function workItemOperations(db: Queries, now: () => number) {
       });
     },
 
-    /** The newest open work of these repositories. */
-    openWorkItems(repositoryIds: readonly string[], limit: number): WorkItems {
+    /** The newest open work of these repositories, with what closed at its
+     * source since `closedSinceMs` if that is given. */
+    openWorkItems(
+      repositoryIds: readonly string[],
+      limit: number,
+      closedSinceMs?: number,
+    ): WorkItems {
       return readQuery(() => {
-        const found = candidates(repositoryIds);
+        const found = candidates(repositoryIds, closedSinceMs);
         return {
           items: found
             .slice(0, limit)

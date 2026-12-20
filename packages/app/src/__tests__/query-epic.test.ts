@@ -13,10 +13,8 @@ import {
 import { ready } from "./fixtures.ts";
 
 test("lookup distinguishes typed shortcuts from title queries", () => {
-  expect(lookupFilter("Owner/Repo#42")).toEqual({
-    pullRefs: [{ repoId: "owner/repo", prNumber: 42 }],
-  });
-  expect(lookupFilter("42")).toEqual({ pullRefs: [{ prNumber: 42 }] });
+  for (const number of ["Owner/Repo#42", "#42", "42"])
+    expect(lookupFilter(number)).toEqual({ query: number });
   expect(lookupFilter("ENG-42")).toEqual({ issueKeys: ["ENG-42"] });
   expect(lookupFilter("EPIC-42")).toEqual({ epicIds: ["EPIC-42"] });
   expect(lookupFilter("title: foo.bar")).toEqual({ titleContains: "foo.bar" });
@@ -69,7 +67,8 @@ test("keyset navigation remembers only prior page starts and breaks sort ties", 
 test("an explicit null host and a hidden host have different presentations", () => {
   const { hostId, ...withoutHost } = ready;
   expect(hostId).toBeNull();
-  expect(displayHost(ready, new Map())).toBe("Unclaimed");
+  expect(displayHost(ready, new Map())).toBe("Nobody has taken this yet");
+  expect(displayHost({ ...ready, state: "merged" }, new Map())).toBe("");
   expect(displayHost(withoutHost, new Map())).toBe("");
   expect(displayHost({ ...ready, hostId: "peer" }, new Map())).toBe(
     "On a host",

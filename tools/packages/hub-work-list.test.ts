@@ -1,0 +1,282 @@
+// Scope: what `work.list` answers to each filter, order and page cursor, over
+// work that trusted reads brought into a whole test Hub.
+import { expect, test } from "bun:test";
+import { createRecoveredWorkList } from "../../packages/hub/src/adapters/viewer/recovered-work-list.ts";
+import type { WorkListFilter } from "../../packages/protocol/src/contract/entry.ts";
+import {
+  enrollmentScratch,
+  type Scratch,
+  type TestHub,
+} from "./hub-enrollment-fixture.ts";
+import {
+  asAlice,
+  ask,
+  bearer,
+  DAY,
+  frame,
+  refused,
+  terms,
+} from "./hub-viewer-requests.ts";
+import {
+  cliToken,
+  FORGE,
+  HIDDEN,
+  ISSUE,
+  keepIssue,
+  keepPull,
+  openWork,
+  PULL,
+  storeWork,
+} from "./hub-work-fixture.ts";
+
+const HOST = "d".repeat(32);
+const at = (number: number) => `issue:${FORGE}:1001:${number}`;
+
+const list = (
+  hub: TestHub,
+  payload: object = {},
+  headers: Record<string, string> = asAlice,
+) => ask(hub, "feed", "/feed/work/list", headers, frame("work.list", payload));
+
+interface Listed {
+  readonly items: readonly { readonly workId: string }[];
+  readonly page: {
+    readonly nextCursor: string | null;
+    readonly hasMore: boolean;
+    readonly totalEstimate: number;
+  };
+}
+
+async function listed(hub: TestHub, payload: object = {}) {
+  const answer = await list(hub, payload);
+  expect(answer).toMatchObject({ status: 200 });
+  const { items, page } = answer.payload as unknown as Listed;
+  return { ids: items.map(({ workId }) => workId), ...page };
+}
+
+/** Five issues and a pull request, newest first: 21, 20, the pull, 12, and two
+ * that ended 2 and 20 days ago. */
+async function openVariety(scratch: Scratch) {
+  const hub = await openWork(scratch);
+  const now = scratch.clock.now();
+  await keepIssue(hub, at(20), now, {
+    title: "Paint 70 walls",
+    issueKey: "ENG-42",
+    epicId: "EPIC-4",
+    priority: 2,
+    assignee: "person-9",
+    workflowState: "queued",
+    issueLabels: ["bug", "wip"],
+  });
+  await keepIssue(hub, at(21), now + 1, { issueKey: "21", priority: 1 });
+  for (const [number, days] of [
+    [30, 2],
+    [31, 20],
+  ] as const)
+    await keepIssue(hub, at(number), now - days * DAY, {
+      state: "closed",
+      workflowState: "done",
+      closedAtMs: now - days * DAY,
+    });
+  return hub;
+}
+
+test("each filter keeps the rows it names, and fields narrow each other", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openVariety(scratch);
+  const now = scratch.clock.now();
+  const cases: readonly [WorkListFilter, readonly string[]][] = [
+    [{}, [at(21), at(20), PULL, ISSUE]],
+    [{ repoIds: ["sample/widgets"] }, [at(21), at(20), PULL, ISSUE]],
+    [{ repoIds: ["sample/secrets"] }, []],
+    [{ hostIds: [HOST] }, []],
+    [{ unclaimedOnly: true }, [at(21), at(20), PULL, ISSUE]],
+    [{ issueKeys: ["eng-42", "ENG-4"] }, [at(20)]],
+    [{ pullRefs: [{ prNumber: 7 }] }, [PULL]],
+    [{ pullRefs: [{ repoId: "sample/other", prNumber: 7 }] }, []],
+    [{ epicIds: ["EPIC-4"] }, [at(20)]],
+    [{ workflowStates: ["queued", "done"] }, [at(20)]],
+    [{ driveStates: ["driving"] }, []],
+    [{ blockerKinds: ["review-needed", "hold"] }, [PULL]],
+    [{ mergeReadiness: ["blocked"] }, [PULL]],
+    [{ mergeReadiness: ["ready", "checking"] }, []],
+    [{ assignees: ["person-9"] }, [at(20)]],
+    // Only an item whose source said that nobody has it.
+    [{ unassigned: true }, [ISSUE]],
+    [{ authors: ["person-1"] }, [PULL]],
+    [{ requestedReviewers: ["person-1"] }, []],
+    [{ isDraft: true }, []],
+    [{ isDraft: false }, [at(21), at(20), PULL, ISSUE]],
+    [{ issueLabels: { any: ["bug", "x"] } }, [at(20), ISSUE]],
+    [{ issueLabels: { all: ["bug", "wip"] } }, [at(20)]],
+    [{ issueLabels: { none: ["wip"] } }, [at(21), PULL, ISSUE]],
+    [{ pullLabels: { any: ["bug"] } }, []],
+    [{ titleContains: "THE widget" }, [ISSUE]],
+    [{ query: "widget" }, [PULL, ISSUE]],
+    [{ query: "eng-4" }, [at(20)]],
+    // A number is a pull request or an issue, and not a part of a title.
+    [{ query: "#7" }, [PULL]],
+    [{ query: "21" }, [at(21)]],
+    [{ query: "widgets#21" }, [at(21)]],
+    [{ query: "other/widgets#21" }, []],
+    [{ updatedAfterMs: now }, [at(21), at(20)]],
+    [{ updatedBeforeMs: now - 1 }, [PULL, ISSUE]],
+    [{ closedAfterMs: now - 3 * DAY }, []],
+    [{ includeRecentlyDone: true }, [at(21), at(20), PULL, ISSUE, at(30)]],
+    [{ includeRecentlyDone: true, closedAfterMs: now - 3 * DAY }, [at(30)]],
+    [{ issueLabels: { any: ["bug"] }, unassigned: true }, [ISSUE]],
+  ];
+  for (const [filter, ids] of cases) {
+    const found = await listed(hub, { filter });
+    expect([filter, found.ids]).toEqual([filter, [...ids]]);
+    expect([filter, found.totalEstimate]).toEqual([filter, ids.length]);
+  }
+});
+
+test("the order is the one asked for, with what a row does not say last", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openVariety(scratch);
+  const unknown = [ISSUE, PULL];
+  for (const [sort, ids] of [
+    [
+      ["priority asc", "workId asc"],
+      [at(21), at(20), ...unknown],
+    ],
+    [
+      ["priority desc", "workId asc"],
+      [at(20), at(21), ...unknown],
+    ],
+    [["updatedAtMs asc"], [ISSUE, PULL, at(20), at(21)]],
+    [
+      ["prNumber desc", "updatedAtMs desc"],
+      [PULL, at(21), at(20), ISSUE],
+    ],
+    [["workId desc"], [PULL, at(21), at(20), ISSUE]],
+    // Nothing has either, so the work ID decides.
+    [
+      ["driveState asc", "closedAtMs desc"],
+      [ISSUE, at(20), at(21), PULL],
+    ],
+  ] as const) {
+    const terms = sort.map((term) => {
+      const [field, direction] = term.split(" ");
+      return { field, direction };
+    });
+    expect([sort, (await listed(hub, { sort: terms })).ids]).toEqual([
+      sort,
+      [...ids],
+    ]);
+  }
+});
+
+test("pages follow each other without a gap, and a cursor serves one query of one viewer", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openVariety(scratch);
+  const sort = [{ field: "priority", direction: "desc" }];
+  for (const query of [{}, { sort }]) {
+    const whole = (await listed(hub, query)).ids;
+    const pages: string[][] = [];
+    let cursor: string | null | undefined;
+    do {
+      const page = await listed(hub, {
+        ...query,
+        limit: 1,
+        ...(cursor ? { pageCursor: cursor } : {}),
+      });
+      expect([page.totalEstimate, page.hasMore]).toEqual([
+        whole.length,
+        pages.length + 1 < whole.length,
+      ]);
+      pages.push(page.ids);
+      cursor = page.nextCursor;
+    } while (cursor && pages.length < 10);
+    expect(pages).toEqual(whole.map((id) => [id]));
+  }
+
+  const { nextCursor: pageCursor } = await listed(hub, { limit: 1 });
+  // A row that leaves between two pages takes none of the others with it.
+  await keepIssue(hub, at(21), scratch.clock.now() + 2, {
+    state: "closed",
+    closedAtMs: scratch.clock.now() + 2,
+  });
+  expect((await listed(hub, { pageCursor })).ids).toEqual([
+    at(20),
+    PULL,
+    ISSUE,
+  ]);
+  const invalid = refused(400, "cursor-invalid");
+  expect(await list(hub, { pageCursor, sort })).toEqual(invalid);
+  expect(await list(hub, { pageCursor, filter: { query: "a" } })).toEqual(
+    invalid,
+  );
+  expect(await list(hub, { pageCursor: "next" })).toEqual(invalid);
+  const token = bearer(await cliToken(hub));
+  expect(await list(hub, { pageCursor }, token)).toEqual(invalid);
+  await hub.admin.allowViewer({ ...terms, capabilities: ["work.read"] });
+  expect(await list(hub, { pageCursor })).toEqual(
+    refused(403, "grant-changed"),
+  );
+});
+
+test("a filter tells a viewer no more than the rows do", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openVariety(scratch);
+  for (const filter of [
+    { titleContains: "secret" },
+    { query: "3" },
+    { repoIds: ["sample/secrets"] },
+  ])
+    expect(await listed(hub, { filter })).toMatchObject({
+      ids: [],
+      totalEstimate: 0,
+    });
+  expect((await listed(hub)).ids).not.toContain(HIDDEN);
+
+  const now = scratch.clock.now();
+  storeWork(hub, (db) => {
+    db.run(
+      "INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,'lease-1',?,NULL,NULL,NULL,?)",
+      [ISSUE, HOST, now + DAY, now],
+    );
+  });
+  // It runs, which every reader sees. Where it runs is not for this one.
+  expect((await listed(hub, { filter: { unclaimedOnly: true } })).ids).toEqual([
+    at(21),
+    at(20),
+    PULL,
+  ]);
+  expect(await listed(hub, { filter: { hostIds: [HOST] } })).toMatchObject({
+    ids: [],
+    totalEstimate: 0,
+  });
+});
+
+test("a row says that nobody has taken its work", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  await keepPull(hub, scratch.clock.now());
+  const { payload } = await list(hub);
+  const { items } = payload as unknown as {
+    items: readonly { readonly hostId?: string | null }[];
+  };
+  expect(items.map(({ hostId }) => hostId)).toEqual([null, null]);
+});
+
+test("the Hub refuses to judge a part of the work as if it were all", () => {
+  const list = createRecoveredWorkList({
+    storage: {
+      openWorkItems: () => ({ items: [], total: 2_001, revision: 1 }),
+      linkedItems: () => ({ links: [], unseenBlocker: false, published: [] }),
+    },
+    repositories: [],
+    cursorKey: new Uint8Array(32),
+    recoveryEpoch: 1,
+    now: () => 1,
+  });
+  const access = { repositories: [], visibleHostIds: [] } as never;
+  expect(list({}, access)).toMatchObject({ ok: true });
+  expect(list({ filter: { isDraft: true } }, access)).toMatchObject({
+    ok: false,
+    code: "hub-busy",
+  });
+});

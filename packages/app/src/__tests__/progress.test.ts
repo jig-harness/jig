@@ -4,8 +4,12 @@ import { expect, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { HubActions } from "../hub-actions.ts";
 import { ViewerError } from "../protocol.ts";
-import { openRows, rowMatches } from "../query.ts";
-import { progress, reasonText, statusBadges } from "../record-presentation.ts";
+import {
+  approvalSummary,
+  progress,
+  reasonText,
+  statusBadges,
+} from "../record-presentation.ts";
 import { until, useDocument } from "./dom.ts";
 import { NOW, ready, scope } from "./fixtures.ts";
 import { writesFixture } from "./personal-fixtures.ts";
@@ -104,54 +108,46 @@ test("a reason keeps its commands whole and reads its times as local ones", () =
   expect(text.textContent).toContain("2026");
 });
 
-test("rows the Hub does not sort start with what waits for a person", () => {
-  const row = (workId: string, change: Partial<ViewerRowUpdate>) => ({
-    ...running,
-    workId,
-    state: "waiting" as const,
-    ...change,
-  });
-  const rows = [
-    row("old", {}),
-    row("new", { updatedAtMs: NOW + 5 }),
-    row("offered", { state: "queued" }),
-    row("merged", { state: "merged" }),
-    row("running", { state: "running" }),
-    row("decide", { blockerKinds: ["human-decision"] }),
-  ];
-  expect(openRows(rows).map(({ workId }) => workId)).toEqual([
-    "decide",
-    "running",
-    "offered",
-    "new",
-    "old",
-  ]);
-  for (const [text, found] of [
-    ["app-12", true],
-    ["issue:APP-12", true],
-    ["totals", true],
-    ["example/app", true],
-    ["APP-13", false],
-    ["APP-1", false],
-    ["issue:totals", false],
-    ["title:app-12", false],
-    ["title:Round", true],
-    ["epic:EPIC-4", false],
-  ] as const)
-    expect([text, rowMatches(running, text)]).toEqual([text, found]);
-});
-
-test("a number finds that pull request or issue, and an epic finds its work", () => {
-  const seventy = { ...ready, prNumber: 70 };
-  const issue = { ...running, issueKey: "7", epicId: "EPIC-4" };
-  for (const text of ["example/app#7", "app#7", "#7", "7"])
-    expect([
-      text,
-      ...[ready, issue, seventy].map((row) => rowMatches(row, text)),
-    ]).toEqual([text, true, true, false]);
-  expect(rowMatches(ready, "other#7")).toBe(false);
-  for (const text of ["epic:EPIC-4", "epic-4"])
-    expect([text, rowMatches(issue, text)]).toEqual([text, true]);
+test("a row says once that a review is needed", async () => {
+  const { state } = await writesFixture();
+  const { mergeTarget } = ready;
+  if (!mergeTarget) throw new Error("The fixture has no merge target");
+  const text = (
+    forgeDecision: "review-required" | "changes-requested",
+    blockerKinds: NonNullable<ViewerRowUpdate["blockerKinds"]>,
+  ) =>
+    approvalSummary(
+      {
+        ...ready,
+        // Approval has its own expiry, whatever the merge still waits for.
+        mergeReadiness: "checking",
+        checking: true,
+        blockerKinds,
+        approval: {
+          target: mergeTarget,
+          sourceRevision: 1,
+          observedAtMs: NOW,
+          expiresAtMs: NOW + 1_000,
+          coverage: "partial",
+          forgeDecision,
+          jigRequirement: "unknown",
+          jigReason: "unknown",
+          humanHeadApproval: "unknown",
+          blockersComplete: false,
+          approvalWait: "unknown",
+        },
+      },
+      state,
+      true,
+    )?.textContent;
+  // With the blocker, the badge "Review needed" stands beside it.
+  expect(text("review-required", ["review-needed"])).toBe("Partial evidence");
+  expect(text("review-required", [])).toBe(
+    "Forge review required · Partial evidence",
+  );
+  expect(text("changes-requested", ["review-needed"])).toBe(
+    "Forge review changes requested · Partial evidence",
+  );
 });
 
 const find = (root: HTMLElement, label: string) =>

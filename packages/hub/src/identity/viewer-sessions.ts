@@ -203,7 +203,7 @@ export async function viewerSessions(context: IdentityContext) {
     tokens: createViewerTokens(instanceId, directory, cursorKey, now),
     verifyAccess: accessCheck(context, directory),
     accessNow,
-    /** The secret of this instance for the cursors of the viewer feed. */
+    /** The secret of this instance for the cursors of the feed and the list. */
     feedKey: derivedKey(context, "feed"),
 
     /** Open a browser session for a person whose sign-in was just verified. */

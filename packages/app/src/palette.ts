@@ -2,12 +2,9 @@ import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { button, h, link } from "./dom.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic } from "./protocol.ts";
-import { lookupFilter, openRows, rowMatches } from "./query.ts";
+import { lookupFilter } from "./query.ts";
 import { recordId } from "./record-presentation.ts";
 import { relayHref } from "./routes.ts";
-
-/** As many results as one search shows. */
-const LIMIT = 25;
 
 export class SearchPalette {
   readonly root: HTMLDialogElement;
@@ -98,30 +95,18 @@ export class SearchPalette {
         : "Search across your visible work.";
     if (!live || !text) return;
     const filter = lookupFilter(text);
-    if (!this.#viewer.filters) {
-      const rows = this.#viewer.state.view?.rows.values() ?? [];
-      const found = openRows(rows, (row) => rowMatches(row, text));
-      this.#show(
-        found.slice(0, LIMIT),
-        found.length > LIMIT,
-        filter.epicIds ?? [],
-      );
-      return;
-    }
     const controller = new AbortController();
     this.#signal = controller;
     this.#timer = setTimeout(() => {
       void this.#viewer
-        .list({ filter, limit: LIMIT }, controller.signal)
+        .list({ filter, limit: 25 }, controller.signal)
         .then(({ items, page }) => {
           if (controller.signal.aborted || !this.root.open) return;
           this.#show(items, page.hasMore, filter.epicIds ?? []);
         })
         .catch((error: unknown) => {
-          if (controller.signal.aborted || !this.root.open) return;
-          if (this.#viewer.filters)
+          if (!controller.signal.aborted && this.root.open)
             this.#status.textContent = diagnostic(error, "Search unavailable.");
-          else this.#lookup();
         });
     }, 140);
   }

@@ -58,8 +58,8 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   ([how it is checked](../tools/packages/README.md#inputs)).
 - Each consumer builds a self-contained artifact in `dist/`: one bundle
   (`main.js`, with the protocol inlined) and a manifest (`package.json`) with
-  no scripts and no dependencies. The app also builds `relay.html`, `relay.js`
-  and `styles.css` for the Hub to serve together on the viewer origin. Run
+  no scripts and no dependencies. The app also builds `favicon.svg`,
+  `relay.html`, `relay.js` and `styles.css` for the Hub to serve together on the viewer origin. Run
   `bun run --cwd packages/app build` from the repository root to produce
   them. Only those browser files belong on the viewer origin. Keep `main.js`
   for the installed binding checks. The install test copies the artifact to a fresh

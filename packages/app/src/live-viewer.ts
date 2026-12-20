@@ -171,8 +171,6 @@ export class LiveViewer {
   #current = false;
   /** The Hub can no longer say what changed since these rows. */
   #superseded = false;
-  /** This Hub refuses to filter or sort its list. */
-  #plainList = false;
   #sessionUntilLocal = 0;
   #phase: Phase = "connecting";
   #problem: string | undefined;
@@ -245,21 +243,9 @@ export class LiveViewer {
   }
 
   async list(payload: WorkListRequest["payload"], signal: AbortSignal) {
-    try {
-      const page = await this.#query("work.list", payload, signal);
-      checkPage(page.page, payload.pageCursor);
-      return page;
-    } catch (error) {
-      if (error instanceof ViewerError && error.code === "invalid-request")
-        this.#plainList = true;
-      throw error;
-    }
-  }
-
-  /** Whether the Hub filters and sorts its list. One that does not says so when
-   * it is first asked, and the rows of the feed stand in for its answer. */
-  get filters(): boolean {
-    return !this.#plainList;
+    const page = await this.#query("work.list", payload, signal);
+    checkPage(page.page, payload.pageCursor);
+    return page;
   }
 
   /** When the Hub takes the next read, in the state's clock. Outlives any view. */
@@ -515,7 +501,6 @@ export class LiveViewer {
     this.#confirmedAtMs = undefined;
     this.#current = false;
     this.#superseded = false;
-    this.#plainList = false;
     this.#healthSeq = 0;
     this.#clock.clear();
     this.#grantUntil = 0;
