@@ -3,7 +3,7 @@ import {
   TRANSPORT_BUDGET_SPENT,
   TRANSPORT_RETRY_SETTING,
   type ProviderTransportReset,
-} from "../../../../../../../plugin/shared/outbound/provider-transport.ts";
+} from "../../../../shared/outbound/provider-transport.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import { driverRuntime } from "./runtime.ts";
 import {

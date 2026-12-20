@@ -1,5 +1,5 @@
 /** Read the complete representation of one migration facet and construct its assignment. */
-import { labelCodec } from "../../../../../../plugin/shared/tracker/facets/label.ts";
+import { labelCodec } from "../../../shared/tracker/facets/label.ts";
 import type { ResolvedFacet } from "../../../../../../plugin/shared/tracker/facets/config.ts";
 import {
   priorityName,

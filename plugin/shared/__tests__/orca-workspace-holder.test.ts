@@ -7,23 +7,29 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";
-import { OrcaError } from "../orca-workspace/envelope.ts";
+import { OrcaError } from "../../../packages/harness/src/shared/orca-workspace/envelope.ts";
 import {
   BusyHolderError,
   type HolderPolicy,
   RESCUE_PREFIX,
   rescueBranchName,
   waived,
-} from "../orca-workspace/holder.ts";
-import { openBranch } from "../orca-workspace/open.ts";
+} from "../../../packages/harness/src/shared/orca-workspace/holder.ts";
+import { openBranch } from "../../../packages/harness/src/shared/orca-workspace/open.ts";
 import {
   boundedHook,
   type OpenPort,
   type OrcaAnswer,
-} from "../orca-workspace/port.ts";
+} from "../../../packages/harness/src/shared/orca-workspace/port.ts";
 import { ok } from "../outcome.ts";
-import { type Context, localContext } from "../orca-workspace/runner.ts";
-import type { HolderReasonKind, TreeDrivers } from "../idle-holder.ts";
+import {
+  type Context,
+  localContext,
+} from "../../../packages/harness/src/shared/orca-workspace/runner.ts";
+import type {
+  HolderReasonKind,
+  TreeDrivers,
+} from "../../../packages/harness/src/shared/idle-holder.ts";
 import { BRANCH, ENV, git, heldTree } from "./holder-fixture.ts";
 
 const RID = "rid";

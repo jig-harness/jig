@@ -24,7 +24,7 @@ import {
   epicChildDisposition,
   type ReconcileChildInput,
   type ReconcileInput,
-} from "../../../../plugin/shared/pickup/epic-child.ts";
+} from "../../../../packages/harness/src/shared/pickup/epic-child.ts";
 
 // `opts.labels` defaults to `[]`, not `undefined`. The two now decide the
 // same way for extract-and-close eligibility (both read as "no tail label" —

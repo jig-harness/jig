@@ -8,7 +8,7 @@ import {
   releasedVersions,
   unreleasedSection,
 } from "../../../../plugin/shared/changelog/formats.ts";
-import { applyKeepAChangelog } from "../../../../plugin/shared/changelog/keep-a-changelog.ts";
+import { applyKeepAChangelog } from "../../../../packages/harness/src/shared/changelog/keep-a-changelog.ts";
 import { KEEP_CHANGELOG } from "./scratch.ts";
 
 const note = (file: string, text: string): ChangeNote => {

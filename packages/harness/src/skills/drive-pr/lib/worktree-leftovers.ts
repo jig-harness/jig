@@ -5,7 +5,7 @@ import { errnoCode, swallow } from "../../../../../../plugin/shared/errors.ts";
 import {
   parseGitWorktreeList,
   samePath,
-} from "../../../../../../plugin/shared/orca-workspace/git.ts";
+} from "../../../shared/orca-workspace/git.ts";
 import type { DoctorLeftovers } from "./doctor.ts";
 import { attachedTree } from "../../../../../../plugin/shared/drive/driven-branch.ts";
 import {

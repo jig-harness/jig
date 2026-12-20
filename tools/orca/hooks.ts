@@ -3,7 +3,7 @@
  * the Orca workspace tool reaches them on the clone's host: through the
  * host context, so the same step runs on this machine and over SSH. The
  * create hook's run-once rules, and the reads of the host they need, are
- * shared with the plugin (plugin/shared/orca-workspace/hooks.ts); the
+ * shared with the plugin (packages/harness/src/shared/orca-workspace/hooks.ts); the
  * background setup tab and the reflection journal's checks are here.
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -18,9 +18,12 @@ import {
   userLayerEnabled,
   valueAt,
 } from "../../plugin/shared/config-layers.ts";
-import { DEFAULT_JOURNAL_IN_GIT_DIR } from "../../plugin/shared/reflection/context.ts";
-import { readJournal, unsent } from "../../plugin/shared/reflection/journal.ts";
-import { expandPathWith } from "../../plugin/shared/reflection/settings.ts";
+import { DEFAULT_JOURNAL_IN_GIT_DIR } from "../../packages/harness/src/shared/reflection/context.ts";
+import {
+  readJournal,
+  unsent,
+} from "../../packages/harness/src/shared/reflection/journal.ts";
+import { expandPathWith } from "../../packages/harness/src/shared/reflection/settings.ts";
 import {
   CREATE_HOOK_CLAIM,
   CREATE_HOOK_MARK,
@@ -28,8 +31,8 @@ import {
   gitDirOf,
   hookOf,
   inspectPath,
-} from "../../plugin/shared/orca-workspace/hooks.ts";
-import { HOOKS_DIR } from "../../plugin/shared/orca-workspace/limits.ts";
+} from "../../packages/harness/src/shared/orca-workspace/hooks.ts";
+import { HOOKS_DIR } from "../../packages/harness/src/shared/orca-workspace/limits.ts";
 import { shellQuote } from "../herdr/remote.ts";
 import { output } from "../herdr/runner.ts";
 import { orcaJson } from "./cli.ts";
@@ -47,7 +50,7 @@ export {
   inspectPath,
   type PathKind,
   releaseClaim,
-} from "../../plugin/shared/orca-workspace/hooks.ts";
+} from "../../packages/harness/src/shared/orca-workspace/hooks.ts";
 
 /**
  * The script a background setup tab runs, as `sh -c <script> sh <claim>

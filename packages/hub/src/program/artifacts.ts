@@ -14,7 +14,9 @@ export function loadRelay(
     directory,
     [
       "favicon.svg",
+      "license.third-party.txt",
       "main.js",
+      "manrope.ttf",
       "package.json",
       "relay.html",
       "relay.js",

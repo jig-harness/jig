@@ -23,7 +23,7 @@ import {
   hasEpicWaiver,
   newestEpicAcceptance,
   newestEpicVerdict,
-} from "../../../../../../plugin/shared/epic-closure.ts";
+} from "../../../shared/epic-closure.ts";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import {
   isEpic,
@@ -34,11 +34,11 @@ import type {
   LabelLike,
   ReconcileChildInput,
   ReconcileInput,
-} from "../../../../../../plugin/shared/pickup/epic-child.ts";
+} from "../../../shared/pickup/epic-child.ts";
 import {
   LINKED_PR_STATES,
   type LinkedPrState,
-} from "../../../../../../plugin/shared/pickup/linked-pr.ts";
+} from "../../../shared/pickup/linked-pr.ts";
 import type { CommentFact } from "../../../../../../plugin/shared/tracker/port.ts";
 
 /** One issue as the tracker port answers it; only these fields are read. */

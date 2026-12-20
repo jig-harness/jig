@@ -58,12 +58,15 @@ beforeAll(() => {
   // source beside the plugin's, as the harness is built from them, with no
   // dependency installed for either.
   harnessSkills = join(scratch, "packages", "harness", "src", "skills");
-  for (const path of ["skills", "self.ts", "refusal.ts"])
+  for (const path of ["skills", "shared", "self.ts", "refusal.ts"])
     cpSync(
       join(root, "packages", "harness", "src", path),
       join(harnessSkills, "..", path),
       { recursive: true },
     );
+  cpSync(join(root, "lib/retry"), join(scratch, "lib/retry"), {
+    recursive: true,
+  });
   // Its entry here runs a skill's script and nothing else.
   writeFileSync(
     join(harnessSkills, "..", "main.ts"),
@@ -551,7 +554,7 @@ else process.exitCode = 1;
   const probe = join(consumer, "probe.ts");
   writeFileSync(
     probe,
-    `import { defaultConfigPath, loadLadder } from ${JSON.stringify(join(shared, "review-threads", "ladder.ts"))}; const loaded = await loadLadder(defaultConfigPath()); console.log(JSON.stringify({path: defaultConfigPath(), valid: loaded.config !== null, anomaly: loaded.anomaly}));\n`,
+    `import { defaultConfigPath, loadLadder } from ${JSON.stringify(join(harnessSkills, "../shared/review-threads/ladder.ts"))}; const loaded = await loadLadder(defaultConfigPath()); console.log(JSON.stringify({path: defaultConfigPath(), valid: loaded.config !== null, anomaly: loaded.anomaly}));\n`,
   );
   const ladder = spawnSync(process.execPath, ["--no-install", probe], {
     cwd: consumer,

@@ -53,7 +53,7 @@ import { resolveStateDir } from "../state/store.ts";
 import { STALL_THRESHOLD_MIN_DEFAULT, stallThresholdMs } from "../doctor.ts";
 import { helperTimeoutSeconds } from "../../../../../../../plugin/shared/drive/proc.ts";
 import { resolveActor } from "../state/actor.ts";
-import { readBack } from "../../../../../../../plugin/shared/records/forge-claims.ts";
+import { readBack } from "../../../../shared/records/forge-claims.ts";
 import {
   type ClaimComment,
   type Ledger,

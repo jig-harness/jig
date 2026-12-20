@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { withScreenCoverage } from "../facet-screens.ts";
+import { withScreenCoverage } from "../../../packages/harness/src/shared/facet-screens.ts";
 
 test("screen reads share the caller's signal and never start after cancellation", async () => {
   const controller = new AbortController();

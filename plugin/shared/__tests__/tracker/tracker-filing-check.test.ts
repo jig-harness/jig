@@ -3,7 +3,7 @@ import { facetInputs, parseTrackerConfig } from "../../tracker/config.ts";
 import {
   checkedTracker,
   incompleteness,
-} from "../../tracker/facets/complete.ts";
+} from "../../../../packages/harness/src/shared/tracker/facets/complete.ts";
 import { resolveFacets } from "../../tracker/facets/config.ts";
 import {
   type NewIssue,

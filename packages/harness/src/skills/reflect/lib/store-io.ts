@@ -8,7 +8,7 @@ import {
   parseEvent,
   parseObject,
   type ReflectionEvent,
-} from "../../../../../../plugin/shared/reflection/events.ts";
+} from "../../../shared/reflection/events.ts";
 
 export interface InputEvent {
   event: ReflectionEvent;

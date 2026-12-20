@@ -23,7 +23,7 @@ import {
   LINEAR_TOKEN_URL,
   renewalMarginMs,
   TOKEN_OPERATION,
-} from "../../tracker/linear-app-token.ts";
+} from "../../../../packages/harness/src/shared/tracker/linear-app-token.ts";
 import type { LinearAppSettings } from "../../tracker/linear-settings.ts";
 
 const SETTINGS: LinearAppSettings = {

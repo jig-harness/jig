@@ -17,11 +17,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { isRecord } from "../../../plugin/shared/guards.ts";
-import { claimBody } from "../../../plugin/shared/records/forge-claims.ts";
+import { claimBody } from "../../../packages/harness/src/shared/records/forge-claims.ts";
 import {
   FOLLOWUP_CLAIM,
   manualClaim,
-} from "../../../plugin/shared/records/followup-claims.ts";
+} from "../../../packages/harness/src/shared/records/followup-claims.ts";
 import {
   type FakeForge,
   fakeForge,

@@ -4,7 +4,7 @@ import type {
   FacetStoreReport,
   Tracker,
 } from "../../../../plugin/shared/tracker/port.ts";
-import { JIRA_TIMEOUT_MS } from "../../../../plugin/shared/tracker/jira/transport.ts";
+import { JIRA_TIMEOUT_MS } from "../../../../packages/harness/src/shared/tracker/jira/transport.ts";
 import { JIG_TAXONOMY } from "../../../../plugin/shared/__tests__/tracker/github-fixtures.ts";
 import {
   jira,

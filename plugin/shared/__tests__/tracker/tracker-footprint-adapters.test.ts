@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { gitHub, conn, oneIssue, issueNode } from "./github-fixtures.ts";
 import { jira, issue, comment, comments, MEMBER } from "./jira-fixtures.ts";
-import { linearTracker } from "../../tracker/linear.ts";
+import { linearTracker } from "../../../../packages/harness/src/shared/tracker/linear.ts";
 import { parseTrackerConfig } from "../../tracker/config.ts";
 import { footprintBody } from "../../footprint.ts";
 import { readFootprint } from "../../footprint.ts";
-import { adfToMarkdown } from "../../tracker/jira/adf.ts";
+import { adfToMarkdown } from "../../../../packages/harness/src/shared/tracker/jira/adf.ts";
 import type { Tracker } from "../../tracker/port.ts";
 
 const record = {

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { trackerFootprints } from "../../tracker/footprints.ts";
+import { trackerFootprints } from "../../../../packages/harness/src/shared/tracker/footprints.ts";
 import { footprintBody } from "../../footprint.ts";
 import type {
   FootprintCacheEntry,
@@ -7,10 +7,10 @@ import type {
 } from "../../tracker/footprint-port.ts";
 import { OutboundError } from "../../outbound/failure.ts";
 import { recordCall, withLedgerWriter } from "../../outbound/ledger.ts";
-import { readConnection } from "../../tracker/graphql.ts";
-import { withCommentBound } from "../../tracker/comment-bounds.ts";
-import { offsetPages } from "../../tracker/jira/offset-pages.ts";
-import type { JiraTransport } from "../../tracker/jira/transport.ts";
+import { readConnection } from "../../../../packages/harness/src/shared/tracker/graphql.ts";
+import { withCommentBound } from "../../../../packages/harness/src/shared/tracker/comment-bounds.ts";
+import { offsetPages } from "../../../../packages/harness/src/shared/tracker/jira/offset-pages.ts";
+import type { JiraTransport } from "../../../../packages/harness/src/shared/tracker/jira/transport.ts";
 
 const record = {
   key: "#42",

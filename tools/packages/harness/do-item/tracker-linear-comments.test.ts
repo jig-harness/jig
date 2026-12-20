@@ -9,9 +9,9 @@ import {
   LinearApiError,
   type LinearTransport,
   linearTracker,
-} from "../../../../plugin/shared/tracker/linear.ts";
+} from "../../../../packages/harness/src/shared/tracker/linear.ts";
 
-import { failureExit } from "../../../../plugin/shared/pickup/failure-exit.ts";
+import { failureExit } from "../../../../packages/harness/src/shared/pickup/failure-exit.ts";
 import { issueResult } from "../../../../packages/harness/src/skills/do-item/get_issue.ts";
 
 const STATES = parseTrackerConfig({}).states;

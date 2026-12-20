@@ -4,7 +4,7 @@
 // was built with: the scripts report it, and the compiled program has no
 // plugin manifest beside it.
 import pluginManifest from "../../../../plugin/.claude-plugin/plugin.json";
-import { declarePluginVersion } from "../../../../plugin/shared/plugin-version.ts";
+import { declarePluginVersion } from "../shared/plugin-version.ts";
 import {
   runSibling,
   setSkillProgram,

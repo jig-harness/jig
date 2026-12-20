@@ -6,7 +6,7 @@
  */
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
-import { processWorktreeRoot } from "../../../../../plugin/shared/process-worktree-owner.ts";
+import { processWorktreeRoot } from "../../shared/process-worktree-owner.ts";
 
 /** Where Claude Code's agent tool makes a worktree for each isolated subagent. */
 const AGENT_TOOL_DIR = [".claude", "worktrees"] as const;

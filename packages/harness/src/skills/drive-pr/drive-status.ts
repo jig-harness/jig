@@ -293,7 +293,7 @@ import {
   structuralEscalationArmed,
   structuralEscalationInvariant,
 } from "./lib/state/schema.ts";
-import { reflectionSwitch } from "../../../../../plugin/shared/reflection/settings.ts";
+import { reflectionSwitch } from "../../shared/reflection/settings.ts";
 import {
   emptyReport,
   evaluate,

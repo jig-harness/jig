@@ -7,7 +7,7 @@ import {
 import {
   isFixDependentOutcome,
   isOutcome,
-} from "../../../../../../../plugin/shared/drive/outcome.ts";
+} from "../../../../shared/drive/outcome.ts";
 import { summaryAnswerProblem } from "../summary-answer.ts";
 import { isActorId, resolveActor } from "./actor.ts";
 import type { Args } from "./args.ts";

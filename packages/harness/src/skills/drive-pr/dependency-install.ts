@@ -20,7 +20,7 @@ import {
   consumerRoot,
   layeredConfig,
 } from "../../../../../plugin/shared/consumer.ts";
-import { detectPackageManager } from "../../../../../plugin/shared/detect/package-manager.ts";
+import { detectPackageManager } from "../../shared/detect/package-manager.ts";
 import { JigError } from "../../../../../plugin/shared/errors.ts";
 import { DEPENDENCY_INSTALL_TIMEOUT_SECONDS } from "../../../../../plugin/shared/repo-commands.ts";
 import { LOCKFILES } from "../../shared/conflicts/lockfiles.ts";

@@ -9,24 +9,24 @@
  * last launch's wrapper read them (`shared/machine-file/usage-windows.ts`): each
  * window's percent and reset, and the last read's failure.
  */
-import type { MachineAccount } from "../../../../plugin/shared/machine-file/config.ts";
+import type { MachineAccount } from "../shared/machine-file/config.ts";
 import {
   dayPasses,
   type ProviderPass,
-} from "../../../../plugin/shared/outbound/provider-budget.ts";
+} from "../shared/outbound/provider-budget.ts";
 import {
   capDay,
   dollarsText,
   microsOf,
   nextDayStartMs,
-} from "../../../../plugin/shared/outbound/provider-money.ts";
+} from "../shared/outbound/provider-money.ts";
 import { isoFromMs } from "../../../../plugin/shared/time.ts";
-import { stateRoot } from "../../../../plugin/shared/machine-file/state-root.ts";
+import { stateRoot } from "../shared/machine-file/state-root.ts";
 import {
   readUsageReading,
   type UsageReading,
   usageSummary,
-} from "../../../../plugin/shared/machine-file/usage-windows.ts";
+} from "../shared/machine-file/usage-windows.ts";
 
 /** One stage's part of an account's day. */
 export interface StageSpend {

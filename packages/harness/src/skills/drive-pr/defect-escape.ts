@@ -153,10 +153,7 @@ import {
   supersededCandidateInOwnPr,
 } from "./lib/escape.ts";
 import { baselineDocPath } from "./lib/escape-baseline.ts";
-import {
-  DECLINED_OUTCOMES,
-  type Outcome,
-} from "../../../../../plugin/shared/drive/outcome.ts";
+import { DECLINED_OUTCOMES, type Outcome } from "../../shared/drive/outcome.ts";
 import {
   ghCall,
   git,
@@ -2001,9 +1998,7 @@ export async function main(): Promise<number> {
       anomaly: string;
     };
     try {
-      const mod = await import(
-        "../../../../../plugin/shared/review-threads/ladder.ts"
-      );
+      const mod = await import("../../shared/review-threads/ladder.ts");
       resolved = await mod.ladderDeclinePatterns();
     } catch (err) {
       return fail(

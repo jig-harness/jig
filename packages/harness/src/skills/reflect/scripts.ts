@@ -13,11 +13,7 @@ export const SCRIPTS: Scripts = {
   journal: async () => ({
     label: "journal.ts",
     run: given(
-      (
-        await import(
-          "../../../../../plugin/shared/reflection/journal-command.ts"
-        )
-      ).main,
+      (await import("../../shared/reflection/journal-command.ts")).main,
     ),
   }),
   "notion-store": async () => ({

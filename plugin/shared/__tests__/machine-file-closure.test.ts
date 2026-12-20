@@ -25,9 +25,14 @@ function resolveLocal(from: string, specifier: string): string | null {
 }
 
 test("the do-item start command reads the machine file through the shared reader", () => {
-  const start = join(REPO, "plugin/shared/pickup/start-command.ts");
+  const start = join(
+    REPO,
+    "packages/harness/src/shared/pickup/start-command.ts",
+  );
   const direct = [...readFileSync(start, "utf8").matchAll(SPECIFIER)]
     .map((match) => resolveLocal(start, match[2] ?? ""))
     .filter((file): file is string => file !== null);
-  expect(direct).toContain(join(REPO, "plugin/shared/machine-file/config.ts"));
+  expect(direct).toContain(
+    join(REPO, "packages/harness/src/shared/machine-file/config.ts"),
+  );
 });

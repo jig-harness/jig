@@ -6,7 +6,7 @@
  *
  * A repository supplies its hooks as executables at fixed paths, read from
  * the worktree itself so each branch runs its own version, and each runs
- * under the plugin's supervisor (plugin/shared/worktree-hooks.ts):
+ * under the plugin's supervisor (packages/harness/src/shared/worktree-hooks.ts):
  *
  *   .config/worktree-hooks/create   run in a new worktree, once
  *   .config/worktree-hooks/remove   run in a worktree about to be removed
@@ -40,20 +40,20 @@ import {
   parkFindings,
 } from "../../packages/harness/src/gc/worktree-removal.ts";
 import { errnoCode } from "../../plugin/shared/errors.ts";
-import { processAlive } from "../../plugin/shared/orca-workspace/process-start.ts";
+import { processAlive } from "../../packages/harness/src/shared/orca-workspace/process-start.ts";
 import {
   groupAlive,
   type Recorded,
   recordedRun,
   supervisedHook,
-} from "../../plugin/shared/orca-workspace/supervised-hook.ts";
+} from "../../packages/harness/src/shared/orca-workspace/supervised-hook.ts";
 import {
   type Hook,
   HOOK_TIMEOUT_MS,
   HOOKS_DIR,
   hookPath as sharedHookPath,
   WorktreeHookError,
-} from "../../plugin/shared/worktree-hooks.ts";
+} from "../../packages/harness/src/shared/worktree-hooks.ts";
 import { assertLinkedWorktree, findGitWorktree, samePath } from "./git.ts";
 import { findHerdrWorktree, herdrCall, herdrJson } from "./herdr.ts";
 import { localOwner, type Owner, ownerAlive, ownerLine } from "./owner.ts";
@@ -71,7 +71,7 @@ export {
   HOOK_TIMEOUT_MS,
   HOOKS_DIR,
   SUPERVISOR,
-} from "../../plugin/shared/worktree-hooks.ts";
+} from "../../packages/harness/src/shared/worktree-hooks.ts";
 export { PARK_TIMEOUT_MS } from "../../packages/harness/src/gc/worktree-removal.ts";
 
 /** How long the tool waits for the plugin event to take the claim before running the hook itself. */
@@ -91,7 +91,7 @@ export function hookPath(worktree: string, hook: Hook): string | null {
 /**
  * Run a hook in its worktree under the supervisor; throws when it fails, a
  * failed run's process group recorded in `groupFile` ended first
- * (`plugin/shared/orca-workspace/supervised-hook.ts`).
+ * (`packages/harness/src/shared/orca-workspace/supervised-hook.ts`).
  */
 export const runHook = supervisedHook;
 

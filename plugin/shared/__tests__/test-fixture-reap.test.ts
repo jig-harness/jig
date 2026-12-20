@@ -10,7 +10,10 @@ import {
   type ProcessIdentity,
 } from "../liveness.ts";
 import type { ProcessRow } from "../process-table.ts";
-import { orphanFixtureProof, reapFixtureScope } from "../test-fixture-reap.ts";
+import {
+  orphanFixtureProof,
+  reapFixtureScope,
+} from "../../../packages/harness/src/shared/test-fixture-reap.ts";
 
 const identity = (pid: number, start = "fixture-start"): ProcessIdentity => ({
   ...ownIdentity(),

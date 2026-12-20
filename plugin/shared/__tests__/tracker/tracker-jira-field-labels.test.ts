@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { TrackerConfigError } from "../../tracker/config-error.ts";
 import { parseJiraSettings } from "../../tracker/jira/settings.ts";
-import { JiraApiError } from "../../tracker/jira/transport.ts";
+import { JiraApiError } from "../../../../packages/harness/src/shared/tracker/jira/transport.ts";
 import { TrackerRequestError } from "../../tracker/port.ts";
 import {
   type Call,

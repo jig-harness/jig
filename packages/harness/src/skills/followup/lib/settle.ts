@@ -26,11 +26,8 @@ import {
   ok,
   type Outcome,
 } from "../../../../../../plugin/shared/outcome.ts";
-import { armTags } from "../../../../../../plugin/shared/arm-tags.ts";
-import {
-  armTitle,
-  repoArmOf,
-} from "../../../../../../plugin/shared/followup/arms.ts";
+import { armTags } from "../../../shared/arm-tags.ts";
+import { armTitle, repoArmOf } from "../../../shared/followup/arms.ts";
 import {
   leftOpen,
   type LeftOpen,

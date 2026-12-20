@@ -16,7 +16,7 @@ import {
   configuredRepoIconPath,
   readRepoIconFile,
   resolveRepoIcon,
-} from "../repo-icon.ts";
+} from "../../../tools/packages/harness/test-support/repo-icon.ts";
 import { isRepoIconDataUrl, MAX_REPO_ICON_BYTES } from "../repo-icon-url.ts";
 
 const VALID_SVG =

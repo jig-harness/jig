@@ -2,7 +2,7 @@ import {
   isParkedDecision,
   renderParkedDecision,
 } from "../../../../../../../plugin/shared/decisions/park.ts";
-import { isDecisionDigest } from "../../../../../../../plugin/shared/decisions/digest.ts";
+import { isDecisionDigest } from "../../../../shared/decisions/digest.ts";
 /**
  * The framing a stored parked item carries (`framed-park.ts`), the decision
  * class and the decision record, and how a framed decision is printed. Kept

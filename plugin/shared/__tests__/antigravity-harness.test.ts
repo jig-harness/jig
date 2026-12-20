@@ -14,7 +14,7 @@ import {
   antigravity,
   antigravityVersionProblem,
   buildAntigravityReadOnlySettings,
-} from "../agent-harness/antigravity.ts";
+} from "../../../tools/packages/harness/test-support/agent-harness/antigravity.ts";
 import {
   antigravityPermissionRequestScanner,
   antigravityStop,
@@ -23,7 +23,7 @@ import {
   parseAntigravityOutput,
   parseAntigravityQuotaUsage,
   redactAntigravitySecrets,
-} from "../agent-harness/antigravity-events.ts";
+} from "../../../tools/packages/harness/test-support/agent-harness/antigravity-events.ts";
 import {
   harnessNamed,
   harnessOfProgram,

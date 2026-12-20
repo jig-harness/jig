@@ -27,8 +27,8 @@ import {
   type ClosingReport,
   closingReportOf,
   REPORT_BYTE_LIMIT,
-} from "../../../../../plugin/shared/closing-report.ts";
-import { readBoundedText } from "../../../../../plugin/shared/driver-report.ts";
+} from "../../shared/closing-report.ts";
+import { readBoundedText } from "../../shared/driver-report.ts";
 import { launchOf } from "../../../../../plugin/shared/launched-session.ts";
 import { currentIso } from "../../../../../plugin/shared/time.ts";
 import {

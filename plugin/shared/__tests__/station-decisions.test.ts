@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "bun:test";
 import { actOfClass } from "../acts.ts";
-import { decisionDigest } from "../decisions/digest.ts";
+import { decisionDigest } from "../../../packages/harness/src/shared/decisions/digest.ts";
 import { checkParkedDecision } from "../decisions/park.ts";
 import {
   frameStationDecision,

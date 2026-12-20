@@ -14,9 +14,9 @@ import {
   routes,
   writes,
 } from "../../../../plugin/shared/__tests__/tracker/jira-fixtures.ts";
-import { checkedTracker } from "../../../../plugin/shared/tracker/facets/complete.ts";
+import { checkedTracker } from "../../../../packages/harness/src/shared/tracker/facets/complete.ts";
 import { fileDeferred } from "../../../../packages/harness/src/skills/resolve-review-comments/file-deferred.ts";
-import { withDeferredEntry } from "../../../../plugin/shared/review-threads/deferred-section.ts";
+import { withDeferredEntry } from "../../../../packages/harness/src/shared/review-threads/deferred-section.ts";
 import { fakeForge, PR_URL } from "./deferred-forge.ts";
 
 async function file(hasSize: boolean, size?: string, stores: Overlay = STORES) {

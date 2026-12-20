@@ -9,7 +9,7 @@
 import {
   type ExecutionPlan,
   writeExecutionPlan,
-} from "../../../../../../plugin/shared/pickup/execution-plan.ts";
+} from "../../../shared/pickup/execution-plan.ts";
 import { bands, restrict } from "./graph.ts";
 import {
   carriesHumanLabel,

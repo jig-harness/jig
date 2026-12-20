@@ -5,7 +5,7 @@
  * the planner's read-backs and its final re-read see what it wrote.
  */
 
-import type { LinearTransport } from "../../../../plugin/shared/tracker/linear.ts";
+import type { LinearTransport } from "../../../../packages/harness/src/shared/tracker/linear.ts";
 import { Defect } from "../../../../plugin/shared/outcome.ts";
 
 interface FakeState {

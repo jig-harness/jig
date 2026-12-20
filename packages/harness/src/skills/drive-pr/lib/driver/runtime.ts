@@ -6,9 +6,7 @@ interface DriverRuntime {
   /** The status probe report this driver stopped on. */
   stopProbe: ProbeStop | null;
   /** The recorded circuit answer this driver stopped on, for its closing report; `null` for any other stop. */
-  personStop:
-    | import("../../../../../../../plugin/shared/closing-report.ts").PersonStop
-    | null;
+  personStop: import("../../../../shared/closing-report.ts").PersonStop | null;
   /** The retained locks carry the pass identity needed to recheck this stop. */
   retainedPassStop: boolean;
   /**

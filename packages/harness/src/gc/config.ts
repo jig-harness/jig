@@ -17,8 +17,8 @@ import {
   parseDeclaration,
   refused,
   REPOSITORY_KINDS,
-} from "../../../../plugin/shared/gc-declaration.ts";
-import { DEFAULT_REGENERABLE_PATHS } from "../../../../plugin/shared/gc-regenerable-paths.ts";
+} from "../shared/gc-declaration.ts";
+import { DEFAULT_REGENERABLE_PATHS } from "../shared/gc-regenerable-paths.ts";
 import { failed, ok, type Outcome } from "../../../../plugin/shared/outcome.ts";
 import { DEFAULT_ARCHIVE_MAX_BYTES } from "./legacy-archive.ts";
 import type { KindName } from "./types.ts";

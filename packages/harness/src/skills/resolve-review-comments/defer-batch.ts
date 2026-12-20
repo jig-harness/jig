@@ -11,7 +11,7 @@ import {
   retryAttempts,
   retryDelay,
   wait,
-} from "../../../../../plugin/shared/retry.ts";
+} from "../../../../../lib/retry/retry.ts";
 /**
  * File deferred findings through the configured tracker interface. One open
  * backlog batch per repository, pull request and type holds their entries,
@@ -50,7 +50,7 @@ import {
   CANONICAL_SEVERITIES,
   CATEGORY_UNKNOWN,
   SEVERITY_UNKNOWN,
-} from "../../../../../plugin/shared/review-threads/ladder.ts";
+} from "../../shared/review-threads/ladder.ts";
 import {
   priorityAfterSeverity,
   priorityReflectsSeverity,
@@ -71,8 +71,8 @@ import {
   scaffoldPortion,
 } from "./lib/batch-description.ts";
 
-import type { LinearClient } from "../../../../../plugin/shared/tracker/linear-deferral.ts";
-export type { LinearClient } from "../../../../../plugin/shared/tracker/linear-deferral.ts";
+import type { LinearClient } from "../../shared/tracker/linear-deferral.ts";
+export type { LinearClient } from "../../shared/tracker/linear-deferral.ts";
 /**
  * Bound the whole workflow, including retries and backoff. The adapter also
  * caps each request, while the workflow checks this signal before each call.
