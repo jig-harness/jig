@@ -295,12 +295,17 @@ function baseQueue(
   const { item } = target.pull;
   const { nowMs, epoch } = scope;
   const baseRef = item.approval?.baseRef;
-  if (!baseRef || !scope.access.capabilities.includes("work.merge"))
+  const repositoryId = item.repositoryId;
+  if (
+    !baseRef ||
+    !repositoryId ||
+    !scope.access.capabilities.includes("work.merge")
+  )
     return undefined;
   const records = branchWishes(db, target.repoId, baseRef, nowMs, epoch);
   const items = workItemOperations(db, () => nowMs);
   const entries = records.slice(0, 20).flatMap((record) => {
-    const peer = items.workItem(record.pullId, [item.repositoryId])?.item;
+    const peer = items.workItem(record.pullId, [repositoryId])?.item;
     if (!peer?.prNumber) return [];
     const { stage } = liveMergeWish(db, record, peer, scope);
     if (stage === "ended" || stage === "merged") return [];
