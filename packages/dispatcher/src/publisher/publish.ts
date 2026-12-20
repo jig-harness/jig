@@ -18,7 +18,11 @@ import type {
   ThreadTarget,
 } from "./effects.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
-import { previewOf, protectedPaths, unguarded } from "./dashboard-preview.ts";
+import {
+  previewOf,
+  protectedPaths,
+  unguardedRefusal,
+} from "./dashboard-preview.ts";
 import {
   makeWrite,
   prepareFollowup,
@@ -628,26 +632,19 @@ export function createPublisher(options: PublisherOptions) {
           else await checkRoundBase(request, prepared);
         } else if (publicationDecisionId)
           await checkApprovedBase(request, prepared);
-        else if (!asks(prepared) && settings.approval)
-          await unguarded(places(repo).git, prepared);
         return undefined;
       },
       async () => {
-        if (round && publicationDecisionId) {
-          const reason = await roundWriteRefusal(
-            prepared,
-            baseSha,
-            places(repo),
-          );
-          if (reason)
-            return {
-              refused: {
-                kind: "git-lease-rejected",
-                reason,
-                refusedAtMs: now(),
-              },
-            };
-        }
+        const reason =
+          round && publicationDecisionId
+            ? await roundWriteRefusal(prepared, baseSha, places(repo))
+            : !round && settings.approval && !asks(prepared)
+              ? await unguardedRefusal(git, prepared)
+              : undefined;
+        if (reason)
+          return {
+            refused: { kind: "git-lease-rejected", reason, refusedAtMs: now() },
+          };
         isSent = true;
         const result = await git.push(branch, from, commit);
         // Git sends a push again when the connection ends before the answer.
