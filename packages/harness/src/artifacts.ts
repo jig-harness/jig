@@ -2,6 +2,7 @@
 // from a regular file of its own in the output directory, and computes its
 // digest and size from those bytes; structured files must fit their closed
 // schema, and a kind the order has no use for is refused.
+import { swallow } from "../../../plugin/shared/errors.ts";
 import { digestOf } from "./digest.ts";
 import { fileBelow, removeAttemptDirectory } from "./paths.ts";
 import { errorName, ok, type Outcome, refuse } from "./refusal.ts";
@@ -89,16 +90,38 @@ function contentOf(
 /** A sign-in's value, or the shape of one where the harness never sees the value. */
 export type Secret = string | RegExp;
 
-/** Discards the attempt's output when any file examined holds the agent's sign-in. */
+/** Every string a JSON file holds, as its readers decode it; nothing when it is no JSON. */
+function decodedStrings(bytes: Buffer): string {
+  const found: string[] = [];
+  const walk = (value: unknown): void => {
+    if (typeof value === "string") found.push(value);
+    else if (Array.isArray(value)) for (const item of value) walk(item);
+    else if (typeof value === "object" && value !== null)
+      for (const [key, item] of Object.entries(value)) {
+        found.push(key);
+        walk(item);
+      }
+  };
+  try {
+    walk(JSON.parse(bytes.toString("utf8")));
+  } catch (error) {
+    swallow(error, "a file that is no JSON has no escapes to decode");
+  }
+  return found.join("\n");
+}
+
+/** Discards the attempt's output when any file examined holds the agent's sign-in, written plainly or with JSON escapes. */
 export function isDiscarded(
   outputDir: string,
   bytes: Buffer,
   secrets: readonly Secret[],
 ): boolean {
+  const raw = bytes.toString("latin1");
+  const decoded = decodedStrings(bytes);
   const isHeld = secrets.some((secret) =>
     typeof secret === "string"
-      ? bytes.includes(secret)
-      : secret.test(bytes.toString("latin1")),
+      ? bytes.includes(secret) || decoded.includes(secret)
+      : secret.test(raw) || secret.test(decoded),
   );
   if (isHeld) removeAttemptDirectory(outputDir);
   return isHeld;

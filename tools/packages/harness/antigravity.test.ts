@@ -320,4 +320,19 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
     expect(String(payloadOf(answer).reason)).toContain("sign-in");
     expect(ran.stderr).not.toContain(access);
   }, 60_000);
+
+  test("refuses a Google token hidden behind JSON escapes", async () => {
+    const renewal = `1//${"r".repeat(40)}`;
+    planAgent(suite, {
+      files: {
+        ...reviewFiles(false),
+        "replies.json": JSON.stringify({
+          replies: [{ ...THREAD, body: "x" }],
+        }).replace('"x"', `"${renewal.replaceAll("/", "\\/")}"`),
+      },
+      stdout: SUCCESS_STDOUT,
+    });
+    const { answer } = await order("escaped", review);
+    expect(payloadOf(answer).code).toBe("internal-defect");
+  }, 60_000);
 });
