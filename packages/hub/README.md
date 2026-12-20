@@ -390,7 +390,7 @@ The test sends signed feed and claim requests after restarting the Hub.
 
 Not yet there: a choice between several hosts, fair turns between repositories,
 overlap with open pull requests, batches of small issues, red-base holds,
-feed events other than `work.offered`, and `host.ack` and `host.resync`.
+and `host.ack` and `host.resync`.
 
 ## Run work on a host
 
@@ -599,12 +599,39 @@ the new code, so look at the changed files first:
 | `proposals` | Lists what waits: repository, branches, title, text, changed files, a command that shows the commit, and under `waiting` what it waits for, why and since when. |
 | `approve <id>` | Approves exactly that commit and text. |
 
-Both take the dispatcher's directory as `--state` when it is not the default.
+Both commands take the dispatcher's directory as `--state` when it is not the default.
+
+From Work, **Review result** shows the proposed title, body, commit, changed
+files and the diff when it fits. **Approve result** asks the host to publish
+that proposal. The dashboard records who approved and when. **Withdraw
+approval** works until the Hub admits the push. You can also stop the
+attempt from Work. A dashboard approval expires after an hour and during
+a restore. A network interruption can delay delivery until the same
+dispatcher reconnects. Restarting the dispatcher ends its waiting attempt.
+
+To enable this, first install a dispatcher that understands the approval
+event. Install the matching Hub, dashboard and front, then set
+`"dashboardApproval": true` in the publisher's settings. Add the IDs of
+verified dispatchers to `"dashboardApprovalHosts"` in the Hub configuration.
+Verify each execution host's agent isolation covers the dashboard session,
+front secret and access to the private dashboard before adding it. Until
+every active dispatcher is listed, the Hub refuses dashboard approvals.
+The Hub rechecks the list before admitting the push. You can still withdraw
+a recorded approval if a dispatcher leaves the list.
+The viewer needs a human dashboard sign-in with `work.read` and
+`work.operate` scoped to the repository.
+
+Protected files require a computer and acknowledgement of the protected
+paths. The publisher reads `pull_requests.merge.protected_paths` from the
+default branch. If it cannot read the policy, all changed files require a
+computer. A proposal with too many files or too much title or body text
+still goes through the host's approval command.
+
 While an attempt waits, the host keeps its lease and takes no other offer:
 
 | It waits for | Until |
 | --- | --- |
-| `approval` | You run `approve`, or stop the work. |
+| `approval` | You approve in Work or run `approve` on the host, or stop the work. |
 | `release` | Someone releases the hold on the work. |
 | `hub`, `forge` | The Hub or GitHub answers again. The pauses between two tries grow to five minutes. A token that GitHub refuses, that has ended or that the host cannot read shows as `forge` too. With less than a minute left a token starts no push and no pull request. |
 | `decision` | The owner settles a push or a pull request that may have happened. |

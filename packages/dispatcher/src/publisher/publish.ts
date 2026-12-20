@@ -3,7 +3,10 @@
 // claimed repository, or for a repair round one commit more on its branch and
 // the replies to its review. The agent has none of this: not the token, not the
 // repository copy and no say in where the work goes.
-import type { WorkResultRequest } from "@jig/protocol/contract";
+import type {
+  WorkPublicationApprovedEvent,
+  WorkResultRequest,
+} from "@jig/protocol/contract";
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type {
   AppliedProof,
@@ -15,6 +18,7 @@ import type {
 } from "./effects.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import { LAST_USE_MS } from "@jig/protocol/token-file";
+import { previewOf } from "./dashboard-preview.ts";
 import { githubForge, type ShownPull } from "./forge.ts";
 import { gitRepository, MOVED as BRANCH_MOVED } from "./git.ts";
 import { PublicationProblem, Unanswered } from "./problem.ts";
@@ -58,6 +62,9 @@ export interface PublisherOptions {
   readonly effects: PublisherEffects;
   /** Give the hub a result. It answers a repeated one as it did the first. */
   readonly report: (result: WorkResult) => Promise<void>;
+  readonly dashboardDecision?: (
+    prepared: Prepared,
+  ) => WorkPublicationApprovedEvent | undefined;
   readonly now: () => number;
   /** Returns at once when `signal` ends. */
   readonly sleep: (ms: number, signal?: AbortSignal) => Promise<unknown>;
@@ -130,6 +137,10 @@ class Stopped extends Error {
   override name = "Stopped";
 }
 
+class ApprovalEnded extends Error {
+  override name = "ApprovalEnded";
+}
+
 const codeOf = (error: unknown) =>
   error instanceof Error && "code" in error ? String(error.code) : "";
 
@@ -152,9 +163,17 @@ const person = (reason: string) => new PublicationProblem("person", reason);
 
 /** What an effect waits for that the hub did not admit. */
 function waitsToStart(
+  effect: PublishEffect,
   { code, reported }: { readonly code: string; readonly reported: boolean },
   what: string,
 ): Cause {
+  if (
+    code === "proposal-mismatch" &&
+    reported &&
+    effect.effectKind === "git.push" &&
+    effect.target.publicationDecisionId
+  )
+    throw new ApprovalEnded();
   if (OVER.has(code)) throw new Stopped(code);
   if (MOVED.has(code)) return { for: "evidence", reason: code };
   if (PASSING.has(code)) return { for: "hub", reason: code };
@@ -167,7 +186,11 @@ function waitsToStart(
 
 /** What an effect that is not done waits for before it is asked for again.
  * Throws when it has ended and did not happen. */
-function waitsOn(outcome: EffectOutcome, what: string): Cause {
+function waitsOn(
+  effect: PublishEffect,
+  outcome: EffectOutcome,
+  what: string,
+): Cause {
   switch (outcome.state) {
     case "applied":
     case "running":
@@ -187,7 +210,7 @@ function waitsOn(outcome: EffectOutcome, what: string): Cause {
     case "waiting-for-person":
       throw person(`${what} did not succeed`);
     case "not-started":
-      return waitsToStart(outcome, what);
+      return waitsToStart(effect, outcome, what);
   }
 }
 
@@ -351,7 +374,7 @@ export function createPublisher(options: PublisherOptions) {
       title,
       seconds: Math.floor(preparedAtMs / 1_000),
     });
-    return publication.prepare({
+    const content = {
       workId: claim.workId,
       attempt: claim.attempt,
       repo,
@@ -365,7 +388,15 @@ export function createPublisher(options: PublisherOptions) {
       body,
       files: made.files,
       preparedAtMs,
-    });
+    };
+    if (!settings.dashboardApproval || !settings.approval)
+      return publication.prepare(content);
+    const [config, diff] = await Promise.all([
+      git.publicationPolicy(),
+      git.publicationDiff(baseSha, made.sha),
+    ]);
+    const preview = previewOf(content, config, diff);
+    return publication.prepare({ ...content, ...(preview ? { preview } : {}) });
   }
 
   /** What the remote shows of the push, if it shows that it happened. */
@@ -477,7 +508,7 @@ export function createPublisher(options: PublisherOptions) {
         pause.goOn();
         return outcome.proof;
       }
-      const cause = waitsOn(outcome, what);
+      const cause = waitsOn(effect, outcome, what);
       const isMoved = cause.for === "evidence";
       if (isMoved) {
         moved += 1;
@@ -490,11 +521,32 @@ export function createPublisher(options: PublisherOptions) {
     throw person("The issue changed while the attempt worked on it");
   }
 
-  async function push(work: Work, prepared: Prepared, patchDigest: string) {
+  async function push(
+    work: Work,
+    prepared: Prepared,
+    patchDigest: string,
+    publicationDecisionId?: string,
+  ) {
     const { request } = work;
     const { repo, branch, commit, baseSha, round } = prepared;
-    const { git } = places(repo);
+    const { git, forge } = places(repo);
     const from = round ? baseSha : null;
+    if (publicationDecisionId)
+      await work.pause.answered(async () => {
+        if ((await forge.defaultBranch()) !== prepared.baseBranch)
+          throw person(
+            "The default branch changed after the proposal was prepared",
+          );
+        await git.prepare(prepared.baseBranch, prepared.baseSha, false);
+        const config = await git.publicationPolicy();
+        if (
+          previewOf(prepared, config, prepared.preview?.diff)?.digest !==
+          prepared.preview?.digest
+        )
+          throw person(
+            "The protected files changed after the proposal was prepared",
+          );
+      });
     await carryOut(
       work,
       {
@@ -504,6 +556,7 @@ export function createPublisher(options: PublisherOptions) {
           branch,
           expectedHeadSha: from,
           expectedNewHeadSha: commit,
+          ...(publicationDecisionId ? { publicationDecisionId } : {}),
           patchDigest,
           bindingAuthorityGeneration: request.claim.authorityGeneration,
         },
@@ -671,10 +724,14 @@ export function createPublisher(options: PublisherOptions) {
 
   async function propose({ request, pause }: Work, prepared: Prepared) {
     const { claim, proposal } = request;
+    const preview =
+      settings.dashboardApproval && settings.approval
+        ? prepared.preview
+        : undefined;
     const result: WorkResult = {
       // The owner may turn the approval off while a proposal waits for it. That
       // is another report, and a key stands for one report.
-      idempotencyKey: `proposal:${prepared.id}${settings.approval ? "" : ":unasked"}`,
+      idempotencyKey: `proposal:${prepared.id}${preview ? ":dashboard" : settings.approval ? "" : ":unasked"}`,
       workId: claim.workId,
       attempt: claim.attempt,
       leaseId: claim.leaseId,
@@ -683,6 +740,7 @@ export function createPublisher(options: PublisherOptions) {
       evidenceRevision: claim.evidenceRevision,
       ...(prepared.patchDigest ? { patchDigest: prepared.patchDigest } : {}),
       ...(settings.approval ? { approvalId: prepared.id } : {}),
+      ...(preview ? { publicationPreview: preview } : {}),
       artifactDigests: proposal.artifacts.map(
         ({ artifactId, kind, digest, sizeBytes }) => ({
           artifactId,
@@ -701,11 +759,49 @@ export function createPublisher(options: PublisherOptions) {
     await pause.answered(() => options.report(result));
   }
 
-  async function approved({ publication, pause }: Work, { id }: Prepared) {
+  async function approved(
+    { publication, pause }: Work,
+    prepared: Prepared,
+    previousDecision?: string,
+  ) {
+    const { id, preview } = prepared;
     const cause = { for: "approval", reason: `approve ${id}` } as const;
-    while (settings.approval && !publication.approved(id))
+    while (settings.approval && !publication.approved(id)) {
+      const decision =
+        settings.dashboardApproval &&
+        preview &&
+        options.dashboardDecision?.(prepared);
+      if (
+        decision &&
+        decision.id !== previousDecision &&
+        decision.payload.approvalId === id &&
+        decision.payload.digest === preview.digest
+      ) {
+        pause.goOn();
+        return decision.id;
+      }
       await pause.wait(cause, "steady");
+    }
     pause.goOn();
+    return undefined;
+  }
+
+  async function pushApproved(
+    work: Work,
+    prepared: Prepared,
+    patchDigest: string,
+  ) {
+    let endedDecision: string | undefined;
+    for (;;) {
+      const decision = await approved(work, prepared, endedDecision);
+      try {
+        await push(work, prepared, patchDigest, decision);
+        return;
+      } catch (error) {
+        if (!(error instanceof ApprovalEnded)) throw error;
+        endedDecision = decision;
+      }
+    }
   }
 
   async function carry(work: Work): Promise<Ended> {
@@ -719,11 +815,14 @@ export function createPublisher(options: PublisherOptions) {
       if (prepared.patchDigest !== request.proposal.patchDigest)
         throw person("The attempt already proposed another patch");
       await propose(work, prepared);
-      await approved(work, prepared);
-      if (prepared.round)
+      // Work shows no round: its replies are not in the preview. So the owner
+      // approves a round on its host.
+      if (prepared.round) {
+        await approved(work, prepared);
         return await publishRound(work, prepared, prepared.round);
+      }
       if (!prepared.patchDigest) throw person("The proposal has no patch");
-      await push(work, prepared, prepared.patchDigest);
+      await pushApproved(work, prepared, prepared.patchDigest);
       const pullRequest = await openPull(work, prepared);
       return { state: "published", pullRequest };
     } catch (error) {

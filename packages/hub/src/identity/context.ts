@@ -34,6 +34,7 @@ export interface HubIdentityOptions {
   readonly forge?: ForgeReader;
   /** What the trusted front sends with each request it verified. */
   readonly frontSecret?: string;
+  readonly dashboardApprovalHosts?: readonly string[];
   /** Cryptographically random bytes for names, codes and secrets. */
   readonly random: (size: number) => Buffer;
 }

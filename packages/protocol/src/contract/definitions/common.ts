@@ -9,6 +9,28 @@ export const common: ContractDocument = {
   id: "https://jig-harness.dev/design/hub-protocol/schemas/common.schema.json",
   title: "Hosted Hub Protocol Common Definitions",
   definitions: {
+    publicationPreview: Type.Object(
+      {
+        digest: Type.Ref("#/$defs/sha256Digest"),
+        commit: Type.Ref("#/$defs/gitSha40"),
+        title: Type.String({ minLength: 1, maxLength: 256 }),
+        body: Type.String({ maxLength: 8192 }),
+        files: Type.Array(Type.String({ minLength: 1, maxLength: 512 }), {
+          minItems: 1,
+          maxItems: 50,
+          uniqueItems: true,
+        }),
+        protectedFiles: Type.Array(
+          Type.String({ minLength: 1, maxLength: 512 }),
+          {
+            maxItems: 50,
+            uniqueItems: true,
+          },
+        ),
+        diff: Type.Optional(Type.String({ maxLength: 24576 })),
+      },
+      { additionalProperties: false },
+    ),
     idToken: Type.String({
       minLength: 1,
       maxLength: 128,

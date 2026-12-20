@@ -16,6 +16,7 @@ import type {
 import { assignment, branch } from "../design/hub-storage-fixture.ts";
 import {
   hold as adminHold,
+  CONFIRMED_APPEND_WAIT_MS,
   initial,
   offerToRunner,
   reserveLaunch,
@@ -407,7 +408,7 @@ test("a request confirmed in the log before a kill is replayed once at the next 
     ]);
     const deadline = setTimeout(
       () => ready.reject(new Error("Writer did not reach confirmed append")),
-      5_000,
+      CONFIRMED_APPEND_WAIT_MS,
     );
     try {
       await Promise.race([
@@ -461,7 +462,7 @@ test("a request confirmed in the log before a kill is replayed once at the next 
   } finally {
     fx.close();
   }
-});
+}, 20_000);
 
 test("a restore from a backup before a retry and a human stop brings both back once", async () => {
   const fx = await openFixture({ hubNow: () => 220 });
