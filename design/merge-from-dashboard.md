@@ -116,9 +116,10 @@ merges.
 
 There the switch is unavailable. The button stays, with a second look: the
 confirmation lists the paths and asks "I've read these files", and the request
-repeats the list's digest. With more than 50 such paths the page cannot show them
-all, so there is no button. An incomplete file list is missing evidence, so
-nothing merges.
+repeats the list's digest. The page recomputes that digest from the paths it
+shows, so a list cut short cannot be confirmed. With more than 50 such paths the
+page cannot show them all, so there is no button. An incomplete file list is
+missing evidence, so nothing merges.
 
 ## The request, and where the wish lives
 

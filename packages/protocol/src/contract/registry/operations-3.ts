@@ -1,6 +1,32 @@
 // Scope: operations of the hosted hub contract's registry, part 3 of 3.
 import type { OperationEntry } from "./entry.ts";
 
+/** A dashboard operation about merging: one route on both viewer listeners. */
+function mergeOperation(
+  opId: string,
+  verb: "wish" | "withdraw" | "show",
+  idempotencyClass: OperationEntry["idempotencyClass"],
+  reply: string,
+): OperationEntry {
+  const route = `POST /feed/merge/${verb}`;
+  const call = { direction: "client-to-hub", version: 1 } as const;
+  return {
+    opId,
+    kind: `merge.${verb}`,
+    route,
+    audience: "feed",
+    ...call,
+    scope: "later",
+    idempotencyClass,
+    requestSchemaRef: `viewer.schema.json#/$defs/merge${verb.charAt(0).toUpperCase()}${verb.slice(1)}Request`,
+    replySchemaRef: `viewer.schema.json#/$defs/${reply}`,
+    bindings: [
+      { route, audience: "feed", ...call },
+      { route, audience: "auth", ...call },
+    ],
+  };
+}
+
 export const operationsPart3: readonly OperationEntry[] = [
   {
     opId: "OP-EXT-18",
@@ -58,84 +84,14 @@ export const operationsPart3: readonly OperationEntry[] = [
       },
     ],
   },
-  {
-    opId: "OP-VIEW-16",
-    kind: "merge.wish",
-    route: "POST /feed/merge/wish",
-    audience: "feed",
-    direction: "client-to-hub",
-    version: 1,
-    scope: "later",
-    idempotencyClass: "keyed-replay",
-    requestSchemaRef: "viewer.schema.json#/$defs/mergeWishRequest",
-    replySchemaRef: "viewer.schema.json#/$defs/requestRecordedReply",
-    bindings: [
-      {
-        route: "POST /feed/merge/wish",
-        audience: "feed",
-        direction: "client-to-hub",
-        version: 1,
-      },
-      {
-        route: "POST /feed/merge/wish",
-        audience: "auth",
-        direction: "client-to-hub",
-        version: 1,
-      },
-    ],
-  },
-  {
-    opId: "OP-VIEW-17",
-    kind: "merge.withdraw",
-    route: "POST /feed/merge/withdraw",
-    audience: "feed",
-    direction: "client-to-hub",
-    version: 1,
-    scope: "later",
-    idempotencyClass: "keyed-replay",
-    requestSchemaRef: "viewer.schema.json#/$defs/mergeWithdrawRequest",
-    replySchemaRef: "viewer.schema.json#/$defs/requestRecordedReply",
-    bindings: [
-      {
-        route: "POST /feed/merge/withdraw",
-        audience: "feed",
-        direction: "client-to-hub",
-        version: 1,
-      },
-      {
-        route: "POST /feed/merge/withdraw",
-        audience: "auth",
-        direction: "client-to-hub",
-        version: 1,
-      },
-    ],
-  },
-  {
-    opId: "OP-VIEW-18",
-    kind: "merge.show",
-    route: "POST /feed/merge/show",
-    audience: "feed",
-    direction: "client-to-hub",
-    version: 1,
-    scope: "later",
-    idempotencyClass: "read-idempotent",
-    requestSchemaRef: "viewer.schema.json#/$defs/mergeShowRequest",
-    replySchemaRef: "viewer.schema.json#/$defs/mergeStatusReply",
-    bindings: [
-      {
-        route: "POST /feed/merge/show",
-        audience: "feed",
-        direction: "client-to-hub",
-        version: 1,
-      },
-      {
-        route: "POST /feed/merge/show",
-        audience: "auth",
-        direction: "client-to-hub",
-        version: 1,
-      },
-    ],
-  },
+  mergeOperation("OP-VIEW-16", "wish", "keyed-replay", "requestRecordedReply"),
+  mergeOperation(
+    "OP-VIEW-17",
+    "withdraw",
+    "keyed-replay",
+    "requestRecordedReply",
+  ),
+  mergeOperation("OP-VIEW-18", "show", "read-idempotent", "mergeStatusReply"),
   {
     opId: "OP-WORK-11",
     kind: "merge.check",

@@ -47,7 +47,6 @@
         },
         "protectedPaths": {
           "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-          "total": 1,
           "paths": [
             ".github/workflows/build.yml"
           ]

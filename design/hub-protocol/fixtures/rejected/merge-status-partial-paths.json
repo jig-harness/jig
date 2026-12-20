@@ -1,0 +1,62 @@
+{
+  "kind": "merge.status",
+  "v": 1,
+  "id": "ms-r2",
+  "replyTo": "ms-1",
+  "payload": {
+    "items": [
+      {
+        "workId": "w8",
+        "repoId": "acme/app",
+        "prNumber": 8,
+        "evidenceRevision": 90,
+        "title": "Retry the export",
+        "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "baseRef": "main",
+        "button": "check-and-merge",
+        "whenReady": "unavailable",
+        "waitsFor": [],
+        "wish": {
+          "requestId": "req-mw-2",
+          "mode": "when-ready",
+          "stage": "ended",
+          "askedBy": "octocat",
+          "askedAtMs": 1765900000000,
+          "endsAtMs": 1766504800000,
+          "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "endReason": "pushed-by-other",
+          "settledAtMs": 1765900500000
+        },
+        "check": {
+          "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "baseSha": "cccccccccccccccccccccccccccccccccccccccc",
+          "verdict": "block",
+          "summary": "The retry sends the export twice.",
+          "checkedAtMs": 1765900400000,
+          "current": false,
+          "findingCount": 1,
+          "findings": [
+            {
+              "severity": "must-fix",
+              "title": "A second export after a slow reply",
+              "detail": "The retry starts before the first call's outcome is known.",
+              "path": "src/export.ts",
+              "line": 42
+            }
+          ]
+        },
+        "protectedPaths": {
+          "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "total": 2,
+          "paths": [
+            ".github/workflows/build.yml"
+          ]
+        },
+        "unavailable": "protected-paths"
+      }
+    ],
+    "grantRevision": 4,
+    "grantExpiresAtMs": 1765903600000,
+    "serverTimeMs": 1765900600000
+  }
+}

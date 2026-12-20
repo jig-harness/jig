@@ -2245,7 +2245,7 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "e592a32fd6014e69713e0ee41d1eeef4ee7121eb932f8c9b046551a56994de5f",
+      "specSha256": "4a35c00bf6c5f85a970a238ebceb69587a1f255d8ccb259d88925ec5ed097bba",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",

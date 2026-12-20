@@ -2,6 +2,7 @@
 // request (OP-VIEW-16 to OP-VIEW-18), the last part of the TypeBox
 // declaration of design/hub-protocol/schemas/viewer.schema.json.
 import { Type } from "typebox";
+import { OneOf } from "../portable.ts";
 
 const PrNumber = Type.Integer({ minimum: 1, maximum: 99999999 });
 
@@ -135,20 +136,29 @@ export const viewerPart3 = {
         maxItems: 18,
         uniqueItems: true,
       }),
+      // Either the count or the whole list, never a list beside a count it
+      // could fall short of. `digest` is over the whole list.
       protectedPaths: Type.Optional(
-        Type.Object(
-          {
-            digest: Type.Ref("common.schema.json#/$defs/sha256Digest"),
-            total: Type.Integer({ minimum: 1, maximum: 100000 }),
-            paths: Type.Optional(
-              Type.Array(Type.String({ minLength: 1, maxLength: 512 }), {
+        OneOf([
+          Type.Object(
+            {
+              digest: Type.Ref("common.schema.json#/$defs/sha256Digest"),
+              total: Type.Integer({ minimum: 1, maximum: 100000 }),
+            },
+            { additionalProperties: false },
+          ),
+          Type.Object(
+            {
+              digest: Type.Ref("common.schema.json#/$defs/sha256Digest"),
+              paths: Type.Array(Type.String({ minLength: 1, maxLength: 512 }), {
                 minItems: 1,
                 maxItems: 50,
+                uniqueItems: true,
               }),
-            ),
-          },
-          { additionalProperties: false },
-        ),
+            },
+            { additionalProperties: false },
+          ),
+        ]),
       ),
       wish: Type.Optional(Type.Ref("#/$defs/mergeWish")),
       check: Type.Optional(Type.Ref("#/$defs/mergeCheckSummary")),
