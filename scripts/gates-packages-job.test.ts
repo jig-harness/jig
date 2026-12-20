@@ -366,6 +366,16 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
   expect(String(steps[walkthrough]?.run)).toContain(
     '"${JIG_HUB_POSTGRES_TEST_URL:?',
   );
+  // The other cases in the file need no database, so the step also proves the
+  // PostgreSQL case itself ran and passed rather than being skipped.
+  expect(String(steps[walkthrough]?.run)).toContain("pipefail");
+  expect(String(steps[walkthrough]?.run)).toContain(
+    "(pass) open Relay, try login and work, stop during a held request and restart",
+  );
+  // The image is pinned by digest, as the actions are by commit.
+  const image = (steps[setup]?.env as Record<string, string> | undefined)
+    ?.HUB_POSTGRES_VERSION;
+  expect(image).toMatch(/^[0-9][0-9.]*-alpine@sha256:[0-9a-f]{64}$/);
 });
 
 function runPostgresScript(replication: string) {
