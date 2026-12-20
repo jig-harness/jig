@@ -17,6 +17,7 @@ import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
 export type Step =
   | "decide"
   | "partition"
+  | "fill"
   | "nonce"
   | "nonces"
   | "hammer"
@@ -106,6 +107,15 @@ async function live(
       for (;;) await recordNonce(hub);
     },
     partition: () => decide(hub.addPartition(repository)),
+    async fill() {
+      await decide(hub.addPartition(repository));
+      const subject = "filled";
+      const destinations = ["work", repository];
+      await decide(
+        hub.recordDirectoryGrant({ ...grant, subject, destinations }),
+      );
+      await decide(hub.propagateGrant(subject));
+    },
     decide: () =>
       decide(
         hub.recordDirectoryGrant({

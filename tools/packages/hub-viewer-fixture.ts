@@ -147,16 +147,14 @@ async function viewerDirectory(options: {
         notify(owner);
         return succeed(undefined);
       },
-      revoke: (ids, time) => {
-        for (const id of ids) {
-          const record = records.get(id);
-          if (
-            record !== undefined &&
-            owns(record) &&
-            record.revokedAtMs === null
-          )
-            records.set(id, { ...record, revokedAtMs: time });
-        }
+      revoke: (tokenId, time) => {
+        for (
+          let record = records.get(tokenId);
+          record && owns(record);
+          record = records.get(record.predecessorId ?? "")
+        )
+          if (record.revokedAtMs === null)
+            records.set(record.tokenId, { ...record, revokedAtMs: time });
         notify(owner);
         return succeed(undefined);
       },

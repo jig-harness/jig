@@ -72,6 +72,11 @@ export function viewerHello(
       "outside-scope",
       "The requested client kind differs from the authenticated viewer.",
     );
+  if (!access.capabilities.length)
+    return refuse(
+      "outside-scope",
+      "The viewer grant leaves this credential no capability.",
+    );
   return succeed({
     instanceId: access.instanceId,
     principalId: access.principalId,

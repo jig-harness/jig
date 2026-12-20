@@ -119,6 +119,29 @@ test.each(cases)(
   30_000,
 );
 
+// A serving Hub adds partitions, so a backup is often older than one.
+test("a restore takes a later partition and its rows from the recovery log", () => {
+  using hub = installation();
+  const rows = () => {
+    using db = new Database(hub.storage.databasePath, { readonly: true });
+    return {
+      heads: db.query("SELECT * FROM partition_head ORDER BY p").all(),
+      grants: db
+        .query("SELECT * FROM access_revision WHERE p LIKE 'repo:%'")
+        .all(),
+    };
+  };
+  hub.start("decide", "backup", "fill", "decide");
+  const complete = rows();
+  expect(complete.grants).toHaveLength(1);
+  hub.put("new");
+  expect(rows().grants).toEqual([]);
+  expect(hub.start()).toEqual(refused);
+  expect(hub.restore()).toMatchObject({ epoch: 1, added: 1 });
+  expect(rows()).toEqual(complete);
+  expect(hub.start()).toMatchObject({ epoch: 1, added: 1 });
+});
+
 const running: [Step[], Step[]][] = [
   [[], []],
   [["nonce"], []],

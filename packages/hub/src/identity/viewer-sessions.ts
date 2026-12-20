@@ -30,6 +30,9 @@ import { frontPrincipal } from "./viewer-names.ts";
 
 const SESSION_LIFETIME = 12 * 3_600_000;
 
+/** Requests that only end sessions, so they need no current grant. */
+const SIGN_OUT = new Set(["/auth/logout", "/auth/logout-all"]);
+
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
 /** A secret of this instance for one purpose. A second instance derives
@@ -99,9 +102,10 @@ export async function viewerSessions(context: IdentityContext) {
     ["sign", "verify"],
   );
 
-  function currentGrant(principalId: string): LiveViewerGrant {
+  function currentGrant(principalId: string, path?: string): LiveViewerGrant {
     const grant = viewerValue(directory.currentGrant(principalId));
-    if (grant.expiresAtMs <= now()) throw new RequestRefusal("grant-stale");
+    if (grant.expiresAtMs <= now() && !SIGN_OUT.has(path ?? ""))
+      throw new RequestRefusal("grant-stale");
     return grant;
   }
 
@@ -125,13 +129,15 @@ export async function viewerSessions(context: IdentityContext) {
       ...(session ? { sessionHash: session.sessionHash } : {}),
       ...(await effectiveScope(grant, grant, { teamIds: [], visibleHostIds })),
     };
+    // A session's token lasts as long as the session, so the page can always
+    // sign out. Every request still gets only what the current grant allows.
     const csrfToken = createHmac("sha256", csrfKey)
       .update(
-        JSON.stringify([
-          session?.sessionHash ?? "front",
-          principalId,
-          grantRevision,
-        ]),
+        JSON.stringify(
+          session
+            ? ["session", session.sessionHash]
+            : ["front", principalId, grantRevision],
+        ),
       )
       .digest("base64url");
     return principal({ access, csrfToken, authenticatedAtMs });
@@ -158,12 +164,12 @@ export async function viewerSessions(context: IdentityContext) {
       return principal({ access, authenticatedAtMs: now() });
     },
 
-    async session({ token }) {
+    async session({ token, path }) {
       if (!hub.serving()) throw new RequestRefusal("recovery-paused");
       const session = hub.findSession(secretHash(token));
       if (!session) return undefined;
       return await browser(
-        currentGrant(session.principalId),
+        currentGrant(session.principalId, path),
         session.signedInAtMs,
         session,
       );

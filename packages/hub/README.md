@@ -96,7 +96,8 @@ admissions, that it waits for restored effects to be settled or escalated.
 Until then the Hub refuses admissions with `quarantine-active`, including a
 host's join, so enroll hosts after it ends. The server's `approve`, `grant`,
 `allow` and `token` commands are refused too, and so is a viewer who issues or
-refreshes a token. Lists, `revoke` and signing out still work.
+refreshes a token. No browser session opens either. Lists, `revoke` and signing
+out still work.
 
 ### Back up and restore
 
@@ -285,7 +286,7 @@ there as `:40`. The commands take the name.
 | `allow hub.json <viewer> --scope <file>` | Grants exactly this scope for `--days` (90) in place of the prior one. |
 | `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. |
 | `revoke hub.json viewer <viewer>` | Ends the grant with every session and token under it. |
-| `revoke hub.json token <token ID>` | Ends one token and the one it replaced. |
+| `revoke hub.json token <token ID>` | Ends one token and every token it replaced. |
 
 | How a viewer proves itself | Where |
 | --- | --- |

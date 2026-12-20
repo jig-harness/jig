@@ -148,7 +148,8 @@ const postgres = process.env.JIG_HUB_POSTGRES_TEST_URL;
 test.skipIf(!postgres)(
   "open Relay, try login and work, stop during a held request and restart",
   async () => {
-    await withProgram(async ({ config, run, serve, enrollment, clock }) => {
+    await withProgram(async (program) => {
+      const { config, run, serve, enrollment, clock, signIn } = program;
       run("provision");
       const anchor = await provisionAnchor(postgres ?? "");
       writeFileSync(config.recoveryUrlFile, anchor.writer);
@@ -178,6 +179,7 @@ test.skipIf(!postgres)(
       // clock that far behind, so the hold ends at the real time.
       const holdMs = 360_000;
       const held503 = /^quarantine-active:/;
+      const heldSession = { ok: false, code: "quarantine-active" };
       let notice = "";
       clock.set(-holdMs);
       let held: ReturnType<typeof connect> | undefined;
@@ -191,6 +193,7 @@ test.skipIf(!postgres)(
           const programs = enrollment(host);
           expect(await programs.refusedJoin()).toMatch(held503);
           await programs.refusedGrants();
+          expect(await signIn.open("front:nobody")).toMatchObject(heldSession);
           // A second start on the same ports and database refuses before it
           // moves the fence, so the running hub still signs and reports ready.
           const fence = await readFenceToken(postgres ?? "");
@@ -312,7 +315,7 @@ test.skipIf(!postgres)(
       expect(await readFenceToken(postgres ?? "")).toBe(2);
       // A restart halfway through keeps the end it stored.
       clock.set(-holdMs / 2);
-      await serve(async ({ feed, host }) => {
+      await serve(async ({ auth, feed, host }) => {
         expect(await readiness(feed)).toBe(notice);
         expect(await enrollment(host).refusedJoin()).toMatch(held503);
         // Past that end the running Hub admits work.
@@ -322,6 +325,40 @@ test.skipIf(!postgres)(
         const programs = enrollment(host);
         await programs.walk();
         await programs.walkViewer(new URL(feed).origin);
+        // A person with a grant signs in now, and could not during the hold.
+        await programs.allowViewer();
+        const session = async (
+          method: "GET" | "POST",
+          path: string,
+          csrf = "",
+        ) => {
+          const { status, bytes } = await sendRequest(new URL(auth), {
+            path,
+            method,
+            headers: [
+              ...headers,
+              ["Cookie", `__Host-jig_session=${signIn.token}`],
+              ["Origin", config.dashboardOrigin],
+              ["X-Jig-Csrf", csrf],
+            ],
+          });
+          return { status, message: JSON.parse(bytes.toString()) };
+        };
+        const principalId = "front:alice:40example.com";
+        clock.set(-holdMs / 2);
+        expect(await signIn.open(principalId)).toMatchObject(heldSession);
+        expect(await session("GET", "/auth/me")).toMatchObject({ status: 401 });
+        clock.set(0);
+        expect(await signIn.open(principalId)).toMatchObject({ ok: true });
+        const me = await session("GET", "/auth/me");
+        expect(me).toMatchObject({ status: 200, message: { principalId } });
+        // Signing out works during the hold too.
+        clock.set(-holdMs / 2);
+        expect(
+          await session("POST", "/auth/logout", me.message.csrfToken),
+        ).toMatchObject({ status: 200 });
+        expect(await session("GET", "/auth/me")).toMatchObject({ status: 401 });
+        clock.set(0);
       });
       await serve(async ({ host }) => {
         const programs = enrollment(host);

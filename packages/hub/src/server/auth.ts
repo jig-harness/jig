@@ -247,7 +247,7 @@ export async function authenticateViewer(
     const token = sessionCookie(headers);
     if (token)
       viewer = await auth.session?.(
-        { instanceId, token },
+        { instanceId, token, path: target.path },
         signal,
         deadlineAtMs,
       );
