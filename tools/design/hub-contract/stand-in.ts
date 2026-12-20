@@ -1,8 +1,7 @@
 /**
- * A stand-in subject for the hosted Hub's independent contract cases. No Hub
- * handler exists yet, so this small deterministic subject answers the routes
- * the cases call, from the catalog's rules, so the suite can show it catches
- * each deliberate fault before any handler is built. The test-only route
+ * A stand-in subject for the hosted Hub's independent contract cases.
+ * Its deterministic decisions follow the catalog's rules so the suite can
+ * show it catches each deliberate fault. The test-only route
  * skeleton (tools/design/hub-controllers/) mounts these four handlers and is
  * the subject; the cases and the judge stay.
  *

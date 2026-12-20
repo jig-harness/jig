@@ -20,7 +20,6 @@ import {
   connectorAnswer,
   type FactFamily,
   type IntegrationIntakeGrant,
-  type SourceScope,
 } from "./connector-grant.ts";
 import { RequestRefusal } from "./refusal.ts";
 import type { HubHandler } from "./types.ts";
@@ -103,16 +102,18 @@ function bindPage(
         canonicalJson(scan.scope) ===
           canonicalJson(inventoryScope(family, source.scope))
       )
-        return { source, scope: scan.scope };
+        return { source, scan };
     }
   }
   throw new RequestRefusal("outside-scope");
 }
 
-/** What a provider says about the whole scope, once its pinned key proves it. */
+/** What a provider says about the whole scope, once its pinned key proves it.
+ * A snapshot from before the scan began knows nothing of rows the Hub learned
+ * in between, which the scan's baseline covers. */
 function checkSnapshot(
   attestation: Attestation,
-  { sourceInstanceId, scope }: SourceScope,
+  { source, scan }: ReturnType<typeof bindPage>,
   payload: SubmitPayload,
   nowMs: number,
   snapshotKey: InventoryIntakeOptions["snapshotKey"],
@@ -120,11 +121,12 @@ function checkSnapshot(
   const { providerSignature, ...signed } = attestation;
   const key = snapshotKey?.(signed.providerId, signed.sourceInstanceId);
   if (
-    signed.sourceInstanceId !== sourceInstanceId ||
-    signed.scope !== scope ||
+    signed.sourceInstanceId !== source.sourceInstanceId ||
+    signed.scope !== source.scope ||
     signed.scanBoundaryId !== payload.scanBoundaryId ||
     signed.totalPages !== payload.pageSeq ||
     signed.generatedAtMs - nowMs > CLOCK_SKEW_MS ||
+    scan.issuedAtMs - signed.generatedAtMs > CLOCK_SKEW_MS ||
     !key ||
     !verify(
       null,
@@ -142,7 +144,7 @@ function checkSnapshot(
  * would leave the Hub nothing to check. */
 function snapshotOf(
   payload: SubmitPayload,
-  source: SourceScope,
+  bound: ReturnType<typeof bindPage>,
   nowMs: number,
   snapshotKey: InventoryIntakeOptions["snapshotKey"],
 ) {
@@ -162,7 +164,7 @@ function snapshotOf(
     providerSnapshotAttestation &&
     checkSnapshot(
       providerSnapshotAttestation,
-      source,
+      bound,
       payload,
       nowMs,
       snapshotKey,
@@ -213,12 +215,13 @@ export function createInventoryIntakeHandlers(
           throw new RequestRefusal("invalid-request");
         const { payload } = message;
         return (grant, nowMs) => {
-          const { source, scope } = bindPage(message, grant, storage);
+          const bound = bindPage(message, grant, storage);
+          const { source, scan } = bound;
           const { partition } = source;
           const { scanBoundaryId, grantRevision, pageSeq, totalPages } =
             payload;
           const { idempotencyKey, complete, presentIds } = payload;
-          const snapshot = snapshotOf(payload, source, nowMs, snapshotKey);
+          const snapshot = snapshotOf(payload, bound, nowMs, snapshotKey);
           return {
             source,
             record: (checkGrant) =>
@@ -241,7 +244,7 @@ export function createInventoryIntakeHandlers(
                 onEnumerated?.({
                   attested: snapshot !== undefined,
                   partition,
-                  scope,
+                  scope: scan.scope,
                   scanBoundaryId,
                   grantRevision,
                   pages: pageSeq,

@@ -51,21 +51,53 @@ acknowledgement advances the cursor. An interrupted send resumes with the same
 message ID, idempotency key and payload before the poller reads another page.
 An expired inventory boundary ends the scan and the next poll can obtain
 a fresh boundary. The result reports the last acknowledgement, completed
-sync and known gap times and whether the current sync is incomplete.
+sync and known gap times, the number of open gaps, the latest repair and
+whether the current sync is incomplete.
+
+## Repair a gap
+
+The checkpoint records each gap as the range the source or the Hub could not
+take: from the cursor of the first missing page to the cursor after the last
+one, or an inventory scan that did not finish. Later pages of an observation
+reader are read from its own cursor and never clear a gap, and neither does
+sending an earlier page again. Copying the checkpoint back from a backup keeps the gaps it held.
+
+Call `poll` with `repair: true` to read only what is missing, then stop.
+
+- An observation reader is asked for each recorded range once. `repair.until`
+  in the read context names the cursor to stop at, or null for the end of the
+  source. Answer `done` when the range is read through, and report `gap` on a
+  page that is still missing. The next repair reads the ranges that were not
+  tried yet first.
+- An inventory reader scans the whole scope again, because a scan has no pages
+  that can be read on their own. Any later complete scan counts as the repair.
+
+A page leaves the gap once the Hub acknowledges it, or when the source says
+there is nothing in it. What the repair did not reach, and a page the Hub
+refuses again, stay recorded and hold up nothing else. The checkpoint keeps the
+newest repairs with their range, time, method and the credential that made
+them. The result gives `openGaps` and `lastRepair`, without the cursors.
+Reading a range again does not move the time of the last completed sync. An
+interrupted repair page is sent again by the next poll of either kind.
+
+When there is no room for more ranges, the poller joins the newest ones, so a
+repair may read some pages twice. A gap kept by an earlier version has no
+range, and its repair reads from the start of the source.
 
 ## Refused batches
 
 Resending a batch cannot help once the Hub has read it and answered
 `invalid-request`, `stale-revision` or `key-reused` for that request. The
 poller reports the refusal to `onDiagnostic`, drops the page, records a gap and
-goes on with the next page in the same run. The gap stays until a repair or
-full rescan.
+goes on with the next page in the same run. The gap stays until a
+[repair](#repair-a-gap) covers it.
 
 The Hub also answers `invalid-request` when the cause is not the page itself: a
 clock ahead of the Hub's, a newer poller than the Hub, or a wrong route. So
 after dropping a page for `invalid-request`, the poller keeps the next one so
 refused pending until the Hub has accepted a batch. Such a cause then costs one
-page, not the whole source. Two invalid pages in a row also wait there.
+page, not the whole source. Two invalid pages in a row also wait there. A
+repair page never waits, because its gap is still recorded.
 
 The result gives `refused` (the batches dropped in this run) and
 `lastRefusal` with the code and time of the latest one. The checkpoint also

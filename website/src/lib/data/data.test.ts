@@ -34,8 +34,8 @@ import { headingId } from "../view.ts";
 import {
   MODULE_IDS,
   parseModule as auditModule,
-} from "../../../../plugin/skills/audit/scripts/lib/criteria.ts";
-import { parseProfiles as auditProfiles } from "../../../../plugin/skills/audit/scripts/lib/profiles.ts";
+} from "../../../../packages/harness/src/skills/audit/lib/criteria.ts";
+import { parseProfiles as auditProfiles } from "../../../../packages/harness/src/skills/audit/lib/profiles.ts";
 
 const root = join(import.meta.dir, "../../../..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");

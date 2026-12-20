@@ -2,25 +2,69 @@ import { expect, test } from "bun:test";
 import type {
   IssueDependencyRef,
   ViewerRowUpdate,
+  WorkListFilter,
 } from "@jig/protocol/contract";
 import { epicGraph } from "../epic-graph.ts";
 import {
   displayHost,
   KeysetPages,
   lookupFilter,
+  sortFields,
   withTieBreak,
 } from "../query.ts";
 import { ready } from "./fixtures.ts";
+import { relayQueries } from "./relay-queries.ts";
 
 test("lookup distinguishes typed shortcuts from title queries", () => {
-  expect(lookupFilter("Owner/Repo#42")).toEqual({
-    pullRefs: [{ repoId: "owner/repo", prNumber: 42 }],
-  });
-  expect(lookupFilter("42")).toEqual({ pullRefs: [{ prNumber: 42 }] });
+  for (const number of ["Owner/Repo#42", "#42", "42"])
+    expect(lookupFilter(number)).toEqual({ query: number });
   expect(lookupFilter("ENG-42")).toEqual({ issueKeys: ["ENG-42"] });
   expect(lookupFilter("EPIC-42")).toEqual({ epicIds: ["EPIC-42"] });
   expect(lookupFilter("title: foo.bar")).toEqual({ titleContains: "foo.bar" });
   expect(lookupFilter("owner/repo42")).toEqual({ query: "owner/repo42" });
+});
+
+test("a person can filter and sort by all that the Hub's list knows", async () => {
+  const contract: Record<keyof WorkListFilter, boolean> = {
+    repoIds: true,
+    hostIds: true,
+    unclaimedOnly: true,
+    issueKeys: true,
+    // A typed number may be an issue as well, so Relay names no pull request.
+    pullRefs: false,
+    epicIds: true,
+    workflowStates: true,
+    driveStates: true,
+    blockerKinds: true,
+    mergeReadiness: true,
+    includeRecentlyDone: true,
+    assignees: true,
+    unassigned: true,
+    authors: true,
+    requestedReviewers: true,
+    isDraft: true,
+    issueLabels: true,
+    pullLabels: true,
+    titleContains: true,
+    query: true,
+    updatedAfterMs: true,
+    updatedBeforeMs: true,
+    closedAfterMs: true,
+  };
+  const queries = await relayQueries();
+  const filters = new Set(
+    queries.flatMap(({ filter }) => Object.keys(filter ?? {})),
+  );
+  for (const [field, offered] of Object.entries(contract))
+    expect([field, filters.has(field)]).toEqual([field, offered]);
+  const orders = new Set(
+    queries.flatMap(({ sort = [] }) =>
+      sort.map(({ field, direction }) => `${field} ${direction}`),
+    ),
+  );
+  for (const [field] of sortFields)
+    for (const direction of ["asc", "desc"])
+      expect(orders).toContain(`${field} ${direction}`);
 });
 
 test("keyset navigation remembers only prior page starts and breaks sort ties", () => {
@@ -69,10 +113,11 @@ test("keyset navigation remembers only prior page starts and breaks sort ties", 
 test("an explicit null host and a hidden host have different presentations", () => {
   const { hostId, ...withoutHost } = ready;
   expect(hostId).toBeNull();
-  expect(displayHost(ready, new Map())).toBe("Unclaimed");
-  expect(displayHost(withoutHost, new Map())).toBe("Host unavailable");
+  expect(displayHost(ready, new Map())).toBe("Nobody has taken this yet");
+  expect(displayHost({ ...ready, state: "merged" }, new Map())).toBe("");
+  expect(displayHost(withoutHost, new Map())).toBe("");
   expect(displayHost({ ...ready, hostId: "peer" }, new Map())).toBe(
-    "Host unavailable",
+    "On a host",
   );
 });
 

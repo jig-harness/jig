@@ -35,6 +35,12 @@ const REPLY_LIMIT = 1_048_576;
 const DEADLINE_MS = 10_000;
 const SIGNATURE_SECONDS = 60;
 
+/** How long one request may take, and what else ends it. */
+export interface RequestLimits {
+  readonly deadlineMs?: number;
+  readonly signal?: AbortSignal;
+}
+
 export interface HostClock {
   readonly now: () => number;
   readonly sleep: (ms: number) => Promise<unknown>;
@@ -93,18 +99,16 @@ export function createHubClient(
     path: string,
     body: string,
     headers: Readonly<Record<string, string>>,
-    signal?: AbortSignal,
+    { deadlineMs = DEADLINE_MS, signal }: RequestLimits = {},
   ) {
+    const deadline = AbortSignal.timeout(deadlineMs);
     try {
       const response = await fetch(`${pin.hubUrl}${path}`, {
         method: "POST",
         body,
         headers: { "Content-Type": "application/json", ...headers },
         redirect: "error",
-        signal: AbortSignal.any([
-          AbortSignal.timeout(DEADLINE_MS),
-          ...(signal ? [signal] : []),
-        ]),
+        signal: signal ? AbortSignal.any([deadline, signal]) : deadline,
       });
       const chunks: Uint8Array[] = [];
       let size = 0;
@@ -171,19 +175,19 @@ export function createHubClient(
     message: { readonly id: string },
     challenge: string,
     isReply: Guard<T>,
-    signal?: AbortSignal,
+    limits?: RequestLimits,
   ): Promise<T> {
     const { response, bytes } = await post(
       path,
       JSON.stringify(message),
       { "X-Jig-Recovery-Epoch": String(recoveryEpoch) },
-      signal,
+      limits,
     );
     return answer(verified(response, bytes, challenge), isReply);
   }
 
   async function fetchEpoch(
-    signal?: AbortSignal,
+    limits?: RequestLimits,
   ): Promise<EpochCurrentReply["payload"]> {
     const challenge = randomToken();
     const { payload } = await challenged(
@@ -196,7 +200,7 @@ export function createHubClient(
       } as { id: string },
       challenge,
       isEpochCurrentReply,
-      signal,
+      limits,
     );
     return payload;
   }
@@ -205,7 +209,7 @@ export function createHubClient(
     path: string,
     body: string,
     signer: HostSigner,
-    signal?: AbortSignal,
+    limits?: RequestLimits,
   ): Promise<string> {
     const nonce = randomToken();
     const createdSec = Math.floor(clock.now() / 1_000);
@@ -233,7 +237,7 @@ export function createHubClient(
       path,
       body,
       { ...identity, ...signature },
-      signal,
+      limits,
     );
     return verified(response, bytes, nonce);
   }
@@ -245,17 +249,17 @@ export function createHubClient(
     path: string,
     body: string,
     signer: HostSigner,
-    signal?: AbortSignal,
+    limits?: RequestLimits,
   ): Promise<string> {
-    const reply = await signedOnce(path, body, signer, signal);
+    const reply = await signedOnce(path, body, signer, limits);
     const message = parsed(reply);
     if (
       !isErrorEnvelope(message) ||
       message.payload.code !== "stale-recovery-epoch"
     )
       return reply;
-    await fetchEpoch(signal);
-    return await signedOnce(path, body, signer, signal);
+    await fetchEpoch(limits);
+    return await signedOnce(path, body, signer, limits);
   }
 
   return {
@@ -273,9 +277,10 @@ export function createHubClient(
       message: { readonly id: string },
       signer: HostSigner,
       isReply: Guard<T>,
+      limits?: RequestLimits,
     ): Promise<T> {
       return answer(
-        await exchange(path, JSON.stringify(message), signer),
+        await exchange(path, JSON.stringify(message), signer, limits),
         isReply,
       );
     },

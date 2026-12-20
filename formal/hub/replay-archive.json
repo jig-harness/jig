@@ -1,6 +1,6 @@
 {
   "$comment": "How far the contract stand-in and the real storage replay each case, and the failing trace of each seeded fault beside the passing replay of the same case. Regenerate with `bun tools/formal/check-hub-replay.ts --write`. A pass proves test readiness only: no Hub request handler exists yet.",
-  "casesSha256": "18cfdddcd692e62e3fb345534f999336df6ff3680692bef868337e4552998be5",
+  "casesSha256": "77ec245f1844bc5908c0b1e0c56264aecccf3d186e1deff38c94c8fbf9cadf18",
   "coverage": {
     "successful_launch": {
       "contract": {
@@ -575,6 +575,45 @@
         "boundary": {
           "step": 4,
           "name": "settlement refused after revocation"
+        }
+      }
+    },
+    "escalated_then_applied": {
+      "contract": {
+        "status": "partial",
+        "replayed": 9,
+        "total": 11,
+        "stopsAt": {
+          "step": 9,
+          "operation": "lease.release",
+          "issue": 3559
+        }
+      },
+      "storage": {
+        "status": "partial",
+        "replayed": 8,
+        "total": 11,
+        "stopsAt": {
+          "step": 8,
+          "operation": "effect.reconcile",
+          "issue": 3560
+        }
+      }
+    },
+    "escalated_then_fenced": {
+      "contract": {
+        "status": "full",
+        "replayed": 10,
+        "total": 10
+      },
+      "storage": {
+        "status": "partial",
+        "replayed": 8,
+        "total": 10,
+        "stopsAt": {
+          "step": 8,
+          "operation": "host.runtime-fence",
+          "issue": 3560
         }
       }
     },

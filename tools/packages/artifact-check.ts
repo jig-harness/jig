@@ -109,11 +109,27 @@ export const EXTRA_MODULES: ReadonlyMap<string, ExtraModules> = new Map([
     },
   ],
   [
+    "@jig/dispatcher",
+    {
+      modules: ["child_process", "bun:sqlite"],
+      reason:
+        "the dispatcher starts the installed harness, and the git and gh that its configuration names by absolute path; a locked database file (bun:sqlite) keeps a second one out",
+    },
+  ],
+  [
+    "@jig/front",
+    {
+      modules: ["http"],
+      reason:
+        "the trusted front listens on a private Unix socket and passes each request on to the Hub's loopback listener",
+    },
+  ],
+  [
     "@jig/harness",
     {
-      modules: ["child_process", "async_hooks", "bun:sqlite"],
+      modules: ["child_process", "async_hooks", "bun:sqlite", "net"],
       reason:
-        "the local harness starts the agent tools, git and gh that its installation record names by absolute path; its governed GitHub transport and its host-local commands keep a caller's name across awaited work (async_hooks) and read the cost ledger and the machine's state databases (bun:sqlite)",
+        "the local harness starts the agent tools, git and gh that its installation record names by absolute path; its governed GitHub transport and its host-local commands keep a caller's name across awaited work (async_hooks) and read the cost ledger and the machine's state databases (bun:sqlite); an isolated agent has no network, so the harness passes its connections to the model's one address on, over a socket file only its user can open (net)",
     },
   ],
 ]);

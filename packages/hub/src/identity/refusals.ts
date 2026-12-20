@@ -19,6 +19,7 @@ function requestRefusal({ code }: Refused): RequestRefusal {
     case "credential-revoked":
     case "incarnation-fenced":
     case "key-reused":
+    case "reconciliation-proof-invalid":
       return new RequestRefusal(code);
     default:
       return new RequestRefusal("recovery-paused", 2_000);
@@ -33,9 +34,14 @@ export function accepted<Result extends Decision>(
 }
 
 /** A viewer decision's refusal as the listener answers it. */
-export function viewerRefusal({ code, retryMs }: ViewerFailure) {
+export function viewerRefusal({ code, reason, retryMs }: ViewerFailure) {
   if (!isRefusalCode(code)) return new RequestRefusal("internal-defect");
-  return new RequestRefusal(code, code === "hub-busy" ? 1_000 : retryMs);
+  return new RequestRefusal(
+    code,
+    code === "hub-busy" ? 1_000 : retryMs,
+    undefined,
+    code === "budget-exhausted" || code === "work-stopped" ? reason : undefined,
+  );
 }
 
 export function viewerValue<T>(result: ViewerResult<T>): T {

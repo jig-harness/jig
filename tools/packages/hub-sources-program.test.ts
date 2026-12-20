@@ -97,6 +97,8 @@ test("the installed Hub refuses an unsafe source configuration without quoting i
         },
       },
       { ...sources, github: { ...github, callsPerHour: 0 } },
+      { ...sources, github: { ...github, pickupLabel: " pickup" } },
+      { ...sources, github: { ...github, pickupLabel: "jig:hold" } },
     ]) {
       run("provision", { sources: refused }, "invalid-configuration");
       run("start", { sources: refused }, "invalid-configuration");
@@ -109,6 +111,7 @@ test("the installed Hub refuses an unsafe source configuration without quoting i
         ...longest,
         checkpointKeys: [key],
         registryTokenFile: `${cwd}/absent`,
+        github: { ...longest.github, pickupLabel: "ready for pickup" },
       },
     });
     run("start", { sources: longest }, "recovery-unavailable");
@@ -635,8 +638,8 @@ test.skipIf(!postgres)(
           await expectSpawnExited(watch, 3, "jig hub watch");
         }, start);
         expect(await poll).toMatchObject({
-          ok: true,
-          reply: { payload: { updates: [], removals: [] } },
+          ok: false,
+          error: { payload: { code: "recovery-paused" } },
         });
       },
     );

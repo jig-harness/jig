@@ -68,6 +68,13 @@ test("test support is recognised with either path separator", () => {
   expect(isTestSupport("shared\\fixture.ts")).toBe(false);
 });
 
+/**
+ * Files GitHub reads from Jig's whole repository at a ref, never from an
+ * installed plugin: the composite action runs the changelog commands'
+ * sources beside it there, so it alone may name their place.
+ */
+const REPOSITORY_ONLY = new Set(["skills/changelog/action.yml"]);
+
 /** The plugin's shipped text files, by path under plugin/. */
 function shippedText(): [string, string][] {
   const base = join(root, "plugin");
@@ -76,13 +83,19 @@ function shippedText(): [string, string][] {
       .filter((file) => /\.(ts|mts|js|mjs|json|md|ya?ml|sh|ps1)$/.test(file))
       // Tests and fixtures describe other repositories' layouts.
       .filter((file) => !isTestSupport(file))
+      .filter((file) => !REPOSITORY_ONLY.has(file.replaceAll("\\", "/")))
       .map((file) => [file, readFileSync(join(base, file), "utf8")])
   );
 }
 
+/** A link to a file of Jig's repository on GitHub, which opens from any copy of the plugin. */
+const REPOSITORY_LINK =
+  /https:\/\/github\.com\/jig-harness\/jig\/(?:blob|tree)\/[^\s)]*/g;
+
 /** What in `text` refers to the workspace: a package name, a package directory, an import. */
 function references(text: string, needles: string[]): string[] {
-  const found = needles.filter((needle) => text.includes(needle));
+  const local = text.replace(REPOSITORY_LINK, "");
+  const found = needles.filter((needle) => local.includes(needle));
   return /from\s+["'](\.\.\/)+packages\//.test(text)
     ? [...found, "an import from packages/"]
     : found;
@@ -98,6 +111,12 @@ test("the reference scan sees a package name, a directory and an import", () => 
     "an import from packages/",
   ]);
   expect(references("nothing here", needles)).toEqual([]);
+  const link =
+    "[app](https://github.com/jig-harness/jig/tree/main/packages/app/src)";
+  expect(references(link, needles)).toEqual([]);
+  expect(references(`${link} in packages/app/src`, needles)).toEqual([
+    "packages/app/",
+  ]);
 });
 
 test("nothing in plugin/ names a workspace package or imports from packages/", () => {

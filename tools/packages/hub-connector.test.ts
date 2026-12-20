@@ -644,6 +644,8 @@ describe("an inventory", () => {
       attest({ ...signed, totalPages: 3 }),
       attest({ ...signed, pageChainDigest: `sha256:${"0".repeat(64)}` }),
       attest({ ...signed, baselineEvidenceRevision: 1 }),
+      // Taken before the scan began, so it misses what the Hub learned since.
+      attest({ ...signed, generatedAtMs: scan.issuedAtMs - 30_001 }),
     ]) {
       expect(await submit(connector, { ...final, ...unproven })).toEqual(
         refusal("invalid-request"),

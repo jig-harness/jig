@@ -117,10 +117,17 @@ function applyObservations(
   const pages = approvalPages(tx, partition, reporter);
   for (const member of members) {
     retainApprovalPage(pages, member);
-    // A replay is recognised before history is checked: the retained history
-    // may already hold later corrections that the replayed revision predates.
-    if (comparePriorObservation(tx, member.input) === "repeat") continue;
-    const history = checkHistory(tx, partition, member.target, member.input);
+    // Late pages and independently revised events can fill retained history.
+    // Only a new outer observation can dispute the current projection.
+    const prior = comparePriorObservation(tx, member.input);
+    if (prior === "repeat") continue;
+    const history = checkHistory(
+      tx,
+      partition,
+      member.target,
+      member.input,
+      prior === "stale",
+    );
     const decision = source.recordSourceObservation(history.effective);
     if (!decision.ok) return decision;
     history.record();

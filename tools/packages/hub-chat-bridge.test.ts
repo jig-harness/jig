@@ -24,7 +24,6 @@ import { openFixture } from "./hub-viewer-fixture.ts";
 
 const now = 1_800_000_000_000;
 const team = "T0123456789";
-const running = "does not interrupt work that is already running";
 const stop = {
   kind: "work.stop",
   repoId: "sample/widgets",
@@ -205,8 +204,10 @@ test("a press gets the refusals of a viewer command and the same limits on its e
   try {
     const stopped = await press("alice", "stop", stop);
     expect(stopped.reply).toContain("until a person releases it");
-    expect(stopped.reply).toContain(running);
-    expect((await press("alice", "hold", hold)).reply).toContain(running);
+    expect(stopped.reply).toContain("already running is ended");
+    expect((await press("alice", "hold", hold)).reply).toContain(
+      "already running finishes",
+    );
     const timed = { ...hold, holdUntilAtMs: now + 60_000 };
     expect((await press("alice", "timed", timed)).reply).toContain(
       "until its end time, or until someone releases it",

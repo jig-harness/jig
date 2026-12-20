@@ -1,7 +1,7 @@
 // Scope: the administrator's commands on the server: approve a join, look at
-// hosts and viewers, change their grants, issue a viewer token, and revoke any
-// of them (OP-ID-03, OP-ID-09 and OP-ID-13). Each one asks the running Hub,
-// which makes the decision.
+// hosts and viewers, change their grants, issue a viewer token, revoke any of
+// them (OP-ID-03, OP-ID-09 and OP-ID-13), offer an issue, and decide an
+// unsettled effect (OP-EFF-04). The running Hub makes each decision.
 import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
@@ -18,6 +18,8 @@ const COMMANDS = [
   "viewers",
   "allow",
   "token",
+  "dispatch",
+  "resolve-effect",
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -44,6 +46,11 @@ function readArguments(args: string[]) {
       class: { type: "string" },
       label: { type: "string", default: "administrator" },
       hours: { type: "string", default: "24" },
+      applied: { type: "string" },
+      "not-applied": { type: "boolean" },
+      checked: { type: "string" },
+      sender: { type: "string" },
+      destination: { type: "string" },
     },
   });
 }
@@ -59,7 +66,10 @@ const terms = (values: Values) => ({
 /** What each command takes besides the configuration file, and its message. */
 const messages: Record<
   Command,
-  { readonly takes: number; message(values: Values, named: string[]): object }
+  {
+    readonly takes: number | readonly [number, number];
+    message(values: Values, named: string[]): object;
+  }
 > = {
   joins: { takes: 0, message: () => ({ command: "joins" }) },
   hosts: { takes: 0, message: () => ({ command: "hosts" }) },
@@ -109,13 +119,31 @@ const messages: Record<
       hours: Number(values.hours),
     }),
   },
+  dispatch: {
+    takes: 1,
+    message: (_values, [issue]) => ({ command: "dispatch", issue }),
+  },
+  "resolve-effect": {
+    takes: [0, 1],
+    message: (values, [reservationId]) => ({
+      command: "resolve-effect",
+      reservationId,
+      applied: values.applied,
+      notApplied: values["not-applied"],
+      checked: values.checked,
+      sender: values.sender,
+      destination: values.destination,
+    }),
+  },
 };
 
 /** The message one command line stands for. */
 function commandMessage(command: Command, args: string[]): object {
   const { values, positionals } = readArguments(args);
   const { takes, message } = messages[command];
-  if (positionals.length !== takes) throw new Refusal("invalid-configuration");
+  const [least, most] = typeof takes === "number" ? [takes, takes] : takes;
+  if (positionals.length < least || positionals.length > most)
+    throw new Refusal("invalid-configuration");
   return message(values, positionals);
 }
 
@@ -137,10 +165,10 @@ async function ask(databasePath: string, message: object) {
     | { readonly ok: false; readonly code: string; readonly reason: string };
 }
 
-/** JSON for a terminal. Another machine chose some of the names in it, so every
+/** Text for a terminal. Another machine chose some of the names in it, so every
  * character that could steer or disguise what the terminal shows is escaped. */
-const printable = (value: unknown) =>
-  JSON.stringify(value).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) =>
+const printable = (value: string) =>
+  value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) =>
     Array.from(
       { length: character.length },
       (_, index) =>
@@ -164,8 +192,8 @@ export async function administer(command: Command, args: string[]) {
       instanceId: storage.instance.instanceId,
       actor: userInfo().username,
     });
-    if (answer.ok) return console.log(printable(answer.value));
-    console.error(`${answer.code}: ${answer.reason}`);
+    if (answer.ok) return console.log(printable(JSON.stringify(answer.value)));
+    console.error(printable(`${answer.code}: ${answer.reason}`));
   } catch (error) {
     console.error(diagnostic(error));
   }

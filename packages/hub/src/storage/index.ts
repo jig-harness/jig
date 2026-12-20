@@ -9,6 +9,7 @@ import { directoryOperations } from "./directory.ts";
 import { hostOperations } from "./host.ts";
 import { inventoryOperations } from "./inventory.ts";
 import { sourceItemOperations } from "./source-items.ts";
+import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
 import { sourceOperations } from "./source.ts";
 import { workOperations } from "./work.ts";
@@ -51,6 +52,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...sourceOperations(db, mutate),
     ...sourceReadOperations(db, mutate),
     ...sourceItemOperations(db),
+    ...sourceListingOperations(db),
     ...inventoryOperations(db, mutate),
     ...hostOperations(mutate),
     ...workOperations(db, mutate),
@@ -68,6 +70,13 @@ export type {
   ConnectorOutcome,
   ConnectorRequest,
 } from "./connector-write.ts";
+export type {
+  OfferedWork,
+  OfferPosition,
+  OfferTerms,
+  PickupRecord,
+} from "./offers.ts";
+export type { KeptPickup, PickupIssue, PickupWork } from "./pickups.ts";
 export type { KeyedWorkClaim, WorkClaimReceipt } from "./claim.ts";
 export type {
   AdmissionReceipt,
@@ -79,6 +88,11 @@ export { burnAttestationBytes } from "@jig/protocol/effect-journal";
 export type { BurnTip } from "./burn.ts";
 export type { BurnSettlement, EffectSettlement } from "./settlement.ts";
 export type { EffectEvidence } from "./evidence.ts";
+export type {
+  HostWorkResult,
+  WorkResult,
+  WorkResultReceipt,
+} from "./result.ts";
 export type { RequestReason } from "./request-reason.ts";
 export type {
   StoredViewerRequest,
@@ -99,6 +113,7 @@ export type {
 export type {
   LinkedItem,
   LinkedItems,
+  PublishedLink,
   WorkAttempt,
   WorkItem,
   WorkItems,

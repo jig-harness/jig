@@ -43,6 +43,7 @@ import {
 import {
   type Inventory,
   owedByBatch,
+  owedCaseRows,
   readInventory,
 } from "./hub-controllers/inventory.ts";
 import { isolationIssues } from "./hub-controllers/isolation.ts";
@@ -82,6 +83,8 @@ export interface Report {
     string,
     { rows: number; cases: number; proof: number; replay: number }
   >;
+  readonly owedCases: readonly string[];
+  readonly caseExceptions: readonly string[];
   readonly timings: Record<string, number>;
   readonly firstFailureMs: number | null;
   readonly elapsedMs: number;
@@ -252,6 +255,15 @@ export async function verifyHubControllers(options: Options): Promise<Report> {
     counts: tally.counts,
     exercised: tally.exercised,
     owed: Object.fromEntries(owedByBatch(inventory.coverage)),
+    owedCases: owedCaseRows(inventory.coverage).map(
+      (row) => `${row.batch} ${row.id} ${row.name}`,
+    ),
+    caseExceptions: inventory.coverage.rows
+      .filter((row) => row.cases.startsWith("exception: "))
+      .map(
+        (row) =>
+          `${row.id} ${row.name}: ${row.cases.slice("exception: ".length)}`,
+      ),
     timings,
     firstFailureMs: tally.firstFailureMs,
     elapsedMs: Math.round(performance.now() - started),
@@ -271,6 +283,9 @@ function summary(report: Report): (phases: string, total: number) => string {
     return [
       `hub controllers: OK — ${c.signatures} signatures; ${c.endpoints} Hub endpoints: ${c.requests} requests and ${c.replies} replies, ${c.deliveries} deliveries and ${c.webhooks} webhooks exercised, ${c.eventCodecs ?? 0} event codec round trips, ${c.delegatedLocators} delegated checked by shared locator only; ${c.unservedRefused} unserved, ${c.codedRefused} coded, ${c.productionRefused} production and ${c.absentRefused} absent routes refused, ${c.mountRefused} mounts refused; ${c.filesScanned} files scanned for imports`,
       `rows and evidence owed per batch (batch: rows, cases, proof, replay): ${owed}`,
+      `cutover Hub signatures owing cases: ${report.owedCases.length}`,
+      ...report.owedCases,
+      ...report.caseExceptions.map((row) => `case exception: ${row}`),
       `(${phases}; total ${total} ms)`,
     ].join("\n");
   };

@@ -57,7 +57,7 @@ export function createHubTransport({
         authorityGeneration,
         key: createPrivateKey(enrollment.privateKey),
       },
-      signal,
+      { signal },
     );
     knownEpoch = client.epoch();
     return reply;

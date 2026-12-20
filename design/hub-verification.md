@@ -38,8 +38,7 @@ recorded, so an administrator cannot classify a launch that ran as
 absent. Reopening the restore fence requires every allocated
 reservation to be settled, abandoned or escalated. Its
 [typed examples](../formal/vectors/hub-admission.json)
-wait for a hub implementation to replay against; until then Bun rebuilds
-the authority facts and reservations from each recorded event, compares
+have a storage replay. Bun rebuilds the authority facts and reservations from each recorded event, compares
 every decision and state summary with the transition they imply, and
 checks the same rules over each step. Source invalidation,
 `work.result` proposals, the burn attestation's hash chain, the
@@ -404,15 +403,14 @@ does not sign a receipt after a revocation or lease expiry, and it does not
 settle or escalate an effect for a host whose grant is revoked, which is an
 open disagreement with the model
 ([both in full](../formal/README.md#replaying-the-same-cases-through-every-layer)).
-Operations without storage or
-contract support (restore, host sessions, lease renewal and release,
-reservation evidence and administrator resolution) stay owed by the issues
-that build them, and a case that reaches one is reported as partial. A pass
-means test readiness only: no Hub request handler exists yet, so no handler
-has been exercised. The proofs, the handler replay adapters and the
-Turborepo `model-check` task remain.
+Operations without an adapter in this replay are reported as partial. A pass
+covers the contract stand-in and storage. The branch serves host enrollment
+and viewer identity, webhooks and private intake, offers, claims, leases,
+effect reservation, consumption and settlement, work results, and viewer
+reads and commands, including retry. Joined handler replay is still due, as recorded in
+the [coverage map](hub-controllers/coverage.md).
 
-Still to come are the real packages, the workflow inventory, the `prove`
-task, release verification, signing and publication,
+Remaining work includes the `prove` task, release verification, signing
+and publication,
 and the nightly measurements of missed tasks, cold and warm times and
 the slowest chain.

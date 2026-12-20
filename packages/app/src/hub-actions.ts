@@ -12,6 +12,7 @@ import {
   ViewerError,
   ViewerRefusal,
 } from "./protocol.ts";
+import { isRunning } from "./record-presentation.ts";
 
 type Verb = "retry" | "hold" | "release" | "stop";
 type StopScope = "drive" | "attempt" | "pickup" | "followup" | "steward";
@@ -35,8 +36,10 @@ const labels: Record<Verb, string> = {
   release: "Release a hold or stop",
   retry: "Evaluate again",
 };
-// The Hub signals no host yet, so a hold or stop must not read as if it did.
-const running = "It does not interrupt work that is already running.";
+// A host learns of a hold or stop from its lease, so neither may read as if it
+// ended the work at once.
+const running =
+  "An attempt that is already running goes on until its host renews its lease or the lease ends.";
 const notes: Record<Verb, string> = {
   hold: `Blocks new work until someone releases it. ${running}`,
   stop: `Blocks new work until a person releases it. ${running}`,
@@ -45,6 +48,46 @@ const notes: Record<Verb, string> = {
 };
 const reasonUse =
   "The Hub keeps the reason to explain this request later. Its administrator can remove the text. Leave out passwords and personal details.";
+/** The reason the Hub keeps where a person gives none. */
+const NO_REASON = "Asked from the dashboard";
+const quick: Record<
+  "stop" | "hold" | "release",
+  { readonly open: string; readonly ask: string; readonly send: string }
+> = {
+  stop: {
+    open: "Stop attempt",
+    ask: "Stop this attempt? Its host ends it when it next renews its lease, or when the lease ends. Nothing starts again until a person releases it.",
+    send: "Stop it",
+  },
+  hold: {
+    open: "Hold",
+    ask: "Hold this work? Its host ends the attempt when it next renews its lease, or when the lease ends. Nothing starts again until someone releases it.",
+    send: "Hold it",
+  },
+  release: {
+    open: "Release",
+    ask: "Release this work? The Hub may offer it to a host again.",
+    send: "Release it",
+  },
+};
+type Quick = keyof typeof quick;
+
+/** What one press can ask for where the work stands now. */
+function quickVerbs(row: ViewerRowUpdate): readonly Quick[] {
+  if (isRunning(row)) return ["stop", "hold"];
+  return blocked(row) ? ["release"] : [];
+}
+
+const blocked = ({ blockerKinds = [] }: ViewerRowUpdate): boolean =>
+  blockerKinds.includes("stopped") || blockerKinds.includes("hold");
+
+/** Whether the row itself shows what was asked, which says it best. */
+function isShown({ verb }: Intent, row: ViewerRowUpdate): boolean {
+  if (verb === "release") return !blocked(row);
+  if (verb === "retry") return false;
+  return !!row.blockerKinds?.includes(verb === "stop" ? "stopped" : "hold");
+}
+
 const scopes: Record<StopScope, string> = {
   drive: "This drive",
   attempt: "The current attempt",
@@ -61,7 +104,13 @@ const outcomes: Record<string, string> = {
 };
 
 export class HubActions {
-  readonly root = h("details", "facets hub-actions");
+  readonly root = h("div", "hub-actions");
+  readonly #quick = h("div", "quick-actions");
+  readonly #quickReason = h("input");
+  #asking: Quick | undefined;
+  #quickKey = "";
+  /** This Hub does not answer for a request. The row shows what came of it. */
+  #noOutcomes = false;
   readonly #viewer: LiveViewer;
   readonly #verb = h("select");
   readonly #scope = h("select");
@@ -79,7 +128,9 @@ export class HubActions {
         error,
         this.#intent
           ? "The Hub did not confirm this."
-          : "The Hub refused this.",
+          : error instanceof ViewerError && error.code === "not-found"
+            ? "Nothing to change: this work was never offered to a host, or this Hub does not take the request yet."
+            : "The Hub refused this.",
       ),
   );
   #version = -1;
@@ -115,10 +166,14 @@ export class HubActions {
       event.preventDefault();
       this.#start();
     });
+    this.#quickReason.type = "text";
+    this.#quickReason.maxLength = 256;
+    this.#quickReason.placeholder = "Optional";
+    this.#quick.tabIndex = -1;
     this.root.append(
-      h("summary", "", "Hold, stop or retry"),
-      form,
+      this.#quick,
       this.#status,
+      h("details", "facets", h("summary", "", "More requests"), form),
     );
     this.#describe();
   }
@@ -131,13 +186,19 @@ export class HubActions {
     if (row?.workId !== this.#row?.workId) {
       this.dispose();
       this.#reason.value = "";
+      this.#quickReason.value = "";
+      this.#asking = undefined;
     }
+    const asked = row && this.#intents.get(row.workId);
+    if (asked && asked.state !== "sending" && isShown(asked, row))
+      this.#intents.delete(row.workId);
     this.#row = row;
     this.root.hidden =
       !row || !state.authority?.capabilities.includes("work.operate");
     const recorded = this.#intent?.state === "recorded";
     if (
       recorded &&
+      !this.#unanswered &&
       state.phase === "live" &&
       state.dataVersion !== this.#version
     )
@@ -154,6 +215,12 @@ export class HubActions {
     return this.#row && this.#intents.get(this.#row.workId);
   }
 
+  /** A Hub without feeds cannot be asked for a request's outcome either. The
+   * record's own state shows it. */
+  get #unanswered(): boolean {
+    return this.#noOutcomes || this.#viewer.state.view?.listed !== undefined;
+  }
+
   #selected(): Verb {
     return this.#verb.value as Verb;
   }
@@ -167,11 +234,15 @@ export class HubActions {
   }
 
   #start(): void {
-    const row = this.#row;
     const reason = this.#reason.value.trim();
-    if (!row || this.#task.busy || (this.#reason.required && !reason)) return;
+    if (this.#reason.required && !reason) return;
+    this.#ask(this.#selected(), reason, this.#scope.value as StopScope);
+  }
+
+  #ask(verb: Verb, reason: string, scope: StopScope): void {
+    const row = this.#row;
+    if (!row || this.#task.busy) return;
     const { workId } = row;
-    const verb = this.#selected();
     const idempotencyKey = randomHex(16);
     const bound = {
       workId,
@@ -179,7 +250,6 @@ export class HubActions {
       expectedEvidenceRevision: row.evidenceRevision,
     };
     const note = reason ? { reason } : {};
-    const scope = this.#scope.value as StopScope;
     const viewer = this.#viewer;
     const send: Intent["send"] = {
       retry: (signal: AbortSignal) =>
@@ -211,6 +281,9 @@ export class HubActions {
         intent.requestId = reply.requestId;
         intent.state = reply.state;
         this.#reason.value = "";
+        this.#quickReason.value = "";
+        if (this.#row && isShown(intent, this.#row))
+          this.#intents.delete(intent.workId);
       } catch (error) {
         // A refused first request recorded nothing. The Hub looks a repeat's
         // key up before the revision, so a stale one was never recorded either;
@@ -235,7 +308,13 @@ export class HubActions {
     const { requestId } = intent ?? {};
     if (!intent || !requestId) return;
     this.#task.run(async (signal) => {
-      intent.state = (await this.#viewer.request(requestId, signal)).state;
+      try {
+        intent.state = (await this.#viewer.request(requestId, signal)).state;
+      } catch (error) {
+        if (!(error instanceof ViewerError) || error.code !== "not-found")
+          throw error;
+        this.#noOutcomes = true;
+      }
     });
   }
 
@@ -244,6 +323,7 @@ export class HubActions {
     const intent = this.#intent;
     const waiting = intent?.state === "sending" || intent?.state === "unknown";
     this.#submit.disabled = !live || this.#task.busy || waiting;
+    this.#paintQuick(live && !this.#task.busy && !waiting);
     const { message, busy } = this.#task;
     const painted = JSON.stringify([live, busy, message, intent]);
     if (painted === this.#painted) return;
@@ -252,6 +332,55 @@ export class HubActions {
     if (message) content.push(h("p", "form-error", message));
     if (intent) content.push(...this.#describeIntent(intent, live));
     replaceWithFocus(this.#status, ...content);
+  }
+
+  /** The buttons, or the question one of them asks before it sends. */
+  #paintQuick(ready: boolean): void {
+    const verbs = this.#row ? quickVerbs(this.#row) : [];
+    if (this.#asking && !verbs.includes(this.#asking)) this.#asking = undefined;
+    const asking = this.#asking;
+    const key = JSON.stringify([verbs, asking, ready]);
+    if (key === this.#quickKey) return;
+    this.#quickKey = key;
+    this.#quick.hidden = verbs.length === 0;
+    const act = (text: string, style: string, work: () => void) => {
+      const control = button(text, style);
+      control.dataset.focus = text;
+      control.disabled = !ready;
+      control.addEventListener("click", work);
+      return control;
+    };
+    const turn = (to: Quick | undefined) => {
+      this.#asking = to;
+      this.#paintQuick(ready);
+    };
+    if (!asking) {
+      replaceWithFocus(
+        this.#quick,
+        ...verbs.map((verb) =>
+          act(quick[verb].open, "button", () => {
+            turn(verb);
+            // The question's way out, so a second press sends nothing.
+            this.#quick.querySelector<HTMLElement>("button.subtle")?.focus();
+          }),
+        ),
+      );
+      return;
+    }
+    replaceWithFocus(
+      this.#quick,
+      h("p", "", quick[asking].ask),
+      h("label", "facet-field", "Reason", this.#quickReason),
+      act(quick[asking].send, "button primary", () => {
+        const reason = this.#quickReason.value.trim() || NO_REASON;
+        this.#asking = undefined;
+        this.#ask(asking, reason, "attempt");
+      }),
+      act("Cancel", "button subtle", () => {
+        turn(undefined);
+        this.#quick.querySelector("button")?.focus();
+      }),
+    );
   }
 
   #describeIntent(intent: Intent, live: boolean): HTMLElement[] {
@@ -282,7 +411,7 @@ export class HubActions {
         : (outcomes[intent.state] ?? words(intent.state));
     return [
       h("p", "", `${name}: ${outcome}`),
-      ...(intent.state === "recorded"
+      ...(intent.state === "recorded" && !this.#unanswered
         ? [act("Check outcome", () => this.#follow())]
         : []),
     ];

@@ -48,9 +48,12 @@ import {
   checkSourcePartition,
   observationEntity,
   type RecordedObservation,
+  sourceEvidenceMatches,
   sourceKeys,
   type SourceObservation,
   sourceOperations,
+  startedEvidenceMatches,
+  type SourcePosition,
 } from "./source.ts";
 
 const MAX_READS = 100;
@@ -202,10 +205,14 @@ interface StoredAnswer {
   readonly delta: string;
 }
 
-function bindingOf(read: TrustedRead) {
+function bindingOf(
+  read: TrustedRead,
+  { evidenceExpiresAtMs }: TrustedReadCommit,
+) {
   return {
     repositoryId:
       read.kind === "tracker" ? (read.verifiedRepositoryId ?? null) : null,
+    ...(evidenceExpiresAtMs === undefined ? {} : { evidenceExpiresAtMs }),
   };
 }
 
@@ -322,7 +329,7 @@ function commitRead(
   else
     for (const [index, { observation }] of answers.entries()) {
       const read = reads[index];
-      if (read) projectObservation(tx, observation, bindingOf(read));
+      if (read) projectObservation(tx, observation, bindingOf(read, input));
     }
   replaceAssertions(
     tx,
@@ -366,10 +373,43 @@ function gapBody(body: Readonly<Record<string, unknown>>): GapBody {
   };
 }
 
-function latestGap(db: Queries, { partition, target }: SourceTarget) {
+export function latestGap(db: Queries, { partition, target }: SourceTarget) {
   const event = latestEvent(db, partition, "coverage-gap", target);
   return event && { ...gapBody(event.body), observedAtMs: event.occurredAtMs };
 }
+
+/** A failed read can hide a hold or a closed issue. Feed offers can resume
+ * after a complete read confirms the same facts. Other offers require the
+ * source position they were recorded with. */
+export const offerEvidenceMatches = (
+  tx: Queries,
+  input: SourcePosition,
+  feedOffer = false,
+) =>
+  (feedOffer ? startedEvidenceMatches : sourceEvidenceMatches)(tx, input) &&
+  !latestGap(tx, input)?.open;
+
+/** Whether the Hub read this item after everything it heard of it. */
+export function readUpToDate(db: Queries, item: SourceTarget): boolean {
+  const watermark = latestWatermark(db, item);
+  return watermark > 0 && offerEvidenceMatches(db, { ...item, watermark });
+}
+
+/** Whether a dependency of the issue is not known to be closed. A delivery
+ * since the last read can have opened it again. */
+export const pickupBlocked = (tx: Queries, inputs: readonly SourceTarget[]) =>
+  inputs.some(({ partition, target }) =>
+    tx
+      .all<SourceTarget & { state: string | null }>(
+        sql`SELECT e.peer_p AS partition,e.peer AS target,b.source_state AS state
+          FROM item_edge AS e
+          LEFT JOIN source_item AS b ON b.p=e.peer_p AND b.item=e.peer
+          WHERE e.p=${partition} AND e.item=${target} AND e.relation='blocked-by'`,
+      )
+      .some(
+        ({ state, ...peer }) => state !== "closed" || !readUpToDate(tx, peer),
+      ),
+  );
 
 function appendGap(
   tx: Queries,
@@ -467,6 +507,8 @@ export function sourceReadOperations<Result>(
     recordTrustedRead(input: TrustedReadCommit): Result {
       const read = { ...input, captured: checkedCapture(input.captured) };
       safeInteger(read.sourceUpdatedAtMs, "source update time");
+      if (read.evidenceExpiresAtMs !== undefined)
+        safeInteger(read.evidenceExpiresAtMs, "evidence expiry");
       const entities = checkAnswers(read);
       checkLinks(read.reads, read.links ?? []);
       return mutate(read.captured.partition, [], (tx) => {

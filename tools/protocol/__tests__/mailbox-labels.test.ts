@@ -17,7 +17,7 @@ import {
   MESSAGE_KINDS,
   OUTBOX_FIELDS,
   OUTBOX_STATUSES,
-} from "../../../plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts";
+} from "../../../packages/harness/src/skills/drive-pr/lib/state/mailbox-values.ts";
 import type { Chapter } from "../chapter.ts";
 import { MAILBOX } from "../chapters/mailbox.ts";
 import { PR_LABELS } from "../chapters/pr-labels.ts";
@@ -46,7 +46,7 @@ function reach(
 const NONE = { missed: [], unknown: [], both: [] };
 
 describe("the drive mailbox", () => {
-  const file = "plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts";
+  const file = "harness:skills/drive-pr/lib/state/mailbox-values.ts";
   const tables: Record<string, readonly string[]> = {
     MESSAGE_KINDS: Object.keys(MESSAGE_KINDS),
     // The commands the mailbox's parser and command line read.

@@ -68,7 +68,7 @@ describe("the harness-type counter", () => {
   test("fails a new use of the two-value type", () => {
     const r = harnessRepo();
     r.write(
-      "plugin/skills/drive-pr/scripts/lib/new.ts",
+      "packages/harness/src/skills/drive-pr/lib/new.ts",
       'import type { AccountVendor } from "./identity.ts";\nexport type V = AccountVendor;\n',
     );
     const { code, out } = r.ratchet();

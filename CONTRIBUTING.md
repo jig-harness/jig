@@ -225,7 +225,7 @@ sub-issues, and a pull request that builds one says `Part of #<epic>` or
 
 A maintainer files with `/jig:file-issue`, which checks the labels against
 the taxonomy before it writes, or from a script with
-`bun "$plugin_dir/skills/do-item/scripts/tracker.ts" create` (`plugin_dir`
+`bun --no-env-file --config="$plugin_dir/runtime/bunfig.toml" "$plugin_dir/runtime/standalone-harness.ts" skill do-item tracker create` (`plugin_dir`
 as below), the issue as JSON on standard input with its `type`, `priority`
 and `size`. Both write through the tracker interface, which refuses an
 issue without a type, a priority or a size (an epic needs no size), naming
@@ -252,8 +252,8 @@ check the taxonomy and a set of proposed labels:
 
 ```sh
 plugin_dir=/absolute/path/to/installed/jig/plugin
-bun "$plugin_dir/skills/file-issue/scripts/check-label-taxonomy.ts"
-bun "$plugin_dir/skills/file-issue/scripts/validate-labels.ts" --check-tracker "<label>" "<another-label>"
+bun --no-env-file --config="$plugin_dir/runtime/bunfig.toml" "$plugin_dir/runtime/standalone-harness.ts" -- skill file-issue check-label-taxonomy
+bun --no-env-file --config="$plugin_dir/runtime/bunfig.toml" "$plugin_dir/runtime/standalone-harness.ts" -- skill file-issue validate-labels --check-tracker "<label>" "<another-label>"
 ```
 
 Replace the label placeholders with the intended labels. The first checks
@@ -282,8 +282,8 @@ What a part is held to follows from who writes it and who runs it:
 
 | Kind of code | Written by | Read or run at run time by | Held to |
 |--------------|------------|----------------------------|---------|
-| Loop control and machine tools: `packages/harness/src/gc/`, `plugin/skills/drive-pr/scripts/` and the gates | models, during development | scripts only | the test rules in [AGENTS.md](AGENTS.md) (a test seen to fail before its pass is trusted); for `drive-pr`, a deadline on every outbound call ([plugin/AGENTS.md](plugin/AGENTS.md#changing-drive-pr)); and the safety contracts the [mechanism map](plugin/MECHANISMS.md) states for each subsystem, such as keeping a resource whose identity cannot be read |
-| Skill instructions: `SKILL.md`, references, lens files, the arbiter's definition | models and people, during development | models: a skill's description every session, its `SKILL.md` when the skill runs, a reference when `SKILL.md` sends the agent there | the context budget; for skill files, the skill-authoring counts [the ratchet](#the-ratchet) keeps from growing (the arbiter's definition, `plugin/agents/review-arbiter.md`, is not a skill file and is outside them); and, for `drive-pr` alone, tests that its scripts' exit codes and its prose agree (`plugin/skills/drive-pr/__tests__/terminal-states*.test.ts`) |
+| Loop control and machine tools: `packages/harness/src/gc/`, `packages/harness/src/skills/drive-pr/` and the gates | models, during development | scripts only | the test rules in [AGENTS.md](AGENTS.md) (a test seen to fail before its pass is trusted); for `drive-pr`, a deadline on every outbound call ([plugin/AGENTS.md](plugin/AGENTS.md#changing-drive-pr)); and the safety contracts the [mechanism map](plugin/MECHANISMS.md) states for each subsystem, such as keeping a resource whose identity cannot be read |
+| Skill instructions: `SKILL.md`, references, lens files, the arbiter's definition | models and people, during development | models: a skill's description every session, its `SKILL.md` when the skill runs, a reference when `SKILL.md` sends the agent there | the context budget; for skill files, the skill-authoring counts [the ratchet](#the-ratchet) keeps from growing (the arbiter's definition, `plugin/agents/review-arbiter.md`, is not a skill file and is outside them); and, for `drive-pr` alone, tests that its scripts' exit codes and its prose agree (`tools/drive-pr/__tests__/terminal-states*.test.ts`) |
 | A consuming repository's own code and records | models, at run time | that repository's gates and reviewers | that repository's gates, review rounds, and a person's merge |
 
 ## Toolchain
@@ -940,6 +940,11 @@ work as part of the plugin:
 
 - **Location:** `plugin/skills/<name>/SKILL.md`, with `name: <name>` in its
   frontmatter. Supporting files sit beside it (`scripts/`, `references/`).
+  The scripts of the delivery skills are in the standalone harness instead,
+  `packages/harness/src/skills/<name>/` with their tests in
+  `tools/packages/harness/<name>/`
+  ([packages/README.md](packages/README.md#the-skills-scripts)): a new one
+  gets its name in that directory's `scripts.ts`.
   Code more than one skill uses lives in `plugin/shared/` and is imported by
   relative path ([plugin/AGENTS.md](plugin/AGENTS.md)).
 - **Assets from a module:** a template or a gate the skill uses moves in from
@@ -987,9 +992,10 @@ work as part of the plugin:
   every [configuration layer](plugin/CONFIGURATION.md#configuration-layers); never
   parse `.config/jig.yaml` directly, or the user file and the environment are
   silently skipped. A procedure whose agent reads a value itself tells it to
-  run `plugin/skills/resolve-review-comments/scripts/jig-config.ts <field>`,
-  reached from the skill by its sibling path, not to open the file. Fail with a clear message when a required value is
-  missing, and accept older files. Never bake a repository's values into
+  run `jig skill resolve-review-comments jig-config <field>` through the
+  plugin's `plugin/runtime/standalone-harness.ts`, not to open the file. Fail
+  with a clear message when a required value is missing, and accept older
+  files. Never bake a repository's values into
   `SKILL.md`.
 - **Dependencies:** the plugin cache has no `node_modules`. Use Bun's
   built-ins (its own APIs and the `node:` modules it provides), or vendor a

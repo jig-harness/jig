@@ -13,11 +13,14 @@ import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import type { ConnectorRepository } from "../identity/connector-grant.ts";
 import type { GithubRepository } from "../intake/github-reader.ts";
 import { contractId, exact, fail, forgeName, list, path } from "./fields.ts";
+import { HOLD_LABEL } from "./issue-offers.ts";
 import { readSecretFile } from "./secret-file.ts";
 
 /** The one forge a registry and a repository can be on. */
 export const GITHUB_FORGE = "github.com";
 
+/** A label as the Hub stores it: one line without spaces around it. */
+const LABEL = /^(?=.{1,64}$)[^\s\p{Cc}](?:[^\p{Cc}]*[^\s\p{Cc}])?$/u;
 /** Every source adds to the time a verified binding is reused. */
 const MAX_SUBJECTS = 50;
 const MAX_CHECKPOINT_KEYS = 50;
@@ -44,6 +47,8 @@ export interface SourcesConfig {
   readonly registryTokenFile: string;
   readonly github?: SourceAccess & {
     readonly repositories: readonly GithubRepository[];
+    /** An open issue with this label may be offered without a command. */
+    readonly pickupLabel?: string;
   };
   readonly linear?: SourceAccess & {
     readonly organizationId: string;
@@ -86,16 +91,29 @@ function repository(value: unknown): GithubRepository {
   };
 }
 
+function labelName(value: unknown): string {
+  return typeof value === "string" && LABEL.test(value) && value !== HOLD_LABEL
+    ? value
+    : fail("Invalid pickupLabel");
+}
+
 function githubSource(value: unknown) {
-  exact(value, [...ACCESS, "repositories"]);
+  const { pickupLabel, ...source } = Object(value) as Record<string, unknown>;
+  exact(source, [...ACCESS, "repositories"]);
   const repositories = list(
-    value.repositories,
+    source.repositories,
     "repositories",
     MAX_SUBJECTS,
     repository,
     ({ repositoryId }) => repositoryId,
   );
-  return { ...access(value), repositories };
+  return {
+    ...access(source),
+    repositories,
+    ...(pickupLabel === undefined
+      ? {}
+      : { pickupLabel: labelName(pickupLabel) }),
+  };
 }
 
 function linearSource(value: unknown) {

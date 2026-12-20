@@ -18,12 +18,6 @@ export interface JoinAs {
 }
 
 const LABEL = "runner \u009b31m\u202e\u{e0041}";
-const RUNNER: JoinAs = {
-  role: "dispatcher",
-  label: LABEL,
-  scope: { repositories: ["sample/widgets"], queues: ["default"] },
-};
-
 /** A child's output as lines, read as they arrive. */
 async function* lines(output: ReadableStream<Uint8Array>) {
   const decoder = new TextDecoder();
@@ -42,6 +36,7 @@ export function enrollmentPrograms(
   env: Record<string, string>,
   preload: readonly string[],
   hub: { instanceId: string; hubUrl: string; hubKeyFingerprint: string },
+  repository = "sample/widgets",
 ) {
   const command = (program: string, args: string[]) => [
     process.execPath,
@@ -51,6 +46,11 @@ export function enrollmentPrograms(
     `${program}/main.js`,
     ...args,
   ];
+  const runner: JoinAs = {
+    role: "dispatcher",
+    label: LABEL,
+    scope: { repositories: [repository], queues: ["default"] },
+  };
   const hostArguments = ["--instance", hub.instanceId, "--state", "state"];
 
   async function run(program: string, args: string[], code = 0) {
@@ -105,7 +105,7 @@ export function enrollmentPrograms(
     );
 
   /** Join as a person does it: read the host's screen, approve on the server. */
-  async function join_(as = RUNNER) {
+  async function join_(as = runner) {
     writeScope(as.scope);
     const child = Bun.spawn(
       command("dispatcher", ["join", ...hostArguments, ...joinArguments(as)]),
@@ -220,12 +220,12 @@ export function enrollmentPrograms(
   };
   /** The first line a host's join prints when the Hub refuses it. */
   const refusedJoin = () => {
-    writeScope(RUNNER.scope);
-    return host("join", joinArguments(RUNNER), 1);
+    writeScope(runner.scope);
+    return host("join", joinArguments(runner), 1);
   };
   /** While the Hub admits nothing new, its administrator reads and revokes. */
   async function refusedGrants() {
-    writeScope(RUNNER.scope);
+    writeScope(runner.scope);
     writeViewer();
     const digest = `sha256:${"0".repeat(64)}`;
     for (const command of [

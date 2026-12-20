@@ -32,6 +32,7 @@ export interface Batch {
   readonly id: string;
   readonly issue: string;
   readonly subject: string;
+  readonly merged: boolean;
 }
 
 export interface Coverage {
@@ -179,7 +180,15 @@ function toBatches(
     const problem = issueCellProblem(id, issue);
     if (problem !== undefined) issues.push(problem);
     if (subjectCell === "") issues.push(`batch ${id}: no subject`);
-    batches.push({ id, issue, subject: subjectCell });
+    const status = plain(cells[3] ?? "");
+    if (status !== "merged" && status !== "open")
+      issues.push(`batch ${id}: status must be merged or open`);
+    batches.push({
+      id,
+      issue,
+      subject: subjectCell,
+      merged: status === "merged",
+    });
   });
   return batches;
 }

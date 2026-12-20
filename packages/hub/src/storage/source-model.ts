@@ -73,6 +73,9 @@ export interface TrustedReadCommit {
    * read find none. */
   readonly reads: readonly TrustedRead[];
   readonly links?: readonly LinkAssertion[];
+  /** When the first thing this read rests on expires. An approval it confirms
+   * lives no longer than that, nor than ten minutes from its observation. */
+  readonly evidenceExpiresAtMs?: number;
 }
 
 /** A direct read that proved an item absent of which no row is kept. */
@@ -148,6 +151,27 @@ export interface SourceItemApproval {
   readonly observedAtMs: number;
   /** Null unless a trusted read confirmed the decision for this comparison. */
   readonly expiresAtMs: number | null;
+}
+
+/** The comparison and requirements an approval is about to be used for. */
+export interface ApprovalUse extends SourceItemRef {
+  readonly headSha: string;
+  readonly baseSha: string;
+  readonly baseRef: string;
+  /** Null when the forge reported none. */
+  readonly requirementsDigest: string | null;
+  /** The Hub's clock at the moment of use. */
+  readonly nowMs: number;
+}
+
+/** A confirmed decision that is still evidence for exactly one use. */
+export interface LiveApproval
+  extends Omit<ApprovalUse, "nowMs" | keyof SourceItemRef> {
+  readonly decision: string;
+  readonly coverage: SourceCoverage;
+  readonly sourceRevision: number;
+  readonly observedAtMs: number;
+  readonly expiresAtMs: number;
 }
 
 export interface SourceItemView extends SourceItemRef {

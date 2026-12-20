@@ -6,7 +6,12 @@ export { createHubTransport } from "./hub-transport.ts";
 export type { HubTransportOptions } from "./hub-transport.ts";
 export { pollFailureOf } from "./intake.ts";
 export { poll } from "./poller.ts";
-export type { PollLimits, PollOptions, PollResult } from "./poller.ts";
+export type {
+  PollLimits,
+  PollOptions,
+  PollRepair,
+  PollResult,
+} from "./poller.ts";
 export type {
   InventoryPage,
   ObservationPage,

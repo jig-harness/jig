@@ -1,0 +1,162 @@
+// Scope: what a person sets up on a host before it takes work: the harness it
+// expects, the checkouts it works from, and how a worker runs. Every program
+// is named by its absolute path.
+import { existsSync, readFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { EnrollmentFailure } from "@jig/protocol/enrollment-failure";
+import { defaultStateDirectory } from "../enrollment/state.ts";
+import type { HarnessRelease } from "./harness.ts";
+
+const EFFORTS = ["low", "medium", "high", "max"] as const;
+type Effort = (typeof EFFORTS)[number];
+
+export interface HostConfig {
+  readonly instance: string;
+  readonly state: string;
+  readonly harness: HarnessRelease;
+  /** A clone for each repository, which nobody else works in. */
+  readonly repositories: Readonly<Record<string, string>>;
+  readonly execution: {
+    readonly model: string;
+    readonly effort?: Effort;
+    readonly procedure: string;
+    /** How long one attempt may take. */
+    readonly minutes: number;
+  };
+  readonly git: string;
+  readonly gh: string;
+  /** Where each attempt gets a directory of its own. */
+  readonly attempts: string;
+  /** What each agent proposed, until it is published. */
+  readonly unpublished: string;
+  /** What the owner lets the publisher do (publisher/settings.ts). */
+  readonly publisherFile: string;
+  /** While this file exists, the host claims nothing. */
+  readonly pauseFile: string;
+  readonly isPaused: () => boolean;
+}
+
+type Fields = Readonly<Record<string, unknown>>;
+
+const invalid = (what: string, cause?: unknown) =>
+  new EnrollmentFailure("invalid-arguments", what, cause);
+
+function fields(value: unknown, what: string, allowed?: string[]): Fields {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw invalid(`${what} is an object`);
+  const unknown =
+    allowed && Object.keys(value).find((k) => !allowed.includes(k));
+  if (unknown) throw invalid(`${what} has an unknown field, ${unknown}`);
+  return value as Fields;
+}
+
+function text(from: Fields, name: string, form: RegExp, what: string): string {
+  const value = from[name];
+  if (typeof value !== "string" || !form.test(value))
+    throw invalid(`"${name}" is ${what}`);
+  return value;
+}
+
+function path(from: Fields, name: string): string {
+  const value = from[name];
+  if (typeof value !== "string" || !isAbsolute(value))
+    throw invalid(`"${name}" is an absolute path`);
+  return value;
+}
+
+const DIGEST = /^sha256:[0-9a-f]{64}$/;
+const DIGEST_TEXT = "a digest, sha256:<hex>";
+
+function readHarness(value: unknown): HarnessRelease {
+  const names = ["program", "manifestDigest", "packageDigest"];
+  const harness = fields(value, "harness", names);
+  return {
+    program: path(harness, "program"),
+    manifestDigest: text(harness, "manifestDigest", DIGEST, DIGEST_TEXT),
+    packageDigest: text(harness, "packageDigest", DIGEST, DIGEST_TEXT),
+  };
+}
+
+function readRepositories(value: unknown): Record<string, string> {
+  const clones = fields(value, "repositories");
+  return Object.fromEntries(
+    Object.keys(clones).map((slug) => {
+      if (!/^[a-z0-9._-]+\/[a-z0-9._-]+$/.test(slug))
+        throw invalid("A repository is named owner/name, in lower case");
+      return [slug, path(clones, slug)];
+    }),
+  );
+}
+
+function readExecution(value: unknown): HostConfig["execution"] {
+  const names = ["model", "effort", "procedure", "minutes"];
+  const execution = fields(value, "execution", names);
+  const { minutes } = execution;
+  if (
+    !Number.isInteger(minutes) ||
+    Number(minutes) < 1 ||
+    Number(minutes) > 720
+  )
+    throw invalid('"minutes" is a whole number from 1 to 720');
+  const effort = EFFORTS.find((name) => name === execution.effort);
+  if (execution.effort !== undefined && !effort)
+    throw invalid(`"effort" is ${EFFORTS.join(", ")}`);
+  return {
+    model: text(execution, "model", /^.{1,128}$/, "a model's name"),
+    ...(effort ? { effort } : {}),
+    procedure: text(
+      execution,
+      "procedure",
+      /^[A-Za-z0-9._:/-]{1,128}$/,
+      "a procedure's name",
+    ),
+    minutes: Number(minutes),
+  };
+}
+
+export function parseHostConfig(value: unknown): HostConfig {
+  const config = fields(value, "The configuration", [
+    "instance",
+    "state",
+    "harness",
+    "repositories",
+    "execution",
+    "git",
+    "gh",
+  ]);
+  const instance = text(
+    config,
+    "instance",
+    /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/,
+    "the hub's instance ID",
+  );
+  const state =
+    config.state === undefined
+      ? defaultStateDirectory()
+      : path(config, "state");
+  const pauseFile = join(state, `${instance}.paused`);
+  return {
+    instance,
+    state,
+    harness: readHarness(config.harness),
+    repositories: readRepositories(config.repositories),
+    execution: readExecution(config.execution),
+    git: path(config, "git"),
+    gh: path(config, "gh"),
+    attempts: join(state, "attempts"),
+    unpublished: join(state, "unpublished"),
+    publisherFile: join(state, "publisher.json"),
+    pauseFile,
+    isPaused: () => existsSync(pauseFile),
+  };
+}
+
+export function readHostConfig(file: string): HostConfig {
+  let value: unknown;
+  try {
+    value = JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    throw invalid("The configuration file cannot be read", error);
+  }
+  return parseHostConfig(value);
+}

@@ -51,10 +51,12 @@ import {
   spawnOrFailure,
   readTimeoutEnv,
   registerRunCancellation,
+  unpublishedRun,
   writeChildInput,
 } from "../proc.ts";
 import { detachedTreeRecord } from "../driven-tree.ts";
 import type { OutboundFailure } from "../outbound/failure.ts";
+import { guardedRunner } from "../outbound/publication.ts";
 import { fail, testPacing } from "./cli.ts";
 import { currentMs } from "../time.ts";
 
@@ -415,6 +417,8 @@ export interface RunHandle {
 export interface RunOptions {
   /** Seconds before the child is killed. Omit for no deadline. */
   timeoutSec?: number;
+  /** A last check right before the start, after any proof of what the run publishes; it throws to stop the run. */
+  beforeStart?: () => Promise<void>;
   /**
    * On a paged `gh api` read, seconds the whole read may take when that is
    * longer than one call's deadline, which each page then keeps.
@@ -701,7 +705,10 @@ const sleep = (ms: number): Promise<void> =>
  * says so directly instead: `spawnFailed`. Read that, never the
  * code, when the question is whether a child existed at all.
  */
-export const run = traceRunner<RunResult, RunOptions>(runProcess, {});
+export const run = traceRunner<RunResult, RunOptions>(
+  guardedRunner(runProcess, unpublishedRun),
+  {},
+);
 
 function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
   return new Promise((resolve) => {

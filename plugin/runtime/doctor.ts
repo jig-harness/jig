@@ -44,6 +44,7 @@ import {
   registeredMarketplace,
   scopedInstalls,
 } from "./harness.ts";
+import { recordPath } from "./standalone-harness-release.ts";
 import { commandScriptCall, launcherCall } from "./launcher-call.ts";
 import { installedEntry, listPlugins, outsideCheckout } from "./launcher.ts";
 import {
@@ -401,7 +402,7 @@ interface FitFinding {
   message: string;
 }
 
-/** What `jig doctor` reads of `config-fit.ts --json`'s report. */
+/** What `jig doctor` reads of the report `skill audit config-fit --json` prints. */
 interface FitReport {
   file: string;
   configured: boolean;
@@ -424,36 +425,48 @@ function isFitReport(value: unknown): value is FitReport {
   );
 }
 
-/** The audit's configuration-fit check on the repository, offline. */
+/** The launcher's exit code when no verified standalone harness is there to start. */
+const NO_HARNESS = 4;
+
+/**
+ * What a harness that did not start says about the check it runs: none is
+ * installed, so the check does not apply here, or one is recorded and the
+ * launcher refuses it, which is a fault of this machine.
+ */
+function harnessRefused(id: string, said: string): DoctorCheck {
+  const [reason = "it did not start", ...remedy] = said.trim().split("\n");
+  return existsSync(recordPath(process.env))
+    ? fail(
+        id,
+        `the installed standalone harness is refused: ${reason}`,
+        remedy.join(" ").trim() || undefined,
+      )
+    : skip(id, `the standalone harness runs this check: ${reason}`);
+}
+
+/** The audit's configuration-fit check on the repository, offline, which the standalone harness runs. */
 async function configFitCheck(pluginRoot: string): Promise<DoctorCheck> {
   const id = "config-fit";
   const root = repositoryRoot();
   if (root === null) return skip(id, "not inside a repository");
-  const script = join(
-    pluginRoot,
-    "skills",
-    "audit",
-    "scripts",
-    "config-fit.ts",
-  );
-  const report = [
-    shellQuote(process.execPath),
+  const check = [
+    process.execPath,
     "--no-env-file",
-    shellQuote(`--config=${join(pluginRoot, "runtime", "bunfig.toml")}`),
-    shellQuote(script),
+    `--config=${join(pluginRoot, "runtime", "bunfig.toml")}`,
+    join(pluginRoot, "runtime", "standalone-harness.ts"),
+    "--",
+    "skill",
+    "audit",
+    "config-fit",
     "--offline",
-  ].join(" ");
-  const result = await run(
-    [
-      process.execPath,
-      "--no-env-file",
-      `--config=${join(pluginRoot, "runtime", "bunfig.toml")}`,
-      script,
-      "--offline",
-      "--json",
-    ],
-    { cwd: root, timeoutSec: 120 },
-  );
+  ];
+  const report = check.map(shellQuote).join(" ");
+  const result = await run([...check, "--json"], {
+    cwd: root,
+    timeoutSec: 120,
+  });
+  if (result.code === NO_HARNESS && !result.timedOut)
+    return harnessRefused(id, result.stderr);
   const unread = (why: string) =>
     fail(
       id,

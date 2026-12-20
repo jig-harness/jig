@@ -127,7 +127,7 @@ function incompleteRefusal(missing: string[]): string {
   ];
   const how = [
     facets.length > 0
-      ? `"type", "priority" (1 to 4) and "size" in the issue tracker.ts create reads (an epic needs no size)`
+      ? `"type", "priority" (1 to 4) and "size" in the issue do-item tracker create reads (an epic needs no size)`
       : "",
     groups.length > 0
       ? "a label of each required group and category of the label taxonomy"

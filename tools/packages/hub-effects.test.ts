@@ -128,7 +128,8 @@ for (const [point, state, sentBefore] of kills)
     const found = await ledger.recover();
     expect(found).toMatchObject([{ outcome: { state, reported: true } }]);
     expect(destination.sent()).toHaveLength(sentBefore);
-    expect(await ledger.recover()).toEqual([]);
+    // What nothing proves is looked up again, and never sent again.
+    expect(await ledger.recover()).toHaveLength(state === "uncertain" ? 1 : 0);
     const [first] = ledger.history(lease.workId, lease.attempt);
     if (first?.reservationId)
       expect(on.hub.hub.effectStatus(first.reservationId)).toMatchObject(
@@ -170,15 +171,28 @@ test("a launch whose dispatcher was killed is found running, and its exit settle
 });
 
 for (const own of [true, false])
-  test(`a launch that may have started is ${own ? "settled by a fence around its processes" : "uncertain when the fence stands around another's"}`, async () => {
+  test(`a launch that may have started is ${own ? "settled by a later incarnation's fence around its processes" : "uncertain when the fence stands around another's"}`, async () => {
     await using on = await attemptOnHub();
     const { incarnation } = on.enrollment;
+    const tryLaunch = async () => {
+      on.destination.send("launch");
+      throw new Error("no answer from the worker");
+    };
+    {
+      using ledger = on.open();
+      expect(await ledger.perform(on.lease, launch, tryLaunch)).toMatchObject({
+        state: "uncertain",
+        reported: true,
+      });
+    }
+    await on.host.restart();
+    const { incarnation: current } = on.host.state.current();
     using ledger = on.open({
       observe: ({ invocationId }) => ({
         fenced: {
           kind: "runtime-fence",
           previousIncarnation: incarnation,
-          currentIncarnation: incarnation,
+          currentIncarnation: current,
           workerRunId: "run-1",
           runtimeHandleId: `cgroup:${own ? invocationId : "f".repeat(32)}`,
           fenceKind: "cgroup-exited",
@@ -188,18 +202,11 @@ for (const own of [true, false])
         },
       }),
     });
-    const tryLaunch = async () => {
-      on.destination.send("launch");
-      throw new Error("no answer from the worker");
-    };
-    const failed = await ledger.perform(on.lease, launch, tryLaunch);
-    expect(failed).toMatchObject({
-      state: own ? "absent" : "uncertain",
-      reported: true,
-    });
-    expect(await ledger.perform(on.lease, launch, tryLaunch)).toMatchObject({
-      state: own ? "absent" : "uncertain",
-    });
+    for (const _ of [1, 2])
+      expect(await ledger.perform(on.lease, launch, tryLaunch)).toMatchObject({
+        state: own ? "absent" : "uncertain",
+        reported: true,
+      });
     expect(on.destination.sent()).toEqual(["launch"]);
   });
 

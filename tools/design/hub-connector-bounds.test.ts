@@ -2,6 +2,8 @@
 import { strict as assert } from "node:assert";
 import type { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import { type SQL, sql } from "drizzle-orm/sql";
 import type {
   ApprovalReviewEvent,
   ForgeObservation,
@@ -11,6 +13,7 @@ import { submit } from "./hub-connector-fixture.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
+import { comparePriorObservation } from "../../packages/hub/src/storage/source.ts";
 import { open, recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 
 const MEBIBYTE = 1024 * 1024;
@@ -594,4 +597,29 @@ test("pages newer than the superseding report wait for a fresh copy of the other
     expect(events()).toEqual([[10], [12]]);
     expect(retained().pages).toBe(0);
   });
+});
+
+test("a report looks its earlier ones up by their key, however many are stored", () => {
+  using f = recoveryFixture();
+  const db = drizzle(f.db);
+  const plans: string[] = [];
+  const explained = {
+    run: db.run.bind(db),
+    all<T>(query: SQL): T[] {
+      const plan = db.all<{ detail: string }>(sql`EXPLAIN QUERY PLAN ${query}`);
+      plans.push(...plan.map(({ detail }) => detail));
+      return db.all<T>(query);
+    },
+  };
+  const observation = report(1, []);
+  expect(
+    comparePriorObservation(explained as typeof db, {
+      kind: "forge",
+      observation,
+      repositoryId: "project",
+      trust: "connector",
+      coverage: "partial",
+    }),
+  ).toBe("none");
+  expect(plans[0]).toContain("(p=? AND source=? AND event_id=?");
 });

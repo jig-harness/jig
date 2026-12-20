@@ -363,6 +363,66 @@ describe("a projected record", () => {
     expect(projection.droppedFields).toBe(names.length);
   });
 
+  test("drops common credential field names even when declared in the event schema", () => {
+    const deniedNames = [
+      "passphrase",
+      "passPhrase",
+      "pass",
+      "userPass",
+      "pin",
+      "userPin",
+      "otp",
+      "userOtp",
+      "totp",
+      "hotp",
+      "jwt",
+      "userJwt",
+      "hmac",
+      "requestHmac",
+      "accessKey",
+      "awsAccessKey",
+      "clientKey",
+      "pwd",
+      "userPwd",
+    ];
+    const safeNames = [
+      "passed",
+      "bypass",
+      "pinned",
+      "signal",
+      "breakerKey",
+      "snapshotPosition",
+    ];
+    const schema: LogEventRegistry = {
+      "hub.credential-check": Object.fromEntries(
+        [...deniedNames, ...safeNames].map((name) => [name, "identifier"]),
+      ),
+    };
+    for (const name of deniedNames) {
+      const projection = projectLogRecord(
+        {
+          ...base,
+          event: "hub.credential-check",
+          fields: { [name]: "short1" },
+        },
+        1,
+        schema,
+      );
+      expect(projection.entry?.fields).toEqual({});
+      expect(projection.droppedFields).toBe(1);
+    }
+    const safeFields = Object.fromEntries(
+      safeNames.map((name) => [name, "ok-val"]),
+    );
+    const safeProjection = projectLogRecord(
+      { ...base, event: "hub.credential-check", fields: safeFields },
+      1,
+      schema,
+    );
+    expect(safeProjection.entry?.fields).toEqual(safeFields);
+    expect(safeProjection.droppedFields).toBe(0);
+  });
+
   test("never keeps free text or a value that is not a finite number, flag or token", () => {
     const projection = projectLogRecord(
       {
