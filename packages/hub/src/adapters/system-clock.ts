@@ -9,44 +9,26 @@ export function createSystemClock(): HubClock {
     monotonicMs: () => performance.now(),
     sleep(ms, signal) {
       if (signal?.aborted) return Promise.resolve("aborted");
-      const duration = Number.isNaN(ms) || ms <= 0 ? 0 : ms;
-      const startedAt = performance.now();
       return new Promise((resolve) => {
-        let timer: ReturnType<typeof setTimeout> | undefined;
+        let timer: ReturnType<typeof setTimeout>;
         // Removed on both outcomes: `{ once: true }` alone removes a listener only
         // when the event fires, so every ordinary wait on a long-lived signal would
         // leave one behind.
         const onAbort = () => {
-          if (timer !== undefined) clearTimeout(timer);
+          clearTimeout(timer);
           resolve("aborted");
         };
+        // A longer delay overflows the platform timer and fires at once: split it.
         const schedule = (remaining: number) => {
           const slice = Math.min(remaining, MAX_SLEEP_MS);
           timer = setTimeout(() => {
-            timer = undefined;
-            if (signal?.aborted) {
-              resolve("aborted");
-              return;
-            }
-            if (remaining <= MAX_SLEEP_MS) {
-              signal?.removeEventListener("abort", onAbort);
-              resolve("elapsed");
-              return;
-            }
-            const left =
-              duration === Number.POSITIVE_INFINITY
-                ? Number.POSITIVE_INFINITY
-                : duration - (performance.now() - startedAt);
-            if (left <= 0) {
-              signal?.removeEventListener("abort", onAbort);
-              resolve("elapsed");
-              return;
-            }
-            schedule(left);
+            if (remaining > slice) return schedule(remaining - slice);
+            signal?.removeEventListener("abort", onAbort);
+            resolve("elapsed");
           }, slice);
         };
         signal?.addEventListener("abort", onAbort, { once: true });
-        schedule(duration);
+        schedule(Math.max(0, ms));
       });
     },
     // A delay's jitter is not a credential: lease identities and tokens draw from a secure source elsewhere.

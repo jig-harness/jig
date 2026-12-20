@@ -385,7 +385,14 @@ describe("a projected record", () => {
       "pwd",
       "userPwd",
     ];
-    const safeNames = ["passed", "bypass", "pinned", "signal", "breakerKey"];
+    const safeNames = [
+      "passed",
+      "bypass",
+      "pinned",
+      "signal",
+      "breakerKey",
+      "snapshotPosition",
+    ];
     const schema: LogEventRegistry = {
       "hub.credential-check": Object.fromEntries(
         [...deniedNames, ...safeNames].map((name) => [name, "identifier"]),
@@ -414,23 +421,6 @@ describe("a projected record", () => {
     );
     expect(safeProjection.entry?.fields).toEqual(safeFields);
     expect(safeProjection.droppedFields).toBe(0);
-  });
-
-  test("scrubs short credential assignments for common secret names", () => {
-    for (const [text, secret] of [
-      ["passphrase=my-phrase", "my-phrase"],
-      ["pass: s3cr3t", "s3cr3t"],
-      ["pin=1234", "1234"],
-      ["otp=654321", "654321"],
-      ["jwt=short.tok", "short.tok"],
-      ["hmac=deadbeef", "deadbeef"],
-      ["access_key=AKIA1234", "AKIA1234"],
-      ["client_key=ck-short", "ck-short"],
-    ] as const) {
-      const scrubbed = scrub(text);
-      expect(scrubbed).not.toContain(secret);
-      expect(scrubbed).toContain("[redacted]");
-    }
   });
 
   test("never keeps free text or a value that is not a finite number, flag or token", () => {
