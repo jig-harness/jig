@@ -115,7 +115,11 @@ export const STAGE_MODELS: readonly ModelEntry[] = [
     // and bundles what those entry points import. Its smoke test
     // reads fixtures under scripts/tests.
     check: "bun run build",
-    source: BUILD_ROOTS.map((root) => `${root}/**`),
+    source: [
+      ...BUILD_ROOTS.map((root) => `${root}/**`),
+      // The replay gate bundles the storage, which imports these bindings.
+      "packages/protocol/src/bindings/**",
+    ],
     outputs: [],
     code: BUILD_ROOTS.map((root) => `${root}/**/*.ts`),
     notCode: [

@@ -952,6 +952,7 @@ areas:
           - "formal/quint/replay/hubAdmission.qnt"
           - "formal/vectors/hub-admission.json"
           - "packages/hub/src/storage/**"
+          - "packages/protocol/src/bindings/**"
           - "tools/design/hub-contract/**"
           - "tools/design/hub-controllers/**"
           - "tools/design/hub-storage-fixture.ts"
