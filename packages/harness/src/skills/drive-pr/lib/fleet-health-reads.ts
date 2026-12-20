@@ -26,7 +26,7 @@ import {
   type ConditionalGet,
   createConditionalCache,
   ghCacheDir,
-} from "../../../../../../plugin/shared/gh-conditional.ts";
+} from "../../../shared/gh-conditional.ts";
 import * as proc from "../../../../../../plugin/shared/drive/proc.ts";
 
 /** How many pages the directory holds before pruning, and how many pruning keeps. */

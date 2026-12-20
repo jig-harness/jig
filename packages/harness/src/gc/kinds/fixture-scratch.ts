@@ -14,7 +14,7 @@ import {
   proveFixtureScope,
   retireFixtureScope,
   type FixtureScope,
-} from "../../../../../plugin/shared/test-fixture-registry.ts";
+} from "../../shared/test-fixture-registry.ts";
 import { currentMs, parseMs } from "../../../../../plugin/shared/time.ts";
 import type { Proof } from "../types.ts";
 

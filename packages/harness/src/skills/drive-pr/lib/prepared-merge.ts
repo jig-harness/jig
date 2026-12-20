@@ -15,7 +15,7 @@
  * Restoration stays in the caller: this module classifies the attempt and
  * never leaves a half-merged worktree of its own accord.
  */
-import { convert } from "../../../../../../plugin/shared/changelog/convert.ts";
+import { convert } from "../../../shared/changelog/convert.ts";
 import { attempt } from "../../../../../../plugin/shared/outcome.ts";
 import { askForge } from "../../../shared/conflicts/earlier-base.ts";
 import { startMerge } from "../../../shared/conflicts/start-merge.ts";

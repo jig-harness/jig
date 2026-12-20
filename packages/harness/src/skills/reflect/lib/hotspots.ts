@@ -33,8 +33,8 @@ import type {
   ComputedState,
   FindingEvent,
   FindingState,
-} from "../../../../../../plugin/shared/reflection/events.ts";
-import { ownerOf } from "../../../../../../plugin/shared/reflection/events.ts";
+} from "../../../shared/reflection/events.ts";
+import { ownerOf } from "../../../shared/reflection/events.ts";
 import {
   buildFinding,
   type FindingNote,
@@ -42,7 +42,7 @@ import {
   readJournal,
   reviseFinding,
   unsent,
-} from "../../../../../../plugin/shared/reflection/journal.ts";
+} from "../../../shared/reflection/journal.ts";
 import {
   isCalendarDate,
   isoFromMs,

@@ -15,10 +15,10 @@ import {
   DEFAULT_VOCABULARY,
   epicChildDisposition,
   type ReconcileChildInput,
-} from "../../../../plugin/shared/pickup/epic-child.ts";
+} from "../../../../packages/harness/src/shared/pickup/epic-child.ts";
 import { parseTrackerLabels } from "../../../../plugin/shared/tracker-labels.ts";
 import { issueResult } from "../../../../packages/harness/src/skills/do-item/get_issue.ts";
-import { classifyChildState } from "../../../../plugin/shared/pickup/child-state.ts";
+import { classifyChildState } from "../../../../packages/harness/src/shared/pickup/child-state.ts";
 
 function child(
   name: string,

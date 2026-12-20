@@ -12,7 +12,7 @@ import {
   sweep,
   sweepLines,
 } from "../../../../packages/harness/src/skills/file-issue/lib/sweep.ts";
-import { checkedTracker } from "../../../../plugin/shared/tracker/facets/complete.ts";
+import { checkedTracker } from "../../../../packages/harness/src/shared/tracker/facets/complete.ts";
 import { JIG_TAXONOMY } from "../../../../plugin/shared/__tests__/tracker/github-fixtures.ts";
 import { TYPES } from "../../../../plugin/shared/__tests__/tracker/jira-facet-fixtures.ts";
 import {

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { batch } from "../outbound/batch.ts";
+import { batch } from "../../../packages/harness/src/shared/outbound/batch.ts";
 
 test("reads unique keys in bounded chunks and preserves answer order", async () => {
   const calls: number[][] = [];

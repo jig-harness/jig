@@ -66,8 +66,8 @@ import { fail, runMain } from "../../../../../plugin/shared/cli.ts";
 import { valueAt } from "../../../../../plugin/shared/config-layers.ts";
 import { consumerRoot } from "../../../../../plugin/shared/consumer.ts";
 import { isDistinctNameList } from "../../../../../plugin/shared/guards.ts";
-import { pluginVersion } from "../../../../../plugin/shared/plugin-version.ts";
-import { banner } from "../../../../../plugin/shared/changelog/banner.ts";
+import { pluginVersion } from "../../shared/plugin-version.ts";
+import { banner } from "../../shared/changelog/banner.ts";
 import {
   integrationBranch,
   remoteRef,

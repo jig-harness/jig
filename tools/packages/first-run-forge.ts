@@ -2,7 +2,7 @@
 // server of its own: the REST API the publisher asks, and git over HTTP in
 // front of a bare repository on this disk.
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { unshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
 
@@ -175,10 +175,11 @@ export function openForge(root: string, repo: string, token: string) {
       return patch;
     },
     /** Somebody else's commit on a branch. Nobody is told of it. */
-    commit(branch: string, text: string) {
+    commit(branch: string, text: string, path = "NOTES.md") {
       const own = at(branch);
-      writeFileSync(join(own, "NOTES.md"), text);
-      git(own, "add", "NOTES.md");
+      mkdirSync(dirname(join(own, path)), { recursive: true });
+      writeFileSync(join(own, path), text);
+      git(own, "add", path);
       git(own, "commit", "--quiet", "-m", "A person's change");
       git(own, "push", "--quiet", "origin", `HEAD:refs/heads/${branch}`);
       return git(own, "rev-parse", "HEAD");

@@ -52,8 +52,8 @@ import {
   ghConditionalProbe,
   readPrLiveness,
   resetProbeBaselines,
-} from "../gh-conditional.ts";
-import { CACHE_RETENTION_MS } from "../gh-cache-storage.ts";
+} from "../../../packages/harness/src/shared/gh-conditional.ts";
+import { CACHE_RETENTION_MS } from "../../../packages/harness/src/shared/gh-cache-storage.ts";
 import { currentMs } from "../time.ts";
 
 function runScratch(

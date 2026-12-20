@@ -19,7 +19,7 @@ import {
   type Session,
   type Status,
   targetLabel,
-} from "../../../../../../../plugin/shared/reflection/events.ts";
+} from "../../../../shared/reflection/events.ts";
 import { changeEvents, changeTitle, decisionPlaces } from "../change-view.ts";
 
 /** In the database's description: the mark of a database `init` created. */

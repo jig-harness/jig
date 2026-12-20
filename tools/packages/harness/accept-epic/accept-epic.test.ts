@@ -2,15 +2,15 @@ import { describe, expect, test } from "bun:test";
 import {
   newestEpicAcceptance,
   newestEpicVerdict,
-} from "../../../../plugin/shared/epic-closure.ts";
+} from "../../../../packages/harness/src/shared/epic-closure.ts";
 import { world } from "../../../../plugin/shared/__tests__/tracker/epic-acceptance-world.ts";
 import {
   deriveStatusItem,
   epicKeyOf,
   readAcceptance,
   statusPlan,
-} from "../../../../plugin/shared/pickup/epic-acceptance.ts";
-import { containsEntry } from "../../../../plugin/shared/pickup/epic-sweep-plan.ts";
+} from "../../../../packages/harness/src/shared/pickup/epic-acceptance.ts";
+import { containsEntry } from "../../../../packages/harness/src/shared/pickup/epic-sweep-plan.ts";
 import {
   parseVerdict,
   postVerdict,

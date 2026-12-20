@@ -1,5 +1,5 @@
 import type { ParkedDecision } from "../../../../../../../plugin/shared/decisions/park.ts";
-import { decisionDigest } from "../../../../../../../plugin/shared/decisions/digest.ts";
+import { decisionDigest } from "../../../../shared/decisions/digest.ts";
 import {
   parkAdmissionContext,
   parkAdmissionProblem,

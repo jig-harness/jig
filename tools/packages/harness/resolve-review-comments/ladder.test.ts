@@ -30,7 +30,7 @@ import {
   loadLadder,
   resolveStance,
   validateLadder,
-} from "../../../../plugin/shared/review-threads/ladder.ts";
+} from "../../../../packages/harness/src/shared/review-threads/ladder.ts";
 import { interpretRoundResult } from "../../../../packages/harness/src/skills/resolve-review-comments/triage-ladder.ts";
 
 const SCRIPT = join(

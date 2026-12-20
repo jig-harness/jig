@@ -8,7 +8,7 @@
  * drive reads it (`default-branch-labels.ts`). Forge calls run under
  * `ghCall`'s deadline and the edit is sent only when the labels disagree.
  */
-import { failureText } from "../../../../../../plugin/shared/failure-text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import type { StateName } from "../../../../../../plugin/shared/pr-labels/projection.ts";
 import {
   defectLine,
@@ -16,9 +16,9 @@ import {
   type OwnWrite,
   ownWriteLine,
   writeOwnState,
-} from "../../../../../../plugin/shared/pr-labels/write.ts";
-import { defaultBranchLabels } from "../../../../../../plugin/shared/pr-labels/default-branch.ts";
-import { labelForge } from "../../../../../../plugin/shared/pr-labels/forge.ts";
+} from "../../../shared/pr-labels/write.ts";
+import { defaultBranchLabels } from "../../../shared/pr-labels/default-branch.ts";
+import { labelForge } from "../../../shared/pr-labels/forge.ts";
 
 /** How a follow-up ended, and so which state label it ends with. */
 export type FollowupOutcome = "done" | "failed";

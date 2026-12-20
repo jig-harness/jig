@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { isRecord } from "../../plugin/shared/guards.ts";
 import { parseMs } from "../../plugin/shared/time.ts";
-import type { FileLines } from "../../plugin/shared/review-lenses/diff-lines.ts";
+import type { FileLines } from "../../packages/harness/src/shared/review-lenses/diff-lines.ts";
 import {
   type ChangedFile,
   DiffError,

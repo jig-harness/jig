@@ -64,7 +64,7 @@ import {
   missingSkills,
   type SkillSearch,
   skillSearch,
-} from "../../../../../plugin/shared/skill-resolve.ts";
+} from "../../shared/skill-resolve.ts";
 import {
   type AgentRouting,
   agentOfLabel,
@@ -72,14 +72,14 @@ import {
   catalogPathFromOverlay,
   parseAgentRouting,
   TITLE_KEYWORDS,
-} from "../../../../../plugin/shared/pickup/agent-routing.ts";
+} from "../../shared/pickup/agent-routing.ts";
 import { parseArgs } from "../../../../../plugin/shared/pickup/cli.ts";
 import {
   type Guidance,
   matchedAreas,
   resolveGuidance,
-} from "../../../../../plugin/shared/pickup/guidance.ts";
-import { resolveGates } from "../../../../../plugin/shared/pickup/gates.ts";
+} from "../../shared/pickup/guidance.ts";
+import { resolveGates } from "../../shared/pickup/gates.ts";
 import { isRecord } from "../../../../../plugin/shared/guards.ts";
 import { lookup } from "../../../../../plugin/shared/rule-matcher.ts";
 

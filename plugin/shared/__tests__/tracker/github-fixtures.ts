@@ -6,16 +6,16 @@
 
 import { facetInputs, parseTrackerConfig } from "../../tracker/config.ts";
 import { resolveFacets } from "../../tracker/facets/config.ts";
-import type { DetectionCache } from "../../tracker/facets/detect.ts";
-import { gitHubClient } from "../../tracker/github/client.ts";
-import { defaultedGitHub } from "../../tracker/github/defaults.ts";
+import type { DetectionCache } from "../../../../packages/harness/src/shared/tracker/facets/detect.ts";
+import { gitHubClient } from "../../../../packages/harness/src/shared/tracker/github/client.ts";
+import { defaultedGitHub } from "../../../../packages/harness/src/shared/tracker/github/defaults.ts";
 import { gitHubModel } from "../../tracker/github/model.ts";
-import { gitHubTracker } from "../../tracker/github/tracker.ts";
+import { gitHubTracker } from "../../../../packages/harness/src/shared/tracker/github/tracker.ts";
 import {
   GitHubApiError,
   type GitHubTransport,
-} from "../../tracker/github/transport.ts";
-import type { PermissionStore } from "../../permission-cache.ts";
+} from "../../../../packages/harness/src/shared/tracker/github/transport.ts";
+import type { PermissionStore } from "../../../../packages/harness/src/shared/permission-cache.ts";
 import type { Tracker } from "../../tracker/port.ts";
 
 const HOME = { owner: "acme", name: "app" };

@@ -132,7 +132,7 @@ Output:
 
 `infrastructure` is the reading of the rule this skill shares with
 `drive-pr`, which re-runs such a run instead of spending a CI-repair pass on
-it ([`shared/ci-infra.ts`](https://github.com/jig-harness/jig/blob/main/plugin/shared/ci-infra.ts)):
+it ([`ci-infra.ts`](https://github.com/jig-harness/jig/blob/hub-1.0/packages/harness/src/shared/ci-infra.ts)):
 a failed job failed on the infrastructure when its runner was lost, or every
 failed step is a setup step (the job's set-up, a checkout, a tool download or
 install, a cache restore, a tool's initialisation) that failed on the network

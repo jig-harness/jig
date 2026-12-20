@@ -21,7 +21,7 @@ import {
   CLOSED_STATE_TYPES,
   type LabelledIssueState,
 } from "../../../../../../plugin/shared/tracker/port.ts";
-import { openTracker } from "../../../../../../plugin/shared/tracker/index.ts";
+import { openTracker } from "../../../shared/tracker/index.ts";
 import { trackerConfig } from "../../../../../../plugin/shared/tracker/config.ts";
 import {
   type ComputedState,
@@ -31,7 +31,7 @@ import {
   ownerOf,
   recurrence,
   type Session,
-} from "../../../../../../plugin/shared/reflection/events.ts";
+} from "../../../shared/reflection/events.ts";
 
 export interface ClassIssue {
   identifier: string;

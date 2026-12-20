@@ -61,9 +61,9 @@
  * `postReviewShare` as a cost-of-review figure in the meantime.
  */
 
-import { isCodeScanningLogin } from "../../../../../../plugin/shared/review-threads/code-scanning.ts";
-import type { Outcome } from "../../../../../../plugin/shared/drive/outcome.ts";
-import { OUTCOMES } from "../../../../../../plugin/shared/drive/outcome.ts";
+import { isCodeScanningLogin } from "../../../shared/review-threads/code-scanning.ts";
+import type { Outcome } from "../../../shared/drive/outcome.ts";
+import { OUTCOMES } from "../../../shared/drive/outcome.ts";
 import type { CommitSample, PrSample, ReviewSample } from "./sample.ts";
 import {
   type AutonomyMetrics,

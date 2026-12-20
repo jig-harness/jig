@@ -40,7 +40,7 @@ import {
   COMMAND_ALLOWANCE,
   HOOK_TIMEOUT_MS,
   OPEN_LIMIT_MS,
-} from "../../plugin/shared/orca-workspace/limits.ts";
+} from "../../packages/harness/src/shared/orca-workspace/limits.ts";
 import {
   attachBranch,
   chooseBranch,
@@ -49,7 +49,7 @@ import {
   type OrcaWorktree,
   repoOf,
   setWorktree,
-} from "../../plugin/shared/orca-workspace/open.ts";
+} from "../../packages/harness/src/shared/orca-workspace/open.ts";
 import {
   assertBranchName,
   assertLinkedWorktree,

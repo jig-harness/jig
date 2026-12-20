@@ -3,10 +3,10 @@
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
 import { parseArgs } from "node:util";
 import { fail, runMain } from "../../../../../plugin/shared/cli.ts";
-import { runStart } from "../../../../../plugin/shared/pickup/start-command.ts";
+import { runStart } from "../../shared/pickup/start-command.ts";
 import { UsageError } from "../../../../../plugin/shared/pickup/cli.ts";
 import { TrackerRequestError } from "../../../../../plugin/shared/tracker/port.ts";
-import type { StartResult } from "../../../../../plugin/shared/tracker/start-for-line.ts";
+import type { StartResult } from "../../shared/tracker/start-for-line.ts";
 import { handOffResult } from "./lib/hand-off.ts";
 
 const USAGE = "usage: hand-off.ts <issue-key> --to <identity> [--no-wait]";

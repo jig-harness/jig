@@ -7,7 +7,7 @@
  * the form it writes and never what the install recorded, and `jig doctor`
  * checks the program a job names.
  */
-import { shellWords } from "../../../../../plugin/shared/shell-words.ts";
+import { shellWords } from "../../shared/shell-words.ts";
 import { parseLaunchdEnvironment, unxml } from "./job-environment.ts";
 import type { JobSpec } from "./job-spec.ts";
 import { installedSchedule } from "./job-status.ts";

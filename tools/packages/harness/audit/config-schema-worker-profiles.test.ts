@@ -5,7 +5,7 @@
  * in two families, is the parser's alone and asserted as such.
  */
 import { expect, test } from "bun:test";
-import { parseMachineFileText } from "../../../../plugin/shared/machine-file/config.ts";
+import { parseMachineFileText } from "../../../../packages/harness/src/shared/machine-file/config.ts";
 import { load } from "../../../../plugin/shared/yaml.ts";
 import {
   checkConfig,

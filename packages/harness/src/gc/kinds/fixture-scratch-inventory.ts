@@ -7,7 +7,7 @@ import {
   resolve,
   sep,
 } from "node:path";
-import type { FixtureScope } from "../../../../../plugin/shared/test-fixture-registry.ts";
+import type { FixtureScope } from "../../shared/test-fixture-registry.ts";
 import type { Resource } from "../types.ts";
 
 export function withinFixtureRoot(root: string, scope: FixtureScope): boolean {

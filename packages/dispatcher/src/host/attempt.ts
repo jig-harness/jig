@@ -69,6 +69,8 @@ interface Assignment {
   readonly workflow: Workflow;
   /** The commit the worker starts from. */
   readonly commit: string;
+  /** The commit of the base branch whose settings prepare the workspace. */
+  readonly base: string;
   /** What the source says now. Throws when the work may not start on it. */
   readonly read: (signal: AbortSignal, timeoutMs: number) => Promise<Evidence>;
   readonly order: (frozen: ReturnType<Workspace["freeze"]>) => Order;
@@ -163,6 +165,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
       config.git,
       config.repositories[offer.repo] ?? "",
       rootOf(grant),
+      config.registries[offer.repo] ?? [],
     );
 
   /** Why this host does not take an offer, or undefined. */
@@ -277,6 +280,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     return {
       workflow: "pickup",
       commit: baseSha,
+      base: baseSha,
       async read(signal, timeoutMs) {
         const limits = { signal, timeoutMs };
         return {
@@ -309,6 +313,8 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     return {
       workflow: kind,
       commit: target.headSha,
+      // The pull request's own files do not say how its workspace is made.
+      base: target.baseSha,
       /** A round answers what it was given, so it is read once. */
       async read(signal, timeoutMs) {
         const limits = { signal, timeoutMs };
@@ -471,7 +477,8 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
         await assignment.read(signal, timeoutMs),
         clock.now(),
       );
-    await workspace.create(assignment.commit, signal);
+    const { commit, base } = assignment;
+    await workspace.create({ sha: commit, base }, signal);
     const order = assignment.order(await evidence("1", READ_MS));
     if (signal.aborted) return "refused-before-launch";
     const started = await launch(offer, grant, ledger, assignment);

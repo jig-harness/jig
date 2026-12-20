@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { TrackerRateLimited } from "../../outbound/budget.ts";
 import { FacetReadStopped } from "../../tracker/facets/bounds.ts";
-import { LinearApiError } from "../../tracker/linear-transport.ts";
+import { LinearApiError } from "../../../../packages/harness/src/shared/tracker/linear-transport.ts";
 import { failedHealth, isUnavailable } from "../../tracker/unavailable.ts";
 
 describe("isUnavailable", () => {

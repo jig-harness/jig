@@ -19,7 +19,7 @@ import {
   facetInputs,
   parseTrackerConfig,
 } from "../../../../plugin/shared/tracker/config.ts";
-import { checkedTracker } from "../../../../plugin/shared/tracker/facets/complete.ts";
+import { checkedTracker } from "../../../../packages/harness/src/shared/tracker/facets/complete.ts";
 import { resolveFacets } from "../../../../plugin/shared/tracker/facets/config.ts";
 import type { NewIssue } from "../../../../plugin/shared/tracker/port.ts";
 import { parseCatalog } from "../../../../plugin/shared/change-areas/change-areas-catalog.ts";
@@ -35,7 +35,7 @@ import {
 import {
   deferredEntries,
   withDeferredEntry,
-} from "../../../../plugin/shared/review-threads/deferred-section.ts";
+} from "../../../../packages/harness/src/shared/review-threads/deferred-section.ts";
 import type {
   PrBody,
   PrBodyForge,

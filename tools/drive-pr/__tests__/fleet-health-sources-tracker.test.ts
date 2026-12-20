@@ -15,7 +15,7 @@ import {
   type LinearTransport,
   linearTracker,
   parseIssueFact,
-} from "../../../plugin/shared/tracker/linear.ts";
+} from "../../../packages/harness/src/shared/tracker/linear.ts";
 import type { Tracker } from "../../../plugin/shared/tracker/port.ts";
 import {
   fetchAcceptedEpics,

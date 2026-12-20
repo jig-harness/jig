@@ -1,5 +1,5 @@
 import { lstatSync, rmSync } from "node:fs";
-import { exclusiveGcLock } from "../../../../../plugin/shared/gc-lock.ts";
+import { exclusiveGcLock } from "../../shared/gc-lock.ts";
 import { ok, type Outcome } from "../../../../../plugin/shared/outcome.ts";
 import { readReceipt, receiptPaths, stateRoot } from "../receipts.ts";
 import { archivedAt, archivePaths } from "../legacy-archive.ts";

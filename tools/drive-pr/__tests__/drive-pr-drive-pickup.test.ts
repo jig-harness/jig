@@ -9,7 +9,7 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { readDriverReport } from "../../../plugin/shared/driver-report.ts";
+import { readDriverReport } from "../../../packages/harness/src/shared/driver-report.ts";
 import {
   gitCleanEnv,
   hold,

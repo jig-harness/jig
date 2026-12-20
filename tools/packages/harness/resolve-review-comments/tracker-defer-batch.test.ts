@@ -9,7 +9,7 @@ import type {
 } from "../../../../plugin/shared/tracker/port.ts";
 import { deferToTracker } from "../../../../packages/harness/src/skills/resolve-review-comments/lib/tracker-defer-batch.ts";
 import { fileDeferred } from "../../../../packages/harness/src/skills/resolve-review-comments/file-deferred.ts";
-import { withDeferredEntry } from "../../../../plugin/shared/review-threads/deferred-section.ts";
+import { withDeferredEntry } from "../../../../packages/harness/src/shared/review-threads/deferred-section.ts";
 import { fileDriveDeferral } from "../../../../packages/harness/src/skills/resolve-review-comments/lib/drive-deferral.ts";
 import { fakeForge, PR_URL } from "./deferred-forge.ts";
 import {

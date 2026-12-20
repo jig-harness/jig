@@ -14,6 +14,16 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+export function svg<K extends keyof SVGElementTagNameMap>(
+  tag: K,
+  attributes: Record<string, string | number>,
+): SVGElementTagNameMap[K] {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attributes))
+    node.setAttribute(name, String(value));
+  return node;
+}
+
 export function button(text: string, style = "button"): HTMLButtonElement {
   const node = h("button", style, text);
   node.type = "button";
@@ -53,7 +63,7 @@ export function choice(value: string, label = value): HTMLOptionElement {
 }
 
 export function words(value: string): string {
-  const label = value.replaceAll("-", " ");
+  const label = value.replaceAll("-", " ").replace(/^ci\b/, "CI");
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 

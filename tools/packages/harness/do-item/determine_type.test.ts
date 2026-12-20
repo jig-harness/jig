@@ -23,7 +23,7 @@ import {
   teamKeys,
 } from "../../../../plugin/shared/tracker/keys.ts";
 import { parseTrackerConfig } from "../../../../plugin/shared/tracker/config.ts";
-import { linearTracker } from "../../../../plugin/shared/tracker/linear.ts";
+import { linearTracker } from "../../../../packages/harness/src/shared/tracker/linear.ts";
 import {
   DEFAULT_ROWS,
   DEFAULT_TYPES,

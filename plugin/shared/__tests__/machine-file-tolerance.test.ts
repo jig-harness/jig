@@ -8,7 +8,7 @@ import { join } from "node:path";
 import {
   parseMachineFileText,
   readMachineFile,
-} from "../machine-file/config.ts";
+} from "../../../packages/harness/src/shared/machine-file/config.ts";
 
 import {
   DISPATCHER_KEYS_FILE as FIXTURE,

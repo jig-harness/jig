@@ -4,7 +4,7 @@
  * No lens is promoted yet, so every lens is comment-only: its findings are
  * capped at WARNING, and one with an empty evidence field is INFO.
  */
-import type { LensResult } from "../../../../../plugin/shared/review-lenses/lens-selection.ts";
+import type { LensResult } from "../../shared/review-lenses/lens-selection.ts";
 
 export const SEVERITIES = ["CRITICAL", "WARNING", "INFO"] as const;
 export type Severity = (typeof SEVERITIES)[number];

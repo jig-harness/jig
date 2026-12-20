@@ -26,14 +26,14 @@ import type { TrackerLabels } from "../../../../../plugin/shared/tracker-labels.
 import {
   KNOWN_STATE_TYPES,
   stateNameEquals,
-} from "../../../../../plugin/shared/pickup/child-state.ts";
+} from "../../shared/pickup/child-state.ts";
 import { ownTrackerConfig } from "../../../../../plugin/shared/tracker/config.ts";
 import { statesForType } from "../../../../../plugin/shared/tracker/jira/state-maps.ts";
 import type { StateMap } from "../../../../../plugin/shared/tracker/port.ts";
 import {
   parsePostMerge,
   type PostMergeState,
-} from "../../../../../plugin/shared/pickup/post-merge.ts";
+} from "../../shared/pickup/post-merge.ts";
 import { readOverlay } from "../../../../../plugin/shared/consumer.ts";
 import {
   readJsonInput,
@@ -54,9 +54,9 @@ import {
   type ReconcileVerdict,
   type ReconcileVocabulary,
   readsAsPrOpen,
-} from "../../../../../plugin/shared/pickup/epic-child.ts";
+} from "../../shared/pickup/epic-child.ts";
 import { parseArgs } from "../../../../../plugin/shared/pickup/cli.ts";
-import { LINKED_PR_STATES } from "../../../../../plugin/shared/pickup/linked-pr.ts";
+import { LINKED_PR_STATES } from "../../shared/pickup/linked-pr.ts";
 import {
   isAnswersInput,
   listingFromAnswers,

@@ -21,7 +21,7 @@ import {
   type ConflictEvidence,
   type LiveEvent,
   liveEvent,
-} from "../../../../../../plugin/shared/drive/conflict-evidence.ts";
+} from "../../../shared/drive/conflict-evidence.ts";
 import { type AskCohortPage, type CohortPr, readCohort } from "./cohort.ts";
 import { eventsPath } from "./events.ts";
 import { splitNul } from "../../../shared/conflicts/git.ts";

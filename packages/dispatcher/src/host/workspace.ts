@@ -3,15 +3,16 @@
 // leaves, and the frozen snapshots of the evidence. The harness checks all
 // three again.
 import { createHash } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   isWorkerSnapshotFile,
   type WorkerSnapshotFile,
 } from "@jig/protocol/worker-files";
-import { installDependencies } from "./dependencies.ts";
+import { prepareWorkspace, removeTree } from "./dependencies.ts";
 import type { Grant } from "./hub.ts";
 import { ProgramFailed, runTool } from "./process.ts";
+import { readSetup } from "./setup.ts";
 import type { Offer } from "./slot.ts";
 
 const GIT_MS = 300_000;
@@ -38,7 +39,13 @@ export type Evidence = Pick<
   "tracker" | "pr" | "threads" | "failedChecks"
 >;
 
-export function attemptWorkspace(git: string, clone: string, root: string) {
+/** `registries` are those the host's owner added for the repository. */
+export function attemptWorkspace(
+  git: string,
+  clone: string,
+  root: string,
+  registries: readonly string[],
+) {
   // A hook of the repository would run as this host, outside every boundary.
   const inClone = (args: readonly string[], signal: AbortSignal) =>
     runTool(git, ["-C", clone, "-c", "core.hooksPath=/dev/null", ...args], {
@@ -46,20 +53,31 @@ export function attemptWorkspace(git: string, clone: string, root: string) {
       timeoutMs: GIT_MS,
     });
 
+  /** Have a commit in the clone, from its origin if it must be. */
+  async function have(sha: string, signal: AbortSignal) {
+    try {
+      await inClone(["cat-file", "-e", `${sha}^{commit}`], signal);
+    } catch (error) {
+      if (!(error instanceof ProgramFailed) || signal.aborted) throw error;
+      await inClone(["fetch", "--no-tags", "origin", sha], signal);
+    }
+  }
+
   return {
-    async create(baseSha: string, signal: AbortSignal): Promise<void> {
+    /** Check out `sha` and prepare it. How is the word of `base`, the base
+     * commit the order names, and never of `sha` when that is another one. */
+    async create(
+      { sha, base }: { sha: string; base: string },
+      signal: AbortSignal,
+    ): Promise<void> {
       mkdirSync(join(root, OUTPUT), { recursive: true, mode: 0o700 });
       mkdirSync(join(root, "snapshots"), { mode: 0o700 });
-      const commit = `${baseSha}^{commit}`;
-      try {
-        await inClone(["cat-file", "-e", commit], signal);
-      } catch (error) {
-        if (!(error instanceof ProgramFailed) || signal.aborted) throw error;
-        await inClone(["fetch", "--no-tags", "origin", baseSha], signal);
-      }
+      await have(sha, signal);
+      if (base !== sha) await have(base, signal);
+      const setup = await readSetup(inClone, base, signal);
       const at = join(root, WORKSPACE);
-      await inClone(["worktree", "add", "--detach", at, baseSha], signal);
-      await installDependencies(root, at, signal);
+      await inClone(["worktree", "add", "--detach", at, sha], signal);
+      await prepareWorkspace(root, at, setup, signal, { registries });
     },
 
     /** Freeze what the evidence says now, and how an order names the file. */
@@ -96,7 +114,7 @@ export function attemptWorkspace(git: string, clone: string, root: string) {
     },
 
     async remove(): Promise<void> {
-      rmSync(root, { recursive: true, force: true });
+      removeTree(root);
       await inClone(["worktree", "prune"], AbortSignal.timeout(GIT_MS));
     },
   };

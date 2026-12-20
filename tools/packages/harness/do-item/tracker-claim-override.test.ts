@@ -19,11 +19,11 @@ import {
   OVERRIDE_CONSEQUENCE,
   overrideAttemptsIn,
   overrideMarkerLine,
-} from "../../../../plugin/shared/pickup/blocker-override.ts";
+} from "../../../../packages/harness/src/shared/pickup/blocker-override.ts";
 import {
   claimMarkerBody,
   readClaimMarker,
-} from "../../../../plugin/shared/pickup/claim-marker.ts";
+} from "../../../../packages/harness/src/shared/pickup/claim-marker.ts";
 import { type Blocker, cli } from "./claim-cli.ts";
 
 const FIXTURE = join(import.meta.dir, "fixtures", "preflight-fixture.ts");

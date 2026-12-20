@@ -1,6 +1,6 @@
 /** `tracker.ts`'s relation operations: read, record and remove an issue's relations. */
 import { UsageError } from "../../../../../../plugin/shared/pickup/cli.ts";
-import { openTracker } from "../../../../../../plugin/shared/tracker/index.ts";
+import { openTracker } from "../../../shared/tracker/index.ts";
 import {
   RELATION_TYPES,
   type RelationType,

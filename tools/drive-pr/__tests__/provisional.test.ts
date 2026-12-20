@@ -13,7 +13,7 @@ import { describe, expect, it } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { PROVISIONAL_MARKER } from "../../../plugin/shared/drive/outcome.ts";
+import { PROVISIONAL_MARKER } from "../../../packages/harness/src/shared/drive/outcome.ts";
 import {
   actionableParkKeys,
   listedThreadStandsOnProvisional,

@@ -292,9 +292,14 @@ test.skipIf(isSkipped)(
         await world.tell();
         await world.says("Two repair rounds in a row left the commit");
 
-        // A person's commit starts them again. Their next one comes while the
-        // fourth round waits, and the Hub has not heard of it.
-        forge.commit(BRANCH, "By a person.\n");
+        // A person's commit starts them again, and what the branch says of the
+        // workspace counts for nothing. Their next one comes while the fourth
+        // round waits, and the Hub has not heard of it.
+        forge.commit(
+          BRANCH,
+          'workspace: { setup: ["exit 9"] }\n',
+          ".config/jig.yaml",
+        );
         planRepair(world, "The sample, outrun.\n");
         review.check("FAILURE");
         await world.tell();

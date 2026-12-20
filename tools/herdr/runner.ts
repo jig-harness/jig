@@ -1,1 +1,1 @@
-export * from "../../plugin/shared/orca-workspace/runner.ts";
+export * from "../../packages/harness/src/shared/orca-workspace/runner.ts";

@@ -30,8 +30,8 @@ import {
   parseObject,
   type ReflectionEvent,
   type StoredEvent,
-} from "../../../../../../plugin/shared/reflection/events.ts";
-import type { ReflectionSettings } from "../../../../../../plugin/shared/reflection/settings.ts";
+} from "../../../shared/reflection/events.ts";
+import type { ReflectionSettings } from "../../../shared/reflection/settings.ts";
 
 export const OPERATIONS = ["check", "append", "list", "diagnose"] as const;
 export type Operation = (typeof OPERATIONS)[number];

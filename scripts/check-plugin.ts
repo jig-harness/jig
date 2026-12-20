@@ -33,6 +33,7 @@ import {
   PLUGIN_DIR,
   writeWorkingArtifact,
 } from "../tools/plugin/artifact.ts";
+import { pluginArtifactImportProblems } from "../tools/packages/artifact-check.ts";
 import { outsidePluginLayout } from "../tools/plugin/layout.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
 
@@ -429,6 +430,14 @@ export async function checkPlugin(
             "keep the executable in the standalone harness and invoke it through the plugin launcher",
           ),
         ),
+      ...pluginArtifactImportProblems(out, built.written).map(
+        ({ file, problem }) =>
+          finding(
+            file,
+            problem,
+            "bundle shared code into the installation and invoke the harness through the launcher",
+          ),
+      ),
       ...linkFindings(out, built.written),
       ...(validated.kind === "skipped" ? [] : validated.findings),
     ]);

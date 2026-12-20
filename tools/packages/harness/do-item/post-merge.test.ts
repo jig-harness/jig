@@ -15,7 +15,7 @@ import {
   DEFAULT_POST_MERGE,
   parsePostMerge,
   postMergeTarget,
-} from "../../../../plugin/shared/pickup/post-merge.ts";
+} from "../../../../packages/harness/src/shared/pickup/post-merge.ts";
 
 describe("parsePostMerge", () => {
   it("defaults to done with no closer", () => {

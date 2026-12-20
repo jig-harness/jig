@@ -16,7 +16,7 @@ import {
   cliTransport,
   httpTransport,
   linearAnswer,
-} from "../../../../plugin/shared/tracker/linear-transport.ts";
+} from "../../../../packages/harness/src/shared/tracker/linear-transport.ts";
 
 const FIXTURE = join(import.meta.dir, "fixtures", "linear-budget-process.ts");
 const dirs: string[] = [];

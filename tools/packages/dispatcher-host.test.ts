@@ -290,18 +290,34 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
     SLOW,
   );
 
-  test(
-    "dependencies that cannot be installed refuse the attempt before its agent",
-    async () => {
-      await using world = await openExecutionHost(suite, "dependencies", {
+  test.each<[string, string, Record<string, string>, string]>([
+    [
+      "dependencies that cannot be installed",
+      "dependencies",
+      {
         "package.json": '{"dependencies":{"left":"1.0.0"}}',
         "bun.lock": "not a lockfile",
-      });
+      },
+      "The dependencies were not installed",
+    ],
+    [
+      "a setup command that fails",
+      "setup",
+      {
+        ".config/jig.yaml":
+          "workspace:\n  setup:\n    - echo no schema; exit 4\n",
+      },
+      "failed with exit code 4\nno schema",
+    ],
+  ])(
+    "%s refuses the attempt before its agent",
+    async (_what, name, files, reason) => {
+      await using world = await openExecutionHost(suite, name, files);
       const loop = world.start();
       await loop.event("following");
       await world.offer();
       expect(await loop.event("not-started")).toMatchObject({
-        reason: expect.stringContaining("The dependencies were not installed"),
+        reason: expect.stringContaining(reason),
       });
       await loop.event("released");
       expect(terminalOf(world)).toEqual(["released:refused-before-launch"]);

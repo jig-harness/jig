@@ -20,7 +20,7 @@ import {
   hasExecutionPlanHeading,
   hasPlannerStamp,
   readExecutionPlan,
-} from "../../../../../../plugin/shared/pickup/execution-plan.ts";
+} from "../../../shared/pickup/execution-plan.ts";
 import {
   type Tracker,
   TrackerRequestError,

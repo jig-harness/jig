@@ -15,7 +15,7 @@ import {
   lintTaxonomyText,
   type Taxonomy,
 } from "../../../../plugin/shared/taxonomy/taxonomy.ts";
-import { incompleteness } from "../../../../plugin/shared/tracker/facets/complete.ts";
+import { incompleteness } from "../../../../packages/harness/src/shared/tracker/facets/complete.ts";
 import { resolveFacets } from "../../../../plugin/shared/tracker/facets/config.ts";
 import {
   numberKeys,

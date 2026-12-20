@@ -8,8 +8,8 @@ import { swallow } from "../../../../../../plugin/shared/errors.ts";
 import {
   machineFilePath,
   readMachineFile,
-} from "../../../../../../plugin/shared/machine-file/config.ts";
-import { briefProfileProblem } from "../../../../../../plugin/shared/machine-file/worker-profiles.ts";
+} from "../../../shared/machine-file/config.ts";
+import { briefProfileProblem } from "../../../shared/machine-file/worker-profiles.ts";
 import {
   ENV_PREFIX,
   isMapping as isRecord,

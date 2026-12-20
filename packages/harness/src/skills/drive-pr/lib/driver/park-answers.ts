@@ -10,7 +10,7 @@ import {
   isAppBotLogin,
   type RepositoryAuthorTrust,
   repositoryAuthorTrust,
-} from "../../../../../../../plugin/shared/trusted-authors.ts";
+} from "../../../../shared/trusted-authors.ts";
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
 import { parseMs } from "../../../../../../../plugin/shared/time.ts";
 import { ghRunFailure } from "../../../../../../../plugin/shared/outbound/github.ts";

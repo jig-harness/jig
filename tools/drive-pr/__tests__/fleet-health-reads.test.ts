@@ -15,7 +15,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import * as trusted from "../../../plugin/shared/trusted-authors.ts";
+import * as trusted from "../../../packages/harness/src/shared/trusted-authors.ts";
 import { forgeRearmReader } from "../../../packages/harness/src/skills/drive-pr/lib/fleet-health-rearms.ts";
 import { restGet } from "../../../packages/harness/src/skills/drive-pr/lib/fleet-health-reads.ts";
 import {

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { claimLockKey } from "../../../../plugin/shared/pickup/claim-lock.ts";
+import { claimLockKey } from "../../../../packages/harness/src/shared/pickup/claim-lock.ts";
 import { cli } from "./claim-cli.ts";
 
 test("uses the resolved tracker namespace in a claim lock key", () => {

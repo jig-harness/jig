@@ -30,8 +30,8 @@ import {
   failingAsError,
   parseArgs,
 } from "../../../../../plugin/shared/pickup/cli.ts";
-import { classifyChildState } from "../../../../../plugin/shared/pickup/child-state.ts";
-import { openTracker } from "../../../../../plugin/shared/tracker/index.ts";
+import { classifyChildState } from "../../shared/pickup/child-state.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
 import {
   type IssueKeys,
   issueKeysOrNull,

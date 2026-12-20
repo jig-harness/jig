@@ -10,9 +10,12 @@ import {
   beginFixtureLaunch,
   readClosedFixtureMembership,
   registerFixtureScope,
-} from "../test-fixture-registry.ts";
+} from "../../../packages/harness/src/shared/test-fixture-registry.ts";
 
-const MODULE = resolve(import.meta.dir, "../test-fixture-registry.ts");
+const MODULE = resolve(
+  import.meta.dir,
+  "../../../packages/harness/src/shared/test-fixture-registry.ts",
+);
 const directories: string[] = [];
 afterEach(() => {
   for (const directory of directories.splice(0))

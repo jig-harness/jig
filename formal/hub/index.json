@@ -2069,9 +2069,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "7ed76b8133cb912dade1a28b909070ac547cac1c315da9d21e52e266c2a0099a",
+      "specSha256": "14bed512087d688978744f755c342802a7e2e7a200029f1d4895fe3863823d96",
       "disposition": "modeled",
-      "rules": ["instance-boundary"]
+      "rules": ["instance-boundary"],
+      "unchangedReason": "The viewer hello model checks scope restriction independent of the capability names. The new capability is explicit, and the same grant intersection still applies."
     },
     {
       "id": "OP-VIEW-02",

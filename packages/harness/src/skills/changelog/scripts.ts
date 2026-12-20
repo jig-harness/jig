@@ -6,8 +6,7 @@ export const SCRIPTS: Scripts = {
   "consumer-actions-record": async () =>
     (await import("./consumer-actions-record.ts")).main,
   convert: async () =>
-    (await import("../../../../../plugin/shared/changelog/convert.ts"))
-      .convertMain,
+    (await import("../../shared/changelog/convert.ts")).convertMain,
   lint: async () => (await import("./lint.ts")).main,
   release: async () => (await import("./release.ts")).main,
   "release-access": async () => (await import("./release-access.ts")).main,

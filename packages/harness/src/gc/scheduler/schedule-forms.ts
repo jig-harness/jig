@@ -7,7 +7,7 @@
  * whole-minute step a crontab line keeps (`cronMinutes`), and the installer
  * says so. `job-status.ts` reads each form back.
  */
-import { GcError } from "../../../../../plugin/shared/gc-error.ts";
+import { GcError } from "../../shared/gc-error.ts";
 import type { JobSpec } from "./job-spec.ts";
 
 type Schedule = JobSpec["schedule"];

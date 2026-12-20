@@ -20,12 +20,12 @@
 import {
   qualifyingOutcome,
   isProvisionalReply,
-} from "../../../../../../plugin/shared/drive/outcome.ts";
+} from "../../../shared/drive/outcome.ts";
 import {
   type BotMarkers,
   botMarkers,
   isTransparentFollowUp,
-} from "../../../../../../plugin/shared/drive/bot-confirmation.ts";
+} from "../../../shared/drive/bot-confirmation.ts";
 import { reviewBotEntries } from "../../../../../../plugin/shared/drive/overlay.ts";
 import { reversalInThread } from "./provisional.ts";
 import type { UnattendedDecision } from "./state/decisions.ts";

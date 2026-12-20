@@ -9,7 +9,7 @@ import { afterAll, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createConditionalCache } from "../../../plugin/shared/gh-conditional.ts";
+import { createConditionalCache } from "../../../packages/harness/src/shared/gh-conditional.ts";
 import type { RunResult } from "../../../plugin/shared/proc.ts";
 import { readPrSnapshot } from "../../../packages/harness/src/skills/drive-pr/lib/status/pr-snapshot.ts";
 

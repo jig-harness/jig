@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import type { ClosingReport } from "../../../plugin/shared/closing-report.ts";
+import type { ClosingReport } from "../../../packages/harness/src/shared/closing-report.ts";
 import {
   readRoundReport,
   ROUND_REPORT_SCHEMA,

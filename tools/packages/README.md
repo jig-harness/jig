@@ -190,8 +190,15 @@ release.
 
 ## The install test
 
+The plugin gate uses `pluginArtifactImportProblems` to check imports in the
+written marketplace artifact. The plugin may load its own shipped files and
+runtime built-ins. The harness bundle's artifact check allows only its
+declared runtime built-ins, so an import from a plugin installation fails its
+package check. Build inputs may include shared source that ends up inside
+the bundle.
+
 `artifact-check.ts` holds a built artifact to an explicit file list of regular files
-and no directories. The app adds `favicon.svg`, `relay.html`, `relay.js` and `styles.css` to
+and no directories. The app adds `favicon.svg`, `license.third-party.txt`, `manrope.ttf`, `relay.html`, `relay.js` and `styles.css` to
 the usual `main.js` and `package.json`. The check rejects a manifest with
 scripts or dependencies, a build or proof tool, a `node_modules` directory, an
 import of any module not on a short

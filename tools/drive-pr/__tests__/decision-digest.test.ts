@@ -11,7 +11,7 @@ import {
   readPendingVerdicts,
   writePendingVerdicts,
 } from "../../../packages/harness/src/skills/drive-pr/lib/state/pass-handoff.ts";
-import { decisionDigest } from "../../../plugin/shared/decisions/digest.ts";
+import { decisionDigest } from "../../../packages/harness/src/shared/decisions/digest.ts";
 import type { ParkedDecision } from "../../../plugin/shared/decisions/park.ts";
 import { parseAnswerComment } from "../../../packages/harness/src/skills/drive-pr/lib/answer-forms.ts";
 import { parkAnswers } from "../../../packages/harness/src/skills/drive-pr/lib/driver/park-answers.ts";
