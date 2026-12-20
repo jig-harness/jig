@@ -132,6 +132,18 @@ async function ownersOnly(
     : `the ${PROPERTY} property of ${owner} can be set by a repository's own administrators, so its value is no authority`;
 }
 
+/** The one row of a property list that declares the registry, nothing when none does, or what is wrong with the list. */
+function declarationIn(rows: readonly unknown[]): Fields | undefined | string {
+  const read = rows.map((row) => fields(row, "property"));
+  if (read.some((row) => !row.ok)) return "are not in a form that can be read";
+  const declared = read.flatMap((row) =>
+    row.ok && isName(row.value.property_name, PROPERTY) ? [row.value] : [],
+  );
+  return declared.length > 1
+    ? `declare ${PROPERTY} more than once`
+    : declared[0];
+}
+
 /** The registry an organization's property names for `repository`, or undefined when it sets none. */
 async function propertyOf(
   github: GitHub,
@@ -148,19 +160,10 @@ async function propertyOf(
     return unverified(
       `the properties of ${owner}/${name}, which may name its registry, could not be read (${told(answer)})`,
     );
-  const rows = answer.body.map((row) => fields(row, "property"));
-  if (rows.some((row) => !row.ok))
-    return unverified(
-      `the properties of ${owner}/${name} are not in a form that can be read`,
-    );
-  const declared = rows.flatMap((row) =>
-    row.ok && isName(row.value.property_name, PROPERTY) ? [row.value] : [],
-  );
-  if (declared.length > 1)
-    return unverified(
-      `the properties of ${owner}/${name} declare ${PROPERTY} more than once`,
-    );
-  const [set] = declared;
+  const declared = declarationIn(answer.body);
+  if (typeof declared === "string")
+    return unverified(`the properties of ${owner}/${name} ${declared}`);
+  const set = declared;
   if (set === undefined || set.value === null) return ok(undefined);
   const editable = await ownersOnly(github, owner, deadlineAt);
   if (editable !== undefined) return unverified(editable);
@@ -269,6 +272,16 @@ async function registryNamed(
       );
 }
 
+/** Why the credential may not see every repository of the owner, or nothing when it does. */
+const blindness = (
+  github: GitHub,
+  repository: Repository,
+  deadlineAt: number,
+): Promise<string | undefined> =>
+  github.isInstallation
+    ? installationProblem(github, repository.ownerId, deadlineAt)
+    : personProblem(github, repository, deadlineAt);
+
 /** The registry that holds `repository`, or undefined when its owner was shown to have none. */
 export async function discoverRegistry(
   github: GitHub,
@@ -309,12 +322,10 @@ export async function discoverRegistry(
   // A conventional registry that is not shown may still be there, whichever other registry was found.
   if (registry.value !== undefined && convention.value !== undefined)
     return registry;
-  const blind = await (github.isInstallation
-    ? installationProblem(github, ownerId, deadlineAt)
-    : personProblem(github, repository, deadlineAt));
-  if (blind !== undefined)
-    return unverified(
-      `${registry.value === undefined ? "no registry was found" : `the conventional registry ${owner}/${CONVENTION} is not shown`}, and this credential does not show that it sees every repository of ${owner} (${blind})`,
-    );
-  return registry;
+  const blind = await blindness(github, repository, deadlineAt);
+  return blind === undefined
+    ? registry
+    : unverified(
+        `${registry.value === undefined ? "no registry was found" : `the conventional registry ${owner}/${CONVENTION} is not shown`}, and this credential does not show that it sees every repository of ${owner} (${blind})`,
+      );
 }
