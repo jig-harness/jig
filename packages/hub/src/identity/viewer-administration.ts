@@ -1,0 +1,127 @@
+// Scope: what an administrator does about viewers on the server itself
+// (OP-ID-09 and OP-ID-13): grant one its scope, issue it a token, and revoke a
+// viewer or one token. A revocation is reported only once every partition has
+// applied it.
+import type { ViewerCapability } from "@jig/protocol/contract";
+import type { FleetScope, TokenClass } from "../core/viewer/ports.ts";
+import { RequestRefusal } from "../server/refusal.ts";
+import type { StoredViewer } from "../storage/index.ts";
+import { viewerSubject } from "../storage/viewers.ts";
+import type { IdentityContext } from "./context.ts";
+import { accepted, viewerValue } from "./refusals.ts";
+import { namedViewer, viewerName } from "./viewer-names.ts";
+import type { ViewerSessions } from "./viewer-sessions.ts";
+
+const ADMISSION_MS = 5_000;
+
+const view = ({ version: _version, ...viewer }: StoredViewer) => ({
+  viewer: viewerName(viewer.principalId),
+  ...viewer,
+});
+
+function known(name: string) {
+  const viewer = namedViewer(name);
+  if (!viewer) throw new RequestRefusal("invalid-request");
+  return viewer;
+}
+
+export function viewerAdministration(
+  { hub, now, random }: IdentityContext,
+  { directory, tokens }: ViewerSessions,
+) {
+  /** Wake held reads first, then carry the grant to every partition. */
+  async function confirm(principalId: string) {
+    directory.announce(principalId);
+    accepted(await hub.propagateGrant(viewerSubject(principalId)));
+  }
+
+  return {
+    viewers: () =>
+      hub.viewers().map((viewer) => ({
+        ...view(viewer),
+        tokens: hub
+          .tokensOf(viewer.principalId, now())
+          .map(({ tokenId, tokenClass, label, expiresAtMs }) => ({
+            tokenId,
+            tokenClass,
+            label,
+            expiresAtMs,
+          })),
+      })),
+
+    async allowViewer(request: {
+      readonly viewer: string;
+      readonly capabilities: readonly ViewerCapability[];
+      readonly repositories: readonly string[];
+      readonly fleetScope: Extract<FleetScope, "none" | "all">;
+      readonly lifetimeMs: number;
+      readonly actor: string;
+    }) {
+      const { viewer: name, lifetimeMs, actor, ...scope } = request;
+      const named = known(name);
+      const { viewer } = accepted(
+        await hub.grantViewer(
+          { ...named, ...scope, expiresAtMs: now() + lifetimeMs },
+          actor,
+        ),
+      );
+      await confirm(named.principalId);
+      return view(viewer);
+    },
+
+    async revokeViewer({
+      viewer: name,
+      actor,
+    }: Record<"viewer" | "actor", string>) {
+      const { principalId } = known(name);
+      const { changed, viewer } = accepted(
+        await hub.revokeViewer(principalId, actor),
+      );
+      await confirm(principalId);
+      return { ...view(viewer), alreadyRevoked: !changed };
+    },
+
+    /** The one way a service gets a token, and a person's without a browser. */
+    async issueToken(request: {
+      readonly viewer: string;
+      readonly tokenClass: TokenClass;
+      readonly label: string;
+      readonly lifetimeMs: number;
+    }) {
+      const { principalId } = known(request.viewer);
+      const grant = viewerValue(directory.currentGrant(principalId));
+      return viewerValue(
+        await tokens.issue(
+          { administratorFor: principalId },
+          {
+            idempotencyKey: random(16).toString("hex"),
+            tokenClass: request.tokenClass,
+            label: request.label,
+            ttlMs: request.lifetimeMs,
+            capabilities: [...grant.capabilities],
+          },
+          AbortSignal.timeout(ADMISSION_MS),
+        ),
+      );
+    },
+
+    /** End one token, whatever the viewer's grant says now, and the one it
+     * replaced. */
+    async revokeToken({ tokenId }: { readonly tokenId: string }) {
+      const token = hub.findToken(tokenId);
+      if (!token) throw new RequestRefusal("not-found");
+      const { principalId, predecessorId } = token;
+      if (token.revokedAtMs !== null)
+        return {
+          tokenId,
+          revokedAtMs: token.revokedAtMs,
+          alreadyRevoked: true,
+        };
+      const revokedAtMs = now();
+      const ended = predecessorId ? [tokenId, predecessorId] : [tokenId];
+      accepted(await hub.revokeTokens(principalId, ended, revokedAtMs));
+      directory.announce(principalId);
+      return { tokenId, revokedAtMs, alreadyRevoked: false };
+    },
+  };
+}

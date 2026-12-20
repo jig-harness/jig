@@ -6,8 +6,11 @@ import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { type HostScope, isHostScope } from "@jig/protocol/contract";
-import type { Administration } from "../identity/administration.ts";
+import type { Administration } from "../identity/index.ts";
+import { quarantineEnd } from "../server/quarantine.ts";
 import { RequestRefusal } from "../server/refusal.ts";
+import { type Input, InvalidCommand, text } from "./administration-input.ts";
+import { viewerCommands } from "./viewer-commands.ts";
 
 const MAX_BODY = 1_048_576;
 
@@ -27,59 +30,68 @@ export function administrationSocket(databasePath: string): string {
   return join(directory, String(Math.max(0, ...socketTokens(directory))));
 }
 
-class InvalidCommand extends Error {}
-
-type Input = Readonly<Record<string, unknown>>;
-
-function text(input: Input, field: string): string {
-  const value = input[field];
-  if (typeof value !== "string" || !value || value.length > 256)
-    throw new InvalidCommand(`invalid ${field}`);
-  return value;
-}
-
 function scopeIn(input: Input): HostScope {
   if (!isHostScope(input.scope)) throw new InvalidCommand("invalid scope");
   return input.scope;
 }
 
-async function perform(
-  operations: Administration,
-  command: unknown,
-  input: Input,
-) {
-  switch (command) {
-    case "joins":
-      return operations.joins();
-    case "hosts":
-      return operations.hosts();
-    case "approve":
-      return await operations.approve({
-        userCode: text(input, "userCode"),
-        keyFingerprint: text(input, "keyFingerprint"),
-        encryptionKeyFingerprint: text(input, "encryptionKeyFingerprint"),
-        ownerEligible: input.ownerEligible === true,
-        actor: text(input, "actor"),
-        ...(input.scope === undefined ? {} : { scope: scopeIn(input) }),
-        ...(input.hostId === undefined
-          ? {}
-          : { rejoinHostId: text(input, "hostId") }),
-      });
-    case "grant":
-      return await operations.changeGrant({
-        hostId: text(input, "hostId"),
-        scope: scopeIn(input),
-        ownerEligible: input.ownerEligible === true,
-        actor: text(input, "actor"),
-      });
-    case "revoke-host":
-      return await operations.revokeHost({
-        hostId: text(input, "hostId"),
-        actor: text(input, "actor"),
-      });
-    default:
-      throw new InvalidCommand("unknown command");
-  }
+const commands: typeof viewerCommands = {
+  ...viewerCommands,
+  joins: (operations) => operations.joins(),
+  hosts: (operations) => operations.hosts(),
+  approve: async (operations, input) => {
+    const { status, attempts, ...approved } = await operations.approve({
+      userCode: text(input, "userCode"),
+      keyFingerprint: text(input, "keyFingerprint"),
+      encryptionKeyFingerprint: text(input, "encryptionKeyFingerprint"),
+      ownerEligible: input.ownerEligible === true,
+      actor: text(input, "actor"),
+      ...(input.scope === undefined ? {} : { scope: scopeIn(input) }),
+      ...(input.hostId === undefined
+        ? {}
+        : { rejoinHostId: text(input, "hostId") }),
+    });
+    if (status !== "approved")
+      throw new InvalidCommand(
+        status === "denied"
+          ? "the fingerprints do not match, and the join is now denied"
+          : `the fingerprints do not match (attempt ${attempts})`,
+      );
+    return { status, attempts, ...approved };
+  },
+  grant: (operations, input) =>
+    operations.changeGrant({
+      hostId: text(input, "hostId"),
+      scope: scopeIn(input),
+      ownerEligible: input.ownerEligible === true,
+      actor: text(input, "actor"),
+    }),
+  "revoke-host": (operations, input) =>
+    operations.revokeHost({
+      hostId: text(input, "target"),
+      actor: text(input, "actor"),
+    }),
+};
+
+/** What gives a host or a viewer something new. A quarantined Hub refuses it,
+ * and still answers what it holds and revokes. */
+const ADMISSIONS = new Set(["approve", "grant", "allow", "token"]);
+
+class AdmissionsHeld extends Error {}
+
+async function perform(operations: Administration, input: Input) {
+  const { command } = input;
+  const run =
+    typeof command === "string" && Object.hasOwn(commands, command)
+      ? commands[command]
+      : undefined;
+  if (!run) throw new InvalidCommand("unknown command");
+  const quarantine = operations.quarantine();
+  if (quarantine.active && ADMISSIONS.has(String(command)))
+    throw new AdmissionsHeld(
+      `nothing new is admitted until ${quarantineEnd(quarantine)}`,
+    );
+  return await run(operations, input);
 }
 
 async function readCommand(request: IncomingMessage): Promise<Input> {
@@ -105,6 +117,8 @@ async function readCommand(request: IncomingMessage): Promise<Input> {
 function refusal(error: unknown, onDefect: (cause: unknown) => void) {
   if (error instanceof InvalidCommand)
     return { code: "invalid-request", reason: error.message };
+  if (error instanceof AdmissionsHeld)
+    return { code: "quarantine-active", reason: error.message };
   if (
     error instanceof RequestRefusal &&
     error.failure.code !== "internal-defect"
@@ -143,7 +157,7 @@ export async function openAdministration(
         throw new RequestRefusal("instance-mismatch");
       body = {
         ok: true,
-        value: await perform(operations, command.command, command),
+        value: await perform(operations, command),
       };
     } catch (error) {
       body = { ok: false, ...refusal(error, onDefect) };

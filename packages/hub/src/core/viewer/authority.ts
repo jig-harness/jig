@@ -4,6 +4,7 @@ import {
   type LiveViewerGrant,
   refuse,
   succeed,
+  type ViewerAccess,
   type ViewerAudience,
   type ViewerResult,
   type ViewerTokenDirectory,
@@ -77,6 +78,43 @@ const serviceCapability = (capability: ViewerCapability): boolean =>
   capability === "health.read" ||
   capability === "fleet.read";
 
+/** What the viewer may see and do now: the scope asked for, within the grant. */
+export async function effectiveScope(
+  grant: LiveViewerGrant,
+  asked: Pick<LiveViewerGrant, "repositories" | "capabilities">,
+  members: Pick<ViewerAccess, "teamIds" | "visibleHostIds">,
+): Promise<
+  Pick<
+    ViewerAccess,
+    | "scopeDigest"
+    | "repositories"
+    | "capabilities"
+    | "fleetScope"
+    | "teamIds"
+    | "visibleHostIds"
+  >
+> {
+  const repositories = intersect(asked.repositories, grant.repositories);
+  const held = intersect(asked.capabilities, grant.capabilities);
+  const capabilities =
+    grant.principalKind === "service" ? held.filter(serviceCapability) : held;
+  const fleetScope =
+    capabilities.includes("health.read") || capabilities.includes("fleet.read")
+      ? grant.fleetScope
+      : "none";
+  const teamIds = uniqueSorted(members.teamIds);
+  const visibleHostIds =
+    fleetScope === "none" ? [] : uniqueSorted(members.visibleHostIds);
+  const scope = {
+    capabilities,
+    fleetScope,
+    repositories,
+    teamIds,
+    visibleHostIds,
+  };
+  return { ...scope, scopeDigest: await sha256(JSON.stringify(scope)) };
+}
+
 type AccessCheck = {
   access: BearerViewerAccess;
   change: "unchanged" | "narrowed";
@@ -149,37 +187,12 @@ export function createViewerAuthority(
         "outside-scope",
         "The viewer token is scoped to a different audience.",
       );
-    const repositories = intersect(token.repositories, grant.repositories);
-    const held = intersect(token.capabilities, grant.capabilities);
-    const capabilities =
-      grant.principalKind === "service" ? held.filter(serviceCapability) : held;
-    const fleetScope =
-      capabilities.includes("health.read") ||
-      capabilities.includes("fleet.read")
-        ? grant.fleetScope
-        : "none";
-    const teamIds = uniqueSorted(found.value.teamIds);
-    const visibleHostIds =
-      fleetScope === "none" ? [] : uniqueSorted(found.value.visibleHostIds);
-    const scopeDigest = await sha256(
-      JSON.stringify({
-        capabilities,
-        fleetScope,
-        repositories,
-        teamIds,
-        visibleHostIds,
-      }),
-    );
+    const scope = await effectiveScope(grant, token, found.value);
     return succeed({
       instanceId,
       audience,
       tokenHash,
-      scopeDigest,
-      repositories,
-      capabilities,
-      fleetScope,
-      teamIds,
-      visibleHostIds,
+      ...scope,
       principalId: grant.principalId,
       principalKind: grant.principalKind,
       tokenId: token.tokenId,

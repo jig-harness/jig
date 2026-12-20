@@ -25,12 +25,13 @@ import {
   readEnrollments,
   readRevocation,
   type RevocationReason,
+  type StoredRevocation,
   scopeFits,
   type StoredCredential,
   type StoredEnrollment,
   writeEnrollment,
 } from "./enrollment-records.ts";
-import { CREDENTIAL_LIFETIME } from "./joins.ts";
+import { CREDENTIAL_LIFETIME, withdrawApprovals } from "./joins.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
   checkReplay,
@@ -340,7 +341,17 @@ function enrollmentToRevoke(tx: Queries, target: RevocationTarget) {
   return { credential, enrollment, generation, live };
 }
 
-function grantOperations(mutate: RecoveryMutation, clock: () => number) {
+const revocationOf = (
+  revokedAtMs: number,
+  releasedLeases: number,
+  reason: RevocationReason,
+): StoredRevocation => ({ version: 1, revokedAtMs, releasedLeases, reason });
+
+function grantOperations(
+  mutate: RecoveryMutation,
+  recoveryEpoch: number,
+  clock: () => number,
+) {
   return {
     /** Replace what an enrolled host may do. The prior revision ends with it. */
     changeHostGrant(input: {
@@ -384,11 +395,34 @@ function grantOperations(mutate: RecoveryMutation, clock: () => number) {
       return mutate("directory", [], (tx) => {
         const nowMs = clock();
         const found = enrollmentToRevoke(tx, target);
-        if (!found) return refuse("not-found");
+        // A host that leaves keeps the approval to join again. An
+        // administrator's revocation ends that too.
+        const withdrawn =
+          "hostId" in target &&
+          withdrawApprovals(
+            tx,
+            target.hostId,
+            actor ?? target.hostId,
+            recoveryEpoch,
+            nowMs,
+          );
+        if (!found)
+          return withdrawn
+            ? {
+                ...changed,
+                hostId: target.hostId,
+                revocation: revocationOf(nowMs, 0, reason),
+              }
+            : refuse("not-found");
         const { credential, enrollment, generation } = found;
         const { hostId } = enrollment;
         const prior = readRevocation(tx, hostId, generation);
-        if (prior) return { ...unchanged, hostId, revocation: prior };
+        if (prior)
+          return {
+            ...(withdrawn ? changed : unchanged),
+            hostId,
+            revocation: prior,
+          };
         if (!found.live)
           throw new HubStorageError(
             "invalid-database",
@@ -407,12 +441,7 @@ function grantOperations(mutate: RecoveryMutation, clock: () => number) {
           actor ?? hostId,
           nowMs,
         );
-        const revocation = {
-          version: 1,
-          revokedAtMs: nowMs,
-          releasedLeases,
-          reason,
-        } as const;
+        const revocation = revocationOf(nowMs, releasedLeases, reason);
         insertEvent(
           tx,
           "revocation",
@@ -464,13 +493,14 @@ interface HostCredentialView {
 export function enrolledHostOperations(
   mutate: RecoveryMutation,
   read: Queries,
+  recoveryEpoch: number,
   now: () => number,
 ) {
   const clock = () => safeInteger(now(), "Hub clock");
   const decisions = Object.assign(
     incarnationOperations(mutate, clock),
     credentialOperations(mutate, clock),
-    grantOperations(mutate, clock),
+    grantOperations(mutate, recoveryEpoch, clock),
   );
   return Object.assign(decisions, {
     findCredential: (credentialId: string): HostCredentialView | undefined =>

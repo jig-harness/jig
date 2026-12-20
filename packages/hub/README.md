@@ -53,6 +53,12 @@ in #3572, protect the configuration itself as the source of approval.
 }
 ```
 
+With `"authMode": "front"` or `"both"`, also name a `frontSecretFile`: at least
+32 printable characters that only the trusted front knows. The front sends them
+as `X-Jig-Front-Secret`, with the identity it verified as `X-Jig-Viewer`, and
+drops both headers from what a browser sent. In `front` mode leave out the
+`auth` listener.
+
 Create the database's parent directory with write access for the service
 account. Provision the local database once, then start the foreground process.
 
@@ -85,7 +91,9 @@ A quarantined Hub serves, so `/ready` still answers 200. Its body adds a line:
 `quarantine-active until <time>`, or, when only a restored effect holds
 admissions, that it waits for restored effects to be settled or escalated.
 Until then the Hub refuses admissions with `quarantine-active`, including a
-host's join, so enroll hosts after it ends.
+host's join, so enroll hosts after it ends. The server's `approve`, `grant`,
+`allow` and `token` commands are refused too, and so is a viewer who issues or
+refreshes a token. Lists, `revoke` and signing out still work.
 
 ### Walk through Relay
 
@@ -93,7 +101,7 @@ host's join, so enroll hosts after it ends.
    in `hub` and `both` modes. In `front` mode omit the auth listener and route
    browser requests to the feed listener. Preserve the public Host header.
 2. Try signing in with `GET /auth/login` on the auth listener. Expect
-   `not-found` until #3532 supplies login.
+   `not-found`: sign-in through an identity provider comes after the cutover.
 3. Request an item with `POST /feed/work/show` on the same dashboard
    origin as Relay. An anonymous request returns `unauthorized`. #3554 supplies
    the work item for an authorized viewer.
@@ -153,7 +161,7 @@ then holds its enrollment in a private file below `~/.jig/dispatcher/`.
 | `approve hub.json <code> ...` | Approves one. `--scope` names a file with less than was asked; `--host` continues a revoked host's identity. |
 | `hosts hub.json` | Lists the enrolled and revoked hosts. |
 | `grant hub.json <host> --scope <file>` | Replaces what a host may do. Repeat `--owner-eligible` to keep it. |
-| `revoke hub.json host <host>` | Ends the enrollment and its credentials. |
+| `revoke hub.json host <host>` | Ends the enrollment, its credentials and an approval that the host has not used yet. |
 
 | On the host, with `--instance <id>` | What it does |
 | --- | --- |
@@ -171,6 +179,61 @@ held the prior grant has applied the new one. If the command fails with
 `recovery-paused`, the revocation may already be recorded and is not confirmed:
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
+
+## Let a viewer in
+
+A person, a command line or a service sees nothing until an administrator
+grants it a scope. The grant names the repositories and the closed list of
+[capabilities](../../design/hub-protocol/catalog-identity-and-sources.md), and
+every session and token of the viewer stays within it:
+
+```json
+{
+  "capabilities": ["work.read", "work.operate"],
+  "repositories": ["acme/app"],
+  "fleetScope": "none"
+}
+```
+
+```sh
+bun --no-env-file --no-install main.js allow hub.json \
+  front:alice@example.com --scope viewer.json
+bun --no-env-file --no-install main.js token hub.json \
+  front:alice@example.com --class human-cli
+```
+
+A name starts with `front:` for someone the front verified, and the rest is
+the identity as the front reports it. A service is `service:` and a name of
+your choice; it only reads, whatever its scope says. The Hub lists a viewer by
+this name and by its principal ID, which has no special characters: `@` appears
+there as `:40`. The commands take the name.
+
+| On the server | What it does |
+| --- | --- |
+| `viewers hub.json` | Lists the viewers, their grants and their live tokens. |
+| `allow hub.json <viewer> --scope <file>` | Grants exactly this scope for `--days` (90) in place of the prior one. |
+| `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. |
+| `revoke hub.json viewer <viewer>` | Ends the grant with every session and token under it. |
+| `revoke hub.json token <token ID>` | Ends one token and the one it replaced. |
+
+| How a viewer proves itself | Where |
+| --- | --- |
+| The front's secret and the identity it verified | `feed`, in `front` and `both` modes |
+| `Authorization: Bearer <token>` | `feed`; only a `human-mcp` or service token is accepted at `/mcp`, which the installed Hub does not serve yet |
+| The `__Host-jig_session` cookie, for 12 hours after signing in | `auth`, in `hub` and `both` modes |
+
+`viewer.hello` answers with the grant revision, the scope digest and, for a
+browser, the [CSRF](../../GLOSSARY.md#csrf) token that every write sends as
+`X-Jig-Csrf` beside its `Origin`. On the `auth` listener every `POST` needs it,
+so a browser reads it from `GET /auth/me` first.
+
+A token allows what both it and the viewer's current grant name. Narrowing a
+grant narrows its tokens at once, and widening it again gives them back what
+they were issued for. To end a token for good, revoke it.
+
+A revoked viewer stays out at once. A change it had prepared is refused where
+it would be recorded, also when the viewer has been allowed again since: the
+new grant has a higher revision.
 
 ## Starting the server
 

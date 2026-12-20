@@ -66,27 +66,39 @@ export interface ViewerTokenRecord {
  * Authoritative Directory transaction. Check cancellation before starting the
  * recovery append. Once admission is durable, finish the local commit.
  */
+/** What an admitted request stood on: one grant revision, and the stored
+ * browser session or token that vouched for it, if one did. */
+export interface ViewerProof {
+  readonly grantRevision: number;
+  readonly sessionHash?: string;
+  readonly tokenHash?: string;
+}
+
 export interface ViewerTokenTransaction {
   grant: LiveViewerGrant;
   token(tokenId: string): ViewerTokenRecord | undefined;
   activeCount(nowMs: number): number;
   listAfter(after: string, limit: number): readonly ViewerTokenRecord[];
   spent(operation: "issue" | "refresh", key: string): boolean;
+  /** The decision that stores a change refuses when its proof has ended. */
   issue(
     record: ViewerTokenRecord,
     key: string,
     signal: AbortSignal,
+    proof?: ViewerProof,
   ): Awaitable<ViewerResult<undefined>>;
   rotate(
     prior: ViewerTokenRecord,
     successor: ViewerTokenRecord,
     key: string,
     signal: AbortSignal,
+    proof?: ViewerProof,
   ): Awaitable<ViewerResult<undefined>>;
   revoke(
     tokenIds: readonly string[],
     revokedAtMs: number,
     signal: AbortSignal,
+    proof?: ViewerProof,
   ): Awaitable<ViewerResult<undefined>>;
 }
 
@@ -135,12 +147,22 @@ export interface ViewerAccess {
   fleetScope: FleetScope;
   teamIds: readonly string[];
   visibleHostIds: readonly string[];
+  /** The stored browser session that vouches for this access, if one does. */
+  sessionHash?: string;
 }
 
 export interface BearerViewerAccess extends ViewerAccess {
   audience: ViewerAudience;
   tokenId: string;
   tokenHash: string;
+}
+
+/** A viewer as the listener verified it, from a front, a session or a token. */
+export interface ViewerSession {
+  readonly access: ViewerAccess | BearerViewerAccess;
+  /** When this person last proved who they are. */
+  readonly authenticatedAtMs: number;
+  readonly csrfToken?: string;
 }
 
 export interface ViewerReadContext {

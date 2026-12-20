@@ -15,7 +15,7 @@ type Reasons<T, Compared extends keyof T> = Record<
 >;
 
 const SESSIONS =
-  "host sessions and their incarnations have no operation in either layer; owed to #3532";
+  "a host's sessions belong to its enrollment, which this replay does not open; tools/packages/hub-enrollment.test.ts checks them";
 const LEASE_ID =
   "each layer names a lease its own way; the attempt and host identify it";
 const PEER =

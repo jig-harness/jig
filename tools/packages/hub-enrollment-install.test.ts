@@ -5,13 +5,17 @@ import { join } from "node:path";
 import { openAdministration } from "../../packages/hub/src/program/administration-channel.ts";
 import { installEnv } from "./artifact-check.ts";
 import { buildPackage } from "./build-package.ts";
-import { enrollmentScratch, openHub } from "./hub-enrollment-fixture.ts";
+import {
+  enrollmentScratch,
+  FRONT_SECRET,
+  openHub,
+} from "./hub-enrollment-fixture.ts";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 
 const root = join(import.meta.dirname, "../..");
 
-test("the installed dispatcher and administration commands carry one host from join to leave", async () => {
+test("the installed dispatcher and administration commands carry one host and one viewer through their lives", async () => {
   await prepareProtocol();
   using scratch = enrollmentScratch({ realTime: true });
   const cwd = scratch.directory;
@@ -40,6 +44,7 @@ test("the installed dispatcher and administration commands carry one host from j
     }),
   );
   writeFileSync(join(cwd, "anchor"), "postgres://writer@127.0.0.1:1/unused");
+  writeFileSync(join(cwd, "front"), FRONT_SECRET);
   writeFileSync(
     join(cwd, "config.json"),
     JSON.stringify({
@@ -54,6 +59,7 @@ test("the installed dispatcher and administration commands carry one host from j
       recoveryUrlFile: join(cwd, "anchor"),
       recoveryOperatorUrlFile: join(cwd, "anchor"),
       signingKeyFile: join(cwd, "signer"),
+      frontSecretFile: join(cwd, "front"),
       authMode: "front",
       dashboardOrigin: "http://viewer.test",
       listeners: { webhooks: address, host: address, feed: address },
@@ -86,4 +92,8 @@ test("the installed dispatcher and administration commands carry one host from j
     await programs.administer(["revoke", "host", "absent"], 1),
   ).toStartWith("not-found:");
   await programs.walk();
+  await programs.walkViewer(hub.listeners.feed.origin);
+  await hub.restart(0, "restore");
+  await using _restored = await open(5, "hub");
+  await programs.refusedGrants();
 }, 60_000);
