@@ -11,7 +11,9 @@ type Code =
   | "restore-required"
   | "backup-exists"
   | "hub-unreachable"
-  | "insecure-secret-file";
+  | "insecure-secret-file"
+  | "invalid-private-key"
+  | "token-write-failed";
 
 const restoreHint =
   "this database came from a backup or cannot be told from one. Stop the Hub, then run: main.js restore <configuration>";

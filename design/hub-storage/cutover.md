@@ -19,11 +19,18 @@ on each repository and tracker.
    managed binding conditionally against that proof, pinning this instance
    and using the first or next generation. Verify it by readback. A missing
    local database cannot prove that a binding is new.
-3. Grant access explicitly. Establish source subscriptions and record
-   deliveries while scanning current forge and tracker state. Reconcile
-   overlapping revisions, gaps, claims and hold markers. Check completeness
-   before granting eligibility. With no hosts enrolled an authorized viewer
-   can already browse source inventory. Mark missing history as unknown.
+3. Install the host GitHub App token-renewal timer outside the Hub's service
+   account following the
+   [Hub token-renewal runbook](../../packages/hub/README.md#renewing-the-github-app-installation-token),
+   confirming the first renewal writes `registryTokenFile` and
+   `github.tokenFile` (mode `0600`, owned by the Hub account, replaced by
+   rename) and drilling the `github-installation-token-renewal-failed` alarm
+   before starting source intake. Grant access explicitly. Establish source
+   subscriptions and record deliveries while scanning current forge and tracker
+   state. Reconcile overlapping revisions, gaps, claims and hold markers. Check
+   completeness before granting eligibility. With no hosts enrolled an
+   authorized viewer can already browse source inventory. Mark missing history
+   as unknown.
 4. Enroll hosts with fresh keys and incarnations. Verify the signed package
    manifest, local grants, policy and current authority. Observe the
    [new database quarantine](../hosted-hub.md#changing-mode-and-recovering-authority)

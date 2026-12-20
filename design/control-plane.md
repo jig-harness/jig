@@ -425,11 +425,16 @@ also runs sessions:
   session user is, and in no group a session user is in. `jig install hub`
   installs it that way on a machine whose dispatcher is installed, and
   refuses to install it under the dispatcher's user.
-- **Its secrets are readable by that user alone.** The GitHub App's private
-  key, the webhook secrets, the tracker application's secret and the hub's
-  identity key sit in its settings file, mode 0600, owned by the hub's
-  user and mounted read-only into the container; its database directory
-  is mode 0700. `jig doctor hub` fails when either is readable by any
+- **Its secrets are readable by that user alone, and the GitHub App's private
+  key stays outside the hub.** The hub reads short-lived GitHub App
+  installation token files (`registryTokenFile` and `github.tokenFile`), the
+  webhook secrets, the tracker credential and the hub's identity key, each mode
+  0600 and owned by the hub's user (or mounted read-only); its database
+  directory is mode 0700. A host timer run by a separate operator account holds
+  the GitHub App's private key, mints a fresh one-hour installation token well
+  before expiry and atomically replaces both token files by rename, so a
+  compromised hub process never sees the App's private key. `jig doctor hub`
+  fails when the hub's own secrets or database directory are readable by any
   other user.
 - **Only `/webhooks/` is public**, through the tunnel; `/v1/` and the feed
   listen as [Reaching the hub](#reaching-the-hub-only-the-webhook-path-is-public)
@@ -599,10 +604,14 @@ through the scheduling port.
   others: Metadata, Pull requests, Issues, Checks, Commit statuses and
   Actions, each read-only. The App has no Contents or organization
   Projects permission. The host reads repository files in its clone and
-  reads project-board queues directly. Pull requests read can still
-  expose changed code through a pull request's diff or patch, so a leaked App
-  key exposes the metadata and changed code those endpoints permit, but not
-  general repository-file access. What a host needs from a repository's own
+  reads project-board queues directly. The App's private key stays on the host
+  outside the hub's account: a host timer run by the service account's operator
+  mints a fresh one-hour installation token and replaces the hub's token files
+  by rename, while the hub reads only those short-lived token files. Pull
+  requests read can still expose changed code through a pull request's diff or
+  patch, so a leaked installation token or App key exposes the metadata and
+  changed code those endpoints permit, but not general repository-file access.
+  What a host needs from a repository's own
   files (its offer policy's name, say) the host reads in its clone and
   sends in `hello`. On Linear it is an OAuth application of the hub's own,
   authorized to act as the application rather than as a person, so it has
