@@ -41,7 +41,8 @@ import { propagateGrant, resumeGrants } from "./grant-propagation.ts";
 import { feedChangeOf, recordFeedChange } from "./feed-changes.ts";
 import { feedOperations } from "./feed.ts";
 import { hostOperations } from "./host.ts";
-import { inventoryOperations } from "./inventory.ts";
+import { connectorWriter } from "./connector-write.ts";
+import { connectorScanOperations, inventoryOperations } from "./inventory.ts";
 import {
   enrolledHostOperations,
   insertNonce,
@@ -70,10 +71,12 @@ import {
   recoverDatabase,
 } from "./recover.ts";
 import { offerOperations } from "./offers.ts";
+import { roundOfferOperations } from "./round-offers.ts";
 import { pickupOperations } from "./pickups.ts";
 import { operatorOperations } from "./operator-resolution.ts";
 import { resultOperations } from "./result.ts";
 import { settlementOperations } from "./settlement.ts";
+import { sourceBatchOperations } from "./source-batch.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { pullReadinessOperations } from "./pull-readiness.ts";
 import { sourceListingOperations } from "./source-listing.ts";
@@ -458,6 +461,12 @@ export async function recoverHubStorage(
     ),
     inventoryOperations(read, mutate),
   );
+  const connector = connectorWriter(writer.mutate, now);
+  const connectors = Object.assign(
+    sources,
+    sourceBatchOperations(connector),
+    connectorScanOperations(connector),
+  );
   const decisions = Object.assign(
     work,
     Object.assign(
@@ -466,6 +475,7 @@ export async function recoverHubStorage(
       resultOperations(writer.mutate, now),
       Object.assign(
         pickupOperations(writer.mutate, read, now),
+        roundOfferOperations(writer.mutate, read, now),
         leaseOperations(writer.mutate, now),
       ),
     ),
@@ -522,19 +532,24 @@ export async function recoverHubStorage(
     now,
   );
   return success(
-    Object.assign(sources, Object.assign(decisions, effects, measured), hosts, {
-      addPartition: writer.addPartition,
-      serving: writer.serving,
-      partitionHead: (partition: string) => readHead(read, partition),
-      /** The committed quarantine state at the storage clock. */
-      quarantine: () => readQuery(() => quarantineState(read, now())),
-      fence,
-      sign: writer.sign,
-      ready: writer.ready,
-      stop: writer.stop,
-      anchorHeads,
-      [Symbol.dispose]: writer[Symbol.dispose],
-    }),
+    Object.assign(
+      connectors,
+      Object.assign(decisions, effects, measured),
+      hosts,
+      {
+        addPartition: writer.addPartition,
+        serving: writer.serving,
+        partitionHead: (partition: string) => readHead(read, partition),
+        /** The committed quarantine state at the storage clock. */
+        quarantine: () => readQuery(() => quarantineState(read, now())),
+        fence,
+        sign: writer.sign,
+        ready: writer.ready,
+        stop: writer.stop,
+        anchorHeads,
+        [Symbol.dispose]: writer[Symbol.dispose],
+      },
+    ),
   );
 }
 

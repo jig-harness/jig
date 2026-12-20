@@ -15,7 +15,10 @@ import {
   burnAttestationBytes,
   effectDigest,
 } from "@jig/protocol/effect-journal";
-import { EnrollmentFailure, HubRefusal } from "../enrollment/failure.ts";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "@jig/protocol/enrollment-failure";
 import type { EffectHub } from "./hub.ts";
 import {
   type AppliedProof,
@@ -139,9 +142,13 @@ const endsRun = (effect: EffectTry, proof: AppliedProof): boolean =>
   effect.started?.kind === "launch-started" &&
   proof.workerRunId === effect.started.workerRunId;
 
-/** An attempt does each of these once. */
+/** An attempt does each of these once, and once for each review thread. */
 const slotOf = ({ effectKind, target }: Effect): string =>
-  "action" in target ? `${effectKind}:${target.action}` : effectKind;
+  [
+    effectKind,
+    ...("action" in target ? [target.action] : []),
+    ...("threadId" in target && target.threadId ? [target.threadId] : []),
+  ].join(":");
 
 function outcome(effect: EffectTry): EffectOutcome {
   const { step, proof, code, reported } = effect;

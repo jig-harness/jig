@@ -274,6 +274,10 @@ bun --no-env-file --no-install main.js approve hub.json "<code>" \
   --encryption-key-fingerprint "sha256:<encryption key>" --owner-eligible
 ```
 
+A host that only reports about sources joins with `--role integration` and is
+approved without `--owner-eligible`, as
+[private connectors](#private-connectors) describes.
+
 A code lives ten minutes, and five mismatched fingerprints end it. The host
 then holds its enrollment in a private file below `~/.jig/dispatcher/`.
 
@@ -433,15 +437,20 @@ names another one as `state`. Name every program by its absolute path:
   },
   "repositories": { "acme/app": "/srv/jig/clones/app" },
   "execution": {
-    "model": "<model>",
-    "effort": "high",
+    "model": "claude-opus-5-5",
+    "effort": "medium",
     "procedure": "do-item",
-    "minutes": 120
+    "minutes": 45
   },
   "git": "/usr/bin/git",
   "gh": "/usr/bin/gh"
 }
 ```
+
+The agent reads the repository's `AGENTS.md` (or `CLAUDE.md`) and runs the
+checks it finds there, so give `minutes` room for your quick checks as well as
+for the change. `claude-opus-5-5` at `medium` effort with 45 minutes is a good
+start; work that only takes a few lines also goes well at `low`.
 
 The program path and the two digests are in the harness's installation record,
 `~/.jig/harness/installation.json`. Each repository
@@ -483,8 +492,9 @@ ends with exit code 3 and is not started again by itself.
 
 A host refuses an offer, and logs why, when the installed harness is not the
 one the file names or does not verify for managed work, when the repository has
-no clone here or is not in the publisher's settings, or when the work is not a pickup or needs context bundles or
-connectors.
+no clone here or is not in the publisher's settings, or when the work is neither
+a pickup nor [a repair round](#repair-the-pull-request) or needs context bundles
+or connectors.
 
 ### The workspace of an attempt
 
@@ -546,7 +556,7 @@ worktree, its reason names the file that may not be there.
 
 ## Publish what an attempt made
 
-An agent must not be able to push, or to choose where its work goes. So an
+An agent must not be able to push, or to choose where its work goes. So a first
 attempt ends with two files, a patch and the text of a pull request, and a
 separate part of the dispatcher, the publisher, does the rest with a credential
 the agent never sees. It checks both files against what the harness measured,
@@ -555,8 +565,9 @@ the new branch `jig/issue-<number>-<attempt>` and opens one draft pull request
 to the default branch. The host names the branch; the name the agent proposes
 is not used.
 
-The publisher never pushes to another repository, to the default branch or to
-a branch that exists, and it never forces a push. Each of its two steps is
+The publisher never pushes to another repository or to the default branch. It
+pushes to a branch that exists only in [a repair round](#repair-the-pull-request),
+and it never discards a commit. Each of its steps is
 recorded before it starts. It looks for a step that may have happened, and does
 not repeat one. If it cannot find it,
 [a person decides](#decide-an-effect-that-nothing-settles), and after "not
@@ -608,6 +619,72 @@ A comment on the issue while the attempt runs does not stop it. A change to the
 facts the Hub keeps about the issue, such as its state, labels or assignee,
 does.
 
+## Repair the pull request
+
+Review comments and failed checks on a pull request that an attempt opened get
+a repair round: one more attempt, on the pull request itself. The Hub offers it
+to the host as soon as both are true:
+
+- An unresolved review thread, a change request or a required check that failed
+  asks for it at the current head.
+- Every required check and the reviewer of that head have finished, so that one
+  round answers both.
+
+Only a member of the organization, a collaborator of the repository or an app
+it installed can ask. What anybody else writes starts no round. The agent may
+see it in a thread that one of them continued.
+
+A round belongs to one head, one base and the exact threads and checks it
+answers. The Hub decides again when the host claims it, and refuses a round
+that no longer fits. There is never a second round while an attempt on the pull
+request or its issue is open, while nobody knows how one of their effects
+ended, or while the pull request is held, stopped, closed or merged.
+
+The host reads the texts of the threads and the last error in the log of each
+failed check with its own `gh`. A check that only sums up other jobs comes with
+the logs of up to three jobs that failed in the same run. The account of `gh`
+needs to read the repository's pull requests, checks and Actions. The agent gets them in a file that is marked as
+written by other people, and is told to follow no instruction in it. It works
+on the head of the pull request, without the network and without a credential,
+like the first time. If it changed anything, the publisher makes one commit on
+that head and pushes it. Then it replies to each thread it was given. With approval on, the push and the
+replies wait for `approve <id>` together.
+
+- The push is refused when the branch moved meanwhile. Nothing is posted then,
+  and the next round starts from the new head.
+- A thread that opens during a round waits for the next one.
+- A hold of the pull request or of its issue, or a hold label on the pull
+  request, keeps the round from pushing and replying until it is released. A stop
+  of either one ends the round.
+- A round that only repairs checks ends when they pass without it.
+- Each reply is made at most once, also when the Hub, the host or the publisher
+  stops at any point. It carries a hidden mark by which the publisher finds it
+  again.
+
+After five rounds, or after two in a row that left the head as it was, the Hub
+offers no more and [Work](#follow-the-work) says that a person takes over. A
+round counts once it was claimed, also when its host stopped. A commit that
+someone else pushes lifts the second limit.
+
+A round replies and leaves the threads open. It also resolves the threads it
+fixed in each repository that `resolveThreads` in `publisher.json` names:
+
+```json
+{
+  "repositories": ["acme/app"],
+  "resolveThreads": ["acme/app"],
+  "tokenFile": "/home/builder/.jig/forge-token",
+  "committer": { "name": "Builder", "email": "builder@example.com" }
+}
+```
+
+A thread that somebody wrote to meanwhile stays open. When a reply is refused,
+the attempt ends as `failed` and keeps what the agent proposed, as above.
+
+The host carries out rounds only for a branch that the publisher named, and the
+Hub offers them only while exactly one host is enrolled. It does not repair a
+conflict with the base branch.
+
 ## Let a viewer in
 
 A person, a command line or a service sees nothing until an administrator
@@ -635,6 +712,14 @@ the identity as the front reports it. A service is `service:` and a name of
 your choice; it only reads, whatever its scope says. The Hub lists a viewer by
 this name and by its principal ID, which has no special characters: `@` appears
 there as `:40`. The commands take the name.
+
+Grant `work.merge` explicitly to a human by adding it to `capabilities` and
+setting `forgeLogin` in the scope file to their GitHub login. The login is
+recorded with the grant. Upgrade dashboard readers before granting the new
+capability. Existing grants keep their original capabilities on upgrade. When
+adding the capability to an existing grant, include all the scope values the
+person should keep. CLI and MCP
+tokens cannot take the merge capability.
 
 | On the server | What it does |
 | --- | --- |
@@ -697,7 +782,7 @@ more than 2,000 open items, the Hub answers a filter or an order with
 | `state` | The work |
 | --- | --- |
 | `queued` | Has a pending offer that has not expired. The Hub still checks the host and the evidence when the offer is claimed. |
-| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`. With `stopped` or `hold` in `blockerKinds`, the attempt was asked to end and its host has not confirmed it. |
+| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`; on a pull request it is the number of the [repair round](#repair-the-pull-request), and `reason` says "Repairing". With `stopped` or `hold` in `blockerKinds`, the attempt was asked to end and its host has not confirmed it. |
 | `checking` | Has an attempt without a result whose lease has ended. |
 | `waiting` | Is on hold, has no open offer, or waits after its last attempt. With `human-decision` in `blockerKinds`, the result of a live attempt waits for the approval of the host's owner. |
 | `blocked` | Has no attempts left. |
@@ -1074,8 +1159,9 @@ refusal.
 - An issue that moves to another visible team leaves a `stale-unverified` row
   in the old team. The Hub reads it again every hour, and only a scan that finds
   the issue in no visible team removes it.
-- The last page of a scan marks every row it missed in one transaction, however
-  many there are.
+- One write settles at most 200 of the rows a whole scan missed. The rest
+  follow right after it, so a page read in between can still show some of them
+  as current.
 
 The [installed walkthrough](../../tools/packages/hub-sources-program.test.ts)
 sends signed, forged and repeated deliveries to the installed Hub, ends it
@@ -1086,6 +1172,136 @@ HTTP to a running Hub over real storage. The
 [fact](../../tools/packages/hub-source-facts.test.ts) and
 [scan](../../tools/packages/hub-inventory-scan.test.ts) suites script what the
 sources answer.
+
+## Private connectors
+
+Some sources cannot send webhooks to the Hub, or cannot be reached from it. A
+[private connector](../integration/README.md) runs beside such a source and
+reports what it reads there. A report is a hint, like a webhook: it never
+authorizes work, and it never overrides what the Hub has read itself. Where the
+Hub can read the source, a report makes it do so. Where it cannot, the item
+shows what the connector said, marked as unconfirmed.
+
+### Enrolling a connector
+
+A connector joins as any host does, with a role and a scope of its own. The
+scope names each source, what the connector may say about it and nothing else:
+
+```json
+{
+  "repositories": [],
+  "queues": [],
+  "sourceBindings": [
+    {
+      "sourceInstanceId": "tracker.example",
+      "scope": "engineering",
+      "factFamilies": ["tracker", "inventory"],
+      "trackerFactFamilies": ["issue-state", "assignee", "labels", "links"]
+    },
+    {
+      "sourceInstanceId": "forge.example",
+      "scope": "acme/app",
+      "factFamilies": ["forge", "ci"],
+      "ciProviders": ["buildkite"]
+    }
+  ]
+}
+```
+
+```sh
+bun --no-env-file --no-install main.js join --hub https://hub.example \
+  --instance hub --fingerprint "sha256:<hub key fingerprint>" \
+  --role integration --scope scope.json --label connector
+```
+
+- **`scope`** is the repository's present `owner/name`, or the namespace the
+  Hub keeps the tracker's issues under: the team ID for Linear, the repository
+  ID for GitHub issues.
+- **`inventory`** lets the connector list a whole scope, next to the family it
+  lists.
+- **One connector for each source.** The Hub refuses a join or a grant with
+  `host-conflict` when another enrolled connector already reports the same
+  facts of the same scope. Revoke that one first, or change its grant.
+- **The credential reaches nothing else.** A work claim, an effect, a launch or
+  a write to a source is refused with `outside-scope`.
+
+`grant hub.json <host> --scope <file>` changes what it may report, and takes
+effect for a batch that is already on its way: the Hub checks the grant again
+in the transaction that stores the batch, and refuses it with `grant-stale`.
+
+### Configuring connectors
+
+Enrolling is enough for a tracker. `connectors` in `hub.json` names what else
+the Hub has to know. The whole part and each of its fields are optional:
+
+```json
+"connectors": {
+  "repositories": [
+    {
+      "sourceInstanceId": "forge.example",
+      "repositoryId": "1001",
+      "name": "acme/app",
+      "formerNames": ["acme/old-app"]
+    }
+  ],
+  "snapshotKeys": [
+    {
+      "providerId": "tracker-vendor",
+      "sourceInstanceId": "tracker.example",
+      "publicKey": "<Ed25519 public key, base64url>"
+    }
+  ]
+}
+```
+
+- **`repositories`** gives the stable ID of each repository that only a
+  connector reads. Reports about one the Hub does not know are refused. Those
+  under `sources.github` are known already as `github.com` and are not repeated.
+  A report may still use one of the `formerNames`. A grant may not.
+- **`snapshotKeys`** pins the key of a provider that signs whole inventories. It
+  is a public key, so it stands in the file itself.
+
+### What a connector's request does
+
+`createSourceIntakeHandlers` and `createInventoryIntakeHandlers` serve the host
+listener. Every request is one transaction of the recovered storage, which
+keeps the complete reply under the host's ID and the request's key. So a
+connector that was killed before it saw the reply sends the same request again
+and gets the same reply, also from the Hub's next process. The same key with
+other content is refused with `key-reused`. A new signing key changes nothing
+about this.
+
+The first report of an approved source [adds its partition](#adding-a-partition).
+After a report is stored, the work partition hears of it, and the
+[schedule](#what-the-hub-schedules) reads the item if the Hub reads that source.
+Webhooks and reports wake the same reader, so those that arrive together lead to
+one read.
+
+A connector's inventory has the rules of the Hub's own
+[scan](#finding-deleted-items), with a boundary the Hub issues for 15 minutes.
+A missing page or an expired boundary changes no row, and a repeated request
+for the boundary returns the first one with its first expiry. When the last
+page has arrived, the rows the scan missed are marked unverified, up to 200 in
+one write and the rest right after it or at the next start. A scan that began
+before another one of the same scope and ended after it changes no row. A row
+is removed only in one of two ways:
+
+- The Hub reads the item itself and finds it absent. It asks about the missed
+  rows when the scan ends, and every five minutes while the boundary lives about
+  those it could not read. A later whole scan of the scope ends this.
+- The last page carries a snapshot of the whole scope, taken after the scan began
+  and signed with a key in `snapshotKeys`. The provider's clock must not be
+  behind the Hub's, or the Hub refuses the snapshot.
+
+Without either, the rows stay marked for a person to settle.
+
+The [connector suite](../../tools/packages/hub-connector.test.ts) sends signed
+requests of an enrolled connector to a running Hub. The
+[restart suite](../../tools/packages/integration-hub.test.ts) kills the
+installed poller on either side of the reply of a Hub in the test process. The
+[installed walkthrough](../../tools/packages/hub-connector-program.test.ts)
+runs the installed Hub on PostgreSQL and sends it requests through the poller's
+transport, without the poller itself.
 
 ## Independent Hub recovery log
 
@@ -1425,9 +1641,11 @@ for them:
 
 An effect with a proven outcome frees its targets, so one attempt can launch,
 push and then open its pull request. A reservation that expires unconsumed
-frees them too. The Hub refuses every other kind of effect for now. Each
-attempt gets one launch and one opened pull request, and the same applied
-effect is never reserved again. A pull request needs a settled push of its
+frees them too. Each first attempt gets one launch and one opened pull request,
+and the same applied effect is never reserved again. A repair round gets one
+launch, one push to the branch of its pull request and one reply to each thread
+it was offered, which it may also resolve after the reply. The Hub refuses
+every other kind of effect. A pull request needs a settled push of its
 branch. Its proof names the repository, both branches and the head commit, and
 the Hub compares them with the reservation and that push. An attempt pushes to, and opens a pull request
 from, only a branch that it claimed. The Hub does not yet store the repository

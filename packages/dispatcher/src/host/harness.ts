@@ -4,16 +4,22 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
+  type CiProposedReply,
+  type CiRepairOrder,
+  isCiProposedReply,
   isErrorEnvelope,
   isHarnessHandshakeReply,
   isPickupProposedReply,
+  isReviewProposedReply,
   isWorkerEvidenceRefreshRequest,
   isWorkerRefusedReply,
   type PickupExecuteOrder,
   type PickupProposedReply,
+  type ReviewProposedReply,
+  type ReviewRespondOrder,
   type WorkerCancelNotice,
 } from "@jig/protocol/contract";
-import { randomId } from "../enrollment/hub-client.ts";
+import { randomId } from "@jig/protocol/hub-client";
 import {
   nameProcess,
   type ProcessName,
@@ -34,15 +40,26 @@ export interface HarnessRelease {
   readonly packageDigest: string;
 }
 
-type Order = PickupExecuteOrder["payload"];
+/** The orders this host gives. */
+export type Order = Pick<
+  PickupExecuteOrder | ReviewRespondOrder | CiRepairOrder,
+  "kind" | "payload"
+>;
+export type Workflow = "pickup" | "review.respond" | "ci.repair";
+type Attempted = Pick<Order["payload"], "workId" | "attempt">;
 export type CancelReason = WorkerCancelNotice["payload"]["reason"];
-export type Delivery = Order["snapshot"];
+export type Delivery = Order["payload"]["snapshot"];
+export type Proposal = (
+  | PickupProposedReply
+  | ReviewProposedReply
+  | CiProposedReply
+)["payload"];
 
 /** What came of an order. */
 export type Answer =
   | {
       readonly kind: "proposed";
-      readonly proposal: PickupProposedReply["payload"];
+      readonly proposal: Proposal;
     }
   | { readonly kind: "refused"; readonly code: string; readonly reason: string }
   /** The session ended without a word. */
@@ -134,9 +151,14 @@ export async function startHarness(
     return id;
   }
 
+  const isProposal = (frame: unknown, { kind }: Order) =>
+    (kind === "pickup.execute" && isPickupProposedReply(frame)) ||
+    (kind === "review.respond" && isReviewProposedReply(frame)) ||
+    (kind === "ci.repair" && isCiProposedReply(frame));
+
   /** Answer the harness's question for what the snapshot says now. */
   async function refreshed(
-    { workId, attempt }: Order,
+    { workId, attempt }: Attempted,
     refresh: () => Promise<Delivery>,
     asked: string,
   ) {
@@ -155,14 +177,14 @@ export async function startHarness(
     order: Order,
     refresh: () => Promise<Delivery>,
   ): Promise<Answer> {
-    const { workId, attempt } = order;
+    const { workId, attempt } = order.payload;
     for (;;) {
       const frame = await next();
       if (frame === undefined) return { kind: "ended" };
       if (isWorkerEvidenceRefreshRequest(frame)) {
-        await refreshed(order, refresh, frame.id);
-      } else if (isPickupProposedReply(frame)) {
-        const { payload } = frame;
+        await refreshed(order.payload, refresh, frame.id);
+      } else if (isProposal(frame, order)) {
+        const { payload } = frame as { payload: Proposal };
         if (payload.workId === workId && payload.attempt === attempt)
           return { kind: "proposed", proposal: payload };
       } else if (isWorkerRefusedReply(frame) || isErrorEnvelope(frame)) {
@@ -177,7 +199,7 @@ export async function startHarness(
     name,
 
     /** Why this harness may not run the host's orders, or undefined. */
-    async handshake(workflow: "pickup"): Promise<string | undefined> {
+    async handshake(workflow: Workflow): Promise<string | undefined> {
       send("harness.handshake", {
         expectedManifestDigest: release.manifestDigest,
         expectedPackageDigest: release.packageDigest,
@@ -199,12 +221,16 @@ export async function startHarness(
 
     /** Hand over the one order of the session. From here an agent may run. */
     run(order: Order, refresh: () => Promise<Delivery>): Promise<Answer> {
-      send("pickup.execute", order);
+      send(order.kind, order.payload);
       return answer(order, refresh);
     },
 
     /** Ask the harness to end its agent. `end` waits for that. */
-    cancel({ workId, attempt }: Order, reason: CancelReason, nowMs: number) {
+    cancel(
+      { workId, attempt }: Attempted,
+      reason: CancelReason,
+      nowMs: number,
+    ) {
       send("worker.cancel", {
         workId,
         attempt,
@@ -242,11 +268,12 @@ export type HarnessSession = Awaited<ReturnType<typeof startHarness>>;
 export async function incompatibility(
   release: HarnessRelease,
   cwd: string,
+  workflow: Workflow,
   signIn?: Readonly<Record<string, string>>,
 ): Promise<string | undefined> {
   try {
     const session = await startHarness(release, cwd, signIn);
-    const reason = await session.handshake("pickup");
+    const reason = await session.handshake(workflow);
     await session.end();
     return reason;
   } catch (error) {

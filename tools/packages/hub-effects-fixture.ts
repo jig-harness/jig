@@ -34,11 +34,9 @@ import {
 import {
   createHubClient,
   type HostSigner,
-} from "../../packages/dispatcher/src/enrollment/hub-client.ts";
-import {
-  type Enrollment,
-  openEnrollmentState,
-} from "../../packages/dispatcher/src/enrollment/state.ts";
+} from "../../packages/protocol/src/hub-client.ts";
+import type { Enrollment } from "../../packages/protocol/src/enrollment-file.ts";
+import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
 import {
   assignment,
@@ -50,6 +48,8 @@ import {
   enrollmentScratch,
   openHost,
   openHub,
+  request,
+  scope,
   type TestHub,
 } from "./hub-enrollment-fixture.ts";
 
@@ -215,11 +215,7 @@ export function openLedger(
     join(directory, "guard", "handed-over"),
     { instanceId, hostId },
   );
-  const client = createHubClient(
-    enrollment,
-    { now, sleep: () => Promise.resolve() },
-    enrollment.recoveryEpoch,
-  );
+  const client = createHubClient(enrollment, { now }, enrollment.recoveryEpoch);
   const signer = signerOf(enrollment);
   const hub = hubEffects(client, () => signer);
   const ledger = effectLedger({
@@ -327,7 +323,8 @@ export async function attemptOnHub({
   realTime = false,
   recovery,
   repositories,
-}: { realTime?: boolean } & Pick<
+  workId,
+}: { realTime?: boolean; workId?: string } & Pick<
   NonNullable<Parameters<typeof openHub>[2]>,
   "recovery" | "repositories"
 > = {}) {
@@ -345,8 +342,16 @@ export async function attemptOnHub({
     },
   });
   const host = openHost(scratch, hub);
-  const enrollment = await host.join();
-  const lease = await claimed(hub, enrollment, scratch.clock.now());
+  const enrollment = await host.join(
+    repositories && {
+      ...request,
+      scope: {
+        ...scope,
+        repositories: repositories.map(({ repoId }) => repoId),
+      },
+    },
+  );
+  const lease = await claimed(hub, enrollment, scratch.clock.now(), workId);
   recordProposal(hub, lease);
   const directory = join(scratch.directory, "host");
   return {

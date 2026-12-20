@@ -266,6 +266,35 @@ export function scopeFits(
     : !scope.integrationNamespaces?.length && !scope.sourceBindings?.length;
 }
 
+/** The sources a scope reports about, one key for each family of facts. */
+const reportedSources = ({ sourceBindings = [] }: HostScope) =>
+  sourceBindings.flatMap(({ sourceInstanceId, scope, factFamilies }) =>
+    factFamilies
+      .filter((family) => family !== "inventory")
+      .map((family) => canonicalJson([sourceInstanceId, scope, family])),
+  );
+
+/** Whether another live connector already reports a source of this scope. One
+ * source has one connector, so two can never disagree about its order. */
+export function sourceIsReported(
+  tx: Queries,
+  hostId: string,
+  scope: HostScope,
+  nowMs: number,
+): boolean {
+  const wanted = new Set(reportedSources(scope));
+  return (
+    wanted.size > 0 &&
+    readEnrollments(tx).some(
+      (other) =>
+        other.hostId !== hostId &&
+        other.status === "active" &&
+        other.grantExpiresAtMs > nowMs &&
+        reportedSources(other.scope).some((source) => wanted.has(source)),
+    )
+  );
+}
+
 const namespaced = (kind: string, values: readonly string[] = []) =>
   values.map((value) => `${kind}:${value}`);
 

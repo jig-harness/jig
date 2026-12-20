@@ -17,19 +17,23 @@ import { join } from "node:path";
 import type {
   HostClock,
   HubPin,
-} from "../../packages/dispatcher/src/enrollment/hub-client.ts";
+} from "../../packages/protocol/src/hub-client.ts";
 import {
   joinHub,
   type JoinRequest,
 } from "../../packages/dispatcher/src/enrollment/join.ts";
 import { hostLifecycle } from "../../packages/dispatcher/src/enrollment/lifecycle.ts";
+import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
+import type { Enrollment } from "../../packages/protocol/src/enrollment-file.ts";
+import { createSystemClock } from "../../packages/hub/src/adapters/system-clock.ts";
 import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
-import {
-  type Enrollment,
-  openEnrollmentState,
-} from "../../packages/dispatcher/src/enrollment/state.ts";
 import type { HubIdentityOptions } from "../../packages/hub/src/identity/context.ts";
 import { createHubIdentity } from "../../packages/hub/src/identity/index.ts";
+import type { IntakeDefect } from "../../packages/hub/src/intake/index.ts";
+import {
+  type ConnectorIntakeOptions,
+  connectConnectors,
+} from "../../packages/hub/src/program/connectors.ts";
 import { hostFeed } from "../../packages/hub/src/offers/feed.ts";
 import {
   EMPTY_RECOVERY_CHECKPOINT,
@@ -39,6 +43,7 @@ import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
 import type { HubHandler } from "../../packages/hub/src/server/types.ts";
 import {
   type HubRecoveryOptions,
+  type RecoveredHubStorage,
   recoverHubStorage,
 } from "../../packages/hub/src/storage/index.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
@@ -116,6 +121,10 @@ export async function openHub(
     /** Overrides the live feed when a test scripts offer delivery. */
     readonly feed?: HubHandler;
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
+    /** What the configuration says about connectors, and the Hub's readers. */
+    readonly connectors?: Partial<
+      Pick<ConnectorIntakeOptions, "config" | "sources" | "clock">
+    >;
     /** The repositories bound to this Hub. */
     readonly repositories?: WorkReadOptions["repositories"];
     /** What the Hub reads of GitHub when an owner decides an effect. */
@@ -178,6 +187,15 @@ export async function openHub(
     };
     const identity = await createHubIdentity(identityOptions);
     const hostOffers = hostFeed(identityOptions);
+    const defects: IntakeDefect[] = [];
+    const connectors = connectConnectors({
+      config: { repositories: [], snapshotKeys: [] },
+      sources: undefined,
+      clock: { ...createSystemClock(), wallMs: scratch.clock.now },
+      ...options.connectors,
+      storage: hub,
+      onDefect: (defect) => defects.push(defect),
+    });
     const views = {
       hub,
       viewers: identity.viewers,
@@ -220,6 +238,7 @@ export async function openHub(
         host: {
           ...identity.handlers.host,
           ...hostOffers.handlers,
+          ...connectors.handlers,
           ...(options.feed ? { "host.feed": options.feed } : {}),
         },
         feed: { ...identity.handlers.feed, ...viewReads },
@@ -231,7 +250,16 @@ export async function openHub(
       now: scratch.clock.now,
     });
     assert(started.ok, JSON.stringify(started));
-    return { hub, identity, hostOffers, feed, server: started.value };
+    const notices = connectors.start();
+    return {
+      hub,
+      identity,
+      hostOffers,
+      feed,
+      server: started.value,
+      notices,
+      defects,
+    };
   }
 
   let running = await start();
@@ -239,13 +267,15 @@ export async function openHub(
     running.hostOffers.stop();
     running.feed[Symbol.dispose]();
     await running.server.stop(1_000);
+    await running.notices[Symbol.asyncDispose]();
+    assert.deepEqual(running.defects, []);
     if (options.recovery) await running.hub.stop();
     else running.hub[Symbol.dispose]();
   }
   return {
     config,
     anchor,
-    get hub() {
+    get hub(): RecoveredHubStorage {
       return running.hub;
     },
     get admin() {

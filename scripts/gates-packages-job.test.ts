@@ -385,6 +385,10 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
       "take signed deliveries on the installed Hub, read their items and hold what it cannot read",
     ],
     [
+      "hub-connector-program.test.ts",
+      "take an enrolled connector's reports on the installed Hub, and nothing its grant does not cover",
+    ],
+    [
       "hub-dispatch-program.test.ts",
       "offer one issue to the enrolled host on the installed Hub, also after a restart",
     ],
@@ -399,6 +403,14 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
     [
       "first-run.test.ts",
       "do nothing twice when the Hub, the dispatcher or the harness is killed",
+    ],
+    [
+      "repair-rounds.test.ts",
+      "answer a review and repair the checks, one bounded round after the other",
+    ],
+    [
+      "repair-rounds.test.ts",
+      "repair a pull request once when the Hub or the dispatcher is killed",
     ],
     [
       "hub-merge-readiness.test.ts",

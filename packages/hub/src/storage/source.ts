@@ -483,6 +483,7 @@ export function comparePriorObservation(
       ELSE 0 END AS same_content
     FROM observation
     WHERE p=${partition} AND source=${input.kind} AND revision>=${sourceRevision}
+      AND event_id IN (${key},${legacyKey},${entity},${legacyEntity})
       AND (event_id=${key} OR (binding=${target} AND (
         event_id=${legacyKey} OR ((event_id=${entity} OR event_id=${legacyEntity})
           AND CASE WHEN json_valid(details) THEN json_extract(details,'$.trust') END=${trust}))))
@@ -527,6 +528,17 @@ export function sourceOperations<Result>(
   commit = commitObservation,
 ) {
   return {
+    /** Every repository and tracker this Hub keeps, whoever reports it now. */
+    sourcePartitions(): readonly string[] {
+      return readQuery(() =>
+        db
+          .all<{ p: string }>(
+            sql`SELECT p FROM partition_head WHERE kind IN ('repo','tracker') ORDER BY p`,
+          )
+          .map(({ p }) => storedIdentifier(p)),
+      );
+    },
+
     nextSourceInvalidation(partition: string): SourcePosition | undefined {
       const p = checkSourcePartition(partition);
       return readQuery(() => {

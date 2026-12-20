@@ -392,11 +392,11 @@ for both kinds.
 
 ### Intake quota
 
-Each integration credential may send 120 reports a minute and 64 MiB of
-report bodies an hour, counted together across `OP-SRC-05` through
-`OP-SRC-07`. Past either limit the Hub answers `rate-limited` with the
+Each integration credential may send 120 requests a minute and 64 MiB of
+request bodies an hour, counted together across `OP-SRC-05` through
+`OP-SRC-08`. Past either limit the Hub answers `rate-limited` with the
 `retryMs` to the next minute or hour, records nothing and does not count the
-refused report. The connector keeps the page and sends it again. The Hub
+refused request. The connector keeps the page and sends it again. The Hub
 counts in memory, so a restart begins a new allowance.
 
 The quota is also the growth bound of ordinary observations, which the Hub
@@ -553,7 +553,8 @@ authority and does not change [delegated merge admission](../../docs/adr/ADR-003
        providerSignature }`. Here
        `pageChainDigest = sha256(page1Digest || ... || pageNDigest)`
        (each `pageKDigest = sha256(RFC 8785({ scanBoundaryId, pageSeq: K,
-       presentIds }))`) and `providerSignature` signs the exact `RFC 8785`
+       presentIds }))`, and the digests are joined in their
+       `sha256:<64 hex>` form) and `providerSignature` signs the exact `RFC 8785`
        canonical JSON bytes of `{ baselineEvidenceRevision,
        completenessScope: "full-scope-complete", generatedAtMs,
        pageChainDigest, providerId, scanBoundaryId, scope, sourceInstanceId,
@@ -691,7 +692,7 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Hub instance / Subject:** Listener-bound `instanceId` · authenticated viewer session or scoped token
 - **Permission:** Valid front header (`feed`), short-lived scoped viewer token (`feed`), or `__Host-jig_session` cookie (`auth`)
 - **Preconditions:** Caller supplies `clientKind` (`browser | cli | mcp`), `protocolVersions[]`, and optional `packageDigest`
-- **State transition / Durable decision point:** Read-only grant lookup returning `viewer.hello` with `instanceId`, `principalId`, `principalKind` (`human | service`), `fleetScope` (4-tier host visibility: `none` at cutover, `owned` at cutover for the individual's own hosts, `team-scoped` reserved for the post-cutover hierarchical teams extension covering team-member hosts plus shared team pool hosts without private workstation paths or host takeover controls, and `all` at cutover for fleet administrators), `capabilities[]` (closed subset of `["work.read", "health.read", "fleet.read", "work.operate", "fleet.admin"]`, where `"fleet.admin"` is strictly separate from `"work.operate"`, `"work.read"`, `"health.read"` and `"fleet.read"` and is required—alongside `Origin` + `X-Jig-Csrf` on browser writes, `idempotencyKey` and immutable audit logging—for central host configuration `OP-EXT-18` and host ownership/team reassignment `OP-EXT-19`, never granted to `"work.operate"` or read-only team managers), `scopeDigest`, `grantRevision`, `grantExpiresAtMs`, optional `manifestDigest`, `serverTimeMs` and (for browser sessions on `feed`/`auth`) `csrfToken`
+- **State transition / Durable decision point:** Read-only grant lookup returning `viewer.hello` with `instanceId`, `principalId`, `principalKind` (`human | service`), `fleetScope` (4-tier host visibility: `none` at cutover, `owned` at cutover for the individual's own hosts, `team-scoped` reserved for the post-cutover hierarchical teams extension covering team-member hosts plus shared team pool hosts without private workstation paths or host takeover controls, and `all` at cutover for fleet administrators), `capabilities[]` (closed subset of `["work.read", "health.read", "fleet.read", "work.operate", "fleet.admin", "work.merge"]`, where `"work.merge"` is a separate grant that requires a recorded forge login and is returned only to the human’s dashboard session, and `"fleet.admin"` is strictly separate from `"work.operate"`, `"work.read"`, `"health.read"` and `"fleet.read"` and is required—alongside `Origin` + `X-Jig-Csrf` on browser writes, `idempotencyKey` and immutable audit logging—for central host configuration `OP-EXT-18` and host ownership/team reassignment `OP-EXT-19`, never granted to `"work.operate"` or read-only team managers), `scopeDigest`, `grantRevision`, `grantExpiresAtMs`, optional `manifestDigest`, `serverTimeMs` and (for browser sessions on `feed`/`auth`) `csrfToken`
 - **Allowed effects:** Initializes client state, clock-offset calculation (`serverTimeMs`), CSRF token and capability gating; rejects incompatible versions before any feed read
 - **Transport / Route & Proof:** `POST /feed/hello` on `feed`/`auth` · Front header, scoped bearer token, or session cookie
 - **Limits, Timeouts & Retries:** Body max 16 KiB; 2s deadline; safe idempotent retry

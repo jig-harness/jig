@@ -1,4 +1,4 @@
-/** Resource collection's scheduled job, on the shared scheduler code (`runtime/scheduler.ts`). */
+/** Resource collection's scheduled job, on the shared scheduler code (`scheduler/scheduler.ts`). */
 import type { JobSpec } from "./scheduler/job-spec.ts";
 import { stateRoot as gcStateRoot } from "./receipts.ts";
 
