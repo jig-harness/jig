@@ -126,9 +126,9 @@ export interface AntigravityReadOnlySettings {
 }
 
 /**
- * What the host hands the harness process of one attempt, as the JSON value of
- * `JIG_ANTIGRAVITY_ADMISSION`. The harness starts nothing on the seat for an
- * order this record does not name, or whose deadline the grant does not cover.
+ * What the host admitted for one attempt: the receipt of the fixture
+ * admission path. The harness does not read it; it runs a managed order on
+ * the runner the dispatcher's configuration names and the sign-in it is given.
  */
 interface AntigravityAdmissionRecord {
   readonly schema: "jig-antigravity-admission/v1";

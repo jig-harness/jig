@@ -12,7 +12,7 @@ import { publisherMergeCycle } from "../publisher/merge-send.ts";
 import { createPublisher } from "../publisher/publish.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import { hubResults } from "../publisher/results.ts";
-import { readSettings, readToken } from "../publisher/settings.ts";
+import { readSettings, storedToken } from "../publisher/settings.ts";
 import type { Finished, HostPorts } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
 import type { HostHub } from "./hub.ts";
@@ -90,7 +90,7 @@ export function hostEffects(
 ): Effects {
   const { instance: instanceId, state } = config;
   const settings = readSettings(config.publisherFile);
-  readToken(settings.tokenFile);
+  storedToken(settings.tokenFile);
   if (settings.dashboardApproval) hub.enablePublicationEvents();
   const decisions = new Map<string, WorkPublicationApprovedEvent>();
   const keyOf = ({ workId, attempt }: { workId: string; attempt: number }) =>
