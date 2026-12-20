@@ -30,7 +30,7 @@ function missingCheckGh(path: string): Gh {
   };
 }
 
-test("a missing required job waits for its workflow, then fails without holding later tags", () => {
+test("a missing required job waits for its workflow, then fails without holding later tags", async () => {
   const workflow = ".github/workflows/verify.yml";
   const root = repository({
     "CHANGELOG.md": changelog("1.2.0"),
@@ -135,7 +135,7 @@ test("a missing required job waits for its workflow, then fails without holding 
       detail: expect.stringContaining("never reported"),
     },
   ]);
-  const report = captured(() =>
+  const report = await captured(() =>
     runStatus(root, true, env(), host, () => new Set(["v1.2.0"])),
   );
   expect(report.code).toBe(1);

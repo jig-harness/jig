@@ -2,6 +2,7 @@
 // publication, through the transport that sends it, is proven again against
 // the strict fake GitHub, and nothing is sent once the target became managed
 // after the run started.
+
 import {
   afterAll,
   afterEach,
@@ -21,6 +22,7 @@ import {
 } from "../../../packages/harness/src/local/admission.ts";
 import { unmanagedGuard } from "../../../packages/harness/src/local/publication.ts";
 import { git } from "../../plugin/artifact.ts";
+import { hostingFor } from "../../../plugin/shared/changelog/hosting.ts";
 import { githubFetchTransport } from "../../../plugin/shared/outbound/github-fetch.ts";
 import {
   commandPublication,
@@ -220,6 +222,15 @@ const STEPS: Record<string, () => Promise<boolean>> = {
     });
     return sent.length > 0;
   },
+  "a workflow run started again": async () => {
+    const sent: string[][] = [];
+    const gh = (args: string[]) => {
+      sent.push(args);
+      return "";
+    };
+    await hostingFor(dir, gh)?.rerun(7);
+    return sent.length > 0;
+  },
   "a write to a store that is no repository": async () =>
     (await publicationRefusal({
       system: "notion",
@@ -318,6 +329,14 @@ describe("what the publication writes to is proven, not only the checkout", () =
       ).toMatch(REFUSED);
   });
 
+  test("the repository gh is told to use in the whole environment", async () => {
+    await other();
+    install({ GH_REPO: "acme/other" });
+    expect(await runs(["gh", "pr", "comment", "3"])).toMatch(REFUSED);
+    const route = "repos/{owner}/{repo}/pulls/3";
+    expect(await runs(["gh", "api", "-XPATCH", route])).toMatch(REFUSED);
+  });
+
   test("the tree a drive names", async () => {
     await other();
     install({
@@ -348,6 +367,61 @@ describe("what the publication writes to is proven, not only the checkout", () =
   });
 });
 
+describe("a write is told from a read as gh tells it", () => {
+  for (const argv of [
+    ["gh", "api", "-iXDELETE", "repos/acme/app/issues/1"],
+    ["gh", "api", "-X", "GET", "-X", "POST", "repos/acme/app/issues"],
+    ["gh", "issue", "comment", "5", "--body", "--help"],
+  ])
+    test(argv.join(" "), async () => {
+      install();
+      becomesManaged();
+      expect(await runs(argv)).toMatch(/^authority-unverified: /);
+    });
+});
+
+describe("the guard and the run it lets through", () => {
+  test("the caller's own last check runs after the proof and can stop the start", async () => {
+    install();
+    let proven = 0;
+    const started: string[][] = [];
+    const run = guardedRunner(
+      (argv: string[], _options: { beforeStart?: () => Promise<void> }) => {
+        started.push(argv);
+        return Promise.resolve("sent");
+      },
+      ({ reason }) => reason,
+    );
+    const beforeStart = () => {
+      proven = estate.calls.length;
+      return Promise.reject(new Error("superseded"));
+    };
+    await expect(run(["git", "push"], { beforeStart })).rejects.toThrow(
+      "superseded",
+    );
+    expect(proven).toBeGreaterThan(0);
+    expect(started).toEqual([]);
+  });
+
+  test("the proof's time counts against the run's deadline", async () => {
+    install();
+    const given: (number | undefined)[] = [];
+    const run = guardedRunner(
+      (_argv: string[], { timeoutSec }: { timeoutSec?: number }) => {
+        given.push(timeoutSec);
+        return Promise.resolve("sent");
+      },
+      ({ reason }) => reason,
+    );
+    expect(await run(["git", "push"], { timeoutSec: 20 })).toBe("sent");
+    expect(given[0]).toBeLessThan(20);
+    expect(await run(["git", "push"], { timeoutSec: 0.0001 })).toContain(
+      "took all the time it had",
+    );
+    expect(given).toHaveLength(1);
+  });
+});
+
 describe("what cannot be told is refused", () => {
   const REFUSED = /^authority-unverified: /;
 
@@ -358,6 +432,16 @@ describe("what cannot be told is refused", () => {
       ["gh", "api", "graphql", "--input", "body.json"],
       ["git", "-c", "remote.origin.url=https://x.example/a/b", "push"],
       ["git", "push", "/srv/mirror.git"],
+      ["gh", "api", "repositories/1002/issues/3/comments", "-f", "body=x"],
+      [
+        "gh",
+        "api",
+        "graphql",
+        "-f",
+        `query=${MUTATION.replaceAll("$id", "$t")}`,
+        "-f",
+        "t=PRRT_9",
+      ],
     ])
       expect(await runs(argv)).toMatch(REFUSED);
   });

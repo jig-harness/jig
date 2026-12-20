@@ -137,9 +137,9 @@ export class NotionApi {
     body?: unknown,
     { read = method === "GET" }: { read?: boolean } = {},
   ): Promise<Record<string, unknown>> {
-    if (!read) await assertPublishable(method);
     let failure = "";
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      if (!read) await assertPublishable(method);
       const { response, text } = await this.attempt(method, path, body);
       if (response.ok) return jsonObject(text, `${method} ${path}`);
       failure = refusal(response.status, errorMessage(text), method, path);

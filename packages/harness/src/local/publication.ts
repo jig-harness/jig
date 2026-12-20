@@ -143,7 +143,14 @@ class Publisher {
     const cwd = resolve(this.#at.place.caller.cwd, act.cwd ?? ".");
     const admission = this.#at.admission(installed, cwd, env);
     if (!admission.ok) return admission;
-    const named = await this.#namedBy(act, admission.value);
+    // gh takes its repository from GH_REPO wherever a command names none.
+    const told = env[NAMES_REPOSITORY];
+    const named = await this.#namedBy(
+      told === undefined || told === ""
+        ? act
+        : { ...act, repositories: [...act.repositories, told] },
+      admission.value,
+    );
     if (!named.ok) return named;
     const seen = () =>
       targetsOf(act, named.value, installed.record.programs.git, cwd, env);

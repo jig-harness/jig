@@ -14,6 +14,7 @@
  * loads it.
  */
 import { failed, type Failure } from "../outcome.ts";
+import { currentMs } from "../time.ts";
 import { apiRoute } from "./gh-route.ts";
 import { writesOrStreams } from "./graphql-document.ts";
 
@@ -60,9 +61,10 @@ export async function publicationRefusal(
   try {
     return await guard(publication);
   } catch (error) {
+    const fault = error instanceof Error ? error.name : typeof error;
     return failed(
       AUTHORITY_UNVERIFIED,
-      `${AUTHORITY_UNVERIFIED}: ${publication.act} was not sent, because whether it may be could not be established`,
+      `${AUTHORITY_UNVERIFIED}: ${publication.act} was not sent, because proving its target failed with an unexpected ${fault}`,
       error,
     ).failure;
   }
@@ -184,7 +186,14 @@ export function graphqlPublication(
   about: Pick<Publication, "system" | "act" | "repositories">,
 ): Publication | null {
   if (!writesOrStreams(document)) return null;
-  return { ...about, nodes: [...nodesIn(variables), ...inlineNodes(document)] };
+  const nodes = [...nodesIn(variables), ...inlineNodes(document)];
+  return {
+    ...about,
+    nodes,
+    ...(nodes.length + about.repositories.length === 0
+      ? { unreadable: "nothing in it says what it writes to" }
+      : {}),
+  };
 }
 
 /** What a `gh api graphql` run publishes, its document read from the fields or the input. */
@@ -255,20 +264,26 @@ function ghSubcommand(
   };
 }
 
+/** The method a `gh api` run uses: gh takes the last one given. */
+function lastMethod(args: readonly string[]): string | undefined {
+  const at = args.findLastIndex((arg) => /^(?:-X|--method(?:=|$))/.test(arg));
+  return at === -1 ? undefined : flagValue(args.slice(at), ["-X", "--method"]);
+}
+
 /** What a `gh api` run publishes, or `null` for one that only reads. */
 function ghApi(
-  args: readonly string[],
+  given: readonly string[],
   stdin: string | undefined,
   repositories: readonly string[],
 ): Publication | null {
-  const route = apiRoute(args);
+  const route = apiRoute(given);
+  // `-i` takes no value, so gh reads what follows it as the next short option.
+  const args = given.map((arg) => arg.replace(/^-i(?=.)/, "-"));
   if (route === "graphql") return ghGraphql(args, stdin, repositories);
   // gh sends a POST when fields or a body are given without a method.
   const sends =
     fieldsOf(args).length > 0 || flagValue(args, ["--input"]) !== undefined;
-  const method = (
-    flagValue(args, ["-X", "--method"]) ?? (sends ? "POST" : "GET")
-  ).toUpperCase();
+  const method = (lastMethod(args) ?? (sends ? "POST" : "GET")).toUpperCase();
   return ["GET", "HEAD"].includes(method)
     ? null
     : restPublication(method, route, repositories, "gh api");
@@ -284,7 +299,7 @@ function ghPublication(
     (arg, at) =>
       !arg.startsWith("-") && !["-R", "--repo"].includes(args[at - 1] ?? ""),
   );
-  if (command === "" || args.includes("--help")) return null;
+  if (command === "") return null;
   const repositories = [flagValue(args, ["-R", "--repo"]), env.GH_REPO]
     .flatMap((named) => named || [])
     .slice(0, 1);
@@ -302,8 +317,9 @@ export function restPublication(
 ): Publication {
   const [, owner, name] = /^\/?repos\/([^/?]+)\/([^/?]+)/.exec(route) ?? [];
   // gh fills `{owner}/{repo}` from GH_REPO or the checkout.
+  const filled = owner?.startsWith("{") === true;
   const named =
-    owner === undefined || name === undefined || owner.startsWith("{")
+    owner === undefined || name === undefined || filled
       ? []
       : [`${owner}/${name}`];
   return {
@@ -311,6 +327,9 @@ export function restPublication(
     act: `${act} ${method.toUpperCase()}`,
     repositories: [...repositories, ...named],
     nodes: [],
+    ...(filled || named.length > 0
+      ? {}
+      : { unreadable: "its address names no repository" }),
   };
 }
 
@@ -429,27 +448,54 @@ function within(outer?: string, inner?: string): string | undefined {
   return /^(?:[\\/]|[a-z]:)/i.test(inner) ? inner : `${outer}/${inner}`;
 }
 
+/** Why a start of `argv` may not publish, or `null`: for a program that is not started through `guardedRunner`. */
+export async function commandRefusal(
+  argv: readonly string[],
+  options: Pick<GuardedOptions, "stdin" | "cwd" | "env">,
+): Promise<PublicationRefusal | null> {
+  const publication = commandPublication(argv, options);
+  return publication === null ? null : publicationRefusal(publication);
+}
+
+/** What the guard needs to know of a run, and what it changes in it. */
+interface GuardedOptions {
+  stdin?: string | undefined;
+  cwd?: string | undefined;
+  env?: Readonly<Record<string, string | undefined>> | undefined;
+  timeoutSec?: number;
+  /** The caller's own last check, made after the guard answered and right before the start; it throws to stop the run. */
+  beforeStart?: () => Promise<void>;
+}
+
 /**
  * A process runner that asks the guard before a start that publishes; `refuse`
- * makes the failed result of one that may not. Without a guard it is `run`.
+ * makes the failed result of one that may not. The time the guard takes counts
+ * against the run's own deadline. Without a guard it is `run`.
  */
-export function guardedRunner<
-  T,
-  O extends {
-    stdin?: string | undefined;
-    cwd?: string | undefined;
-    env?: Readonly<Record<string, string | undefined>> | undefined;
-  },
->(
+export function guardedRunner<T, O extends GuardedOptions>(
   run: (argv: string[], options: O) => Promise<T>,
   refuse: (refusal: PublicationRefusal) => T,
 ): (argv: string[], options: O) => Promise<T> {
-  return (argv, options) => {
-    if (guard === undefined) return run(argv, options);
-    const publication = commandPublication(argv, options);
-    if (publication === null) return run(argv, options);
-    return publicationRefusal(publication).then((refusal) =>
-      refusal === null ? run(argv, options) : refuse(refusal),
-    );
+  const start = (argv: string[], options: O): Promise<T> =>
+    options.beforeStart === undefined
+      ? run(argv, options)
+      : options.beforeStart().then(() => run(argv, options));
+  return async (argv, options) => {
+    const publication =
+      guard === undefined ? null : commandPublication(argv, options);
+    if (publication === null) return start(argv, options);
+    const began = currentMs();
+    const refusal = await publicationRefusal(publication);
+    if (refusal !== null) return refuse(refusal);
+    if (options.timeoutSec === undefined) return start(argv, options);
+    const left = options.timeoutSec - (currentMs() - began) / 1_000;
+    return left > 0
+      ? start(argv, { ...options, timeoutSec: left })
+      : refuse(
+          failed(
+            AUTHORITY_UNVERIFIED,
+            `${AUTHORITY_UNVERIFIED}: ${publication.act} was not sent, because proving its target took all the time it had`,
+          ).failure,
+        );
   };
 }

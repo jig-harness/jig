@@ -628,13 +628,16 @@ function entryFor(
  * records what was asked. A version whose re-run was refused fails, with the
  * reason: it stays untagged for a person, and the other versions' plan holds.
  */
-export function rerunCancelled(plan: TagPlan, hosting: Hosting): void {
+export async function rerunCancelled(
+  plan: TagPlan,
+  hosting: Hosting,
+): Promise<void> {
   const runs = new Set(
     plan.versions.flatMap((v) => (v.state === "rerun" ? v.rerun : [])),
   );
   const refusals = new Map<number, string>();
   for (const run of runs) {
-    const refused = hosting.rerun(run);
+    const refused = await hosting.rerun(run);
     if (refused !== null) refusals.set(run, refused);
     plan.reruns.push(
       refused === null
@@ -691,12 +694,12 @@ function describeEntry(v: TagEntry): string[] {
 }
 
 /** Make the plan for the repository at `root` and report it; the exit status for the command line. */
-export function runTag(
+export async function runTag(
   root: string,
   options: { json: boolean; rerun: boolean },
   env: Env = process.env,
   sources: PlanSources = { hosting: hostingFor(root) },
-): number {
+): Promise<number> {
   // A repository that has not turned the skill on is told so before the
   // integration branch is looked for, which it may not be able to name.
   const plan =
@@ -711,7 +714,8 @@ export function runTag(
     );
     return 0;
   }
-  if (options.rerun && sources.hosting) rerunCancelled(plan, sources.hosting);
+  if (options.rerun && sources.hosting)
+    await rerunCancelled(plan, sources.hosting);
   if (options.json) console.log(JSON.stringify(plan));
   else for (const line of describePlan(plan)) console.log(line);
   return plan.versions.some((v) => v.state === "failed") ? 1 : 0;
@@ -726,10 +730,13 @@ export async function main(): Promise<number> {
         rerun: { type: "boolean", default: false },
       },
     });
-    return runTag(values.root ? resolvePath(values.root) : consumerRoot(), {
-      json: values.json,
-      rerun: values.rerun,
-    });
+    return await runTag(
+      values.root ? resolvePath(values.root) : consumerRoot(),
+      {
+        json: values.json,
+        rerun: values.rerun,
+      },
+    );
   } catch (error) {
     fail(2, error instanceof Error ? error.message : String(error));
   }

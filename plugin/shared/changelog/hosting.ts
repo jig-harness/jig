@@ -11,6 +11,7 @@ import {
   rulesetContexts,
 } from "../drive/ci-policy.ts";
 import { swallow } from "../errors.ts";
+import { commandRefusal } from "../outbound/publication.ts";
 import { spawnSync } from "../guarded-git-spawn.ts";
 import { decodeJson, isRecord } from "../guards.ts";
 import { gitEnv, tryGit } from "./notes-dir.ts";
@@ -96,7 +97,7 @@ export interface Hosting {
     required?: readonly RequiredCheck[],
   ): Answer<CommitCheck[]>;
   /** Run the failed and cancelled jobs of workflow run `run` again; null when asked, else why not. */
-  rerun(run: number): string | null;
+  rerun(run: number): Promise<string | null>;
 }
 
 /** The text of a field of a run `gh` listed; undefined when it is not text. */
@@ -867,18 +868,18 @@ export function github(
         ],
       };
     },
-    rerun(run) {
+    async rerun(run) {
       // The failed jobs and those cancelled, with the jobs that depend on
       // them; jobs that passed keep their result.
-      const out = gh(
-        [
-          "api",
-          "--method",
-          "POST",
-          `repos/{owner}/{repo}/actions/runs/${run}/rerun-failed-jobs`,
-        ],
-        root,
-      );
+      const args = [
+        "api",
+        "--method",
+        "POST",
+        `repos/{owner}/{repo}/actions/runs/${run}/rerun-failed-jobs`,
+      ];
+      const refusal = await commandRefusal(["gh", ...args], { cwd: root });
+      if (refusal !== null) return refusal.reason;
+      const out = gh(args, root);
       return out === null
         ? `gh could not re-run workflow run ${run} (it needs a token with Actions write)`
         : null;

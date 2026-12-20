@@ -72,7 +72,7 @@ export function fake(
     commitChecks: (sha) => ({ known: true, value: checks[sha] ?? [] }),
     rerun: (run) => {
       reruns.push(run);
-      return null;
+      return Promise.resolve(null);
     },
   };
 }
@@ -90,14 +90,16 @@ export function plan(
 }
 
 /** What `fn` printed to standard output, and the status it returned. */
-export function captured(fn: () => number): { code: number; text: string } {
+export async function captured(
+  fn: () => number | Promise<number>,
+): Promise<{ code: number; text: string }> {
   const lines: string[] = [];
   const log = console.log;
   console.log = (...args: unknown[]) => {
     lines.push(args.join(" "));
   };
   try {
-    return { code: fn(), text: lines.join("\n") };
+    return { code: await fn(), text: lines.join("\n") };
   } finally {
     console.log = log;
   }

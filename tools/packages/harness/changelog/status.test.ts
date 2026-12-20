@@ -38,7 +38,7 @@ const stub = (state: Hosting["lastReleaseRun"]): Hosting => ({
   lastReleaseRun: state,
   requiredChecks: () => ({ known: true, value: [] }),
   commitChecks: () => ({ known: true, value: [] }),
-  rerun: () => null,
+  rerun: () => Promise.resolve(null),
 });
 
 describe("status", () => {

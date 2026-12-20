@@ -331,10 +331,10 @@ async function postReply(threadId: string, postBody: string): Promise<number> {
   // fence: a fence checked first could go stale while the read is pending (a
   // replacement driver takes the lease), and the superseded session would still
   // post the duplicate reply the fence exists to prevent. The fence is
-  // therefore the last check before the irreversible POST. The liveness guard
+  // therefore the last check before the irreversible POST (`beforeStart`),
+  // after the proof of what the reply is published to. The liveness guard
   // applies to standalone and harness callers alike.
   await assertThreadPrOpen("reply-to-thread", threadId);
-  await assertPostAllowed();
   const r = await replyGh(
     [
       "api",
@@ -344,7 +344,7 @@ async function postReply(threadId: string, postBody: string): Promise<number> {
       "-q",
       ".data.addPullRequestReviewThreadReply.comment.url",
     ],
-    { stdin: request, stderr: "inherit" },
+    { stdin: request, stderr: "inherit", beforeStart: assertPostAllowed },
   );
   if (r.timedOut) {
     fail(

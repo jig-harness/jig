@@ -12,7 +12,10 @@
  */
 import { summaryAnswerBlocks } from "../../../../../../plugin/shared/summary-answer-blocks.ts";
 import { isRecord, valueAt } from "../../../../../../plugin/shared/guards.ts";
-import { ghCall } from "../../../../../../plugin/shared/proc.ts";
+import {
+  ghCall,
+  type RunOptions,
+} from "../../../../../../plugin/shared/proc.ts";
 import { ghRepoEnvFor } from "../../../../../../plugin/shared/gh-repo-env.ts";
 import { ghRunFailure } from "../../../../../../plugin/shared/outbound/github.ts";
 import {
@@ -76,7 +79,8 @@ export interface AnswerComment {
  */
 export interface PrBodyForge {
   read(pr: string): Promise<PrBody>;
-  write(pr: string, body: string): Promise<void>;
+  /** Writes `body` over the body `expected` was read from; a body that moved since throws `PrBodyMoved`. */
+  write(pr: string, body: string, expected: PrBody): Promise<void>;
   answers(pr: string): Promise<AnswerComment[]>;
   /** The file each review thread is on, by the thread's first comment. */
   threadPaths(pr: string): Promise<Map<string, string>>;
@@ -222,10 +226,11 @@ const isThreadLine = (v: unknown): v is ThreadLine =>
 const isThreadPath = (v: unknown): v is { thread: string; path: string } =>
   isRecord(v) && typeof v.thread === "string" && typeof v.path === "string";
 
-async function gh(args: string[], stdin?: string): Promise<string> {
-  const r = await ghCall(args, {
-    ...(stdin === undefined ? {} : { stdin }),
-  });
+async function gh(
+  args: string[],
+  options: Pick<RunOptions, "stdin" | "beforeStart"> = {},
+): Promise<string> {
+  const r = await ghCall(args, options);
   if (r.timedOut)
     throw new PrBodyError(`gh ${args[0] ?? ""} ran past its deadline`);
   if (r.code !== 0)
@@ -283,7 +288,10 @@ export function ghPrBodyForge(): PrBodyForge {
         throw new PrBodyError(`pull request #${pr} could not be read`);
       return { body: v.body, updatedAt: v.updatedAt, url: v.url };
     },
-    async write(pr, body) {
+    async write(pr, body, expected) {
+      const unchanged = async () => {
+        if (moved(expected, await this.read(pr))) throw new PrBodyMoved();
+      };
       await gh(
         [
           "api",
@@ -293,7 +301,7 @@ export function ghPrBodyForge(): PrBodyForge {
           "--input",
           "-",
         ],
-        JSON.stringify({ body }),
+        { stdin: JSON.stringify({ body }), beforeStart: unchanged },
       );
     },
     async answers(pr) {
@@ -375,6 +383,17 @@ export function ghPrBodyForge(): PrBodyForge {
   };
 }
 
+/** The body was edited between its reading and its writing. */
+class PrBodyMoved extends PrBodyError {
+  constructor() {
+    super("the pull request's body was edited meanwhile");
+  }
+}
+
+/** Whether the body read now is another than the one read before. */
+const moved = (before: PrBody, now: PrBody): boolean =>
+  now.updatedAt !== before.updatedAt || now.body !== before.body;
+
 /**
  * Apply `change` to the pull request's body. `change` returns the new body,
  * or `null` when the body already holds what it would add. `holds` confirms
@@ -390,10 +409,13 @@ export async function updatePrBody(
     const first = await forge.read(pr);
     const next = change(first.body);
     if (next === null) return { url: first.url, changed: false };
-    const again = await forge.read(pr);
-    if (again.updatedAt !== first.updatedAt || again.body !== first.body)
-      continue;
-    await forge.write(pr, next);
+    if (moved(first, await forge.read(pr))) continue;
+    try {
+      await forge.write(pr, next, first);
+    } catch (error) {
+      if (error instanceof PrBodyMoved) continue;
+      throw error;
+    }
     const after = await forge.read(pr);
     if (holds(after.body)) return { url: after.url, changed: true };
   }

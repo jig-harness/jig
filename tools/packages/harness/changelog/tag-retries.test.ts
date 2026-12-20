@@ -13,7 +13,7 @@ import {
 } from "./tag-fixture.ts";
 
 describe("failed release gates", () => {
-  test("retries once by default, then releases the same commit after a pass", () => {
+  test("retries once by default, then releases the same commit after a pass", async () => {
     const root = released();
     commit(root, { "CHANGELOG.md": changelog("1.3.0", "1.2.0") }, "release");
     const release = head(root);
@@ -29,7 +29,7 @@ describe("failed release gates", () => {
     const asked: number[] = [];
     const hosting = fake(checks, undefined, asked);
     expect(plan(root, hosting).versions[0]?.state).toBe("rerun");
-    const out = captured(() =>
+    const out = await captured(() =>
       runTag(root, { json: true, rerun: true }, env(), {
         hosting,
         tags: () => new Set(["v1.2.0"]),

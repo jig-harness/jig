@@ -186,7 +186,7 @@ describe("the tags on origin", () => {
 
   test.each(["passed", "pending", "failed"] as const)(
     "a historical release with %s checks is never automatically tagged or retried",
-    (outcome) => {
+    async (outcome) => {
       const root = released();
       const old = head(root);
       commit(root, { "CHANGELOG.md": changelog("1.3.0", "1.2.0") }, "release");
@@ -203,9 +203,9 @@ describe("the tags on origin", () => {
       const reruns: number[] = [];
       hosting.rerun = (run) => {
         reruns.push(run);
-        return null;
+        return Promise.resolve(null);
       };
-      const output = captured(() =>
+      const output = await captured(() =>
         runTag(root, { json: true, rerun: true }, env(), {
           hosting,
           tags: () => new Set(["v1.3.0"]),
@@ -214,7 +214,7 @@ describe("the tags on origin", () => {
       expect(output.code).toBe(0);
       expect(JSON.parse(output.text).ready).toEqual([]);
       expect(reruns).toEqual([]);
-      const status = captured(() =>
+      const status = await captured(() =>
         runStatus(root, true, env(), hosting, () => new Set(["v1.3.0"])),
       );
       expect(JSON.parse(status.text).tags.untagged).toMatchObject([
@@ -340,7 +340,7 @@ describe("the required checks", () => {
     );
   });
 
-  test("a cancelled check is run again once, then a second cancel fails", () => {
+  test("a cancelled check is run again once, then a second cancel fails", async () => {
     const { root, release } = releasedNow();
     const cancelled = (attempt: number, completed = true): CommitCheck =>
       passed("test", {
@@ -355,7 +355,7 @@ describe("the required checks", () => {
       rerun: [42],
     });
     expect(asked).toEqual([]);
-    const out = captured(() =>
+    const out = await captured(() =>
       runTag(root, { json: true, rerun: true }, env(), {
         hosting: first,
         tags: () => new Set(["v1.2.0"]),
@@ -373,18 +373,20 @@ describe("the required checks", () => {
       checks: [{ verdict: "failed", detail: expect.stringContaining("again") }],
     });
     expect(
-      captured(() =>
-        runTag(root, { json: false, rerun: true }, env(), {
-          hosting: again,
-          tags: () => new Set(["v1.2.0"]),
-        }),
+      (
+        await captured(() =>
+          runTag(root, { json: false, rerun: true }, env(), {
+            hosting: again,
+            tags: () => new Set(["v1.2.0"]),
+          }),
+        )
       ).code,
     ).toBe(1);
   });
 });
 
 describe("a re-run the hosting service refuses", () => {
-  test("fails its version with the reason, keeps the others ready, and is exit 1", () => {
+  test("fails its version with the reason, keeps the others ready, and is exit 1", async () => {
     const root = released();
     commit(root, { "CHANGELOG.md": changelog("1.3.0", "1.2.0") }, "1.3.0");
     const first = head(root);
@@ -405,9 +407,9 @@ describe("a re-run the hosting service refuses", () => {
           }),
         ],
       }),
-      rerun: () => "the workflow run is older than 30 days",
+      rerun: () => Promise.resolve("the workflow run is older than 30 days"),
     };
-    const out = captured(() =>
+    const out = await captured(() =>
       runTag(root, { json: true, rerun: true }, env(), {
         hosting,
         tags: () => new Set(["v1.2.0"]),
@@ -498,13 +500,13 @@ describe("versions are tagged oldest first", () => {
     ]);
   });
 
-  test("an older version whose re-run is refused fails and stops holding the newer one back", () => {
+  test("an older version whose re-run is refused fails and stops holding the newer one back", async () => {
     const { root, older, newer } = two();
     const hosting: Hosting = {
       ...fake({ [older]: [cancelled], [newer]: [passed("test")] }),
-      rerun: () => "the workflow run is older than 30 days",
+      rerun: () => Promise.resolve("the workflow run is older than 30 days"),
     };
-    const out = captured(() =>
+    const out = await captured(() =>
       runTag(root, { json: true, rerun: true }, env(), {
         hosting,
         tags: () => new Set(["v1.0.0"]),
@@ -744,29 +746,29 @@ describe("GitHub's answers", () => {
     });
   });
 
-  test("without gh every answer is unknown, and a re-run is refused with a reason", () => {
+  test("without gh every answer is unknown, and a re-run is refused with a reason", async () => {
     const hosting = github("/x", () => null);
     expect(hosting.requiredChecks("main").known).toBe(false);
     expect(hosting.commitChecks("abc").known).toBe(false);
-    expect(hosting.rerun(42)).toContain("42");
+    expect(await hosting.rerun(42)).toContain("42");
   });
 });
 
 describe("status", () => {
-  test("a failed releasing commit is reported with its checks, and is exit 1", () => {
+  test("a failed releasing commit is reported with its checks, and is exit 1", async () => {
     const root = released();
     commit(root, { "CHANGELOG.md": changelog("1.3.0", "1.2.0") }, "release");
     const release = head(root);
     const hosting = fake({
       [release]: [passed("test", { outcome: "failed", conclusion: "failure" })],
     });
-    const out = captured(() =>
+    const out = await captured(() =>
       runStatus(root, false, env(), hosting, () => new Set(["v1.2.0"])),
     );
     expect(out.code).toBe(1);
     expect(out.text).toContain(`v1.3.0: failed`);
     expect(out.text).toContain(`releasing commit ${release}, failing: test`);
-    const json = captured(() =>
+    const json = await captured(() =>
       runStatus(root, true, env(), hosting, () => new Set(["v1.2.0"])),
     );
     expect(JSON.parse(json.text).tags).toEqual({
@@ -784,15 +786,15 @@ describe("status", () => {
     });
   });
 
-  test("a version waiting for its checks is reported and is exit 0; without a host the picture is unknown", () => {
+  test("a version waiting for its checks is reported and is exit 0; without a host the picture is unknown", async () => {
     const root = released();
     commit(root, { "CHANGELOG.md": changelog("1.3.0", "1.2.0") }, "release");
-    const pending = captured(() =>
+    const pending = await captured(() =>
       runStatus(root, false, env(), fake({}), () => new Set(["v1.2.0"])),
     );
     expect(pending.code).toBe(0);
     expect(pending.text).toContain("v1.3.0: pending");
-    const unknown = captured(() => runStatus(root, true, env(), null));
+    const unknown = await captured(() => runStatus(root, true, env(), null));
     expect(JSON.parse(unknown.text).tags.known).toBe(false);
   });
 
