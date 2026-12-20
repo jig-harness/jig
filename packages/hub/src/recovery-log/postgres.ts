@@ -23,7 +23,6 @@ import {
 import type {
   HostedRecoveryLog,
   RecoveryCoordinatorPort,
-  RecoveryOriginPort,
   RecoveryPurgeMarker,
   RecoveryResult,
   RecoveryFence,
@@ -497,6 +496,27 @@ export function openPostgresRecoveryLog(
         return result === "ok" ? success(undefined) : refusal(result);
       });
     },
+    async recordRun(input, stoppedCommits) {
+      const expected = { ...input };
+      if (
+        !validFence(expected) ||
+        (stoppedCommits !== null &&
+          (!Number.isSafeInteger(stoppedCommits) || stoppedCommits < 0))
+      )
+        return failure("invalid-input");
+      return bounded(async (deadline, db) => {
+        const result = await write(db, deadline, async (query) => {
+          const [row] = await query<{ result: string }[]>`
+            SELECT public.recovery_record_run(
+              ${expected.instanceId}, ${expected.coordinatorFenceToken}::bigint, ${expected.recoveryEpoch}::bigint,
+              ${stoppedCommits}::bigint
+            ) AS result
+          `;
+          return row?.result;
+        });
+        return result === "ok" ? success(undefined) : refusal(result);
+      });
+    },
     async withCurrentFence(input, emit) {
       const expected = { ...input };
       if (!validFence(expected)) return failure("invalid-input");
@@ -572,7 +592,7 @@ export function openPostgresRecoveryLog(
 export function openPostgresRecoveryCoordinator(
   url: string | URL,
   options: PostgresOptions = {},
-): RecoveryCoordinatorPort & RecoveryOriginPort & Connection {
+): RecoveryCoordinatorPort & Connection {
   const { bounded, write, close } = open(url, options);
   return {
     close,
@@ -582,38 +602,23 @@ export function openPostgresRecoveryCoordinator(
         return coordinator(db, instanceId);
       });
     },
-    async readDatabase(instanceId) {
+    async readRun(instanceId) {
       return bounded(async (_deadline, db) => {
         if (!validText(instanceId)) return failure("invalid-input");
         const active = await coordinator(db, instanceId);
         if (!active.ok) return active;
         const [row] = await db<
-          { file: string; coordinator_fence_token: bigint }[]
+          { coordinator_fence_token: bigint; stopped_commits: bigint | null }[]
         >`
-          SELECT file, coordinator_fence_token FROM public.recovery_database WHERE instance_id = ${instanceId}
+          SELECT coordinator_fence_token, stopped_commits FROM public.recovery_run WHERE instance_id = ${instanceId}
         `;
         return success(
           row && {
-            file: row.file,
             coordinatorFenceToken: Number(row.coordinator_fence_token),
+            stoppedCommits:
+              row.stopped_commits === null ? null : Number(row.stopped_commits),
           },
         );
-      });
-    },
-    async recordDatabase(input, file) {
-      const expected = { ...input };
-      if (!validFence(expected) || !validText(file))
-        return failure("invalid-input");
-      return bounded(async (deadline, db) => {
-        const result = await write(db, deadline, async (query) => {
-          const [row] = await query<{ result: string }[]>`
-            SELECT public.recovery_record_database(
-              ${expected.instanceId}, ${expected.coordinatorFenceToken}::bigint, ${expected.recoveryEpoch}::bigint, ${file}
-            ) AS result
-          `;
-          return row?.result;
-        });
-        return result === "ok" ? success(undefined) : refusal(result);
       });
     },
     async advanceFence(input, reason) {

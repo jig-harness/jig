@@ -9,7 +9,6 @@ type Code =
   | "relay-incompatible"
   | "recovery-unavailable"
   | "restore-required"
-  | "stale-database-log"
   | "backup-exists"
   | "hub-unreachable"
   | "insecure-secret-file";

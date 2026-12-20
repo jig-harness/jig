@@ -1,7 +1,7 @@
 import { isAbsolute } from "node:path";
 import { existsSync } from "node:fs";
 import { createSystemClock } from "../adapters/system-clock.ts";
-import { admitCopy, StaleDatabaseLog, writeBackup } from "../storage/backup.ts";
+import { writeBackup } from "../storage/backup.ts";
 import { measurePackage } from "./artifacts.ts";
 import { type Config, readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
@@ -29,18 +29,6 @@ async function restore(config: Config) {
     throw new Refusal("package-incompatible");
   if (!existsSync(storage.databasePath))
     throw new Refusal("unprovisioned-database");
-  checked("storage-unavailable", () => {
-    try {
-      admitCopy(storage);
-    } catch (error) {
-      if (!(error instanceof StaleDatabaseLog)) throw error;
-      throw new Refusal(
-        "stale-database-log",
-        error,
-        "the -wal file belongs to an earlier database. Delete the database with its -wal and -shm files. Then put the backup in place again, or provision a new database, and repeat the restore",
-      );
-    }
-  });
   await using restored = await connectRecovery(
     config.recoveryUrl,
     config.readOperatorUrl,

@@ -2,10 +2,13 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import {
   copyFileSync,
+  existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,15 +19,7 @@ import {
 import { createSystemClock } from "../../packages/hub/src/adapters/system-clock.ts";
 import { recoverAuthority } from "../../packages/hub/src/program/recovery.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
-import {
-  admitCopy,
-  StaleDatabaseLog,
-} from "../../packages/hub/src/storage/backup.ts";
-import {
-  closeDatabase,
-  commit,
-  untouched,
-} from "../../packages/hub/src/storage/origin.ts";
+import { openAlone } from "../../packages/hub/src/storage/alone.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
 import { grant } from "../design/hub-storage-fixture.ts";
 import { hubFiles, type Step } from "./hub-restore-fixture.ts";
@@ -59,7 +54,9 @@ function installation() {
       if (how === "new")
         for (const file of [databasePath, ...siblings])
           rmSync(file, { force: true });
-      copyFileSync(backup, databasePath);
+      for (const suffix of ["", "-wal"])
+        if (existsSync(backup + suffix))
+          copyFileSync(backup + suffix, databasePath + suffix);
     },
     coordinator() {
       using db = new Database(anchor, { readonly: true });
@@ -113,43 +110,149 @@ test.each(cases)(
   30_000,
 );
 
-test("a copy made by another program is refused without the mark of a backup", () => {
-  using hub = installation();
-  hub.start("decide");
-  copyFileSync(hub.storage.databasePath, hub.backup);
-  const before = hub.coordinator();
-  hub.put("over");
-  expect(hub.start()).toEqual(refused);
-  hub.put("new");
-  expect(hub.start()).toEqual(refused);
-  expect(hub.coordinator()).toEqual(before);
-  expect(hub.restore()).toMatchObject({ epoch: 1, quarantined: true });
-});
+const running: [Step[], Step[]][] = [
+  [[], []],
+  [["nonce"], []],
+  [["decide"], []],
+  [["nonce"], ["kill"]],
+  [["decide"], ["kill"]],
+];
+
+test.each(running)(
+  "a copy of a running database and its log is refused, missing %j, after the stop %j",
+  (missed, end) => {
+    using hub = installation();
+    hub.start("decide", "copy", ...missed, ...end);
+    const before = hub.coordinator();
+    hub.put("over");
+    expect(hub.start()).toEqual(refused);
+    expect(hub.coordinator()).toEqual(before);
+    expect(hub.restore()).toMatchObject({ epoch: 1, quarantined: true });
+    expect(hub.start()).toMatchObject({
+      epoch: 1,
+      decisions: missed.includes("decide") ? 2 : 1,
+    });
+  },
+  30_000,
+);
 
 test("a copy beside the log of a crashed database is never merged with it", () => {
   using hub = installation();
   hub.start("decide");
   copyFileSync(hub.storage.databasePath, hub.backup);
-  hub.start("decide", "kill");
+  hub.start("decide", "nonces", "decide", "kill");
   hub.put("over");
   expect(hub.start()).toEqual(refused);
-  expect(() => admitCopy(hub.storage)).toThrow(StaleDatabaseLog);
-  hub.put("new");
-  expect(hub.restore()).toMatchObject({ epoch: 1, decisions: 2 });
-});
+  expect(hub.restore()).toMatchObject({ epoch: 1, decisions: 3 });
+  expect(hub.start()).toMatchObject({ epoch: 1, decisions: 3 });
+}, 30_000);
 
 test("a whole volume that went back to an earlier run is refused", () => {
   using hub = installation();
   const { databasePath } = hub.storage;
-  hub.start("decide");
-  copyFileSync(databasePath, hub.backup);
+  const volume = join(hub.dir, "volume");
+  hub.start("decide", "nonce", "kill");
+  const files = ["", "-wal", "-run"];
+  for (const file of files) copyFileSync(databasePath + file, volume + file);
   hub.start();
-  hub.put("over");
-  // The volume brings the matching stop record back with the database.
-  closeDatabase(new Database(databasePath), databasePath, true);
-  expect(untouched(databasePath)).toBe(true);
+  for (const file of files) copyFileSync(volume + file, databasePath + file);
   expect(hub.start()).toEqual(refused);
+  expect(hub.restore()).toMatchObject({ epoch: 1, decisions: 1 });
 });
+
+test("a crash around a commit leaves the count at most one behind", () => {
+  using hub = installation();
+  const { databasePath } = hub.storage;
+  hub.start("nonce", "nonce", "nonce", "kill");
+  const counted = readFileSync(`${databasePath}-run`, "utf8");
+  expect(counted).toMatch(/^2 3 +\n$/);
+  const lower = (count: number) =>
+    writeFileSync(`${databasePath}-run`, counted.replace("2 3", `2 ${count}`));
+  lower(1);
+  expect(hub.start()).toEqual(refused);
+  lower(2);
+  expect(hub.start("kill")).toMatchObject({ epoch: 0 });
+  rmSync(`${databasePath}-run`);
+  expect(hub.start()).toEqual(refused);
+  mkdirSync(`${databasePath}-run`);
+  expect(hub.start()).toEqual(refused);
+  expect(hub.restore()).toMatchObject({ epoch: 1 });
+  expect(hub.start()).toMatchObject({ epoch: 1 });
+});
+
+test("a Hub that stops while a backup reads its database starts again", async () => {
+  using hub = installation();
+  hub.start("decide");
+  const clock = createSystemClock();
+  using port = openLocalRecoveryAnchor(hubFiles(hub.dir).anchor);
+  const { authority } = await recoverAuthority(
+    { log: port, coordinator: port },
+    hub.storage,
+    clock,
+    "reconcile",
+  );
+  expect(
+    await authority.recordDirectoryGrant({ ...grant, destinations: ["work"] }),
+  ).toEqual({ ok: true, changed: true });
+  const reader = new Database(hub.storage.databasePath, { readonly: true });
+  reader.run("BEGIN");
+  reader.query("SELECT * FROM partition_head").all();
+  await authority.stop();
+  const stopped = { epoch: 0, decisions: 2 };
+  expect(hub.start()).toMatchObject(stopped);
+  expect(hub.start("nonce", "kill")).toMatchObject(stopped);
+  reader.run("COMMIT");
+  reader.close();
+  expect(hub.start()).toMatchObject(stopped);
+});
+
+test("a crash inside a checkpoint that grows the file starts again", () => {
+  using hub = installation();
+  const { databasePath } = hub.storage;
+  hub.start(...Array<Step>(200).fill("nonce"), "kill");
+  // The checkpoint wrote the header with the new page count, and then stopped.
+  const file = readFileSync(databasePath);
+  file.writeUInt32BE(file.readUInt32BE(28) + 8, 28);
+  writeFileSync(databasePath, file);
+  using alone = openAlone(databasePath);
+  expect(() => alone.query("SELECT 1 FROM sqlite_schema").get()).toThrow(
+    "malformed",
+  );
+  expect(hub.start()).toMatchObject({ epoch: 0 });
+}, 30_000);
+
+// Set the number of kills to repeat this at length.
+const kills = Number(process.env.JIG_HUB_KILLS ?? 8);
+
+test(
+  `a Hub killed ${kills} times while it commits starts again every time`,
+  async () => {
+    using hub = installation();
+    for (let i = 0; i < kills; i += 1) {
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          "--no-env-file",
+          fixture,
+          hub.dir,
+          "reconcile",
+          "hammer",
+        ],
+        { stdout: "pipe", stderr: "inherit" },
+      );
+      const { value } = await child.stdout.getReader().read();
+      expect(JSON.parse(new TextDecoder().decode(value))).toMatchObject({
+        epoch: 0,
+      });
+      await Bun.sleep(Math.random() * (kills > 8 ? 900 : 50));
+      child.kill("SIGKILL");
+      await child.exited;
+      expect(child.signalCode).toBe("SIGKILL");
+    }
+    expect(hub.start()).toMatchObject({ epoch: 0 });
+  },
+  60_000 + kills * 5_000,
+);
 
 test("a backup of another installation is refused before the fence moves", () => {
   using mine = installation();
@@ -175,19 +278,19 @@ test("a lost database is rebuilt from the recovery log", () => {
   expect(hub.restore()).toEqual({ epoch: 1, quarantined: true, decisions: 2 });
 });
 
+const unreachable = {
+  readPartitions: async () => ({ ok: false, code: "unavailable" }) as const,
+};
+
 test("a start refused by its log leaves a crashed database able to start", async () => {
   using hub = installation();
   hub.start("decide", "kill");
   const before = hub.coordinator();
   {
     using port = openLocalRecoveryAnchor(hubFiles(hub.dir).anchor);
-    const log = {
-      ...port,
-      readPartitions: async () => ({ ok: false, code: "unavailable" }) as const,
-    };
     await expect(
       recoverAuthority(
-        { log, coordinator: port },
+        { log: { ...port, ...unreachable }, coordinator: port },
         hub.storage,
         createSystemClock(),
         "reconcile",
@@ -198,33 +301,56 @@ test("a start refused by its log leaves a crashed database able to start", async
   expect(hub.start()).toMatchObject({ epoch: 0, decisions: 1 });
 });
 
+test("no refused command disturbs the Hub that serves the database", async () => {
+  using hub = installation();
+  hub.start();
+  using port = openLocalRecoveryAnchor(hubFiles(hub.dir).anchor);
+  const ports = { log: port, coordinator: port };
+  const clock = createSystemClock();
+  const { authority } = await recoverAuthority(
+    ports,
+    hub.storage,
+    clock,
+    "reconcile",
+  );
+  using serving = authority;
+  const decide = () =>
+    serving.recordDirectoryGrant({
+      ...grant,
+      subject: crypto.randomUUID(),
+      destinations: ["work"],
+    });
+  expect(await decide()).toEqual({ ok: true, changed: true });
+  for (const reason of ["reconcile", "restore"] as const) {
+    // The Hub decides while the other command waits for the log.
+    const log = {
+      ...port,
+      async readPartitions() {
+        expect(await decide()).toEqual({ ok: true, changed: true });
+        return unreachable.readPartitions();
+      },
+    };
+    await expect(
+      recoverAuthority({ ...ports, log }, hub.storage, clock, reason),
+    ).rejects.toThrow("recovery-unavailable");
+    expect(await serving.ready()).toBe(true);
+    expect(await decide()).toEqual({ ok: true, changed: true });
+  }
+  provision(hub.storage);
+  expect(await serving.ready()).toBe(true);
+});
+
 test("a Hub that crashed on a checkpoint by a request nonce starts again", () => {
   using hub = installation();
   hub.start("decide", "nonces", "kill");
   expect(hub.start()).toMatchObject({ epoch: 0, decisions: 1 });
 }, 30_000);
 
-test("a checkpoint inside a commit does not look like a replaced file", () => {
-  using hub = installation();
-  const { databasePath } = hub.storage;
-  hub.start();
-  using db = new Database(databasePath);
-  db.exec("PRAGMA wal_autocheckpoint=6");
-  for (let fence = 100; fence < 140; fence += 1) {
-    db.run("BEGIN IMMEDIATE");
-    db.run("UPDATE recovery_position SET fence=?", [fence]);
-    commit(db, databasePath);
-    expect(untouched(databasePath)).toBe(true);
-  }
-});
-
 test.each(["before a decision", "while the log confirms it"])(
   "a copy written over a serving Hub %s pauses it and is refused afterwards",
   async (when) => {
     using hub = installation();
-    const { databasePath } = hub.storage;
-    hub.start("decide");
-    copyFileSync(databasePath, hub.backup);
+    hub.start("decide", "backup");
     {
       using port = openLocalRecoveryAnchor(hubFiles(hub.dir).anchor);
       const log: HostedRecoveryLog = {
@@ -256,8 +382,7 @@ test.each(["before a decision", "while the log confirms it"])(
 
 test("no reply is signed once a copy replaced the database", async () => {
   using hub = installation();
-  hub.start("decide");
-  copyFileSync(hub.storage.databasePath, hub.backup);
+  hub.start("decide", "backup");
   using port = openLocalRecoveryAnchor(hubFiles(hub.dir).anchor);
   let signing = false;
   const log: HostedRecoveryLog = {
@@ -294,4 +419,19 @@ test("a backup is a separate file that replaces nothing", () => {
   expect(() => hub.start("backup")).toThrow();
   expect(readFileSync(hub.backup)).toEqual(bytes);
   expect(readdirSync(hub.dir).filter((f) => /partial/.test(f))).toEqual([]);
+});
+
+// Every commit counts itself, or a copy that lacks it would pass.
+test("only one function commits to the Hub database", () => {
+  const storage = join(import.meta.dirname, "../../packages/hub/src/storage");
+  const commits = readdirSync(storage, { recursive: true, encoding: "utf8" })
+    .filter((file) => file.endsWith(".ts") && !file.includes("__tests__"))
+    .flatMap((file) =>
+      [
+        ...readFileSync(join(storage, file), "utf8").matchAll(
+          /(?:(?:run|exec|query|prepare)\(\s*["'`]|sql`)\s*(?:COMMIT|END)\b/gi,
+        ),
+      ].map(() => file),
+    );
+  expect(commits).toEqual(["origin.ts"]);
 });

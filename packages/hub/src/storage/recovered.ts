@@ -59,7 +59,6 @@ import {
   readPosition,
   recoverDatabase,
 } from "./recover.ts";
-import { closeDatabase, watchDatabase } from "./origin.ts";
 import { settlementOperations } from "./settlement.ts";
 import { sourceOperations } from "./source.ts";
 import { workOperations } from "./work.ts";
@@ -83,12 +82,10 @@ function coordinatorWriter(
     Awaited<ReturnType<typeof recoverDatabase>>,
     { ok: true }
   >["value"],
-  databasePath: string,
   options: HubRecoveryOptions,
   now: () => number,
 ) {
-  const { db, sqlite, reader, fence, capture } = connection;
-  const file = watchDatabase(databasePath);
+  const { db, sqlite, reader, fence, capture, run: file } = connection;
   let turn = Promise.resolve();
   let pending = 0;
   let paused = false;
@@ -96,11 +93,7 @@ function coordinatorWriter(
 
   function close() {
     reader.close();
-    try {
-      closeDatabase(sqlite, databasePath, file.unchanged());
-    } catch (error) {
-      diagnose(options.onFailure, error);
-    }
+    sqlite.close();
   }
 
   function finish() {
@@ -231,7 +224,7 @@ function coordinatorWriter(
       db.run(
         sql`UPDATE recovery_position SET serial=${serial},op_id=${opId} WHERE singleton=1`,
       );
-      file.commit(sqlite);
+      file.commit();
       return outcome;
     });
 
@@ -294,7 +287,7 @@ function coordinatorWriter(
       if (!erased.ok) return pause(erased.code);
       if (disposed) return pause();
       applyPurgeMarkers(db, [marker]);
-      file.commit(sqlite);
+      file.commit();
       return changed;
     });
   }
@@ -314,7 +307,7 @@ function coordinatorWriter(
       if (!added.ok) return pause(added.code);
       if (disposed) return pause();
       insertPartition(db, partition);
-      file.commit(sqlite);
+      file.commit();
       return changed;
     });
   }
@@ -325,11 +318,36 @@ function coordinatorWriter(
   ): Promise<"recorded" | "reused" | "unavailable"> {
     const stored = await write<Decision>(async () => {
       if (!insertNonce(db, nonce, now())) return unchanged;
-      file.commit(sqlite);
+      file.commit();
       return changed;
     });
     if (!stored.ok) return "unavailable";
     return stored.changed ? "recorded" : "reused";
+  }
+
+  /** End the run after the decisions ahead of it. One more commit and its
+   * number in the independent log then tell this database from every copy that
+   * was made while the run served. A failure leaves what a crash leaves. */
+  async function stop() {
+    if (disposed) return;
+    await exclusively(async () => {
+      paused = true;
+      try {
+        sqlite.run("BEGIN IMMEDIATE");
+        if (!ownsPosition()) return;
+        const recorded = await options.log.recordRun(fence, file.commit());
+        if (!recorded.ok) diagnose(options.onFailure, recorded.code);
+      } catch (error) {
+        diagnose(options.onFailure, error);
+      }
+    });
+    dispose();
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    if (pending === 0) close();
   }
 
   return {
@@ -340,11 +358,8 @@ function coordinatorWriter(
     recordNonce,
     serving: () => !paused && !disposed,
     ready,
-    [Symbol.dispose]() {
-      if (disposed) return;
-      disposed = true;
-      if (pending === 0) close();
-    },
+    stop,
+    [Symbol.dispose]: dispose,
   };
 }
 
@@ -358,12 +373,7 @@ export async function recoverHubStorage(
   const connection = recovered.value;
   const { read, fence } = connection;
   const now = options.now ?? Date.now;
-  const writer = coordinatorWriter(
-    connection,
-    config.databasePath,
-    options,
-    now,
-  );
+  const writer = coordinatorWriter(connection, options, now);
   const mutate: Mutate<Promise<Decision>> = writer.mutate;
   // A recovered Hub claims by request key, so the unkeyed claim is left out.
   const { claimWork: _unkeyed, ...work } = workOperations(read, mutate, now);
@@ -413,6 +423,7 @@ export async function recoverHubStorage(
       fence,
       sign: writer.sign,
       ready: writer.ready,
+      stop: writer.stop,
       [Symbol.dispose]: writer[Symbol.dispose],
     }),
   );

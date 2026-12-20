@@ -2,8 +2,6 @@ import {
   EMPTY_RECOVERY_CHECKPOINT,
   type HostedRecoveryLog,
   type RecoveryCoordinatorPort,
-  type RecoveryDatabase,
-  type RecoveryOriginPort,
   type RecoveryResult,
 } from "../recovery-log/port.ts";
 import {
@@ -20,15 +18,14 @@ import {
   type RecoveredHubStorage,
   rehearseRecovery,
 } from "../storage/index.ts";
-import { databaseFile, untouched } from "../storage/origin.ts";
-import { storedPosition } from "../storage/program.ts";
+import { sameDatabase } from "../storage/origin.ts";
 import { Refusal, checked, primary } from "./failure.ts";
 
 type Reason = HubRecoveryOptions["reason"];
 
 export interface RecoveryPorts {
   readonly log: HostedRecoveryLog;
-  readonly coordinator: RecoveryCoordinatorPort & RecoveryOriginPort;
+  readonly coordinator: RecoveryCoordinatorPort;
 }
 
 function verified<T>(
@@ -40,29 +37,6 @@ function verified<T>(
     result.code === "unavailable" ? "recovery-unavailable" : "recovery-unsafe",
     result,
   );
-}
-
-/** Whether this is the file the last start opened, and only that Hub wrote to
- * it since. The committed fence catches a file that went back in time with its
- * whole volume. A database that never served has no record to compare. */
-function knownOrigin(
-  databasePath: string,
-  recorded: RecoveryDatabase | undefined,
-): boolean {
-  if (recorded) {
-    // Compare the files before opening them: the log may not belong here.
-    if (
-      !untouched(databasePath) ||
-      recorded.file !== databaseFile(databasePath)
-    )
-      return false;
-    const position = storedPosition(databasePath);
-    return Boolean(
-      position && position.fence >= recorded.coordinatorFenceToken,
-    );
-  }
-  const position = storedPosition(databasePath);
-  return !position || (position.serial === 0 && position.epoch === 0);
 }
 
 /** Check that each partition agrees with its independent head. The listener
@@ -124,11 +98,11 @@ export async function recoverAuthority(
     await coordinator.readCoordinator(instance.instanceId),
   );
   if (reason === "reconcile") {
-    const recorded = verified(
-      await coordinator.readDatabase(instance.instanceId),
-    );
+    const recorded = verified(await coordinator.readRun(instance.instanceId));
     if (
-      !checked("storage-unavailable", () => knownOrigin(databasePath, recorded))
+      !checked("storage-unavailable", () =>
+        sameDatabase(databasePath, recorded),
+      )
     )
       throw Refusal.restore();
   }
@@ -142,12 +116,8 @@ export async function recoverAuthority(
   verified(await rehearseRecovery(storage, options));
   const authority = verified(await recoverHubStorage(storage, options));
   try {
-    verified(
-      await coordinator.recordDatabase(
-        authority.fence,
-        checked("storage-unavailable", () => databaseFile(databasePath)),
-      ),
-    );
+    // Nothing is decided in this run before the log knows of it.
+    verified(await log.recordRun(authority.fence, null));
     return {
       authority,
       ...(await startupEvidence(log, authority, storage)),
@@ -191,7 +161,7 @@ export async function connectRecovery(
     return {
       ...recovered,
       async [Symbol.asyncDispose]() {
-        recovered.authority[Symbol.dispose]();
+        await recovered.authority.stop();
         await log.close();
       },
     };

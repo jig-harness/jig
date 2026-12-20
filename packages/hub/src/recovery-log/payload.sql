@@ -14,9 +14,9 @@ CREATE TABLE recovery_evidence (
   bytes BYTEA NOT NULL,
   PRIMARY KEY (instance_id, object_id, revision)
 );
--- Where the hub's local database came from, kept outside it and its backups.
-CREATE TABLE recovery_database (
+-- The run of the hub that last served, kept outside its database and backups.
+CREATE TABLE recovery_run (
   instance_id TEXT PRIMARY KEY NOT NULL REFERENCES coordinator,
-  file TEXT NOT NULL CHECK (length(file) > 0),
-  coordinator_fence_token BIGINT NOT NULL CHECK (coordinator_fence_token > 0)
+  coordinator_fence_token BIGINT NOT NULL CHECK (coordinator_fence_token > 0),
+  stopped_commits BIGINT CHECK (stopped_commits >= 0)
 );

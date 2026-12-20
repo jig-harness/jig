@@ -7,11 +7,13 @@ import inventory from "./migrations/0002_inventory.sql" with { type: "text" };
 
 import recovery from "./migrations/0003_recovery.sql" with { type: "text" };
 
+import origin from "./migrations/0004_origin.sql" with { type: "text" };
+
 import { HUB_APPLICATION_ID, HUB_SCHEMA_VERSION } from "./version.ts";
 
 // Preserved versioned steps: an upgrade adds a new file and never edits an
 // earlier one, so each predecessor keeps the baseline it was released with.
-const migrations = [authority, inventory, recovery];
+const migrations = [authority, inventory, recovery, origin];
 
 function schema(db: Database) {
   return JSON.stringify(
@@ -37,10 +39,13 @@ function expectedSchemas(): readonly string[] {
   return expected;
 }
 
-export function requireHubSchema(db: Database) {
+export function requireHubSchema(
+  db: Database,
+  applicationId = HUB_APPLICATION_ID,
+) {
   const id = db.query("PRAGMA main.application_id").values()[0]?.[0];
   const version = db.query("PRAGMA main.user_version").values()[0]?.[0];
-  assert(Number(id) === HUB_APPLICATION_ID, "foreign SQLite database");
+  assert(Number(id) === applicationId, "foreign SQLite database");
   assert(
     Number(version) === HUB_SCHEMA_VERSION,
     "unsupported Hub schema version",

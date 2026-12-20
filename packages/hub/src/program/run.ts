@@ -1,12 +1,12 @@
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { createJsonLinesWriter } from "../adapters/json-lines-writer.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
 import { createHostIdentity } from "../identity/index.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { startHub } from "../server.ts";
-import { isBackup } from "../storage/backup.ts";
 import { verifyStored } from "../storage/connection.ts";
-import { logIsStale } from "../storage/origin.ts";
+import { inspectDatabase } from "../storage/origin.ts";
 import { isProvisioned, provision } from "../storage/program.ts";
 import { openAdministration } from "./administration-channel.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
@@ -20,12 +20,12 @@ import { armShutdownDeadline } from "./shutdown.ts";
 // did not finish: the operator provisions again, which completes it.
 function requireProvisioned(storage: Config["storage"]) {
   const { databasePath } = storage;
-  // Both checks read the files without opening them as a database, so a log
-  // that a replaced database left behind is never applied to its successor.
+  // A log that a replaced database left behind is not part of its successor.
   if (
+    existsSync(databasePath) &&
     checked(
       "storage-unavailable",
-      () => isBackup(databasePath) || logIsStale(databasePath),
+      () => inspectDatabase(databasePath).foreignLog,
     )
   )
     throw Refusal.restore();

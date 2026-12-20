@@ -27,9 +27,8 @@ import {
   type ReadRecoveryTail,
   type RecoveryCoordinatorPort,
   type RecoveryEvidence,
-  type RecoveryDatabase,
+  type RecordedRun,
   type RecoveryFence,
-  type RecoveryOriginPort,
   type RecoveryPurgeMarker,
   type RecoveryResult,
 } from "../../../packages/hub/src/recovery-log/port.ts";
@@ -57,10 +56,7 @@ export function openLocalRecoveryAnchor(
     instanceId = "hub",
     partitions = ["work"],
   }: { instanceId?: string; partitions?: readonly string[] } = {},
-): HostedRecoveryLog &
-  RecoveryCoordinatorPort &
-  RecoveryOriginPort &
-  Disposable {
+): HostedRecoveryLog & RecoveryCoordinatorPort & Disposable {
   closeSync(openSync(path, "a", 0o600));
   const db = new Database(path);
   db.exec(
@@ -274,27 +270,31 @@ export function openLocalRecoveryAnchor(
     async advanceFence(expected, reason) {
       return inStore(() => advanceFence.immediate(expected, reason));
     },
-    async readDatabase(instanceId) {
+    async readRun(instanceId) {
       return inStore(() =>
         success(
           db
-            .query<RecoveryDatabase, [string]>(
-              "SELECT file,coordinator_fence_token AS coordinatorFenceToken FROM recovery_database WHERE instance_id=?",
+            .query<RecordedRun, [string]>(
+              "SELECT coordinator_fence_token AS coordinatorFenceToken,stopped_commits AS stoppedCommits FROM recovery_run WHERE instance_id=?",
             )
             .get(instanceId) ?? undefined,
         ),
       );
     },
-    async recordDatabase(expected, file) {
+    async recordRun(expected, stoppedCommits) {
       return inStore(() =>
         db
           .transaction(() => {
             const active = checkFence(expected);
             if (!active.ok) return active;
             db.run(
-              `INSERT INTO recovery_database VALUES (?, ?, ?)
-          ON CONFLICT(instance_id) DO UPDATE SET file=excluded.file,coordinator_fence_token=excluded.coordinator_fence_token`,
-              [expected.instanceId, file, expected.coordinatorFenceToken],
+              `INSERT INTO recovery_run VALUES (?, ?, ?)
+          ON CONFLICT(instance_id) DO UPDATE SET coordinator_fence_token=excluded.coordinator_fence_token,stopped_commits=excluded.stopped_commits`,
+              [
+                expected.instanceId,
+                expected.coordinatorFenceToken,
+                stoppedCommits,
+              ],
             );
             return success(undefined);
           })

@@ -144,28 +144,26 @@ test.skipIf(!address)(
       await expect(
         writerDb`SELECT public.recovery_advance_fence('hub', 1, 0, false)`,
       ).rejects.toThrow();
-      await expect(
-        writerDb`SELECT public.recovery_record_database('hub', 1, 0, 'file')`,
-      ).rejects.toThrow();
-      const opened = { file: "1:2", coordinatorFenceToken: 1 };
-      expect(await operator.readDatabase("hub")).toEqual({
+      expect(await operator.readRun("hub")).toEqual({
         ok: true,
         value: undefined,
       });
       expect(
-        await operator.recordDatabase(
+        await writer.recordRun(
           { ...initialFence, coordinatorFenceToken: 2 },
-          opened.file,
+          0,
         ),
       ).toEqual({ ok: false, code: "stale-fence" });
-      expect(await operator.recordDatabase(initialFence, opened.file)).toEqual({
-        ok: true,
-        value: undefined,
-      });
-      expect(await operator.readDatabase("hub")).toEqual({
-        ok: true,
-        value: opened,
-      });
+      for (const stoppedCommits of [null, 7]) {
+        expect(await writer.recordRun(initialFence, stoppedCommits)).toEqual({
+          ok: true,
+          value: undefined,
+        });
+        expect(await operator.readRun("hub")).toEqual({
+          ok: true,
+          value: { coordinatorFenceToken: 1, stoppedCommits },
+        });
+      }
       await expect(
         writerDb`INSERT INTO public.anchor_head VALUES ('hub', 'host:direct', 0, ${EMPTY_RECOVERY_CHECKPOINT.digest})`,
       ).rejects.toThrow();

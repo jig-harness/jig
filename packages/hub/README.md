@@ -111,34 +111,35 @@ bun --no-env-file --no-install main.js start hub.json
 `start` refuses a copy as `restore-required` until `restore` has opened it,
 even a copy that misses no decision. Such a copy has still forgotten the nonces
 of recent requests, so only the new epoch keeps a captured request from being
-accepted twice. Its rows equal those of a crashed database, so the evidence
-lies outside the database:
+accepted twice. A file made by `backup` carries a mark that only `restore`
+removes. For any other copy the Hub compares contents:
 
-- The recovery log records the identity of the database file that each start
-  or restore opened, and the fence it committed. Another file, or the same one
-  from an earlier run, is refused.
-- The Hub writes `<databasePath>-stopped` when it stops, with the file's last
-  change. After a crash the write-ahead log is there instead and is newer than
-  the database. A file overwritten in place matches neither. A
-  serving Hub pauses when another program changes the file.
-- A file made by `backup` carries a mark that only `restore` removes.
+- Each start opens a new run, named by its fence. Every commit to the database
+  also counts itself within that run.
+- `<databasePath>-run` holds the same count and is written after each commit.
+  After a crash the database is at most one commit ahead of it.
+- The recovery log records which run serves. A clean stop commits once more and
+  records the final count there, so every copy made during the run is behind.
+- The database remembers what its last checkpoint moved into the main file. A
+  main file that is older does not belong to the write-ahead log beside it.
+  `restore` then drops that log, and replays the decisions from the recovery log.
 
-When this evidence is missing or unclear, the Hub asks for a restore. So expect
-to run `restore` after moving the database to another disk or machine, after
-changing the file's owner, mode or content, and occasionally after a power
-loss. A crash in the few milliseconds of a checkpoint has the same effect. A
-restore that was not needed costs a new epoch and a quarantine, and loses no
+When this evidence is missing or unclear, the Hub asks for a restore, and
+`restore` accepts every database that can be read. A restore that was not
+needed costs a new epoch and a quarantine, and loses no
 decision. To rebuild a lost database, `provision` a new one and run `restore`.
 
-One case leaves no trace. A volume or machine snapshot taken while the Hub
-runs, and put back after that same run crashed, looks like the crash itself.
-It starts only when it misses at most one decision, which is then replayed.
-Always run `restore` after you put back a snapshot.
+A serving Hub pauses when another program changes the database file. Commands
+that are refused, and `backup`, only read it.
 
-A restore refused as `stale-database-log` found the write-ahead log of an
-earlier database beside the copy. Repeat step 2, or rebuild the database from
-the log with `provision` and `restore`. One refused as
-`recovery-unsafe` found a copy that does not belong to this recovery log, for
+One case leaves no trace. A volume or machine snapshot that holds the database
+and its `-run` file, taken while the Hub runs and put back after that same run
+crashed or could not record its stop, looks like the crash itself. It starts
+only when it misses at most one decision, which is then replayed. Always run
+`restore` after you put back a snapshot. A copy taken after a clean stop and
+put back before the next start is the same database, and it starts.
+
+A restore refused as `recovery-unsafe` found a copy that does not belong to this recovery log, for
 example another installation's backup, and changed nothing in the log.
 
 ### Walk through Relay
@@ -386,7 +387,8 @@ coordinator and replays to the verified head, so no admission or purge is
 lost, but it starts no quarantine. The installed program
 [checks the origin](#back-up-and-restore) before it calls this function. Use
 `rehearseRecovery` with the same options to learn whether a recovery would
-succeed without moving the fence or changing the database.
+succeed. It only reads the database and the log. Call `stop` on the recovered
+authority to record the end of its run before you dispose of it.
 
 Each decision records the original row values and the exact durable changes.
 The writer appends that versioned transition, waits for confirmation and commits
@@ -500,14 +502,14 @@ GRANT EXECUTE ON FUNCTION
   public.recovery_hold_fence(text, bigint, bigint),
   public.recovery_store_evidence(text, bigint, bigint, text, bigint, text, bytea),
   public.recovery_purge_evidence(text, bigint, bigint, text, bigint),
-  public.recovery_add_partition(text, bigint, bigint, text)
+  public.recovery_add_partition(text, bigint, bigint, text),
+  public.recovery_record_run(text, bigint, bigint, bigint)
   TO hub_writer;
 
-GRANT SELECT ON public.coordinator, public.recovery_database
+GRANT SELECT ON public.coordinator, public.recovery_run
   TO recovery_operator;
 GRANT EXECUTE ON FUNCTION
-  public.recovery_advance_fence(text, bigint, bigint, boolean),
-  public.recovery_record_database(text, bigint, bigint, text)
+  public.recovery_advance_fence(text, bigint, bigint, boolean)
   TO recovery_operator;
 ```
 

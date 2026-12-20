@@ -30,7 +30,7 @@ import {
   EMPTY_RECOVERY_CHECKPOINT,
   type HostedRecoveryLog,
 } from "../../packages/hub/src/recovery-log/port.ts";
-import { startHub } from "../../packages/hub/src/server.ts";
+import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
 import { recoverHubStorage } from "../../packages/hub/src/storage/index.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
 import {
@@ -133,7 +133,7 @@ export async function openHub(
         expectedPackageDigest: HUB_PACKAGE,
         packageDigest: HUB_PACKAGE,
         compatiblePackageDigests: [options.hostPackage ?? HOST_PACKAGE],
-        schemaVersion: 3,
+        schemaVersion: HUB_SCHEMA_VERSION,
         recovery: {
           local: head,
           anchor: head,

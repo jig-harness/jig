@@ -308,8 +308,8 @@ test.skipIf(!postgres)(
         expect(reply.bytes.toString()).toBe("not ready");
       });
       expect(await readFenceToken(postgres ?? "")).toBe(6);
-      // A local write lock is available again. Another program changed the file
-      // after the Hub closed it, so the next start cannot vouch for it.
+      // A local write lock is available again. No acknowledged recovery entry
+      // authorizes this checkpoint, so every command has to refuse it.
       {
         using db = new Database(config.databasePath, { readwrite: true });
         db.run(
@@ -317,8 +317,7 @@ test.skipIf(!postgres)(
           ["b".repeat(64)],
         );
       }
-      run("start", {}, "restore-required");
-      // No acknowledged recovery entry authorizes this checkpoint either.
+      run("start", {}, "recovery-unsafe");
       run("restore", {}, "recovery-unsafe");
       expect(await readFenceToken(postgres ?? "")).toBe(6);
     });
@@ -359,6 +358,7 @@ test.skipIf(!postgres)(
       const backup = join(dirname(databasePath), "backup.sqlite");
       run("provision");
       let replay: ReturnType<typeof signedBy> | undefined;
+      using reader = new Database(databasePath, { readonly: true });
       await serve(async ({ host, feed }) => {
         expect(await currentEpoch(host)).toMatchObject({
           recoveryEpoch: 0,
@@ -395,13 +395,33 @@ test.skipIf(!postgres)(
         // that serves keeps its fence.
         const fence = await readFenceToken(owner);
         run("start", {}, "listener-bind-failed");
+        // Neither does one that finds free ports but not the recovery log.
+        const unreachable = join(dirname(databasePath), "unreachable");
+        writeFileSync(unreachable, "postgres://hub_writer@127.0.0.1:1/none", {
+          mode: 0o600,
+        });
+        const free = { hostname: "127.0.0.1", port: 0 };
+        const elsewhere = {
+          recoveryUrlFile: unreachable,
+          listeners: { webhooks: free, host: free, feed: free, auth: free },
+        };
+        for (const command of ["start", "restore"])
+          run(command, elsewhere, "recovery-unavailable");
+        run("provision");
         expect(await readFenceToken(owner)).toBe(fence);
         const ready = await sendRequest(new URL(feed), {
           path: "/ready",
           method: "GET",
         });
         expect(ready.status).toBe(200);
+        // The Hub stops while a backup is still reading.
+        reader.run("BEGIN");
+        reader.query("SELECT * FROM partition_head").all();
       });
+      await serve(async ({ host }) => {
+        expect(await currentEpoch(host)).toMatchObject({ recoveryEpoch: 0 });
+      });
+      reader.close();
 
       // A copy that misses no decision.
       copyFileSync(backup, databasePath);
