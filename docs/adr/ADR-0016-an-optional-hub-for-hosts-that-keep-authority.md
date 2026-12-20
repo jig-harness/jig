@@ -468,17 +468,21 @@ standby. The design allowed another append service, but none exists. So
 every installation must run two database servers, which is too much for
 one person or a small team.
 
-The maintainer agreed with this direction on 2026-12-20. Merging this
-amendment confirms three limits with it: what is lost with a single disk,
-that agents must not be able to open the log, and that no log is moved.
+The maintainer accepts three limits with this decision:
+
+- One disk is enough until a copy on a second disk exists, and a Hub is
+  never started from a snapshot of a whole disk or virtual machine.
+- Agents run where they cannot open the log.
+- Every installation is provisioned fresh. No tool moves a log.
 
 **The default log will be a second SQLite file beside the Hub, with no
 database server.** It will implement the existing
 [port](../../packages/hub/src/recovery-log/port.ts) and pass the port's
 contract tests. Tests that damage a closed log will expect its earlier
-refusal as a replaced file, instead of the code for the damaged entry. That adapter stays, chosen by
-configuration. PostgreSQL will be offered to teams for both stores
-together ([#3584](https://github.com/jig-harness/jig/issues/3584),
+refusal as a replaced file, instead of the code for the damaged entry.
+The PostgreSQL adapter stays, chosen by configuration. PostgreSQL will be
+offered to teams for both stores together
+([#3584](https://github.com/jig-harness/jig/issues/3584),
 [#3808](https://github.com/jig-harness/jig/issues/3808)).
 
 A throw-away implementation was tested on 2026-12-20, on one Linux
