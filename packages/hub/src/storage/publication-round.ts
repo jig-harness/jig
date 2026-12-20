@@ -21,6 +21,8 @@ export function matchesRoundPreview(
     offered.prNumber === round.prNumber &&
     offered.headSha === round.headSha &&
     offered.baseSha === round.baseSha &&
+    (offered.baseBranch === undefined ||
+      offered.baseBranch === round.baseBranch) &&
     patchDigest === round.patchDigest &&
     (patchDigest
       ? files.length > 0
@@ -45,7 +47,9 @@ export function currentRoundComparison(
   return (
     item?.state === "open" &&
     item.headSha === head &&
-    item.baseSha === round.baseSha
+    item.baseSha === round.baseSha &&
+    (item.approval?.baseRef === undefined ||
+      item.approval.baseRef === round.baseBranch)
   );
 }
 

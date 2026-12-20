@@ -11,7 +11,7 @@ import {
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
-import { madeEffect, opensPull } from "./publication.ts";
+import { madeEffect, matchesOpeningBase, opensPull } from "./publication.ts";
 import { pullJudgment, readinessFacts } from "./pull-readiness.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { sourceItemOperations } from "./source-items.ts";
@@ -61,9 +61,15 @@ function answeredPoints(
 
 /** The work whose effect opened this pull request, and the branch it used. */
 function openings(db: Queries, workId: string) {
-  return db.all<{ work_id: string; repo: string; branch: string }>(
+  return db.all<{
+    work_id: string;
+    repo: string;
+    branch: string;
+    baseBranch: string;
+  }>(
     sql`SELECT DISTINCT e.work_id,lower(json_extract(e.target_body,'$.repo')) AS repo,
-        json_extract(e.target_body,'$.headBranch') AS branch FROM effect AS e
+        json_extract(e.target_body,'$.headBranch') AS branch,
+        json_extract(e.target_body,'$.baseBranch') AS baseBranch FROM effect AS e
       WHERE ${opensPull(workId)}`,
   );
 }
@@ -96,18 +102,36 @@ function changedSince(
   );
 }
 
+function managedComparison(
+  db: Queries,
+  workId: string,
+  { partition, item: target }: { partition: string; item: string },
+) {
+  const [opening, ...others] = openings(db, workId);
+  const item = sourceItemOperations(db).sourceItem(partition, target);
+  const { prNumber, headSha, baseSha } = item ?? {};
+  if (!opening || others.length || !item || !prNumber || !headSha || !baseSha)
+    return undefined;
+  const { repo, branch, baseBranch, work_id: origin } = opening;
+  if (item.approval?.baseRef !== baseBranch || branch === baseBranch)
+    return undefined;
+  return {
+    item,
+    origin,
+    pull: { repo, prNumber, branch, headSha, baseSha, baseBranch },
+  };
+}
+
 /** Where the rounds of a pull request stand, or undefined when it is not one
  * that this Hub's work opened. */
 export function roundState(db: Queries, workId: string, nowMs: number) {
   const ref = sourceItemOf(workId);
   if (!ref || !workId.startsWith("pull:")) return undefined;
-  const [opening, ...others] = openings(db, workId);
-  const item = sourceItemOperations(db).sourceItem(ref.partition, ref.item);
-  const { prNumber, headSha, baseSha } = item ?? {};
-  if (!opening || others.length || !item || !prNumber || !headSha || !baseSha)
-    return undefined;
-  const { repo, branch } = opening;
-  const works = [workId, opening.work_id];
+  const managed = managedComparison(db, workId, ref);
+  if (!managed) return undefined;
+  const { item, pull, origin } = managed;
+  const { headSha } = pull;
+  const works = [workId, origin];
   const among = sql`p='work' AND work_id IN (SELECT value FROM json_each(${JSON.stringify(works)}))`;
   const judgment = pullJudgment(db, item, nowMs);
   const readAtMs = judgment?.checkedAtMs ?? 0;
@@ -121,7 +145,7 @@ export function roundState(db: Queries, workId: string, nowMs: number) {
   const readiness = isWhole ? readinessFacts(db, item, nowMs) : undefined;
   const rounds = earlierRounds(db, workId);
   const decision = nextRound({
-    pull: { repo, prNumber, branch, headSha, baseSha },
+    pull,
     isOpen: item.state === "open",
     isDraft: item.isDraft === true,
     held:
@@ -183,7 +207,12 @@ export function roundRuns(
   const ref = sourceItemOf(workId);
   const item =
     ref && sourceItemOperations(db).sourceItem(ref.partition, ref.item);
-  if (item?.state !== "open") return false;
+  if (
+    !ref ||
+    item?.state !== "open" ||
+    !matchesOpeningBase(db, ref, item.approval?.baseRef)
+  )
+    return false;
   if (item.headSha !== round.headSha)
     return !!first(
       db,

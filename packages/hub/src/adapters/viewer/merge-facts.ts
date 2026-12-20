@@ -98,6 +98,7 @@ export function readinessOf(
 ): Readiness | undefined {
   const { item, controls } = work;
   if (!isOpenPull(item)) return undefined;
+  if (work.baseChanged) return "blocked";
   const reasons = workReasons(work, nowMs);
   if (reasons?.some((reason) => reason !== "evidence")) return "blocked";
   if (reasons?.length) return "checking";

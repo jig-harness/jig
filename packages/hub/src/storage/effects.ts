@@ -409,14 +409,21 @@ function withinOffer(
   { workId, attempt, target }: EffectReservation,
 ): boolean {
   if (!("repo" in target)) return true;
-  const offered = first<{ repo: string }>(
+  const offered = first<{ repo: string; base: string | null }>(
     tx,
-    sql`SELECT json_extract(s.delta,'$.repo') AS repo FROM attempt_recovery AS r
+    sql`SELECT json_extract(s.delta,'$.repo') AS repo,
+      json_extract(s.delta,'$.target.baseBranch') AS base FROM attempt_recovery AS r
       JOIN stream_delta AS s ON s.p=r.p AND s.audience='dispatcher'
         AND json_extract(s.delta,'$.offerId')=r.offer_id
       WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt}`,
   );
-  return !offered || offered.repo === target.repo.toLowerCase();
+  if (!offered) return true;
+  if (offered.repo !== target.repo.toLowerCase()) return false;
+  const { base } = offered;
+  if (base === null) return true;
+  if (opensPullRequest(target))
+    return target.baseBranch === base && target.headBranch !== base;
+  return !("branch" in target) || target.branch !== base;
 }
 
 const threadWrite = (target: EffectTarget) =>

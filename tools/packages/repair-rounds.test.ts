@@ -140,11 +140,21 @@ async function withPull(
     resolveThreads?: string[];
     dashboardApproval?: boolean;
   } = {},
+  baseBranch = "main",
 ) {
   await withProgram(async (program: Program) => {
     const { config, clock } = program;
     await using world = await openFirstRun(suite, program, publisher);
     const { forge, apis, sources } = world;
+    const base =
+      baseBranch === "main"
+        ? forge.baseSha
+        : forge.fork(baseBranch, "The integration branch.\n");
+    if (baseBranch !== "main") {
+      apis.state.branches = { [baseBranch]: base };
+      for (const repo of sources.github.repositories)
+        Object.assign(repo, { baseBranch });
+    }
     const anchor = await provisionAnchor(postgres ?? "");
     writeFileSync(config.recoveryUrlFile, anchor.writer);
     writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
@@ -153,7 +163,8 @@ async function withPull(
     const review = openReview({
       number: 41,
       repo: REPO,
-      base: forge.baseSha,
+      base,
+      baseBranch,
       head: () => forge.head(BRANCH),
     });
     forge.graphql = review.graphql;
@@ -192,7 +203,7 @@ async function withPull(
             world.openIssue(ISSUE);
             plan(
               {
-                patch: forge.patchOf("The sample, and more.\n"),
+                patch: forge.patchOf("The sample, and more.\n", baseBranch),
                 "pr-draft": JSON.stringify({
                   title: "The sample, and more.",
                   body: "Why.",
@@ -331,6 +342,9 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                 expect(await detail.textContent()).toContain("Clarified it.");
                 expect(await detail.textContent()).toContain("Check gates");
                 expect(await detail.textContent()).toContain(
+                  "Base integration",
+                );
+                expect(await detail.textContent()).toContain(
                   "Review item PRRT_browser",
                 );
                 expect(await detail.textContent()).toContain(
@@ -430,6 +444,7 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
         }
       },
       { dashboardApproval: true },
+      "integration",
     );
   },
   SLOW,
@@ -628,6 +643,92 @@ test.skipIf(isSkipped)(
         });
       },
       { approval: false, resolveThreads: [REPO] },
+    );
+  },
+  SLOW,
+);
+
+test.skipIf(isSkipped)(
+  "repair the original base after changing the setting and refuse a retargeted pull",
+  async () => {
+    await withPull(
+      async (world, serve) => {
+        const { forge, review, sources } = world;
+        await serve(
+          async () => {
+            expect(forge.pulls).toMatchObject([{ base: "hub-1.0" }]);
+          },
+          { crash: true },
+        );
+        for (const repo of sources.github.repositories)
+          Object.assign(repo, { baseBranch: "main" });
+        await serve(async () => {
+          review.check("FAILURE");
+          planRepair(world, "Fixed on the integration branch.\n");
+          await world.tell();
+          await world.approveRound();
+          await world.event("released", PULL);
+          expect(world.attempts(PULL)).toEqual(["completed"]);
+          expect(forge.show(`${BRANCH}:README.md`)).toBe(
+            "Fixed on the integration branch.",
+          );
+
+          review.baseBranch = "main";
+          review.check("FAILURE");
+          await world.tell();
+          await world.says(
+            "The pull request targets a different base than the attempt recorded.",
+          );
+          expect(world.attempts(PULL)).toEqual(["completed"]);
+          expect(forge.pushes).toBe(2);
+
+          review.state = "MERGED";
+          await world.tell();
+          await world.says(
+            "Merged into a different base than the attempt recorded.",
+          );
+          expect(world.attempts(PULL)).toEqual(["completed"]);
+        });
+      },
+      {},
+      "hub-1.0",
+    );
+  },
+  SLOW,
+);
+
+test.skipIf(isSkipped)(
+  "a retarget after repair approval was requested stops the push and replies",
+  async () => {
+    await withPull(
+      async (world, serve) => {
+        const { forge, review } = world;
+        await serve(async () => {
+          review.open("PRRT_retargeted", "Please update the wording.");
+          review.check("SUCCESS");
+          planAnswer(world, "PRRT_retargeted", "Updated.", {
+            text: "Repaired.\n",
+          });
+          await world.tell();
+          const approval = await world.waiting(PULL, "approval");
+          const before = forge.head(BRANCH);
+          const [pull] = forge.pulls;
+          expect(pull?.base).toBe("hub-1.0");
+          Object.assign(pull ?? {}, { base: "main" });
+          // The forge changes the destination before the Hub sees a delivery.
+          world.approve(approval);
+          const finished = await world.event("finished", PULL);
+          expect(finished).toMatchObject({
+            state: "failed",
+            reason: expect.stringContaining("no longer uses the recorded base"),
+          });
+          expect(forge.head(BRANCH)).toBe(before);
+          expect(forge.pushes).toBe(1);
+          expect(review.replies()).toMatchObject([{ replies: [] }]);
+        });
+      },
+      {},
+      "hub-1.0",
     );
   },
   SLOW,

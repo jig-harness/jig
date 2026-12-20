@@ -50,6 +50,32 @@ export function opensPull(workId: string) {
     : sql`0`;
 }
 
+/** The base that this pull request was opened against. */
+export const openingBase = (
+  db: Queries,
+  ref: SourceItemRef,
+): string | undefined =>
+  first<{ base: string }>(
+    db,
+    sql`SELECT json_extract(e.target_body,'$.baseBranch') AS base FROM effect AS e
+      WHERE ${opensPull(workIdOf(ref) ?? "")} LIMIT 1`,
+  )?.base;
+
+/** Whether the observed comparison still targets the base we opened. An
+ * external pull request has no managed base to match. */
+export function matchesOpeningBase(
+  db: Queries,
+  ref: SourceItemRef,
+  observedBase: string | null | undefined,
+): boolean {
+  const opening = opensPull(workIdOf(ref) ?? "");
+  return !first(
+    db,
+    sql`SELECT 1 FROM effect AS e WHERE ${opening}
+    AND json_extract(e.target_body,'$.baseBranch') IS NOT ${observedBase ?? null} LIMIT 1`,
+  );
+}
+
 /** An effect that its proof or its owner says was made. */
 export const madeEffect = sql`(status='confirmed-applied' OR (status='operator-resolved'
   AND json_extract(evidence,'$.operatorDecision.decision')='applied'))`;

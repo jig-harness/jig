@@ -40,6 +40,50 @@ function repliesOf(
   });
 }
 
+async function fetchComparisonBase(
+  git: ReturnType<typeof gitRepository>,
+  branch: string,
+  commit: string,
+) {
+  try {
+    await git.prepare(branch, commit, true);
+  } catch (error) {
+    if (error instanceof PublicationProblem && error.ends === "failed")
+      throw new PublicationProblem("failed", COMPARISON_BASE_MOVED);
+    throw error;
+  }
+}
+
+async function comparisonPolicy(
+  forge: ReturnType<typeof githubForge>,
+  git: ReturnType<typeof gitRepository>,
+  expected: {
+    prNumber: number;
+    branch: string;
+    headSha: string;
+    baseSha: string;
+    baseBranch: string | undefined;
+  },
+) {
+  const reference = await forge.roundComparison(expected.prNumber);
+  if (
+    reference.headSha !== expected.headSha ||
+    reference.branch !== expected.branch
+  )
+    throw new PublicationProblem("failed", BRANCH_MOVED);
+  if (
+    reference.baseSha !== expected.baseSha ||
+    (expected.baseBranch !== undefined &&
+      reference.baseBranch !== expected.baseBranch)
+  )
+    throw new PublicationProblem("failed", COMPARISON_BASE_MOVED);
+  await fetchComparisonBase(git, reference.baseBranch, expected.baseSha);
+  return {
+    baseBranch: reference.baseBranch,
+    config: await git.publicationPolicy(expected.baseSha),
+  };
+}
+
 export async function prepareRound(
   { claim, proposal, files }: PublishRequest,
   {
@@ -64,12 +108,17 @@ export async function prepareRound(
   const { patch, replies } = readRound(claim, proposal, files);
   const patchDigest = patchDigestOf(proposal);
   requireOwnBranch(branch);
-  const baseBranch = await forge.defaultBranch();
-  if (branch === baseBranch)
+  const defaultBranch = await forge.defaultBranch();
+  const baseBranch = claim.baseBranch ?? defaultBranch;
+  const dashboard =
+    settings.dashboardApproval && settings.approval && !!comparisonBaseSha;
+  if (branch === baseBranch || branch === defaultBranch)
     throw new PublicationProblem(
       "person",
-      "The round's branch is the default branch",
+      "The round's branch is a base branch",
     );
+  if (!dashboard && claim.baseBranch !== undefined)
+    await forge.requireBase(prNumber, branch, baseBranch);
   await git.prepare(branch, baseSha, true);
   const preparedAtMs = now();
   const title = roundTitle(claim, "threadOutcomes" in proposal);
@@ -100,29 +149,23 @@ export async function prepareRound(
     },
     preparedAtMs,
   };
-  if (!settings.dashboardApproval || !settings.approval || !comparisonBaseSha)
-    return publication.prepare(content);
-  const reference = await forge.roundComparison(prNumber);
-  if (reference.headSha !== baseSha || reference.branch !== branch)
-    throw new PublicationProblem("failed", BRANCH_MOVED);
-  if (reference.baseSha !== comparisonBaseSha)
-    throw new PublicationProblem("failed", COMPARISON_BASE_MOVED);
-  try {
-    await git.prepare(reference.baseBranch, comparisonBaseSha, true);
-  } catch (error) {
-    if (error instanceof PublicationProblem && error.ends === "failed")
-      throw new PublicationProblem("failed", COMPARISON_BASE_MOVED);
-    throw error;
-  }
+  if (!dashboard) return publication.prepare(content);
+  const policy = await comparisonPolicy(forge, git, {
+    prNumber,
+    branch,
+    headSha: baseSha,
+    baseSha: comparisonBaseSha,
+    baseBranch: claim.baseBranch,
+  });
   const preview = previewOf(
     content,
-    await git.publicationPolicy(comparisonBaseSha),
+    policy.config,
     await git.publicationDiff(baseSha, made.sha),
     {
       prNumber,
       headSha: baseSha,
       baseSha: comparisonBaseSha,
-      baseBranch: reference.baseBranch,
+      baseBranch: policy.baseBranch,
       ...(content.patchDigest ? { patchDigest: content.patchDigest } : {}),
       replies: content.round.replies.map(({ mark: _mark, ...reply }) => reply),
     },

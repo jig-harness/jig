@@ -59,6 +59,7 @@ test("a dispatched issue reaches its host once, also after the Hub restarts", as
     offerId: expect.stringMatching(/^[a-f0-9]{32}$/),
     hostId,
     title: "Sample issue",
+    baseBranch: "main",
     baseSha: BASE,
   });
   const first = await feed.poll(empty.cursor);
@@ -71,7 +72,12 @@ test("a dispatched issue reaches its host once, also after the Hub restarts", as
         workId: WORK_ID,
         repo: REPO,
         actionKind: "pickup",
-        target: { targetKind: "pickup", itemId: "12", baseSha: BASE },
+        target: {
+          targetKind: "pickup",
+          itemId: "12",
+          baseSha: BASE,
+          baseBranch: "main",
+        },
         evaluationGeneration: 1,
         offerExpiresAtMs: scratch.clock.now() + OFFER_MS,
       },
@@ -332,6 +338,28 @@ test("a listing preserves an hour-old attempt until its pickup label is withdraw
   ).toMatchObject({ code: "stale-evidence" });
   await evaluate(offers);
   expect((await feed.poll(null)).events).toEqual([]);
+});
+
+test("an issue refused for its base is offered once the base can be read", async () => {
+  await using offers = await openOffers();
+  const { reads, hub, dispatch } = offers;
+  await offers.join();
+  const kept = () =>
+    hub.hub.workItem(WORK_ID, [String(REPO_ID)])?.order?.baseRefusal;
+  reads.answer("JigBase", () => baseAnswer(null));
+  await expect(dispatch()).rejects.toMatchObject({ code: "source-unread" });
+  expect(kept()).toContain("managed base branch");
+
+  // The evaluator says the same of a labelled issue, and then no more.
+  await listPickup(offers, [PICKUP_LABEL], "2026-12-16T13:00:00Z");
+  await evaluate(offers);
+  await listPickup(offers, [], "2026-12-16T14:00:00Z");
+  await evaluate(offers);
+  expect(kept()).toContain("managed base branch");
+
+  reads.answer("JigBase", () => baseAnswer());
+  expect(await dispatch()).toMatchObject({ baseBranch: "main" });
+  expect(kept()).toBeUndefined();
 });
 
 test("completed work and exhausted work are not offered again", async () => {
