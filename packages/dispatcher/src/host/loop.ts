@@ -120,6 +120,7 @@ export async function runHost(
   }
 
   async function takeFrom(offers: readonly Offer[]) {
+    let isRefusedForNow = false;
     try {
       for (const offer of offers) {
         if (ending.aborted) break;
@@ -129,12 +130,18 @@ export async function runHost(
           break;
         }
         const taken = await attempts.take(offer);
-        if (taken === "no-runner") {
-          missed ??= { unless: free };
-          continue;
+        if (taken === "no-runner") missed ??= { unless: free };
+        else if (taken === "refused-for-now") isRefusedForNow = true;
+        else {
+          considered.add(offer.offerId);
+          if (taken !== "refused") void keepTrack(taken);
         }
-        considered.add(offer.offerId);
-        if (taken) void keepTrack(taken);
+      }
+      if (isRefusedForNow) {
+        missed = {};
+        // The feed leaves out an offer that cannot be claimed yet. Should it
+        // serve one all the same, the pause keeps the claims apart.
+        await pause(RETRY_MS, ending);
       }
     } catch (error) {
       fail(error);

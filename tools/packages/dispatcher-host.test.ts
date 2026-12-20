@@ -314,6 +314,25 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
     SLOW,
   );
 
+  test(
+    "an offer whose claim is refused while its source is read again is claimed when it is served again",
+    async () => {
+      await using world = await openExecutionHost(suite, "withheld");
+      const loop = world.start();
+      await loop.event("following");
+      await world.offer({ evidence: 2 });
+      expect(await loop.event("claim-refused")).toMatchObject({
+        code: "stale-revision",
+      });
+      world.feed.amend({ evidenceRevision: 1 });
+      await loop.event("released");
+      expect(
+        agentLog(suite).filter(({ event }) => event === "started"),
+      ).toHaveLength(1);
+    },
+    SLOW,
+  );
+
   test.each<[string, string, Record<string, string>, string]>([
     [
       "dependencies that cannot be installed",

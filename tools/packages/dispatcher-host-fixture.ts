@@ -83,6 +83,9 @@ function scriptedFeed() {
     polls: () => polls,
     push: (kind: string, payload: Record<string, unknown>) =>
       events.push({ kind, payload }),
+    /** Serve the last event with these changes, at the position it has. */
+    amend: (changes: Record<string, unknown>) =>
+      Object.assign(events.at(-1)?.payload ?? {}, changes),
   };
 }
 
@@ -384,16 +387,19 @@ export async function openExecutionHost(
         (each) => each === "worktrees",
       ),
     ],
-    /** Offer the work in storage and on the feed. */
+    /** Offer the work in storage and on the feed. An `evidence` other than 1
+     * reaches the feed alone, so the Hub refuses a claim that names it. */
     async offer(
       edit: {
         item?: number;
         offerId?: string;
         evaluation?: number;
         labels?: readonly string[];
+        evidence?: number;
       } = {},
     ) {
-      await offerWork(host, edit);
+      const { evidence = 1, ...stored } = edit;
+      await offerWork(host, stored);
       const { item = ITEM, offerId = OFFER, evaluation = 1 } = edit;
       const target = targetOf(item);
       targets.set(offerId, target);
@@ -405,7 +411,7 @@ export async function openExecutionHost(
         repo: REPO,
         actionKind: "pickup",
         target,
-        evidenceRevision: 1,
+        evidenceRevision: evidence,
         evaluationGeneration: evaluation,
         grantRevision: host.state.current().grantRevision,
         offerExpiresAtMs: scratch.clock.now() + 60_000,
