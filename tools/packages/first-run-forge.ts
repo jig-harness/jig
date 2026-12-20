@@ -237,6 +237,12 @@ export function openForge(root: string, repo: string, token: string) {
       git(clone, "config", `url.${bare}.insteadOf`, url);
     },
     head: (branch: string) => git(bare, "rev-parse", branch),
+    /** Whether GitHub could not merge the branch into `main`. */
+    conflicts: (branch: string, base = "main") =>
+      Bun.spawnSync([GIT, "merge-tree", "--write-tree", base, branch], {
+        cwd: bare,
+        env: ENV,
+      }).exitCode === 1,
     branches: () =>
       git(bare, "for-each-ref", "--format=%(refname:short)", "refs/heads")
         .split("\n")

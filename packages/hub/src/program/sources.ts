@@ -269,6 +269,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       ...source("github", github.tokenFile),
       forgeId: GITHUB_FORGE,
       repositories: github.repositories,
+      comparisonFiles: true,
       tracksReadiness: (repo, number) =>
         storage.tracksPullReadiness(repo, number),
     });

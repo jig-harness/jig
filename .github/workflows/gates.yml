@@ -540,8 +540,7 @@ jobs:
     needs: areas
     if: ${{ contains(needs.areas.outputs.areas, '"packages"') && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
     runs-on: ubuntu-latest
-    # 13 minutes on a usual runner. A slow one takes up to a quarter longer.
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -665,6 +664,8 @@ jobs:
             "leave the issue of a pull request closed without a merge to a person" \
             "answer a review and repair the checks, one bounded round after the other" \
             "repair a pull request once when the Hub or the dispatcher is killed" \
+            "resolve a conflict with the base in one merge commit, and never an outdated one" \
+            "resolve a conflict once when the Hub or the dispatcher is killed" \
             "end a round when its pull request is merged, and follow the merge up" \
             "readiness follows the tip of the base branch" \
             "a check that is not required withholds nothing" \
@@ -890,7 +891,7 @@ jobs:
   # job must confirm the same passing attempt again after it starts.
   gates:
     needs:
-      [areas, gate-set, drive-pr-suite, procedures-suite, formal-proofs, packages, mirror-runner]
+      [areas, gate-set, drive-pr-suite, procedures-suite, formal-proofs, packages, recovery-gate, mirror-runner]
     if: ${{ !cancelled() }}
     runs-on: ${{ github.event.label.name != '' && github.event.label.name != 'ci:hold' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && needs.mirror-runner.outputs.passed_run == '' && 'ubuntu-latest' || 'ubuntu-slim' }}
     timeout-minutes: ${{ github.event.label.name != '' && github.event.label.name != 'ci:hold' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && needs.mirror-runner.outputs.passed_run == '' && 50 || 5 }}
@@ -940,6 +941,8 @@ jobs:
           FORMAL_SELECTED: ${{ needs.areas.outputs.formal_selected == 'true' }}
           PACKAGES: ${{ needs.packages.result }}
           PACKAGES_SELECTED: ${{ contains(needs.areas.outputs.areas, '"packages"') }}
+          RECOVERY_GATE: ${{ needs.recovery-gate.result }}
+          RECOVERY_GATE_SELECTED: ${{ github.event_name == 'push' }}
         run: |
           failed=""
           [ "$AREAS" = success ] || failed="$failed areas($AREAS)"
@@ -963,6 +966,11 @@ jobs:
             [ "$PACKAGES" = success ] || failed="$failed packages($PACKAGES)"
           else
             [ "$PACKAGES" = skipped ] || failed="$failed packages($PACKAGES)"
+          fi
+          if [ "$RECOVERY_GATE_SELECTED" = true ]; then
+            [ "$RECOVERY_GATE" = success ] || failed="$failed recovery-gate($RECOVERY_GATE)"
+          else
+            [ "$RECOVERY_GATE" = skipped ] || failed="$failed recovery-gate($RECOVERY_GATE)"
           fi
           if [ -n "$failed" ]; then
             echo "::error::required jobs did not pass:$failed"

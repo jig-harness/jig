@@ -27,7 +27,10 @@ export interface ReviewedPull {
   readonly repo: string;
   /** The commit the branch is at, read anew each time. */
   readonly head: () => string;
-  readonly base: string;
+  /** The tip of its base branch, read anew each time too. */
+  readonly base: () => string;
+  /** Whether the two of them conflict now. */
+  readonly conflicts: () => boolean;
   readonly baseBranch?: string;
 }
 
@@ -36,6 +39,7 @@ export function openReview({
   repo,
   head,
   base,
+  conflicts,
   baseBranch = "main",
 }: ReviewedPull) {
   const threads: Thread[] = [];
@@ -103,6 +107,8 @@ export function openReview({
     /** What the Hub's reader gets for the pull request. */
     read() {
       const oid = head();
+      const baseOid = base();
+      const isConflicting = conflicts();
       const conclusion = checks.get(oid) ?? "PENDING";
       const isPending = conclusion === "PENDING";
       const job = {
@@ -119,10 +125,10 @@ export function openReview({
         number,
         isDraft: true,
         headRefOid: oid,
-        baseRefOid: base,
+        baseRefOid: baseOid,
         baseRefName: state.baseBranch,
         state: state.state,
-        mergeable: "MERGEABLE",
+        mergeable: isConflicting ? "CONFLICTING" : "MERGEABLE",
         reviewDecision: null,
         witnessComments: list([]),
         latestOpinionatedReviews: list([]),
@@ -140,9 +146,13 @@ export function openReview({
           totalCount: threads.length,
         },
         headRef: {
-          target: { oid, statusCheckRollup: { contexts: list([job]) } },
+          target: {
+            oid,
+            // Nothing checks a pull request that cannot be merged.
+            statusCheckRollup: { contexts: list(isConflicting ? [] : [job]) },
+          },
         },
-        baseRef: { target: { oid: base } },
+        baseRef: { target: { oid: baseOid } },
       };
     },
 
