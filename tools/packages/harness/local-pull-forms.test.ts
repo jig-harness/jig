@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { provenTargets } from "../../../packages/harness/src/local/admission.ts";
 import { runTargets } from "../../../packages/harness/src/local/run-targets.ts";
+import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import { git } from "../../plugin/artifact.ts";
 import { Estate, records, UNMANAGED } from "./github-estate.ts";
 
@@ -27,7 +28,7 @@ function checkout(): string {
 /** Why the arguments cannot be proven, or "starts". */
 async function outcome(estate: Estate, args: string[]): Promise<string> {
   const targets = runTargets({
-    git: Bun.which("git") as string,
+    git: unshimmedGit() ?? "git",
     settings: undefined,
     args,
     cwd: checkout(),
