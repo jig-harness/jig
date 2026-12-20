@@ -159,7 +159,7 @@ function readBase(value: unknown) {
       },
     },
   } as const;
-  // Only start opens these; both commands require a well-formed path.
+  // Provisioning opens none of these, but still requires well-formed paths.
   for (const field of [
     "signingKeyFile",
     "recoveryUrlFile",
