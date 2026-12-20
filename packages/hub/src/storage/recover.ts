@@ -33,7 +33,11 @@ import {
   safeInteger,
 } from "./connection.ts";
 import { closeDatabase, commit, untouched } from "./origin.ts";
-import { canonicalJson, parseStoredJson } from "./records.ts";
+import {
+  canonicalJson,
+  outstandingEffect,
+  parseStoredJson,
+} from "./records.ts";
 import { recoveryRows } from "./row-changes.ts";
 
 export interface HubRecoveryOptions {
@@ -435,8 +439,13 @@ export async function recoverDatabase(
     if (options.reason === "restore") {
       const now = safeInteger((options.now ?? Date.now)(), "restore time");
       const until = safeInteger(now + 360_000, "minimum quarantine deadline");
+      // The quarantine rule tells restored effects by their consumption time,
+      // so the deadline also covers a backup whose clock ran ahead.
       db.run(
-        sql`UPDATE instance_root SET quarantine_until=max(quarantine_until,${until}) WHERE singleton=1`,
+        sql`UPDATE instance_root SET quarantine_until=max(quarantine_until,${until},
+          COALESCE((SELECT max(consumed_ms)+1 FROM effect WHERE ${outstandingEffect}),0),
+          COALESCE((SELECT max(expires_ms) FROM effect WHERE p='work'
+            AND status='reserved'),0)) WHERE singleton=1`,
       );
     }
     const writer = sqlite;

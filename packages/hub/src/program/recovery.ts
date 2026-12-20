@@ -71,7 +71,6 @@ async function startupEvidence(
   log: HostedRecoveryLog,
   { fence }: RecoveredHubStorage,
   storage: ListenerStorageConfig,
-  clock: HubClock,
 ) {
   const { schemaVersion, quarantineEndsAtMs, partitions } = checked(
     "storage-unavailable",
@@ -102,7 +101,6 @@ async function startupEvidence(
         anchor: head,
         recoveryEpoch: fence.recoveryEpoch,
         quarantineEndsAtMs,
-        quarantineActive: quarantineEndsAtMs > clock.wallMs(),
       };
   }
   if (!recovery || !partitions.some(({ p }) => p === "work"))
@@ -152,7 +150,7 @@ export async function recoverAuthority(
     );
     return {
       authority,
-      ...(await startupEvidence(log, authority, storage, clock)),
+      ...(await startupEvidence(log, authority, storage)),
     };
   } catch (error) {
     authority[Symbol.dispose]();
