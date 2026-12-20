@@ -3489,6 +3489,15 @@ make, use the entry's term instead.
   number that identifies which coordinator may schedule a repository's
   work in the [hosted hub proposal](design/hosted-hub.md). A handover or
   restore must exclude attempts from earlier generations.
+- <a id="rollout-generation"></a>**Rollout generation** — the increasing
+  number the [hosted hub](design/hub-rolling-upgrades.md) keeps per fleet
+  for one rolling upgrade batch. A switch or competing operator must
+  match its expected generation and step, so a stale or duplicate
+  authorization cannot advance it.
+- <a id="revocation-freshness"></a>**Revocation freshness** — the age of
+  the last verified revocation check against its operator-configured bound
+  in the [rolling upgrade proposal](design/hub-rolling-upgrades.md). When
+  it runs out, managed authorization expires until a fresh check succeeds.
 - <a id="work-order"></a>**Work order** — the bounded inputs a host gives a
   worker for one task in [managed mode](design/hosted-hub.md). The work
   identifier stays the same across retries. An **attempt** identifies one
