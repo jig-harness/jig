@@ -2018,10 +2018,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "80deecc953a53ed6272cdefa20c9a8d31ad3dde3e7afd86195a3c159a295fb79",
+      "specSha256": "0c7bbaad7869ca3b047a71fab16d4c41811c0783268031df9baf73b025b5a1e6",
       "disposition": "modeled",
       "rules": ["scheduling", "source-intake"],
-      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state; the decisions the models cover are unchanged."
+      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state. The Lean models treat a source change as one abstract transition that moves the watermark and the invalidation obligation; none models how an equal revision's observation digest is compared or which fields it leaves out, so a narrower comparison changes no modeled step"
     },
     {
       "id": "OP-SRC-06",
@@ -2029,10 +2029,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "05226bedc59a5701dc73eed1416f2e640b4239837734aff9c2f06261eb8a300d",
+      "specSha256": "71cc60186808724eda57cdd85dd881cf3b6885544c0f0e13649c3b66ba4e2390",
       "disposition": "modeled",
       "rules": ["scheduling", "decisions", "source-intake"],
-      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state; the decisions the models cover are unchanged."
+      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state. The Lean models treat a source change as one abstract transition that moves the watermark and the invalidation obligation; none models how an equal revision's observation digest is compared or which fields it leaves out, so a narrower comparison changes no modeled step"
     },
     {
       "id": "OP-SRC-07",

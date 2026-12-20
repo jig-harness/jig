@@ -98,6 +98,19 @@ export const forge: ForgeObservation = {
   unresolvedThreadCount: 0,
 };
 
+export const ci: CiObservation = {
+  sourceInstanceId: forge.sourceInstanceId,
+  repo: forge.repo,
+  provider: "github-actions",
+  runId: "run",
+  runAttempt: 1,
+  headSha: forge.headSha,
+  checkName: "verify",
+  status: "running",
+  sourceRevision: 9,
+  observedAtMs: CLOCK_MS,
+};
+
 interface IntakeFixture {
   readonly db: ReturnType<typeof fixture>["db"];
   readonly post: (
