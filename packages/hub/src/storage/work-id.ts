@@ -1,0 +1,68 @@
+// Scope: the one name a source item has as work. It is built from the item's
+// own key, so it reads back to the same item and needs no table.
+import { canonicalJson, parseStoredJson, repoPartition } from "./records.ts";
+import type { SourceItemRef } from "./source-model.ts";
+
+const MAX_LENGTH = 128;
+const PART = /^[A-Za-z0-9._-]+$/;
+const TRACKER = "tracker:";
+const REPOSITORY = "repo:";
+
+function parts(body: string, count: number): readonly unknown[] {
+  const value = parseStoredJson(body);
+  return Array.isArray(value) && value.length === count ? value : [];
+}
+
+const isPart = (value: unknown): value is string =>
+  typeof value === "string" && PART.test(value);
+
+function joined(values: readonly string[]): string | undefined {
+  const id = values.join(":");
+  return id.length <= MAX_LENGTH ? id : undefined;
+}
+
+/** `issue:<tracker>:<namespace>:<item ID>`, with nothing between the colons
+ * when the tracker has no namespaces, or `pull:<forge>:<repository ID>:<number>`.
+ * An item whose key holds any other character, or is too long, has no work ID. */
+export function workIdOf({
+  partition,
+  item,
+}: SourceItemRef): string | undefined {
+  if (partition.startsWith(TRACKER)) {
+    const tracker = partition.slice(TRACKER.length);
+    const [namespace, itemId] = parts(item, 2);
+    return isPart(tracker) &&
+      (namespace === null || isPart(namespace)) &&
+      isPart(itemId)
+      ? joined(["issue", tracker, namespace ?? "", itemId])
+      : undefined;
+  }
+  if (!partition.startsWith(REPOSITORY)) return undefined;
+  const [forge, repositoryId] = parts(partition.slice(REPOSITORY.length), 2);
+  const [kind, number] = parts(item, 2);
+  return kind === "pull" &&
+    isPart(forge) &&
+    isPart(repositoryId) &&
+    typeof number === "number"
+    ? joined(["pull", forge, repositoryId, String(number)])
+    : undefined;
+}
+
+/** The item a work ID names. Only the form `workIdOf` writes names one. */
+export function sourceItemOf(workId: string): SourceItemRef | undefined {
+  const [kind, source = "", scope = "", id = "", ...more] = workId.split(":");
+  if (more.length || !source || !id) return undefined;
+  const ref =
+    kind === "issue"
+      ? {
+          partition: `${TRACKER}${source}`,
+          item: canonicalJson([scope || null, id]),
+        }
+      : kind === "pull" && scope && /^[1-9]\d{0,14}$/.test(id)
+        ? {
+            partition: repoPartition(source, scope),
+            item: canonicalJson(["pull", Number(id)]),
+          }
+        : undefined;
+  return ref && workIdOf(ref) === workId ? ref : undefined;
+}

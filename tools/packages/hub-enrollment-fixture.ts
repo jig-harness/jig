@@ -40,6 +40,10 @@ import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
 import { recoverHubStorage } from "../../packages/hub/src/storage/index.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
 import {
+  workReadHandlers,
+  type WorkReadOptions,
+} from "../../packages/hub/src/viewer/work-reads.ts";
+import {
   keyFingerprint,
   type SignedComponents,
   signHostRequest,
@@ -106,6 +110,8 @@ export async function openHub(
     readonly connectors?: Partial<
       Pick<ConnectorIntakeOptions, "config" | "sources" | "clock">
     >;
+    /** The repositories bound to this Hub. */
+    readonly repositories?: WorkReadOptions["repositories"];
   } = {},
 ) {
   const config = {
@@ -156,6 +162,12 @@ export async function openHub(
       storage: hub,
       onDefect: (defect) => defects.push(defect),
     });
+    const workReads = workReadHandlers({
+      hub,
+      viewers: identity.viewers,
+      repositories: options.repositories ?? [],
+      now: scratch.clock.now,
+    });
     const head = EMPTY_RECOVERY_CHECKPOINT;
     const started = await startHub({
       instanceId,
@@ -187,6 +199,8 @@ export async function openHub(
       handlers: {
         ...identity.handlers,
         host: { ...identity.handlers.host, ...connectors.handlers },
+        feed: { ...identity.handlers.feed, ...workReads },
+        auth: { ...identity.handlers.auth, ...workReads },
       },
       onDefect: ({ cause }) => {
         console.error(cause);
