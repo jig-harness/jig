@@ -29,7 +29,7 @@ export interface IssueSource {
 }
 
 /** The label a person puts on an issue that nothing may start. */
-export const HOLD_LABEL = "jig:hold";
+export { HOLD_LABEL } from "../storage/retry.ts";
 /** An offer waits this long for the host, which asks at least every 30 s. */
 export const OFFER_MS = 600_000;
 

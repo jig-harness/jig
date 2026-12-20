@@ -166,7 +166,7 @@ test("records retry, hold, release and stop on a coordinator-opened database and
       state: "superseded",
       requestRevision: 2,
     });
-    expect(order(fx, "work-7")).toMatchObject({ remaining: 2, evaluation: 5 });
+    expect(order(fx, "work-7")).toMatchObject({ remaining: 1, evaluation: 5 });
     expect(fx.entries).toHaveLength(4);
   } finally {
     fx.close();
@@ -345,7 +345,7 @@ test("the same key and content return the first receipt after the evidence moved
     expect(fresh.status).toBe(409);
     expect(fresh.body.payload.code).toBe("stale-revision");
     expect(fx.entries).toHaveLength(1);
-    expect(order(fx, "work-7")?.remaining).toBe(2);
+    expect(order(fx, "work-7")?.remaining).toBe(1);
   } finally {
     fx.close();
   }
@@ -419,7 +419,7 @@ test("a request confirmed in the log before a kill is replayed once at the next 
           );
         }),
       ]);
-      expect(order(fx, "work-7")?.remaining).toBe(3);
+      expect(order(fx, "work-7")?.remaining).toBe(0);
     } finally {
       clearTimeout(deadline);
       if (child.exitCode === null && child.signalCode === null)
@@ -441,7 +441,7 @@ test("a request confirmed in the log before a kill is replayed once at the next 
     expect(control(fx)).toEqual([
       { action: "retry", target: "work-7", disposition: null },
     ]);
-    expect(order(fx, "work-7")?.remaining).toBe(2);
+    expect(order(fx, "work-7")?.remaining).toBe(1);
     const stored = fx.db
       .query<{ request_id: string }, []>(
         "SELECT request_id FROM control_request",
@@ -457,7 +457,7 @@ test("a request confirmed in the log before a kill is replayed once at the next 
       value: { requestId: stored?.request_id, state: "recorded" },
     });
     expect(hub.partitionHead("work")?.sequence).toBe(sequence);
-    expect(order(fx, "work-7")?.remaining).toBe(2);
+    expect(order(fx, "work-7")?.remaining).toBe(1);
   } finally {
     fx.close();
   }
@@ -490,7 +490,7 @@ test("a restore from a backup before a retry and a human stop brings both back o
       restored
         .query("SELECT remaining FROM work_order WHERE work_id='work-7'")
         .get(),
-    ).toEqual({ remaining: 2 });
+    ).toEqual({ remaining: 1 });
     const after = fx.handler();
     const appended = fx.entries.length;
     const answer = (sent: Awaited<ReturnType<typeof send>>) => [
@@ -508,7 +508,7 @@ test("a restore from a backup before a retry and a human stop brings both back o
       restored
         .query("SELECT remaining FROM work_order WHERE work_id='work-7'")
         .get(),
-    ).toEqual({ remaining: 2 });
+    ).toEqual({ remaining: 1 });
   } finally {
     fx.close();
   }
@@ -809,10 +809,9 @@ test("hides work, receipts and requests of a repository outside the grant", asyn
   }
 });
 
-test("refuses a retry once the budget is spent", async () => {
+test("refuses a second retry while the restored slot is available", async () => {
   const fx = await openFixture();
   try {
-    fx.db.run("UPDATE work_order SET remaining=1 WHERE work_id='work-7'");
     const fetch = fx.handler();
     expect((await send(fetch, "retry", retry)).status).toBe(200);
     const spent = await send(fetch, "retry", {
@@ -820,7 +819,7 @@ test("refuses a retry once the budget is spent", async () => {
       idempotencyKey: "retry-2",
     });
     expect(spent.body.payload.code).toBe("budget-exhausted");
-    expect(order(fx, "work-7")?.remaining).toBe(0);
+    expect(order(fx, "work-7")?.remaining).toBe(1);
     expect(fx.entries).toHaveLength(1);
   } finally {
     fx.close();
