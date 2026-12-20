@@ -212,12 +212,14 @@ moves the deadline past its latest outstanding effect or reservation, so
 admissions wait for that time.
 
 Only the host that consumed an effect can settle or escalate it, and only
-while its grant is enabled and unexpired. An effect of a host that is lost, or
-whose grant was revoked or has expired, therefore holds the Hub closed until
-an administrator can resolve it, which this package does not yet offer. Until
-then the Hub also refuses every other host operation that does not settle,
-release or report, including credential refresh. Do not edit the database to
-release it.
+while its grant is enabled and unexpired. A restored effect of a host whose
+grant was revoked or has expired therefore holds admissions until a newer
+enabled grant is applied and that host settles or escalates it. A restored
+effect of a host that never returns holds them until an administrator can
+resolve it, which this package does not yet offer. Until admissions reopen,
+the Hub also refuses every other host operation that does not settle, release
+or report, including credential refresh. Do not edit the database to release
+an effect.
 
 `epoch.current` reports the same state. It gives no end time once only a
 restored effect holds admissions. During the quarantine the Hub answers
