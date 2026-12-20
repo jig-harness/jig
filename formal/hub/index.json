@@ -1986,9 +1986,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "c7902528ce0ed1fbb0c53581773ef905b66a7a51ac5e007ecd0582d2b12d3417",
+      "specSha256": "3e72062fca0a5b01184231a72cc6e7bf92b126cd64a6f8710b7142e3aa2e06fa",
       "disposition": "modeled",
-      "rules": ["decisions", "source-intake"]
+      "rules": ["decisions", "source-intake"],
+      "unchangedReason": "The tracker delivery is now acknowledged with 200 instead of 202, because the tracker retries any other status. The model covers when the acknowledgement follows the commit, not its status code."
     },
     {
       "id": "OP-SRC-03",
