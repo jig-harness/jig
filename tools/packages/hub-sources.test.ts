@@ -105,10 +105,19 @@ async function open(
           apis.start.env.JIG_TEST_SOURCES_URL,
         ),
         init,
-      ).finally(() => {
-        inFlight -= 1;
-        if (inFlight === 0) idle.resolve();
-      });
+      )
+        .then(async (response) => {
+          const body = await response.arrayBuffer();
+          return new Response(body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: response.headers,
+          });
+        })
+        .finally(() => {
+          inFlight -= 1;
+          if (inFlight === 0) idle.resolve();
+        });
     },
     onDefect: (defect) => defects.push(defect),
   });

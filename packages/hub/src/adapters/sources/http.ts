@@ -2,8 +2,13 @@
 // governed call (ADR-0021). A credential goes to the one address the Hub was
 // built with: no redirect is followed and certificates are always checked.
 // Nothing here quotes an answer, because an error text can repeat a secret.
+import { bounded } from "../../core/bounded-wait.ts";
 import type { BreakerStore } from "../../core/breaker-store.ts";
-import type { Deadline, HubClock } from "../../core/clock.ts";
+import {
+  type Deadline,
+  type HubClock,
+  startDeadline,
+} from "../../core/clock.ts";
 import type { SendResult } from "../../core/governed-call.ts";
 import type { OutboundBudget } from "../../core/outbound-budget.ts";
 import { type Fields, fieldsOf } from "../source-bindings/answer-fields.ts";
@@ -213,14 +218,37 @@ export async function sendOnce(
   }
 }
 
-/** Whether the key's circuit breaker is still closed for another send. */
-async function isClosed(
-  store: BreakerStore,
+/** Whether the key's circuit breaker is closed, held, or could not be read. */
+async function breakerState(
+  { clock, store }: Pick<HttpOptions, "clock" | "store">,
   key: string,
+  deadline: Deadline,
   signal: AbortSignal,
-): Promise<boolean> {
-  const read = await store.read(key, signal);
-  return read.ok && read.value.state === "closed";
+): Promise<"closed" | "held" | "unavailable"> {
+  const read = await bounded(clock, deadline, (boundedSignal) =>
+    store.read(key, AbortSignal.any([boundedSignal, signal])),
+  );
+  if (read.kind !== "done" || !read.value.ok) return "unavailable";
+  return read.value.value.state === "closed" ? "closed" : "held";
+}
+
+/** Settle a retry reservation within the deadline or one cleanup turn. */
+async function settleRetry(
+  { budget, clock }: Pick<HttpOptions, "budget" | "clock">,
+  reservationId: string,
+  deadline: Deadline,
+  sent: boolean,
+): Promise<void> {
+  const expired = deadline.aborted() || deadline.expired();
+  const bound = expired
+    ? startDeadline(clock, { allowancesMs: [0] })
+    : deadline;
+  await bounded(
+    clock,
+    bound,
+    (signal) => budget.settle(reservationId, { sent }, signal),
+    { invokeExpired: expired },
+  );
 }
 
 /** Charge the repeat of a request. Without a charge or a closed breaker there
@@ -229,7 +257,7 @@ async function repeat(
   options: HttpOptions,
   request: HttpRequest,
 ): Promise<SendResult<HttpAnswer> | "held" | undefined> {
-  const { budget, clock, requestId, stopping, store } = options;
+  const { budget, clock, requestId, stopping } = options;
   const { key, deadline } = request;
   const signal = AbortSignal.any(
     [deadline.signal, stopping].filter(
@@ -238,21 +266,25 @@ async function repeat(
   );
   const stopOr = <Fallback>(fallback: Fallback) =>
     stopping?.aborted ? refused("cancelled") : fallback;
+  const stateOr = (state: "held" | "unavailable") =>
+    stopOr(state === "held" ? "held" : undefined);
   if ((await clock.sleep(RETRY_MS, signal)) === "aborted")
     return stopOr(undefined);
   if (deadline.expired()) return undefined;
-  if (!(await isClosed(store, key, signal))) return stopOr("held");
+  const before = await breakerState(options, key, deadline, signal);
+  if (before !== "closed") return stateOr(before);
   const reserved = await budget.reserve(
     { key, kind: "call", cost: 1, requestId: requestId() },
     signal,
   );
   if (!reserved.ok) return stopOr(undefined);
-  if (!(await isClosed(store, key, signal))) {
-    await budget.settle(reserved.value.id, { sent: false });
-    return stopOr("held");
+  const after = await breakerState(options, key, deadline, signal);
+  if (after !== "closed") {
+    await settleRetry(options, reserved.value.id, deadline, false);
+    return stateOr(after);
   }
   const answer = await sendOnce(options, request);
-  await budget.settle(reserved.value.id, { sent: true });
+  await settleRetry(options, reserved.value.id, deadline, true);
   return answer;
 }
 

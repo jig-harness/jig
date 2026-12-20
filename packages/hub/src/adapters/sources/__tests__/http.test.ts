@@ -290,6 +290,44 @@ test("a repeat whose hold opens while reserving refunds the budget and sends not
   expect(governed.budget.charged()).toBe(1);
 });
 
+test("an unavailable breaker store stops the repeat without hiding exhaustion", async () => {
+  const governed = createHarness({ capacity: 100 });
+  const sent: string[] = [];
+  const transport = createGraphqlTransport({
+    source: "github",
+    key: TRACKER,
+    token: () => "example-token",
+    fetch: async (url) => {
+      sent.push(url);
+      return json({}, 503);
+    },
+    clock: { ...governed.clock, sleep: () => Promise.resolve("elapsed") },
+    budget: governed.budget,
+    requestId: () => "retry-request",
+    store: {
+      ...governed.store,
+      read: async () => ({
+        ok: false,
+        failure: { code: "store-unavailable" },
+      }),
+    },
+  });
+  const answer = await transport.send({
+    destination: GRAPHQL_URL.github,
+    operation: "Sample",
+    query: "query Sample { viewer { login } }",
+    variables: {},
+    deadline: startDeadline(governed.clock, { allowancesMs: [10_000] }),
+  });
+  expect(answer).toEqual({
+    kind: "remote-failure",
+    cause: "server-fault",
+    exhausted: true,
+  });
+  expect(sent).toHaveLength(1);
+  expect(governed.budget.charged()).toBe(0);
+});
+
 test("a request follows no redirect, checks certificates and names no user", async () => {
   const { ask, sent } = open(() => json({ data: {} }));
   await ask("github");
