@@ -112,6 +112,7 @@ of it is published yet.
 | `jig run --request` | The same for another skill: one JSON request on standard input, one JSON answer on standard output. |
 | `jig skill [--cwd <directory>] <skill> <script> [arguments...]` | One [script of a skill](#the-skills-scripts), as the skill's text asks for it. |
 | `jig stdio` | One session of the worker protocol on standard input and output. |
+| `jig limits <tool>` | Says in one JSON line whether managed work on this tool's account could start now: `ok`, `rate-limited` (with the time it resets), `credential-revoked` or `unknown`. It starts no agent and always exits 0. Only `codex` can be asked. |
 | `jig install ...` | Installs a release after checking its signature, then refreshes the machine files (below). `--bun <path>` names the Bun the `jig` command on `PATH` runs. |
 | `jig uninstall [--machine] [--yes]` | Says what removal would do; with `--machine --yes` it removes the gc job, the `jig` command and the Codex hook. The installed harness stays. |
 | `jig upgrade --release <folder> [--tool id=root,program]... [--bun path] [--json]` | Installs a newer release signed by the recorded key (the key, git, forges, dependency names and tools come from the record), then refreshes the machine files. Refuses with 4 when the installed set does not verify. |
@@ -243,9 +244,8 @@ One session carries one order:
    work ([`working-rules.ts`](harness/src/working-rules.ts)). It runs
    without the settings, rules and MCP (Model Context Protocol) servers of
    the person and of the checkout. Its output never reaches the session.
-   Managed Claude Code runs on Linux in [an isolation the harness builds and
-   checks](#the-agents-isolation). Managed Codex orders are refused until
-   Codex has the same proof. An opt-in
+   Managed Claude Code and Codex run on Linux in [an isolation the harness
+   builds and checks](#the-agents-isolation). An opt-in
    native Antigravity CLI tool (`antigravity`, invoking `agy -p` `>= 1.5.30`
    inside `--sandbox` with an ephemeral least-privilege read-only `--settings`
    file, isolated `0700` user profile and verified native login) is disabled by
@@ -364,7 +364,7 @@ uses [bubblewrap](https://github.com/containers/bubblewrap), a program that
 starts another one with its own view of the file system, processes and network.
 It must be installed at `/usr/bin/bwrap`, changeable by root alone, and the
 system must let it make user namespaces. There is no other way yet, so managed
-Claude Code is refused on macOS and Windows.
+Claude Code and Codex are refused on macOS and Windows.
 
 | The agent has | It does not have |
 | --- | --- |
@@ -396,8 +396,15 @@ ends [when the harness is killed by force](#when-the-harness-is-killed), and the
 folder `jig-agent-<mark>` in the system's temporary directory, which holds the
 agent's git directory, is removed with it.
 
-**The sign-in.** The operator gives the harness one of these variables, and the
-harness passes it to the agent's environment and nowhere else:
+Codex has a sandbox of its own for the commands it runs. It cannot be built
+inside this isolation, so the harness turns it off: the isolation is the
+boundary. Codex also needs the helper programs that its release puts beside
+`codex` (`codex-code-mode-host` and `codex-exec-server`). The isolation shows
+them read-only, and the order is refused when one is missing.
+
+**The sign-in of Claude Code.** The operator gives the harness one of these
+variables, and the harness passes it to the agent's environment and nowhere
+else:
 
 - `CLAUDE_CODE_OAUTH_TOKEN`: a subscription account's token, from
   `claude setup-token`;
@@ -422,6 +429,45 @@ disguise it in a proposal. The harness does not look at what the agent sends to
 the model's address, so `ANTHROPIC_BASE_URL` must name a service that it is
 safe to let the agent send anything to. No filter limits which system calls the
 agent makes. A model host that is reached only through a proxy is not supported.
+
+**The sign-in of Codex.** A ChatGPT account's sign-in also opens the services
+connected to the account, such as a forge, and it is renewed with a token that
+serves only once. So the agent never gets it:
+
+- **A directory of the hub's own.** `CODEX_HOME` in the harness's environment
+  names a directory with mode `0700` that holds a Codex sign-in nobody else
+  uses. Sign in once, on the host:
+  `mkdir -m 700 <directory> && CODEX_HOME=<directory> codex login --device-auth`.
+  The person's own `~/.codex` is refused, because their sessions renew that
+  one.
+- **Renewed outside the isolation, one at a time.** Before an agent starts,
+  the harness has Codex itself renew a sign-in with less than a day left, or
+  one that would not last until the order's deadline. It holds a lock on the
+  directory while it does, so any number of harness sessions can share one
+  sign-in. A running agent never renews.
+- **Added on the way out.** The agent's Codex asks an address inside the
+  isolation, without a sign-in. The harness passes on one kind of request, the
+  one that has the model answer (`POST /responses`), and adds the sign-in
+  there. Everything else is refused, so the account's connectors and Codex's
+  own web search cannot be reached.
+
+`JIG_CODEX_URL` names another address for the model, such as your own gateway.
+
+**A reached limit.** It is an answer of its own and not a failed attempt. The
+session ends with `worker.refused`, and the reason names the time the limit
+resets. `meta.retryMs` gives the same time, counted from `meta.serverTimeMs`;
+it is `null` when the service named no time.
+
+| Code | What happened |
+| --- | --- |
+| `rate-limited` | The Codex account's limit was reached before the agent started. |
+| `budget-exhausted` | The limit was reached while the agent ran. |
+| `credential-revoked` | Codex has no sign-in, or it could not be renewed. No agent started. |
+| `unauthorized` | The model's service refused the sign-in while the agent ran. |
+
+Only the usage the subscription includes counts before an agent starts: an
+account that holds bought credits is refused all the same once that usage is
+spent. An agent that passes the limit while it runs may still use such credits.
 
 An agent on a tool that the harness does not isolate gets a short list of
 variables: the paths and locale a program needs, a proxy, and the model
