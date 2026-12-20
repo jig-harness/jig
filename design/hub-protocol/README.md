@@ -591,7 +591,7 @@ Clients branch strictly on `code`, never on human-readable `reason` prose.
 | `lease-lost` | `409` | Stop local attempt; reconcile if admitted | No | `leaseId` or `ownerLeaseId` was revoked or superseded by a newer attempt/owner (`host`, `effect.*`) |
 | `lease-expired` | `409` | Re-claim or reconcile held effects | No | `leaseId` lapsed past expiry (+ drain margin) before replay or admission (`host`, `effect.*`) |
 | `attempt-closed` | `409` | No | No | Target attempt already reached a terminal closed state (`host`, `effect.*`) |
-| `proposal-mismatch` | `409` | Re-check local artifacts | No | `effect.consume` for a patch publication lacks a matching durable `work.result` proposal (`attempt` + `patchDigest`) (`host`, `effect.*`) |
+| `proposal-mismatch` | `409` | Re-check local artifacts | No | `effect.consume` for a patch publication lacks a matching durable `work.result` proposal (`attempt` + `patchDigest`); in the local harness, the files a worker left are not what its order takes (`host`, `effect.*`, local harness) |
 | `exclusivity-held` | `409` | Wait / reconcile | No | Source branch or shared tracker item is locked by an active attempt or unresolved `possibly-started`/`running`/`possibly-sent`/`escalated` effect (`host`, `effect.*`) |
 | `already-consumed` | `409` | Query `effect.status` only | No | `effect.consume` or `effect.abandon` called for a reservation already consumed; replay never reissues usable admission (`host`) |
 | `reservation-expired` | `409` | Reserve again under a new `idempotencyKey` | No | `effect.consume` called for a reservation still `reserved` whose 60-second unconsumed expiry has passed (Hub clock at or after its `expiresAtMs`); it was never consumed and admits nothing (`host`) |
