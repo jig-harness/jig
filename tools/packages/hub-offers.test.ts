@@ -401,26 +401,6 @@ function reserve(
   });
 }
 
-test("a claimed offer lets its attempt publish to its own branch, and to no other", async () => {
-  for (const kind of ["git.push", "forge.write"] as const) {
-    await using offers = await openOffers();
-    const { feed, dispatch } = offers;
-    await offers.join();
-    await dispatch();
-    const served = await feed.poll(null);
-    expect(await claim(offers, served, LEASE)).toMatchObject({ ok: true });
-    const ask = (branch: string, repo?: string) =>
-      reserve(offers, served, 1, kind, branch, repo);
-    for (const other of ["main", "jig/issue-12-2"])
-      expect(await ask(other)).toMatchObject({ code: "effect-forbidden" });
-    const own = "jig/issue-12-1";
-    expect(await ask(own, "example-owner/other")).toMatchObject({
-      code: "effect-forbidden",
-    });
-    expect(await ask(own)).toMatchObject({ ok: true });
-  }
-});
-
 async function report(
   offers: Offers,
   served: Served,
@@ -467,7 +447,7 @@ test("completed work and exhausted work are not offered again", async () => {
   }
 });
 
-test("an attempt that published its pull request is not offered again after a failed result", async () => {
+test("only the claimed branch and repository may publish, and a published attempt is not offered again", async () => {
   await using offers = await openOffers();
   const { scratch, feed, dispatch, reads } = offers;
   await offers.join();
@@ -491,6 +471,17 @@ test("an attempt that published its pull request is not offered again after a fa
     scratch.clock.now,
   );
   const own = "jig/issue-12-1";
+  for (const kind of ["git.push", "forge.write"] as const) {
+    for (const branch of ["main", "jig/issue-12-2"])
+      expect(await reserve(offers, served, 1, kind, branch)).toMatchObject({
+        code: "effect-forbidden",
+      });
+    expect(
+      await reserve(offers, served, 1, kind, own, "example-owner/other"),
+    ).toMatchObject({
+      code: "effect-forbidden",
+    });
+  }
   expect(
     await ledger.perform(
       lease,
@@ -505,7 +496,12 @@ test("an attempt that published its pull request is not offered again after a fa
         ...pullRequest,
         target: { ...pullRequest.target, repo: REPO, headBranch: own },
       },
-      async () => ({ applied: opened }),
+      async () => ({
+        applied: {
+          ...opened,
+          pullRequest: { ...opened.pullRequest, repo: REPO, headBranch: own },
+        },
+      }),
     ),
   ).toMatchObject({ state: "applied", reported: true });
   expect(await report(offers, served, "failed")).toMatchObject({ ok: true });

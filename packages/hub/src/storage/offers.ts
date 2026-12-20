@@ -15,6 +15,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { madeEffect } from "./effects.ts";
 import {
   canonicalJson,
   type CheckedHost,
@@ -126,7 +127,7 @@ function obstacle(
       tx,
       sql`SELECT 1 FROM effect
     WHERE p='work' AND work_id=${workId} AND effect_kind='forge.write'
-      AND status='confirmed-applied' AND json_extract(target_body,'$.action')='pr-open'`,
+      AND ${madeEffect} AND json_extract(target_body,'$.action')='pr-open'`,
     )
   )
     return refuse("already-published");

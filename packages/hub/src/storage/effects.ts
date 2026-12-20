@@ -417,7 +417,7 @@ function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
 }
 
 /** An effect that its proof or its owner says was made. */
-const MADE = sql`(status='confirmed-applied' OR (status='operator-resolved'
+export const madeEffect = sql`(status='confirmed-applied' OR (status='operator-resolved'
   AND json_extract(evidence,'$.operatorDecision.decision')='applied'))`;
 
 /** What the owner found never made may be asked for again exactly as it was
@@ -433,7 +433,7 @@ function replacesAnother(tx: Queries, request: EffectReservation): boolean {
       AND status='operator-resolved' AND json_extract(evidence,'$.operatorDecision.decision')='absent'
       AND digest<>${effectDigest} AND NOT EXISTS (
         SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
-          AND digest=missing.digest AND ${MADE}) LIMIT 1`,
+          AND digest=missing.digest AND ${madeEffect}) LIMIT 1`,
   );
 }
 
@@ -446,7 +446,7 @@ export function pushedHead(
   return first<{ head: string }>(
     tx,
     sql`SELECT json_extract(target_body,'$.expectedNewHeadSha') AS head FROM effect
-      WHERE p='work' AND work_id=${workId} AND effect_kind='git.push' AND ${MADE}
+      WHERE p='work' AND work_id=${workId} AND effect_kind='git.push' AND ${madeEffect}
       AND json_extract(target_body,'$.repo')=${repo} AND json_extract(target_body,'$.branch')=${headBranch}
       ORDER BY consumed_ms DESC LIMIT 1`,
   )?.head;
