@@ -18,11 +18,13 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { installDependencies } from "../../packages/dispatcher/src/host/dependencies.ts";
+import { prepareWorkspace } from "../../packages/dispatcher/src/host/dependencies.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
 import { runProgram } from "./harness/suite.ts";
 
 const SLOW = 60_000;
+/** A repository that says nothing, so its install is derived. */
+const DERIVED = { minutes: 5, lockfiles: ["bun.lock"] };
 const SECRET = "secret-of-the-person";
 const programs = [dirname(realpathSync(process.execPath))];
 const RAN = "require('node:fs').writeFileSync('ran', '')";
@@ -137,7 +139,7 @@ describe.skipIf(skipsIsolation("dependencies"))("an attempt's worktree", () => {
         for (const name of ["first", "second"]) {
           const { root, workspace } = await worktree(name, { left: "1.0.0" });
           const before = readFileSync(join(workspace, "bun.lock"), "utf8");
-          await installDependencies(root, workspace, never, allowed());
+          await prepareWorkspace(root, workspace, DERIVED, never, allowed());
           const file = join(workspace, "node_modules", "left", "index.js");
           expect(readFileSync(file, "utf8")).toContain("left");
           expect(lstatSync(file).nlink).toBe(1);
@@ -155,7 +157,7 @@ describe.skipIf(skipsIsolation("dependencies"))("an attempt's worktree", () => {
           expect(existsSync(join(workspace, "node_modules/left/ran"))).toBe(
             false,
           );
-          expect(readdirSync(root)).not.toContain("dependency-cache");
+          expect(readdirSync(root)).not.toContain("setup-home");
           // Fetched again: an attempt gets nothing that another one left.
           expect(asked.map(({ path }) => path)).toContain(
             "/left/-/left-1.0.0.tgz",
@@ -180,7 +182,7 @@ describe.skipIf(skipsIsolation("dependencies"))("an attempt's worktree", () => {
         home: `file:${outside}`,
       });
       await expect(
-        installDependencies(root, workspace, never, allowed()),
+        prepareWorkspace(root, workspace, DERIVED, never, allowed()),
       ).rejects.toThrow("Could not find folder");
       expect(existsSync(join(workspace, "node_modules/home"))).toBe(false);
     },
@@ -194,7 +196,7 @@ describe.skipIf(skipsIsolation("dependencies"))("an attempt's worktree", () => {
         left: "1.0.0",
       });
       await expect(
-        installDependencies(root, workspace, never, { programs }),
+        prepareWorkspace(root, workspace, DERIVED, never, { programs }),
       ).rejects.toThrow("The dependencies were not installed");
       expect(asked).toEqual([]);
     },
@@ -210,9 +212,9 @@ describe.skipIf(skipsIsolation("dependencies"))("an attempt's worktree", () => {
         { dependencies: {} },
       );
       await expect(
-        installDependencies(root, workspace, never, allowed()),
+        prepareWorkspace(root, workspace, DERIVED, never, allowed()),
       ).rejects.toThrow(/lockfile/);
-      expect(readdirSync(root)).not.toContain("dependency-cache");
+      expect(readdirSync(root)).not.toContain("setup-home");
     },
     SLOW,
   );
@@ -220,13 +222,19 @@ describe.skipIf(skipsIsolation("dependencies"))("an attempt's worktree", () => {
   test("is refused without the package manager, and when it is stopped", async () => {
     const { root, workspace } = await worktree("stopped", { left: "1.0.0" });
     await expect(
-      installDependencies(root, workspace, never, {
+      prepareWorkspace(root, workspace, DERIVED, never, {
         ...allowed(),
         programs: ["/nowhere"],
       }),
-    ).rejects.toThrow("with the Bun in /nowhere: ");
+    ).rejects.toThrow("bun: not found on this host, in /nowhere");
     await expect(
-      installDependencies(root, workspace, AbortSignal.abort(), allowed()),
+      prepareWorkspace(
+        root,
+        workspace,
+        DERIVED,
+        AbortSignal.abort(),
+        allowed(),
+      ),
     ).rejects.toThrow("The dependencies were not installed");
     expect(existsSync(join(workspace, "node_modules"))).toBe(false);
   });
@@ -235,7 +243,7 @@ describe.skipIf(skipsIsolation("dependencies"))("an attempt's worktree", () => {
     const root = join(scratch, "plain");
     mkdirSync(root);
     writeFileSync(join(root, "package.json"), "{}");
-    await installDependencies(root, root, never, {
+    await prepareWorkspace(root, root, DERIVED, never, {
       ...allowed(),
       programs: ["/nowhere"],
     });

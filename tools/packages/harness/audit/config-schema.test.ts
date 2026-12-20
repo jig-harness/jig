@@ -169,6 +169,11 @@ import {
 } from "../../../../plugin/shared/spec/config.ts";
 import { ADAPTERS } from "../../../../plugin/shared/spec/registry.ts";
 import { sweepSettings } from "../../../../packages/harness/src/skills/file-issue/lib/sweep-settings.ts";
+import {
+  DEFAULT_MINUTES,
+  MOST_MINUTES,
+} from "../../../../packages/dispatcher/src/host/setup.ts";
+import { DEFAULT_SETUP_TIMEOUT_SEC } from "../../../../plugin/shared/repo-commands.ts";
 import { runScript } from "./helpers.ts";
 
 const plugin = join(import.meta.dir, "../../../../plugin");
@@ -663,6 +668,7 @@ describe("the reading skills", () => {
       "specs.verification_section": DEFAULT_VERIFICATION_SECTION,
       "routing.raise.reviews": parseRouting({}, parseWorkTypes({})).raise
         .reviews,
+      "workspace.setup_timeout_minutes": DEFAULT_MINUTES,
       "verify.output_lines": DEFAULT_OUTPUT_LINES,
       "verify.timeout_minutes": DEFAULT_TIMEOUT_MINUTES,
       "verify.retention_days": DEFAULT_RETENTION_DAYS,
@@ -841,6 +847,8 @@ describe("the reading skills", () => {
         (f) => f.message,
       );
     expect(field("verify.timeout_minutes")?.max).toBe(MAX_TIMEOUT_MINUTES);
+    expect(field("workspace.setup_timeout_minutes")?.max).toBe(MOST_MINUTES);
+    expect(DEFAULT_SETUP_TIMEOUT_SEC).toBe(DEFAULT_MINUTES * 60);
     expect(problems(MAX_TIMEOUT_MINUTES)).toEqual([]);
     expect(problems(MAX_TIMEOUT_MINUTES + 1)).toEqual([
       `verify.timeout_minutes must be a whole number ≥ 1 and ≤ ${MAX_TIMEOUT_MINUTES}`,
