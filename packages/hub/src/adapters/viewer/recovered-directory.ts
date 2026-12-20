@@ -24,7 +24,7 @@ export function viewerDecisionFailure(
     case "grant-unavailable":
       return refuse("grant-changed", "The viewer grant changed meanwhile.");
     case "credential-revoked":
-      return refuse("unauthorized", "The browser session has ended.");
+      return refuse("unauthorized", "The session or token has ended.");
     default:
       return refuse(
         "recovery-paused",

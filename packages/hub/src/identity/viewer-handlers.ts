@@ -2,6 +2,7 @@
 // the browser session itself (OP-VIEW-01, OP-ID-13 and OP-EXT-10).
 import { cli } from "@jig/protocol/bindings/cli";
 import type { ViewerHelloRequest } from "@jig/protocol/contract";
+import { viewerDecisionFailure } from "../adapters/viewer/recovered-directory.ts";
 import type { ViewerSession } from "../core/viewer/ports.ts";
 import type { TokenActor } from "../core/viewer/tokens.ts";
 import { RequestRefusal } from "../server/refusal.ts";
@@ -18,7 +19,7 @@ import {
 } from "../viewer/token-routes.ts";
 import type { IdentityContext } from "./context.ts";
 import { reply } from "./joins.ts";
-import { accepted, viewerValue } from "./refusals.ts";
+import { viewerRefusal, viewerValue } from "./refusals.ts";
 import type { ViewerSessions } from "./viewer-sessions.ts";
 
 const TOKEN_OPERATIONS = [
@@ -88,9 +89,8 @@ export function viewerHandlers(
   ): Promise<HubReply> {
     const { sessionHash } = access;
     if (!sessionHash) throw new RequestRefusal("unauthorized");
-    accepted(
-      await hub.endSessions(access.principalId, ...(all ? [] : [sessionHash])),
-    );
+    const ended = await hub.endSessions(access.principalId, sessionHash, all);
+    if (!ended.ok) throw viewerRefusal(viewerDecisionFailure(ended));
     return { status: 200, message: { signedOut: true }, clearSession: true };
   }
 

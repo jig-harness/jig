@@ -469,7 +469,7 @@ test("a request prepared in a browser session ends with that session", async () 
   };
   const signedOut = await prepare();
   expect(await request(signedOut, "first")).toMatchObject({ ok: true });
-  await hub.hub.endSessions(principalId, signedOut.sessionHash);
+  await hub.hub.endSessions(principalId, signedOut.sessionHash ?? "");
   expect(await request(signedOut, "second")).toMatchObject({
     ok: false,
     code: "unauthorized",
@@ -484,30 +484,45 @@ test("a request prepared in a browser session ends with that session", async () 
 
 /** Alice's token requests as her listener admitted them. Each reaches its
  * decision only when a test sends it on. */
-async function admitted(hub: TestHub, proof: "front" | "session") {
+async function admitted(
+  hub: TestHub,
+  proof: "front" | "session" | "bearer",
+  bearerToken = "",
+) {
   const { signal } = new AbortController();
   const { instanceId } = hub.pin;
-  const principal =
-    proof === "front"
-      ? await hub.viewers.auth.front(
-          { instanceId, secret: FRONT_SECRET, identity: "alice@example.com" },
-          signal,
-          0,
-        )
-      : await hub.viewers.auth.session(
-          { instanceId, ...(await hub.viewers.openSession(principalOfAlice)) },
-          signal,
-          0,
-        );
+  const { auth, openSession } = hub.viewers;
+  const admit = {
+    front: () =>
+      auth.front(
+        { instanceId, secret: FRONT_SECRET, identity: "alice@example.com" },
+        signal,
+        0,
+      ),
+    session: async () =>
+      auth.session(
+        { instanceId, ...(await openSession(principalOfAlice)) },
+        signal,
+        0,
+      ),
+    bearer: () =>
+      auth.bearer(
+        { instanceId, token: bearerToken, path: "/feed/tokens/revoke" },
+        signal,
+        0,
+      ),
+  };
+  const principal = await admit[proof]();
   assert(principal?.session);
   const caller = { ...principal, kind: proof };
   return {
-    access: principal.session.access,
-    async decide(message: ReturnType<typeof frame>) {
+    access: { sessionHash: "", ...principal.session.access },
+    async decide(message: ReturnType<typeof frame> & { path?: string }) {
       const handler = hub.handlers.auth?.[message.kind];
       assert(handler);
       const request: Partial<HubRequest> = {
         principal: caller,
+        path: message.path ?? "",
         message,
         signal,
       };
@@ -555,6 +570,47 @@ test("a token request that a new grant overtook changes no token", async () => {
   ]);
   const { decide: current } = await admitted(hub, "front");
   expect(await current(revokeOf(tokenId))).toMatchObject({ status: 200 });
+});
+
+test("a token that was just revoked cannot revoke its successor", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  await hub.admin.allowViewer(terms);
+  const alice = await browser(hub);
+  const { payload: first } = await tokens(hub, alice, "issue", issue("one"));
+  const { payload: second } = await tokens(
+    hub,
+    alice,
+    "refresh",
+    refreshOf(first.tokenId, "two"),
+  );
+  const { decide } = await admitted(hub, "bearer", first.token);
+  // The revocation is being recorded while the token's own request is checked.
+  const [revoked, late] = await Promise.allSettled([
+    hub.admin.revokeToken({ tokenId: first.tokenId }),
+    decide(revokeOf(second.tokenId)),
+  ]);
+  expect(revoked).toMatchObject({ value: { alreadyRevoked: false } });
+  expect(late).toMatchObject({ reason: new RequestRefusal("unauthorized") });
+  expect(hub.admin.viewers()).toMatchObject([
+    { tokens: [{ tokenId: second.tokenId }] },
+  ]);
+  const current = await admitted(hub, "bearer", second.token);
+  expect(await current.decide(revokeOf(second.tokenId))).toMatchObject({
+    status: 200,
+  });
+});
+
+test("a session that was just signed out cannot sign out the others", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  await hub.admin.allowViewer(terms);
+  const { access, decide } = await admitted(hub, "session");
+  const other = await admitted(hub, "session");
+  const all = { ...frame("auth.session.manage", {}), path: "/auth/logout-all" };
+  await hub.hub.endSessions(access.principalId, access.sessionHash);
+  await expect(decide(all)).rejects.toEqual(new RequestRefusal("unauthorized"));
+  expect(await other.decide(issue("open"))).toMatchObject({ status: 200 });
 });
 
 test("a token request that a sign-out overtook changes no token", async () => {

@@ -212,6 +212,16 @@ function holdsGrant(
   );
 }
 
+function liveToken(tx: Queries, tokenHash: string, nowMs: number): boolean {
+  const row = first<TokenRow>(
+    tx,
+    sql`SELECT ${TOKEN_COLUMNS} FROM credential WHERE p='directory' AND kind='viewer-token'
+      AND secret_hash=${tokenHash} AND revoked_ms IS NULL AND expires_ms>${nowMs}`,
+  );
+  const { rotation } = row ? readToken(row) : {};
+  return !!row && (!rotation || rotation.graceEndsAtMs > nowMs);
+}
+
 function openSession(
   tx: Queries,
   sessionHash: string,
@@ -243,10 +253,13 @@ function endedProof(
   nowMs: number,
 ) {
   if (!proof) return undefined;
-  const { grantRevision, sessionHash } = proof;
+  const { grantRevision, sessionHash, tokenHash } = proof;
   if (!holdsGrant(tx, principalId, grantRevision, nowMs))
     return refuse("grant-unavailable");
-  if (sessionHash && !openSession(tx, sessionHash, nowMs))
+  if (
+    (sessionHash && !openSession(tx, sessionHash, nowMs)) ||
+    (tokenHash && !liveToken(tx, tokenHash, nowMs))
+  )
     return refuse("credential-revoked");
   return undefined;
 }
@@ -355,13 +368,15 @@ function sessionDecisions(mutate: RecoveryMutation, clock: () => number) {
       });
     },
 
-    /** End one session of the viewer, or all of them. */
-    endSessions(principalId: string, sessionHash?: string) {
+    /** End this session of the viewer, or while it is open all of them. */
+    endSessions(principalId: string, sessionHash: string, all = false) {
       return mutate("directory", [], (tx) => {
+        if (all && !openSession(tx, sessionHash, clock()))
+          return refuse("credential-revoked");
         const open =
           tx.all(sql`UPDATE credential SET revoked_ms=${clock()} WHERE p='directory'
           AND subject=${principalId} AND kind='viewer-session' AND revoked_ms IS NULL
-          AND (${sessionHash ?? null} IS NULL OR secret_hash=${sessionHash ?? null}) RETURNING credential_id`);
+          AND (${all} OR secret_hash=${sessionHash}) RETURNING credential_id`);
         return open.length ? changed : unchanged;
       });
     },

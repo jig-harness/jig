@@ -102,9 +102,7 @@ function writeActor(
 
 function proofOf(actor: TokenActor): ViewerProof | undefined {
   if ("administratorFor" in actor) return undefined;
-  return "session" in actor
-    ? actor.session
-    : { grantRevision: actor.bearer.grantRevision };
+  return "session" in actor ? actor.session : actor.bearer;
 }
 
 function ownerOf(actor: TokenActor): string {

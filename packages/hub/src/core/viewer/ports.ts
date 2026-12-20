@@ -67,10 +67,11 @@ export interface ViewerTokenRecord {
  * recovery append. Once admission is durable, finish the local commit.
  */
 /** What an admitted request stood on: one grant revision, and the stored
- * browser session that vouched for it, if one did. */
+ * browser session or token that vouched for it, if one did. */
 export interface ViewerProof {
   readonly grantRevision: number;
   readonly sessionHash?: string;
+  readonly tokenHash?: string;
 }
 
 export interface ViewerTokenTransaction {
