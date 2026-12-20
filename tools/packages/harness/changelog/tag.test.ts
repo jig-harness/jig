@@ -10,6 +10,13 @@ import {
   type Hosting,
 } from "../../../../plugin/shared/changelog/hosting.ts";
 import { ConfigurationError } from "../../../../plugin/shared/changelog/errors.ts";
+import { gitEnv } from "../../../../plugin/shared/changelog/notes-dir.ts";
+import { failed } from "../../../../plugin/shared/outcome.ts";
+import {
+  AUTHORITY_UNVERIFIED,
+  guardPublications,
+  type Publication,
+} from "../../../../plugin/shared/outbound/publication.ts";
 import { runStatus } from "../../../../packages/harness/src/skills/changelog/status.ts";
 import {
   judgeCheck,
@@ -751,6 +758,28 @@ describe("GitHub's answers", () => {
     expect(hosting.requiredChecks("main").known).toBe(false);
     expect(hosting.commitChecks("abc").known).toBe(false);
     expect(await hosting.rerun(42)).toContain("42");
+  });
+
+  test("a re-run is proven in the environment gh runs in, and a refusal sends nothing", async () => {
+    const asked: Publication[] = [];
+    let sent = 0;
+    guardPublications((publication) => {
+      asked.push(publication);
+      return Promise.resolve(failed(AUTHORITY_UNVERIFIED, "refused").failure);
+    });
+    try {
+      const hosting = github("/x", () => {
+        sent += 1;
+        return "";
+      });
+      expect(await hosting.rerun(42)).toBe("refused");
+    } finally {
+      guardPublications(undefined);
+    }
+    expect(sent).toBe(0);
+    expect(asked.map(({ cwd, env }) => ({ cwd, env }))).toEqual([
+      { cwd: "/x", env: gitEnv() },
+    ]);
   });
 });
 

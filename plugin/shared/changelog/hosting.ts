@@ -877,7 +877,12 @@ export function github(
         "POST",
         `repos/{owner}/{repo}/actions/runs/${run}/rerun-failed-jobs`,
       ];
-      const refusal = await commandRefusal(["gh", ...args], { cwd: root });
+      // Proven in the environment `gh` then runs in: an inherited GIT_DIR
+      // names another checkout.
+      const refusal = await commandRefusal(["gh", ...args], {
+        cwd: root,
+        env: gitEnv(),
+      });
       if (refusal !== null) return refusal.reason;
       const out = gh(args, root);
       return out === null
