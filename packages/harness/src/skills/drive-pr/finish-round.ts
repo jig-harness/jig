@@ -6,7 +6,7 @@ import {
   type ItemResult,
   type Report,
 } from "./lib/finish-round-report.ts";
-import { retryAttempts } from "../../shared/retry.ts";
+import { retryAttempts } from "../../../../../lib/retry/retry.ts";
 /**
  * Finish one drive-pr round: take a validated commit that exists locally all
  * the way to "the held batch is drained, or every refusal is named".

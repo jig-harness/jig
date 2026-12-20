@@ -1,5 +1,5 @@
 // The level-1 loop and the round tasks stand alone: the import closure of
-// their entry files reaches no package code outside drive-pr itself.
+// their entry files reaches only the drive skill and harness shared libraries.
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -13,6 +13,7 @@ const ENTRIES = [
   join(SCRIPTS, "lib/round-tasks/run.ts"),
 ];
 const OWN = `${relative(REPO, SCRIPTS)}/`;
+const SHARED = "packages/harness/src/shared/";
 
 const transpiler = new Bun.Transpiler({ loader: "ts" });
 
@@ -57,7 +58,11 @@ describe("drive-local import closure", () => {
       const reached = [...from.keys()]
         .filter((f) => {
           const path = relative(REPO, f);
-          return path.startsWith("packages/") && !path.startsWith(OWN);
+          return (
+            path.startsWith("packages/") &&
+            !path.startsWith(OWN) &&
+            !path.startsWith(SHARED)
+          );
         })
         .map((f) => chain(from, f));
       expect(reached).toEqual([]);

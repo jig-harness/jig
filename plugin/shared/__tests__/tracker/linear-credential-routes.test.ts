@@ -8,7 +8,8 @@ import {
 } from "../../../../packages/harness/src/shared/tracker/linear-credential-routes.ts";
 
 const PLUGIN = join(import.meta.dir, "..", "..", "..");
-const HARNESS = join(PLUGIN, "../packages/harness/src");
+const REPO = join(PLUGIN, "..");
+const HARNESS = join(REPO, "packages/harness/src");
 const TRACKER = join(HARNESS, "shared", "tracker");
 
 /** Every TypeScript source file under `dir`, tests and other trackers' adapters aside. */
@@ -82,7 +83,7 @@ describe("the Linear credential map", () => {
     const dynamic = Object.fromEntries(
       linearFiles
         .map((file) => [
-          relative(PLUGIN, file),
+          relative(REPO, file),
           dynamicNames(readFileSync(file, "utf8")),
         ])
         .filter(([, n]) => n !== 0),
@@ -90,8 +91,8 @@ describe("the Linear credential map", () => {
     // The queue's builder (its names read by `queueQueryOf("…"`) and the
     // application's team probe; a new builder must be taught to the scan.
     expect(dynamic).toEqual({
-      "shared/tracker/linear-queue.ts": 1,
-      "shared/tracker/linear-routed-transport.ts": 1,
+      "packages/harness/src/shared/tracker/linear-queue.ts": 1,
+      "packages/harness/src/shared/tracker/linear-routed-transport.ts": 1,
     });
   });
 
@@ -106,7 +107,7 @@ describe("the Linear credential map", () => {
       const named =
         [...text.matchAll(/\b(?:query|mutation)\s+[A-Z]\w*\s*[({]/g)].length +
         dynamicNames(text);
-      if (opened > named) unread.push(relative(PLUGIN, file));
+      if (opened > named) unread.push(relative(REPO, file));
     }
     expect(unread).toEqual([]);
   });

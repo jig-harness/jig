@@ -215,7 +215,7 @@ describe("an opened GitHub tracker", () => {
       gh,
       unset: ["GH_REPO", "GH_TOKEN", "GITHUB_TOKEN", "JIG_GITHUB_GRAPHQL_URL"],
       code: `import { openTracker } from ${JSON.stringify(join(TRACKER, "index.ts"))};
-         import { parseTrackerConfig } from ${JSON.stringify(join(TRACKER, "config.ts"))};
+         import { parseTrackerConfig } from ${JSON.stringify(join(import.meta.dir, "../../tracker/config.ts"))};
          const t = openTracker(parseTrackerConfig({ issue_tracker: { adapter: "github",
            github: { repository: ${JSON.stringify(SLUG)} } } }),
            ${JSON.stringify(scratch)}${args});

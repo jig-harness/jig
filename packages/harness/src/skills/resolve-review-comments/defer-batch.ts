@@ -7,7 +7,11 @@ import {
 } from "./lib/deferred-identity.ts";
 export { summaryEntryKey, headingEntryKey, entryHeadings, hasEntry };
 import { deferBatchCommand } from "./lib/defer-batch-command.ts";
-import { retryAttempts, retryDelay, wait } from "../../shared/retry.ts";
+import {
+  retryAttempts,
+  retryDelay,
+  wait,
+} from "../../../../../lib/retry/retry.ts";
 /**
  * File deferred findings through the configured tracker interface. One open
  * backlog batch per repository, pull request and type holds their entries,

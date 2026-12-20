@@ -1,5 +1,5 @@
 import { renameWithRetry } from "../../../../../plugin/shared/rename-with-retry.ts";
-import { retrySync } from "../retry.ts";
+import { retrySync } from "../../../../../lib/retry/retry.ts";
 /** Immutable pickup sources for late PR capture.
  * Identifier aliases and session copies describe the latest pickup; this
  * content-addressed envelope preserves the exact bytes and ownership of an

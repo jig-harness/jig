@@ -23,7 +23,7 @@ import {
   ok,
   type Outcome,
 } from "../../../../../../plugin/shared/outcome.ts";
-import { retryAttempts } from "../../../shared/retry.ts";
+import { retryAttempts } from "../../../../../../lib/retry/retry.ts";
 import { isGitSha } from "../../../../../../plugin/shared/drive/cli.ts";
 import { forgeReadClass, type ForgeReadCode } from "./forge-read.ts";
 import {

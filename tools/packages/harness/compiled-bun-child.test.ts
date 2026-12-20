@@ -20,7 +20,7 @@ const ROOT = resolve(import.meta.dir, "..", "..", "..");
 const SHARED = join(ROOT, "plugin", "shared");
 
 const PROBE = `
-import { superviseHook } from ${JSON.stringify(join(SHARED, "worktree-hooks.ts"))};
+import { superviseHook } from ${JSON.stringify(join(ROOT, "packages/harness/src/shared/worktree-hooks.ts"))};
 import { runInlineProbe } from ${JSON.stringify(join(SHARED, "drive", "proc.ts"))};
 import { sourceDatabaseRefusal } from ${JSON.stringify(join(SHARED, "records", "source.ts"))};
 const [worktree, hook] = process.argv.slice(2);

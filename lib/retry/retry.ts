@@ -1,7 +1,7 @@
 /** Shared bounded retries and deadline-based polling. Durations are milliseconds. */
-import { type Clock, systemClock } from "../../../../plugin/shared/clock.ts";
-import { Defect, JigError } from "../../../../plugin/shared/errors.ts";
-import { span } from "../../../../plugin/shared/trace.ts";
+import { type Clock, systemClock } from "../../plugin/shared/clock.ts";
+import { Defect, JigError } from "../../plugin/shared/errors.ts";
+import { span } from "../../plugin/shared/trace.ts";
 
 export type RetryOptions = {
   attempts: number;

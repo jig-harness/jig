@@ -15,7 +15,7 @@ is.
 
 This is the design of [plan.md](plan.md) item 26. The shared detector it
 rests on (step 1 of the build order) is built:
-[`plugin/shared/detect.ts`](../packages/harness/src/shared/detect.ts), which the audit's
+[`packages/harness/src/shared/detect.ts`](../packages/harness/src/shared/detect.ts), which the audit's
 configuration fit calls to print a starter configuration, never writing one.
 The skill itself, its pointers and the project-level enablement remain open.
 
@@ -37,7 +37,7 @@ The boundary rule: **init derives and writes the [consumer overlay](../GLOSSARY.
 
 ### One detector, shared
 
-The detection lives in `plugin/shared/detect.ts` with its tests, and both
+The detection lives in `packages/harness/src/shared/detect.ts` with its tests, and both
 skills call it: the gate command (a gate script CI runs, a package script
 with the lockfile's package manager, a make target, or a gate script CI does
 not run), review bots from
@@ -166,7 +166,7 @@ Init reads every field and adds none of its own.
 ## Build order
 
 1. **The shared detector.** `config-fit.ts`'s detection and draft move to
-   `plugin/shared/detect.ts` with their tests; the audit's behaviour is
+   `packages/harness/src/shared/detect.ts` with their tests; the audit's behaviour is
    unchanged and its tests prove it.
 2. **The skill.** `plugin/skills/init/`: `SKILL.md`, `README.md`,
    `scripts/init.ts` (derive, ask, write, check, and refresh from the

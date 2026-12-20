@@ -40,6 +40,11 @@ beforeAll(() => {
       recursive: true,
     },
   );
+  cpSync(
+    join(resolve(import.meta.dirname, "../.."), "lib/retry"),
+    join(artifact, "lib/retry"),
+    { recursive: true },
+  );
 });
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));

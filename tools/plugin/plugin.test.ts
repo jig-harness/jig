@@ -64,6 +64,9 @@ beforeAll(() => {
       join(harnessSkills, "..", path),
       { recursive: true },
     );
+  cpSync(join(root, "lib/retry"), join(scratch, "lib/retry"), {
+    recursive: true,
+  });
   // Its entry here runs a skill's script and nothing else.
   writeFileSync(
     join(harnessSkills, "..", "main.ts"),

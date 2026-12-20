@@ -42,17 +42,17 @@ import {
 } from "../../../packages/harness/src/shared/records/forge-claims.ts";
 import { FOLLOWUP_CLAIM } from "../../../packages/harness/src/shared/records/followup-claims.ts";
 
-const PLUGIN = join(import.meta.dir, "../../../plugin");
+const SHARED = join(import.meta.dir, "../../../packages/harness/src/shared");
 const DRIVE = join(
   import.meta.dir,
   "../../../packages/harness/src/skills/drive-pr",
 );
 const MODULES = {
-  m: join(PLUGIN, "shared", "records", "forge-claims.ts"),
+  m: join(SHARED, "records", "forge-claims.ts"),
   l: join(DRIVE, "lib", "state", "ledger.ts"),
-  f: join(PLUGIN, "shared", "records", "followup-claims.ts"),
+  f: join(SHARED, "records", "followup-claims.ts"),
   a: join(DRIVE, "lib", "announce.ts"),
-  s: join(PLUGIN, "shared", "records", "shared-forge.ts"),
+  s: join(SHARED, "records", "shared-forge.ts"),
 };
 
 /** What a probe prints: its body's return value, as JSON. */

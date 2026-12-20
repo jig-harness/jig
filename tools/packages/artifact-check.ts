@@ -585,7 +585,8 @@ function pluginImportAllowed(
   importer: string,
   specifier: string,
 ): boolean {
-  if (isBuiltin(specifier) || specifier === "bun:sqlite") return true;
+  if (isBuiltin(specifier)) return moduleName(specifier) !== "module";
+  if (specifier === "bun:sqlite") return true;
   if (!/^\.{1,2}\//.test(specifier)) return false;
   try {
     const target = realpathSync(Bun.resolveSync(specifier, dirname(importer)));
@@ -596,14 +597,23 @@ function pluginImportAllowed(
 }
 
 /** Runtime load expressions whose paths Bun's import scan cannot settle. */
-function computedPluginLoads(file: string, text: string): string[] {
-  const parsed = parseSync(file, text, {
-    lang: file.endsWith("x") ? "tsx" : "ts",
-  });
-  if (parsed.errors.length || !isNode(parsed.program))
-    return ["its runtime imports could not be parsed"];
+function computedPluginLoads(file: string, text: string): string[] | null {
+  const parsed = parseSync(file, text, { lang: "js", range: true });
+  if (parsed.errors.length || !isNode(parsed.program)) return null;
   const problems = new Set<string>();
-  walkAst(parsed.program, (node) => {
+  renameDeclaredNames(parsed.program, parsed.program.sourceType === "module");
+  walkAst(parsed.program, (node, parent) => {
+    if (
+      isUnreadableValue(node, parent) ||
+      isComputedReach(node) ||
+      isLoaderMember(node) ||
+      (node.type === "VariableDeclarator" &&
+        isNode(node.id) &&
+        node.id.type === "ObjectPattern" &&
+        isNode(node.init) &&
+        isBun(node.init))
+    )
+      problems.add("it uses a runtime module loader outside the import scan");
     if (
       node.type === "ImportExpression" &&
       literalValue(node.source) === undefined
@@ -615,14 +625,37 @@ function computedPluginLoads(file: string, text: string): string[] {
       literalValue((node.arguments as unknown[])[0]) === undefined
     )
       problems.add("it loads a module by a computed path");
-    if (
-      builtinCall(node.callee) ||
-      isLoaderMember(node.callee) ||
-      isMetaRequire(node.callee)
-    )
+    if (builtinCall(node.callee) || isMetaRequire(node.callee))
       problems.add("it uses a runtime module loader outside the import scan");
   });
   return [...problems];
+}
+
+function pluginModuleProblems(
+  dir: string,
+  files: ReadonlySet<string>,
+  importer: string,
+  file: string,
+): string[] {
+  const text = readFileSync(importer, "utf8").replace(/^#!.*/, "");
+  const scanner = new Bun.Transpiler({
+    loader: file.endsWith("x") ? "tsx" : "ts",
+  });
+  try {
+    const problems = computedPluginLoads(file, scanner.transformSync(text));
+    if (problems === null) return ["its runtime imports could not be parsed"];
+    for (const { path } of scanner.scanImports(text)) {
+      if (!pluginImportAllowed(dir, files, importer, path))
+        problems.push(
+          `its runtime import ${path} is outside the plugin artifact`,
+        );
+    }
+    return problems;
+  } catch (error) {
+    return [
+      `its runtime imports could not be scanned: ${error instanceof Error ? error.message : String(error)}`,
+    ];
+  }
 }
 
 /**
@@ -648,17 +681,8 @@ export function pluginArtifactImportProblems(
       });
       continue;
     }
-    const text = readFileSync(importer, "utf8").replace(/^#!.*/, "");
-    const loader = file.endsWith("x") ? "tsx" : "ts";
-    for (const issue of computedPluginLoads(file, text))
-      problems.push({ file, problem: issue });
-    for (const { path } of new Bun.Transpiler({ loader }).scanImports(text)) {
-      if (!pluginImportAllowed(dir, files, importer, path))
-        problems.push({
-          file,
-          problem: `its runtime import ${path} is outside the plugin artifact`,
-        });
-    }
+    for (const problem of pluginModuleProblems(dir, files, importer, file))
+      problems.push({ file, problem });
   }
   return problems;
 }

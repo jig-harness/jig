@@ -173,7 +173,7 @@ describe("issue_tracker.github", () => {
         [
           process.execPath,
           "-e",
-          `import { parseTrackerConfig } from ${JSON.stringify(join(modules, "config.ts"))};
+          `import { parseTrackerConfig } from ${JSON.stringify(join(import.meta.dir, "../../tracker/config.ts"))};
            import { openTracker } from ${JSON.stringify(join(modules, "index.ts"))};
            console.log(openTracker(parseTrackerConfig({ issue_tracker: { adapter: "github" } })).team);`,
         ],

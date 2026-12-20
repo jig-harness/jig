@@ -1025,6 +1025,7 @@ areas:
       - "design/hub-protocol/**"
       - "lib/**"
       - "plugin/shared/**"
+      - "packages/harness/src/shared/**"
       - "packages/harness/src/skills/drive-pr/lib/**"
       - "tools/packages/harness/resolve-review-comments/preload.ts"
       - "modules/M14-testing-strategy/reference/tests-executed/**"

@@ -691,6 +691,7 @@ jobs:
           a start reads from its checkpoint, pages a long log by page, and refuses a log that does not reach it
           the chain below a checkpoint is refused for any column, payload or link that changed
           a chain check that cannot finish refuses the start
+          a restore records its authority generation, and one that is not higher moves nothing
           a start refuses a log that lost or changed anything below its checkpoint
           a start that another start overtakes refuses before it serves
           every pause logs its code, partition and entry once, and nothing else

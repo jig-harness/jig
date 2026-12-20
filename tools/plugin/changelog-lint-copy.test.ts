@@ -42,6 +42,11 @@ beforeAll(() => {
       join(scratch, "artifact", "packages", "harness", "src", path),
       { recursive: true },
     );
+  cpSync(
+    join(root, "lib/retry"),
+    join(join(scratch, "artifact"), "lib/retry"),
+    { recursive: true },
+  );
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
