@@ -88,18 +88,20 @@ areas:
     category: skill
     paths:
       - "plugin/skills/drive-pr/**"
+      - "packages/harness/src/skills/drive-pr/**"
+      - "tools/drive-pr/**"
       - "plugin/shared/drive/**"
       - "tools/protocol/drive-exit-gate.ts"
       - "tools/protocol/chapters/drive-exits.ts"
     workspace: []
-    # Its scripts import the plugin's shared code and spawn the other two
-    # skills' scripts, and its tests run with the shared test preloads and
+    # Its scripts, which the standalone harness holds, import the plugin's
+    # shared code and run the other two skills' scripts, and its tests run with the shared test preloads and
     # the toolchain.
     impliedBy: [resolve-review-comments, do-item, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/drive-pr/"
+      ownTests: "bun run test ./tools/drive-pr/"
       separateSuite: true
       narrowReach: true
 
@@ -1020,7 +1022,7 @@ areas:
       - "design/hub-protocol/**"
       - "lib/**"
       - "plugin/shared/**"
-      - "plugin/skills/drive-pr/scripts/lib/**"
+      - "packages/harness/src/skills/drive-pr/lib/**"
       - "tools/packages/harness/resolve-review-comments/preload.ts"
       - "modules/M14-testing-strategy/reference/tests-executed/**"
       - "scripts/test.ts"
@@ -1124,22 +1126,22 @@ areas:
           - "plugin/README.md"
           - "plugin/skills/do-item/SKILL.md"
           - "plugin/skills/drive-pr/SKILL.md"
-          - "plugin/skills/drive-pr/scripts/drive-status.ts"
+          - "packages/harness/src/skills/drive-pr/drive-status.ts"
           - "plugin/shared/drive/outcome.ts"
-          - "plugin/skills/drive-pr/scripts/drive.ts"
-          - "plugin/skills/drive-pr/scripts/lib/driver/**"
-          - "plugin/skills/drive-pr/scripts/lib/state/lease.ts"
-          - "plugin/skills/drive-pr/scripts/lib/state/lease-model.ts"
-          - "plugin/skills/drive-pr/__tests__/terminal-states-consistency.ts"
-          - "plugin/skills/drive-pr/__tests__/terminal-states-ts-service.ts"
-          - "plugin/skills/drive-pr/__tests__/terminal-state-source-files.ts"
-          - "plugin/skills/drive-pr/__tests__/protocol-check.ts"
-          - "plugin/skills/drive-pr/__tests__/protocol-test.ts"
+          - "packages/harness/src/skills/drive-pr/drive.ts"
+          - "packages/harness/src/skills/drive-pr/lib/driver/**"
+          - "packages/harness/src/skills/drive-pr/lib/state/lease.ts"
+          - "packages/harness/src/skills/drive-pr/lib/state/lease-model.ts"
+          - "tools/drive-pr/__tests__/terminal-states-consistency.ts"
+          - "tools/drive-pr/__tests__/terminal-states-ts-service.ts"
+          - "tools/drive-pr/__tests__/terminal-state-source-files.ts"
+          - "tools/drive-pr/__tests__/protocol-check.ts"
+          - "tools/drive-pr/__tests__/protocol-test.ts"
           - "plugin/shared/acts.ts"
           - "plugin/shared/forge-logins.ts"
           - "plugin/shared/orca-tabs.ts"
-          - "plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts"
-          - "plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts"
+          - "packages/harness/src/skills/drive-pr/lib/status/terminal-states.ts"
+          - "packages/harness/src/skills/drive-pr/lib/state/mailbox-values.ts"
           - "plugin/shared/pr-labels/projection.ts"
           - "plugin/shared/repo-commands.ts"
           - "plugin/shared/records/registry*.ts"
@@ -1184,11 +1186,11 @@ areas:
           - "plugin/shared/shapes.ts"
           - "plugin/shared/time.ts"
           - "plugin/shared/tracker/facets/facet-values.ts"
-          - "plugin/skills/drive-pr/scripts/lib/state/ledger-shapes.ts"
-          - "plugin/skills/drive-pr/scripts/lib/state/ledger-values.ts"
-          - "plugin/skills/drive-pr/scripts/lib/state/mailbox-shapes.ts"
-          - "plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts"
-          - "plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts"
+          - "packages/harness/src/skills/drive-pr/lib/state/ledger-shapes.ts"
+          - "packages/harness/src/skills/drive-pr/lib/state/ledger-values.ts"
+          - "packages/harness/src/skills/drive-pr/lib/state/mailbox-shapes.ts"
+          - "packages/harness/src/skills/drive-pr/lib/state/mailbox-values.ts"
+          - "packages/harness/src/skills/drive-pr/lib/status/terminal-states.ts"
           - "plugin/shared/reflection/event-shapes.ts"
           - "plugin/shared/acts.ts"
           - "plugin/shared/decisions/answer-normalize.ts"

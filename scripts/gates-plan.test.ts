@@ -262,7 +262,9 @@ const OPENED = 1_800_000_000_000;
 async function tabPassEnv(
   session: Record<string, string | undefined>,
 ): Promise<Record<string, string | undefined>> {
-  const { arm } = await import("../plugin/skills/drive-pr/scripts/lib/arm.ts");
+  const { arm } = await import(
+    "../packages/harness/src/skills/drive-pr/lib/arm.ts"
+  );
   const { passLaunchEnv } = await import(
     "../plugin/shared/launched-session.ts"
   );

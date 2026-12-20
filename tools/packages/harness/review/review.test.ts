@@ -192,7 +192,7 @@ test("an unfinished background validator cannot certify a successful catalog pla
   git(root, "checkout", "main");
   const foreground = resolve(
     import.meta.dir,
-    "../../../../plugin/skills/drive-pr/scripts/foreground-wait.ts",
+    "../../../../packages/harness/src/skills/drive-pr/foreground-wait.ts",
   );
   const validator = byPlatform(
     "Windows reaps registered foreground runners; POSIX reaps the policy process group",

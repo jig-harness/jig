@@ -13,9 +13,12 @@ How the drive's scripts run, how a draft is driven and marked Ready, what each e
 
 **exact** — Use the documented runtime forms; the invocation syntax and script contracts are fixed.
 
-Every script under `scripts/` is TypeScript run by Bun. Lead every script
-invocation with `bun`, including nested commands and the pass given to a
-launcher. Do not rely on a script's shebang. Forge and repository operations
+The scripts are TypeScript in the source of the standalone harness
+(`harness:skills/drive-pr/`), which holds them compiled with the Bun runtime
+they run on. Start each one through the plugin's launcher,
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr <script>`,
+including in nested commands; `--cwd <directory>` before `drive-pr` runs it
+in another tree. Lead every command with `bun`. Forge and repository operations
 use `gh` and `git`; process snapshots use the runtime's platform helpers.
 
 On Windows, install Git for Windows; these commands run in native PowerShell
@@ -148,7 +151,7 @@ stop's one-line reason as its comment, the park's question first among them;
 on a card still unread, the reason is appended to the comment a person has
 not read yet. A converged drive, a closed pull request, a stop a person asked
 for and a drive another driver holds move nothing
-(`scripts/lib/driver/orca-card.ts`). Outside Orca nothing is called, and an
+(`harness:skills/drive-pr/lib/driver/orca-card.ts`). Outside Orca nothing is called, and an
 Orca failure only warns; the exit is the stop's own either way.
 
 `CONVERGED` on a PR that is **still an unmarked draft** is not returned as-is:
@@ -249,7 +252,7 @@ died left, or anyone else added) is adopted: `ensure` records its newest
 `labeled` event as the drive's own and prints `adopted` on retries too.
 Adoption needs no check runs; release captures its own watermark. The push goes
 ahead under it. A person stops a running drive with
-`bun "<skill-dir>/scripts/drives.ts" --stop <PR>`.
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --stop <PR>`.
 The dispatcher's `jig:hold` label prevents new launches and re-arms;
 the CI hold label only saves CI.
 The repository's synchronize workflows are expected to honour the label: they

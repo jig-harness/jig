@@ -89,7 +89,7 @@ test("hook registration expands a plugin root with spaces as one Bun argument", 
 test("push-hold hook skips only an unset variable and propagates a failed recheck", () => {
   const dir = mkdtempSync(join(tmpdir(), "hold-shell-"));
   const lefthook = readFileSync(join(root, "lefthook.yml"), "utf8");
-  const command = lefthook.match(/run: '(\[ -z.*push-hold-recheck\.ts)'/)?.[1];
+  const command = lefthook.match(/run: '(\[ -z.*push-hold-recheck)'/)?.[1];
   if (!command) throw new Error("push-hold-recheck shell command missing");
   const env = fakeBun(dir);
   const unset = run(`unset DRIVE_PR_HOLD_RECHECK_PR\n${command}`, dir, env);
@@ -103,7 +103,12 @@ test("push-hold hook skips only an unset variable and propagates a failed rechec
     });
     expectSpawnExit(armed, 17);
     expect(armed.stdout.split("\0").filter(Boolean)).toEqual([
-      "plugin/skills/drive-pr/scripts/push-hold-recheck.ts",
+      "--no-env-file",
+      "--config=plugin/runtime/bunfig.toml",
+      "packages/harness/src/main.ts",
+      "skill",
+      "drive-pr",
+      "push-hold-recheck",
     ]);
   }
 });

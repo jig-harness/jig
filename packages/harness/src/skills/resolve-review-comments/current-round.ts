@@ -8,7 +8,7 @@
  *
  * The answer is the pull request's review round: the one head-keyed record
  * every loop working it counts into, kept in `/drive-pr`'s database
- * (`drive-pr/scripts/lib/state/review-rounds.ts`). `await-round.ts` counts a
+ * (`harness:skills/drive-pr/lib/state/review-rounds.ts`). `await-round.ts` counts a
  * round there for the `/resolve-review-comments` continuous path, a drive
  * counts its own rounds there, and the drive's ledger carries the same
  * number. It is read through `drive-state.ts rounds`, spawned by path rather

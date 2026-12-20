@@ -7,7 +7,7 @@ small local loop that runs the same round tasks a dispatcher runs.
 
 ### Added
 
-- `drive-pr`'s `scripts/drive-local.ts <PR>` drives an unmanaged pull request
+- The harness's `skill drive-pr drive-local <PR>` drives an unmanaged pull request
   from your own machine: each round it reads the pull request, runs the one
   round task it needs (conflict repair first, then CI repair, then review
   comments), pushes the result and posts the replies with your own `gh` and
@@ -27,7 +27,7 @@ small local loop that runs the same round tasks a dispatcher runs.
   It honours the mailbox's `hold-push` and `pause`, fetches the base branch from the configured remote before each round, and runs
   the agent with `drive.pass_args` (or `--pass-args`) and no permission mode
   of its own. `--dry-run` prints the next round task and changes nothing.
-- `drive-pr`'s `scripts/round-task.ts` runs one round task from a
+- The harness's `skill drive-pr round-task` runs one round task from a
   `conflict.resolve`, `review.respond` or `ci.repair` work order on stdin and
   prints its proposal or refusal, with the worker exit codes of the hub
   protocol: the entry point a dispatcher calls, shared with the local loop.

@@ -91,7 +91,7 @@ test("the POSIX-only procedures suite must run on Linux per change and on macOS 
   const [, drive] = suiteRunner(
     "nightly.yml",
     "platform-gates",
-    "plugin/skills/drive-pr/**",
+    "tools/drive-pr/**",
     NIGHTLY_TRIGGERS,
   );
   expect(runnerAllowed({ "runs-on": "windows-latest" }, drive)).toBe(true);

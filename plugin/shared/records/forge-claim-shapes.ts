@@ -1,8 +1,8 @@
 /**
  * The shapes of forge claims' records beside their envelope: the
  * takeover claim and the merge-ready announcement. Each claim's reader
- * (`skills/drive-pr/scripts/lib/state/ledger.ts`,
- * `skills/drive-pr/scripts/lib/announce.ts`) accepts a record only when it
+ * (`harness:skills/drive-pr/lib/state/ledger.ts`,
+ * `harness:skills/drive-pr/lib/announce.ts`) accepts a record only when it
  * fits its shape here, and the Jig Protocol's chapter on forge claims
  * publishes each claim's schema from the same description. What a shape
  * cannot say stays with its reader: that a takeover claim's key repeats its

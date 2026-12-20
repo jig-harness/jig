@@ -70,72 +70,68 @@ test("the paths the environment names confine the test stage, after its shard", 
   // another pattern (a separate suite without narrowReach, or POSIX_ONLY_SUITES).
   expect(
     effectiveSkipped(
-      ["plugin/skills/drive-pr/**", "website/**", "tools/launcher/**"],
-      ["plugin/skills/drive-pr/**", "website/**"],
+      ["tools/drive-pr/**", "website/**", "tools/launcher/**"],
+      ["tools/drive-pr/**", "website/**"],
       [
         "--shard=1/1",
         "./plugin/dispatch/",
-        "./plugin/skills/drive-pr/__tests__/a.test.ts",
+        "./tools/drive-pr/__tests__/a.test.ts",
       ],
     ),
   ).toEqual(["website/**", "tools/launcher/**"]);
   expect(
     effectiveSkipped(
-      ["plugin/skills/drive-pr/**"],
-      ["plugin/skills/drive-pr/**"],
-      ["./plugin/", "./plugin/skills/drive-pr/__tests__/a.test.ts"],
+      ["tools/drive-pr/**"],
+      ["tools/drive-pr/**"],
+      ["./tools/", "./tools/drive-pr/__tests__/a.test.ts"],
     ),
-  ).toEqual(["plugin/skills/drive-pr/**"]);
+  ).toEqual(["tools/drive-pr/**"]);
   // A listed directory inside the suite would run every test below it.
   expect(
     effectiveSkipped(
-      ["plugin/skills/drive-pr/**"],
-      ["plugin/skills/drive-pr/**"],
+      ["tools/drive-pr/**"],
+      ["tools/drive-pr/**"],
       [
-        "./plugin/skills/drive-pr/__tests__/",
-        "./plugin/skills/drive-pr/scripts/a.test.ts",
+        "./tools/drive-pr/__tests__/",
+        "./packages/harness/src/skills/drive-pr/a.test.ts",
       ],
     ),
-  ).toEqual(["plugin/skills/drive-pr/**"]);
+  ).toEqual(["tools/drive-pr/**"]);
   // A suite that is not narrowable keeps its ignore even for a listed file:
   // the procedures suite needs its own job's confinement setup.
   expect(
     effectiveSkipped(
-      ["plugin/skills/drive-pr/**", "tools/procedures/**"],
-      ["plugin/skills/drive-pr/**"],
+      ["tools/drive-pr/**", "tools/procedures/**"],
+      ["tools/drive-pr/**"],
       ["./tools/procedures/canonical.test.ts"],
     ),
-  ).toEqual(["plugin/skills/drive-pr/**", "tools/procedures/**"]);
+  ).toEqual(["tools/drive-pr/**", "tools/procedures/**"]);
   // The notice names what the command skips, and the suite whose listed
   // files run apart from the skipped ones.
   expect(
-    skipNotes(
-      ["plugin/skills/drive-pr/**", "website/**"],
-      ["plugin/skills/drive-pr/**"],
-      {
-        [TEST_PATHS_ENV]:
-          "./plugin/dispatch/ ./plugin/skills/drive-pr/__tests__/a.test.ts",
-      },
-    ),
+    skipNotes(["tools/drive-pr/**", "website/**"], ["tools/drive-pr/**"], {
+      [TEST_PATHS_ENV]:
+        "./plugin/dispatch/ ./tools/drive-pr/__tests__/a.test.ts",
+    }),
   ).toEqual([
     "test step skips (see scripts/gates.ts): website/**",
-    "test step runs only the listed test files of: plugin/skills/drive-pr/**",
+    "test step runs only the listed test files of: tools/drive-pr/**",
   ]);
   expect(skipNotes(["website/**"], [], { [TEST_PATHS_ENV]: "./bad" })).toEqual([
     "test step skips (see scripts/gates.ts): website/**",
   ]);
   expect(
     testStage(
-      ["plugin/skills/drive-pr/**", "website/**"],
+      ["tools/drive-pr/**", "website/**"],
       () => ["**/fixtures/**"],
       () => [
         ...shardArgs({ [TEST_SHARD_ENV]: "1/1" }),
         ...testPaths({
           [TEST_PATHS_ENV]:
-            "./plugin/dispatch/ ./plugin/skills/drive-pr/__tests__/a.test.ts",
+            "./plugin/dispatch/ ./tools/drive-pr/__tests__/a.test.ts",
         }),
       ],
-      ["plugin/skills/drive-pr/**", "website/**"],
+      ["tools/drive-pr/**", "website/**"],
     ),
   ).toMatchObject({
     command: [
@@ -145,7 +141,7 @@ test("the paths the environment names confine the test stage, after its shard", 
       "--path-ignore-patterns=website/**",
       "--shard=1/1",
       "./plugin/dispatch/",
-      "./plugin/skills/drive-pr/__tests__/a.test.ts",
+      "./tools/drive-pr/__tests__/a.test.ts",
     ],
   });
 });

@@ -2055,9 +2055,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "775234a15a65ff84df00a96f30c702dfa05360d73633e4116b5c8b7cfcf2344b",
+      "specSha256": "91afea4d367312e2ecfa570bba9433b999f6d2b795c4d6cf550ecf578398adfe",
       "disposition": "modeled",
-      "rules": ["source-intake"]
+      "rules": ["source-intake"],
+      "unchangedReason": "Only the link to the relocated drive readiness implementation changed. The modeled inventory behavior is unchanged."
     },
     {
       "id": "OP-VIEW-01",
