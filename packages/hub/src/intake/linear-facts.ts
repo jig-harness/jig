@@ -139,7 +139,7 @@ function pullLinks(issue: Json, context: LinearContext): PullLinks {
 }
 
 /** The state, where it sits in the workflow and when it closed. An open issue
- * is confirmed not closed. */
+ * is confirmed not closed. A state of an unknown type says neither. */
 function progress(issue: Json) {
   const state = object(issue.state);
   const workflowState = named(WORKFLOW, state?.type);
@@ -149,7 +149,9 @@ function progress(issue: Json) {
     ...stated("workflowState", workflowState),
     ...stated(
       "closedAtMs",
-      closed ? instantMs(issue.completedAt ?? issue.canceledAt) : null,
+      closed
+        ? instantMs(issue.completedAt ?? issue.canceledAt)
+        : workflowState && null,
     ),
   };
 }

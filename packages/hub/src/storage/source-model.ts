@@ -124,6 +124,12 @@ export interface CoverageGap extends SourceTarget {
   readonly observedAtMs: number;
 }
 
+/** A gap to write. With `watermark` it holds only while no newer delivery has
+ * moved the target's fence past it. */
+export interface CoverageGapWrite extends CoverageGap {
+  readonly watermark?: number;
+}
+
 export type FieldPresence = "absent" | "null" | "empty" | "value";
 
 /** The revision that decided one fact family of an item. */

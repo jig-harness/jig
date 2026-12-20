@@ -67,6 +67,9 @@ bun --no-env-file --no-install main.js provision hub.json
 bun --no-env-file --no-install main.js start hub.json
 ```
 
+A Hub that also reads GitHub and Linear needs a
+[`sources` field](#configuring-the-sources).
+
 Provisioning migrates the database and pins the instance, generation and
 manifest. Startup requires an existing matching database. An empty file, or one
 whose provisioning stopped before its instance row, is refused as unprovisioned;
@@ -379,15 +382,103 @@ from a webhook. A verified delivery records only that its item must be read
 again, and work that depends on the item waits until a read of the source
 has confirmed its state.
 
-`@jig/hub/intake` exports the parts. The supervisor connects them to the
-Hub's storage, the [source bindings](src/core/source-bindings/README.md), the
-webhook secrets and a transport that adds the source credentials.
+`@jig/hub/intake` exports the parts. The started Hub
+([`sources.ts`](src/program/sources.ts)) connects them to its recovered
+storage, the [source bindings](src/core/source-bindings/README.md), the webhook
+secrets and the transports that add the source credentials.
+
+### Configuring the sources
+
+Add `sources` to `hub.json` to name what the Hub reads. Without it the
+`webhooks` listener refuses every delivery. Leave out `github` or `linear` when
+the Hub reads only the other.
+
+```json
+"sources": {
+  "registries": [
+    {
+      "forgeId": "github.com",
+      "owner": "example-owner",
+      "ownerId": "9001",
+      "repository": ".jig-hub-authority",
+      "repositoryId": "4004",
+      "branch": "main",
+      "trackerInstanceIds": ["<Linear organization ID>"],
+      "rulesetAttestations": [
+        { "id": 70, "updatedAt": "2026-01-02T03:04:05.678Z" }
+      ]
+    }
+  ],
+  "registryTokenFile": "/run/secrets/hub-registry-token",
+  "github": {
+    "webhookSecretFiles": ["/run/secrets/github-webhook"],
+    "tokenFile": "/run/secrets/github-read-token",
+    "callsPerHour": 2000,
+    "repositories": [
+      {
+        "owner": "example-owner",
+        "ownerId": "9001",
+        "name": "sample",
+        "repositoryId": "1001"
+      }
+    ]
+  },
+  "linear": {
+    "webhookSecretFiles": ["/run/secrets/linear-webhook"],
+    "tokenFile": "/run/secrets/linear-read-token",
+    "callsPerHour": 500,
+    "organizationId": "<Linear organization ID>",
+    "teamIds": ["<Linear team ID>"]
+  }
+}
+```
+
+- **`registries`** takes the entries of the
+  [registry configuration](src/core/source-bindings/README.md#the-github-registry).
+  It may be empty: an owner it does not name is bound by the
+  `.jig-hub-authority` repository under that owner, on its default branch. Name
+  the registry here all the same. Only an entry can carry the
+  [ruleset attestation](src/core/source-bindings/README.md#who-may-bypass-the-ruleset)
+  that lets a token with read access prove the registry is protected. Without
+  one the token must be able to edit the ruleset, which a running Hub should
+  not hold. The convention also says nothing about a tracker, so a Linear
+  organization has to be in an entry's `trackerInstanceIds`.
+  The Hub looks for a conventional registry again every five minutes. If the
+  repository or its default branch is another one than before, the Hub refuses
+  it until a restart, because it cannot compare the two histories.
+- **`checkpointKeys`** is optional. A registry that holds a signed
+  [checkpoint](src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof)
+  binds nothing until the Hub knows the key that signed it. Each entry has the
+  `ownerId` of the registry's owner, the `keyId` and the `publicKey`, and counts
+  for that owner's registry only. These are public keys, so they stand in
+  `hub.json` itself. List the new key beside the old one to rotate.
+- **Secret files** follow the rules of the Hub's other secret files. Each one
+  holds one value, and a message names the file at most. `webhookSecretFiles`
+  takes one or two files, each with at least 16 characters. To rotate, list the
+  new secret beside the old one and restart the Hub, change the secret at the
+  source, then remove the old file from the list.
+- **Token files** hold a GitHub token (a personal one, or an installation token
+  of a GitHub App) and a Linear API key or access token. The Hub reads the file
+  again for every request, so the host can replace a token that expires. Read
+  access to the repositories and teams is enough, and for the registry token
+  read access to its metadata and contents, given an attestation.
+- **`callsPerHour`** is the most requests the Hub sends to that source in an
+  hour of its clock. Verifying the bindings has its own budget of 4,500. A
+  restart starts the hour again. After a jump of the clock the next hour starts
+  only when its time can be trusted.
+- **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
+  up to 50 repositories and 50 teams.
+
+When a registry has bound a source to this Hub, the Hub
+[adds its partitions](#adding-a-partition) before it writes anything about it.
+A source that is not bound, or whose registry does not answer, is asked again
+every five minutes.
 
 `createBindingScope` tells the parts which repositories and teams this Hub
-serves. Every verification sends several requests to the binding registry. Set
-`reuse` to keep a verified answer for a short time, such as 30 seconds. A
-source that moves to another Hub can then be served that much longer. An
-outage is never kept as an answer.
+serves. One verification sends 14 requests to a binding registry, and more when
+it has several rulesets. So the Hub reuses a verified answer for 16 seconds per
+configured source, and for at least a minute. A source that moves to another Hub
+can be served that much longer. An outage is never kept as an answer.
 
 ### Receiving webhooks
 
@@ -411,7 +502,7 @@ up among the issues the Hub already keeps. The reply says what happened:
 | --- | --- |
 | `202 recorded` | The item waits for a read. This is durable before the reply. Linear gets `200 recorded`, because it retries any other status. |
 | `200 duplicate` | The same event was recorded before. |
-| `200 ignored` | The event names no item whose facts the Hub keeps. |
+| `200 ignored` | The event names no item whose facts the Hub keeps, or its source has no partition. The log names a missing partition, and sending the event again would not add it. |
 | `400` | The bytes are signed but do not have the shape the source sends. |
 | `401` | The signature or its time is wrong, or this Hub does not serve the repository or team. |
 | `503` | The source binding or the storage gave no answer. The delivery must be sent again. |
@@ -454,40 +545,56 @@ hidden, moved or failed read keeps the row and marks it unverified. A scan
 that stops before its last page changes no row. One that stops later reports
 why, with the rows it had removed.
 
-### What the supervisor schedules
+### What the Hub schedules
 
-Nothing in the intake starts by itself. For each source partition:
+`startSourceSchedule` runs in the started Hub until it stops. Every partition
+and every scan has its own turn, so a busy source holds up no other.
 
-- Call `drainSourceInvalidations` when the Hub starts. It finishes the
-  notices that a crash left between the source and the work that depends on it.
-- Call the refresher's `refreshPending` after deliveries and at an interval.
-  It leaves out an item until its hold ends. A failure that names no time holds
-  its item for an hour, or for five minutes when the source's quota is spent,
-  when another read would only meet the same answer, such as a hidden item, a
-  broken reply or missing access. A failure that names no time and may pass on
-  its own, such as an unreachable service, a spent budget or a comparison that
-  kept moving, comes back on the next pass. A new delivery for the item ends
-  the hold. A spent quota also ends the pass.
-- Call its `refresh` for an item the Hub has never read, such as the open
-  pull requests of a newly bound repository. Call it as well for a pull request
-  whose approval has expired and is still needed, because an expired approval
-  alone does not ask for a new read.
-- Call the scanner's `scan` for each repository and team at an interval.
+- **Notices.** It calls `drainSourceInvalidations` at the start and on every
+  pass, which finishes the notices that a crash left between the source and the
+  work that depends on it.
+- **Reads.** It calls the refresher's `refreshPending` for a partition within
+  ten seconds of a delivery, or as soon as the pass before it has ended, and
+  every 30 seconds without a delivery. Several deliveries for one item in that
+  time lead to one read.
+- **Holds.** A pass leaves out an item until its hold ends, and a new delivery
+  for the item ends the hold. The Hub's own spent budget holds the item until
+  the next hour begins. A spent quota of the source holds it until the time the
+  source names, or else for five minutes. Both end the pass as well. When
+  another read would only meet the same answer, such as a hidden item, a broken
+  reply or missing access, the hold is an hour. A failure that may pass on its
+  own, such as an unreachable service or a comparison that kept moving, comes
+  back on the next pass.
+- **Recovery checks.** When the hold of an open circuit breaker ends, it sends
+  one small query, and never repeats it. Reads start again only when that
+  query is answered.
+- **Scans.** It starts a scan of each repository and team every hour. One that
+  did not finish starts again after five minutes, or when the hold that stopped
+  it ends.
 
-A reader never repeats a failed request. Give the transport one retry for a
-transient failure, and have it report whether its attempts are exhausted. A
-source may send a spent rate limit or an unavailable service as an error in an
-HTTP success. The transport must report those as failures, so that the budget
-and the breaker learn of them. Supply `onDefect` to learn why a delivery, a
-binding check, a read or a drain failed. An error message could quote a
-credential, so only the kind of a thrown error is reported. A binding check
-adds the registry's own reason, with anything that looks like a credential
-removed.
+A source is first read once its registry has been asked about it. Four sources
+are asked about at a time, so one slow registry does not hold up the others.
+
+A reader never repeats a failed request. The
+[transports](src/adapters/sources/) repeat one that met an outage once, charge
+the repeat to the budget and report a failure that remains as exhausted, which
+opens the breaker. A source may send a spent rate limit or an unavailable
+service as an error in an HTTP success. The transports report those as failures
+too, so that the budget and the breaker learn of them. An answer larger than
+16 MiB is refused.
+
+The log's `hub.source` event says which step failed: a delivery, a binding
+check, a read, a refresh or a drain. An error message could quote a credential,
+so the event holds only the kind of the error and the leading codes of a
+refusal.
 
 ### Limits
 
-- The started Hub program does not use the intake. A supervisor has to connect
-  it first.
+- The breaker and the budget live in memory, so a restart forgets an open hold
+  and the requests of the hour.
+- Nothing asks for an item the Hub has never read, such as the open pull
+  requests of a newly bound repository, nor for a pull request whose approval
+  has expired. Each waits for its next delivery.
 - The queries have run against scripted answers only, never against GitHub or
   Linear themselves.
 - A lost delivery is not repaired by itself. Nothing asks GitHub to send a
@@ -502,7 +609,10 @@ removed.
 - The last page of a scan marks every row it missed in one transaction, however
   many there are.
 
-The [webhook suite](../../tools/packages/hub-webhook-intake.test.ts) sends raw
+The [installed walkthrough](../../tools/packages/hub-sources-program.test.ts)
+sends signed, forged and repeated deliveries to the installed Hub, ends it
+without warning, spends its budget and opens its breaker. The
+[webhook suite](../../tools/packages/hub-webhook-intake.test.ts) sends raw
 HTTP to a running Hub over real storage. The
 [read](../../tools/packages/hub-source-read.test.ts),
 [fact](../../tools/packages/hub-source-facts.test.ts) and

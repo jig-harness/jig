@@ -22,6 +22,7 @@ import {
 } from "./integrity.ts";
 import { verifyRetainedChain } from "./postgres-chain.ts";
 import type {
+  AppendRecoveryEntry,
   HostedRecoveryLog,
   RecoveryCoordinatorPort,
   RecoveryPurgeMarker,
@@ -110,6 +111,23 @@ function pinTransport(parsed: URL, options: PostgresOptions) {
   // Pin the SQL driver's mode even when its environment selects another mode.
   parsed.search = `?sslmode=${sslMode}`;
   return verifyServer;
+}
+
+/** What an entry counts for against the tail limit, as `fetchTailPage` adds it
+ * up. */
+function entryBytes({
+  opId,
+  retryKey,
+  decidedTransition,
+  payload,
+}: AppendRecoveryEntry): number {
+  return (
+    payload.byteLength +
+    Buffer.byteLength(opId) +
+    Buffer.byteLength(retryKey ?? "") +
+    Buffer.byteLength(decidedTransition) +
+    256
+  );
 }
 
 function recoveryLimits(options: PostgresOptions) {
@@ -439,7 +457,11 @@ export function openPostgresRecoveryLog(
       }
       const invalid = validateAppend(request);
       if (invalid) return failure(invalid);
-      if (request.evidence && request.evidence.bytes.byteLength > maxTailBytes)
+      // An entry that no recovery can read back must never be written.
+      if (
+        entryBytes(request) > maxTailBytes ||
+        (request.evidence?.bytes.byteLength ?? 0) > maxTailBytes
+      )
         return failure("tail-limit-exceeded");
       return bounded(async (deadline, db) => {
         const {

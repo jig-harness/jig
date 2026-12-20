@@ -21,6 +21,28 @@ import { within } from "./hub-server-inbox.ts";
 const root = join(import.meta.dirname, "../..");
 const loopback = { hostname: "127.0.0.1", port: 0 };
 
+const ROLES = ["hub_writer", "recovery_operator"];
+
+/** Another walkthrough may have provisioned the disposable database before.
+ * Roles belong to the whole server, so one that holds another database is not
+ * disposable and is left as it is. */
+async function clearAnchor(owner: SQL) {
+  const others = await owner`SELECT 1 FROM pg_database
+    WHERE NOT datistemplate AND datname NOT IN ('postgres', current_database())`;
+  if (others.length > 0)
+    throw new HubFixtureError(
+      "The walkthrough requires a server with no other database",
+    );
+  await owner
+    .unsafe("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
+    .simple();
+  for (const role of ROLES) {
+    const [known] = await owner`SELECT 1 FROM pg_roles WHERE rolname=${role}`;
+    if (known)
+      await owner.unsafe(`DROP OWNED BY ${role}; DROP ROLE ${role}`).simple();
+  }
+}
+
 export async function provisionAnchor(address: string) {
   const url = new URL(address);
   if (
@@ -33,12 +55,7 @@ export async function provisionAnchor(address: string) {
     );
   const owner = new SQL(url, { max: 1 });
   try {
-    // The database is disposable, so every walkthrough starts from empty.
-    await owner
-      .unsafe(
-        "DROP SCHEMA public CASCADE; CREATE SCHEMA public; DROP ROLE IF EXISTS hub_writer, recovery_operator;",
-      )
-      .simple();
+    await clearAnchor(owner);
     for (const file of [
       "design/hub-storage/anchor.sql",
       "packages/hub/src/recovery-log/payload.sql",
@@ -50,9 +67,7 @@ export async function provisionAnchor(address: string) {
     if (!grants)
       throw new HubFixtureError("Missing documented PostgreSQL grants");
     await owner
-      .unsafe(
-        "CREATE ROLE hub_writer LOGIN; CREATE ROLE recovery_operator LOGIN;",
-      )
+      .unsafe(ROLES.map((role) => `CREATE ROLE ${role} LOGIN`).join(";"))
       .simple();
     await owner.unsafe(grants).simple();
     await owner`INSERT INTO public.coordinator VALUES ('hub', 1, 0)`;
@@ -118,6 +133,31 @@ export async function withProgram(
   }
 }
 
+interface ServeOptions {
+  /** Configuration fields that differ for this start. */
+  readonly overrides?: object;
+  /** A module the program loads first, to stand in for the network. */
+  readonly preload?: string;
+  readonly env?: Record<string, string>;
+  /** End the program without a chance to finish anything. */
+  readonly crash?: boolean;
+}
+
+interface LogRow {
+  readonly event: string;
+  readonly atMs: number;
+  readonly fields: Record<string, unknown>;
+}
+
+/** Every whole line the program logged. A crash can cut the last one. */
+function logRows(stderr: string): LogRow[] {
+  return stderr
+    .slice(0, stderr.lastIndexOf("\n") + 1)
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line));
+}
+
 async function install(cwd: string) {
   await prepareProtocol();
   const relayPath = join(cwd, "relay");
@@ -173,6 +213,7 @@ async function install(cwd: string) {
   function command(
     action: string,
     overrides: object = {},
+    preload?: string,
     args: readonly string[] = [],
   ) {
     writeFileSync(
@@ -185,6 +226,7 @@ async function install(cwd: string) {
       "--no-env-file",
       ...clock.preload,
       ...signIn.preload,
+      ...(preload === undefined ? [] : ["--preload", preload]),
       "hub/main.js",
       action,
       "config.json",
@@ -197,7 +239,7 @@ async function install(cwd: string) {
     error?: string,
     args?: readonly string[],
   ) {
-    const result = Bun.spawnSync(command(action, overrides, args), {
+    const result = Bun.spawnSync(command(action, overrides, undefined, args), {
       cwd,
       env,
       timeout: 15000,
@@ -215,12 +257,13 @@ async function install(cwd: string) {
     walk: (
       listeners: Record<"auth" | "feed" | "host" | "webhooks", string>,
     ) => Promise<void>,
-  ) {
+    options: ServeOptions = {},
+  ): Promise<LogRow[]> {
     const before = clock.now();
-    let stopped: Record<string, unknown>[] = [];
-    const child = Bun.spawn(command("start"), {
+    const { overrides, preload } = options;
+    const child = Bun.spawn(command("start", overrides, preload), {
       cwd,
-      env,
+      env: { ...env, ...options.env },
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -249,6 +292,11 @@ async function install(cwd: string) {
         };
       }
       await walk(listeners);
+      if (options.crash) {
+        child.kill("SIGKILL");
+        await child.exited;
+        return logRows(await errors);
+      }
       child.kill("SIGTERM");
       const exitCode = await within(child.exited, config.shutdownMs);
       if (exitCode === undefined)
@@ -256,12 +304,8 @@ async function install(cwd: string) {
       const stderr = await errors;
       expectSpawnExit({ exitCode, stdout, stderr }, 0, "stop");
       expect(stderr + stdout).not.toMatch(/PRIVATE KEY|postgres:\/\//);
-      const logs = stderr
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line));
+      const logs = logRows(stderr);
       expect(logs.at(-1)?.event).toBe("hub.stopped");
-      stopped = logs;
       for (const [listener, address] of Object.entries<string>(listeners)) {
         const log = logs.find(
           (row) =>
@@ -271,12 +315,12 @@ async function install(cwd: string) {
         expect(log?.atMs).toBeGreaterThanOrEqual(before);
         expect(log?.atMs).toBeLessThanOrEqual(clock.now());
       }
+      return logs;
     } finally {
       if (child.exitCode === null) child.kill("SIGKILL");
       await child.exited;
       await errors;
     }
-    return stopped;
   }
   /** The installed programs of one host that trusts this Hub's key. */
   const enrollment = (hubUrl: string) =>
@@ -285,7 +329,7 @@ async function install(cwd: string) {
       hubUrl: new URL(hubUrl).origin,
       hubKeyFingerprint,
     });
-  return { config, run, serve, enrollment, clock, signIn };
+  return { cwd, config, run, serve, enrollment, clock, signIn };
 }
 
 /** The wall clock of the installed programs, set from outside them: a preload

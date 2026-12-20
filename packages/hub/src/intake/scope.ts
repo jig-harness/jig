@@ -2,7 +2,10 @@
 // from the verified source bindings (OP-ID-11) and nothing else.
 import { isRefusal } from "../core/source-bindings/refusals.ts";
 import type { SourceBindings } from "../core/source-bindings/service.ts";
-import type { SourceSubject } from "../core/source-bindings/subjects.ts";
+import {
+  type SourceSubject,
+  subjectKey,
+} from "../core/source-bindings/subjects.ts";
 import { refusalCause } from "./defect.ts";
 
 export type ScopeAnswer =
@@ -23,7 +26,7 @@ const unavailable = (cause: string) =>
   ({ kind: "unavailable", cause }) as const satisfies ScopeAnswer;
 
 export interface BindingScopeOptions {
-  readonly registries: readonly SourceBindings[];
+  readonly registries: readonly Pick<SourceBindings, "covers" | "verify">[];
   readonly instanceId: string;
   /** Keep a verified answer for `forMs` instead of asking the registry at every
    * check. A source that moved away can be served that much longer. */
@@ -59,14 +62,25 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
     string,
     { readonly answer: ScopeAnswer; readonly askedAtMs: number }
   >();
+  const asking = new Map<string, Promise<ScopeAnswer>>();
+
+  /** One verification of a source at a time; every check meanwhile shares it. */
+  function ask(key: string, subject: SourceSubject): Promise<ScopeAnswer> {
+    const running = asking.get(key);
+    if (running !== undefined) return running;
+    const started = verify(options, subject).finally(() => asking.delete(key));
+    asking.set(key, started);
+    return started;
+  }
+
   return {
     async check(subject) {
-      const key = JSON.stringify(Object.entries(subject).sort());
+      const key = subjectKey(subject);
       const askedAtMs = nowMs();
       const last = kept.get(key);
       const age = last ? askedAtMs - last.askedAtMs : -1;
       if (last && age >= 0 && age < forMs) return last.answer;
-      const answer = await verify(options, subject);
+      const answer = await ask(key, subject);
       // Webhooks can name any number of sources, so answers past their time go.
       for (const [old, entry] of kept)
         if (askedAtMs - entry.askedAtMs >= forMs) kept.delete(old);
