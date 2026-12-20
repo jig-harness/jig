@@ -18,8 +18,14 @@ export function recordId(row: ViewerRowUpdate): string {
   );
 }
 
-export function statusBadges(row: ViewerRowUpdate, now: number): HTMLElement {
-  const merge = mergeStatus(row, now);
+/** `listed` rows come from a Hub without feeds. It judges no merge, so their
+ * own state says where the work is. */
+export function statusBadges(
+  row: ViewerRowUpdate,
+  now: number,
+  listed = false,
+): HTMLElement {
+  const merge = listed ? undefined : mergeStatus(row, now);
   const tags = h(
     "div",
     "badges",
@@ -36,9 +42,11 @@ export function statusBadges(row: ViewerRowUpdate, now: number): HTMLElement {
             : "Checking",
       ),
   );
-  if (!row.workflowState && !row.driveState && !merge) {
-    tags.append(h("span", "tag", words(row.state)));
-  }
+  const own = listed
+    ? // A stop is named once, as what blocks the work.
+      !row.blockerKinds?.some((kind) => kind === row.state)
+    : !row.workflowState && !row.driveState && !merge;
+  if (own) tags.append(h("span", "tag", words(row.state)));
   for (const kind of row.blockerKinds ?? [])
     tags.append(h("span", "tag blocked", words(kind)));
   return tags;
