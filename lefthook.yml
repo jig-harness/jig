@@ -123,7 +123,9 @@ pre-push:
     # drive-pr's push-hold recheck: a hold-push directive sent while the
     # commands above ran still stops the push. Armed only by guarded-push.ts
     # (DRIVE_PR_HOLD_RECHECK_PR), so an ordinary push skips it before bun
-    # starts. It must stay the last command.
+    # starts. It runs through the harness's `skill` command so the publication
+    # guard is installed and re-proves the destination. It must stay the last
+    # command.
     push-hold-recheck:
       priority: 2
-      run: '[ -z "${DRIVE_PR_HOLD_RECHECK_PR+x}" ] && exit 0; bun packages/harness/src/skills/drive-pr/push-hold-recheck.ts'
+      run: '[ -z "${DRIVE_PR_HOLD_RECHECK_PR+x}" ] && exit 0; bun --no-env-file packages/harness/src/main.ts skill drive-pr push-hold-recheck'
