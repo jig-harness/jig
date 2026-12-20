@@ -209,8 +209,13 @@ export async function openHub(
         ),
       };
     },
-    async restart(port = 0, reason?: "reconcile" | "restore") {
+    async restart(
+      port = 0,
+      reason?: "reconcile" | "restore",
+      whileStopped?: () => void,
+    ) {
       await stop();
+      whileStopped?.();
       running = await start(port, reason);
     },
     async [Symbol.asyncDispose]() {

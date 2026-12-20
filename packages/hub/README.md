@@ -148,7 +148,9 @@ needed costs a new epoch and a quarantine, and loses no
 decision. To rebuild a lost database, `provision` a new one and run `restore`.
 
 A serving Hub pauses when another program changes the database file. Commands
-that are refused, and `backup`, only read it.
+that are refused, and `backup`, only read it. When decisions are missing, they
+are first applied to a private copy, `<databasePath>-rehearsal`, which is then
+deleted. Keep enough free space there for a second database.
 
 One case leaves no trace. A volume or machine snapshot that holds the database
 and its `-run` file, taken while the Hub runs and put back after that same run
