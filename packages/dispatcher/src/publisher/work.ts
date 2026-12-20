@@ -4,6 +4,7 @@ import type {
   PublishEffect,
   PublisherEffects,
 } from "./effects.ts";
+import { comparisonMoved } from "./prepare-round.ts";
 import { PublicationProblem, Unanswered } from "./problem.ts";
 import type { Publication, Waiting } from "./publications.ts";
 import type { ResumeRequest } from "./publish.ts";
@@ -84,7 +85,7 @@ function waitsToStart(
   if (
     code === "proposal-mismatch" &&
     reported &&
-    effect.effectKind === "git.push" &&
+    "publicationDecisionId" in effect.target &&
     effect.target.publicationDecisionId
   )
     throw new ApprovalEnded();
@@ -111,6 +112,8 @@ function waitsOn(
       return { for: "hub", reason: `${what}: the hub has yet to record it` };
     case "refused": {
       const { reason } = outcome.proof as { reason?: string };
+      if (reason && comparisonMoved(reason))
+        throw new PublicationProblem("failed", reason);
       throw person(`${what} was refused: ${reason ?? "no reason given"}`);
     }
     case "uncertain":

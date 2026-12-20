@@ -1,4 +1,6 @@
-import { publicationAllowsPush } from "./publication-record.ts";
+import { approvedPublication } from "./publication-record.ts";
+import { currentRoundComparison } from "./publication-round.ts";
+import { digestBytes } from "../recovery-log/integrity.ts";
 import {
   type EffectAdmittedReply,
   type EffectTarget,
@@ -366,14 +368,7 @@ function checkAdmissionTarget(
       !input.patchDigest ||
       input.patchDigest !== target.patchDigest ||
       input.patchDigest !== current.patch_digest ||
-      current.proposal === null ||
-      !publicationAllowsPush(
-        tx,
-        current.proposal,
-        target,
-        input,
-        verifiedHosts,
-      ))
+      current.proposal === null)
   )
     return conflict("proposal-mismatch");
   // What is said about a change rests on the proposal the Hub has recorded.
@@ -381,6 +376,8 @@ function checkAdmissionTarget(
     (threadWrite(target) || effect.effect_kind === "tracker.write") &&
     current.proposal === null
   )
+    return conflict("proposal-mismatch");
+  if (!publicationMatches(tx, current.proposal, target, input, verifiedHosts))
     return conflict("proposal-mismatch");
   return undefined;
 }
@@ -489,6 +486,51 @@ const threadWrite = (target: EffectTarget) =>
   (target.action === "reply-thread" || target.action === "resolve-thread")
     ? target
     : undefined;
+
+function publicationMatches(
+  tx: Queries,
+  proposal: string | null,
+  target: EffectTarget,
+  input: EffectAttempt,
+  verifiedHosts: readonly string[],
+): boolean {
+  const decision =
+    "publicationDecisionId" in target && target.publicationDecisionId;
+  if (!decision) return true;
+  const preview = approvedPublication(
+    tx,
+    proposal,
+    decision,
+    input,
+    verifiedHosts,
+  );
+  if (!preview) return false;
+  if (isGitPushTarget(target)) {
+    const round = preview.round;
+    return (
+      target.expectedNewHeadSha === preview.commit &&
+      (!round ||
+        (target.expectedHeadSha === round.headSha &&
+          target.patchDigest === round.patchDigest &&
+          currentRoundComparison(tx, input.workId, round)))
+    );
+  }
+  const thread = threadWrite(target);
+  const round = preview.round;
+  if (!thread || !round || thread.prNumber !== round.prNumber) return false;
+  if (
+    !currentRoundComparison(tx, input.workId, round) &&
+    !currentRoundComparison(tx, input.workId, round, preview.commit)
+  )
+    return false;
+  return round.replies.some(
+    (reply) =>
+      reply.threadId === thread.threadId &&
+      reply.threadRevision === thread.threadRevision &&
+      (thread.action === "reply-thread" || reply.resolve) &&
+      digestBytes(new TextEncoder().encode(reply.body)) === thread.bodyDigest,
+  );
+}
 
 /** A round moves its branch from the head it is bound to, and writes only to
  * the threads it was given. No other attempt writes to a thread or launches a
@@ -693,8 +735,7 @@ export function effectOperations(
           const current = readyAttempt(tx, input, opening);
           if (!current.ok) return current;
           if (
-            isGitPushTarget(target) &&
-            !publicationAllowsPush(
+            !publicationMatches(
               tx,
               current.attempt.proposal,
               target,

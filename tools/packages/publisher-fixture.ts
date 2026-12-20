@@ -114,17 +114,20 @@ function scriptedForge(headOf: (branch: string) => string) {
     unread: [] as number[],
     /** Make the next pull request, and lose the answer. */
     loseAnswer: false,
+    reviewThread: undefined as string | undefined,
+    threadReplies: [] as string[],
   };
   const listed = (pull: Pull) => ({
     number: pull.number,
     body: pull.body,
     title: pull.title,
+    state: "open",
     head: {
       ref: pull.head,
       sha: headOf(pull.head),
       repo: { full_name: script.name },
     },
-    base: { ref: pull.base },
+    base: { ref: pull.base, sha: headOf(pull.base) },
   });
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -136,18 +139,42 @@ function scriptedForge(headOf: (branch: string) => string) {
         path: pathname,
         authorization: request.headers.get("authorization") ?? "",
       });
-      // No thread that a round could answer is there any more.
-      if (pathname === "/graphql")
-        return Response.json({ data: null, errors: [{ type: "NOT_FOUND" }] });
+      if (pathname === "/graphql") {
+        const { query, variables } = (await request.json()) as {
+          query: string;
+          variables: { id: string; body: string };
+        };
+        if (variables.id !== script.reviewThread)
+          return Response.json({ data: null, errors: [{ type: "NOT_FOUND" }] });
+        if (query.includes("mutation JigReply")) {
+          script.threadReplies.push(variables.body);
+          return Response.json({
+            data: { made: { comment: { id: "reply-1" } } },
+          });
+        }
+        return Response.json({
+          data: {
+            node: {
+              __typename: "PullRequestReviewThread",
+              comments: { totalCount: 1, nodes: [] },
+              pullRequest: {
+                number: 41,
+                repository: { nameWithOwner: script.name },
+              },
+            },
+          },
+        });
+      }
       if (pathname === `/repos/${REPO}`)
         return Response.json({
           full_name: script.name,
           default_branch: script.defaultBranch,
         });
-      const one = script.pulls.find(
+      const individual = script.pulls.find(
         ({ number }) => pathname === `/repos/${REPO}/pulls/${number}`,
       );
-      if (one) return Response.json(listed(one));
+      if (individual && request.method === "GET")
+        return Response.json(listed(individual));
       if (pathname !== `/repos/${REPO}/pulls`)
         return Response.json({}, { status: 404 });
       const refused = request.method === "GET" && script.unread.shift();
@@ -277,6 +304,7 @@ export interface Changes {
   readonly settings?: object;
   readonly forge?: PublisherOptions["settings"]["forge"];
   readonly report?: PublisherOptions["report"];
+  readonly dashboardDecision?: PublisherOptions["dashboardDecision"];
 }
 
 /** One host with one attempt that has ended its work. */
@@ -456,12 +484,18 @@ export function publisherScratch() {
       count = 0;
     },
     /** The publisher of a program that just started. */
-    start({ settings: changed, forge, report }: Changes = {}) {
+    start({
+      settings: changed,
+      forge,
+      report,
+      dashboardDecision,
+    }: Changes = {}) {
       publisher = createPublisher({
         instanceId: "hub",
         directory: join(state, "publisher"),
         settings: { ...settings(changed), ...(forge ? { forge } : {}) },
         effects,
+        ...(dashboardDecision ? { dashboardDecision } : {}),
         report:
           report ??
           ((result) => {
@@ -480,9 +514,10 @@ export function publisherScratch() {
       return publisher;
     },
     request(proposal: Proposal, changed: Partial<PublicationClaim> = {}) {
-      const { workId, attempt, leaseId, evidenceRevision } = claim;
+      const current = { ...claim, ...changed };
+      const { workId, attempt, leaseId, evidenceRevision } = current;
       return {
-        claim: { ...claim, ...changed },
+        claim: current,
         proposal,
         files,
         lease: () => ({

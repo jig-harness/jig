@@ -3,6 +3,7 @@ import type { KeyObject } from "node:crypto";
 import type { ViewerSession } from "../core/viewer/ports.ts";
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
 import type { RecoveryCheckpoint } from "../recovery-log/port.ts";
+import type { RefusalCode } from "./refusal.ts";
 import type { Failure, Outcome } from "./outcome.ts";
 
 type Awaitable<T> = T | Promise<T>;
@@ -267,6 +268,8 @@ export interface HubOptions {
   readonly handlers?: HubHandlers;
   readonly lanes?: HubLanes;
   readonly now?: () => number;
+  /** Counts closed codes from the webhook listener, including before admission. */
+  readonly onWebhookRefusal?: (code: RefusalCode, status: number) => void;
   /** Receives original errors through the supervisor's private diagnostic channel. */
   readonly onDefect?: (event: HubDefect) => Awaitable<void>;
 }
