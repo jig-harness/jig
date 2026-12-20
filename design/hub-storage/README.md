@@ -167,10 +167,13 @@ Only the active fenced coordinator adds a repository, tracker or host
 partition, as one step under the writer lock. On a row-locking store hold the
 directory lock, so two callers cannot add the same key.
 
-1. Create the empty head in the recovery log. The hub's writer role may not
-   insert into `anchor_head`. It calls a routine owned by the database
-   administrator, which verifies the fence and epoch, accepts only these
-   three kinds and refuses an existing head. This commit is the decision.
+1. Create the empty head in the recovery log. The SQLite adapter checks
+   the instance, fence, epoch and partition kind inside the write
+   transaction. It refuses an existing head and inserts the empty head
+   before releasing the write lock. In PostgreSQL, the Hub's writer role
+   calls an administrator-owned routine that enforces the same checks.
+   The role has no direct insert permission on `anchor_head`. The log
+   commit is the decision.
 2. Insert the same key in `partition_head` at sequence zero and commit. Only
    the coordinator and recovery insert there after provisioning.
 
