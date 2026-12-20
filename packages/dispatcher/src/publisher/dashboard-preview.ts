@@ -32,6 +32,20 @@ function configuredProtection(text: string | undefined) {
   }
 }
 
+/** The paths that a person must approve before they are published. Without a
+ * readable policy on the base branch every path is one: an unknown policy can
+ * never make a file less protected. */
+export function protectedPaths(
+  paths: readonly string[],
+  config: string | undefined,
+): string[] {
+  const settings = configuredProtection(config);
+  if (settings === undefined) return [...paths];
+  return paths.filter((path) =>
+    [...alwaysProtected, ...settings].some((glob) => glob.match(path)),
+  );
+}
+
 export function previewOf(
   {
     commit,
@@ -60,15 +74,7 @@ export function previewOf(
     paths.some((path) => path.length > 512 || /[\p{C}\uFFFD]/u.test(path))
   )
     return undefined;
-  const settings = configuredProtection(config);
-  // If the default branch has no readable policy, ask for a computer for
-  // every file. An unknown policy can never make a file less protected.
-  const protectedFiles =
-    settings === undefined
-      ? paths
-      : paths.filter((path) =>
-          [...alwaysProtected, ...settings].some((glob) => glob.match(path)),
-        );
+  const protectedFiles = protectedPaths(paths, config);
   const material = {
     commit,
     title,

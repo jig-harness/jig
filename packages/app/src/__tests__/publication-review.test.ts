@@ -16,59 +16,64 @@ const live = {
   },
 } as unknown as LiveState;
 
-async function reviewOf(changed: { readonly diff?: string }) {
+async function reviewOf(protectedFiles: string[], canApprove = true) {
   const content = {
     commit: "a".repeat(40),
-    title: "Say \u202eowt",
-    body: "One\n\t<b>two</b>\u001b[2J\u200b",
-    files: ["README.md"],
-    protectedFiles: [],
-    ...changed,
+    title: "Say two",
+    body: "It says <b>two</b> now.",
+    files: ["README.md", ".config/jig.yaml", "x\u202e.ts"],
+    protectedFiles,
+    diff: "+two",
   };
   const digest = `sha256:${createHash("sha256").update(publicationPreviewBytes(content)).digest("hex")}`;
+  const sent: unknown[] = [];
   const view = new PublicationReview({
     publication: async () => ({
       preview: { ...content, digest },
       attempt: 1,
-      canApprove: true,
+      canApprove,
       canWithdraw: false,
     }),
+    change: async (_kind: string, intent: unknown) => {
+      sent.push(intent);
+    },
   } as unknown as LiveViewer);
   view.update(live, { section: "work" }, "issue:github.com:12345:7");
-  await until(() => view.root.querySelector("button") !== null);
-  view.root.querySelector("button")?.click();
-  return view;
+  await until(() => view.root.querySelector(".publication-result") !== null);
+  return { view, sent, digest };
 }
 
-test("what an agent hid in the title, text or change shows as its code point", async () => {
-  const view = await reviewOf({ diff: "+safe \u202e\u2028\r\n+next" });
-  expect(view.root.querySelector("h3")?.textContent).toBe("Say ‹U+202E›owt");
-  expect(view.root.querySelector(".publication-text")?.textContent).toBe(
-    "One\n\t<b>two</b>‹U+001B›[2J‹U+200B›",
-  );
-  expect(view.root.querySelector("pre")?.textContent).toBe(
-    "+safe ‹U+202E›‹U+2028›‹U+000D›\n+next",
-  );
-  expect(view.root.querySelector("b")).toBeNull();
+test("a waiting result shows its protected paths and one Publish button", async () => {
+  const { view, sent, digest } = await reviewOf([
+    ".config/jig.yaml",
+    "x\u202e.ts",
+  ]);
+  expect(
+    [...view.root.querySelectorAll("li")].map((item) => item.textContent),
+  ).toEqual([".config/jig.yaml", "x‹U+202E›.ts"]);
+  // The pull request is where the change is read: no text, no diff.
+  expect(view.root.textContent).not.toContain("Say two");
+  expect(view.root.querySelector("pre, b, details")).toBeNull();
+  const buttons = [...view.root.querySelectorAll("button")];
+  expect(buttons.map((one) => one.textContent)).toEqual(["Publish"]);
+  buttons[0]?.click();
+  await until(() => sent.length > 0);
+  expect(sent).toEqual([
+    expect.objectContaining({
+      action: "approve",
+      attempt: 1,
+      digest,
+      protectedFilesRead: true,
+    }),
+  ]);
   view.dispose();
 });
 
-test("a change that is not shown says so", async () => {
-  const view = await reviewOf({});
-  expect(view.root.querySelector("pre")).toBeNull();
-  expect(view.root.textContent).toContain("The change is not shown");
+test("protected paths are published from a computer only", async () => {
+  const { view } = await reviewOf(["README.md"], false);
+  expect(view.root.querySelector("button")).toBeNull();
+  expect(view.root.textContent).toContain("Use a computer");
   view.dispose();
-});
-
-test("a file whose change git does not show is said to be missing", async () => {
-  const binary = "Binary files a/x.ts and b/x.ts differ";
-  const note = "Some files are not plain text";
-  const hidden = await reviewOf({ diff: `${binary}\n` });
-  expect(hidden.root.textContent).toContain(note);
-  const quoted = await reviewOf({ diff: `+${binary}\n` });
-  expect(quoted.root.textContent).not.toContain(note);
-  hidden.dispose();
-  quoted.dispose();
 });
 
 test("an item passed on the way to another is not asked for", async () => {

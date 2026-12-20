@@ -93,6 +93,10 @@ export interface Prepared {
   readonly round?: PreparedRound;
   readonly followup?: PreparedFollowup;
   readonly preparedAtMs: number;
+  /** Of a pull request that an attempt opens: its files that the base branch's
+   * policy protects. It waits for the owner's approval only when there is one.
+   * Without this list, as for a round or a follow-up, it always waits. */
+  readonly protectedFiles?: readonly string[];
   readonly preview?: PublicationPreview;
 }
 
@@ -143,6 +147,7 @@ const contentId = (content: Omit<Prepared, "id" | "version">) =>
     content.body,
     ...(content.round ? [content.round] : []),
     ...(content.followup ? [content.followup] : []),
+    ...(content.protectedFiles ? [content.protectedFiles] : []),
   ]);
 
 const has = <K extends string>(

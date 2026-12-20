@@ -18,8 +18,10 @@ export interface PublisherSettings {
   /** Those of them whose review threads a repair round may resolve once it has
    * replied. In every other one it only replies. */
   readonly resolveThreads: readonly string[];
-  /** Wait for the owner's approval of each pull request. On unless turned off. */
+  /** Wait for the owner's approval of a pull request that changes a protected
+   * file, and of each round and follow-up. On unless turned off. */
   readonly approval: boolean;
+  /** The owner may give that approval in the dashboard. */
   readonly dashboardApproval?: boolean;
   /** Both addresses of one GitHub server, so that the repository it describes
    * is the one the push goes to. */

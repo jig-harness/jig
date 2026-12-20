@@ -27,11 +27,11 @@ async function matchesPreview(preview: PublicationPreview): Promise<boolean> {
   );
 }
 
-/** An agent wrote this text. A character that shows nothing, or that turns the
- * order of its neighbours around, shows as its code point. */
+/** An agent chose these names. A character that shows nothing, or that turns
+ * the order of its neighbours around, shows as its code point. */
 const revealed = (text: string) =>
   text.replace(
-    /(?![\n\t])[\p{C}\p{Zl}\p{Zp}]/gu,
+    /[\p{C}\p{Zl}\p{Zp}]/gu,
     (hidden) =>
       `‹U+${(hidden.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}›`,
   );
@@ -40,9 +40,9 @@ function summary(status: Status) {
   const decision = status.decision;
   if (!decision) return undefined;
   const label = {
-    approved: "Approved",
-    withdrawn: "Approval withdrawn",
-    expired: "Approval expired",
+    approved: "Publish requested",
+    withdrawn: "Publish withdrawn",
+    expired: "Publish request expired",
   }[decision.state];
   return h(
     "p",
@@ -55,133 +55,30 @@ function summary(status: Status) {
   );
 }
 
-function roundContent(
-  round: NonNullable<PublicationPreview["round"]>,
-  inputs: Status["roundInputs"],
-) {
+/** The protected paths that this result changes: what a person must see
+ * before it goes to its pull request. The rest is checked there. */
+function protectedList(preview: PublicationPreview) {
+  if (!preview.protectedFiles.length) return [];
   return [
-    h("p", "", `Pull request #${round.prNumber}`),
-    h("p", "", "Head ", h("code", "", round.headSha)),
+    h("p", "", "This result changes protected paths:"),
     h(
-      "p",
+      "ul",
       "",
-      "Base ",
-      revealed(round.baseBranch),
-      " ",
-      h("code", "", round.baseSha),
+      ...preview.protectedFiles.map((path) =>
+        h("li", "", h("code", "", revealed(path))),
+      ),
     ),
-    ...(inputs?.length
-      ? [h("ul", "", ...inputs.map((input) => h("li", "", revealed(input))))]
-      : []),
-    ...(round.replies.length
-      ? [
-          h("h4", "", "Replies to post"),
-          ...round.replies.map((reply) =>
-            h(
-              "div",
-              "",
-              h(
-                "p",
-                "",
-                revealed(reply.threadId),
-                reply.resolve && " · Resolve thread",
-              ),
-              h(
-                "div",
-                "publication-text",
-                revealed(
-                  reply.body.replace(
-                    /\n\n<!-- jig:reply [0-9a-f]{32} -->$/,
-                    "",
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ]
-      : []),
   ];
-}
-
-function conflictLabel(
-  path: string,
-  conflict: NonNullable<PublicationPreview["round"]>["conflict"],
-) {
-  if (!conflict) return false;
-  if (conflict.outside.includes(path)) return " · Edited outside the conflict";
-  const file = conflict.files.find((entry) => entry.path === path);
-  if (!file) return false;
-  return {
-    branch: " · Conflict · Kept the pull request’s version",
-    base: " · Conflict · Kept the base’s version",
-    resolved: " · Conflict",
-  }[file.side ?? "resolved"];
-}
-
-function reviewContent(
-  preview: PublicationPreview,
-  inputs: Status["roundInputs"],
-) {
-  const files = h(
-    "ul",
-    "",
-    ...preview.files.map((path) =>
-      h(
-        "li",
-        "",
-        h("code", "", revealed(path)),
-        preview.protectedFiles.includes(path) && " · Protected",
-        conflictLabel(path, preview.round?.conflict),
-      ),
-    ),
-  );
-  const diff =
-    preview.round && !preview.round.patchDigest
-      ? h("p", "", "This round only replies to review threads.")
-      : preview.round?.conflict && preview.diff === ""
-        ? h(
-            "p",
-            "",
-            "The merge keeps the pull request’s current file contents.",
-          )
-        : preview.diff === undefined
-          ? h(
-              "p",
-              "muted",
-              "The change is not shown: it is too long or not plain text. Read the commit on its host before you approve.",
-            )
-          : h(
-              "details",
-              "",
-              h("summary", "", "Change"),
-              h("pre", "command-text", revealed(preview.diff)),
-            );
-  return [
-    h("h3", "", revealed(preview.title)),
-    ...(preview.round ? roundContent(preview.round, inputs) : []),
-    h("p", "mono", preview.commit),
-    h("div", "publication-text", revealed(preview.body)),
-    h("h4", "", "Changed files"),
-    files,
-    // Every other line of a diff starts with a sign or a header of its own.
-    /^Binary files .* differ$/m.test(preview.diff ?? "") &&
-      h(
-        "p",
-        "muted",
-        "Some files are not plain text. Their change is not shown: read it on its host before you approve.",
-      ),
-    diff,
-  ].filter((part) => part !== false);
 }
 
 function problem(error: unknown) {
   if (error instanceof ViewerError) {
     if (error.code === "stale-revision")
-      return "This result changed or ended. Review the current result before deciding.";
+      return "This result changed or ended. Read its current paths before publishing.";
     if (error.code === "already-consumed")
       return "The host already started publishing this result.";
     if (error.code === "effect-forbidden")
-      return "Approval is unavailable. Use a computer for protected files.";
+      return "Publishing is unavailable here. Use a computer for protected paths.";
   }
   return diagnostic(error, "The Hub could not confirm the decision.");
 }
@@ -199,7 +96,6 @@ export class PublicationReview {
   #message: string | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #sending = false;
-  #confirming = false;
   #retry: Intent | undefined;
 
   constructor(viewer: LiveViewer) {
@@ -238,7 +134,6 @@ export class PublicationReview {
     this.#message = undefined;
     this.#retry = undefined;
     this.#sending = false;
-    this.#confirming = false;
     this.root.replaceChildren();
   }
 
@@ -252,10 +147,8 @@ export class PublicationReview {
       if (
         this.#status?.preview?.digest !== status.preview?.digest ||
         this.#status?.attempt !== status.attempt
-      ) {
-        this.#confirming = false;
+      )
         this.#retry = undefined;
-      }
       const changed =
         JSON.stringify(this.#status) !==
         JSON.stringify({ ...status, serverTimeMs: 0 });
@@ -264,7 +157,6 @@ export class PublicationReview {
     } catch (error) {
       if (!signal.aborted) {
         this.#status = undefined;
-        this.#confirming = false;
         this.root.replaceChildren();
         if (error instanceof ViewerError && error.code === "stale-revision")
           this.root.append(h("p", "", problem(error)));
@@ -287,21 +179,15 @@ export class PublicationReview {
       await this.#viewer.change("work.publication.decide", intent, signal);
       if (signal.aborted) return;
       this.#retry = undefined;
-      this.#confirming = false;
-      this.#message =
-        intent.action === "approve"
-          ? "Approval recorded. Waiting for the host."
-          : "Approval withdrawn.";
+      this.#message = "Publish recorded. Waiting for the host.";
     } catch (error) {
       if (signal.aborted) return;
       this.#retry = error instanceof ViewerRefusal ? undefined : intent;
-      this.#confirming = false;
       this.#message =
-        intent.action === "approve" &&
         this.#status?.preview?.round &&
         error instanceof ViewerError &&
         error.code === "stale-revision"
-          ? "The pull request changed or the round ended. Review its current head before approving."
+          ? "The pull request changed or the round ended."
           : problem(error);
       if (error instanceof ViewerRefusal) this.#status = undefined;
     } finally {
@@ -355,70 +241,24 @@ export class PublicationReview {
     status: Status,
     signal: AbortSignal,
   ) {
-    const submit = (action: Intent["action"], protectedFilesRead?: boolean) =>
-      this.#submit(
-        {
-          workId,
-          attempt,
-          digest: preview.digest,
-          action,
-          idempotencyKey: randomHex(16),
-          ...(protectedFilesRead ? { protectedFilesRead } : {}),
-        },
-        signal,
-      );
-    const group = h("div", "publication-result");
-    if (this.#retry) {
-      const retry = this.#retry;
-      const again = button("Retry decision");
-      again.addEventListener("click", () => void this.#submit(retry, signal));
-      again.disabled = this.#sending;
-      group.append(again);
-    } else if (status.canWithdraw) {
-      const withdraw = button("Withdraw approval", "button subtle");
-      withdraw.addEventListener("click", () => void submit("withdraw"));
-      withdraw.disabled = this.#sending;
-      group.append(withdraw);
-    } else if (status.canApprove && this.#confirming) {
-      const accept = button("Approve result", "button primary");
-      const cancel = button("Cancel", "button subtle");
-      cancel.addEventListener("click", () => {
-        this.#confirming = false;
-        this.#render(workId, signal);
-        this.root.querySelector("button")?.focus();
-      });
-      const read = h("input");
-      read.type = "checkbox";
-      const protectedChange = preview.protectedFiles.length > 0;
-      accept.disabled = protectedChange || this.#sending;
-      read.addEventListener("change", () => {
-        accept.disabled = !read.checked || this.#sending;
-      });
-      accept.addEventListener(
-        "click",
-        () => void submit("approve", read.checked),
-      );
-      group.append(
-        h("h2", "", "Approve this result?"),
-        ...reviewContent(preview, status.roundInputs),
-      );
-      if (protectedChange)
-        group.append(h("label", "", read, " I’ve read the protected files"));
-      group.append(h("div", "quick-actions", accept, cancel));
-    } else if (status.canApprove) {
-      const review = button("Review result", "button primary");
-      review.addEventListener("click", () => {
-        this.#confirming = true;
-        this.#render(workId, signal);
-        this.root.querySelector<HTMLElement>("summary, button")?.focus();
-      });
-      review.disabled = this.#sending;
-      group.append(review);
-    } else if (preview.protectedFiles.length) {
-      group.append(
-        h("p", "", "Use a computer to approve changes to protected files."),
-      );
+    const group = h("div", "publication-result", ...protectedList(preview));
+    if (!status.canApprove) {
+      if (preview.protectedFiles.length)
+        group.append(h("p", "", "Use a computer to publish protected paths."));
+      return group;
     }
+    const intent: Intent = this.#retry ?? {
+      workId,
+      attempt,
+      digest: preview.digest,
+      action: "approve",
+      idempotencyKey: randomHex(16),
+      ...(preview.protectedFiles.length ? { protectedFilesRead: true } : {}),
+    };
+    const publish = button("Publish", "button primary");
+    publish.addEventListener("click", () => void this.#submit(intent, signal));
+    publish.disabled = this.#sending;
+    group.append(publish);
     return group;
   }
 }

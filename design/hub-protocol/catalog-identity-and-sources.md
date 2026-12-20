@@ -961,7 +961,7 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
 - **Hub instance / Subject:** Listener-bound `instanceId` · one work item
 - **Permission:** A human dashboard principal with scoped `work.read` and `work.operate`.
-- **State transition / Durable decision point:** Read the publisher's bounded preview and current decision. A preview contains the exact title, body, commit and complete path list. When Git cannot produce a bounded text diff, the preview omits the diff. The person can inspect the commit on the host.
+- **State transition / Durable decision point:** Read the publisher's bounded preview and current decision. A preview contains the exact title, body, commit, complete path list and the protected paths among them. A pickup's preview carries no diff, nor does one for which Git cannot produce a bounded text diff. The dashboard shows the protected paths; the change is read in the pull request.
 - **Allowed effects:** Display only. The decision operation checks eligibility again.
 - **Transport / Route & Proof:** `POST /feed/work/publication/show` (`feed`/`auth`).
 - **Limits, Timeouts & Retries:** 2s deadline. Safe to read again after a feed update or decision.
