@@ -122,21 +122,25 @@ describe.skipIf(process.platform === "win32")(
       );
 
       const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-      await awaitMarker(live, "fixture child never became live");
-      child.kill("SIGTERM");
-      const exit = await ended;
-      // Outlive the grandchild's own sleep: the assertion is that it never
-      // completes, which is only meaningful once it would have.
-      await sleep(OUTLIVE_IN_FLIGHT_MS);
-
-      const result: Probe = {
-        completed: existsSync(completed),
-        ownHandlerRan: existsSync(ownRan),
-        signal: exit.signal,
-        code: exit.code,
-      };
-      rmSync(dir, { recursive: true, force: true });
-      return result;
+      try {
+        await awaitMarker(live, "fixture child never became live");
+        child.kill("SIGTERM");
+        const exit = await ended;
+        // Outlive the grandchild's own sleep: the assertion is that it never
+        // completes, which is only meaningful once it would have.
+        await sleep(OUTLIVE_IN_FLIGHT_MS);
+        return {
+          completed: existsSync(completed),
+          ownHandlerRan: existsSync(ownRan),
+          signal: exit.signal,
+          code: exit.code,
+        };
+      } finally {
+        // A TERM, which the fixture forwards to its detached grandchild.
+        child.kill("SIGTERM");
+        await ended;
+        rmSync(dir, { recursive: true, force: true });
+      }
     }
 
     it("kills the in-flight child instead of letting it complete", async () => {
@@ -258,7 +262,12 @@ describe.skipIf(process.platform === "win32")(
       const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
       // Non-vacuous: the mutation must actually be IN FLIGHT when the TERM
       // lands, or "it never happened" would be true for the wrong reason.
-      await awaitMarker(started, "the mutation never went in flight");
+      await awaitMarker(started, "the mutation never went in flight").catch(
+        (error: unknown) => {
+          child.kill("SIGTERM");
+          throw error;
+        },
+      );
 
       child.kill("SIGTERM");
       await ended;
@@ -316,7 +325,12 @@ describe.skipIf(process.platform === "win32")(
       const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
       // Non-vacuous: the mutation must actually be IN FLIGHT when the TERM
       // lands, or "it never happened" would be true for the wrong reason.
-      await awaitMarker(started, "the mutation never went in flight");
+      await awaitMarker(started, "the mutation never went in flight").catch(
+        (error: unknown) => {
+          child.kill("SIGTERM");
+          throw error;
+        },
+      );
 
       child.kill("SIGTERM");
       await ended;
