@@ -80,7 +80,7 @@ import {
   CANONICAL_SEVERITIES,
   CATEGORY_UNKNOWN,
   SEVERITY_UNKNOWN,
-} from "../../../../plugin/shared/review-threads/ladder.ts";
+} from "../../../../packages/harness/src/shared/review-threads/ladder.ts";
 
 /** A workspace label as Linear returns it, with its group in `parent`. */
 const label = (name: string, group?: string) => ({

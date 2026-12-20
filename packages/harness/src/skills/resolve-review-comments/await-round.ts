@@ -137,11 +137,11 @@ import {
 import {
   checkSignalsUnchanged,
   readPrLiveness,
-} from "../../../../../plugin/shared/gh-conditional.ts";
+} from "../../shared/gh-conditional.ts";
 import { ghCall, resolvePr, run } from "../../../../../plugin/shared/proc.ts";
 import { runSibling, skillArgv } from "../self.ts";
 import { countRound, settleRounds } from "./lib/review-rounds.ts";
-import { parseSummaryReportLite } from "../../../../../plugin/shared/summary-compact.ts";
+import { parseSummaryReportLite } from "../../shared/summary-compact.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 
 // Floor for --interval. A zero interval busy-loops against the forge API.

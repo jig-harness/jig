@@ -18,7 +18,7 @@ import { LockAcquireTimeoutError } from "./lock.ts";
 import { personStopFor } from "./person-stop.ts";
 import { duringShutdown } from "../../../../../../../plugin/shared/cleanup.ts";
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
-import { failureText } from "../../../../../../../plugin/shared/failure-text.ts";
+import { failureText } from "../../../../shared/failure-text.ts";
 import { LEDGER_BEAT_SECONDS } from "../../../../../../../plugin/shared/liveness.ts";
 import { currentIso } from "../../../../../../../plugin/shared/time.ts";
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";

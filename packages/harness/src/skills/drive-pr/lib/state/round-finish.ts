@@ -9,8 +9,8 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-import type { ReportCause } from "../../../../../../../plugin/shared/closing-report.ts";
-import { readBoundedText } from "../../../../../../../plugin/shared/driver-report.ts";
+import type { ReportCause } from "../../../../shared/closing-report.ts";
+import { readBoundedText } from "../../../../shared/driver-report.ts";
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
 import {

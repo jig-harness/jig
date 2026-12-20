@@ -1,8 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { facetInputs, parseTrackerConfig } from "../../tracker/config.ts";
 import { resolveFacets } from "../../tracker/facets/config.ts";
-import { type LinearTransport, linearTracker } from "../../tracker/linear.ts";
-import { checkLinearFacets } from "../../tracker/linear-facets.ts";
+import {
+  type LinearTransport,
+  linearTracker,
+} from "../../../../packages/harness/src/shared/tracker/linear.ts";
+import { checkLinearFacets } from "../../../../packages/harness/src/shared/tracker/linear-facets.ts";
 import { JIG_TAXONOMY } from "./github-fixtures.ts";
 
 type Call = { query: string; variables: Record<string, unknown> };

@@ -23,11 +23,8 @@ import {
 } from "../../../../../plugin/shared/consumer.ts";
 import { baseBranch } from "../../../../../plugin/shared/drive/overlay.ts";
 import { prPolicy } from "../../../../../plugin/shared/drive/pr-policy.ts";
-import { forgeReads } from "../../../../../plugin/shared/pickup/forge-reads.ts";
-import {
-  type LinkedPr,
-  readLinkedPr,
-} from "../../../../../plugin/shared/pickup/linked-pr.ts";
+import { forgeReads } from "../../shared/pickup/forge-reads.ts";
+import { type LinkedPr, readLinkedPr } from "../../shared/pickup/linked-pr.ts";
 import { trackerConfigFrom } from "../../../../../plugin/shared/tracker/config.ts";
 import {
   homeRepo,
@@ -35,7 +32,7 @@ import {
   repoFromRemote,
   slug,
 } from "../../../../../plugin/shared/tracker/github/refs.ts";
-import { openTracker } from "../../../../../plugin/shared/tracker/index.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
 import { issueKeysOrNull } from "../../../../../plugin/shared/tracker/keys.ts";
 import type { Tracker } from "../../../../../plugin/shared/tracker/port.ts";
 

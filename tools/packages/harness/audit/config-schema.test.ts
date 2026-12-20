@@ -76,7 +76,7 @@ import {
   MIN_CHURN_ROUNDS,
 } from "../../../../packages/harness/src/skills/drive-pr/lib/state/churn.ts";
 import { DEFAULT_HOTSPOT_MIN_MERGES } from "../../../../packages/harness/src/shared/conflicts/classify.ts";
-import { SKILL_NAME_PATTERN } from "../../../../plugin/shared/ci-status.ts";
+import { SKILL_NAME_PATTERN } from "../../../../packages/harness/src/shared/ci-status.ts";
 import { DEFAULT_REMOTE } from "../../../../plugin/shared/consumer.ts";
 import {
   BOARD_CONFIG_KEYS,
@@ -85,7 +85,7 @@ import {
 } from "../../../../plugin/shared/orca-board.ts";
 import { DEFAULT_LABELS } from "../../../../plugin/shared/pr-labels/projection.ts";
 import { DEFAULT_SCANNER_APPS } from "../../../../packages/harness/src/skills/resolve-review-comments/lib/scanner-annotations.ts";
-import { DEFAULT_BLOCK } from "../../../../plugin/shared/pickup/execution-plan.ts";
+import { DEFAULT_BLOCK } from "../../../../packages/harness/src/shared/pickup/execution-plan.ts";
 import {
   DEFAULT_MAX_PLAN_AGE_DAYS,
   DEFAULT_SCOPE,
@@ -94,7 +94,7 @@ import { parseWorkTypes } from "../../../../plugin/shared/pickup/work-types.ts";
 import {
   DEFAULT_POST_MERGE,
   POST_MERGE_STATES,
-} from "../../../../plugin/shared/pickup/post-merge.ts";
+} from "../../../../packages/harness/src/shared/pickup/post-merge.ts";
 import {
   parseRouting,
   RAISE_FIELDS,
@@ -103,7 +103,7 @@ import {
 import {
   CANONICAL_STATES,
   knownAdapters,
-} from "../../../../plugin/shared/tracker/index.ts";
+} from "../../../../packages/harness/src/shared/tracker/index.ts";
 import {
   checkConfig,
   loadSchema,
@@ -120,24 +120,24 @@ import {
   MODES,
   parseReflection,
   STORE_KINDS,
-} from "../../../../plugin/shared/reflection/settings.ts";
+} from "../../../../packages/harness/src/shared/reflection/settings.ts";
 import {
   DEFAULTS as CHANGELOG_DEFAULTS,
   FIELDS as CHANGELOG_FIELDS,
   parseChangelogSection,
 } from "../../../../plugin/shared/changelog/config.ts";
 import { FORMAT_IDS } from "../../../../plugin/shared/changelog/formats.ts";
-import { ARM_IDS } from "../../../../plugin/shared/followup/arms.ts";
+import { ARM_IDS } from "../../../../packages/harness/src/shared/followup/arms.ts";
 import {
   ACT_IDS,
   LEVELS,
-} from "../../../../plugin/shared/followup/authority.ts";
+} from "../../../../packages/harness/src/shared/followup/authority.ts";
 import {
   REPO_ARM_FORMS,
   REPO_ARM_ID_PATTERN,
   REPO_ARM_SKILL_PATTERN,
-} from "../../../../plugin/shared/followup/repo-arm-parse.ts";
-import { parseFollowupSettings } from "../../../../plugin/shared/followup/settings.ts";
+} from "../../../../packages/harness/src/shared/followup/repo-arm-parse.ts";
+import { parseFollowupSettings } from "../../../../packages/harness/src/shared/followup/settings.ts";
 import { DEFAULT_TAXONOMY } from "../../../../plugin/shared/taxonomy/config.ts";
 import { SAFE_KEY_COMPONENT_PATTERN } from "../../../../packages/harness/src/skills/resolve-review-comments/lib/batch-description.ts";
 import {
@@ -169,6 +169,11 @@ import {
 } from "../../../../plugin/shared/spec/config.ts";
 import { ADAPTERS } from "../../../../plugin/shared/spec/registry.ts";
 import { sweepSettings } from "../../../../packages/harness/src/skills/file-issue/lib/sweep-settings.ts";
+import {
+  DEFAULT_MINUTES,
+  MOST_MINUTES,
+} from "../../../../packages/dispatcher/src/host/setup.ts";
+import { DEFAULT_SETUP_TIMEOUT_SEC } from "../../../../plugin/shared/repo-commands.ts";
 import { runScript } from "./helpers.ts";
 
 const plugin = join(import.meta.dir, "../../../../plugin");
@@ -663,6 +668,7 @@ describe("the reading skills", () => {
       "specs.verification_section": DEFAULT_VERIFICATION_SECTION,
       "routing.raise.reviews": parseRouting({}, parseWorkTypes({})).raise
         .reviews,
+      "workspace.setup_timeout_minutes": DEFAULT_MINUTES,
       "verify.output_lines": DEFAULT_OUTPUT_LINES,
       "verify.timeout_minutes": DEFAULT_TIMEOUT_MINUTES,
       "verify.retention_days": DEFAULT_RETENTION_DAYS,
@@ -841,6 +847,8 @@ describe("the reading skills", () => {
         (f) => f.message,
       );
     expect(field("verify.timeout_minutes")?.max).toBe(MAX_TIMEOUT_MINUTES);
+    expect(field("workspace.setup_timeout_minutes")?.max).toBe(MOST_MINUTES);
+    expect(DEFAULT_SETUP_TIMEOUT_SEC).toBe(DEFAULT_MINUTES * 60);
     expect(problems(MAX_TIMEOUT_MINUTES)).toEqual([]);
     expect(problems(MAX_TIMEOUT_MINUTES + 1)).toEqual([
       `verify.timeout_minutes must be a whole number ≥ 1 and ≤ ${MAX_TIMEOUT_MINUTES}`,

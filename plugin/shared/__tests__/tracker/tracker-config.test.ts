@@ -10,7 +10,10 @@ import {
   parseTrackerConfig,
   requireTeamKey,
 } from "../../tracker/config.ts";
-import { knownAdapters, openTracker } from "../../tracker/index.ts";
+import {
+  knownAdapters,
+  openTracker,
+} from "../../../../packages/harness/src/shared/tracker/index.ts";
 import {
   CANONICAL_STATES,
   OPTIONAL_STATES,
@@ -177,7 +180,10 @@ describe("tracker configuration", () => {
         "issue_tracker:\n  adapter: linear\n  team: ENG\ndo_issue:\n  gates: []\n",
       );
       // The overlay is named in a child's environment, never this process's.
-      const index = join(import.meta.dir, "../../../shared/tracker/index.ts");
+      const index = join(
+        import.meta.dir,
+        "../../../../packages/harness/src/shared/tracker/index.ts",
+      );
       const r = spawnSync(
         process.execPath,
         [
@@ -204,7 +210,10 @@ it("openTracker preserves recovery reads with explicit stores and a malformed ta
   const root = mkdtempSync(join(tmpdir(), "tracker-recovery-"));
   try {
     writeFileSync(join(root, "broken.yaml"), "version: 1\ntypes: oops\n");
-    const index = join(import.meta.dir, "../../../shared/tracker/index.ts");
+    const index = join(
+      import.meta.dir,
+      "../../../../packages/harness/src/shared/tracker/index.ts",
+    );
     const configModule = join(
       import.meta.dir,
       "../../../shared/tracker/config.ts",

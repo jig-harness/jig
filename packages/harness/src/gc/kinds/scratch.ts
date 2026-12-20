@@ -5,7 +5,7 @@ import {
 } from "./fixture-scratch-inventory.ts";
 import { type Dirent, lstatSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { exclusiveGcLock } from "../../../../../plugin/shared/gc-lock.ts";
+import { exclusiveGcLock } from "../../shared/gc-lock.ts";
 import {
   processTable,
   type ProcessRow,
@@ -13,7 +13,7 @@ import {
 import {
   readScratchOwner,
   SCRATCH_OWNER_FILE,
-} from "../../../../../plugin/shared/scratch-owner.ts";
+} from "../../shared/scratch-owner.ts";
 import {
   type Failure,
   failed,
@@ -29,7 +29,7 @@ import {
   nextFixtureRegistryPage,
   testFixtureRegistryRoot,
   type FixtureScope,
-} from "../../../../../plugin/shared/test-fixture-registry.ts";
+} from "../../shared/test-fixture-registry.ts";
 import { fixtureRetirement } from "./fixture-retirement.ts";
 import {
   collectFixtureScratch,
@@ -39,7 +39,7 @@ import {
 import {
   orphanFixtureProof,
   reapFixtureScope,
-} from "../../../../../plugin/shared/test-fixture-reap.ts";
+} from "../../shared/test-fixture-reap.ts";
 
 /** Why a scratch scan stopped short. */
 type ScanFailure = {

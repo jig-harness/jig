@@ -85,7 +85,7 @@ import {
   reviewerSelection,
 } from "../../../../../plugin/shared/consumer.ts";
 import { parseTrackerConfig } from "../../../../../plugin/shared/tracker/config.ts";
-import { openTracker } from "../../../../../plugin/shared/tracker/index.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
 import { trackerProbeable } from "./lib/tracker-probe.ts";
 import { trackerFindings, reachTracker } from "./lib/tracker-fit.ts";
 import { ghCall } from "../../../../../plugin/shared/proc.ts";
@@ -136,7 +136,7 @@ import {
   stackedPulls,
   texts,
   withoutAssignments,
-} from "../../../../../plugin/shared/detect.ts";
+} from "../../shared/detect.ts";
 import {
   botsSupplied,
   catalogSuggestion,

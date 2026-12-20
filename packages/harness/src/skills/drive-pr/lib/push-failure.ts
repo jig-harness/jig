@@ -17,7 +17,7 @@
  * | `pre-push-gate` | git's `failed to push some refs` with none of the above: the local pre-push hook refused |
  * | `unknown` | anything else, a child that never started included, whose error is quoted |
  */
-import { redactReportText } from "../../../../../../plugin/shared/closing-report.ts";
+import { redactReportText } from "../../../shared/closing-report.ts";
 import { run } from "../../../../../../plugin/shared/drive/proc.ts";
 
 export type PushFailureKind =

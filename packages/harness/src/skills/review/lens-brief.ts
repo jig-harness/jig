@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import {
   byCodeUnit,
   realInside,
-} from "../../../../../plugin/shared/review-lenses/lens-file.ts";
+} from "../../shared/review-lenses/lens-file.ts";
 
 export interface BriefInput {
   /** `id@version`, as every finding names its lens. */

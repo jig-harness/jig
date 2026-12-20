@@ -14,7 +14,7 @@ import {
   beginFixtureLaunch,
   registerFixtureScope,
   type FixtureMembership,
-} from "../plugin/shared/test-fixture-registry.ts";
+} from "../packages/harness/src/shared/test-fixture-registry.ts";
 
 interface TrackingState {
   current?: FixtureMembership;

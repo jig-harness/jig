@@ -33,8 +33,8 @@ import {
   asCommand,
   FIELD,
   preflightCommandOf,
-} from "../../../../../../plugin/shared/pickup/preflight-command.ts";
-import type { ClaimResult } from "../../../../../../plugin/shared/pickup/claim.ts";
+} from "../../../shared/pickup/preflight-command.ts";
+import type { ClaimResult } from "../../../shared/pickup/claim.ts";
 
 import {
   DEFAULT_PREFLIGHT_TIMEOUT_SEC,

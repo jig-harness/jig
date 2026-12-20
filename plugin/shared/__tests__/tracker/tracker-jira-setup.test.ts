@@ -1,21 +1,21 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 import { parseTrackerConfig } from "../../tracker/config.ts";
 import { TrackerConfigError } from "../../tracker/config-error.ts";
-import { openTracker } from "../../tracker/index.ts";
-import { iso } from "../../tracker/jira/read.ts";
+import { openTracker } from "../../../../packages/harness/src/shared/tracker/index.ts";
+import { iso } from "../../../../packages/harness/src/shared/tracker/jira/read.ts";
 import { parseJiraSettings } from "../../tracker/jira/settings.ts";
 import {
   jiraAuthorization,
   resolveJiraCredential,
-} from "../../tracker/jira/credential.ts";
-import { offsetPages } from "../../tracker/jira/offset-pages.ts";
+} from "../../../../packages/harness/src/shared/tracker/jira/credential.ts";
+import { offsetPages } from "../../../../packages/harness/src/shared/tracker/jira/offset-pages.ts";
 import {
   defaultTransport,
   httpTransport,
   type JiraApiError,
   type JiraTransport,
   searchPages,
-} from "../../tracker/jira/transport.ts";
+} from "../../../../packages/harness/src/shared/tracker/jira/transport.ts";
 import {
   budgetGovernor,
   isRateLimited,

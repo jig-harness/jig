@@ -78,8 +78,8 @@ import {
   facetValueOf,
   usable,
 } from "../../../../../plugin/shared/tracker/facets/config.ts";
-import { readTaxonomy } from "../../../../../plugin/shared/tracker/facets/complete.ts";
-import { openTracker } from "../../../../../plugin/shared/tracker/index.ts";
+import { readTaxonomy } from "../../shared/tracker/facets/complete.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
 import { issueKeysOrNull } from "../../../../../plugin/shared/tracker/keys.ts";
 import type {
   NewIssue,
@@ -87,7 +87,7 @@ import type {
   Tracker,
 } from "../../../../../plugin/shared/tracker/port.ts";
 import type { Taxonomy } from "../../../../../plugin/shared/taxonomy/taxonomy.ts";
-import { validateLabels } from "../../../../../plugin/shared/taxonomy/validate.ts";
+import { validateLabels } from "../../shared/taxonomy/validate.ts";
 import {
   type CatalogSource,
   configuredCatalog,
@@ -101,7 +101,7 @@ import {
   DeferredSectionError,
   deferredEntries,
   withFiledEntry,
-} from "../../../../../plugin/shared/review-threads/deferred-section.ts";
+} from "../../shared/review-threads/deferred-section.ts";
 import {
   type DeferredReply,
   deferredReplies,

@@ -25,14 +25,14 @@ import { categoryOf, severityOf } from "../summary-findings.ts";
 import {
   repositoryAuthorTrust,
   verifyGitHubComments,
-} from "../../../../../../plugin/shared/trusted-authors.ts";
+} from "../../../shared/trusted-authors.ts";
 import { fail } from "../../../../../../plugin/shared/drive/cli.ts";
 import { cachedRepoView } from "./gh-conditional.ts";
 import { sampleCodeScanningSeverity } from "./sample-code-scanning.ts";
 import {
   type Outcome,
   qualifyingOutcome,
-} from "../../../../../../plugin/shared/drive/outcome.ts";
+} from "../../../shared/drive/outcome.ts";
 import { ghCall } from "../../../../../../plugin/shared/drive/proc.ts";
 import { type ThreadAutonomy, threadAutonomy } from "./metrics-autonomy.ts";
 import { parseMs } from "../../../../../../plugin/shared/time.ts";

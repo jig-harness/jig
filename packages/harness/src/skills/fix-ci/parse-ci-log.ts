@@ -51,19 +51,15 @@ import { readFileSync } from "node:fs";
 import {
   type InfraReading,
   readInfrastructure,
-} from "../../../../../plugin/shared/ci-infra.ts";
-import {
-  head,
-  parseCiErrors,
-  summarizeCiErrors,
-} from "../../../../../plugin/shared/ci-log.ts";
+} from "../../shared/ci-infra.ts";
+import { head, parseCiErrors, summarizeCiErrors } from "../../shared/ci-log.ts";
 import {
   ciRepairSettings,
   combinedStatuses,
   type FailingStatus,
   failingStatus,
   isFailingStatus,
-} from "../../../../../plugin/shared/ci-status.ts";
+} from "../../shared/ci-status.ts";
 import { runMain } from "../../../../../plugin/shared/cli.ts";
 import { swallow } from "../../../../../plugin/shared/errors.ts";
 import { detachedTreeRecord } from "../../../../../plugin/shared/driven-tree.ts";
@@ -84,7 +80,7 @@ import {
 export {
   PRIORITY,
   parseCiErrors,
-} from "../../../../../plugin/shared/ci-log.ts";
+} from "../../shared/ci-log.ts";
 
 /** The parsed errors and the infrastructure reading of one log, as printed. */
 function reading(log: string, runId: string): string {

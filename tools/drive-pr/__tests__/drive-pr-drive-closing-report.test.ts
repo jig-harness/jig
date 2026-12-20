@@ -8,7 +8,7 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { readBoundedText } from "../../../plugin/shared/driver-report.ts";
+import { readBoundedText } from "../../../packages/harness/src/shared/driver-report.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {

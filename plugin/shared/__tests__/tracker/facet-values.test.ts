@@ -15,7 +15,7 @@ import {
   PRIORITY_NAMES,
 } from "../../tracker/facets/facet-values.ts";
 import { priorityName, priorityNumber } from "../../tracker/facets/values.ts";
-import { knownAdapters } from "../../tracker/index.ts";
+import { knownAdapters } from "../../../../packages/harness/src/shared/tracker/index.ts";
 import { FACETS, type Facet } from "../../tracker/port.ts";
 
 type Store = keyof typeof FACET_STORES;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { SITE, SIZE_OPTIONS, STORES } from "./jira-facet-fixtures.ts";
 import { issue, jira, routes, writes } from "./jira-fixtures.ts";
-import { httpFailure } from "../../tracker/jira/transport.ts";
+import { httpFailure } from "../../../../packages/harness/src/shared/tracker/jira/transport.ts";
 import { TrackerRequestError } from "../../tracker/port.ts";
 
 /** The issue types the edit screen offers an issue of one workflow. */

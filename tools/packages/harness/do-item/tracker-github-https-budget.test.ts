@@ -30,7 +30,7 @@ import { traceGhRunner } from "../../../../plugin/shared/trace.ts";
 import {
   GitHubApiError,
   httpTransport,
-} from "../../../../plugin/shared/tracker/github/transport.ts";
+} from "../../../../packages/harness/src/shared/tracker/github/transport.ts";
 import { GitHubClient } from "../../../../packages/harness/src/skills/reflect/lib/github/api.ts";
 
 const TOKEN = "https-budget-token";

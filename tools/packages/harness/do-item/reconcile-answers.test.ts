@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { parseTrackerConfig } from "../../../../plugin/shared/tracker/config.ts";
-import { linearTracker } from "../../../../plugin/shared/tracker/linear.ts";
+import { linearTracker } from "../../../../packages/harness/src/shared/tracker/linear.ts";
 import type { Tracker } from "../../../../plugin/shared/tracker/port.ts";
 import {
   type AnswersInput,
@@ -22,7 +22,7 @@ import {
   listingFromAnswers,
 } from "../../../../packages/harness/src/skills/do-item/lib/reconcile-answers.ts";
 import { reconcileParentStatus } from "../../../../packages/harness/src/skills/do-item/reconcile_parent_status.ts";
-import type { ReconcileVocabulary } from "../../../../plugin/shared/pickup/epic-child.ts";
+import type { ReconcileVocabulary } from "../../../../packages/harness/src/shared/pickup/epic-child.ts";
 import { verdictComment } from "../../../../plugin/shared/__tests__/tracker/acceptance-comments.ts";
 import {
   conn,

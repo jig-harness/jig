@@ -4,7 +4,7 @@
 // folder and the record stay: the harness runs from them, and removing them is
 // the person's own step.
 import { consumerRoot } from "../../../plugin/shared/consumer.ts";
-import { exclusiveInstallLock } from "../../../plugin/shared/gc-lock.ts";
+import { exclusiveInstallLock } from "./shared/gc-lock.ts";
 import { removeCodexHook } from "./codex-hook.ts";
 import { install as gcInstall } from "./gc/install.ts";
 import { jobNotToRemove } from "./gc/refresh-job.ts";

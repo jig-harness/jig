@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { readDriverReport } from "../../../plugin/shared/driver-report.ts";
+import { readDriverReport } from "../../../packages/harness/src/shared/driver-report.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   PASS_LOUD,

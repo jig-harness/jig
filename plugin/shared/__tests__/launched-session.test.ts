@@ -5,7 +5,7 @@
  * launch a drive was armed from.
  */
 import { describe, expect, it } from "bun:test";
-import { isBlockedVariable } from "../machine-file/blocked-variable.ts";
+import { isBlockedVariable } from "../../../packages/harness/src/shared/machine-file/blocked-variable.ts";
 import {
   dispatchedFrom,
   launchOf,

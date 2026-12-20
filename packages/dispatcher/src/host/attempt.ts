@@ -173,6 +173,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
       config.git,
       config.repositories[offer.repo] ?? "",
       rootOf(grant),
+      config.registries[offer.repo] ?? [],
     );
 
   /** Why this host does not take an offer, or undefined. */
@@ -467,7 +468,9 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
         await assignment.read(signal, timeoutMs),
         clock.now(),
       );
-    await workspace.create(assignment.commit, signal);
+    // Both kinds start from a commit that is on the base branch already.
+    const { commit } = assignment;
+    await workspace.create({ sha: commit, base: commit }, signal);
     const order = assignment.order(await evidence("1", READ_MS));
     if (signal.aborted) return "refused-before-launch";
     const started = await launch(offer, grant, ledger, assignment);

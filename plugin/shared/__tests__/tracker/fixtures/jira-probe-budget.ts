@@ -1,8 +1,8 @@
 import { defaultGovernor } from "../../../outbound/budget.ts";
 import { ledgerReport } from "../../../outbound/ledger.ts";
 import { inProbe } from "../../../outbound/probe-share.ts";
-import { jiraAuthorization } from "../../../tracker/jira/credential.ts";
-import { httpTransport } from "../../../tracker/jira/transport.ts";
+import { jiraAuthorization } from "../../../../../packages/harness/src/shared/tracker/jira/credential.ts";
+import { httpTransport } from "../../../../../packages/harness/src/shared/tracker/jira/transport.ts";
 
 const base = "https://example.atlassian.net";
 const otherBase = "https://other.atlassian.net";

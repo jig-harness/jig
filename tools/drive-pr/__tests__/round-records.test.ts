@@ -11,8 +11,8 @@ import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts"
 import {
   CODERABBIT_CONFIRMATION_MARKER,
   CODERABBIT_LOGIN,
-} from "../../../plugin/shared/drive/bot-confirmation.ts";
-import { NO_OUTCOME_MARKER } from "../../../plugin/shared/drive/outcome.ts";
+} from "../../../packages/harness/src/shared/drive/bot-confirmation.ts";
+import { NO_OUTCOME_MARKER } from "../../../packages/harness/src/shared/drive/outcome.ts";
 import { parseRoundInput } from "../../../packages/harness/src/skills/drive-pr/lib/state/churn-facts.ts";
 import {
   type Ledger,

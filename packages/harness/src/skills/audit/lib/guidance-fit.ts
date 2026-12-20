@@ -19,12 +19,12 @@ import {
   missingSkills,
   parseSkillName,
   skillSearch,
-} from "../../../../../../plugin/shared/skill-resolve.ts";
-import { catalogPathFromOverlay } from "../../../../../../plugin/shared/pickup/agent-routing.ts";
+} from "../../../shared/skill-resolve.ts";
+import { catalogPathFromOverlay } from "../../../shared/pickup/agent-routing.ts";
 import {
   areaImplementation,
   parseGuidance,
-} from "../../../../../../plugin/shared/pickup/guidance.ts";
+} from "../../../shared/pickup/guidance.ts";
 import { loadCatalogFile } from "../../../../../../plugin/shared/change-areas/change-areas-catalog.ts";
 import type { Finding } from "./schema.ts";
 

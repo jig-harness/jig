@@ -35,7 +35,7 @@ import {
 } from "node:fs";
 import { basename, join } from "node:path";
 import { HANDOFF_MACHINE_BLOCK } from "../../../../../../../plugin/shared/disposable-mark.ts";
-import { withFileLock } from "../../../../../../../plugin/shared/pickup/intent-chain-pickup.ts";
+import { withFileLock } from "../../../../shared/pickup/intent-chain-pickup.ts";
 import {
   ANY_TEAM_KEY,
   type IssueKeys,

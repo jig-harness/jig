@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readMachineFile } from "../machine-file/config.ts";
+import { readMachineFile } from "../../../packages/harness/src/shared/machine-file/config.ts";
 
 const dirs: string[] = [];
 afterEach(() => {

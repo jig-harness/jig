@@ -26,16 +26,13 @@ import {
   readConfig,
 } from "../../../../../plugin/shared/consumer.ts";
 import { isRecord } from "../../../../../plugin/shared/guards.ts";
-import { allLenses } from "../../../../../plugin/shared/review-lenses/lens-config-check.ts";
-import {
-  DiffError,
-  diffLines,
-} from "../../../../../plugin/shared/review-lenses/diff-lines.ts";
+import { allLenses } from "../../shared/review-lenses/lens-config-check.ts";
+import { DiffError, diffLines } from "../../shared/review-lenses/diff-lines.ts";
 import { EffectiveDiffError, nulSeparated } from "./effective-diff.ts";
 import {
   isLensFileName,
   LensConfigError,
-} from "../../../../../plugin/shared/review-lenses/lens-file.ts";
+} from "../../shared/review-lenses/lens-file.ts";
 import {
   parseLensConfig,
   proposedLens,
@@ -43,7 +40,7 @@ import {
   requireKnownIds,
   type Selection,
   selectLens,
-} from "../../../../../plugin/shared/review-lenses/lens-selection.ts";
+} from "../../shared/review-lenses/lens-selection.ts";
 
 const USAGE =
   "usage: select-lenses.ts <effective-files> <effective-diff> [--json] [--lens=<id>]...";

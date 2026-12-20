@@ -61,7 +61,7 @@ import {
   type ChangeAreaCatalog,
   loadCatalogFile,
 } from "../../../../../plugin/shared/change-areas/change-areas-catalog.ts";
-import { catalogPathFromOverlay } from "../../../../../plugin/shared/pickup/agent-routing.ts";
+import { catalogPathFromOverlay } from "../../shared/pickup/agent-routing.ts";
 import { prNumber } from "./conflict-map.ts";
 import {
   generatedEntries,

@@ -7,7 +7,7 @@
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
 import { parseMs } from "../../../../plugin/shared/time.ts";
-import { readExecutionPlan } from "../../../../plugin/shared/pickup/execution-plan.ts";
+import { readExecutionPlan } from "../../../../packages/harness/src/shared/pickup/execution-plan.ts";
 import { computeChangeset } from "../../../../packages/harness/src/skills/plan-epic/lib/changeset.ts";
 import { lint } from "../../../../packages/harness/src/skills/plan-epic/lib/lint.ts";
 import type {
