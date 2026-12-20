@@ -20,12 +20,53 @@ function run(cwd: string) {
   };
 }
 
-// The full inventory compiles the formal proofs and replays the Hub model.
-test("every generated file Jig declares is fresh", () => {
-  const result = run(root);
-  expectSpawnExit(result, 0);
-  expect(result.stdout).toContain("generated-files: OK —");
-}, 90_000);
+// The generated-file gate checks the repository's full inventory. This test
+// exercises the CLI with one generator and a check that detects stale output.
+test("reports a fresh generated file and rejects stale output", () => {
+  const temp = mkdtempSync(join(tmpdir(), "jig-generated-files-"));
+  try {
+    mkdirSync(join(temp, ".config"));
+    writeFileSync(
+      join(temp, ".config/change-areas.yaml"),
+      [
+        "areas:",
+        "  fixture:",
+        '    title: "Fixture"',
+        '    paths: ["out.txt"]',
+        "    generated:",
+        '      - outputs: ["out.txt"]',
+        '        source: ["source.txt", "generate.ts"]',
+        "        command: bun generate.ts",
+        "        check: bun generate.ts --check",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(join(temp, "source.txt"), "generated text\n");
+    writeFileSync(
+      join(temp, "generate.ts"),
+      `const expected = await Bun.file("source.txt").text();
+if (process.argv.includes("--check")) {
+  if (await Bun.file("out.txt").text() !== expected) process.exitCode = 1;
+} else {
+  await Bun.write("out.txt", expected);
+}
+`,
+    );
+    writeFileSync(join(temp, "out.txt"), "generated text\n");
+    const fresh = run(temp);
+    expectSpawnExit(fresh, 0);
+    expect(fresh.stdout).toContain("generated-files: OK —");
+
+    writeFileSync(join(temp, "source.txt"), "updated text\n");
+    const stale = run(temp);
+    expectSpawnExit(stale, 1);
+    expect(stale.stderr).toContain("stale:");
+    expect(stale.stderr).toContain("out.txt");
+    expect(stale.stderr).toContain("bun generate.ts");
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
 
 test("a root without the catalog, or with one declaring nothing, could not be checked", () => {
   const temp = mkdtempSync(join(tmpdir(), "jig-generated-files-"));
