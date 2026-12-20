@@ -180,9 +180,11 @@ describe.skipIf(
       expect(started?.cwd).toBe(checkout);
       expect(started?.env).toMatchObject({ GH_TOKEN: PERSON });
       // What a script the tool starts later is held to.
-      expect(
-        launchProof((started?.env as Env | undefined)?.[LAUNCH_PROOF])?.size,
-      ).toBe(1);
+      const proof = launchProof(
+        (started?.env as Env | undefined)?.[LAUNCH_PROOF],
+      );
+      expect(proof?.get(SLUG)).toBe(String(APP.id));
+      expect(proof?.has(String(APP.id))).toBe(true);
       expect(estate.fake.requests.length).toBeGreaterThan(0);
       expectOnlyReads();
       expect(new Set(github.asked)).toEqual(new Set(["api.github.com:443"]));

@@ -203,7 +203,10 @@ export class GitHubRepo {
         return {
           repository: {
             labels: conn(
-              [...this.labels].map((name) => ({ id: `LA_${name}`, name })),
+              [...this.labels].map((name) => ({
+                id: `LA_${Buffer.from(name).toString("base64url")}`,
+                name,
+              })),
             ),
           },
         };
@@ -224,7 +227,7 @@ export class GitHubRepo {
       case "TrackerRemoveLabels": {
         const issue = this.get(this.numberOfNode(v.id));
         const names = (v.labelIds as string[]).map((id) =>
-          id.replace(/^LA_/, ""),
+          Buffer.from(id.slice(3), "base64url").toString("utf8"),
         );
         issue.labels =
           call.op === "TrackerAddLabels"

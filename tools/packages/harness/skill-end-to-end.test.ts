@@ -17,6 +17,7 @@ import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { git } from "../../plugin/artifact.ts";
+import { seed } from "../source-bindings/github-registry.ts";
 import { Estate, PERSON, records, UNMANAGED } from "./github-estate.ts";
 import { type PublicGitHub, startPublicGitHub } from "./public-github.ts";
 import {
@@ -99,20 +100,82 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
       written = [];
     });
 
+    const invocationEnv = (env: Record<string, string> = {}) =>
+      homeEnv(suite, installed.home, {
+        GH_TOKEN: PERSON,
+        JIG_GITHUB_GRAPHQL_URL: `${API}/graphql`,
+        ...github.env,
+        ...env,
+      });
+
     const sweep = (env: Record<string, string> = {}): Promise<Ran> =>
       runProgram(
         installed.record().harness.path,
         ["skill", "file-issue", ...SWEEP],
-        {
-          cwd: checkout,
-          env: homeEnv(suite, installed.home, {
-            GH_TOKEN: PERSON,
-            JIG_GITHUB_GRAPHQL_URL: `${API}/graphql`,
-            ...github.env,
-            ...env,
-          }),
-        },
+        { cwd: checkout, env: invocationEnv(env) },
       );
+
+    test("filing through the shipped launcher refuses when its repository becomes managed", async () => {
+      const fixture = join(checkout, "issue.json");
+      writeFileSync(
+        fixture,
+        JSON.stringify({
+          title: "Check the output",
+          description: "The result is missing.",
+          labels: [],
+          type: "bug",
+          priority: 2,
+          size: "small",
+        }),
+      );
+      const runtime = join(suite.pluginRoot, "runtime");
+      const fileIssue = () =>
+        runProgram(
+          process.execPath,
+          [
+            "--no-env-file",
+            `--config=${join(runtime, "bunfig.toml")}`,
+            join(runtime, "standalone-harness.ts"),
+            "--",
+            "skill",
+            "file-issue",
+            "tracker",
+            "create",
+            "--input",
+            fixture,
+          ],
+          { cwd: checkout, env: invocationEnv() },
+        );
+      const otherwise = answer;
+      answer = (request) =>
+        request.op === "TrackerCreate"
+          ? {
+              createIssue: {
+                issue: {
+                  number: 4,
+                  url: "https://github.com/acme/app/issues/4",
+                },
+              },
+            }
+          : otherwise(request);
+
+      const trees = await records(UNMANAGED, { authorityGeneration: 2 });
+      const registry = estate.registry(trees.slice(0, 2));
+      const filedIssue = await fileIssue();
+      expectSpawnExit(filedIssue, 0, "filing an unmanaged issue");
+      expect(written).toEqual(["TrackerCreate"]);
+
+      written.length = 0;
+      seed(
+        registry,
+        trees.slice(2),
+        registry.refs.get("refs/heads/main") ?? null,
+      );
+      const refused = await fileIssue();
+      expect(refused.exitCode).not.toBe(0);
+      expect(refused.stderr).toContain("authority-unverified:");
+      expect(written).toEqual([]);
+    }, 60_000);
 
     test("writes to an unmanaged repository, with the public API's address named", async () => {
       estate.registry(await records(UNMANAGED));

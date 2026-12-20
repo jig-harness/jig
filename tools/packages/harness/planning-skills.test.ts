@@ -767,7 +767,7 @@ ci: {repair_skill: "jig:nope"}
     };
     const [first] = record.tools;
     record.tools = [
-      { ...(first ?? {}), id: "claude-code", pluginRoot: join(m.root, "gone") },
+      { ...(first ?? {}), id: "codex", pluginRoot: join(m.root, "gone") },
       ...(first === undefined ? [] : [first]),
     ];
     writeFileSync(own, JSON.stringify(record));
