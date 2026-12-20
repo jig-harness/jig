@@ -7,7 +7,7 @@ import { type Config, readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { connectRecovery } from "./recovery.ts";
 
-function backup({ storage }: Config, target: string | undefined) {
+function backup(storage: Config["storage"], target: string | undefined) {
   if (!target || !isAbsolute(target))
     throw new Refusal(
       "invalid-configuration",
@@ -75,9 +75,17 @@ export async function runRecoveryCommand(
         undefined,
         "expected backup <configuration> <file> or restore <configuration>",
       );
-    const config = checked("invalid-configuration", () => readConfig(file));
-    if (command === "backup") backup(config, target);
-    else await restore(config);
+    // A backup only reads the database, so it reads no secret.
+    if (command === "backup")
+      backup(
+        checked("invalid-configuration", () => readConfig(file, "provision"))
+          .storage,
+        target,
+      );
+    else
+      await restore(
+        checked("invalid-configuration", () => readConfig(file, "start")),
+      );
   } catch (error) {
     console.error(diagnostic(error));
     process.exitCode = 1;
