@@ -160,9 +160,26 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
 
   // A minute between two renewals is three seconds here. No other time differs.
   const clock = at("renews-sooner.js");
+  const killBeforeReport = at("kill-before-pull-report");
+  const restartGate = at("restart-gate");
   writeFileSync(
     clock,
     `delete process.env.BUN_OPTIONS;
+require(${JSON.stringify(at("clock.js"))});
+const { existsSync, unlinkSync } = require("node:fs");
+const restartGate = ${JSON.stringify(restartGate)};
+const restartBy = performance.now() + 20_000;
+while (existsSync(restartGate) && performance.now() < restartBy) await Bun.sleep(20);
+const fetch = globalThis.fetch;
+globalThis.fetch = Object.assign((url, options) => {
+  if (String(url).endsWith("/v1/effect/reconcile") &&
+      String(options?.body).includes("forge-write-applied") &&
+      existsSync(${JSON.stringify(killBeforeReport)})) {
+    unlinkSync(${JSON.stringify(killBeforeReport)});
+    process.kill(process.pid, "SIGKILL");
+  }
+  return fetch(url, options);
+}, fetch);
 const wait = globalThis.setTimeout;
 globalThis.setTimeout = Object.assign(
   (run, ms, ...rest) => wait(run, ms === ${RENEW_MS} ? 3_000 : ms, ...rest),
@@ -264,6 +281,8 @@ globalThis.setTimeout = Object.assign(
   type Item = number | string;
   const workIdOf = (item: Item) =>
     typeof item === "string" ? item : `issue:github.com:1001:${item}`;
+  const mainPid = () =>
+    Number(systemctl("show", "--property=MainPID", "--value", unit));
   const events = () =>
     existsSync(output) ? parsed(readFileSync(output, "utf8"), isEvent) : [];
 
@@ -334,9 +353,9 @@ globalThis.setTimeout = Object.assign(
       writeFileSync(
         at("owner.json"),
         JSON.stringify({
-          capabilities: ["work.read", "work.operate"],
+          capabilities: ["work.read", "work.operate", "fleet.read"],
           repositories: [REPO],
-          fleetScope: "none",
+          fleetScope: "all",
         }),
       );
       await programs().administer(["allow", OWNER, "--scope", "owner.json"]);
@@ -411,6 +430,16 @@ globalThis.setTimeout = Object.assign(
           )
           .values(workIdOf(issue)),
       ).flat(),
+    leaseExpiry: (issue: Item) =>
+      Number(
+        readHub(config.databasePath, (db) =>
+          db
+            .query(
+              "SELECT expires_ms FROM attempt WHERE work_id=? ORDER BY attempt_no DESC LIMIT 1",
+            )
+            .values(workIdOf(issue)),
+        ).flat()[0],
+      ),
     /** Every effect of an issue, by kind and state. */
     effects: (issue: Item) =>
       readHub(config.databasePath, (db) =>
@@ -420,14 +449,30 @@ globalThis.setTimeout = Object.assign(
           )
           .values(workIdOf(issue)),
       ).map((row) => row.join(" ")),
+    async duringRestart(action: () => void | Promise<void>) {
+      writeFileSync(restartGate, "");
+      try {
+        process.kill(mainPid(), "SIGKILL");
+        await action();
+      } finally {
+        rmSync(restartGate, { force: true });
+      }
+    },
+    killBeforePullReport: () => writeFileSync(killBeforeReport, ""),
+    expireLease: () => program.clock.set(310_000),
+    locks: (issue: Item) =>
+      readHub(config.databasePath, (db) =>
+        db
+          .query("SELECT resource_kind FROM exclusive_target WHERE work_id=?")
+          .values(workIdOf(issue)),
+      ),
     restartUnit: () => systemctl("restart", unit),
     /** The patches of attempts that ended before they were published. */
     unpublished: () =>
       [...new Bun.Glob("unpublished/*/a.patch").scanSync(state)].map((file) =>
         readFileSync(join(state, file), "utf8"),
       ),
-    mainPid: () =>
-      Number(systemctl("show", "--property=MainPID", "--value", unit)),
+    mainPid,
     async [Symbol.asyncDispose]() {
       Bun.spawnSync(["systemctl", "--user", "stop", unit]);
       // With a failed test these say how far the host came.

@@ -19,7 +19,7 @@ import { type HostConfig, readHostConfig } from "./config.ts";
 import { hostHub } from "./hub.ts";
 import { runHost } from "./loop.ts";
 import { holdAlone, isInUnit, openGroup, StillRunning } from "./process.ts";
-import { hostEffects } from "./publication.ts";
+import { hostEffects, type ResumePublication } from "./publication.ts";
 import { openSlots } from "./slot.ts";
 import { hostUnit, REPLACED } from "./unit.ts";
 
@@ -46,7 +46,7 @@ type Effects = (
 ) => Pick<
   HostPorts,
   "ledger" | "finish" | "refuses" | "over" | "publicationApproved"
->;
+> & { readonly resume?: ResumePublication };
 
 /** The name of the agent's sign-in in the unit's environment. */
 const SIGN_IN = "CLAUDE_CODE_OAUTH_TOKEN";

@@ -30,6 +30,19 @@ export function openSeats(
   return {
     hasRoom: () => next() !== undefined,
 
+    /** A place toward the limit alone, for what an earlier process left with
+     * no agent running. It is held even when the limit is met already. */
+    hold() {
+      held += 1;
+      let isHeld = true;
+      return () => {
+        if (!isHeld) return;
+        isHeld = false;
+        held -= 1;
+        freed();
+      };
+    },
+
     take(): Seat | undefined {
       const runner = next();
       if (!runner) return undefined;
