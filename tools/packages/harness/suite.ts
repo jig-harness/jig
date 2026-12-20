@@ -24,6 +24,7 @@ import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import type { ReleaseManifest } from "../../../packages/harness/src/manifest.ts";
 import type { InstallationRecord } from "../../../packages/harness/src/record.ts";
 import type { ToolId } from "../../../packages/harness/src/tools.ts";
+import { writeSignIn } from "./codex-account.ts";
 import {
   buildName,
   lockedTool,
@@ -82,25 +83,41 @@ export function startForge() {
  * out the plan and remembers what they say.
  */
 function startModel() {
-  const model = { plan: "{}", log: [] as Record<string, unknown>[] };
+  const model = {
+    plan: "{}",
+    log: [] as Record<string, unknown>[],
+    /** What an agent's last question is answered with. */
+    answer: { status: 200, body: {} as unknown },
+    /** The headers of every request Codex's way passed on. */
+    asked: [] as Record<string, string>[],
+  };
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
       const body = await request.text();
-      if (new URL(request.url).pathname === "/log")
-        model.log.push(JSON.parse(body));
+      const { pathname } = new URL(request.url);
+      const fromCodex = pathname === "/codex/responses";
+      if (fromCodex) model.asked.push(Object.fromEntries(request.headers));
+      const what = fromCodex ? request.headers.get("x-suite") : pathname;
+      if (what === "/log") model.log.push(JSON.parse(body));
+      if (what === "/answer")
+        return Response.json(model.answer.body, {
+          status: model.answer.status,
+        });
       return new Response(model.plan);
     },
   });
   return Object.assign(model, {
+    /** The same address as the harness is told of for Codex. */
+    codexUrl: `http://127.0.0.1:${server.port}/codex`,
     // The agent of the suite speaks to it without the encryption the address promises.
     url: `https://127.0.0.1:${server.port}`,
     stop: () => server.stop(true),
   });
 }
 
-/** The fake sign-in isolated agents are given; their startup records hold it. */
+/** The fake sign-in Claude Code is given; its startup records hold it. */
 export const SIGN_IN = "sign-in-of-the-suite";
 
 const REPOSITORY_PATH = `/repos/${REPOSITORY.owner}/${REPOSITORY.name}`;
@@ -186,6 +203,9 @@ function compileAgent(dir: string): string {
     throw new ReleaseError(
       `the agent did not compile: ${built.stderr.toString()}`,
     );
+  // Codex is installed with these beside it, and refused without them.
+  for (const name of ["codex-code-mode-host", "codex-exec-server"])
+    writeFileSync(join(dir, name), "", { mode: 0o755 });
   return program;
 }
 
@@ -297,6 +317,7 @@ export async function startSuite({
   ]);
   const forge = startForge();
   const model = startModel();
+  writeSignIn(at("codex-sign-in"));
   return {
     isolatedAgent: managed ? compileAgent(agentDir) : undefined,
     model,
@@ -327,6 +348,10 @@ export interface Ran {
   readonly stderr: string;
 }
 
+/** The directory of the suite's own Codex sign-in. */
+export const codexHome = (suite: Suite): string =>
+  join(suite.scratch, "codex-sign-in");
+
 /** The environment a person's shell would give, with nothing of this process's own. */
 export const homeEnv = (
   suite: Suite,
@@ -342,6 +367,8 @@ export const homeEnv = (
     : {
         ANTHROPIC_BASE_URL: suite.model.url,
         CLAUDE_CODE_OAUTH_TOKEN: SIGN_IN,
+        CODEX_HOME: codexHome(suite),
+        JIG_CODEX_URL: suite.model.codexUrl,
       }),
   ...extra,
 });

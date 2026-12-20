@@ -11,7 +11,7 @@ import {
   isolationProblem,
   VERIFIED,
 } from "./isolation-check.ts";
-import { forwardTo } from "./model-gateway.ts";
+import { forwardTo, MODEL_PORT } from "./model-gateway.ts";
 import { errorName, EXIT } from "./refusal.ts";
 import { closed, listOf, parseJson, text } from "./shape.ts";
 
@@ -40,7 +40,7 @@ export async function runIsolated(args: readonly string[]): Promise<number> {
   const { expected, program, args: given } = launch.value;
   const problem = await isolationProblem(expected);
   if (problem !== undefined) return refused(problem);
-  const way = await forwardTo(GATEWAY);
+  const way = await forwardTo(GATEWAY, MODEL_PORT);
   say(VERIFIED);
   const child = spawn(program, [...given], {
     env: { ...process.env, HTTPS_PROXY: way.proxy },

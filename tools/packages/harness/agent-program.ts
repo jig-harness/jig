@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
+import { appServer } from "./codex-account.ts";
 
 /** Something an isolated agent tries: to read or list a path, run a program, signal a process, or connect. */
 export interface Try {
@@ -35,6 +36,8 @@ export interface Plan {
   readonly stdout?: string;
   readonly stderr?: string;
   readonly exitCode?: number;
+  /** Ask the model once more at the end, which answers as the suite says. */
+  readonly asksLast?: boolean;
   /** Stay until a signal ends the program, or until it is killed. */
   readonly stays?: "until signalled" | "until killed";
   /** Leave a process in a session of its own that holds this program's output, with this program's environment or with none. */
@@ -76,14 +79,32 @@ function ask(path: string, body: string): Promise<string> {
   });
 }
 
+/** One request to the model as Codex makes it: to the address it was told, without a sign-in. The header says what the suite is asked. */
+async function askAsCodex(path: string, body: string): Promise<string> {
+  const told = process.argv.find((arg) => arg.includes("base_url")) ?? "";
+  const [, base = ""] = /base_url="([^"]+)"/.exec(told) ?? [];
+  const answer = await fetch(`${base}/responses`, {
+    method: "POST",
+    headers: { "x-suite": path, authorization: "Bearer the-agents-own" },
+    body,
+  });
+  return answer.text();
+}
+
+const isCodex = process.argv[2] === "exec";
+const askModel = isCodex ? askAsCodex : ask;
 const atModel: Suite = {
-  plan: async () => JSON.parse(await ask("/plan", "")),
+  plan: async () => JSON.parse(await askModel("/plan", "")),
   log: async (entry) => {
-    await ask("/log", JSON.stringify(entry));
+    await askModel("/log", JSON.stringify(entry));
   },
 };
 
 const [, , first = "", ...rest] = process.argv;
+if (first === "app-server") {
+  await appServer(process.env.CODEX_HOME ?? "");
+  process.exit(0);
+}
 const isIsolated = !first.startsWith("/");
 const args = isIsolated ? [first, ...rest] : rest;
 const { plan: planned, log } = isIsolated ? atModel : inFiles(first);
@@ -191,6 +212,7 @@ for (const [name, body] of Object.entries(plan.files ?? {})) {
 if (plan.leaves !== undefined)
   await leave(plan.leaves === "a marked process" ? process.env : {});
 if (plan.stays !== undefined) await stay(plan.stays === "until killed");
+if (plan.asksLast) await askModel("/answer", "");
 process.stderr.write(plan.stderr ?? "");
 process.stdout.write(plan.stdout ?? "");
 process.exitCode = plan.exitCode ?? 0;
