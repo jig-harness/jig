@@ -358,22 +358,33 @@ const PUSH_VALUED = new Set([
 /** Whether one of git's own options sends a push somewhere the checkout's settings do not say. */
 const movesRemotes = (option: string, value: string): boolean =>
   /^--(?:git-dir|work-tree|namespace)/.test(option) ||
-  // A setting given for this run can name another address for a remote.
-  (["-c", "--config-env"].includes(option) &&
-    /^(?:remote|url|branch|include|includeif)\./i.test(value));
+  /^(?:remote|url|branch|include|includeif)\./i.test(value);
+
+/** Config overrides may put the key and value in the same argument. */
+function gitConfiguration(option: string, value: string): string {
+  if (option === "-c" || option === "--config-env") return value;
+  if (option.startsWith("-c") && !option.startsWith("--"))
+    return option.slice(2);
+  return option.startsWith("--config-env=")
+    ? option.slice("--config-env=".length)
+    : "";
+}
 
 /** git's own options before its command: where the command stands, the folders they enter and whether they move its remotes. */
 function gitOptions(args: readonly string[]) {
   const directories: string[] = [];
   let moved = false;
+  let alias = false;
   let at = 0;
   while (args[at]?.startsWith("-")) {
     const [option = "", value = ""] = args.slice(at, at + 2);
     if (option === "-C") directories.push(value);
-    moved ||= movesRemotes(option, value);
+    const config = gitConfiguration(option, value);
+    moved ||= movesRemotes(option, config);
+    alias ||= /^alias\./i.test(config);
     at += GIT_VALUED.has(option) ? 2 : 1;
   }
-  return { at, directories, moved };
+  return { at, directories, moved, alias };
 }
 
 /** Where `git push` with `args` sends: its first argument that is no option, else its `--repo`. */
@@ -394,18 +405,20 @@ const PUSHES: ReadonlySet<string> = new Set(["push", "send-pack"]);
 const PUSH_WITHIN: ReadonlySet<string> = new Set(["lfs", "subtree"]);
 
 /** Why a git run can publish in a way this module does not read, or nothing. */
-function unreadPush(args: readonly string[], at: number): string | undefined {
+function unreadPush(
+  args: readonly string[],
+  at: number,
+  alias: boolean,
+): string | undefined {
   if (PUSH_WITHIN.has(args[at] ?? "") && args.slice(at + 1).includes("push"))
     return "it pushes through another git command";
-  return args.slice(0, at).some((arg) => /^alias\./i.test(arg))
-    ? "its own options give a git command another name"
-    : undefined;
+  return alias ? "its own options give a git command another name" : undefined;
 }
 
 /** What a `git` run with `args` publishes: a push, and nothing else. */
 function gitPublication(args: readonly string[]): Publication | null {
-  const { at, directories, moved } = gitOptions(args);
-  const unread = unreadPush(args, at);
+  const { at, directories, moved, alias } = gitOptions(args);
+  const unread = unreadPush(args, at, alias);
   if (unread !== undefined)
     return {
       system: "git",

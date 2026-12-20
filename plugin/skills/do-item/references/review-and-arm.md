@@ -64,6 +64,7 @@ TypeScript test patterns for the repository's languages. If the count is under
 `"Pre-PR review skipped: N non-test lines changed (threshold: 20)."` The skip
 does **not** extend to the catalog's `reviewSkills` or the runbook pass below:
 a one-line change can still touch an area with a mandatory specialist review.
+Run the review tiers when the count is unavailable, including for binary changes.
 
 **Runbook pass — unconditional when operator documentation changes.** If the
 diff adds or changes any prescribed executable command in operator

@@ -25,17 +25,20 @@ export function main([base, ...excludes]: string[]): number {
           ":!*.spec.tsx",
           ":!**/__tests__/**",
         ];
-    console.log(
-      changedLineCount(
-        defaultGitRunner([
-          "diff",
-          "--numstat",
-          `${base}...HEAD`,
-          "--",
-          ...patterns,
-        ]),
-      ),
-    );
+    const counts = defaultGitRunner([
+      "diff",
+      "--numstat",
+      `${base}...HEAD`,
+      "--",
+      ...patterns,
+    ]);
+    if (/^-\t-\t/m.test(counts)) {
+      console.error(
+        "Changed line count unavailable: binary changes require review.",
+      );
+      return 1;
+    }
+    console.log(changedLineCount(counts));
     return 0;
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

@@ -556,12 +556,10 @@ Then end as `settle` says:
 | failed | an arm is `unread`, or an item the merge names is `ambiguous` | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill followup marker failed <PR> --comment <marker>` | record failed |
 | preview | an open pull request | nothing to mark | nothing to record |
 
-In a run by hand, mark the marker done as soon as the last act succeeds and
-the ending is done. If the marker is saved but the label fails, rerun
-`marker done` with the same comment to retry the label. A wait leaves the marker open. In a session the dispatcher started, the wrapper
-ends the marker; record only what the table's last column says. Its closing
-report comes last, with the `jig dispatch report` command its prompt names
-(on `main`'s release),
+For a completed manual run, mark it done at once. If the label fails, repeat
+`marker done` with the same comment. A wait leaves the marker open. For a
+dispatched run the wrapper ends the marker. Give the table's result and close
+with the prompt's `jig dispatch report` command (on `main`'s release),
 and names each merged item `settle` lists as left open, with its state: a
 run that leaves one open never reads as a plain settled merge.
 

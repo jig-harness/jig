@@ -200,6 +200,23 @@ it("counts sign-prefixed and blank edits while excluding tests from review sizin
   expect(r.stdout.trim()).toBe("3");
 });
 
+it("requires review when a binary change cannot be sized", () => {
+  writeFileSync(join(repo, "image.bin"), new Uint8Array([0, 1, 2]));
+  git("add", "image.bin");
+  git("commit", "-qm", "add binary");
+  const r = spawnSync(
+    process.execPath,
+    [...scriptArgs("do-item/changed-lines"), "origin/main"],
+    {
+      cwd: repo,
+      env: cleanEnv(),
+      encoding: "utf8",
+    },
+  );
+  expect(r.status).toBe(1);
+  expect(r.stderr).toContain("binary changes require review");
+});
+
 describe("countChangedLines", () => {
   it("adds added and deleted lines, ignoring binary files", () => {
     expect(countChangedLines("3\t1\ta.ts\n-\t-\tlogo.png\n10\t0\tb.ts\n")).toBe(

@@ -265,6 +265,7 @@ printf '{"kind":"error","v":1,"id":"e","payload":{"code":"${code}","reason":"why
         "shared/agent-harness/port.ts",
         "shared/jig-home.ts",
         "shared/outcome.ts",
+        "shared/skill-program.ts",
         "shared/shapes.ts",
       ];
       for (const file of files) {

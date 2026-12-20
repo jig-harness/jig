@@ -534,6 +534,20 @@ describe("which commands publish", () => {
     ).toBe("origin");
   });
 
+  test("a push with inline configuration must prove its destination", () => {
+    for (const option of [
+      "-cremote.origin.pushurl=fixture",
+      "--config-env=remote.origin.pushurl=FIXTURE",
+    ]) {
+      expect(
+        publishes("git", option, "push", "origin")?.unreadable,
+      ).toBeDefined();
+    }
+    expect(
+      publishes("git", "-cuser.name=fixture", "push", "origin")?.unreadable,
+    ).toBeUndefined();
+  });
+
   test("a later absolute -C directory replaces an earlier one", () => {
     expect(publishes("git", "-C", "first", "-C", "/second", "push")?.cwd).toBe(
       "/second",
