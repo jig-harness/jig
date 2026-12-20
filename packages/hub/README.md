@@ -210,7 +210,9 @@ Hub admits no further effect of it. The restore also ends every offer that still
 waited for a host in the backup. Issues with the pickup label are offered again
 after the quarantine; repeat `dispatch` for any other. A host
 learns the new generation when it greets the Hub again, and can then settle the
-effects it had already started. The restore does not write to a registry, so the
+effects it had already started. A running dispatcher does not greet again by
+itself, and its claims are refused as `grant-stale`: restart it once the Hub has
+started. The restore does not write to a registry, so the
 generation in a source's own record stays as its owner left it.
 
 ### Walk through Relay
