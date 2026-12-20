@@ -771,6 +771,34 @@ test("an adapter that does not answer by the deadline is given up on, its signal
   expect(aborted.sort()).toEqual(["detect", "read"]);
 });
 
+test("a call without an expiry of its own ends once deadlineMs have passed", async () => {
+  const { root } = scratchRepo("spec-safety-");
+  let wasAborted = false;
+  // Nothing but the hanging call is under the deadline, so a busy machine can
+  // only make the real timer late.
+  const slow: SpecAdapter = {
+    ...stub("slow", "slow"),
+    detect: (_root, signal) =>
+      new Promise<never>(() => {
+        signal.addEventListener("abort", () => {
+          wasAborted = true;
+        });
+      }),
+  };
+  const started = performance.now();
+  const result = await resolveSpec(issue(""), root, {
+    registry: [slow],
+    config: only("slow"),
+    deadlineMs: 50,
+  });
+  // A timer may fire a fraction of a millisecond early.
+  expect(performance.now() - started).toBeGreaterThan(45);
+  expect(result.unresolved).toEqual([
+    "slow adapter (could not tell whether its layout is present: no answer within 0.05 seconds)",
+  ]);
+  expect(wasAborted).toBe(true);
+}, 10_000);
+
 test("a source whose lists share an id is refused, since both would get one key", async () => {
   const { root } = scratchRepo("spec-safety-");
   put(root, "notes/a.md", "x\n");
