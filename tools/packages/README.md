@@ -203,9 +203,10 @@ reasons: `@jig/harness` may import `node:child_process`, because it starts the
 agent tools, `node:async_hooks` and `bun:sqlite`, because its governed GitHub
 transport records each call's caller, budget and cost, and `node:net`, because
 it passes an isolated agent's connections on to its model; `@jig/dispatcher`
-may import `node:child_process`, because it starts the harness, git and gh,
-and `bun:sqlite`, because a locked database file keeps a second dispatcher
-out; and `@jig/hub` may import `node:net`, because it holds its listening sockets from before the
+may import `node:child_process`, because it starts the harness, git, gh and the
+package manager of an attempt's repository, `bun:sqlite`, because a locked
+database file keeps a second dispatcher out, and `node:net`, because it passes
+that package manager's connections on to the public registry; and `@jig/hub` may import `node:net`, because it holds its listening sockets from before the
 recovery fence moves), a
 load by a computed name (`import()` or `require()` of a variable, `createRequire`,
 `getBuiltinModule`; a member of those names counts when read from the global

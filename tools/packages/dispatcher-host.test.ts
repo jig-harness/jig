@@ -291,6 +291,28 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
   );
 
   test(
+    "dependencies that cannot be installed refuse the attempt before its agent",
+    async () => {
+      await using world = await openExecutionHost(suite, "dependencies", {
+        "package.json": '{"dependencies":{"left":"1.0.0"}}',
+        "bun.lock": "not a lockfile",
+      });
+      const loop = world.start();
+      await loop.event("following");
+      await world.offer();
+      expect(await loop.event("not-started")).toMatchObject({
+        reason: expect.stringContaining("The dependencies were not installed"),
+      });
+      await loop.event("released");
+      expect(terminalOf(world)).toEqual(["released:refused-before-launch"]);
+      expect(world.calls().map(({ call }) => call)).not.toContain("perform");
+      expect(world.leftovers()).toEqual([]);
+      expect(agentLog(suite)).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
     "a harness that is not the expected one claims nothing and says why",
     async () => {
       await using world = await openExecutionHost(suite, "mismatch");
