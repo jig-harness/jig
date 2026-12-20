@@ -90,10 +90,11 @@ export interface LedgerOptions {
     readonly key: KeyObject;
   };
   readonly now: () => number;
-  /** Look at the destination of an effect this host may have handed over. */
+  /** Look at the destination of an effect this host may have handed over. If
+   * it throws, it has seen nothing. */
   readonly observe: (effect: EffectTry) => Promise<Observation>;
-  /** What the machine knows of its own restarts. A launch must start its
-   * worker on this machine, or a restart proves nothing. */
+  /** What the machine knows of its own restarts and the service's. A launch
+   * must start its worker as a child of this process, or they prove nothing. */
   readonly runtime?: Runtime;
 }
 
@@ -109,7 +110,7 @@ function hubCode(error: unknown): string {
 const refusedWith = (error: unknown, code: string) =>
   error instanceof HubRefusal && error.code === code;
 
-/** Refusals that say nothing of the effect, so they use up no try. */
+/** Refusals and lost answers that say nothing of the effect. */
 const PASSING = new Set([
   "hub-unreachable",
   "unverified-reply",
@@ -121,6 +122,16 @@ const PASSING = new Set([
   "never-reserved",
   "stale-revision",
 ]);
+
+/** The models whose agent the harness runs in an isolation, which it cannot
+ * leave for another control group. Any other model counts as not isolated. */
+const ISOLATED_MODELS = /^claude-[a-z0-9.-]{1,64}$/;
+const isIsolated = ({ target }: Effect): boolean =>
+  "model" in target && ISOLATED_MODELS.test(target.model);
+
+/** A try that never reached the hand-over, for a reason that passes. */
+const costsNothing = ({ step, code }: EffectTry): boolean =>
+  step === "not-started" && PASSING.has(code ?? "");
 
 /** Whether this is the exit of the very worker that the launch started. */
 const endsRun = (effect: EffectTry, proof: AppliedProof): boolean =>
@@ -337,12 +348,16 @@ export function effectLedger(options: LedgerOptions) {
       : journal.move(effect, "applied", { proof });
   }
 
-  /** A launch from before the machine's last restart. Its worker and its
-   * launcher are both gone, and no other process can use its spent launch:
+  /** A launch by an earlier incarnation whose place has ended. Its worker and
+   * its launcher are both gone, and no other process can use its spent launch:
    * nothing can still start the worker. */
   function gone(effect: EffectTry): Observation {
     const { place, started, incarnation } = effect;
-    if (!place || !runtime.ended(place)) return undefined;
+    const { incarnation: current } = options.identity();
+    // This process sees the end of its own launches, and their exit code.
+    if (!place || incarnation === current) return undefined;
+    const ended = runtime.ended(place, isIsolated(effect.request));
+    if (!ended) return undefined;
     const at = now();
     if (effect.step === "running" && started?.kind === "launch-started")
       return {
@@ -359,9 +374,9 @@ export function effectLedger(options: LedgerOptions) {
       fenced: {
         kind: "runtime-fence",
         previousIncarnation: incarnation,
-        currentIncarnation: options.identity().incarnation,
+        currentIncarnation: current,
         workerRunId: invocationId,
-        runtimeHandleId: `boot:${place.boot}:${invocationId}`,
+        runtimeHandleId: `${ended}:${invocationId}`,
         fenceKind: "cgroup-exited",
         observedProcesses: 0,
         terminalExitObservedAtMs: at,
@@ -372,7 +387,7 @@ export function effectLedger(options: LedgerOptions) {
 
   /** What proves the outcome of an effect that may have happened. */
   async function look(effect: EffectTry): Promise<Observation> {
-    const seen = await options.observe(effect);
+    const seen = await options.observe(effect).catch(() => undefined);
     const usable =
       seen &&
       "applied" in seen &&
@@ -445,9 +460,16 @@ export function effectLedger(options: LedgerOptions) {
       const { reservationId } = named(latest);
       const { state } = await hub.status({ reservationId });
       if (state === DECIDED) return journal.reported(latest);
-      // The hub does not take this proof, so the owner decides.
+      // The hub takes a fence only from the incarnation that saw it, so one
+      // that an earlier incarnation could not report is looked for again.
+      const { proof } = latest;
+      const isAnothers =
+        proof?.kind === "runtime-fence" &&
+        proof.currentIncarnation !== options.identity().incarnation;
       latest = journal.move(latest, "uncertain", { code: "proof-refused" });
-      return await escalate(latest);
+      if (isAnothers) latest = await resolve(latest);
+      // Without a proof that the hub takes, the owner decides.
+      return await report(latest);
     } catch (error) {
       hubCode(error);
       return latest;
@@ -537,7 +559,7 @@ export function effectLedger(options: LedgerOptions) {
       return undefined;
     }
     const charged = [...tries.slice(0, -1), closed].filter(
-      (prior) => prior.code !== "stale-revision",
+      (prior) => !costsNothing(prior),
     ).length;
     return charged >= MAX_TRIES
       ? { state: "waiting-for-person", tries: charged }
@@ -614,14 +636,22 @@ export function effectLedger(options: LedgerOptions) {
       }),
 
     /** After a start, and from time to time while it returns any effect: look
-     * for the end of every open effect and tell the hub. */
+     * for the end of every open effect and tell the hub. One that fails keeps
+     * its `error` and its place here, and the others go on. */
     recover: () =>
       inTurn(async () => {
-        const found: { effect: EffectTry; outcome: EffectOutcome }[] = [];
-        for (const open of journal.unsettled()) {
-          const effect = await close(open);
-          found.push({ effect, outcome: outcome(effect) });
-        }
+        const found: {
+          effect: EffectTry;
+          outcome: EffectOutcome;
+          error?: unknown;
+        }[] = [];
+        for (const open of journal.unsettled())
+          try {
+            const effect = await close(open);
+            found.push({ effect, outcome: outcome(effect) });
+          } catch (error) {
+            found.push({ effect: open, outcome: outcome(open), error });
+          }
         return found;
       }),
 

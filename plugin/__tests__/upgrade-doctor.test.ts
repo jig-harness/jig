@@ -68,6 +68,10 @@ function harnessIn(m: Machine): NodeJS.ProcessEnv {
   );
   const { place } = install({
     parent: m.root,
+    record: (record) => ({
+      ...record,
+      tools: record.tools.map((tool) => ({ ...tool, pluginRoot: m.plugin })),
+    }),
     program: `#!/bin/sh
 if [ "$1" = stdio ]; then
   IFS= read -r line

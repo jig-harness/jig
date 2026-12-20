@@ -569,9 +569,12 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        `zeroLiveProcesses: true`, `exitedAtMs`) moves `running` → `settled`
        (releasing launch exclusivity while leaving the attempt open for
        publication). A restarted dispatcher that finds the worker gone without
-       having seen it exit reports `exitCode: 255`. Only a changed boot ID of
-       the same machine shows that the worker is gone: a worker can leave the
-       control group that it was started in.
+       having seen it exit reports `exitCode: 255`. One of two things shows
+       that the worker is gone. The same machine has another boot ID. Or the
+       worker was isolated, so that it could not leave the dispatcher's systemd
+       service, and a later run of that service finds no process but its own in
+       the service's control group (version 2) and the groups below it. Any
+       other worker can leave the control group that it was started in.
   2. **`definite-refusal` (`POST /v1/effect/reconcile`):** For authoritative
      synchronous rejection after local handoff on the **same `invocationId`**
      with transport retries disabled (e.g., `git push --force-with-lease`
@@ -642,7 +645,9 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        runtime handle (`workerRunId`, `runtimeHandleId`), explicit OS isolation
        fence (`fenceKind`: `cgroup-exited | job-object-closed |
        process-group-terminated`) barring future starts under that handle,
-       `observedProcesses: 0`, and `terminalExitObservedAtMs`.
+       `observedProcesses: 0`, and `terminalExitObservedAtMs`. The Hub takes it
+       only from its `currentIncarnation`, which must be a later one than the
+       `previousIncarnation` that launched.
      - **(c) For external writes (`destination-fenced-guarantee`):** Strictly
        Hub-verified destination exclusion (`hubVerifiedAtMs`,
        `hubVerificationDigest` issued via `OP-EFF-03` `effect.status`, with
