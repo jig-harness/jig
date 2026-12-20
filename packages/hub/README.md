@@ -280,8 +280,8 @@ checks independent fencing, signatures and backup restore. The
 concurrent decisions, host restarts and burn escalation. The
 [partition suite](../../tools/design/hub-storage-partitions.test.ts) stops the
 Hub at each write of an addition and restores older backups. The
-[Lean replay](../../tools/formal/hub-storage-lean-replay.test.ts) exercises
-admission and lost replies against the checked vectors. The
+[joined replay](../../tools/formal/check-hub-replay.ts) compares admission, lost
+replies and crashes with the recorded Lean and Quint cases at every step. The
 [Quint replay](../../tools/formal/hub-storage-quint-replay.test.ts) exercises
 access and recovery using generated counterexamples.
 

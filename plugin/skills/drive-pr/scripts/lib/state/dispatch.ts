@@ -53,6 +53,7 @@ import {
   reviewRound,
 } from "./review-rounds.ts";
 import { grantRounds } from "./round-grant.ts";
+import { setTargetedChecks } from "./targeted-checks.ts";
 import { recordRuling } from "./rulings.ts";
 import { structuralEscalationArmed } from "./schema.ts";
 import { setVerified } from "./set-verified.ts";
@@ -269,6 +270,10 @@ const COMMANDS = new Map<string, CommandHandler>([
   [
     "grant-rounds",
     async (store, _pr, a) => grantRounds(store, a.phaseName, a.resetAttempts),
+  ],
+  [
+    "set-targeted-checks",
+    async (store, _pr, a) => setTargetedChecks(store, a.phaseName),
   ],
   ["handoff", async (store, pr, _a, _lease, env) => handoff(pr, store, env)],
   ["lease", async (store, pr, a) => leaseCommand(store, pr, a)],

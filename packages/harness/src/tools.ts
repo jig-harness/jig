@@ -2,6 +2,11 @@
 // work order, the variables that carry its own account, which models it runs,
 // whether managed work may start it, and how it reports the tokens it used.
 // A tool is added here and nowhere else.
+import {
+  ANTIGRAVITY_PROFILE_ENV,
+  antigravityUsage,
+  isAntigravityOrchestrator,
+} from "./antigravity.ts";
 import { type Parsed, parseJson, whole, type Fields, fields } from "./shape.ts";
 
 /** What one model used, as the tool reported it. */
@@ -20,6 +25,9 @@ interface OrderLaunch {
   readonly workspace: string;
   readonly outputDir: string;
   readonly pluginRoot: string;
+  readonly prompt?: string | undefined;
+  readonly settingsFile?: string | undefined;
+  readonly timeoutSeconds?: number | undefined;
 }
 
 interface Tool {
@@ -30,6 +38,10 @@ interface Tool {
   readonly account: readonly string[];
   /** Whether managed work may be started on this tool in this release. */
   readonly managed: boolean;
+  /** Whether the prompt is passed on standard input (default true) or as a CLI flag. */
+  readonly promptOnStdin?: boolean | undefined;
+  /** Restrict managed orders to read-only proposals without code patches or workspace edits. */
+  readonly readOnly?: boolean | undefined;
   readonly order: (launch: OrderLaunch) => readonly string[];
   /** The tokens used, read from the tool's output; undefined when it says none. */
   readonly usage: (
@@ -190,6 +202,40 @@ const TABLE = {
         });
         return one === undefined ? undefined : [one];
       }),
+  },
+  antigravity: {
+    provider: "google-antigravity",
+    models: /^gemini-[a-z0-9.-]{1,64}$/,
+    // Only the named user's isolated profile path is carried; API keys and
+    // gateway/ADC variables stay excluded so billing routes never cross.
+    account: [ANTIGRAVITY_PROFILE_ENV],
+    managed: true,
+    promptOnStdin: false,
+    readOnly: true,
+    order: (launch) => [
+      "--output-format",
+      "json",
+      "--no-server",
+      "--sandbox",
+      "--disable-slash-commands",
+      ...(launch.settingsFile === undefined
+        ? []
+        : ["--settings", launch.settingsFile]),
+      ...(launch.timeoutSeconds === undefined
+        ? []
+        : ["--print-timeout", `${Math.max(1, launch.timeoutSeconds)}s`]),
+      "--model",
+      launch.model,
+      ...(launch.effort === undefined || isAntigravityOrchestrator(launch.model)
+        ? []
+        : ["--effort", launch.effort]),
+      "--add-dir",
+      launch.outputDir,
+      ...((launch.prompt ?? "").startsWith("-")
+        ? [`-p=${launch.prompt ?? ""}`]
+        : ["-p", launch.prompt ?? ""]),
+    ],
+    usage: antigravityUsage,
   },
 } satisfies Readonly<Record<string, Tool>>;
 

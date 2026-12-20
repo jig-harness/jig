@@ -20,6 +20,12 @@
       "handler": "packages/dispatcher/src/handlers/route-work-order.ts",
       "package": "@jig/dispatcher",
       "evidence": "replay"
+    },
+    {
+      "id": "dispatcher.admit-antigravity-workload",
+      "handler": "packages/dispatcher/src/handlers/admit-antigravity-workload.ts",
+      "package": "@jig/dispatcher",
+      "evidence": "replay"
     }
   ],
   "retirements": []

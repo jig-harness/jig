@@ -23,6 +23,7 @@
 // is settled by tracing the check again; the audit vouches for what the runs
 // it sees read, not for every possible run of the check.
 import {
+  lstatSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -547,10 +548,31 @@ export interface Violation {
 /** Answers whether a repository path not in the tree is one git ignores. */
 export type IgnoredBy = (paths: string[]) => Set<string>;
 
-/** Git's answer for `paths` in the repository at `root`. */
+/** Whether a link lies among the directories above `rel` in the repository at `root`. */
+function beyondLink(root: string, rel: string): boolean {
+  const names = rel.split("/").slice(0, -1);
+  let dir = root;
+  for (const name of names) {
+    dir = join(dir, name);
+    try {
+      if (lstatSync(dir).isSymbolicLink()) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Git's answer for `paths` in the repository at `root`. Git refuses a path
+ * beyond a link, so such a spelling is answered here: the audit reads the
+ * path it resolves to, which stands for it, so the spelling counts as ignored.
+ */
 export function gitIgnored(root: string): IgnoredBy {
-  return (paths) => {
-    if (!paths.length) return new Set();
+  return (all) => {
+    const linked = all.filter((path) => beyondLink(root, path));
+    const paths = all.filter((path) => !linked.includes(path));
+    if (!paths.length) return new Set(linked);
     const result = Bun.spawnSync(
       // The repository's ignore files only, as the scope planner reads
       // them: a user's global exclude file is no part of any checkout.
@@ -575,7 +597,10 @@ export function gitIgnored(root: string): IgnoredBy {
       throw new TraceError(
         `git check-ignore exited ${result.exitCode}: ${result.stderr.toString().trim()}`,
       );
-    return new Set(result.stdout.toString().split("\0").filter(Boolean));
+    return new Set([
+      ...linked,
+      ...result.stdout.toString().split("\0").filter(Boolean),
+    ]);
   };
 }
 

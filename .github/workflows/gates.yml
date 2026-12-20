@@ -508,6 +508,7 @@ jobs:
           export PATH="$JAVA_HOME/bin:$PATH"
           bun tools/formal/check-hub-models.ts
           bun tools/formal/generate-hub-storage-traces.ts --verify
+          bun tools/formal/generate-hub-replay.ts --verify
       - name: Test the bounded-model checker against real faults
         env:
           JIG_REQUIRE_APALACHE: "1"
