@@ -36,6 +36,7 @@ import {
   createGithubReader,
   createInventoryScanner,
   createIssueLister,
+  createPullLister,
   createLinearReader,
   createSourceRefresher,
   createWebhookHandlers,
@@ -45,7 +46,7 @@ import {
   startSourceSchedule,
 } from "../intake/index.ts";
 import type { HubAuth, HubHandlers } from "../server/types.ts";
-import type { RecoveredHubStorage } from "../storage/index.ts";
+import { type RecoveredHubStorage, repoPartition } from "../storage/index.ts";
 import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
 import {
@@ -247,6 +248,8 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       ...source("github", github.tokenFile),
       forgeId: GITHUB_FORGE,
       repositories: github.repositories,
+      tracksReadiness: (repo, number) =>
+        storage.tracksPullReadiness(repo, number),
     });
   const readers = [
     ...(githubReader === undefined ? [] : [githubReader]),
@@ -284,6 +287,25 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       forgeId: GITHUB_FORGE,
       reader: githubReader,
       refresher,
+    });
+
+  const pulls =
+    github &&
+    createPullLister({
+      ...notice,
+      refresher,
+      targets(repositoryId) {
+        const repository = github.repositories.find(
+          (repo) => repo.repositoryId === repositoryId,
+        );
+        return repository
+          ? storage.pullsToRead(
+              repoPartition(GITHUB_FORGE, repositoryId),
+              `${repository.owner}/${repository.name}`,
+              nowMs(),
+            )
+          : [];
+      },
     });
 
   /** A held dependency is asked one cheap question once its wait is over. */
@@ -360,6 +382,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         refresher,
         scanner,
         ...(lister ? { lister } : {}),
+        ...(pulls ? { pulls } : {}),
         recover,
       });
       const started = schedule;

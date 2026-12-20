@@ -22,6 +22,7 @@ export interface ScheduleOptions extends WorkNotice {
   readonly scanner: { scan(request: ScanRequest): Promise<ScanResult> };
   /** Lists the open issues of a repository, when a source is one. */
   readonly lister?: IssueLister;
+  readonly pulls?: IssueLister;
   /** Let each held dependency try its recovery check, if that is due. */
   readonly recover: (signal: AbortSignal) => Promise<void>;
   readonly onDefect: OnDefect;
@@ -40,6 +41,8 @@ const PASS_READS = 100;
 const SCAN_MS = 3_600_000;
 /** An issue whose delivery was lost is known after this long. */
 const LIST_MS = 300_000;
+/** Poll checks and threads even when a pull’s update time stays the same. */
+const PULL_MS = 90_000;
 /** When a source that could not be bound or scanned is asked again. */
 const RETRY_MS = 300_000;
 /** How many sources are asked about at one time. Each check takes a registry
@@ -197,18 +200,22 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   async function listOnce(
     lister: IssueLister,
     { partition, repositoryId }: { partition: string; repositoryId: string },
+    interval: number,
   ): Promise<number> {
-    let wait = LIST_MS;
+    const due = clock.monotonicMs() + interval;
+    let hold = 0;
     await step(partition, async () => {
       const { holdUntilAtMs } = await lister.list(repositoryId, signal);
-      if (holdUntilAtMs !== null)
-        wait = Math.max(wait, holdUntilAtMs - options.nowMs());
+      if (holdUntilAtMs !== null) hold = holdUntilAtMs - options.nowMs();
     });
-    return Math.min(wait, SCAN_MS);
+    return Math.min(Math.max(0, due - clock.monotonicMs(), hold), SCAN_MS);
   }
 
-  async function listLoop(source: ConfiguredSource): Promise<void> {
-    const { lister } = options;
+  async function listLoop(
+    source: ConfiguredSource,
+    lister: IssueLister | undefined,
+    interval: number,
+  ): Promise<void> {
     const { subject } = source;
     if (!lister || subject.kind !== "repository") return;
     const listed = {
@@ -218,7 +225,7 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     while (!signal.aborted) {
       const wait = unbound.has(source)
         ? IDLE_MS
-        : await listOnce(lister, listed);
+        : await listOnce(lister, listed, interval);
       await clock.sleep(wait, signal);
     }
   }
@@ -227,7 +234,8 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   async function sourceLoops(source: ConfiguredSource): Promise<void> {
     await checked.get(source)?.promise;
     await Promise.all([
-      listLoop(source),
+      listLoop(source, options.lister, LIST_MS),
+      listLoop(source, options.pulls, PULL_MS),
       ...source.scans.flatMap((target) => {
         const { partition } = target;
         // Sources on one tracker share a partition, which one loop serves.

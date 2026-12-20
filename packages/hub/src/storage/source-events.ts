@@ -20,6 +20,7 @@ export type SourceEventFamily =
   | "connector-dispute"
   | "trusted-confirmation"
   | "coverage-gap"
+  | "pull-readiness"
   | "link"
   | "inventory-scan"
   | "inventory-page"
