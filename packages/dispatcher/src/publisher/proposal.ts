@@ -143,5 +143,11 @@ export function readFollowup(
   const content = asked && contentOf(directory, asked);
   if (content !== undefined && !isTrackerUpdate(content))
     throw unusable("The tracker writes of the proposal cannot be read");
-  return { summary: verdict.summary, updates: content?.updates ?? [] };
+  return {
+    summary: verdict.summary,
+    blocked: verdict.settledArms
+      .filter(({ status }) => status === "blocked")
+      .map(({ armId }) => armId),
+    updates: content?.updates ?? [],
+  };
 }

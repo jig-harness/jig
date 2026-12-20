@@ -210,6 +210,7 @@ export function openForge(root: string, repo: string, token: string) {
       const own = at("main");
       git(own, "revert", "--no-edit", sha);
       git(own, "push", "--quiet", "origin", "HEAD:refs/heads/main");
+      return git(own, "rev-parse", "HEAD");
     },
     /** Name the clone's origin as the host's checkout does. Git on this
      * machine finds it on this disk. */

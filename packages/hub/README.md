@@ -588,7 +588,7 @@ opened, also after it was down, and records once how it ended:
 - **Merged.** The issue is settled with the merge commit and is never offered
   again for that work. A later revert does not change that.
 - **Closed without a merge.** Nothing more happens by itself. A person may grant
-  another attempt with `jig hub work retry`.
+  another attempt with `jig hub work retry`, and then dispatch the issue again.
 
 The issue and the pull request say so in Work and Merge, and where the follow-up
 stands.
@@ -602,24 +602,28 @@ publisher then makes these writes, in this order:
 
 1. It files one issue for everything that the change left for later.
 2. It comments on the issue.
-3. It closes the issue, when the agent found its criteria met.
+3. It closes the issue, when the agent found its criteria met and nothing about
+   the issue blocked.
 
 For this the token also needs write access to the issues of the repositories.
 
 `followup.leftOut` names what the agent asked for and the publisher does not do:
 changing an assignee or labels, reopening an issue, or writing to any other
-issue. The labels of a filed issue are only suggested in its text, because one
+issue. It also says what the agent could not settle. The labels of a filed issue are only suggested in its text, because one
 of them could start work on it. Epics, a release and checks on the running
 product are not part of a follow-up, and stay with a person.
 
-When the default branch holds a revert of the merge, the issue stays open and
-the comment says why. The publisher looks again just before it closes.
+When the branch that took the merge also holds its revert, the issue stays open
+and the comment says why. The publisher looks again just before it closes. A
+revert that comes after the comment shows in the result of the attempt.
 
-A hold or a stop on the pull request or on its issue keeps the follow-up from
-starting or writing. When an attempt fails or its host ends, the Hub offers
+A hold or a stop on the pull request or on its issue, or the issue's label
+`jig:hold`, keeps the follow-up from starting or writing. When an attempt fails or its host ends, the Hub offers
 another one, three in all. Then a person takes over, or asks for one more with
-`jig hub work retry <pull request>`. Every comment and filed issue carries a
-hidden mark of its merge, so another attempt does not write it again.
+`jig hub work retry pull:<forge>:<repository ID>:<number> --expected-revision <revision> --key <key>`.
+Every comment and filed issue carries a hidden mark of its merge, so another
+attempt does not write it again. The marks need `publisher/mark-secret` in the
+dispatcher's directory. Keep that file when you move the host.
 
 The [installed walkthrough](../../tools/packages/after-merge.test.ts) covers a
 squashed merge while the Hub is down, a merge that is seen again, a host that

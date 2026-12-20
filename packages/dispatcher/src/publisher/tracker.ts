@@ -39,7 +39,8 @@ export function githubTracker(api: string, repo: string, token: () => string) {
       if (!Array.isArray(shown)) throw new Unanswered("GitHub sent no list");
       const entries = shown.map(object);
       const found = entries.find(
-        ({ body }) => typeof body === "string" && body.includes(mark),
+        ({ body, pull_request: pull }) =>
+          !pull && typeof body === "string" && body.includes(mark),
       );
       if (found) return revisionOf(found);
       const last = entries.at(-1);
@@ -73,14 +74,24 @@ export function githubTracker(api: string, repo: string, token: () => string) {
     async merge(prNumber: number, mergeSha: string) {
       const pull = object(readable(await ask(`/pulls/${prNumber}`)));
       const branch = object(pull.head).ref;
+      const baseBranch = object(pull.base).ref;
       const number =
         typeof branch === "string" ? issueOfBranch(branch) : undefined;
-      if (pull.merged !== true || pull.merge_commit_sha !== mergeSha || !number)
+      if (
+        pull.merged !== true ||
+        pull.merge_commit_sha !== mergeSha ||
+        !number ||
+        typeof baseBranch !== "string"
+      )
         throw new PublicationProblem(
           "person",
           "GitHub does not show this merge of a pull request that Jig opened",
         );
-      return { issue: number, mergedAtMs: momentOf(pull.merged_at) };
+      return {
+        issue: number,
+        baseBranch,
+        mergedAtMs: momentOf(pull.merged_at),
+      };
     },
 
     issue,

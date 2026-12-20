@@ -9,6 +9,7 @@ import { openedPulls } from "./publication.ts";
 import { settlementOf } from "./pull-settlement.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { hasRetrySlot, HOLD_LABEL } from "./retry.ts";
+import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf } from "./work-id.ts";
 
 /** Follow-ups of one merge that the Hub offers by itself. A person may ask for
@@ -33,8 +34,15 @@ export type FollowupState =
       readonly kind: "working" | "unsettled" | "held" | "person" | "done";
     };
 
-/** The holds and stops on the issue that a follow-up settles. They keep it from
- * acting as much as its own do. */
+const isHeldAtSource = (tx: Queries, { partition, item }: SourceItemRef) =>
+  !!first(
+    tx,
+    sql`SELECT 1 FROM item_facet WHERE p=${partition} AND item=${item}
+      AND facet='issue-label' AND value_text=${HOLD_LABEL}`,
+  );
+
+/** The holds and stops on the issue that a follow-up settles, also the hold
+ * that a label asks for. They keep it from acting as much as its own do. */
 export function issueControls(
   tx: Queries,
   { issue }: Followup,
@@ -42,20 +50,11 @@ export function issueControls(
 ): readonly ("hold" | "stop")[] {
   const ref = sourceItemOf(issue);
   const target = ref ? canonicalJson([ref.partition, ref.item]) : issue;
-  return blockingControls(tx, issue, target, nowMs);
+  return [
+    ...blockingControls(tx, issue, target, nowMs),
+    ...(ref && isHeldAtSource(tx, ref) ? ["hold" as const] : []),
+  ];
 }
-
-const isHeldAtSource = (tx: Queries, { issue }: Followup) => {
-  const ref = sourceItemOf(issue);
-  return (
-    !!ref &&
-    !!first(
-      tx,
-      sql`SELECT 1 FROM item_facet WHERE p=${ref.partition} AND item=${ref.item}
-        AND facet='issue-label' AND value_text=${HOLD_LABEL}`,
-    )
-  );
-};
 
 /** The merge that an attempt was claimed for, or undefined when it does other
  * work. */
@@ -119,8 +118,7 @@ export function followupState(
   const target = canonicalJson([ref.partition, ref.item]);
   if (
     blockingControls(tx, workId, target, nowMs).length ||
-    issueControls(tx, followup, nowMs).length ||
-    isHeldAtSource(tx, followup)
+    issueControls(tx, followup, nowMs).length
   )
     return { kind: "held" };
   if (ends.length >= FOLLOWUP_TRIES && !hasRetrySlot(tx, workId))

@@ -43,7 +43,8 @@ export interface PreparedFollowup {
   readonly mergedAtMs: number;
   /** In this order. Closing the issue is the last. */
   readonly writes: readonly TrackerWrite[];
-  /** What the agent or the merge asks for and this host does not do. */
+  /** What was asked for and this host does not do, and what the agent could
+   * not settle. */
   readonly leftOut: readonly string[];
 }
 
@@ -69,7 +70,12 @@ export interface Prepared {
 }
 
 export type Ended =
-  | { readonly state: "published"; readonly pullRequest: number }
+  | {
+      readonly state: "published";
+      readonly pullRequest: number;
+      /** What was approved and is not done, and why. */
+      readonly undone?: string;
+    }
   | { readonly state: "failed" | "person"; readonly reason: string }
   | { readonly state: "stopped"; readonly reason: string };
 

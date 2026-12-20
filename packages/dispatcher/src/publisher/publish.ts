@@ -130,6 +130,13 @@ class Stopped extends Error {
   override name = "Stopped";
 }
 
+class Reverted extends Error {
+  override name = "Reverted";
+  constructor() {
+    super("The merge was reverted, so the issue stays open");
+  }
+}
+
 const codeOf = (error: unknown) =>
   error instanceof Error && "code" in error ? String(error.code) : "";
 
@@ -275,12 +282,11 @@ export function createPublisher(options: PublisherOptions) {
     const { workId, attempt, followup } = claim;
     const common = { workId, attempt, repo, forge: settings.forge, baseBranch };
     if (followup) {
-      const place = { git, tracker, baseBranch };
+      const place = { git, tracker, directory };
       const { prNumber } = followup;
       return publication.prepare({
         ...common,
         baseSha,
-        branch: baseBranch,
         commit: baseSha,
         ...(await prepareFollowup(claim, prNumber, proposal, files, place)),
         files: [],
@@ -498,6 +504,47 @@ export function createPublisher(options: PublisherOptions) {
     return Number((proof as { forgeRecordId?: string }).forgeRecordId);
   }
 
+  /** Make one write of a follow-up. Whether the merge still stands is looked
+   * at again before every try to close the issue. */
+  async function writeTracker(
+    work: Work,
+    prepared: Prepared,
+    followup: PreparedFollowup,
+    write: TrackerWrite,
+  ) {
+    const { repo, baseBranch, baseSha: mergeSha } = prepared;
+    const { git, tracker } = places(repo);
+    const seen = () => written(prepared, write);
+    const target = trackerTarget(work.request.claim, followup, write);
+    await carryOut(
+      work,
+      { effectKind: "tracker.write", target },
+      WHAT[write.action],
+      async () => {
+        if (write.action !== "state-transition") return await seen();
+        await git.prepare(baseBranch, mergeSha);
+        if (await git.isReverted(mergeSha, followup.prNumber))
+          throw new Reverted();
+        return await seen();
+      },
+      async () => {
+        const before = await seen();
+        if (before) return { applied: before };
+        const result = await makeWrite(tracker, followup, write);
+        return "revision" in result
+          ? { applied: wroteAt(result.revision) }
+          : {
+              refused: {
+                kind: "tracker-http-rejected",
+                httpStatus: result.refused,
+                refusedAtMs: now(),
+                reason: `GitHub answered ${result.refused}`,
+              },
+            };
+      },
+    );
+  }
+
   /** Make the writes of a follow-up in their order. A merge that was reverted
    * while it waited closes nothing. */
   async function publishFollowup(
@@ -505,45 +552,18 @@ export function createPublisher(options: PublisherOptions) {
     prepared: Prepared,
     followup: PreparedFollowup,
   ): Promise<Ended> {
-    const { request, pause } = work;
-    const { repo, baseBranch, baseSha: mergeSha } = prepared;
-    const { git, tracker } = places(repo);
-    const { prNumber, writes } = followup;
-    for (const write of writes) {
-      if (write.action === "state-transition") {
-        const isReverted = await pause.answered(async () => {
-          await git.prepare(baseBranch, mergeSha);
-          return await git.isReverted(mergeSha, prNumber);
-        });
-        if (isReverted) continue;
+    const ended = {
+      state: "published",
+      pullRequest: followup.prNumber,
+    } as const;
+    for (const write of followup.writes)
+      try {
+        await writeTracker(work, prepared, followup, write);
+      } catch (error) {
+        if (!(error instanceof Reverted)) throw error;
+        return { ...ended, undone: error.message };
       }
-      const seen = () => written(prepared, write);
-      await carryOut(
-        work,
-        {
-          effectKind: "tracker.write",
-          target: trackerTarget(request.claim, followup, write),
-        },
-        WHAT[write.action],
-        seen,
-        async () => {
-          const before = await seen();
-          if (before) return { applied: before };
-          const result = await makeWrite(tracker, followup, write);
-          return "revision" in result
-            ? { applied: wroteAt(result.revision) }
-            : {
-                refused: {
-                  kind: "tracker-http-rejected",
-                  httpStatus: result.refused,
-                  refusedAtMs: now(),
-                  reason: `GitHub answered ${result.refused}`,
-                },
-              };
-        },
-      );
-    }
-    return { state: "published", pullRequest: prNumber };
+    return ended;
   }
 
   async function propose({ request, pause }: Work, prepared: Prepared) {
@@ -626,7 +646,7 @@ export function createPublisher(options: PublisherOptions) {
   ) {
     const summary =
       end.state === "published"
-        ? `${claim.followup ? "Followed up the merge of" : "Opened the draft pull request"} ${claim.repo}#${end.pullRequest}`
+        ? `${claim.followup ? "Followed up the merge of" : "Opened the draft pull request"} ${claim.repo}#${end.pullRequest}${end.undone ? `. ${end.undone}` : ""}`
         : end.reason;
     try {
       await pause.answered(() =>

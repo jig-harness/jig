@@ -153,16 +153,15 @@ export function gitRepository(
         sha: one.slice(0, 40),
         text: one.slice(41).toLowerCase(),
       }));
-      const undoes = (text: string, commit: string) =>
-        text.includes(`this reverts commit ${commit}`);
-      return later.some(
-        (one) =>
-          (undoes(one.text, sha) ||
-            one.text
-              .split("\n")
-              .some((line) => line.trim() === `reverts ${repo}#${prNumber}`)) &&
-          !later.some(({ text }) => undoes(text, one.sha)),
-      );
+      // A revert can itself be reverted, and so on.
+      const isUndone = (commit: string, alsoSays?: string): boolean =>
+        later.some(
+          (one) =>
+            (one.text.includes(`this reverts commit ${commit}`) ||
+              one.text.split("\n").some((line) => line.trim() === alsoSays)) &&
+            !isUndone(one.sha),
+        );
+      return isUndone(sha, `reverts ${repo}#${prNumber}`);
     },
 
     /** Make the patch one commit on the base. Its index is its own, so no

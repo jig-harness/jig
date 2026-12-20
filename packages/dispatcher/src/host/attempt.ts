@@ -321,7 +321,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
       commit: mergeSha,
       async read(signal, timeoutMs) {
         const limits = { signal, timeoutMs };
-        return await readMerge(config.gh, offer.repo, target, limits);
+        return await readMerge(config, offer.repo, target, limits);
       },
       order: ({ delivery }) => ({
         kind: "followup.execute",

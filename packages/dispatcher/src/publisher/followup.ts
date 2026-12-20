@@ -5,7 +5,8 @@
 // merge, so none is made twice, not even by another try.
 import type { TrackerTarget } from "./effects.ts";
 import type { gitRepository } from "./git.ts";
-import { commentMark, filedMark, followupKey } from "./marks.ts";
+import { type Marks, marksOf } from "./marks.ts";
+import { PublicationProblem } from "./problem.ts";
 import {
   digestOf,
   type Proposal,
@@ -28,8 +29,12 @@ interface Places {
     "prepare" | "isReverted"
   >;
   readonly tracker: Tracker;
-  readonly baseBranch: string;
+  /** The publisher's own. */
+  readonly directory: string;
 }
+
+/** GitHub takes a little more than this in one comment or issue. */
+const TEXT_LIMIT = 60_000;
 
 const REVERTED =
   "The merge was reverted afterwards, so what this issue asks for is not in the code.";
@@ -39,9 +44,8 @@ const REVERTED =
 function filingOf(
   { title, comment, labels }: Filing,
   origin: string,
-  key: string,
+  mark: string,
 ): TrackerWrite {
-  const mark = filedMark(key, title);
   const body = [
     comment,
     `Left over from ${origin}.`,
@@ -67,43 +71,90 @@ function whyNot(update: Update, { repo }: PublicationClaim, issue: string) {
   return undefined;
 }
 
+const isFiling = (update: Update): update is Filing =>
+  update.action === "create-followup";
+
 interface Merge {
   readonly prNumber: number;
   readonly issue: string;
   readonly mergedAtMs: number;
-  readonly key: string;
+  readonly marks: Marks;
 }
 
 /** The issues to file, one for each title that no earlier try filed. */
 async function filingsOf(
   asked: readonly Update[],
-  { prNumber, issue, mergedAtMs, key }: Merge,
+  { prNumber, issue, mergedAtMs, marks }: Merge,
   tracker: Tracker,
 ) {
-  const writes = new Map<string, TrackerWrite>();
+  const writes: TrackerWrite[] = [];
   const leftOut: string[] = [];
-  for (const update of asked)
-    if (update.action === "create-followup" && !writes.has(update.title)) {
-      const origin = `#${issue}, merged in #${prNumber}`;
-      if (await tracker.filed(filedMark(key, update.title), mergedAtMs))
-        leftOut.push(`create-followup: "${update.title}" is already filed`);
-      else writes.set(update.title, filingOf(update, origin, key));
-    }
-  return { writes: [...writes.values()], leftOut };
+  const titles = new Set<string>();
+  for (const update of asked.filter(isFiling)) {
+    const { title, assignee } = update;
+    const mark = marks.filed(title);
+    if (titles.has(title))
+      leftOut.push(`create-followup: "${title}" again, with another text`);
+    else if (await tracker.filed(mark, mergedAtMs))
+      leftOut.push(`create-followup: "${title}" is already filed`);
+    else
+      writes.push(filingOf(update, `#${issue}, merged in #${prNumber}`, mark));
+    titles.add(title);
+    if (assignee) leftOut.push(`create-followup: "${title}" has no assignee`);
+  }
+  return { writes, leftOut };
 }
 
 /** Whether the issue may be closed, and why not. */
-function closing(isAsked: boolean, isClosed: boolean, isReverted: boolean) {
-  const writes: TrackerWrite[] =
-    isAsked && !isClosed && !isReverted
-      ? [{ action: "state-transition", state: "closed" }]
-      : [];
-  const leftOut = isReverted
-    ? [
-        `The merge was reverted, so the issue is not closed${isClosed ? ". It is closed already, and only a person can reopen it" : ""}`,
-      ]
+function closing(
+  asked: readonly Update[],
+  blocked: readonly string[],
+  isClosed: boolean,
+  isReverted: boolean,
+) {
+  const leftOut = [
+    ...blocked.map((arm) => `The agent could not settle this: ${arm}`),
+    ...(isReverted
+      ? ["The merge was reverted, so the issue is not closed"]
+      : []),
+    ...(isReverted && isClosed
+      ? ["The issue is closed already, and only a person can reopen it"]
+      : []),
+  ];
+  const mayClose =
+    !isClosed &&
+    !isReverted &&
+    !blocked.includes("tracker") &&
+    asked.some(({ action }) => action === "state-transition");
+  const writes: TrackerWrite[] = mayClose
+    ? [{ action: "state-transition", state: "closed" }]
     : [];
   return { writes, leftOut };
+}
+
+/** The one comment, which says what the agent asks to say, or else what it
+ * found. */
+function commentOf(
+  asked: readonly Update[],
+  summary: string,
+  isReverted: boolean,
+  mark: string,
+) {
+  const said = asked.flatMap((update) =>
+    update.action === "comment" ? [update.comment] : [],
+  );
+  const text = [
+    ...(said.length ? said : [summary]),
+    ...(isReverted ? [REVERTED] : []),
+  ].join("\n\n");
+  if (text.length > TEXT_LIMIT)
+    throw new PublicationProblem("failed", "The comment is too long");
+  const write: TrackerWrite = {
+    action: "comment",
+    body: `${text}\n\n${mark}`,
+    mark,
+  };
+  return { text, write };
 }
 
 export async function prepareFollowup(
@@ -111,51 +162,47 @@ export async function prepareFollowup(
   prNumber: number,
   proposal: Proposal,
   files: string,
-  { git, tracker, baseBranch }: Places,
-): Promise<Pick<Prepared, "title" | "body"> & { followup: PreparedFollowup }> {
+  { git, tracker, directory }: Places,
+): Promise<
+  Pick<Prepared, "title" | "body" | "baseBranch" | "branch"> & {
+    followup: PreparedFollowup;
+  }
+> {
   const { repo, baseSha: mergeSha } = claim;
-  const { summary, updates } = readFollowup(claim, proposal, files);
-  const { issue, mergedAtMs } = await tracker.merge(prNumber, mergeSha);
+  const found = readFollowup(claim, proposal, files);
+  const { issue, baseBranch, mergedAtMs } = await tracker.merge(
+    prNumber,
+    mergeSha,
+  );
   await git.prepare(baseBranch, mergeSha);
   const isReverted = await git.isReverted(mergeSha, prNumber);
   const { isClosed } = await tracker.issue(issue);
-  const key = followupKey(repo, prNumber, mergeSha);
-  const asked = updates.filter((update) => !whyNot(update, claim, issue));
-  const merge = { prNumber, issue, mergedAtMs, key };
+  const marks = marksOf(directory, repo, prNumber, mergeSha);
+  const refused = found.updates.flatMap(
+    (update) => whyNot(update, claim, issue) ?? [],
+  );
+  const asked = found.updates.filter((update) => !whyNot(update, claim, issue));
+  const merge = { prNumber, issue, mergedAtMs, marks };
   const filings = await filingsOf(asked, merge, tracker);
-
-  const said = asked.flatMap((update) =>
-    update.action === "comment" ? [update.comment] : [],
-  );
-  const body = [
-    ...(said.length ? said : [summary]),
-    ...(isReverted ? [REVERTED] : []),
-  ].join("\n\n");
-  const mark = commentMark(key);
-  const isSaid = await tracker.commented(issue, mark, mergedAtMs);
-  const comment: TrackerWrite = {
-    action: "comment",
-    body: `${body}\n\n${mark}`,
-    mark,
-  };
-  const isCloseAsked = asked.some(
-    ({ action }) => action === "state-transition",
-  );
-  const close = closing(isCloseAsked, isClosed, isReverted);
+  const comment = commentOf(asked, found.summary, isReverted, marks.comment);
+  const isSaid = await tracker.commented(issue, marks.comment, mergedAtMs);
+  const close = closing(asked, found.blocked, isClosed, isReverted);
   return {
     title: `Follow up on the merge of #${prNumber}`,
-    body,
+    body: comment.text,
+    baseBranch,
+    branch: baseBranch,
     followup: {
       prNumber,
       issue,
       mergedAtMs,
       writes: [
         ...filings.writes,
-        ...(isSaid ? [] : [comment]),
+        ...(isSaid ? [] : [comment.write]),
         ...close.writes,
       ],
       leftOut: [
-        ...updates.flatMap((update) => whyNot(update, claim, issue) ?? []),
+        ...refused,
         ...filings.leftOut,
         ...(isSaid
           ? ["comment: an earlier follow-up of this merge already wrote one"]

@@ -3,7 +3,9 @@
 // already filed. The host reads it with its own gh, and a worker sees it only
 // in the attempt's snapshot, as data that other people wrote.
 import { issueOfBranch } from "@jig/protocol/attempt-branch";
-import { followupKey } from "../publisher/marks.ts";
+import { marksOf } from "../publisher/marks.ts";
+import { publisherDirectory } from "../publisher/publications.ts";
+import type { HostConfig } from "./config.ts";
 import { clip, CUT, type Issue, readIssue } from "./issue.ts";
 import { ProgramFailed, runTool } from "./process.ts";
 import type { Offer } from "./slot.ts";
@@ -41,12 +43,25 @@ function commentOf({ user, body, created_at: at }: Json): Comment {
 
 /** What the follow-up works from, or an error that says why it cannot start. */
 export async function readMerge(
-  gh: string,
+  ...asked: Parameters<typeof read>
+): Promise<Evidence> {
+  try {
+    return await read(...asked);
+  } catch (error) {
+    // An answer that is no JSON, or that says no time.
+    if (error instanceof SyntaxError || error instanceof RangeError)
+      throw new ProgramFailed("The forge's answer about the merge is damaged");
+    throw error;
+  }
+}
+
+async function read(
+  { gh, state }: Pick<HostConfig, "gh" | "state">,
   repo: string,
   { prNumber, mergeSha, owedArms }: FollowupTarget,
   limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
 ): Promise<Evidence> {
-  const read = async (path: string): Promise<unknown> =>
+  const ask = async (path: string): Promise<unknown> =>
     JSON.parse(
       await runTool(
         gh,
@@ -54,7 +69,7 @@ export async function readMerge(
         limits,
       ),
     );
-  const pull = object(await read(`pulls/${prNumber}`));
+  const pull = object(await ask(`pulls/${prNumber}`));
   const { head, base, merged, merge_commit_sha: merge, title, body } = pull;
   const { ref, sha: headSha } = object(head);
   const branch = text(ref);
@@ -68,13 +83,22 @@ export async function readMerge(
     limits,
   );
   const mergedAt = Temporal.Instant.from(text(pull.merged_at));
-  const page = Math.max(1, Math.ceil(counted / COMMENTS));
-  const comments = list(
-    await read(`issues/${itemId}/comments?per_page=${COMMENTS}&page=${page}`),
-  ).map(commentOf);
-  const key = followupKey(repo, prNumber, mergeSha);
+  // The last page may hold only a few of them, so the one before it counts too.
+  const last = Math.max(1, Math.ceil(counted / COMMENTS));
+  const written: Json[] = [];
+  for (const page of last > 1 ? [last - 1, last] : [last])
+    written.push(
+      ...list(
+        await ask(
+          `issues/${itemId}/comments?per_page=${COMMENTS}&page=${page}`,
+        ),
+      ),
+    );
+  const comments = written.slice(-COMMENTS).map(commentOf);
+  const directory = publisherDirectory(state);
+  const { key } = marksOf(directory, repo, prNumber, mergeSha);
   const filed = list(
-    await read(
+    await ask(
       `issues?state=all&sort=created&direction=desc&per_page=100&since=${mergedAt}`,
     ),
   )

@@ -330,7 +330,8 @@ test.skipIf(isSkipped)(
         planFollowup(third, 14, { stays: true, files: [] });
         await world.told(43, "was merged as");
         await agentEvent(suite, "staying");
-        forge.revert(third);
+        // Taken back, brought back, and taken back again.
+        forge.revert(forge.revert(forge.revert(third)));
         signalIsolatedAgent(suite);
         await world.approveFollowup(43);
         await world.event("released", pullId(43));
@@ -347,9 +348,13 @@ test.skipIf(isSkipped)(
         expect(await world.publish(15)).toBe(44);
         const fourth = tracker.merge(44, "squash");
         planFollowup(fourth, 15, { files: [] });
-        tracker.afterComment = () => forge.revert(fourth);
+        tracker.afterComment = () => void forge.revert(fourth);
         await world.told(44, "was merged as");
         await world.approveFollowup(44);
+        expect(await world.event("finished", pullId(44))).toMatchObject({
+          state: "published",
+          undone: expect.stringContaining("was reverted"),
+        });
         await world.event("released", pullId(44));
         tracker.afterComment = () => undefined;
         expect(tracker.issue(15)).toEqual({
@@ -377,6 +382,7 @@ test.skipIf(isSkipped)(
         expect(world.attempts(12)).toEqual(["completed"]);
 
         // A person asks for another attempt, and it opens its own.
+        expect(await world.dispatch(12, 1)).toStartWith("work-completed:");
         await world.control("retry", 12);
         plan(
           {
