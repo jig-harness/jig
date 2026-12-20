@@ -458,7 +458,7 @@ with its kind's line, holds its record envelope in a hidden marker (its
 `key` is what it claims: `takeover:<generation>`, `merge-ready:<head>`), and
 ends with text a person reads. Of the trusted
 claims on one key and generation the earliest comment wins; the takeover's
-adds a lapse window, the lease window the
+adds a lapse window, the [lease window](https://github.com/jig-harness/jig/blob/hub-1.0/GLOSSARY.md#lease-window) the
 winner's own beat gives it, past which a later claim replaces a
 winner whose owner never acted. The forge has no conditional create for a
 comment and its listing can lag, so a claim is read back after it is

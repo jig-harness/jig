@@ -313,7 +313,7 @@ its own records (ledger, lease, mailbox), described below.
   A takeover is a
   [forge claim](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
   read back and decided by `shared/records/forge-claims.ts`: per ledger
-  generation the earliest trusted claim wins, with the lease window the
+  generation the earliest trusted claim wins, with the [lease window](https://github.com/jig-harness/jig/blob/hub-1.0/GLOSSARY.md#lease-window) the
   winner's beat gives it as its lapse window. So is the merge-ready announcement
   (`harness:skills/drive-pr/announce-merge-ready.ts`, through
   `harness:skills/drive-pr/lib/announce.ts`): one per pull request and head,
