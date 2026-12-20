@@ -252,8 +252,80 @@ describe("the independent contract cases", () => {
     expect(
       mappingIssues({ ...notice, expect: labels.expect }, protocol, ROOT),
     ).toEqual([
-      "notice-duty-excludes-stale-owner-generation: expected a delivery for duty.notice",
+      "notice-duty-excludes-stale-owner-generation: missing expected deliveries for duty.notice: notice",
     ]);
+  });
+
+  test("a maintenance case with only a red-base delivery leaves the other duties uncovered", () => {
+    const c = caseNamed("maintenance-delivers-all-duty-kinds");
+    const reply = c.expect.reply as { payload: { events: unknown[] } };
+    expect(
+      mappingIssues(
+        {
+          ...c,
+          expect: {
+            ...c.expect,
+            reply: {
+              ...reply,
+              payload: {
+                ...reply.payload,
+                events: reply.payload.events.slice(0, 1),
+              },
+            },
+          },
+        },
+        protocol,
+        ROOT,
+      ),
+    ).toEqual([
+      "maintenance-delivers-all-duty-kinds: missing expected deliveries for duty.maintenance: followup-settle, progress-review, conflict-rate-refresh, release-tag",
+    ]);
+  });
+
+  test("the escalation ID names an item in an authorized snapshot", () => {
+    const c = caseNamed("effect-escalate-keeps-uncertain-lock");
+    const snapshot = caseNamed("viewer-snapshot-scopes-work-and-inbox");
+    const subject = subjects([]);
+    const recorded = subject.invoke({
+      route: "POST /v1/effect/escalate",
+      audience: "host",
+      clockMs: c.clockMs,
+      state: c.given,
+      caller: c.caller,
+      body: c.request.body,
+    });
+    const read = subject.invoke({
+      route: "POST /feed/snapshot",
+      audience: "feed",
+      clockMs: c.clockMs,
+      state: {
+        ...snapshot.given,
+        ...recorded.state,
+        viewerInbox: {
+          ...snapshot.given.viewerInbox,
+          ...recorded.state.viewerInbox,
+        },
+      },
+      caller: snapshot.caller,
+      body: snapshot.request.body,
+    });
+    const { inboxItemId } = (
+      recorded.reply as { payload: { inboxItemId: string } }
+    ).payload;
+    expect(read).toMatchObject({
+      status: 200,
+      reply: {
+        payload: {
+          inbox: [
+            {
+              inboxId: inboxItemId,
+              workId: "w7",
+              category: "escalated-effect",
+            },
+          ],
+        },
+      },
+    });
   });
 
   test("an explicit route must name a signature of the operation", () => {

@@ -530,28 +530,27 @@ const MAINTENANCE_DUTIES = [
   "release-tag",
 ];
 
-function deliveryIssues(c: ContractCase): string[] {
+export function deliveryIssues(c: ContractCase): string[] {
   if (!c.operation.kind.startsWith("duty.")) return [];
   const kind = c.operation.kind.slice("duty.".length);
   const reply = isRecord(c.expect.reply) ? c.expect.reply.payload : undefined;
   const events = isRecord(reply) ? reply.events : undefined;
   const kinds = kind === "maintenance" ? MAINTENANCE_DUTIES : [kind];
-  const matches =
-    Array.isArray(events) &&
-    events.some((event) => {
+  const delivered = new Set(
+    (Array.isArray(events) ? events : []).flatMap((event) => {
       const payload =
         isRecord(event) && event.kind === "duty.offered"
           ? event.payload
           : undefined;
-      return (
-        isRecord(payload) &&
-        typeof payload.dutyKind === "string" &&
-        kinds.includes(payload.dutyKind)
-      );
-    });
-  return matches
+      return isRecord(payload) ? [payload.dutyKind] : [];
+    }),
+  );
+  const missing = kinds.filter((duty) => !delivered.has(duty));
+  return missing.length === 0
     ? []
-    : [`${c.id}: expected a delivery for ${c.operation.kind}`];
+    : [
+        `${c.id}: missing expected deliveries for ${c.operation.kind}: ${missing.join(", ")}`,
+      ];
 }
 
 /** How a case's mapping to the protocol and workflows fails, if it does. */

@@ -40,8 +40,9 @@ How to read the columns:
   cutover Hub coverage that has explicit cases lists them, such as the
   `OP-HOST-18` absence cases. An `exception:` cell explains a signature
   whose behavior is covered through its carrying operations. The
-  [watch tests](../../tools/packages/hub-viewer-feed.test.ts) exercise the
-  CLI stream. The Hub's wire contract for it is snapshot and changes.
+  [installed watch walkthrough](../../tools/packages/hub-sources-program.test.ts)
+  exercises the JSON Lines stream and revocation. The Hub's wire contract
+  for it is snapshot and changes.
 - **Proof** is `lean: hub-admission` when the
   [Lean admission model](../../formal/README.md) covers the operation. The
   model covers part of what the matrix asks of it, and its Quint model stays
@@ -111,7 +112,7 @@ How to read the columns:
 | `OP-HOST-13` | `duty.steward` | 1 | hub | cutover | `host hub-to-client POST /v1/feed` | hub / dispatcher | M5 | K | `steward-duty-excludes-stale-owner-generation` | owed | owed |
 | `OP-HOST-14` | `duty.reflection` | 1 | hub | cutover | `host hub-to-client POST /v1/feed` | hub / dispatcher | M5 | K | `reflection-duty-excludes-stale-owner-generation` | owed | owed |
 | `OP-HOST-15` | `duty.epic-accept` | 1 | hub | cutover | `host hub-to-client POST /v1/feed` | hub / dispatcher | M5 | K | `epic-accept-duty-excludes-stale-owner-generation` | owed | owed |
-| `OP-HOST-16` | `duty.maintenance` | 1 | hub | cutover | `host hub-to-client POST /v1/feed` | hub / dispatcher | M5 | K | `red-base-check-duty-excludes-stale-owner-generation` | owed | owed |
+| `OP-HOST-16` | `duty.maintenance` | 1 | hub | cutover | `host hub-to-client POST /v1/feed` | hub / dispatcher | M5 | K | `maintenance-delivers-all-duty-kinds` | owed | owed |
 | `OP-HOST-17` | `host.gc.candidates` | 1 | hub | cutover | `host client-to-hub POST /v1/gc/candidates` | hub | M5 | R | `gc-candidates-include-only-claimants-own-work` | not required | owed |
 | `OP-HOST-18` | `legacy.retired` | 1 | retired | retired | `host retired retired` | hub / dispatcher | none | R | `retired-claim-route`, `retired-check-route`, `retired-end-route` | not required | owed |
 | `OP-HOST-19` | `host.resync` | 1 | hub | cutover | `host client-to-hub POST /v1/resync` | hub | M1 | R | `host-resync-rejects-old-grant-page` | owed | owed |

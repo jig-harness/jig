@@ -56,6 +56,12 @@
     "OP-HOST-13": ["skill:steward"],
     "OP-HOST-14": ["skill:reflect"],
     "OP-HOST-15": ["skill:accept-epic"],
-    "OP-HOST-16": ["dispatcher:red-base"]
+    "OP-HOST-16": [
+      "dispatcher:red-base",
+      "dispatcher:steward-records",
+      "dispatcher:release-tag",
+      "skill:followup",
+      "dispatcher:owner-notices-and-duties"
+    ]
   }
 }

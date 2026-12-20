@@ -66,10 +66,13 @@ function escalate(ctx: Context) {
     state: "escalated",
     exclusivityHeld,
   });
-  ctx.put("inbox", reservationId, {
-    inboxItemId,
-    reservationId,
+  ctx.put("viewerInbox", reservationId, {
+    inboxId: inboxItemId,
+    workId: effect.workId,
+    repoId: effect.repoId,
     category: "escalated-effect",
+    summary: "An effect requires operator resolution",
+    createdAtMs: ctx.now,
   });
   return ctx.reply(
     "effect.escalated",

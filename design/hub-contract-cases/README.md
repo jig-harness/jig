@@ -95,7 +95,8 @@ bun test tools/design/verify-hub-contract-cases.test.ts
 
 Owner duty cases poll `host.feed` and name the duty signature in their
 operation. The verifier checks the request and batch against the feed schema
-and requires the expected batch to contain the named duty. The case checks
+and requires the expected batch to contain the named duty. The maintenance
+case checks all five maintenance deliveries in the schema. Each case checks
 which offers actually reach the host.
 
 The command checks each case's mapping (operation, version, audience,

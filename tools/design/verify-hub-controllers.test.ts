@@ -683,6 +683,24 @@ describe("the check", () => {
     ]);
   });
 
+  test("a partial maintenance delivery case does not discharge its coverage row", () => {
+    const dir = copyRoot();
+    const path = join(
+      dir,
+      "design/hub-contract-cases/cases/owner-duty-deliveries.json",
+    );
+    const file = JSON.parse(readFileSync(path, "utf8"));
+    const c = file.cases.find(
+      (entry: { id: string }) =>
+        entry.id === "maintenance-delivers-all-duty-kinds",
+    );
+    c.expect.reply.payload.events = c.expect.reply.payload.events.slice(0, 1);
+    writeFileSync(path, JSON.stringify(file));
+    expect(issuesOf(dir)).toContain(
+      "maintenance-delivers-all-duty-kinds: missing expected deliveries for duty.maintenance: followup-settle, progress-review, conflict-rate-refresh, release-tag",
+    );
+  });
+
   test("a merged batch cannot owe a cutover Hub case", async () => {
     const report = await verifyHubControllers({
       root: changedMap((lines) =>

@@ -776,15 +776,21 @@
       }
     },
     {
-      "id": "red-base-check-duty-excludes-stale-owner-generation",
-      "title": "The host feed delivers the current red-base-check offer and filters out the offer for the superseded owner generation.",
+      "id": "maintenance-delivers-all-duty-kinds",
+      "title": "The owner receives each registered maintenance delivery under the current generation and no offer from a superseded generation.",
       "operation": {
         "opId": "OP-HOST-16",
         "kind": "duty.maintenance",
         "version": 1,
         "audience": "host"
       },
-      "workflows": ["dispatcher:red-base"],
+      "workflows": [
+        "dispatcher:red-base",
+        "dispatcher:steward-records",
+        "dispatcher:release-tag",
+        "skill:followup",
+        "dispatcher:owner-notices-and-duties"
+      ],
       "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-16--dutymaintenance-v-1",
       "catches": ["grant"],
       "clockMs": 1765900500000,
@@ -831,6 +837,89 @@
               "grantRevision": 11,
               "offerExpiresAtMs": 1765901400000
             }
+          },
+          "22": {
+            "kind": "duty.offered",
+            "v": 1,
+            "id": "event-22",
+            "payload": {
+              "streamSeq": 22,
+              "offerId": "00000000000000000000000000000016",
+              "workId": "maintain-22",
+              "repo": "sandbox/app",
+              "dutyKind": "followup-settle",
+              "target": {
+                "dutyKind": "followup-settle",
+                "prNumber": 7
+              },
+              "ownerGeneration": 3,
+              "evidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 11,
+              "offerExpiresAtMs": 1765901400000
+            }
+          },
+          "23": {
+            "kind": "duty.offered",
+            "v": 1,
+            "id": "event-23",
+            "payload": {
+              "streamSeq": 23,
+              "offerId": "00000000000000000000000000000017",
+              "workId": "maintain-23",
+              "repo": "sandbox/app",
+              "dutyKind": "progress-review",
+              "target": {
+                "dutyKind": "progress-review",
+                "epicId": "epic-7"
+              },
+              "ownerGeneration": 3,
+              "evidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 11,
+              "offerExpiresAtMs": 1765901400000
+            }
+          },
+          "24": {
+            "kind": "duty.offered",
+            "v": 1,
+            "id": "event-24",
+            "payload": {
+              "streamSeq": 24,
+              "offerId": "00000000000000000000000000000018",
+              "workId": "maintain-24",
+              "repo": "sandbox/app",
+              "dutyKind": "conflict-rate-refresh",
+              "target": {
+                "dutyKind": "conflict-rate-refresh"
+              },
+              "ownerGeneration": 3,
+              "evidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 11,
+              "offerExpiresAtMs": 1765901400000
+            }
+          },
+          "25": {
+            "kind": "duty.offered",
+            "v": 1,
+            "id": "event-25",
+            "payload": {
+              "streamSeq": 25,
+              "offerId": "00000000000000000000000000000019",
+              "workId": "maintain-25",
+              "repo": "sandbox/app",
+              "dutyKind": "release-tag",
+              "target": {
+                "dutyKind": "release-tag",
+                "prNumber": 9
+              },
+              "ownerGeneration": 3,
+              "evidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 11,
+              "offerExpiresAtMs": 1765901400000
+            }
           }
         }
       },
@@ -844,7 +933,7 @@
         "body": {
           "kind": "host.feed",
           "v": 1,
-          "id": "red-base-check-duty-excludes-stale-owner-generation",
+          "id": "maintenance-delivers-all-duty-kinds",
           "payload": {
             "cursor": null,
             "waitMs": 0
@@ -860,7 +949,7 @@
           "id": {
             "$type": "string"
           },
-          "replyTo": "red-base-check-duty-excludes-stale-owner-generation",
+          "replyTo": "maintenance-delivers-all-duty-kinds",
           "payload": {
             "cursor": {
               "$type": "string"
@@ -882,6 +971,89 @@
                   "target": {
                     "dutyKind": "red-base-check",
                     "defaultBranchSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                  },
+                  "ownerGeneration": 3,
+                  "evidenceRevision": 81,
+                  "evaluationGeneration": 12,
+                  "grantRevision": 11,
+                  "offerExpiresAtMs": 1765901400000
+                }
+              },
+              {
+                "kind": "duty.offered",
+                "v": 1,
+                "id": "event-22",
+                "payload": {
+                  "streamSeq": 22,
+                  "offerId": "00000000000000000000000000000016",
+                  "workId": "maintain-22",
+                  "repo": "sandbox/app",
+                  "dutyKind": "followup-settle",
+                  "target": {
+                    "dutyKind": "followup-settle",
+                    "prNumber": 7
+                  },
+                  "ownerGeneration": 3,
+                  "evidenceRevision": 81,
+                  "evaluationGeneration": 12,
+                  "grantRevision": 11,
+                  "offerExpiresAtMs": 1765901400000
+                }
+              },
+              {
+                "kind": "duty.offered",
+                "v": 1,
+                "id": "event-23",
+                "payload": {
+                  "streamSeq": 23,
+                  "offerId": "00000000000000000000000000000017",
+                  "workId": "maintain-23",
+                  "repo": "sandbox/app",
+                  "dutyKind": "progress-review",
+                  "target": {
+                    "dutyKind": "progress-review",
+                    "epicId": "epic-7"
+                  },
+                  "ownerGeneration": 3,
+                  "evidenceRevision": 81,
+                  "evaluationGeneration": 12,
+                  "grantRevision": 11,
+                  "offerExpiresAtMs": 1765901400000
+                }
+              },
+              {
+                "kind": "duty.offered",
+                "v": 1,
+                "id": "event-24",
+                "payload": {
+                  "streamSeq": 24,
+                  "offerId": "00000000000000000000000000000018",
+                  "workId": "maintain-24",
+                  "repo": "sandbox/app",
+                  "dutyKind": "conflict-rate-refresh",
+                  "target": {
+                    "dutyKind": "conflict-rate-refresh"
+                  },
+                  "ownerGeneration": 3,
+                  "evidenceRevision": 81,
+                  "evaluationGeneration": 12,
+                  "grantRevision": 11,
+                  "offerExpiresAtMs": 1765901400000
+                }
+              },
+              {
+                "kind": "duty.offered",
+                "v": 1,
+                "id": "event-25",
+                "payload": {
+                  "streamSeq": 25,
+                  "offerId": "00000000000000000000000000000019",
+                  "workId": "maintain-25",
+                  "repo": "sandbox/app",
+                  "dutyKind": "release-tag",
+                  "target": {
+                    "dutyKind": "release-tag",
+                    "prNumber": 9
                   },
                   "ownerGeneration": 3,
                   "evidenceRevision": 81,

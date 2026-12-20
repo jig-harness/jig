@@ -165,7 +165,8 @@
             "workId": "w7",
             "attempt": 1,
             "effectKind": "git.push",
-            "exclusivityHeld": true
+            "exclusivityHeld": true,
+            "repoId": "sandbox/app"
           }
         },
         "leases": {
@@ -225,15 +226,21 @@
             "workId": "w7",
             "attempt": 1,
             "effectKind": "git.push",
-            "exclusivityHeld": true
+            "exclusivityHeld": true,
+            "repoId": "sandbox/app"
           },
-          "inbox/33333333333333333333333333333333": {
-            "inboxItemId": {
+          "viewerInbox/33333333333333333333333333333333": {
+            "inboxId": {
               "$type": "string",
               "$as": "inbox"
             },
-            "reservationId": "33333333333333333333333333333333",
-            "category": "escalated-effect"
+            "workId": "w7",
+            "repoId": "sandbox/app",
+            "category": "escalated-effect",
+            "summary": {
+              "$type": "string"
+            },
+            "createdAtMs": 1765900500000
           }
         },
         "effects": [
