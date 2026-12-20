@@ -324,6 +324,12 @@ globalThis.setTimeout = Object.assign(
           )
           .values(workIdOf(issue)),
       ).map((row) => row.join(" ")),
+    restartUnit: () => systemctl("restart", unit),
+    /** The patches of attempts that ended before they were published. */
+    unpublished: () =>
+      [...new Bun.Glob("unpublished/*/a.patch").scanSync(state)].map((file) =>
+        readFileSync(join(state, file), "utf8"),
+      ),
     mainPid: () =>
       Number(systemctl("show", "--property=MainPID", "--value", unit)),
     async [Symbol.asyncDispose]() {

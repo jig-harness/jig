@@ -94,6 +94,12 @@ const PASSING = new Set([
   // The host renews the lease of a proposal after any outage, or stops it.
   "lease-expired",
 ]);
+/** The ledger's own words for a try that the hub never admitted. */
+const UNHEARD = new Set([
+  "never-reserved",
+  "never-consumed",
+  "never-handed-over",
+]);
 /** The evidence or the grant moved. It may settle as it was. */
 const MOVED = new Set(["stale-revision", "stale-generation", "grant-stale"]);
 /** The attempt is no longer this host's to publish. */
@@ -133,10 +139,17 @@ const HELD: Record<"hold" | "hub", Cause> = {
 const person = (reason: string) => new PublicationProblem("person", reason);
 
 /** What an effect waits for that the hub did not admit. */
-function waitsToStart(code: string, what: string): Cause {
+function waitsToStart(
+  { code, reported }: { readonly code: string; readonly reported: boolean },
+  what: string,
+): Cause {
   if (OVER.has(code)) throw new Stopped(code);
   if (MOVED.has(code)) return { for: "evidence", reason: code };
   if (PASSING.has(code)) return { for: "hub", reason: code };
+  // The hub refused nothing. The ledger allows a new try once it has heard of
+  // this one, and counts those that cost one.
+  if (!reported || UNHEARD.has(code))
+    return { for: "hub", reason: `${what}: the hub has not answered` };
   throw person(`The hub does not admit it: ${what} (${code})`);
 }
 
@@ -162,7 +175,7 @@ function waitsOn(outcome: EffectOutcome, what: string): Cause {
     case "waiting-for-person":
       throw person(`${what} did not succeed`);
     case "not-started":
-      return waitsToStart(outcome.code, what);
+      return waitsToStart(outcome, what);
   }
 }
 
@@ -390,6 +403,10 @@ export function createPublisher(options: PublisherOptions) {
       () => pushed(prepared),
       async () => {
         const result = await git.create(branch, commit);
+        // Git sends a push again when the connection ends before the answer.
+        // The second one is refused, because the first made the branch.
+        const proof = await pushed(prepared);
+        if (proof) return { applied: proof };
         if (result.kind === "refused")
           return {
             refused: {
@@ -398,9 +415,7 @@ export function createPublisher(options: PublisherOptions) {
               reason: result.reason || "The remote rejected the branch",
             },
           };
-        const proof = await pushed(prepared);
-        if (!proof) throw new Unanswered("The pushed branch is not there");
-        return { applied: proof };
+        throw new Unanswered("The pushed branch is not there");
       },
     );
   }

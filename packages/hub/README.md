@@ -437,7 +437,10 @@ Each step is on disk before it is taken, so a new dispatcher knows what the
 last one may have done. It never continues an attempt: it ends what is left
 and gives the lease back. The issue has then spent its one attempt. This also
 ends a proposal that waits for approval, so restart the dispatcher when
-`proposals` prints nothing. A dispatcher that the Hub fenced, because `restart` was run or another machine took its identity,
+`proposals` prints nothing and the journal shows no `waiting` after the last
+`released`. What an agent proposed is never deleted before it is published: the
+patch and the text stay in `unpublished/<lease>` in the dispatcher's directory,
+however the attempt ended. Delete them yourself. A dispatcher that the Hub fenced, because `restart` was run or another machine took its identity,
 ends with exit code 3 and is not started again by itself.
 
 A host refuses an offer, and logs why, when the installed harness is not the

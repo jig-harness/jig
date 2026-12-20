@@ -1,7 +1,7 @@
 // Scope: one offer, from asking whether this host may run it to giving its
 // lease back. Every step is on disk before it is taken (slot.ts). The launch
 // itself goes through the effect ledger, which never hands it over twice.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -95,8 +95,8 @@ export interface Finished {
   readonly offer: Offer;
   readonly grant: Grant;
   readonly answer: Answer;
-  /** The attempt's directory, which is deleted afterwards. */
-  readonly root: string;
+  /** What the agent left, if it proposed. It outlives the attempt. */
+  readonly files: string;
   /** Ends when the attempt may do nothing more. */
   readonly signal: AbortSignal;
   /** Why the attempt may not act now, although it is not over. */
@@ -404,12 +404,18 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     if (mismatch) throw new ProgramFailed(mismatch);
     lease.workerEnded();
     const { obstacle, renewNow: recheck } = lease;
+    const files = join(config.unpublished, grant.leaseId);
+    // The attempt's directory goes with the attempt, whatever ends it.
+    if (answer.kind === "proposed") {
+      mkdirSync(config.unpublished, { recursive: true, mode: 0o700 });
+      renameSync(join(rootOf(grant), OUTPUT), files);
+    }
     if (!signal.aborted)
       await ports.finish({
         offer,
         grant,
         answer,
-        root: rootOf(grant),
+        files,
         signal,
         obstacle,
         recheck,

@@ -4,7 +4,9 @@
   it claims the offer, runs the isolated agent, waits for `approve <id>`, pushes
   one new branch and opens the draft, and then takes the next issue. It needs
   `publisher.json` and `agent.env` in its directory; the README of the Hub lists
-  the setup in order. `proposals` shows what a publication waits for. The
+  the setup in order. `proposals` shows what a publication waits for. The patch
+  and the text of an attempt that ended before its publication stay in
+  `unpublished` in the dispatcher's directory. The
   existing plugin remains the production dispatcher.
 
 ### Changed

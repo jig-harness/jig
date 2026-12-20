@@ -12,6 +12,7 @@ import {
   agentLog,
   isolatedProcesses,
   planAgent,
+  signalIsolatedAgent,
   USAGE_LINE,
 } from "./harness/session.ts";
 import { SIGN_IN, startSuite, type Suite } from "./harness/suite.ts";
@@ -228,12 +229,39 @@ test.skipIf(isSkipped)(
       await world.waiting(12, "hub");
       expect(forge.pulls).toEqual([]);
 
+      // It dies again while the next agent works, which ends without it.
+      await serve(
+        async () => {
+          await world.event("released", 12);
+          expect(world.attempts(12)).toEqual(["completed"]);
+          expect(forge.pushes).toBe(1);
+          expect(forge.pulls).toHaveLength(1);
+          expect(started()).toBe(1);
+          world.openIssue(16);
+          plan(world, "The sample, unheard.\n", true);
+          await world.dispatch(16);
+          await agentEvent(suite, "staying");
+        },
+        { crash: true },
+      );
+      signalIsolatedAgent(suite);
+      await world.waiting(16, "hub");
+      // And once more while its owner approves.
+      await serve(
+        async () => {
+          await world.waiting(16, "approval");
+        },
+        { crash: true },
+      );
+      world.approve(await world.waiting(16, "approval"));
+      await world.waiting(16, "hub");
+
       await serve(async () => {
-        await world.event("released", 12);
-        expect(world.attempts(12)).toEqual(["completed"]);
-        expect(forge.pushes).toBe(1);
-        expect(forge.pulls).toHaveLength(1);
-        expect(started()).toBe(1);
+        await world.event("released", 16);
+        expect(world.attempts(16)).toEqual(["completed"]);
+        expect(forge.pushes).toBe(2);
+        expect(forge.pulls).toHaveLength(2);
+        expect(world.unpublished()).toEqual([]);
 
         // The dispatcher dies when the pull request is open and nobody knows.
         world.openIssue(13);
@@ -253,7 +281,7 @@ test.skipIf(isSkipped)(
           "1 git.push confirmed-applied",
           "1 forge.write confirmed-applied",
         ]);
-        expect(forge.pulls).toHaveLength(2);
+        expect(forge.pulls).toHaveLength(3);
         expect(started()).toBe(1);
 
         // The harness dies while its agent works. The unit ends the agent, and
@@ -272,7 +300,21 @@ test.skipIf(isSkipped)(
 
         // So nothing holds the issue, but its one attempt is spent.
         expect(await world.dispatch(14, 1)).toStartWith("attempts-exhausted:");
-        expect(forge.pushes).toBe(2);
+        expect(forge.pushes).toBe(3);
+
+        // The dispatcher restarts while GitHub refuses its token. The attempt
+        // is over, and what its agent made is still there.
+        world.openIssue(15);
+        plan(world, "The sample, kept.\n");
+        forge.refusesToken = true;
+        await world.dispatch(15);
+        await world.event("waiting", 15);
+        world.restartUnit();
+        await world.event("released", 15);
+        expect(world.unpublished()).toContainEqual(
+          expect.stringContaining("+The sample, kept."),
+        );
+        expect(forge.pushes).toBe(3);
       });
     });
   },

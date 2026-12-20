@@ -345,6 +345,17 @@ test("a branch that exists is never moved", async () => {
   expect(host.forge.pulls).toEqual([]);
 });
 
+test("a push that git sent twice, because its answer was lost, counts once", async () => {
+  await using host = publisherScratch();
+  host.receivesTwice();
+  expect(
+    await host
+      .start(trusting)
+      .publish(host.request(host.propose(host.patch()))),
+  ).toEqual(published);
+  expect(host.effects.handOvers).toEqual(["git.push", "forge.write"]);
+});
+
 test("GitHub's refusal of the pull request goes to a person", async () => {
   await using host = publisherScratch();
   host.forge.failing.push(422);
@@ -483,6 +494,19 @@ test("a passing refusal is asked again, and changed evidence ends with a person"
     reason: "The issue changed while the attempt worked on it",
   });
   nothingPublished(changed);
+});
+
+test("an effect that the hub never heard of is asked for again", async () => {
+  await using host = publisherScratch();
+  host.effects.unheard.push("reserving", "never-consumed");
+  host.effects.refusals.push("never-reserved", "never-handed-over");
+  host.onWait(() => expect(waitsFor(host)).toMatchObject({ for: "hub" }));
+  expect(
+    await host
+      .start(trusting)
+      .publish(host.request(host.propose(host.patch()))),
+  ).toEqual(published);
+  expect(host.effects.handOvers).toEqual(["git.push", "forge.write"]);
 });
 
 /** What the owner's command says a proposal waits for. */

@@ -1,6 +1,7 @@
 // Scope: what carries out the effects of this host's attempts. The launch, the
 // push and the pull request go through ONE ledger with one journal, so each is
 // made at most once whatever ends this process.
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { hubEffects } from "../effects/hub.ts";
 import { openEffectJournal } from "../effects/journal.ts";
@@ -13,7 +14,6 @@ import type { Finished, HostPorts } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
 import type { HostHub } from "./hub.ts";
 import { pause } from "./lease.ts";
-import { OUTPUT } from "./workspace.ts";
 
 type Effects = Pick<HostPorts, "ledger" | "finish" | "refuses" | "over">;
 
@@ -72,11 +72,34 @@ export function hostEffects(
         : undefined;
     },
   });
+  /** An effect whose end could not be looked for is named, and the others go
+   * on. */
+  async function recover() {
+    for (const { effect, error } of await ledger.recover())
+      if (error !== undefined) {
+        const { workId, attempt, effectKind } = effect.request;
+        const reason = String(error);
+        log("recovery-failed", { workId, attempt, effectKind, reason });
+      }
+  }
   const publisher = createPublisher({
     instanceId,
     directory: publisherDirectory(state),
     settings,
-    effects: ledger,
+    effects: {
+      /** While the hub takes the agent for running, it admits nothing else of
+       * the attempt. It may have been away when the agent ended. */
+      async perform(lease, effect, handOver) {
+        const heard = () =>
+          ledger
+            .history(lease.workId, lease.attempt)
+            .every(({ slot, reported }) => slot !== "launch" || reported);
+        if (!heard()) await recover();
+        return heard()
+          ? await ledger.perform(lease, effect, handOver)
+          : { state: "not-started", code: "hub-unreachable", reported: false };
+      },
+    },
     report: hubResults(hub.client, hub.self),
     now,
     sleep: (ms, signal = new AbortController().signal) => pause(ms, signal),
@@ -85,19 +108,7 @@ export function hostEffects(
   });
 
   return {
-    ledger: {
-      ...ledger,
-      /** An effect whose end could not be looked for is named, and the others
-       * go on. */
-      async recover() {
-        for (const { effect, error } of await ledger.recover())
-          if (error !== undefined) {
-            const { workId, attempt, effectKind } = effect.request;
-            const reason = String(error);
-            log("recovery-failed", { workId, attempt, effectKind, reason });
-          }
-      },
-    },
+    ledger: { ...ledger, recover },
     refuses: ({ repo }) =>
       settings.repositories.includes(repo)
         ? undefined
@@ -106,20 +117,24 @@ export function hostEffects(
     async finish(finished) {
       const claim = claimOf(finished);
       if (!claim) return;
-      const { answer, grant, root, signal, obstacle, recheck } = finished;
+      const { answer, grant, files, signal, obstacle, recheck } = finished;
       const { workId, attempt } = claim;
       const ended =
         answer.kind === "proposed"
           ? await publisher.publish({
               claim,
               proposal: answer.proposal,
-              files: join(root, OUTPUT),
+              files,
               lease: () => grant,
               obstacle,
               recheck,
               signal,
             })
           : await publisher.fail({ claim, signal }, whyNothing(answer));
+      if (ended?.state === "published")
+        rmSync(files, { recursive: true, force: true });
+      else if (answer.kind === "proposed")
+        log("unpublished", { workId, attempt, files });
       if (ended) log("finished", { workId, attempt, ...ended });
     },
   };

@@ -176,6 +176,9 @@ function ledger(file: string, observer: () => Publisher) {
   const script = {
     /** The hub's next refusals, before anything is reserved. */
     refusals: [] as string[],
+    /** What the hub has yet to hear of: the next tries it was asked for and
+     * never answered. */
+    unheard: [] as string[],
     effects: [] as PublishEffect[],
     handOvers: [] as Kind[],
     beforeHandOver: undefined as (() => void) | undefined,
@@ -194,6 +197,8 @@ function ledger(file: string, observer: () => Publisher) {
     const { workId, attempt } = lease;
     const code = script.refusals.shift();
     if (code) return { state: "not-started", code, reported: true };
+    const step = script.unheard.shift();
+    if (step) return { state: "not-started", code: step, reported: false };
     const settle = async (): Promise<EffectOutcome> => {
       const seen = await observer().observe({
         request: { ...effect, workId, attempt },
@@ -227,10 +232,10 @@ function ledger(file: string, observer: () => Publisher) {
       return settle();
     }
     if (script.killAfter === kind) throw new Killed();
-    const step = "applied" in ended ? "applied" : "refused";
+    const state = "applied" in ended ? "applied" : "refused";
     const proof = "applied" in ended ? ended.applied : ended.refused;
-    write(kind, { step, proof });
-    return { state: step, proof, reported: true };
+    write(kind, { step: state, proof });
+    return { state, proof, reported: true };
   };
   return Object.assign(script, {
     perform,
@@ -370,6 +375,14 @@ export function publisherScratch() {
       remote.git("checkout", "--quiet", "--", "README.md");
       return patch;
     },
+    /** The remote makes the next branch twice, as when git sends a push again
+     * because the connection ended before the answer. */
+    receivesTwice: () =>
+      writeFileSync(
+        join(remote.bare, "hooks", "update"),
+        '#!/bin/sh\ngit update-ref "$1" "$3"\n',
+        { mode: 0o755 },
+      ),
     /** What keeps the attempt from acting, asked before each effect. */
     blockedBy(reason: PublishRequest["obstacle"]) {
       obstacle = reason;

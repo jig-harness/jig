@@ -86,6 +86,8 @@ export function openForge(root: string, repo: string, token: string) {
     pushes: 0,
     /** Lose the next push before anything of it is done. */
     losesPush: false,
+    /** Refuse the publisher's token. */
+    refusesToken: false,
     afterPush: (() => undefined) as Hook,
     afterPull: (() => undefined) as Hook,
   };
@@ -128,7 +130,8 @@ export function openForge(root: string, repo: string, token: string) {
     async fetch(request) {
       const { pathname, search } = new URL(request.url);
       const given = request.headers.get("authorization");
-      if (given !== `Bearer ${token}` && given !== `Basic ${basic}`)
+      const isKnown = given === `Bearer ${token}` || given === `Basic ${basic}`;
+      if (!isKnown || state.refusesToken)
         return Response.json({}, { status: 401 });
       if (pathname.startsWith("/api/v3/"))
         return await rest(request, pathname.slice("/api/v3".length), search);
