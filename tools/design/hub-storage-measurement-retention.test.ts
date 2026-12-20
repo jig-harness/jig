@@ -443,6 +443,31 @@ test("the history of a deleted issue keeps its repository", async () => {
   ).toBe(0);
 });
 
+test("a purge reaches the kept history of an issue that is unbound before upkeep", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using hub = m.hub;
+  await m.readIssue(BETA, { deliveryHistory: complete(moved("b", NOON)) });
+  await deleteIssue(m, BETA, ALPHA);
+  expect(
+    await hub.purgeMeasurements({
+      repositoryId: BETA.repositoryId,
+      repoId: BETA.repo,
+    }),
+  ).toEqual(accepted);
+
+  // A trusted read can first leave a returning issue unbound, then bind it
+  // elsewhere before the purge's upkeep pass removes its retained history.
+  await m.readIssue({ ...BETA, repositoryId: "" });
+  await m.readIssue({ ...BETA, repositoryId: ALPHA.repositoryId });
+  await m.settle();
+
+  for (const repository of ["owner/other", "owner/repository"])
+    expect(
+      figures(m, await m.grantReader([repository]), "workflow-transitions"),
+    ).toEqual([{ kind: "absent", missing: 0 }]);
+});
+
 /** History that carries the repository of a deleted issue. */
 const KEPT = "source='tracker-history' AND boundary IS NOT NULL";
 

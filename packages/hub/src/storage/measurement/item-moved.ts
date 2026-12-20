@@ -42,7 +42,11 @@ export function itemMoved(
       WHERE p=${partition} AND source='tracker-history' AND binding=${item}
         AND boundary IS NOT NULL`);
   for (const fact of moved)
-    if (isPurged(tx, now.of(fact), countedAt(fact))) removeFact(tx, fact);
+    if (
+      isPurged(tx, before.of(fact), countedAt(fact)) ||
+      isPurged(tx, now.of(fact), countedAt(fact))
+    )
+      removeFact(tx, fact);
   evidenceChanged(
     tx,
     partition,
