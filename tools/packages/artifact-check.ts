@@ -119,9 +119,9 @@ export const EXTRA_MODULES: ReadonlyMap<string, ExtraModules> = new Map([
   [
     "@jig/front",
     {
-      modules: ["http"],
+      modules: ["http", "https"],
       reason:
-        "the trusted front listens on a private Unix socket and passes each request on to the Hub's loopback listener",
+        "the trusted front listens on a private Unix socket, or serves a name of the owner's over HTTPS on the machine's private-network address, and passes each request on to the Hub's loopback listener",
     },
   ],
   [
