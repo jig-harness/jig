@@ -44,6 +44,7 @@ export const LEASED_COMMANDS: ReadonlySet<string> = new Set([
   "deadline-retries",
   "transport-retries",
   "grant-rounds",
+  "set-targeted-checks",
   "reset",
   "claim-ready-mark",
   "renew-ready-mark",

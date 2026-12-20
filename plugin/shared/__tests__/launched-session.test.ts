@@ -5,11 +5,13 @@
  * launch a drive was armed from.
  */
 import { describe, expect, it } from "bun:test";
+import { isBlockedVariable } from "../machine-file/blocked-variable.ts";
 import {
   dispatchedFrom,
   launchOf,
   passLaunch,
   passLaunchEnv,
+  targetedChecksOptedIn,
 } from "../launched-session.ts";
 
 const LAUNCH = "20261106T080000Z-abcdef12";
@@ -82,5 +84,21 @@ describe("passLaunchEnv", () => {
     expect(passLaunchEnv({}, "12", 3)).toEqual({
       JIG_LAUNCH: "drive-pr 12 driver 3",
     });
+  });
+});
+
+describe("targetedChecksOptedIn", () => {
+  it("counts only the exact value 1, and is no launch record", () => {
+    expect(targetedChecksOptedIn({ JIG_TARGETED_CHECKS: "1" })).toBe(true);
+    for (const value of [undefined, "", "0", "true", " 1"])
+      expect(targetedChecksOptedIn({ JIG_TARGETED_CHECKS: value })).toBe(false);
+    expect(dispatchedFrom({ JIG_TARGETED_CHECKS: "1" })).toBeNull();
+    expect(launchOf({ JIG_TARGETED_CHECKS: "1" })).toBeNull();
+  });
+
+  it("is a variable a credential command may not set, as the launch's is", () => {
+    expect(isBlockedVariable("JIG_TARGETED_CHECKS")).toBe(true);
+    expect(isBlockedVariable("jig_targeted_checks")).toBe(true);
+    expect(isBlockedVariable("JIG_LAUNCH")).toBe(true);
   });
 });
