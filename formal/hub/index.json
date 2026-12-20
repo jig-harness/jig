@@ -1645,9 +1645,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "1aa20cc3d2bd50504896302a1f61d13a9490414a94a731f3cb1d63ebae2d0264",
+      "specSha256": "fdf9dbb63fa0d4943b623477af0470e05227b0cecf387a1deeabfe733ca9886f",
       "disposition": "modeled",
-      "rules": ["access", "publication", "recovery", "source-intake"]
+      "rules": ["access", "publication", "recovery", "source-intake"],
+      "unchangedReason": "The models use an abstract work target. The recorded base branch gives that target a stable destination and leaves the modeled claim, grant and recovery transitions intact."
     },
     {
       "id": "OP-HOST-05",
