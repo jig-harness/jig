@@ -57,6 +57,50 @@ test.skipIf(!postgres)(
           return reply.payload;
         }
 
+        async function claimOnce(batch: Awaited<ReturnType<typeof poll>>) {
+          const event = batch.events[0];
+          if (event?.kind !== "work.offered")
+            throw new Error("nothing was offered");
+          const {
+            offerId,
+            workId,
+            evidenceRevision,
+            evaluationGeneration,
+            grantRevision,
+            target,
+          } = event.payload;
+          const claim = (id: string) =>
+            ask("/v1/work/claim", {
+              kind: "work.claim",
+              v: 1,
+              id,
+              payload: {
+                offerId,
+                workId,
+                expectedEvidenceRevision: evidenceRevision,
+                evaluationGeneration,
+                grantRevision,
+                idempotencyKey: id,
+              },
+            });
+          const granted = await claim(`claim-${offerId}`);
+          expect(granted).toMatchObject({
+            status: 200,
+            kind: "work.granted",
+            payload: { attempt: 1, target },
+          });
+          const replay = await claim(`claim-${offerId}`);
+          expect(replay).toMatchObject({
+            status: 200,
+            payload: { attempt: 1, target, replayed: true },
+          });
+          expect(await claim(`duplicate-${offerId}`)).toMatchObject({
+            status: 409,
+            payload: { code: "offer-expired" },
+          });
+          expect((await poll(null)).events).toEqual([]);
+        }
+
         // The Hub's first six minutes end at the test's own time.
         clock.set(-HOLD_MS);
         let served: Awaited<ReturnType<typeof poll>> | undefined;
@@ -105,71 +149,36 @@ test.skipIf(!postgres)(
         await serve(async () => {
           expect((await poll(null)).events).toEqual(served?.events ?? []);
           expect((await poll(served?.cursor ?? null)).events).toEqual([]);
-          const event = served?.events[0];
-          if (event?.kind !== "work.offered")
-            throw new Error("nothing was offered");
-          const {
-            offerId,
-            workId,
-            evidenceRevision,
-            evaluationGeneration,
-            grantRevision,
-            target,
-          } = event.payload;
-          const claim = (id: string) =>
-            ask("/v1/work/claim", {
-              kind: "work.claim",
-              v: 1,
-              id,
-              payload: {
-                offerId,
-                workId,
-                expectedEvidenceRevision: evidenceRevision,
-                evaluationGeneration,
-                grantRevision,
-                idempotencyKey: id,
-              },
-            });
-          const granted = await claim("claim");
-          expect(granted).toMatchObject({
-            status: 200,
-            kind: "work.granted",
-            payload: { attempt: 1, target },
-          });
-          const replay = await claim("claim");
-          expect(replay).toMatchObject({
-            status: 200,
-            payload: { attempt: 1, target, replayed: true },
-          });
-          expect(await claim("another-claim")).toMatchObject({
-            status: 409,
-            payload: { code: "offer-expired" },
-          });
-          expect((await poll(null)).events).toEqual([]);
+          if (!served) throw new Error("nothing was offered");
+          await claimOnce(served);
         }, start);
 
         // With a pickup label, a marked issue needs no command.
         const labels = list([{ name: "pickup" }]);
         apis.open([{}, { number: 13, labels }]);
         const github = { ...sources.github, pickupLabel: "pickup" };
-        await serve(
-          async () => {
-            const { events } = await poll(served?.cursor ?? null, 20_000);
-            expect(events).toMatchObject([
-              {
-                kind: "work.offered",
-                payload: {
-                  workId: "issue:github.com:1001:13",
-                  target: { itemId: "13" },
-                },
+        const automatic = {
+          ...apis.start,
+          overrides: { sources: { ...sources, github } },
+        };
+        let labelled: Awaited<ReturnType<typeof poll>> | undefined;
+        await serve(async () => {
+          labelled = await poll(served?.cursor ?? null, 20_000);
+          expect(labelled.events).toMatchObject([
+            {
+              kind: "work.offered",
+              payload: {
+                workId: "issue:github.com:1001:13",
+                target: { itemId: "13" },
               },
-            ]);
-          },
-          {
-            ...apis.start,
-            overrides: { sources: { ...sources, github } },
-          },
-        );
+            },
+          ]);
+        }, automatic);
+        await serve(async () => {
+          const recovered = await poll(null);
+          expect(recovered.events).toEqual(labelled?.events ?? []);
+          await claimOnce(recovered);
+        }, automatic);
         expect(apis.registry.fake.defects).toEqual([]);
       },
     );

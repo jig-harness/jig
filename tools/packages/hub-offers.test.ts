@@ -319,15 +319,28 @@ async function listPickup(
 
 test("a listing preserves an hour-old attempt until its pickup label is withdrawn", async () => {
   await using offers = await openOffers();
-  const { feed, scratch } = offers;
+  const { feed, scratch, host, hub } = offers;
   await offers.join();
   await listPickup(offers, [PICKUP_LABEL], "2026-12-16T13:00:00Z");
   await evaluate(offers);
   const served = await feed.poll(null);
-  expect(await claim(offers, served, LEASE, 7_200_000)).toMatchObject({
+  expect(await claim(offers, served, LEASE, 120_000)).toMatchObject({
     ok: true,
   });
-  scratch.advance(3_600_000);
+  const enrollment = host.state.current();
+  for (let minute = 0; minute < 60; minute += 1) {
+    scratch.advance(60_000);
+    expect(
+      await hub.hub.renewLeases({
+        hostId: enrollment.hostId,
+        boot: enrollment.incarnation,
+        grantRevision: enrollment.grantRevision,
+        authorityGeneration: 1,
+        nowMs: scratch.clock.now(),
+        leases: [{ leaseId: LEASE, workId: WORK_ID, attempt: 1 }],
+      }),
+    ).toMatchObject({ ok: true, value: [{ status: "renewed" }] });
+  }
   await deliver(offers);
   await listPickup(offers, [PICKUP_LABEL], "2026-12-16T14:00:00Z");
   expect(
