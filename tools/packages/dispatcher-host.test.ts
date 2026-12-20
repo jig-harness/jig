@@ -16,6 +16,7 @@ import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
 import {
   digestOfText,
   eventually,
+  hasUserManager,
   openExecutionHost,
 } from "./dispatcher-host-fixture.ts";
 import {
@@ -312,6 +313,27 @@ describe.skipIf(
       await next.event("released");
       expect(terminalOf(world)).not.toEqual([null]);
       expect(agentPids(suite)).toHaveLength(1);
+    },
+    SLOW,
+  );
+
+  test.skipIf(!hasUserManager)(
+    "a process the harness cannot find ends with the unit before the work goes on",
+    async () => {
+      planAgent(suite, { ...PICKUP, leaves: "an unmarked process" });
+      await using world = await openExecutionHost(suite, "unit");
+      const unit = world.startUnit();
+      await unit.event("following");
+      await world.offer();
+      const { pid } = await agentEvent(suite, "left");
+      expect(await unit.event("recovered")).toMatchObject({
+        attempt: 1,
+        phase: "launched",
+      });
+      expect(isAlive(pid)).toBe(false);
+      await unit.event("released");
+      expect(world.calls().map(({ call }) => call)).not.toContain("exited");
+      expect(terminalOf(world)).toEqual(["released:host-shutdown"]);
     },
     SLOW,
   );

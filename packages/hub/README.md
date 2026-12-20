@@ -280,7 +280,7 @@ absolute path:
 {
   "instance": "hub",
   "harness": {
-    "program": "/home/worker/.jig/harness/jig",
+    "program": "<harness.path of the installation record>",
     "manifestDigest": "sha256:<the installed release's manifest>",
     "packageDigest": "sha256:<the installed harness program>"
   },
@@ -296,7 +296,8 @@ absolute path:
 }
 ```
 
-The two digests are in the harness's installation record. Each repository
+The program path and the two digests are in the harness's installation record,
+`~/.jig/harness/installation.json`. Each repository
 names a clone that nobody else works in, whose `origin` is the repository on
 its forge. `state` names another directory than `~/.jig/dispatcher`, and must
 be the one the host was enrolled with. `gh` reads the issue and needs no right

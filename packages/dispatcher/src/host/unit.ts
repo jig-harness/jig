@@ -3,6 +3,8 @@
 // unit, and only after that starts it again. An agent that cannot be stopped
 // any other way is stopped by that.
 
+import { IN_UNIT } from "./process.ts";
+
 /** The exit code of a dispatcher that another process replaced. */
 export const REPLACED = 3;
 
@@ -20,6 +22,7 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
+Environment=${IN_UNIT}=1
 ExecStart=${command.map(quoted).join(" ")}
 # The dispatcher is asked to end and ends its agent in order. Everything that
 # is left in the unit after it, or after the time below, is killed.

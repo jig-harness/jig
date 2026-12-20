@@ -30,7 +30,11 @@ import {
   StillRunning,
 } from "../../packages/dispatcher/src/host/process.ts";
 import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
-import { eventually } from "./dispatcher-host-fixture.ts";
+import {
+  eventually,
+  hasUserManager,
+  unitProperties,
+} from "./dispatcher-host-fixture.ts";
 import { isAlive } from "./harness/session.ts";
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "jig-unit-")));
@@ -52,10 +56,6 @@ const run = (...command: string[]) => {
   };
 };
 
-const hasUserManager =
-  Bun.which("systemd-run") !== null &&
-  run("systemctl", "--user", "show-environment").exitCode === 0;
-
 describe("the unit", () => {
   test("starts exactly the command it is given", () => {
     expect(hostUnit(["/opt/a b/bun", 'x"y', "50%", "$HOME", "a\\b"])).toContain(
@@ -73,11 +73,7 @@ describe("the unit", () => {
         // The second process leaves the session and ignores being asked to end.
         `setsid sh -c 'trap "" TERM; echo "left $$" >> ${pids}; while :; do sleep 1; done' &\necho "main $$" >> ${pids}\nwhile :; do sleep 1; done`,
       );
-      const unit = hostUnit([program]);
-      const properties = unit
-        .slice(unit.indexOf("[Service]"), unit.indexOf("[Install]"))
-        .split("\n")
-        .filter((line) => /^(KillMode|Timeout|Restart)/.test(line));
+      const properties = unitProperties();
       expect(properties).toContain("KillMode=mixed");
       const name = `jig-unit-test-${crypto.randomUUID()}`;
       const started = run(

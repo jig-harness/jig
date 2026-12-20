@@ -142,7 +142,8 @@ export async function startHarness(release: HarnessRelease, cwd: string) {
           const updated = { workId, attempt, snapshot };
           send("worker.evidence.updated", updated, frame.id);
         } catch (error) {
-          const reason = error instanceof Error ? error.message : "unknown";
+          const said = error instanceof Error ? error.message : "unknown";
+          const reason = said.slice(0, 256);
           const failure = { code: "dependency-unavailable", reason };
           send("error", failure, frame.id);
         }

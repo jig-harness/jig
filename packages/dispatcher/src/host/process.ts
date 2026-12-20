@@ -2,6 +2,7 @@
 // harness, named so that a later process can tell whether it still runs.
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { HostClock } from "../enrollment/hub-client.ts";
 import { readPrivate, writePrivate } from "../private-file.ts";
 
@@ -43,6 +44,29 @@ export function nameProcess(pid: number): ProcessName | undefined {
 }
 
 const runs = ({ pid, start }: ProcessName) => startOf(pid) === start;
+
+/** Set by the unit, whose process list then holds this host's work alone. */
+export const IN_UNIT = "JIG_DISPATCHER_UNIT";
+const LEAVING_MS = 5_000;
+
+/** Make sure that nothing else is left in the unit. The harness cannot find a
+ * process that left its group and emptied its environment, but it cannot leave
+ * the unit. Outside a unit nobody can tell. */
+export async function aloneInUnit(clock: HostClock): Promise<void> {
+  if (process.env[IN_UNIT] === undefined) return;
+  const [, group = ""] = readFileSync("/proc/self/cgroup", "utf8")
+    .trim()
+    .split("::");
+  const others = () =>
+    readFileSync(join("/sys/fs/cgroup", group, "cgroup.procs"), "utf8")
+      .split("\n")
+      .filter((pid) => pid !== "" && Number(pid) !== process.pid);
+  for (let left = LEAVING_MS; others().length > 0; left -= 100) {
+    if (left <= 0)
+      throw new StillRunning("The worker left a process behind in the unit");
+    await clock.sleep(100);
+  }
+}
 
 /** Keep a second dispatcher off this host's files while the first one runs. */
 export function holdAlone(path: string) {

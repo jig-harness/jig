@@ -29,7 +29,7 @@ import {
 } from "./hub.ts";
 import { readIssue } from "./issue.ts";
 import { keepLease, pause } from "./lease.ts";
-import { ProgramFailed } from "./process.ts";
+import { aloneInUnit, ProgramFailed } from "./process.ts";
 import type { Offer, Slot } from "./slot.ts";
 import {
   attemptWorkspace,
@@ -368,6 +368,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
         ? { kind: "ended" }
         : await answerOrHalt(session, order, refresh, halt);
     const exitCode = await session.end();
+    await aloneInUnit(clock);
     log("ended", { workId, attempt, answer: answer.kind, exitCode });
     await ledger.exited(workId, attempt, {
       kind: "launch-exited",

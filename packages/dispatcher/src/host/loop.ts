@@ -11,6 +11,8 @@ import type { Held, Offer } from "./slot.ts";
 
 const RETRY_MS = 5_000;
 
+type Feed = Awaited<ReturnType<HostPorts["hub"]["feed"]>>;
+
 export interface LoopPorts extends HostPorts {
   /** Become the host's one process: the hub fences every earlier one. */
   readonly takeOver: () => Promise<unknown>;
@@ -90,6 +92,17 @@ export async function runHost(
     }
   }
 
+  function receive(events: Feed["events"]) {
+    if (events.some(({ kind }) => kind !== "work.offered")) renewNow();
+    const fresh = events.flatMap((event) =>
+      event.kind === "work.offered" && !considered.has(event.payload.offerId)
+        ? [event.payload]
+        : [],
+    );
+    if (fresh.length > 0 && !current && !config.isPaused())
+      current = takeOne(fresh);
+  }
+
   async function follow() {
     let cursor: string | null = null;
     let wasFree = false;
@@ -103,14 +116,7 @@ export async function runHost(
       try {
         const batch = await hub.feed(cursor, signal);
         ({ cursor } = batch);
-        if (batch.events.some(({ kind }) => kind !== "work.offered"))
-          renewNow();
-        const offers = batch.events.flatMap((event) =>
-          event.kind === "work.offered" ? [event.payload] : [],
-        );
-        const fresh = offers.filter(({ offerId }) => !considered.has(offerId));
-        if (fresh.length > 0 && !current && !config.isPaused())
-          current = takeOne(fresh);
+        receive(batch.events);
       } catch (error) {
         if (signal.aborted) continue;
         if (error instanceof HubRefusal && error.code === "invalid-cursor")

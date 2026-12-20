@@ -14,6 +14,7 @@ import {
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import type { Offer } from "../../packages/dispatcher/src/host/slot.ts";
+import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
 import type { HubHandler } from "../../packages/hub/src/server/types.ts";
 import { measureProgram } from "../../packages/protocol/src/package-digest.ts";
 import { git } from "../plugin/artifact.ts";
@@ -126,6 +127,22 @@ const readLines = <T>(file: string): T[] =>
         .map((line) => JSON.parse(line) as T)
     : [];
 
+const userManager = (...args: string[]) =>
+  Bun.spawnSync(["systemctl", "--user", ...args]).exitCode === 0;
+
+/** Whether this machine runs units for the user, as a host does. */
+export const hasUserManager =
+  Bun.which("systemd-run") !== null && userManager("show-environment");
+
+/** How the dispatcher's unit runs its command, for a unit of a test's own. */
+export function unitProperties(): string[] {
+  const unit = hostUnit([]);
+  return unit
+    .slice(unit.indexOf("[Service]"), unit.indexOf("[Install]"))
+    .split("\n")
+    .filter((line) => /^(Environment|KillMode|Timeout|Restart)/.test(line));
+}
+
 /** Poll until `read` finds something. */
 export async function eventually<T>(
   what: string,
@@ -214,18 +231,53 @@ export async function openExecutionHost(suite: Suite, name: string) {
   writeFileSync(callsFile, "");
 
   const started: Bun.Subprocess[] = [];
+  const units: string[] = [];
+  const command = [
+    process.execPath,
+    "--no-env-file",
+    `${program}/main.js`,
+    configFile,
+  ];
+  const eventIn = (output: string) => (event: string) =>
+    eventually(`the event ${event}`, () =>
+      readLines<Event>(output).find((each) => each.event === event),
+    );
+
+  /** Start the dispatcher as its unit does, under a name of this test's own. */
+  function startUnit() {
+    const output = at("events-unit.jsonl");
+    const unit = `jig-host-test-${crypto.randomUUID()}`;
+    units.push(unit);
+    const { exitCode, stdout, stderr } = Bun.spawnSync([
+      "systemd-run",
+      "--user",
+      "--quiet",
+      `--unit=${unit}`,
+      `--setenv=HOME=${home.home}`,
+      ...[
+        ...unitProperties(),
+        `StandardOutput=append:${output}`,
+        `StandardError=append:${at("errors-unit.txt")}`,
+      ].flatMap((property) => ["-p", property]),
+      ...command,
+    ]);
+    expectSpawnExit(
+      { exitCode, stdout: String(stdout), stderr: String(stderr) },
+      0,
+      "systemd-run",
+    );
+    return { event: eventIn(output) };
+  }
+
   /** Start the dispatcher. Its events are read from its output file. */
   function start() {
     const output = at(`events-${started.length}.jsonl`);
-    const child = Bun.spawn(
-      [process.execPath, "--no-env-file", `${program}/main.js`, configFile],
-      {
-        cwd: scratch.directory,
-        env: homeEnv(suite, home.home),
-        stdout: Bun.file(output),
-        stderr: "inherit",
-      },
-    );
+    const child = Bun.spawn(command, {
+      cwd: scratch.directory,
+      env: homeEnv(suite, home.home),
+      stdout: Bun.file(output),
+      stderr: "inherit",
+    });
     started.push(child);
     return {
       child,
@@ -234,10 +286,7 @@ export async function openExecutionHost(suite: Suite, name: string) {
         const stdout = readFileSync(output, "utf8");
         expectSpawnExit({ exitCode, stdout, stderr: "" }, code, "dispatcher");
       },
-      event: (event: string) =>
-        eventually(`the event ${event}`, () =>
-          readLines<Event>(output).find((each) => each.event === event),
-        ),
+      event: eventIn(output),
     };
   }
 
@@ -248,6 +297,7 @@ export async function openExecutionHost(suite: Suite, name: string) {
     setIssue,
     configure,
     start,
+    startUnit,
     feed,
     clock: scratch.clock,
     path: at,
@@ -293,6 +343,7 @@ export async function openExecutionHost(suite: Suite, name: string) {
       // With a failed test these say how far the host came.
       for (const index of started.keys())
         console.error(readFileSync(at(`events-${index}.jsonl`), "utf8"));
+      for (const unit of units) userManager("stop", unit);
       for (const child of started) {
         child.kill("SIGKILL");
         await child.exited;
