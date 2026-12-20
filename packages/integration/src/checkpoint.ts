@@ -12,12 +12,12 @@ import {
 import { basename, dirname, join } from "node:path";
 import { integration } from "@jig/protocol/bindings/integration";
 import {
+  type BatchRefusalCode,
+  batchRefusalCodes,
   type IntakeRequest,
   type InventoryBoundary,
   type InventoryPayload,
   isIntakeRequest,
-  type PermanentRefusalCode,
-  permanentRefusalCodes,
   type PollDiagnosticHandler,
   PollStopped,
   reportDiagnostic,
@@ -40,7 +40,7 @@ export interface Scan {
 
 /** The last batch the Hub refused for good; `cursor` is where its page was read. */
 export interface Refusal {
-  code: PermanentRefusalCode;
+  code: BatchRefusalCode;
   atMs: number;
   cursor: Cursor;
 }
@@ -119,7 +119,7 @@ function validRefusal(value: unknown): boolean {
   return (
     value === undefined ||
     (record(value) &&
-      (permanentRefusalCodes as readonly unknown[]).includes(value.code) &&
+      (batchRefusalCodes as readonly unknown[]).includes(value.code) &&
       typeof value.atMs === "number" &&
       timestamp(value.atMs) &&
       validCursor(value.cursor))

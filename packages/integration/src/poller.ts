@@ -12,13 +12,13 @@ import {
 } from "./checkpoint.ts";
 import {
   attachPollFailure,
+  type BatchRefusalCode,
+  BatchRefused,
   bounded,
   checkRequest,
   type InventoryBoundary,
   type InventoryPayload,
   type IntakeTransport,
-  type PermanentRefusalCode,
-  permanentRefusal,
   type PollDiagnosticHandler,
   type PollFailure,
   PollStopped,
@@ -67,7 +67,7 @@ export interface PollResult {
   lastCompletedAtMs?: number;
   lastGapAtMs?: number;
   /** The last dropped batch; its page position stays in the checkpoint. */
-  lastRefusal?: { code: PermanentRefusalCode; atMs: number };
+  lastRefusal?: { code: BatchRefusalCode; atMs: number };
 }
 
 const active = new Set<string>();
@@ -352,14 +352,13 @@ async function pollPages(
   // A batch the Hub refuses for good would be resent identically on every run,
   // so its page is dropped and recorded as a gap. A scan cannot skip a page, so
   // an inventory request abandons the scan and the next run starts a new one.
-  // Any other refusal concerns the credential, grant or Hub and keeps the
-  // request pending: dropping it would lose every page.
+  // Any other refusal concerns the transport, credential, grant or Hub and
+  // keeps the request pending: dropping it would lose every page.
   function dropRefused(
     pending: Pending,
     error: unknown,
   ): PollResult | undefined {
-    if (!(error instanceof PollStopped) || !permanentRefusal(error))
-      throw error;
+    if (!(error instanceof BatchRefused)) throw error;
     const failure = reportFailure(error, onDiagnostic);
     const refusal: Refusal = {
       code: error.code,

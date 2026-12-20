@@ -73,25 +73,26 @@ export class PollStopped extends Error {
   }
 }
 
-/**
- * Hub refusals that concern one batch and not the credential, the grant or the
- * Hub: resending the same request cannot succeed, so its page is dropped.
- */
-export const permanentRefusalCodes = [
+/** Codes that mean the same request can never be accepted. */
+export const batchRefusalCodes = [
   "invalid-request",
   "stale-revision",
   "key-reused",
-  "payload-too-large",
 ] as const;
-export type PermanentRefusalCode = (typeof permanentRefusalCodes)[number];
+export type BatchRefusalCode = (typeof batchRefusalCodes)[number];
 
-export function permanentRefusal(
-  error: PollStopped,
-): error is PollStopped & { code: PermanentRefusalCode } {
-  return (
-    error.operation === "hub-refusal" &&
-    (permanentRefusalCodes as readonly string[]).includes(error.code)
-  );
+/**
+ * The Hub read this request and refused its content for good. The Hub names
+ * the request only after decoding it, so a refusal without that name, such as
+ * one for a malformed header, says nothing about the batch.
+ */
+export class BatchRefused extends PollStopped {
+  override readonly code: BatchRefusalCode;
+
+  constructor(code: BatchRefusalCode, cause: unknown) {
+    super(code, { operation: "hub-refusal", cause });
+    this.code = code;
+  }
 }
 
 export interface PollFailure {
@@ -255,10 +256,11 @@ export async function sendRequest(
   if (message.kind === "error") {
     if (message.replyTo !== undefined && message.replyTo !== request.id)
       throw badReply("The refusal does not match the request");
-    throw new PollStopped(message.payload.code, {
-      operation: "hub-refusal",
-      cause: message.payload.reason,
-    });
+    const { code, reason } = message.payload;
+    const batchCode = batchRefusalCodes.find((known) => known === code);
+    if (batchCode && message.replyTo === request.id)
+      throw new BatchRefused(batchCode, reason);
+    throw new PollStopped(code, { operation: "hub-refusal", cause: reason });
   }
   if (message.replyTo !== request.id)
     throw badReply("The acknowledgement does not match the request");

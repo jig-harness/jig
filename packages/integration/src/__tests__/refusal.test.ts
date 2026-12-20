@@ -10,12 +10,16 @@ import {
 import { body, fixture, read, target, tracker } from "./poller-fixture.ts";
 
 describe("a refused batch", () => {
-  function refusal(name: string, replyTo: string, code: string): string {
+  function refusal(
+    name: string,
+    replyTo: string | undefined,
+    code: string,
+  ): string {
     return body(name, {
       kind: "error",
       v: 1,
       id: "refusal",
-      replyTo,
+      ...(replyTo === undefined ? {} : { replyTo }),
       payload: { code, reason: "private reason" },
     });
   }
@@ -128,14 +132,17 @@ describe("a refused batch", () => {
   });
 
   test.each([
-    "outside-scope",
-    "grant-stale",
-    "credential-revoked",
-    "rate-limited",
-    "dependency-unavailable",
-  ])(
-    "stays pending and is resent when the hub refuses it with %s",
-    async (code) => {
+    ["outside-scope", true],
+    ["grant-stale", true],
+    ["credential-revoked", true],
+    ["rate-limited", true],
+    ["dependency-unavailable", true],
+    ["payload-too-large", false],
+    ["invalid-request", false],
+    ["stale-revision", false],
+  ] as const)(
+    "stays pending and is resent when the hub refuses it with %s, naming the request=%s",
+    async (code, named) => {
       await fixture(async (options) => {
         const sent: string[] = [];
         const run: PollOptions = {
@@ -145,7 +152,11 @@ describe("a refused batch", () => {
               id: string;
             };
             sent.push(wire.body);
-            return refusal("tracker.observed", request.id, code);
+            return refusal(
+              "tracker.observed",
+              named ? request.id : undefined,
+              code,
+            );
           },
         };
         expect(await poll(run)).toMatchObject({

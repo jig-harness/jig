@@ -48,19 +48,23 @@ sync and known gap times and whether the current sync is incomplete.
 
 ## Refused batches
 
-Resending a batch cannot help when the Hub answers `invalid-request`,
-`stale-revision`, `key-reused` or `payload-too-large`. The poller reports
-that refusal to `onDiagnostic`, drops the page, records a gap and goes on
-with the next page in the same run. The gap stays until a repair or full
-rescan. The checkpoint keeps the code, the time and the cursor the page was
-read from. The result gives `refused` (the batches dropped in this run) and
-`lastRefusal` with the code and time. When the run stops on nothing else,
-`pollFailureOf` returns the reason.
+Resending a batch cannot help once the Hub has read it and answered
+`invalid-request`, `stale-revision` or `key-reused` for that request. The
+poller reports the refusal to `onDiagnostic`, drops the page, records a gap and
+goes on with the next page in the same run. The gap stays until a repair or
+full rescan. The result gives `refused` (the batches dropped in this run) and
+`lastRefusal` with the code and time of the latest one. The checkpoint also
+keeps the cursor that page was read from, for the latest refusal only. When the
+run stops on nothing else, `pollFailureOf` returns the reason.
+
+The Hub refuses an `observedAtMs` more than 30 seconds ahead of its clock with
+`invalid-request`, so stamp observations from a synchronized clock.
 
 Every other refusal, such as `outside-scope`, `grant-stale` or
-`recovery-paused`, concerns the credential, the grant or the Hub. The run
-stops, and the next one sends the same request again. A page that fails
-validation before it is sent also stops the run.
+`recovery-paused`, concerns the transport, the credential, the grant or the
+Hub. So does a refusal that does not name the request, such as one for a
+malformed header. The run stops, and the next one sends the same request again.
+A page that fails validation before it is sent also stops the run.
 
 An inventory scan cannot skip a page. When the Hub refuses one of its requests
 with a code from the first list, the run ends with that code and the next run
