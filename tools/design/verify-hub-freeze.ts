@@ -1,17 +1,8 @@
 /**
- * The contract freeze gate: shared contracts may be generated only from a
- * reconciled, versioned contract input set
- * (design/hub-protocol/contract-inputs.json). It passes only when the
- * protocol, storage and parity verifiers pass and every check in
- * hub-freeze-checks.ts holds; otherwise it lists each failure and exits 1.
- *
- * `--root <dir>` checks another tree (tests point it at a copy).
- * `--write` recomputes the input set's digests and regressions and bumps
- * its version when the aggregate digest changes; it never edits a decision.
- * `--check` fails only when those derived fields are stale.
+ * The freeze gate checks the reviewed contract inputs and decisions against
+ * their recorded digests, then runs the protocol, storage and parity checks.
+ * Pass --write to refresh the digests or --check for freshness alone.
  */
-import { randomUUID } from "node:crypto";
-import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { checkAuthority } from "../../design/hub-storage/check-authority.ts";
 import { checkStorage } from "../../design/hub-storage/check.ts";
@@ -21,16 +12,14 @@ import {
   requiredRegressionCaseProblems,
 } from "./hub-freeze-checks.ts";
 import {
-  baseInputSet,
   caseFileProblems,
-  INPUT_SET,
   inventoryProblems,
-  type InputSet,
   parseInputSet,
   readInputSet,
-  refreshed,
+  REGENERATE,
+  snapshotId,
   staleFields,
-  versionProblems,
+  writeDigests,
 } from "./hub-freeze-inputs.ts";
 import { verifyHubParity } from "./hub-parity/inventory.ts";
 import { verifyHubProtocolDesign } from "./verify-hub-protocol.ts";
@@ -76,86 +65,38 @@ export async function verifyHubFreeze(
   return found;
 }
 
-/** Format the written set like the rest of the tree, when Biome is installed. */
-function format(path: string): boolean {
-  const biome = join(
-    import.meta.dir,
-    "..",
-    "..",
-    "node_modules",
-    ".bin",
-    "biome",
-  );
-  if (!existsSync(biome)) return true;
-  const run = Bun.spawnSync([biome, "format", "--write", path], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  if (run.exitCode === 0) return true;
-  console.error(`biome format failed: ${run.stderr.toString().slice(-2000)}`);
-  return false;
-}
-
-/** The set to refresh, or why `--write` must refuse; a stand-in never replaces it. */
-function writable(root: string): InputSet | string[] {
-  const parsed = parseInputSet(root);
-  if (parsed.error !== undefined)
-    return [`contract input set unreadable: ${parsed.error}`];
-  const blocked = [
-    ...inventoryProblems(root, parsed.set),
-    ...caseFileProblems(root),
-    ...requiredRegressionCaseProblems(root, parsed.set),
-  ];
-  return blocked.length > 0 ? blocked : parsed.set;
-}
-
 function reportProblems(problems: string[]): number {
   for (const problem of problems) console.error(problem);
   return 1;
 }
 
-function atomicWrite(path: string, content: string): boolean {
-  const temp = `${path}.tmp-${process.pid}-${randomUUID()}.json`;
-  writeFileSync(temp, content);
-  try {
-    if (!format(temp)) {
-      rmSync(temp, { force: true });
-      return false;
-    }
-    renameSync(temp, path);
-    return true;
-  } catch (error) {
-    rmSync(temp, { force: true });
-    throw error;
-  }
-}
-
-/** Write the refreshed set atomically, after formatting succeeds. */
 function write(root: string): number {
-  const set = writable(root);
-  if (Array.isArray(set)) return reportProblems(set);
-  const base = baseInputSet(root);
-  if (typeof base === "string") return reportProblems([base]);
-  const next = refreshed(root, set, base);
-  const path = join(root, INPUT_SET);
-  if (!atomicWrite(path, `${JSON.stringify(next, null, 2)}\n`)) return 1;
-  console.log(
-    `contract input set: version ${next.version} (${next.aggregateDigest})`,
-  );
+  const parsed = parseInputSet(root);
+  if (parsed.error !== undefined)
+    return reportProblems([`contract input set unreadable: ${parsed.error}`]);
+  const { set } = parsed;
+  const blocked = [
+    ...inventoryProblems(root, set),
+    ...caseFileProblems(root),
+    ...requiredRegressionCaseProblems(root, set),
+  ];
+  if (blocked.length > 0) return reportProblems(blocked);
+  const problems = writeDigests(root, set);
+  if (problems.length > 0) return reportProblems(problems);
+  console.log(`contract input set: ${snapshotId(root)}`);
   return 0;
 }
 
-/** Fail when the input set's derived fields no longer match the files. */
 function check(root: string): number {
-  const set = readInputSet(root);
-  const stale = [
-    ...staleFields(root, set),
-    ...versionProblems(set, baseInputSet(root)),
-  ];
-  for (const problem of stale) console.error(`stale: ${problem}`);
+  const parsed = parseInputSet(root);
+  if (parsed.error !== undefined)
+    return reportProblems([`contract input set unreadable: ${parsed.error}`]);
+  const stale = staleFields(root, parsed.set);
   if (stale.length === 0) return 0;
-  console.error(`regenerate: bun tools/design/verify-hub-freeze.ts --write`);
-  return 1;
+  return reportProblems([
+    ...stale.map((problem) => `stale: ${problem}`),
+    `regenerate: ${REGENERATE}`,
+  ]);
 }
 
 async function main(): Promise<number> {
@@ -184,11 +125,12 @@ async function gate(root: string): Promise<number> {
     console.error(
       `hub contract freeze: BLOCKED (${problems.length} failure(s))`,
     );
+    console.error(`refresh contract digests: ${REGENERATE}`);
     return 1;
   }
-  const { version } = readInputSet(root);
+  const id = snapshotId(root);
   console.log(
-    `hub contract freeze: OK — contract input set version ${version} is reconciled`,
+    `hub contract freeze: OK — contract input set ${id} is reconciled`,
   );
   return 0;
 }

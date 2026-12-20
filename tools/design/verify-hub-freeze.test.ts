@@ -17,14 +17,13 @@ import { checkAuthority } from "../../design/hub-storage/check-authority.ts";
 import { checkStorage } from "../../design/hub-storage/check.ts";
 import { checkFreezeInputs } from "./hub-freeze-checks.ts";
 import {
-  baseInputSet,
+  DIGEST_DIR,
   INPUT_SET,
   type InputSet,
   PAGE_CASES,
   readInputSet,
-  refreshed,
-  staleFields,
-  versionProblems,
+  snapshotId,
+  writeDigests,
 } from "./hub-freeze-inputs.ts";
 import {
   loadPageCases,
@@ -34,27 +33,22 @@ import {
 } from "./hub-page-cases.ts";
 
 const ROOT = resolve(import.meta.dir, "..", "..");
-const HUB_DIRS = ["hub-protocol", "hub-storage", "hub-parity"];
+const HUB_DIRS = [
+  "hub-protocol",
+  "hub-storage",
+  "hub-parity",
+  "hub-contract-digests",
+];
 /** Inputs the set digests outside the hub design trees. */
 const FROZEN_FILES = ["tools/design/hub-page-admission.ts"];
 const temps: string[] = [];
-// A temporary repository has no relationship to the runner's event or branch.
-const fixtureEnv = {
-  ...process.env,
-  BASE_BRANCH: "",
-  DRIVE_PR_BASE_BRANCH: "",
-  GITHUB_BASE_REF: "",
-  GITHUB_EVENT_NAME: "",
-  GITHUB_EVENT_PATH: "",
-};
-
 afterEach(() => {
   for (const dir of temps.splice(0))
     rmSync(dir, { recursive: true, force: true });
 });
 
 /** A temp tree holding copies of the hub design inputs only. */
-function inputsCopy(withBase = true): string {
+function inputsCopy(): string {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-freeze-"));
   temps.push(dir);
   for (const name of HUB_DIRS)
@@ -63,34 +57,6 @@ function inputsCopy(withBase = true): string {
     });
   for (const file of FROZEN_FILES)
     cpSync(join(ROOT, file), join(dir, file), { recursive: true });
-  if (withBase) {
-    for (const args of [
-      ["init", "--quiet"],
-      ["add", "--force", INPUT_SET],
-      [
-        "-c",
-        "user.name=Fixture",
-        "-c",
-        "user.email=fixture@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "-c",
-        "core.hooksPath=/dev/null",
-        "commit",
-        "--quiet",
-        "-m",
-        "Record baseline",
-      ],
-      ["update-ref", "refs/remotes/origin/main", "HEAD"],
-    ]) {
-      const run = Bun.spawnSync(["git", ...args], {
-        cwd: dir,
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      expectSpawnExit(run, 0);
-    }
-  }
   return dir;
 }
 
@@ -137,12 +103,23 @@ function editJson<T>(root: string, path: string, change: (value: T) => void) {
 
 /** Rewrite the input set so only the deliberate change is left to fail. */
 function regenerate(root: string): void {
-  const set = refreshed(root, readInputSet(root));
-  writeFileSync(join(root, INPUT_SET), JSON.stringify(set));
+  expect(writeDigests(root, readInputSet(root))).toEqual([]);
 }
 
-const problems = (root: string) =>
-  checkFreezeInputs(root, readInputSet(root), {});
+const problems = (root: string) => checkFreezeInputs(root, readInputSet(root));
+
+function freezeCheck(root: string) {
+  return Bun.spawnSync(
+    [
+      process.execPath,
+      "tools/design/verify-hub-freeze.ts",
+      "--check",
+      "--root",
+      root,
+    ],
+    { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
+  );
+}
 
 describe("freeze gate command", () => {
   test("passes on this tree", () => {
@@ -164,7 +141,7 @@ describe("freeze gate command", () => {
     regenerate(root);
     const run = Bun.spawnSync(
       [process.execPath, "tools/design/verify-hub-freeze.ts", "--root", root],
-      { cwd: ROOT, env: fixtureEnv, stdout: "pipe", stderr: "pipe" },
+      { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
     );
     expectSpawnExit(run, 1);
     const err = run.stderr.toString();
@@ -290,14 +267,6 @@ describe("freeze inputs", () => {
         }),
       /page handoff deferred: launchTarget still carries reviewAssignment/,
     ],
-    [
-      "the version is not a positive integer",
-      (root) =>
-        editJson<InputSet>(root, INPUT_SET, (set) => {
-          set.version = -1;
-        }),
-      /version must be a positive integer/,
-    ],
   ])("blocks when %s", (_, change, message) => {
     const root = inputsCopy();
     change(root);
@@ -309,31 +278,23 @@ describe("freeze inputs", () => {
     const root = inputsCopy();
     edit(root, "design/hub-storage/authority.sql", (t) => `${t}\n`);
     expect(problems(root)).toEqual([
-      "input design/hub-storage/authority.sql: digest changed; run --write",
+      "input design/hub-storage/authority.sql: digest changed",
     ]);
   });
 
   test("--check fails only on stale derived fields and names the command", () => {
     const root = inputsCopy();
-    const check = () =>
-      Bun.spawnSync(
-        [
-          process.execPath,
-          "tools/design/verify-hub-freeze.ts",
-          "--check",
-          "--root",
-          root,
-        ],
-        { cwd: ROOT, env: fixtureEnv, stdout: "pipe", stderr: "pipe" },
-      );
-    expectSpawnExit(check(), 0);
+    expectSpawnExit(freezeCheck(root), 0);
     edit(root, "design/hub-parity/workflows.json", (t) => `${t}\n`);
-    expectSpawnExit(check(), 0);
+    expectSpawnExit(freezeCheck(root), 0);
     edit(root, "design/hub-protocol/catalog.md", (t) => `${t}\n`);
-    const stale = check();
+    const stale = freezeCheck(root);
     expectSpawnExit(stale, 1);
     expect(stale.stderr.toString()).toContain(
       "stale: input design/hub-protocol/catalog.md: digest changed",
+    );
+    expect(stale.stderr.toString()).toContain(
+      "bun tools/design/verify-hub-freeze.ts --write",
     );
   });
 
@@ -355,29 +316,11 @@ describe("freeze inputs", () => {
         "--root",
         root,
       ],
-      { cwd: ROOT, env: fixtureEnv, stdout: "pipe", stderr: "pipe" },
+      { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
     );
     expectSpawnExit(run, 1);
     expect(run.stderr.toString()).toMatch(message);
     expect(readFileSync(join(root, INPUT_SET), "utf8")).toBe(text);
-  });
-
-  test("requires a trusted baseline for --check", () => {
-    const root = inputsCopy(false);
-    const run = Bun.spawnSync(
-      [
-        process.execPath,
-        "tools/design/verify-hub-freeze.ts",
-        "--check",
-        "--root",
-        root,
-      ],
-      { cwd: ROOT, env: fixtureEnv, stdout: "pipe", stderr: "pipe" },
-    );
-    expectSpawnExit(run, 1);
-    expect(run.stderr.toString()).toContain(
-      "cannot establish the trusted base snapshot",
-    );
   });
 
   test("--write refuses invalid inventories before hashing", () => {
@@ -389,7 +332,6 @@ describe("freeze inputs", () => {
       set.inputs.push({
         path: "../../outside.json",
         role: "extra",
-        sha256: "0".repeat(64),
       });
     });
     const before = readFileSync(join(root, INPUT_SET), "utf8");
@@ -401,7 +343,7 @@ describe("freeze inputs", () => {
         "--root",
         root,
       ],
-      { cwd: ROOT, env: fixtureEnv, stdout: "pipe", stderr: "pipe" },
+      { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
     );
     expectSpawnExit(run, 1);
     expect(run.stderr.toString()).toContain(
@@ -425,21 +367,33 @@ describe("freeze inputs", () => {
         "--root",
         root,
       ],
-      { cwd: ROOT, env: fixtureEnv, stdout: "pipe", stderr: "pipe" },
+      { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
     );
     expectSpawnExit(run, 1);
     expect(run.stderr.toString()).toContain("not a page admission case set");
     expect(readFileSync(join(root, INPUT_SET), "utf8")).toBe(before);
   });
 
-  test("regenerating bumps the version only when an input changes", () => {
+  test("refresh identifies the same snapshot until an input changes", () => {
     const root = inputsCopy();
-    const set = readInputSet(root);
-    expect(refreshed(root, set).version).toBe(set.version);
+    const before = snapshotId(root);
+    regenerate(root);
+    expect(snapshotId(root)).toBe(before);
     edit(root, "design/hub-storage/authority.sql", (t) => `${t}\n`);
-    const next = refreshed(root, set);
-    expect(next.version).toBe(set.version + 1);
-    expect(staleFields(root, next)).toEqual([]);
+    regenerate(root);
+    expect(snapshotId(root)).not.toBe(before);
+  });
+
+  test("blocks a missing digest and an unrecorded decision edit", () => {
+    const root = inputsCopy();
+    const input = "design/hub-storage/authority.sql";
+    rmSync(join(root, DIGEST_DIR, `${input}.sha256`));
+    expect(problems(root)).toEqual([`input ${input}: digest missing`]);
+    regenerate(root);
+    editJson<InputSet>(root, INPUT_SET, (set) => {
+      set.$comment = "Changed decisions file";
+    });
+    expect(problems(root)).toEqual([`input ${INPUT_SET}: digest changed`]);
   });
 });
 
@@ -486,7 +440,6 @@ describe("freeze checks beyond the editable lists", () => {
         (input) => input.path !== "design/hub-protocol/catalog.md",
       );
     });
-    regenerate(root);
     expect(problems(root).join("\n")).toContain(
       "mandatory input design/hub-protocol/catalog.md is missing from the input set",
     );
@@ -498,7 +451,6 @@ describe("freeze checks beyond the editable lists", () => {
       set.inputs.push({
         path: "../../etc/passwd",
         role: "bad",
-        sha256: "0".repeat(64),
       });
     });
     expect(problems(root).join("\n")).toContain(
@@ -520,7 +472,7 @@ describe("freeze checks beyond the editable lists", () => {
         "--root",
         root,
       ],
-      { cwd: ROOT, env: fixtureEnv, stdout: "pipe", stderr: "pipe" },
+      { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
     );
     expectSpawnExit(run, 1);
     expect(run.stderr.toString()).toMatch(/not the input set shape/);
@@ -580,27 +532,6 @@ describe("freeze checks beyond the editable lists", () => {
     expect(problems(root).join("\n")).toContain(
       "event_record family approval: unknown reader OP-SRC-99",
     );
-  });
-
-  test("version advances only on change against the trusted base", () => {
-    const root = inputsCopy();
-    const base = readInputSet(root);
-    const unchanged = refreshed(root, base, base);
-    expect(unchanged.version).toBe(base.version);
-    expect(versionProblems(unchanged, base)).toEqual([]);
-    expect(
-      versionProblems({ ...unchanged, version: base.version + 1 }, base)[0],
-    ).toMatch(/version must be/);
-    const changed: InputSet = {
-      ...base,
-      requiredWorkflows: [...base.requiredWorkflows, "skill:extra"],
-    };
-    const next = refreshed(root, changed, base);
-    expect(next.version).toBe(base.version + 1);
-    expect(versionProblems(next, base)).toEqual([]);
-    expect(
-      versionProblems({ ...next, version: base.version }, base)[0],
-    ).toMatch(/version must be/);
   });
 
   test("the storage verifiers run again after a mutation", async () => {
@@ -779,7 +710,7 @@ describe("review page admission regressions", () => {
   });
 });
 
-describe("the trusted base of the input set", () => {
+describe("merging contract inputs", () => {
   const git = (cwd: string, ...args: string[]) => {
     const run = Bun.spawnSync(
       [
@@ -799,144 +730,32 @@ describe("the trusted base of the input set", () => {
     expectSpawnExit(run, 0);
     return run.stdout.toString().trim();
   };
-  const setText = (version: number, digest: string) =>
-    JSON.stringify({ version, aggregateDigest: digest.repeat(64) });
-
-  /** A default branch with no input set, a program branch holding version 1, and a head beyond it. */
-  function programRepo(): string {
-    const dir = mkdtempSync(join(tmpdir(), "jig-hub-base-"));
-    temps.push(dir);
-    mkdirSync(join(dir, "design/hub-protocol"), { recursive: true });
+  test("independent input refreshes merge in either order", () => {
+    const dir = inputsCopy();
     git(dir, "init", "--quiet");
-    writeFileSync(join(dir, "README.md"), "base\n");
-    git(dir, "add", "--force", "README.md");
-    git(dir, "commit", "--quiet", "-m", "default branch");
-    git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
-    git(
-      dir,
-      "symbolic-ref",
-      "refs/remotes/origin/HEAD",
-      "refs/remotes/origin/main",
-    );
-    writeFileSync(join(dir, INPUT_SET), setText(1, "a"));
-    git(dir, "add", "--force", INPUT_SET);
-    git(dir, "commit", "--quiet", "-m", "program branch");
-    git(dir, "update-ref", "refs/remotes/origin/hub-1.0", "HEAD");
-    writeFileSync(join(dir, INPUT_SET), setText(1, "b"));
-    git(dir, "add", "--force", INPUT_SET);
-    git(dir, "commit", "--quiet", "-m", "change");
-    return dir;
-  }
-
-  test.each(["BASE_BRANCH", "DRIVE_PR_BASE_BRANCH", "GITHUB_BASE_REF"])(
-    "%s cannot silently fall back to another branch",
-    (key) => {
-      const dir = programRepo();
-      expect(baseInputSet(dir, { [key]: "missing" })).toContain(
-        "origin/missing",
-      );
-    },
-  );
-
-  test.each(["", "0".repeat(40), "f".repeat(40), "HEAD"])(
-    "a push requires a readable pre-push tip (%s)",
-    (before) => {
-      const dir = programRepo();
-      const path = join(dir, "event.json");
-      writeFileSync(path, JSON.stringify({ before }));
-      const result = baseInputSet(dir, {
-        GITHUB_EVENT_NAME: "push",
-        GITHUB_EVENT_PATH: path,
+    git(dir, "add", ".");
+    git(dir, "commit", "-m", "Shared inputs");
+    const start = git(dir, "rev-parse", "HEAD");
+    for (const [branch, path] of [
+      ["host", "design/hub-protocol/schemas/host.schema.json"],
+      ["effects", "design/hub-protocol/schemas/effects.schema.json"],
+    ] as const) {
+      git(dir, "checkout", "-b", branch, start);
+      editJson<{ description?: string }>(dir, path, (schema) => {
+        schema.description = `Contract change on ${branch}`;
       });
-      expect(result).toContain("before");
-      if (before) expect(result).toContain(before);
-    },
-  );
-
-  test.each([
-    ["pull request", true],
-    ["push", true],
-    ["push", false],
-  ] as const)(
-    "%s uses the previous freeze when changed=%j",
-    (event, changed) => {
-      const dir = inputsCopy(false);
-      git(dir, "init", "--quiet");
-      git(dir, "commit", "--quiet", "--allow-empty", "-m", "default branch");
-      git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
-      editJson<InputSet>(dir, INPUT_SET, (set) => {
-        set.version = 2;
-      });
-      git(dir, "add", "--force", INPUT_SET);
-      git(dir, "commit", "--quiet", "-m", "program branch");
-      const before = git(dir, "rev-parse", "HEAD");
-      git(dir, "update-ref", "refs/remotes/origin/hub-1.0", "HEAD");
-      if (changed) edit(dir, "design/hub-protocol/catalog.md", (t) => `${t}\n`);
-      editJson<InputSet>(dir, INPUT_SET, (set) => {
-        set.version = 9;
-      });
-      git(dir, "commit", "--quiet", "-am", "change");
-      const env = {
-        ...fixtureEnv,
-        BASE_BRANCH: "main",
-        DRIVE_PR_BASE_BRANCH: "main",
-        GITHUB_BASE_REF: "hub-1.0",
-        GITHUB_EVENT_NAME: "pull_request",
-      };
-      if (event === "push") {
-        git(dir, "update-ref", "refs/remotes/origin/hub-1.0", "HEAD");
-        env.GITHUB_EVENT_NAME = "push";
-        env.GITHUB_EVENT_PATH = join(dir, "event.json");
-        writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify({ before }));
-      }
-      const run = (mode: string) =>
-        Bun.spawnSync(
-          [
-            process.execPath,
-            "tools/design/verify-hub-freeze.ts",
-            mode,
-            "--root",
-            dir,
-          ],
-          { cwd: ROOT, env, stdout: "pipe", stderr: "pipe" },
-        );
-      expectSpawnExit(run("--write"), 0);
-      expect(readInputSet(dir).version).toBe(changed ? 3 : 2);
-      expectSpawnExit(run("--check"), 0);
-    },
-  );
-
-  test("a change on a program branch is judged against that branch", () => {
-    const dir = programRepo();
-    expect(baseInputSet(dir, {})).toEqual({
-      version: 1,
-      aggregateDigest: "a".repeat(64),
-    });
-  });
-
-  test("a pull request run is judged against its named target alone", () => {
-    const dir = programRepo();
-    git(dir, "update-ref", "refs/remotes/origin/hub-2.0", "HEAD");
-    expect(baseInputSet(dir, { GITHUB_BASE_REF: "hub-1.0" })).toEqual({
-      version: 1,
-      aggregateDigest: "a".repeat(64),
-    });
-  });
-
-  test("a branch that only has a hub- name, or this checkout's own, is no base", () => {
-    const dir = programRepo();
-    git(dir, "update-ref", "refs/remotes/origin/hub-example", "HEAD");
-    git(dir, "update-ref", "refs/remotes/origin/hub-3.0", "HEAD");
-    git(dir, "checkout", "--quiet", "-b", "hub-3.0");
-    expect(baseInputSet(dir, {})).toEqual({
-      version: 1,
-      aggregateDigest: "a".repeat(64),
-    });
-  });
-
-  test("a change beyond the default branch alone is judged against it", () => {
-    const dir = programRepo();
-    git(dir, "update-ref", "-d", "refs/remotes/origin/hub-1.0");
-    expect(baseInputSet(dir, {})).toBeNull();
+      regenerate(dir);
+      git(dir, "add", ".");
+      git(dir, "commit", "-m", branch);
+    }
+    for (const [first, second] of [
+      ["host", "effects"],
+      ["effects", "host"],
+    ] as const) {
+      git(dir, "checkout", "--detach", first);
+      git(dir, "-c", "rerere.enabled=false", "merge", "--no-edit", second);
+      expect(problems(dir)).toEqual([]);
+      expectSpawnExit(freezeCheck(dir), 0);
+    }
   });
 });
