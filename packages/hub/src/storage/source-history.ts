@@ -34,7 +34,7 @@ function isKeptEvent(value: unknown): value is HistoryEvent {
 }
 
 /** Each event kept for a target, at its highest revision. */
-function keptEvents(
+export function keptEvents(
   tx: Queries,
   { partition, target }: SourceTarget,
   source: string,

@@ -29,7 +29,7 @@ const TOKEN_OPERATIONS = [
   "viewer.token.revoke",
 ] as const;
 
-function sessionOf({ principal }: HubRequest): ViewerSession {
+export function sessionOf({ principal }: HubRequest): ViewerSession {
   const session = "session" in principal ? principal.session : undefined;
   if (!session) throw new RequestRefusal("unauthorized");
   return session;

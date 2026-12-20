@@ -16,6 +16,7 @@ import {
 } from "./connector-disputes.ts";
 import { canonicalJson } from "./records.ts";
 import { historyOf } from "./source-history.ts";
+import { projectDisputedHistory } from "./source-projection.ts";
 import type { SourceObservation } from "./source.ts";
 
 type HistoryCheck = "consistent" | "missing-transition" | "disputed";
@@ -132,7 +133,6 @@ export function checkHistory(
   if (input.kind === "ci")
     return {
       effective: input,
-      disputed: false,
       record: (_newest: boolean) => undefined,
     };
   const merge = mergeClaim(tx, partition, target, input);
@@ -146,7 +146,6 @@ export function checkHistory(
     : input;
   return {
     effective,
-    disputed,
     /** `newest` says the report became the target's newest from its source. */
     record(newest: boolean) {
       if (check === "missing-transition")
@@ -161,6 +160,7 @@ export function checkHistory(
       if (!newest) return;
       restate(tx, partition, statedHistory(input));
       restate(tx, partition, statedMerge(target, input));
+      if (disputed) projectDisputedHistory(tx, recorded);
     },
   };
 }

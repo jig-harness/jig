@@ -22,7 +22,6 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
-import { projectDisputedHistory } from "./source-projection.ts";
 import {
   comparePriorObservation,
   type SourceObservation,
@@ -142,7 +141,6 @@ function applyObservations(
     if (!recordObservationHistory(tx, member))
       throw new HubStorageError("invalid-input", "invalid connector history");
     if (!decision.changed) continue;
-    if (history.disputed) projectDisputedHistory(tx, member);
     assignments.push(readRevision(tx, member));
     if (member.input.kind === "forge")
       releaseSupersededPages(tx, partition, member.input.observation);

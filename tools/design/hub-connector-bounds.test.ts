@@ -207,6 +207,8 @@ test("one credential's incomplete snapshots of a pull stop growing in rows and b
   });
 }, 60_000);
 
+// Filling the partition bound takes thousands of reports, about half a minute on
+// a healthy CI runner and over twice that on a slow one.
 test("one credential's pages across pulls stay within the partition bound", () => {
   withStore(({ save, retained, events }) => {
     const [first, last] = historyPages(1, { prNumber: 999 });
@@ -250,7 +252,7 @@ test("one credential's pages across pulls stay within the partition bound", () =
     expect(save([last], "other").ok).toBe(true);
     expect(events()).toEqual([[10], [12]]);
   });
-}, 60_000);
+}, 180_000);
 
 test("past the bound the least recently received snapshots are dropped", () => {
   withStore(({ save, retained, events }) => {
