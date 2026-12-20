@@ -131,6 +131,8 @@ async function openWorld() {
 test("Work accepts a desktop decision and the signed host feed leads to one exact push and draft", async () => {
   await using world = await openWorld();
   await using scratch = publisherScratch();
+  const baseBranch = "hub-1.0";
+  scratch.remote.git("push", "origin", `HEAD:refs/heads/${baseBranch}`);
   const { host, enrollment } = world;
   const reported = Promise.withResolvers<void>();
   const wake = Promise.withResolvers<void>();
@@ -161,7 +163,7 @@ test("Work accepts a desktop decision and the signed host feed leads to one exac
         try {
           return await api.consume(request);
         } finally {
-          expect(scratch.remote.branches()).toEqual(["main"]);
+          expect(scratch.remote.branches()).toEqual([baseBranch, "main"]);
           const fresh = await world.decide({
             ...approval,
             idempotencyKey: "fresh-decision",
@@ -193,9 +195,11 @@ test("Work accepts a desktop decision and the signed host feed leads to one exac
       if (result.resultKind === "proposal") reported.resolve();
     },
   });
-  const publish = publisher.publish(
-    scratch.request(scratch.propose(scratch.patch())),
-  );
+  const request = scratch.request(scratch.propose(scratch.patch()));
+  const publish = publisher.publish({
+    ...request,
+    claim: { ...request.claim, baseBranch },
+  });
   try {
     await Promise.race([
       reported.promise,
@@ -212,7 +216,7 @@ test("Work accepts a desktop decision and the signed host feed leads to one exac
       files: ["README.md"],
     });
     expect(preview.diff).toContain("+two");
-    expect(scratch.remote.branches()).toEqual(["main"]);
+    expect(scratch.remote.branches()).toEqual([baseBranch, "main"]);
     const approval = {
       workId: WORK,
       attempt: 1,
@@ -275,7 +279,12 @@ test("Work accepts a desktop decision and the signed host feed leads to one exac
     expect(await publish).toEqual({ state: "published", pullRequest: 41 });
     expect(scratch.remote.show("rev-parse", BRANCH)).toBe(preview.commit);
     expect(scratch.forge.pulls).toMatchObject([
-      { title: preview.title, body: preview.body, draft: true },
+      {
+        title: preview.title,
+        body: preview.body,
+        draft: true,
+        base: baseBranch,
+      },
     ]);
     expect(await world.show()).toMatchObject({
       canApprove: false,

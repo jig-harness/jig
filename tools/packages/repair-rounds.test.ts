@@ -468,3 +468,40 @@ test.skipIf(isSkipped)(
   },
   SLOW,
 );
+
+test.skipIf(isSkipped)(
+  "a retarget after repair approval was requested stops the push and replies",
+  async () => {
+    await withPull(
+      async (world, serve) => {
+        const { forge, review } = world;
+        await serve(async () => {
+          review.open("PRRT_retargeted", "Please update the wording.");
+          review.check("SUCCESS");
+          planAnswer(world, "PRRT_retargeted", "Updated.", {
+            text: "Repaired.\n",
+          });
+          await world.tell();
+          const approval = await world.waiting(PULL, "approval");
+          const before = forge.head(BRANCH);
+          const [pull] = forge.pulls;
+          expect(pull?.base).toBe("hub-1.0");
+          Object.assign(pull ?? {}, { base: "main" });
+          // The forge changes the destination before the Hub sees a delivery.
+          world.approve(approval);
+          const finished = await world.event("finished", PULL);
+          expect(finished).toMatchObject({
+            state: "failed",
+            reason: expect.stringContaining("no longer uses the recorded base"),
+          });
+          expect(forge.head(BRANCH)).toBe(before);
+          expect(forge.pushes).toBe(1);
+          expect(review.replies()).toMatchObject([{ replies: [] }]);
+        });
+      },
+      {},
+      "hub-1.0",
+    );
+  },
+  SLOW,
+);

@@ -205,7 +205,7 @@ export function gitRepository(
       }
     },
 
-    /** Read protection from the fetched default branch. */
+    /** Read protection from the fetched base branch. */
     async publicationPolicy() {
       const config = await git(["show", `${BASE}:.config/jig.yaml`]);
       return config.code === 0 ? config.stdout : undefined;
