@@ -646,14 +646,7 @@ jobs:
           : "${JIG_HUB_POSTGRES_TEST_URL:?the PostgreSQL setup step gave no URL}"
           report="$RUNNER_TEMP/hub-retry.xml"
           bun test ./tools/packages/hub-retry.test.ts --reporter junit --reporter-outfile "$report"
-          bun -e '
-            import { junitCounts } from "./tools/packages/task.ts";
-            const { tests, skipped, failed } = junitCounts(await Bun.file(process.argv[1]).text());
-            if (tests < 14 || skipped || failed) {
-              console.error(`Expected at least 14 PostgreSQL retry cases and every case to pass. Found ${tests}, skipped ${skipped}, failed ${failed}.`);
-              process.exit(1);
-            }
-          ' "$report"
+          bun tools/packages/hub-retry-cases.ts "$report"
       # Its own step, so a failed walkthrough does not skip it. These cases run
       # against the same server, each in a database of its own.
       - name: Run the Hub's start from its checkpoint on PostgreSQL

@@ -6,6 +6,13 @@ import { signedBy } from "./hub-enrollment-fixture.ts";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import {
+  retryAfter,
+  retryProof,
+  retryPublication,
+  retryRefuses,
+  retryWithLabel,
+} from "./hub-retry-cases.ts";
+import {
   opened,
   openLedger,
   PATCH,
@@ -211,100 +218,94 @@ async function changeIssue(offers: Offers, fields: Record<string, unknown>) {
 }
 
 for (const outcome of ["failed", "refused", "aborted"] as const) {
-  postgres(
-    `retry after ${outcome} survives Hub restart and grants just attempt two`,
-    async () => {
-      await using offers = await openOffers();
-      const first = await openAttempt(offers);
-      expect(await end(offers, first, outcome)).toMatchObject({ ok: true });
-      const { hub, feed } = offers;
-      const { write } = await signIn(hub);
-      if (outcome === "refused") {
-        const current = hub.hub.workItem(WORK_ID, [String(REPO_ID)]);
-        const release = await ask(
-          hub,
-          "auth",
-          "/feed/requests/release",
-          write,
-          frame("work.release", {
-            workId: WORK_ID,
-            idempotencyKey: "release-refusal",
-            expectedEvidenceRevision: current?.order?.evidenceRevision,
-          }),
-        );
-        expect(release.status).toBe(200);
-      }
-      await expect(offers.dispatch()).rejects.toMatchObject({
-        code: "attempts-exhausted",
-      });
-      const keys = ["retry", "second-press"];
-      const results = await Promise.all(
-        keys.map((key) => retry(offers, write, key, "auth")),
-      );
-      const accepted = results.find(({ status }) => status === 200);
-      const duplicate = results.find(({ status }) => status !== 200);
-      expect(accepted).toMatchObject({
-        status: 200,
-        payload: { state: "recorded", requestRevision: 1 },
-      });
-      assert(accepted);
-      const key = keys[results.indexOf(accepted)];
-      const replayed = await retry(offers, write, key, "auth");
-      expect(replayed).toEqual(accepted);
-      expect(duplicate).toEqual(refused(409, "budget-exhausted"));
-
-      await offers.dispatch();
-      await hub.restart(Number(new URL(hub.pin.hubUrl).port));
-      const second = await feed.poll(null);
-      const next = await claimFromListener(offers, second);
-      expect(next.attempt).toBe(2);
-      await checkBranch(offers, next);
-      expect(
-        await end(offers, second, "failed", next.attempt, next.leaseId),
-      ).toMatchObject({ ok: true });
-      expect(
-        hub.hub.workItem(WORK_ID, [String(REPO_ID)])?.order?.remaining,
-      ).toBe(0);
-      expect((await feed.poll(null)).events).toEqual([]);
-    },
-  );
-}
-
-postgres(
-  "a retry and a label delivery share the automatic offer and claim",
-  async () => {
+  postgres(retryAfter[outcome], async () => {
     await using offers = await openOffers();
     const first = await openAttempt(offers);
-    expect(await end(offers, first, "failed")).toMatchObject({ ok: true });
-    const headers = await browser(offers.hub);
-    const pickups = createPickups({
-      storage: offers.hub.hub,
-      clock: { wallMs: offers.scratch.clock.now, sleep: async () => "elapsed" },
-      source: offers.source,
-      inTurn: offers.inTurn,
-      label,
-      random: randomBytes,
+    expect(await end(offers, first, outcome)).toMatchObject({ ok: true });
+    const { hub, feed } = offers;
+    const { write } = await signIn(hub);
+    if (outcome === "refused") {
+      const current = hub.hub.workItem(WORK_ID, [String(REPO_ID)]);
+      const release = await ask(
+        hub,
+        "auth",
+        "/feed/requests/release",
+        write,
+        frame("work.release", {
+          workId: WORK_ID,
+          idempotencyKey: "release-refusal",
+          expectedEvidenceRevision: current?.order?.evidenceRevision,
+        }),
+      );
+      expect(release.status).toBe(200);
+    }
+    await expect(offers.dispatch()).rejects.toMatchObject({
+      code: "attempts-exhausted",
     });
-    const [accepted] = await Promise.all([
-      retry(offers, headers),
-      changeIssue(offers, { labels: list([{ name: label }]) }),
-      pickups.evaluate(AbortSignal.timeout(5_000)),
-    ]);
-    expect(accepted.status).toBe(200);
-    await pickups.evaluate(AbortSignal.timeout(5_000));
-    const second = await offers.feed.poll(null);
-    expect(second.events).toHaveLength(1);
-    expect(await claim(offers, second, "2".repeat(32))).toMatchObject({
-      ok: true,
-      value: { attempt: 2 },
+    const keys = ["retry", "second-press"];
+    const results = await Promise.all(
+      keys.map((key) => retry(offers, write, key, "auth")),
+    );
+    const accepted = results.find(({ status }) => status === 200);
+    const duplicate = results.find(({ status }) => status !== 200);
+    expect(accepted).toMatchObject({
+      status: 200,
+      payload: { state: "recorded", requestRevision: 1 },
     });
-    await pickups.evaluate(AbortSignal.timeout(5_000));
-    expect((await offers.feed.poll(null)).events).toEqual([]);
-  },
-);
+    assert(accepted);
+    const key = keys[results.indexOf(accepted)];
+    const replayed = await retry(offers, write, key, "auth");
+    expect(replayed).toEqual(accepted);
+    expect(duplicate).toEqual(refused(409, "budget-exhausted"));
+
+    await offers.dispatch();
+    await hub.restart(Number(new URL(hub.pin.hubUrl).port));
+    const second = await feed.poll(null);
+    const next = await claimFromListener(offers, second);
+    expect(next.attempt).toBe(2);
+    await checkBranch(offers, next);
+    expect(
+      await end(offers, second, "failed", next.attempt, next.leaseId),
+    ).toMatchObject({ ok: true });
+    expect(hub.hub.workItem(WORK_ID, [String(REPO_ID)])?.order?.remaining).toBe(
+      0,
+    );
+    expect((await feed.poll(null)).events).toEqual([]);
+  });
+}
+
+postgres(retryWithLabel, async () => {
+  await using offers = await openOffers();
+  const first = await openAttempt(offers);
+  expect(await end(offers, first, "failed")).toMatchObject({ ok: true });
+  const headers = await browser(offers.hub);
+  const pickups = createPickups({
+    storage: offers.hub.hub,
+    clock: { wallMs: offers.scratch.clock.now, sleep: async () => "elapsed" },
+    source: offers.source,
+    inTurn: offers.inTurn,
+    label,
+    random: randomBytes,
+  });
+  const [accepted] = await Promise.all([
+    retry(offers, headers),
+    changeIssue(offers, { labels: list([{ name: label }]) }),
+    pickups.evaluate(AbortSignal.timeout(5_000)),
+  ]);
+  expect(accepted.status).toBe(200);
+  await pickups.evaluate(AbortSignal.timeout(5_000));
+  const second = await offers.feed.poll(null);
+  expect(second.events).toHaveLength(1);
+  expect(await claim(offers, second, "2".repeat(32))).toMatchObject({
+    ok: true,
+    value: { attempt: 2 },
+  });
+  await pickups.evaluate(AbortSignal.timeout(5_000));
+  expect((await offers.feed.poll(null)).events).toEqual([]);
+});
 
 for (const obstacle of ["running", "closed", "hold", "stop"] as const) {
-  postgres(`retry refuses ${obstacle} work with a reason`, async () => {
+  postgres(retryRefuses[obstacle], async () => {
     await using offers = await openOffers();
     const first = await openAttempt(offers);
     if (obstacle !== "running")
@@ -324,28 +325,25 @@ for (const obstacle of ["running", "closed", "hold", "stop"] as const) {
   });
 }
 
-postgres(
-  "retry checks authentication, browser proof, grant and evidence",
-  async () => {
-    await using offers = await openOffers();
-    const first = await openAttempt(offers, ["work.read"]);
-    expect(await end(offers, first, "failed")).toMatchObject({ ok: true });
-    expect(await retry(offers, {})).toEqual(refused(401, "unauthorized"));
-    expect(await retry(offers, asAlice)).toEqual(refused(403, "csrf-failed"));
-    expect(await retry(offers, await browser(offers.hub))).toEqual(
-      refused(403, "outside-scope"),
-    );
-    await offers.hub.admin.allowViewer({ ...terms, repositories: [REPO] });
-    const headers = await browser(offers.hub);
-    expect(await retry(offers, headers, "retry", "feed", 999)).toEqual(
-      refused(409, "stale-revision"),
-    );
-    expect((await retry(offers, headers)).status).toBe(200);
-    expect(await retry(offers, headers, "retry", "feed", 999)).toEqual(
-      refused(409, "key-reused"),
-    );
-  },
-);
+postgres(retryProof, async () => {
+  await using offers = await openOffers();
+  const first = await openAttempt(offers, ["work.read"]);
+  expect(await end(offers, first, "failed")).toMatchObject({ ok: true });
+  expect(await retry(offers, {})).toEqual(refused(401, "unauthorized"));
+  expect(await retry(offers, asAlice)).toEqual(refused(403, "csrf-failed"));
+  expect(await retry(offers, await browser(offers.hub))).toEqual(
+    refused(403, "outside-scope"),
+  );
+  await offers.hub.admin.allowViewer({ ...terms, repositories: [REPO] });
+  const headers = await browser(offers.hub);
+  expect(await retry(offers, headers, "retry", "feed", 999)).toEqual(
+    refused(409, "stale-revision"),
+  );
+  expect((await retry(offers, headers)).status).toBe(200);
+  expect(await retry(offers, headers, "retry", "feed", 999)).toEqual(
+    refused(409, "key-reused"),
+  );
+});
 
 async function publish(offers: Offers, served: Served, uncertain: boolean) {
   const { hub, scratch, host } = offers;
@@ -464,93 +462,86 @@ for (const state of [
   "closed",
   "merged-after-offer",
 ] as const) {
-  postgres(
-    `retry checks ${state} publication before restoring the attempt budget`,
-    async () => {
-      await using offers = await openOffers();
-      const first = await openAttempt(offers);
-      await publish(offers, first, state === "uncertain");
-      expect(
-        await end(
-          offers,
-          first,
-          state === "uncertain" ? "failed" : "completed",
-        ),
-      ).toMatchObject({ ok: true });
-      const headers = await browser(offers.hub);
-      if (state !== "uncertain") {
-        expect(await retry(offers, headers)).toMatchObject({
-          status: 409,
-          payload: { reason: expect.stringMatching(/pull request/) },
-        });
-        await observePull(
-          offers,
-          state === "merged-after-offer" ? "closed" : state,
-        );
-      }
-      const answer = await retry(offers, headers);
-      if (state !== "closed" && state !== "merged-after-offer") {
-        expect(answer).toMatchObject({
-          status: 409,
-          payload: {
-            reason: expect.stringMatching(
-              state === "uncertain" ? /unsettled/ : /pull request/,
-            ),
-          },
-        });
-        expect(
-          offers.hub.hub.workItem(WORK_ID, [String(REPO_ID)])?.order?.remaining,
-        ).toBe(0);
-        return;
-      }
-      expect(answer.status).toBe(200);
-      const retryOffer = await offers.dispatch();
-      const served = await offers.feed.poll(null);
-      const partition = repoPartition(FORGE, String(REPO_ID));
-      expect(
-        await offers.hub.hub.recordWebhookDelivery({
-          partition,
-          target: '["pull",7]',
-          authenticatedIdentity: "pull-reopened",
-          bodyDigest: `sha256:${"f".repeat(64)}`,
-          receivedAtMs: offers.scratch.clock.now(),
-        }),
-      ).toMatchObject({ ok: true });
-
-      offers.reads.answer("JigIssue", ({ variables }) =>
-        issueAnswer({ number: variables.number }),
+  postgres(retryPublication[state], async () => {
+    await using offers = await openOffers();
+    const first = await openAttempt(offers);
+    await publish(offers, first, state === "uncertain");
+    expect(
+      await end(offers, first, state === "uncertain" ? "failed" : "completed"),
+    ).toMatchObject({ ok: true });
+    const headers = await browser(offers.hub);
+    if (state !== "uncertain") {
+      expect(await retry(offers, headers)).toMatchObject({
+        status: 409,
+        payload: { reason: expect.stringMatching(/pull request/) },
+      });
+      await observePull(
+        offers,
+        state === "merged-after-offer" ? "closed" : state,
       );
-      const later = await offers.dispatch({ repo: REPO, number: "13" });
-      const suspended = await offers.feed.poll(null);
-      expect(suspended.events).toEqual([]);
+    }
+    const answer = await retry(offers, headers);
+    if (state !== "closed" && state !== "merged-after-offer") {
+      expect(answer).toMatchObject({
+        status: 409,
+        payload: {
+          reason: expect.stringMatching(
+            state === "uncertain" ? /unsettled/ : /pull request/,
+          ),
+        },
+      });
+      expect(
+        offers.hub.hub.workItem(WORK_ID, [String(REPO_ID)])?.order?.remaining,
+      ).toBe(0);
+      return;
+    }
+    expect(answer.status).toBe(200);
+    const retryOffer = await offers.dispatch();
+    const served = await offers.feed.poll(null);
+    const partition = repoPartition(FORGE, String(REPO_ID));
+    expect(
+      await offers.hub.hub.recordWebhookDelivery({
+        partition,
+        target: '["pull",7]',
+        authenticatedIdentity: "pull-reopened",
+        bodyDigest: `sha256:${"f".repeat(64)}`,
+        receivedAtMs: offers.scratch.clock.now(),
+      }),
+    ).toMatchObject({ ok: true });
+
+    offers.reads.answer("JigIssue", ({ variables }) =>
+      issueAnswer({ number: variables.number }),
+    );
+    const later = await offers.dispatch({ repo: REPO, number: "13" });
+    const suspended = await offers.feed.poll(null);
+    expect(suspended.events).toEqual([]);
+    expect(await askForClaim(offers, served)).toMatchObject({
+      status: 409,
+      payload: { code: "offer-expired" },
+    });
+
+    if (state === "merged-after-offer") {
+      await observePull(offers, "merged");
+      const remaining = await offers.feed.poll(suspended.cursor, {
+        maxEvents: 1,
+      });
+      expect(
+        remaining.events.map(
+          ({ kind, payload }) => kind === "work.offered" && payload.offerId,
+        ),
+      ).toEqual([later.offerId]);
       expect(await askForClaim(offers, served)).toMatchObject({
         status: 409,
-        payload: { code: "offer-expired" },
       });
-
-      if (state === "merged-after-offer") {
-        await observePull(offers, "merged");
-        const remaining = await offers.feed.poll(suspended.cursor, {
-          maxEvents: 1,
-        });
-        expect(
-          remaining.events.map(
-            ({ kind, payload }) => kind === "work.offered" && payload.offerId,
-          ),
-        ).toEqual([later.offerId]);
-        expect(await askForClaim(offers, served)).toMatchObject({
-          status: 409,
-        });
-      } else {
-        await observePull(offers, "closed");
-        const resumed = await offers.feed.poll(suspended.cursor);
-        expect(
-          resumed.events.map(
-            ({ kind, payload }) => kind === "work.offered" && payload.offerId,
-          ),
-        ).toEqual([retryOffer.offerId, later.offerId]);
-        expect((await claimFromListener(offers, resumed)).attempt).toBe(2);
-      }
-    },
-  );
+    } else {
+      await observePull(offers, "closed");
+      const resumed = await offers.feed.poll(suspended.cursor);
+      expect(
+        resumed.events.map(
+          ({ kind, payload }) => kind === "work.offered" && payload.offerId,
+        ),
+      ).toEqual([retryOffer.offerId, later.offerId]);
+      expect((await claimFromListener(offers, resumed)).attempt).toBe(2);
+    }
+  });
 }

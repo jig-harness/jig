@@ -21,6 +21,7 @@ import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { repoFiles } from "../lib/files.ts";
 import { isRecord } from "../lib/record.ts";
 import { load } from "../lib/vendor/js-yaml.mjs";
+import { requiredRetryCases } from "../tools/packages/hub-retry-cases.ts";
 import { planChange, validDocument } from "./change-areas.ts";
 import { gateRun, SKIP_PACKAGES_ENV } from "./gates.ts";
 import { fileReader, runnableTests } from "./test-reach.ts";
@@ -471,31 +472,25 @@ test("the retry PostgreSQL gate rejects a missing, skipped or failed case", () =
   const run = retry?.run ?? "";
   expect(run).toContain('"${JIG_HUB_POSTGRES_TEST_URL:?');
   expect(run).toContain("./tools/packages/hub-retry.test.ts");
-  const check = run.slice(run.indexOf("bun -e "));
-  expect(check).toStartWith("bun -e ");
-  for (const [passed, skipped, failed, status] of [
-    [14, 0, 0, 0],
-    [13, 0, 0, 1],
-    [14, 1, 0, 1],
-    [14, 0, 1, 1],
+  const command = 'bun tools/packages/hub-retry-cases.ts "$report"';
+  expect(run.split("\n")).toContain(command);
+  const check = run.slice(run.indexOf(command));
+  const passed = requiredRetryCases.map(
+    (name) => `<testcase classname="retry" name="${name}"/>`,
+  );
+  for (const [cases, status] of [
+    [passed, 0],
+    [passed.slice(1), 1],
+    [
+      [...passed.slice(1), '<testcase classname="retry" name="extra case"/>'],
+      1,
+    ],
+    [[...passed, '<testcase classname="retry"><skipped/></testcase>'], 1],
+    [[...passed, '<testcase classname="retry"><failure/></testcase>'], 1],
   ] as const) {
     const dir = mkdtempSync(join(tmpdir(), "jig-hub-retry-"));
     try {
       const report = join(dir, "hub-retry.xml");
-      const cases = [
-        ...Array.from(
-          { length: passed },
-          () => '<testcase classname="retry"/>',
-        ),
-        ...Array.from(
-          { length: skipped },
-          () => '<testcase classname="retry"><skipped/></testcase>',
-        ),
-        ...Array.from(
-          { length: failed },
-          () => '<testcase classname="retry"><failure/></testcase>',
-        ),
-      ];
       writeFileSync(report, `<testsuite>${cases.join("")}</testsuite>`);
       const result = Bun.spawnSync(["bash", "-e", "-c", check], {
         cwd: ROOT,
