@@ -116,9 +116,21 @@ function passOn(
       answered.pipe(reply);
     },
   );
-  outgoing.on("error", () => answer(reply, 502, "The Hub does not answer."));
+  // The Hub can hold a change poll for 40 seconds. Bound the total time
+  // even when an upstream connection accepts the request and stops responding.
+  const timeoutMs = PAGE.has(path) ? 5_000 : 45_000;
+  const timer = setTimeout(() => {
+    answer(reply, 504, "The Hub took too long to answer.");
+    outgoing.destroy();
+  }, timeoutMs);
+  outgoing.on("error", () => {
+    if (!reply.writableEnded) answer(reply, 502, "The Hub does not answer.");
+  });
   // A page that went away must not leave its long poll waiting in the Hub.
-  reply.on("close", () => outgoing.destroy());
+  reply.on("close", () => {
+    clearTimeout(timer);
+    outgoing.destroy();
+  });
   incoming.pipe(outgoing);
 }
 
