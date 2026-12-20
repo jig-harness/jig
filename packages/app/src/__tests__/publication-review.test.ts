@@ -90,3 +90,27 @@ test("an item passed on the way to another is not asked for", async () => {
   expect(asked).toEqual(["third"]);
   view.dispose();
 });
+
+test("a recorded Publish does not send the person to a computer", async () => {
+  const content = {
+    commit: "a".repeat(40),
+    title: "Say two",
+    body: "",
+    files: ["README.md"],
+    protectedFiles: ["README.md"],
+  };
+  const digest = `sha256:${createHash("sha256").update(publicationPreviewBytes(content)).digest("hex")}`;
+  const view = new PublicationReview({
+    publication: async () => ({
+      preview: { ...content, digest },
+      attempt: 1,
+      canApprove: false,
+      canWithdraw: true,
+    }),
+  } as unknown as LiveViewer);
+  view.update(live, { section: "work" }, "issue:github.com:12345:7");
+  await until(() => view.root.querySelector(".publication-result") !== null);
+  expect(view.root.textContent).not.toContain("Use a computer");
+  expect(view.root.querySelector("button")).toBeNull();
+  view.dispose();
+});

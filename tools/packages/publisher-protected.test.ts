@@ -153,3 +153,21 @@ test("a base branch without a policy protects every file", async () => {
   await using host = publisherScratch();
   await waitsForApproval(host, host.request(host.propose(host.patch())));
 });
+
+test("a file the base branch protects after preparation is not pushed unasked", async () => {
+  await using host = publisherScratch();
+  const request = withPolicy(host, protecting(""));
+  const publisher = host.start({
+    report(result) {
+      host.reports.push(result);
+      if (result.resultKind === "proposal") {
+        host.remote.commit(POLICY, protecting("README.md"));
+        host.remote.git("push", "--quiet", "origin", "main");
+      }
+      return Promise.resolve();
+    },
+  });
+  expect(await publisher.publish(request)).toMatchObject({ state: "person" });
+  expect(host.remote.branches()).not.toContain(BRANCH);
+  expect(host.effects.handOvers).toEqual([]);
+});

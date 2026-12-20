@@ -18,7 +18,7 @@ import type {
   ThreadTarget,
 } from "./effects.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
-import { previewOf, protectedPaths } from "./dashboard-preview.ts";
+import { previewOf, protectedPaths, unguarded } from "./dashboard-preview.ts";
 import {
   makeWrite,
   prepareFollowup,
@@ -626,9 +626,10 @@ export function createPublisher(options: PublisherOptions) {
           if (publicationDecisionId)
             await requireRoundComparison(prepared, baseSha, places(repo));
           else await checkRoundBase(request, prepared);
-        } else if (publicationDecisionId) {
+        } else if (publicationDecisionId)
           await checkApprovedBase(request, prepared);
-        }
+        else if (!asks(prepared) && settings.approval)
+          await unguarded(places(repo).git, prepared);
         return undefined;
       },
       async () => {

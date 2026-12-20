@@ -682,9 +682,9 @@ protected. `"approval": false` in the settings turns every wait off.
 Both commands take the dispatcher's directory as `--state` when it is not the default.
 
 From Work, a result that waits lists the protected paths it changes and one
-**Publish** button, which asks the host to publish that result. The change
-itself is read in the pull request. The dashboard records who published it
-and when. You can also stop the attempt from Work. A press of **Publish**
+**Publish** button, which asks the host to publish that result. Before
+pressing it, read the commit with the command that `proposals` prints on the
+host. The dashboard records who published it and when. You can also stop the attempt from Work. A press of **Publish**
 expires after an hour and during a restore. A network interruption can delay delivery until the same
 dispatcher reconnects. Restarting the dispatcher ends its waiting attempt.
 

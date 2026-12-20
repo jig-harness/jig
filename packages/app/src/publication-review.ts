@@ -243,7 +243,8 @@ export class PublicationReview {
   ) {
     const group = h("div", "publication-result", ...protectedList(preview));
     if (!status.canApprove) {
-      if (preview.protectedFiles.length)
+      // After a press of Publish the Hub offers no second one, on any device.
+      if (preview.protectedFiles.length && !status.canWithdraw)
         group.append(h("p", "", "Use a computer to publish protected paths."));
       return group;
     }

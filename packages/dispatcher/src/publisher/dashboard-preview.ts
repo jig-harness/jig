@@ -1,6 +1,8 @@
 import type { PublicationPreview } from "@jig/protocol/contract";
 import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
 import { digestOf } from "./proposal.ts";
+import type { gitRepository } from "./git.ts";
+import { PublicationProblem } from "./problem.ts";
 import type { Prepared } from "./publications.ts";
 
 const alwaysProtected = [
@@ -44,6 +46,21 @@ export function protectedPaths(
   return paths.filter((path) =>
     [...alwaysProtected, ...settings].some((glob) => glob.match(path)),
   );
+}
+
+/** Refuse a pickup prepared with no protected file once its base branch, as
+ * it is now, protects one of them: nobody approved that. */
+export async function unguarded(
+  git: ReturnType<typeof gitRepository>,
+  { baseBranch, baseSha, files }: Prepared,
+) {
+  await git.prepare(baseBranch, baseSha);
+  const paths = files.map(({ path }) => path);
+  if (protectedPaths(paths, await git.publicationPolicy()).length > 0)
+    throw new PublicationProblem(
+      "person",
+      "The base branch protects a changed file since the proposal was prepared",
+    );
 }
 
 export function previewOf(

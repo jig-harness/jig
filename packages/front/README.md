@@ -133,7 +133,7 @@ themselves. An issue shows how far it is:
 | --- | --- |
 | Offered | The Hub offers the issue to a host. |
 | Running | A host works on it. **Stop attempt** and **Hold** ask the host to end the attempt. The row says `Stop requested` until the host confirms it or its lease ends, and `Stopped` after that. |
-| Approval | Only a result that changes a protected path waits for the owner of the host. Work lists those paths with a **Publish** button, and the row shows the command that publishes it on that host. |
+| Approval | A pickup waits for the owner of the host only when it changes a protected path; a repair round or follow-up always waits. Work lists the protected paths with a **Publish** button, and the row shows the command that publishes it on that host. |
 | Draft PR | The pull request is open, with a link to it. |
 
 While the page has no connection, for example after the computer slept, it dims
