@@ -93,7 +93,9 @@ host's join, so enroll hosts after it ends.
 
 Take a backup with the `backup` command. The Hub may keep serving. The command
 writes the committed state to a new file that only the service account can
-read, and refuses a file that exists. Store the file away from the Hub machine,
+read, and refuses a file that exists. First it rehearses the restore of that
+file, which reads every entry of the recovery log: a log that lost or changed
+an entry is found now, not when you need the backup. Store the file away from the Hub machine,
 and never beside the recovery log.
 
 ```sh

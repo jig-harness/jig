@@ -42,11 +42,10 @@ function verified<T>(
   );
 }
 
-/** Check that each partition agrees with its independent head. The listener
- * contract carries one checkpoint, so pin directory. */
-async function startupEvidence(
-  log: HostedRecoveryLog,
-  { fence }: RecoveredHubStorage,
+/** Check that each partition agrees with the independent head that the replay
+ * verified. The listener contract carries one checkpoint, so pin directory. */
+function startupEvidence(
+  { fence, anchorHeads }: RecoveredHubStorage,
   storage: ListenerStorageConfig,
 ) {
   const { schemaVersion, quarantineEndsAtMs, partitions } = checked(
@@ -67,10 +66,8 @@ async function startupEvidence(
       (local.digest === EMPTY_RECOVERY_CHECKPOINT.digest)
     )
       throw new Refusal("recovery-unsafe");
-    const { head } = verified(
-      await log.readTail({ ...fence, partition: p, localHead: local }),
-    );
-    if (head.seq !== local.seq || head.digest !== local.digest)
+    const head = anchorHeads.get(p);
+    if (!head || head.seq !== local.seq || head.digest !== local.digest)
       throw new Refusal("recovery-unsafe");
     if (p === "directory")
       recovery = {
@@ -129,12 +126,58 @@ export async function recoverAuthority(
     reported(await log.recordRun(authority.fence, null));
     return {
       authority,
-      ...(await startupEvidence(log, authority, storage)),
+      ...startupEvidence(authority, storage),
     };
   } catch (error) {
     authority[Symbol.dispose]();
     throw error;
   }
+}
+
+/** Refuse a database that `restore` could not open. This checks every entry of
+ * the log, and changes neither the log nor the database. */
+export async function rehearseRestore(
+  { log, coordinator }: RecoveryPorts,
+  storage: ListenerStorageConfig,
+) {
+  const expectedFence = verified(
+    await coordinator.readCoordinator(storage.instance.instanceId),
+  );
+  verified(
+    await rehearseRecovery(storage, {
+      log,
+      coordinator,
+      expectedFence,
+      reason: "restore",
+    }),
+  );
+}
+
+type Report = (kind: "deadline" | "database-error") => void;
+
+const reporting = (report: Report) => ({
+  onDiagnostic: ({ kind }: { kind: Parameters<Report>[0] }) => report(kind),
+});
+
+/** Rehearse a restore through the PostgreSQL log. */
+export async function connectRehearsal(
+  url: string,
+  readOperatorUrl: () => string,
+  storage: ListenerStorageConfig,
+  report: Report,
+) {
+  const options = reporting(report);
+  const log = checked("recovery-unavailable", () =>
+    openPostgresRecoveryLog(url, options),
+  );
+  await using _closeLog = { [Symbol.asyncDispose]: () => log.close() };
+  const coordinator = checked("recovery-unavailable", () =>
+    openPostgresRecoveryCoordinator(readOperatorUrl(), options),
+  );
+  await using _closeCoordinator = {
+    [Symbol.asyncDispose]: () => coordinator.close(),
+  };
+  await rehearseRestore({ log, coordinator }, storage);
 }
 
 /** Recover through the PostgreSQL log. The operator connection closes before
@@ -144,13 +187,10 @@ export async function connectRecovery(
   readOperatorUrl: () => string,
   storage: ListenerStorageConfig,
   clock: HubClock,
-  report: (kind: "deadline" | "database-error") => void,
+  report: Report,
   reason: Reason = "reconcile",
 ) {
-  const options = {
-    onDiagnostic: ({ kind }: { kind: "deadline" | "database-error" }) =>
-      report(kind),
-  };
+  const options = reporting(report);
   const log = checked("recovery-unavailable", () =>
     openPostgresRecoveryLog(url, options),
   );

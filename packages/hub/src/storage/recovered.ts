@@ -433,6 +433,8 @@ export async function recoverHubStorage(
       sign: writer.sign,
       ready: writer.ready,
       stop: writer.stop,
+      /** The head of each partition in the log, verified by the replay. */
+      anchorHeads: connection.anchorHeads,
       [Symbol.dispose]: writer[Symbol.dispose],
     }),
   );

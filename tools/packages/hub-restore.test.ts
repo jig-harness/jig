@@ -17,9 +17,13 @@ import {
   expectSpawnKilled,
 } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { createSystemClock } from "../../packages/hub/src/adapters/system-clock.ts";
-import { recoverAuthority } from "../../packages/hub/src/program/recovery.ts";
+import {
+  recoverAuthority,
+  rehearseRestore,
+} from "../../packages/hub/src/program/recovery.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import { openAlone } from "../../packages/hub/src/storage/alone.ts";
+import { writeBackup } from "../../packages/hub/src/storage/backup.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
 import { grant } from "../design/hub-storage-fixture.ts";
 import { hubFiles, type Step } from "./hub-restore-fixture.ts";
@@ -270,6 +274,48 @@ test("a backup of another installation is refused before the fence moves", () =>
   expect(mine.restore()).toEqual({ refused: "recovery-unsafe" });
   expect(mine.start()).toEqual(refused);
   expect(mine.coordinator()).toEqual(before);
+});
+
+// The database holds every decision, so only the log shows the damage. Found
+// later, a backup would be lost: no restore could replay over the hole.
+test.each([
+  ["lost", "DELETE FROM recovery_entry WHERE seq=1"],
+  ["changed", "UPDATE recovery_entry SET op_id='other' WHERE seq=1"],
+  [
+    "emptied",
+    `UPDATE recovery_payload SET bytes=x'00' WHERE digest=
+      (SELECT payload_digest FROM recovery_entry WHERE seq=1)`,
+  ],
+])("a log with a %s old entry refuses every command", (_damage, damage) => {
+  using hub = installation();
+  hub.start("decide", "backup", "decide", "decide");
+  {
+    using anchor = new Database(hubFiles(hub.dir).anchor);
+    expect(anchor.run(damage).changes).toBe(1);
+  }
+  const before = hub.coordinator();
+  const unsafe = { refused: "recovery-unsafe" };
+  expect(hub.start()).toEqual(unsafe);
+  expect(hub.restore()).toEqual(unsafe);
+  hub.put("new");
+  expect(hub.restore()).toEqual(unsafe);
+  expect(hub.coordinator()).toEqual(before);
+});
+
+test("a backup that the log could not restore is not written", async () => {
+  using hub = installation();
+  hub.start("decide", "decide");
+  {
+    using anchor = new Database(hubFiles(hub.dir).anchor);
+    anchor.run("DELETE FROM recovery_entry WHERE seq=1");
+  }
+  using port = openLocalRecoveryAnchor(hubFiles(hub.dir).anchor);
+  await expect(
+    writeBackup(hub.storage, hub.backup, (copy) =>
+      rehearseRestore({ log: port, coordinator: port }, copy),
+    ),
+  ).rejects.toThrow("recovery-unsafe");
+  expect(readdirSync(hub.dir).filter((f) => /backup/.test(f))).toEqual([]);
 });
 
 test("a lost database is rebuilt from the recovery log", () => {

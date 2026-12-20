@@ -295,6 +295,7 @@ async function collectReplay(
   localPosition: SerialPosition,
 ) {
   const missing = [];
+  const anchorHeads = new Map<string, RecoveryCheckpoint>();
   let latest: SerialPosition = { serial: 0, opId: null };
   const seenSerials = new Set<number>();
   for (const position of heads) {
@@ -313,6 +314,7 @@ async function collectReplay(
       tail.entries,
       tail.head,
     );
+    anchorHeads.set(position.partition, tail.head);
     const verified = verifyLocalEntry(position, tail.localEntry, seenSerials);
     if (verified && verified.serial > latest.serial) latest = verified;
     for (const entry of tail.entries)
@@ -326,7 +328,7 @@ async function collectReplay(
     latest.opId !== localPosition.opId
   )
     throw new RecoveryStopped("checkpoint-mismatch");
-  return missing;
+  return { missing, anchorHeads };
 }
 
 /** Compare the local positions with the independent log and list, in order,
@@ -351,7 +353,13 @@ async function planReplay(
     Number(local.position?.epoch ?? 0) < fence.recoveryEpoch
   )
     throw new RecoveryStopped("restore-required");
-  const missing = await collectReplay(log, fence, current, heads, start);
+  const { missing, anchorHeads } = await collectReplay(
+    log,
+    fence,
+    current,
+    heads,
+    start,
+  );
   // A coordinator stops at its first unconfirmed commit, so its own database
   // misses at most one decision or one added partition. A longer gap is an
   // older copy, which needs the epoch advance and quarantine of a restore.
@@ -367,7 +375,12 @@ async function planReplay(
       throw new RecoveryStopped("history-gap");
     position = { serial: decided.serial, opId: entry.opId };
   }
-  return { adopted, entries: missing.map(({ entry }) => entry), position };
+  return {
+    adopted,
+    entries: missing.map(({ entry }) => entry),
+    position,
+    anchorHeads,
+  };
 }
 
 async function replay(
@@ -377,7 +390,7 @@ async function replay(
   fence: RecoveryFence,
   reason: HubRecoveryOptions["reason"],
 ) {
-  const { adopted, entries, position } = await planReplay(
+  const { adopted, entries, position, anchorHeads } = await planReplay(
     log,
     fence,
     reason,
@@ -393,7 +406,7 @@ async function replay(
   db.run(sql`INSERT INTO recovery_position (singleton,fence,epoch,serial,op_id)
     VALUES (1,${fence.coordinatorFenceToken},${fence.recoveryEpoch},${position.serial},${position.opId})
     ON CONFLICT(singleton) DO UPDATE SET fence=excluded.fence,epoch=excluded.epoch,serial=excluded.serial,op_id=excluded.op_id`);
-  return rows;
+  return { rows, anchorHeads };
 }
 
 export function diagnose(
@@ -464,7 +477,13 @@ export async function recoverDatabase(
       files.main,
     );
     sqlite.run("BEGIN IMMEDIATE");
-    const rows = await replay(sqlite, db, options.log, fence, options.reason);
+    const { rows, anchorHeads } = await replay(
+      sqlite,
+      db,
+      options.log,
+      fence,
+      options.reason,
+    );
     // Provisioning records no deadline, so zero marks a Hub's first start. It
     // holds admissions from then, as a restore does.
     const fresh = first<{ found: bigint }>(
@@ -499,6 +518,7 @@ export async function recoverDatabase(
       fence,
       capture,
       run,
+      anchorHeads,
     });
   } catch (error) {
     diagnose(options.onFailure, error);

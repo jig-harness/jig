@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { SQL } from "bun";
 import { Database } from "bun:sqlite";
 import {
   chmodSync,
@@ -517,6 +518,21 @@ test.skipIf(!postgres)(
           Temporal.Now.instant().epochMilliseconds + 300_000,
         );
       });
+
+      // The log loses an old entry. Every command checks the whole log.
+      {
+        await using sql = new SQL(owner);
+        const lost = await sql`DELETE FROM public.recovery_entry
+          WHERE instance_id=${config.instanceId} AND p='directory' AND seq=1`;
+        expect(lost.count).toBe(1);
+      }
+      const damaged = await readCoordinator(owner);
+      rmSync(backup);
+      run("backup", {}, "recovery-unsafe", [backup]);
+      expect(existsSync(backup)).toBe(false);
+      for (const command of ["start", "restore"])
+        run(command, {}, "recovery-unsafe");
+      expect(await readCoordinator(owner)).toEqual(damaged);
     });
   },
   90000,

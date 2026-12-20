@@ -5,8 +5,13 @@ import { type ListenerStorageConfig, verifyStored } from "./connection.ts";
 import { writeApplicationId } from "./origin.ts";
 import { BACKUP_APPLICATION_ID } from "./version.ts";
 
-/** Copy the committed state to a new file. The Hub may keep serving. */
-export function writeBackup(config: ListenerStorageConfig, target: string) {
+/** Copy the committed state to a new file that `check` accepts. The Hub may
+ * keep serving. */
+export async function writeBackup(
+  config: ListenerStorageConfig,
+  target: string,
+  check: (copy: ListenerStorageConfig) => Promise<void>,
+) {
   verifyStored(config);
   const partial = `${target}.${randomUUID()}.partial`;
   closeSync(openSync(partial, "wx", 0o600));
@@ -15,7 +20,9 @@ export function writeBackup(config: ListenerStorageConfig, target: string) {
       using db = new Database(config.databasePath, { readonly: true });
       db.run("VACUUM INTO ?", [partial]);
     }
-    verifyStored({ ...config, databasePath: partial });
+    const copy = { ...config, databasePath: partial };
+    verifyStored(copy);
+    await check(copy);
     const file = openSync(partial, "r");
     fsyncSync(file);
     closeSync(file);

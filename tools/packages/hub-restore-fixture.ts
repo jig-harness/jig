@@ -4,7 +4,10 @@ import { copyFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createSystemClock } from "../../packages/hub/src/adapters/system-clock.ts";
 import { Refusal } from "../../packages/hub/src/program/failure.ts";
-import { recoverAuthority } from "../../packages/hub/src/program/recovery.ts";
+import {
+  recoverAuthority,
+  rehearseRestore,
+} from "../../packages/hub/src/program/recovery.ts";
 import { writeBackup } from "../../packages/hub/src/storage/backup.ts";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
 import { grant } from "../design/hub-storage-fixture.ts";
@@ -66,8 +69,9 @@ async function live(
   using port = openLocalRecoveryAnchor(anchor, {
     partitions: ["directory", "work"],
   });
+  const ports = { log: port, coordinator: port };
   const { authority, recovery } = await recoverAuthority(
-    { log: port, coordinator: port },
+    ports,
     storage,
     createSystemClock(),
     reason,
@@ -86,7 +90,10 @@ async function live(
   );
   for (const step of steps) {
     if (step === "kill") process.kill(process.pid, "SIGKILL");
-    else if (step === "backup") writeBackup(storage, backup);
+    else if (step === "backup")
+      await writeBackup(storage, backup, (copy) =>
+        rehearseRestore(ports, copy),
+      );
     else if (step === "copy")
       for (const suffix of ["", "-wal"])
         copyFileSync(storage.databasePath + suffix, backup + suffix);

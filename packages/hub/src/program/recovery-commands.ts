@@ -4,10 +4,14 @@ import { createSystemClock } from "../adapters/system-clock.ts";
 import { writeBackup } from "../storage/backup.ts";
 import { measurePackage } from "./artifacts.ts";
 import { type Config, readConfig } from "./config.ts";
-import { checked, diagnostic, Refusal } from "./failure.ts";
-import { connectRecovery } from "./recovery.ts";
+import { checked, diagnostic, primary, Refusal } from "./failure.ts";
+import { connectRecovery, connectRehearsal } from "./recovery.ts";
 
-function backup(storage: Config["storage"], target: string | undefined) {
+const report = (kind: "deadline" | "database-error") =>
+  console.error(JSON.stringify({ event: "hub.recovery", kind }));
+
+/** Write a backup that `restore` can open, as a rehearsal proves first. */
+async function backup(config: Config, target: string | undefined) {
   if (!target || !isAbsolute(target))
     throw new Refusal(
       "invalid-configuration",
@@ -15,7 +19,19 @@ function backup(storage: Config["storage"], target: string | undefined) {
       "give the backup an absolute path",
     );
   if (existsSync(target)) throw new Refusal("backup-exists");
-  checked("storage-unavailable", () => writeBackup(storage, target));
+  try {
+    await writeBackup(config.storage, target, (copy) =>
+      connectRehearsal(
+        config.recoveryUrl,
+        config.readOperatorUrl,
+        copy,
+        report,
+      ),
+    );
+  } catch (error) {
+    if (primary(error) instanceof Refusal) throw error;
+    throw new Refusal("storage-unavailable", error);
+  }
 }
 
 /** Open the copy at the database path as a backup. The new epoch and its
@@ -34,7 +50,7 @@ async function restore(config: Config) {
     config.readOperatorUrl,
     storage,
     createSystemClock(),
-    (kind) => console.error(JSON.stringify({ event: "hub.recovery", kind })),
+    report,
     "restore",
   );
   const { recoveryEpoch, quarantineEndsAtMs } = restored.recovery;
@@ -63,17 +79,11 @@ export async function runRecoveryCommand(
         undefined,
         "expected backup <configuration> <file> or restore <configuration>",
       );
-    // A backup only reads the database, so it reads no secret.
-    if (command === "backup")
-      backup(
-        checked("invalid-configuration", () => readConfig(file, "provision"))
-          .storage,
-        target,
-      );
-    else
-      await restore(
-        checked("invalid-configuration", () => readConfig(file, "start")),
-      );
+    const config = checked("invalid-configuration", () =>
+      readConfig(file, "start"),
+    );
+    if (command === "backup") await backup(config, target);
+    else await restore(config);
   } catch (error) {
     console.error(diagnostic(error));
     process.exitCode = 1;
