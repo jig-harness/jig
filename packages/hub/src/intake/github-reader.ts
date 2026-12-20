@@ -127,13 +127,14 @@ function locate(
   if (found) {
     const repo = String(enclosing.nameWithOwner).toLowerCase();
     const item = withoutFailed(found, errors, path);
+    const policyFile = object(object(item.baseRef)?.target)?.file;
     return item[id] === value && errors.every((error) => below(error, path))
       ? ok({
           kind: "item",
           item,
           repo,
           partial: errors.length > 0,
-          policy: object(object(object(item.baseRef)?.target)?.file)?.object,
+          policy: policyFile === null ? null : object(policyFile)?.object,
         })
       : unread("invalid-reply");
   }
