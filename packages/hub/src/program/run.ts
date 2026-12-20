@@ -163,6 +163,7 @@ async function serve(
     sources: intake,
     onDefect,
   });
+  const issueSource = intake?.issues;
   const identityOptions = {
     hub: authority,
     // A restore moved the generation past the one in the configuration.
@@ -178,6 +179,7 @@ async function serve(
     random: randomBytes,
     dashboardApprovalHosts: config.dashboardApprovalHosts,
     ...(sources?.github ? { repositoryOf } : {}),
+    githubPickupLabel: issueSource?.pickupLabel,
     offeredTarget: authority.offeredTarget,
   };
   const identity = await createHubIdentity(identityOptions);
@@ -265,7 +267,7 @@ async function serve(
         clock,
         random: randomBytes,
         inTurn,
-        source: intake?.issues,
+        source: issueSource,
       }),
     },
     () =>
@@ -282,7 +284,7 @@ async function serve(
     storage: authority,
     clock,
     random: randomBytes,
-    source: intake?.issues,
+    source: issueSource,
     inTurn,
     onDefect: () =>
       logger.log({ level: "error", event: "hub.defect", fields: { phase } }),
