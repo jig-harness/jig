@@ -141,5 +141,28 @@
     "duration": [14, 0, 13, 32],
     "reason": "Pine last reported this pull request 32 minutes ago. Its review history, current diff and present blockers are unknown.",
     "wait": 0
+  },
+  {
+    "issue": 90,
+    "pr": 412,
+    "issueUrl": "#issue/90",
+    "prUrl": "#pr/412",
+    "repo": "core",
+    "host": "Cedar",
+    "title": "List project owners",
+    "priority": "Medium",
+    "state": "In review",
+    "revision": "c01d314",
+    "areas": ["Teams"],
+    "high": [],
+    "plus": 23,
+    "minus": 5,
+    "comments": [2, 1],
+    "threads": [1, 0],
+    "fails": [],
+    "conflicts": [],
+    "duration": [20, 0, 7, 0],
+    "reason": "Waiting for approval.",
+    "wait": 0
   }
 ]

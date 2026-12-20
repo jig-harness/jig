@@ -1,3 +1,4 @@
+import controls from "./src/controls.css" with { type: "text" };
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -40,6 +41,7 @@ export async function buildPage() {
     profile,
     personal,
     repoIcon,
+    controls,
     picker,
   ];
   const encoded = async (path: string) =>

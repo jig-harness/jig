@@ -68,7 +68,7 @@ export function time(m: number) {
   return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
 }
 export function route(hash: string) {
-  const [page, id] = hash.replace(/^#/, "").split("/");
+  const [page, id] = hash.split("?")[0].replace(/^#/, "").split("/");
   return {
     page: [
       "work",

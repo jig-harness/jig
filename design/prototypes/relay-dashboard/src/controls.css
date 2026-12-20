@@ -1,0 +1,356 @@
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+}
+.merge-demo,
+.merge-scenario,
+.merge-status strong,
+.switch,
+.preview-link,
+.merge-dialog footer,
+.merge-dialog label {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+}
+.merge-demo {
+	float: right;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	color: var(--muted);
+	font-size: 12px;
+	margin: 6px 0 14px;
+}
+.merge-demo button.pick {
+	padding: 6px;
+	color: var(--text);
+}
+.preview-link {
+	color: var(--mint);
+	font-weight: 650;
+	min-height: 36px;
+}
+.preview-link:hover {
+	text-decoration: underline;
+}
+.mg-grid {
+	clear: both;
+}
+.merge-outage {
+	color: var(--text);
+	padding: 12px 4vw;
+	background: var(--panel2);
+	border-bottom: 1px solid var(--amber);
+}
+.merge-outage strong {
+	color: var(--amber);
+}
+.mg .mg-row {
+	grid-template-columns: 42px minmax(0, 1fr) 19% 9% 22% 16px;
+}
+.mg-state {
+	font-size: 13px;
+	font-weight: 650;
+}
+.mg-state small {
+	display: block;
+	color: var(--muted);
+	font-size: 12px;
+}
+[data-tone="mint"] {
+	color: var(--mint);
+}
+[data-tone="amber"] {
+	color: var(--amber);
+}
+[data-tone="blue"] {
+	color: var(--blue);
+}
+.mg .tracking .mg-section {
+	margin-top: 30px;
+}
+.tracking .mg-item {
+	display: grid;
+	padding: 13px 12px 13px 60px;
+	grid-template-columns: 1fr 30% 16px;
+	align-items: center;
+	border-bottom: 1px solid var(--line);
+}
+.tracking .mg-item:nth-child(2) {
+	border-top: 1px solid var(--line);
+}
+.mg .mg-simulation {
+	color: var(--amber);
+	margin-top: 16px;
+}
+.merge-control {
+	display: grid;
+	gap: 10px;
+	margin: 14px 0;
+	padding-top: 14px;
+	border-top: 1px solid var(--line);
+	font-size: 14px;
+}
+.app-record .merge-status {
+	display: block;
+}
+.merge-status p,
+.merge-control > p,
+.wk .merge-status p {
+	margin: 4px 0 0;
+	color: var(--muted);
+}
+.merge-status ul,
+.branch ol,
+.merge-dialog ul {
+	margin: 8px 0 0;
+	padding-left: 22px;
+}
+.merge-control > .btn {
+	justify-self: start;
+}
+.branch {
+	padding: 12px 14px;
+	background: var(--panel2);
+	border-radius: 8px;
+	font-size: 13px;
+}
+.branch h3,
+.merge-dialog h3 {
+	font-size: 15px;
+}
+.branch li {
+	padding-block: 4px;
+}
+.switch {
+	min-height: 44px;
+	font-weight: 650;
+}
+.switch span {
+	margin-left: auto;
+	color: var(--muted);
+}
+.switch i {
+	width: 38px;
+	height: 22px;
+	border-radius: 12px;
+	border: 1px solid var(--muted);
+	display: flex;
+	align-items: center;
+	padding: 3px;
+}
+.switch i:before {
+	content: "";
+	background: var(--muted);
+	width: 14px;
+	height: 14px;
+	border-radius: 50%;
+}
+.switch[aria-checked="true"] i {
+	justify-content: flex-end;
+	background: var(--mint);
+	border-color: var(--mint);
+}
+.switch[aria-checked="true"] i:before {
+	background: var(--bg);
+}
+.merge-dialog {
+	width: min(440px, calc(100vw - 32px));
+	max-width: none;
+	background: var(--panel);
+	color: var(--text);
+	border: 1px solid var(--line);
+	border-radius: 14px;
+	padding: 24px;
+}
+.merge-dialog::backdrop {
+	background: #020a14ac;
+}
+.merge-dialog h2 {
+	margin: 12px 0 16px;
+	font-size: 25px;
+}
+.merge-dialog strong {
+	font-size: 16px;
+}
+.merge-dialog p {
+	margin: 6px 0 14px;
+	color: var(--muted);
+}
+.merge-dialog footer {
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	margin-top: 18px;
+}
+.merge-dialog section {
+	padding: 14px;
+	background: var(--panel2);
+	border-radius: 8px;
+}
+.merge-dialog section svg,
+.merge-dialog section h3 {
+	color: var(--mint);
+}
+.merge-dialog label {
+	cursor: pointer;
+	min-height: 44px;
+}
+.merge-dialog input {
+	width: 18px;
+	height: 18px;
+	accent-color: var(--mint);
+	margin: 0;
+	flex-shrink: 0;
+}
+.merge-dialog small,
+.demo-push {
+	font-size: 12px;
+	color: var(--muted);
+}
+.merge-dialog .btn:disabled,
+.merge-control button:disabled {
+	opacity: 1;
+	background: var(--panel2);
+	border-color: var(--line);
+	color: var(--muted);
+}
+html:has(dialog[open]) {
+	overflow: hidden;
+}
+@media (max-width: 1180px) {
+	.mg .mg-row {
+		grid-template-columns: 32px minmax(0, 1fr) 19% 9% 22% 14px;
+	}
+	.tracking .mg-item {
+		padding-left: 46px;
+	}
+}
+@media (max-width: 965px) {
+	.merge-demo {
+		float: none;
+		justify-content: flex-start;
+		margin: 0 0 12px;
+	}
+	.mg .mg-grid {
+		margin-top: 12px;
+	}
+	.mg .mg-return {
+		padding-block: 11px;
+	}
+	.mg .mg-id .record-id {
+		min-height: 32px;
+	}
+	.merge-demo button.pick,
+	.preview-link {
+		min-height: 44px;
+	}
+	.merge-scenario {
+		gap: 4px;
+	}
+	.merge-demo button.pick {
+		max-width: 132px;
+		padding: 4px 8px;
+		gap: 4px;
+	}
+	.merge-demo {
+		gap: 6px;
+	}
+	.merge-dialog {
+		padding: 16px;
+	}
+	.merge-dialog footer {
+		justify-content: space-between;
+	}
+	.merge-dialog footer .primary {
+		margin-left: auto;
+	}
+	html {
+		scroll-padding-bottom: 84px;
+	}
+}
+@media (max-width: 650px) {
+	.mg .mg-item {
+		grid-template-columns: 34px 1fr auto;
+		grid-template-areas: "rank change change" "priority priority priority" "holds holds lines";
+	}
+	.mg .mg-state {
+		grid-area: priority;
+		margin: 0 0 4px 34px;
+	}
+	.mg-state small {
+		display: inline;
+		margin-left: 6px;
+	}
+	.mg .tracking .mg-item {
+		grid-template-columns: 1fr;
+		grid-template-areas: "change" "priority";
+		padding: 12px 10px;
+	}
+	.tracking .mg-state {
+		margin: 0;
+	}
+	.merge-scenario > svg {
+		display: none;
+	}
+	.merge-demo button.pick {
+		max-width: 132px;
+	}
+	.merge-demo {
+		justify-content: space-between;
+	}
+}
+.merge-dialog[open] {
+	display: flex;
+	flex-direction: column;
+}
+.merge-dialog.confirm-above footer {
+	order: -1;
+	margin: 0 0 18px;
+}
+.app-record .confirm-body {
+	display: block;
+}
+.mg .mg-item .mg-pri {
+	margin: 0;
+	font-size: 12px;
+}
+.mg .mg-state {
+	min-height: 40px;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+}
+.wk .wk-state {
+	min-height: 40px;
+	align-content: center;
+}
+@media (max-width: 650px) {
+	.mg .mg-item .mg-pri {
+		display: none;
+	}
+	.mg .mg-state {
+		min-height: 24px;
+		flex-direction: row;
+		align-items: center;
+		justify-content: start;
+	}
+}
+.mg-side:focus:not(:focus-visible),
+.merge-control:focus:not(:focus-visible) {
+	outline: none;
+}
+.wk-state[data-state="Ready"],
+.wk-state[data-state="Auto-merge on"] {
+	color: var(--mint);
+}
+.merge-control[data-active] .merge-status {
+	min-height: 94px;
+}
+@media (max-width: 650px) {
+	.merge-control[data-active] .merge-status {
+		min-height: 115px;
+	}
+}

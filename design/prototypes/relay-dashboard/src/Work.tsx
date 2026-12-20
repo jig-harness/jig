@@ -19,9 +19,30 @@ import {
   hasDiff,
 } from "./shared";
 import { priorities, visible, time } from "./model";
+import { useDemo } from "./Demo";
+import { MergeControl } from "./MergeControl";
+import { automatic, labels, canRequest, type Entry } from "./flow";
 import { ready } from "./mergeData";
 import { questionIssues } from "./Inbox";
 
+function workLabel(row: WorkItem, entry: Entry, status: Props["status"]) {
+  if (!row.pr)
+    return status(row.issue) === "Acted" && row.state === "Decision"
+      ? "Answered"
+      : row.state;
+  if (automatic(entry)) return "Auto-merge on";
+  if (entry.phase === "waiting" && row.state !== "Ready to merge")
+    return row.state;
+  return labels[entry.phase];
+}
+function WorkState({ row, label }: { row: WorkItem; label: string }) {
+  return (
+    <span className="wk-state" data-state={label}>
+      {label}
+      {row.wait > 0 && <small>{time(row.wait)}</small>}
+    </span>
+  );
+}
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 const riskColor = (i: WorkItem) =>
   ["red", "amber", "blue", "mint"][priorities.indexOf(i.priority)];
@@ -229,6 +250,7 @@ const reports: Record<number, [string, string, string, number]> = {
   48: ["Sonnet 4.6", "harbor", "Repair update", 2],
   81: ["GPT-5.4", "spruce", "Review started", 6],
   46: ["Opus 4.6", "harbor", "Asked for input", 224],
+  90: ["GPT-5.4", "atlas", "Review requested", 7],
   92: ["GPT-5.4", "river", "Host report", 32],
   65: ["Unassigned", "Unassigned", "Asked for input", 50],
   83: ["Opus 4.6", "summit", "Checks passed", 8],
@@ -259,6 +281,16 @@ function WorkReport({ r }: { r: WorkItem }) {
     </div>
   );
 }
+function WorkMerge({ r }: { r: WorkItem }) {
+  const { scene } = useDemo();
+  if (!r.pr || scene === "empty") return <p>{r.reason}</p>;
+  return (
+    <>
+      {r.state !== "Ready to merge" && <p>{r.reason}</p>}
+      <MergeControl r={r} />
+    </>
+  );
+}
 function WorkDetail({ r, place }: { r: WorkItem; place: number }) {
   return (
     <aside className="wk-detail">
@@ -276,7 +308,7 @@ function WorkDetail({ r, place }: { r: WorkItem; place: number }) {
       </div>
       <h2>{r.title}</h2>
       <WorkReport r={r} />
-      <p>{r.reason}</p>
+      <WorkMerge r={r} />
       {place > 0 && (
         <a href={`#merge/${r.issue}`}>Preview merge order · Pick {place} →</a>
       )}
@@ -412,12 +444,17 @@ export default function Work({
   );
   const hasPriority = rows.some((i) => shownPriority(i.priority));
   const hasAreas = rows.some((i) => i.areas.length);
+  const { board } = useDemo();
   const scopedMergeOrder = order.filter((issue) => {
     const candidate = ready.find((item) => item.issue === issue);
-    return candidate && (scope === "All" || candidate.host === scope);
+    return (
+      candidate &&
+      canRequest(board[issue].phase) &&
+      (scope === "All" || candidate.host === scope)
+    );
   });
   const row = rows.find((i) => i.issue === selected) ?? rows[0];
-  const nReady = visible(ready, scope).length;
+  const nReady = scopedMergeOrder.length;
   useEffect(() => {
     if (selected && !rows.some((i) => i.issue === selected))
       set({ ...filters, repo: "", search: "" });
@@ -497,14 +534,7 @@ export default function Work({
                   {i.repo} · <ID kind="pr" item={i} /> <ID item={i} />
                 </div>
               </div>
-              <span className="wk-state" data-state={i.state}>
-                {i.state === "Ready to merge"
-                  ? "Ready"
-                  : status(i.issue) === "Acted" && i.state === "Decision"
-                    ? "Answered"
-                    : i.state}
-                {i.wait > 0 && <small>{time(i.wait)}</small>}
-              </span>
+              <WorkState row={i} label={workLabel(i, board[i.issue], status)} />
               <WorkDiff item={i} />
               <div className="wk-round">
                 {i.comments.length > 0 && (
