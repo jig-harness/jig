@@ -39,7 +39,7 @@ const PRECEDENCE: readonly string[] = [
 ];
 
 /** The repository the naming convention expects under each owner. */
-const CONVENTION_REPOSITORY = ".jig-hub-authority";
+export const CONVENTION_REPOSITORY = ".jig-hub-authority";
 
 const ID_FIELDS = ["forgeId", "owner", "ownerId", "repository"] as const;
 

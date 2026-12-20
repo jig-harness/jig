@@ -1,0 +1,263 @@
+import { Database } from "bun:sqlite";
+import {
+  closeSync,
+  constants,
+  fsyncSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeSync,
+} from "node:fs";
+import type { RecordedRun } from "../recovery-log/port.ts";
+import { readAlone, unreadable } from "./alone.ts";
+import { HubStorageError } from "./connection.ts";
+import { BACKUP_APPLICATION_ID, HUB_APPLICATION_ID } from "./version.ts";
+
+// A copy can hold exactly the decisions of a crashed database, so the recovery
+// position cannot tell them apart. Every commit also counts itself within the
+// run of its fence. The same count is kept twice outside the database: in a
+// file beside it after each commit, and in the independent log when a run
+// starts and stops. Only contents are compared, never the state of files.
+
+/** The commits that one run had made. A fence belongs to a single run. */
+export interface Progress {
+  readonly fence: number;
+  readonly commits: number;
+}
+
+const never: Progress = { fence: 0, commits: 0 };
+// About as large as SQLite lets the log grow before a checkpoint of its own.
+const logLimitBytes = 4 * 1024 * 1024;
+
+const runFile = (databasePath: string) => `${databasePath}-run`;
+
+function behind(a: Progress, b: Progress) {
+  return a.fence < b.fence || (a.fence === b.fence && a.commits < b.commits);
+}
+
+function readOrigin(db: Database) {
+  const table = db
+    .query(
+      "SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='database_origin'",
+    )
+    .get();
+  const row = table
+    ? db
+        .query(
+          "SELECT fence,commits,folded_fence,folded_commits FROM database_origin",
+        )
+        .values()[0]
+    : undefined;
+  if (!row) return { progress: never, folded: never };
+  const [fence = 0, commits = 0, foldedFence = 0, foldedCommits = 0] =
+    row.map(Number);
+  return {
+    progress: { fence, commits },
+    folded: { fence: foldedFence, commits: foldedCommits },
+  };
+}
+
+function attempt<T>(read: () => T): { value: T } | { error: unknown } {
+  try {
+    return { value: read() };
+  } catch (error) {
+    return { error };
+  }
+}
+
+export interface DatabaseFiles {
+  readonly progress: Progress;
+  /** What the main file alone holds, when it can be read. */
+  readonly main: Progress | undefined;
+  /** The `backup` command wrote this file, and no restore opened it yet. */
+  readonly backup: boolean;
+  /** The log beside the file is another database's and must not be applied. */
+  readonly foreignLog: boolean;
+}
+
+/** Look at the files without changing them or taking a lock a writer sees. A
+ * log continues the main file only if that file already holds everything that
+ * was checkpointed before the log began. */
+export function inspectDatabase(databasePath: string): DatabaseFiles {
+  // The main file only moves forward, so read it after the whole.
+  const whole = attempt(() => {
+    using db = new Database(databasePath, { readonly: true });
+    db.run("PRAGMA busy_timeout=1000");
+    return readOrigin(db);
+  });
+  const alone = attempt(() =>
+    readAlone(databasePath, (db) => {
+      const id = Number(db.query("PRAGMA application_id").values()[0]?.[0]);
+      return { ...readOrigin(db), backup: id === BACKUP_APPLICATION_ID };
+    }),
+  );
+  if ("error" in alone) {
+    if ("error" in whole) throw whole.error;
+    return {
+      progress: whole.value.progress,
+      main: undefined,
+      backup: false,
+      foreignLog: false,
+    };
+  }
+  const { progress: main, backup } = alone.value;
+  if ("error" in whole && !backup && !unreadable(whole.error))
+    throw whole.error;
+  const foreignLog =
+    backup || "error" in whole || behind(main, whole.value.folded);
+  return {
+    progress: foreignLog || "error" in whole ? main : whole.value.progress,
+    main,
+    backup,
+    foreignLog,
+  };
+}
+
+/** The count beside the database. A file that cannot be read proves nothing,
+ * just as a missing one. */
+function readRun(databasePath: string): Progress | undefined {
+  const text = attempt(() => readFileSync(runFile(databasePath), "utf8"));
+  if ("error" in text) return undefined;
+  const [, fence, commits] = /^(\d+) (\d+) *\n$/.exec(text.value) ?? [];
+  return fence && commits
+    ? { fence: Number(fence), commits: Number(commits) }
+    : undefined;
+}
+
+/** Whether this database is the one the last run wrote, and not a copy of it.
+ * A stopped run has a final count in the independent log. After a crash the
+ * file beside the database has the count, or lacks the last commit. A run
+ * that made only its first commit died before it served. Anything else, also
+ * a missing file, is unclear. */
+export function sameDatabase(
+  databasePath: string,
+  recorded: RecordedRun | undefined,
+): boolean {
+  const before = readRun(databasePath);
+  const { progress, main, foreignLog } = inspectDatabase(databasePath);
+  if (!main || foreignLog) return false;
+  const { fence, commits } = progress;
+  const last = recorded?.coordinatorFenceToken ?? 0;
+  if (fence > last) return commits === 0;
+  if (fence < last) return false;
+  if (!recorded) return true;
+  if (recorded.stoppedCommits !== null)
+    return commits === recorded.stoppedCommits;
+  // A Hub that still serves may commit between these reads.
+  const after = readRun(databasePath);
+  return (
+    before?.fence === fence &&
+    after?.fence === fence &&
+    before.commits <= commits &&
+    commits <= after.commits + 1
+  );
+}
+
+/** Make the main file of a copy a database of its own. The caller holds a new
+ * recovery epoch, so a stop after this still leaves a copy to restore. */
+export function admitAlone(databasePath: string) {
+  for (const suffix of ["-wal", "-shm"])
+    rmSync(databasePath + suffix, { force: true });
+  writeApplicationId(databasePath, HUB_APPLICATION_ID);
+}
+
+/** Mark a closed database file. One write inside one sector cannot be half
+ * done, and it needs no journal that a crash could leave behind. */
+export function writeApplicationId(databasePath: string, id: number) {
+  const file = openSync(databasePath, "r+");
+  try {
+    const bytes = Buffer.alloc(4);
+    bytes.writeUInt32BE(id);
+    writeSync(file, bytes, 0, 4, 68);
+    fsyncSync(file);
+  } finally {
+    closeSync(file);
+  }
+}
+
+function writeRun(databasePath: string, { fence, commits }: Progress) {
+  // A new run replaces whatever an earlier one, or another program, left.
+  if (commits === 0)
+    rmSync(runFile(databasePath), { recursive: true, force: true });
+  // Overwrite in place: the fixed width leaves no moment with a partial file.
+  const file = openSync(
+    runFile(databasePath),
+    constants.O_RDWR | constants.O_CREAT,
+    0o600,
+  );
+  try {
+    writeSync(file, `${`${fence} ${commits}`.padEnd(40)}\n`, 0);
+    fsyncSync(file);
+  } finally {
+    closeSync(file);
+  }
+}
+
+/** The file and its last change. No copy over the file can set this back. */
+function stamp(databasePath: string): string | undefined {
+  const file = statSync(databasePath, { bigint: true, throwIfNoEntry: false });
+  return file && `${file.ino}:${file.birthtimeNs}:${file.ctimeNs}:${file.size}`;
+}
+
+/** Make every commit of one run. Nothing else may commit to the database: a
+ * commit that does not count itself would pass for one of a copy. */
+export function runCommits(
+  sqlite: Database,
+  databasePath: string,
+  fence: number,
+  main: Progress | undefined,
+) {
+  let commits = -1;
+  let known = stamp(databasePath);
+  let folded = readOrigin(sqlite).folded;
+  if (main && behind(folded, main)) folded = main;
+  sqlite.run("PRAGMA wal_autocheckpoint=0");
+
+  /** Move the log into the main file. A reader, such as a running backup, can
+   * prevent that for a while. The log then keeps growing. */
+  function fold(progress: Progress) {
+    const [busy] =
+      sqlite.query("PRAGMA wal_checkpoint(TRUNCATE)").values()[0] ?? [];
+    if (Number(busy) === 0) folded = progress;
+  }
+  fold(readOrigin(sqlite).progress);
+  known = stamp(databasePath);
+
+  /** Whether no other program has changed the main file. */
+  const unchanged = () => known !== undefined && stamp(databasePath) === known;
+
+  return {
+    unchanged,
+    /** Commit the open transaction and return its number in this run. */
+    commit(): number {
+      // The copy can arrive while a decision waits for the independent log.
+      if (!unchanged())
+        throw new HubStorageError(
+          "invalid-database",
+          "The Hub database file was replaced",
+        );
+      const next = { fence, commits: commits + 1 };
+      sqlite.run(
+        `INSERT INTO database_origin VALUES (1,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET
+          fence=excluded.fence,commits=excluded.commits,
+          folded_fence=excluded.folded_fence,folded_commits=excluded.folded_commits`,
+        [next.fence, next.commits, folded.fence, folded.commits],
+      );
+      sqlite.run("COMMIT");
+      commits = next.commits;
+      try {
+        writeRun(databasePath, next);
+        const log = statSync(`${databasePath}-wal`, { throwIfNoEntry: false });
+        if (commits === 0 || (log && log.size > logLimitBytes)) fold(next);
+      } catch (error) {
+        // A run may not serve without its file. Later the commit stands, and
+        // at worst the start after a crash asks for a restore.
+        if (commits === 0) throw error;
+      } finally {
+        known = stamp(databasePath);
+      }
+      return commits;
+    },
+  };
+}

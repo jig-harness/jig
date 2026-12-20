@@ -19,15 +19,16 @@ definitions. Refuse mismatches without attempting repair or downgrade.
 | --- | --- | --- |
 | 1 | [Authority](authority.sql) | Add [inventory](inventory.sql) without rewriting existing records |
 | 2 | Authority and inventory | Add the [recovery state](recovery.sql) tables |
-| 3 | Authority, inventory and recovery state | Validate and reopen |
+| 3 | Authority, inventory and recovery state | Add the [origin](origin.sql) table, which counts the commits of a run |
+| 4 | All of the above | Validate and reopen |
 
 Apply all missing steps and stamp the current version in one transaction.
 On interruption roll back the definitions, identity and version together.
 Each version step is preserved under [migrations](../../packages/hub/src/storage/migrations): a future
 upgrade adds a new step and never edits an earlier one, so every supported
 predecessor keeps its baseline. The current schema inputs
-([authority](authority.sql), [inventory](inventory.sql) and
-[recovery state](recovery.sql)) match the freshly migrated schema.
+([authority](authority.sql), [inventory](inventory.sql),
+[recovery state](recovery.sql) and [origin](origin.sql)) match the freshly migrated schema.
 
 The [migration tests](../../tools/design/hub-sqlite.test.ts) build the
 version-1 image from the preserved [version-1 schema](fixtures/hub-v1.sql),
