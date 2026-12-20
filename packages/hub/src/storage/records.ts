@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm/sql";
+import { addedPartitionKind } from "../recovery-log/integrity.ts";
 import {
   first,
   HubStorageError,
@@ -59,11 +60,9 @@ export function trackerPartition(sourceInstanceId: string): string {
 }
 
 export function isSourcePartition(value: unknown): value is string {
-  return (
-    isIdentifier(value) &&
-    ((value.startsWith("repo:") && value.length > "repo:".length) ||
-      (value.startsWith("tracker:") && value.length > "tracker:".length))
-  );
+  if (!isIdentifier(value)) return false;
+  const kind = addedPartitionKind(value);
+  return kind === "repo" || kind === "tracker";
 }
 
 export interface CheckedHost {
