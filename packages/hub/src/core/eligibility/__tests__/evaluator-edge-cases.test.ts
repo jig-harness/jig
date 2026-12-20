@@ -440,7 +440,7 @@ describe("pure eligibility evaluator edge cases", () => {
     expect(res.nextDeadlineMs).toBe(NOW + 15_000);
   });
 
-  test("affectedWorkIds checks exact overlap deadlines, bound-only zero-rate overlap, cross-repo leases, incomplete footprints, and invalid globs", () => {
+  test("affectedWorkIds checks overlap waits, bound-only zero-rate overlap, cross-repo leases, incomplete footprints, and invalid globs", () => {
     const state = {
       repos: [
         repo("acme/a", {
@@ -499,11 +499,13 @@ describe("pure eligibility evaluator edge cases", () => {
       },
     };
 
+    // Without an open wait or a due item, no deadline refreshes anything.
+    const unwaited = { ...state, overlapWaits: {} };
     expect(
       affectedWorkIds(
-        state,
+        unwaited,
         { kind: "deadline-reached", nowMs: NOW + 4_000 },
-        state,
+        unwaited,
       ),
     ).toEqual([]);
     // Expiring `a1` also refreshes its cross-repository exclusive-target
