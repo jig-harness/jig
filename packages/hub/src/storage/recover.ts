@@ -49,6 +49,7 @@ import {
   outstandingEffect,
   parseStoredJson,
 } from "./records.ts";
+import { feedChangeOf, recordFeedChange } from "./feed-changes.ts";
 import { recoveryRows } from "./row-changes.ts";
 import { HUB_APPLICATION_ID } from "./version.ts";
 
@@ -559,6 +560,11 @@ function applyReplay(
   for (const entry of entries) {
     place.at(entry.partition, entry.seq);
     rows.apply(entry.partition, entry.payload);
+    recordFeedChange(
+      db,
+      decodeDecision(entry.decidedTransition, entry.seq).serial,
+      feedChangeOf(rows.writes(entry.partition, entry.payload)),
+    );
     advanceHead(db, entry.partition, entry, entry.opId);
   }
   place.context = appliedEntry(db);
@@ -719,6 +725,7 @@ export async function recoverDatabase(
       read: drizzle(reader),
       fence,
       capture,
+      writes: rows.writes,
       run,
       anchorHeads: replay.anchorHeads,
     });

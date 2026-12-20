@@ -20,7 +20,7 @@ import {
   readSettings,
 } from "../../packages/dispatcher/src/publisher/settings.ts";
 import { enrollmentScratch, openHub } from "./hub-enrollment-fixture.ts";
-import { claimedWork, repositories } from "./hub-work-fixture.ts";
+import { claimedWork, repositories } from "./hub-work-result-fixture.ts";
 import {
   BRANCH,
   Killed,

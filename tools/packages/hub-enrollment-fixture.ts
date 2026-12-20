@@ -36,6 +36,7 @@ import {
 import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
 import { recoverHubStorage } from "../../packages/hub/src/storage/index.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
+import { feedReads } from "../../packages/hub/src/viewer/feed-reads.ts";
 import {
   workReadHandlers,
   type WorkReadOptions,
@@ -153,12 +154,14 @@ export async function openHub(
       random,
       ...(options.repositories ? { repositoryOf } : {}),
     });
-    const workReads = workReadHandlers({
+    const views = {
       hub,
       viewers: identity.viewers,
       repositories,
       now: scratch.clock.now,
-    });
+    };
+    const feed = feedReads(views);
+    const viewReads = { ...workReadHandlers(views), ...feed.handlers };
     const head = EMPTY_RECOVERY_CHECKPOINT;
     const started = await startHub({
       instanceId,
@@ -189,8 +192,8 @@ export async function openHub(
       auth: identity.auth,
       handlers: {
         ...identity.handlers,
-        feed: { ...identity.handlers.feed, ...workReads },
-        auth: { ...identity.handlers.auth, ...workReads },
+        feed: { ...identity.handlers.feed, ...viewReads },
+        auth: { ...identity.handlers.auth, ...viewReads },
       },
       onDefect: ({ cause }) => {
         console.error(cause);
@@ -198,11 +201,12 @@ export async function openHub(
       now: scratch.clock.now,
     });
     assert(started.ok, JSON.stringify(started));
-    return { hub, identity, server: started.value };
+    return { hub, identity, feed, server: started.value };
   }
 
   let running = await start();
   async function stop() {
+    running.feed[Symbol.dispose]();
     await running.server.stop(0);
     running.hub[Symbol.dispose]();
   }
@@ -217,6 +221,9 @@ export async function openHub(
     },
     get handlers() {
       return running.identity.handlers;
+    },
+    get feed() {
+      return running.feed;
     },
     get viewers() {
       return running.identity.viewers;

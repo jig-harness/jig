@@ -14,7 +14,7 @@ import {
   terms,
   tokens,
 } from "./hub-viewer-requests.ts";
-import { claimedWork, repositories, WORK } from "./hub-work-fixture.ts";
+import { claimedWork, repositories, WORK } from "./hub-work-result-fixture.ts";
 
 const code = (value: string) => expect.objectContaining({ code: value });
 

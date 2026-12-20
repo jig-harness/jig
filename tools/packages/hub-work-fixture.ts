@@ -1,130 +1,198 @@
-// Scope: a whole Hub whose one enrolled host holds one claimed work item, for
-// the tests of what that host reports.
+// Scope: the work a whole test Hub keeps before any host has joined: issues and
+// pull requests as a trusted read found them, in a repository that Alice may
+// see and in one that she may not.
 import { strict as assert } from "node:assert";
+import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
-import { createPrivateKey } from "node:crypto";
-import { createHubClient } from "../../packages/dispatcher/src/enrollment/hub-client.ts";
-import { sourceItemOf } from "../../packages/hub/src/storage/index.ts";
+import { connectHub } from "../../packages/harness/src/hub/client.ts";
 import {
-  isWorkResultReply,
-  type WorkResultRequest,
-} from "../../packages/protocol/src/contract/entry.ts";
-import { assignment, branch } from "../design/hub-storage-fixture.ts";
+  type LinkAssertion,
+  repoPartition,
+  sourceItemOf,
+  trackerPartition,
+  type TrustedRead,
+} from "../../packages/hub/src/storage/index.ts";
 import {
-  openHost,
+  openHub,
   type Scratch,
   type TestHub,
 } from "./hub-enrollment-fixture.ts";
+import { browser, issue, terms, tokens } from "./hub-viewer-requests.ts";
 
-export const WORK = "issue:github.com:12345:7";
-export const LEASE = "9".repeat(32);
-export const repositories = [
-  { repositoryId: "12345", repoId: "sample/widgets" },
-];
+export const FORGE = "github.com";
+export const WIDGETS = { repositoryId: "1001", repoId: "sample/widgets" };
+export const SECRETS = { repositoryId: "1002", repoId: "sample/secrets" };
+export const ISSUE = `issue:${FORGE}:1001:12`;
+export const PULL = `pull:${FORGE}:1001:7`;
+export const HIDDEN = `issue:${FORGE}:1002:3`;
+export const MINUTE = 60_000;
+const ACCEPTED = { ok: true, changed: true } as const;
 
-/** Enroll a host that holds one claimed work item. */
-export async function claimedWork(hub: TestHub, scratch: Scratch) {
-  const host = openHost(scratch, hub);
-  const { hostId } = await host.join();
-  await host.status();
-  const enrollment = host.state.read();
-  assert(enrollment);
-  const nowMs = scratch.clock.now();
-  const runner = {
-    hostId,
-    boot: enrollment.incarnation,
-    grantRevision: 1,
-    nowMs,
-  };
-  const ok = { ok: true, changed: true } as const;
-  const ref = sourceItemOf(WORK);
+type Tracker = Extract<TrustedRead, { kind: "tracker" }>["observation"];
+
+type Coverage = Parameters<TestHub["hub"]["recordTrustedRead"]>[0]["coverage"];
+
+async function keep(
+  { hub }: TestHub,
+  workId: string,
+  sourceUpdatedAtMs: number,
+  read: TrustedRead,
+  links: readonly LinkAssertion[] = [],
+  coverage: Coverage = "complete",
+) {
+  const ref = sourceItemOf(workId);
   assert(ref);
-  expect(await hub.hub.addPartition(ref.partition)).toMatchObject(ok);
-  expect(
-    await hub.hub.recordTrustedRead({
-      captured: hub.hub.captureSourceTarget({
-        partition: ref.partition,
-        target: ref.item,
-      }),
-      sourceUpdatedAtMs: nowMs,
-      coverage: "complete",
-      reads: [
-        {
-          kind: "tracker",
-          verifiedRepositoryId: "12345",
-          observation: {
-            sourceInstanceId: "github.com",
-            namespace: "12345",
-            itemId: "7",
-            state: "open",
-            observedAtMs: nowMs,
-          },
-        },
-      ],
-    }),
-  ).toMatchObject(ok);
-  const input = hub.hub.nextSourceInvalidation(ref.partition);
-  assert(input);
-  await hub.hub.applySourceInvalidation(input);
-  expect(await hub.hub.confirmSourceInvalidation(input, nowMs)).toMatchObject(
-    ok,
-  );
-  expect(
-    await hub.hub.recordWorkOffer({
-      ...runner,
-      workId: WORK,
-      offerId: "offer",
-      target: WORK,
-      evidenceRevision: 1,
-      evaluation: 1,
-      remaining: 1,
-      expiresAtMs: nowMs + 60_000,
-      targets: [branch, assignment],
-      inputs: [input],
-    }),
-  ).toMatchObject(ok);
-  expect(
-    await hub.hub.claimWork({
-      ...runner,
-      workId: WORK,
-      expectedEvidenceRevision: 1,
-      evaluationGeneration: 1,
-      authorityGeneration: 1,
-      id: "claim",
-      offerId: "offer",
-      leaseId: LEASE,
-      expiresAtMs: nowMs + 300_000,
-    }),
-  ).toMatchObject(ok);
-  const client = createHubClient(hub.pin, scratch.clock);
-  const signer = () => ({
-    ...enrollment,
-    key: createPrivateKey(enrollment.privateKey),
+  const captured = hub.captureSourceTarget({
+    partition: ref.partition,
+    target: ref.item,
   });
-  const report = (
-    payload: Partial<WorkResultRequest["payload"]> = {},
-    id = "1".repeat(32),
-  ) =>
-    client.signed(
-      "/v1/work/result",
-      {
-        kind: "work.result",
-        v: 1,
-        id,
-        payload: {
-          idempotencyKey: "result",
-          workId: WORK,
-          attempt: 1,
-          leaseId: LEASE,
-          resultKind: "terminal",
-          outcome: "completed",
-          evidenceRevision: 1,
-          completedAtMs: nowMs,
-          ...payload,
-        },
-      } as { id: string },
-      signer(),
-      isWorkResultReply,
-    );
-  return { report, client, signer };
+  const reads = [read];
+  expect(
+    await hub.recordTrustedRead({
+      captured,
+      sourceUpdatedAtMs,
+      coverage,
+      reads,
+      links,
+    }),
+  ).toEqual(ACCEPTED);
+}
+
+/** An issue as a trusted read found it. */
+export async function keepIssue(
+  hub: TestHub,
+  workId: string,
+  atMs: number,
+  facts: Partial<Tracker> = {},
+  coverage?: Coverage,
+) {
+  const [, , namespace = "", itemId = ""] = workId.split(":");
+  const read: TrustedRead = {
+    kind: "tracker",
+    ...(namespace === "unbound" ? {} : { verifiedRepositoryId: namespace }),
+    observation: {
+      sourceInstanceId: FORGE,
+      namespace,
+      itemId,
+      observedAtMs: atMs + 1,
+      state: "open",
+      title: `Issue ${itemId}`,
+      ...facts,
+    },
+  };
+  await keep(hub, workId, atMs, read, [], coverage);
+}
+
+type Forge = Extract<TrustedRead, { kind: "forge" }>["observation"];
+
+interface PullCase {
+  readonly facts?: Partial<Forge>;
+  /** The issues it says it closes. */
+  readonly closes?: readonly string[];
+  readonly repository?: typeof WIDGETS;
+}
+
+/** The pull request as a trusted read found it, with this approval history. */
+export async function keepPull(
+  hub: TestHub,
+  atMs: number,
+  history: Pick<
+    NonNullable<Forge["approvalEvidence"]>,
+    "coverage" | "events"
+  > = { coverage: "unknown", events: [] },
+  { facts = {}, closes, repository = WIDGETS }: PullCase = {},
+) {
+  const workId = PULL.replace(WIDGETS.repositoryId, repository.repositoryId);
+  const links = closes && [
+    {
+      producer: FORGE,
+      scope: repository.repositoryId,
+      factFamily: "closing-references",
+      relation: "closes" as const,
+      peers: closes.map((id) => {
+        const peer = sourceItemOf(id);
+        assert(peer);
+        return peer;
+      }),
+    },
+  ];
+  const read: TrustedRead = {
+    kind: "forge",
+    repositoryId: repository.repositoryId,
+    observation: {
+      sourceInstanceId: FORGE,
+      repo: repository.repoId,
+      prNumber: 7,
+      observedAtMs: atMs,
+      headSha: "a".repeat(40),
+      baseSha: "b".repeat(40),
+      mergeableState: "clean",
+      state: "open",
+      unresolvedThreadCount: 1,
+      title: "Add a widget",
+      author: "person-1",
+      approvalEvidence: {
+        baseRef: "main",
+        forgeDecision: "review-required",
+        ...history,
+      },
+      ...facts,
+    },
+  };
+  await keep(hub, workId, atMs, read, links);
+}
+
+export async function openWork(
+  scratch: Scratch,
+  options: Omit<Parameters<typeof openHub>[2] & object, "repositories"> = {},
+) {
+  const hub = await openHub(scratch, "hub", {
+    ...options,
+    repositories: [WIDGETS, SECRETS],
+  });
+  for (const { repositoryId } of [WIDGETS, SECRETS])
+    expect(
+      await hub.hub.addPartition(repoPartition(FORGE, repositoryId)),
+    ).toEqual(ACCEPTED);
+  expect(await hub.hub.addPartition(trackerPartition(FORGE))).toEqual(ACCEPTED);
+  const start = scratch.clock.now();
+  await keepIssue(hub, ISSUE, start - 3 * MINUTE, {
+    title: "Fix the widget",
+    issueLabels: ["bug"],
+    assignee: null,
+  });
+  await keepIssue(hub, HIDDEN, start - MINUTE, { title: "A secret" });
+  await keepPull(hub, start - 2 * MINUTE);
+  await hub.admin.allowViewer(terms);
+  return hub;
+}
+
+export async function cliToken(hub: TestHub) {
+  const issued = await tokens(
+    hub,
+    await browser(hub),
+    "issue",
+    issue("issue-cli"),
+  );
+  expect(issued.status).toBe(200);
+  return issued.payload.token;
+}
+
+/** The harness's own client, as `jig hub` opens it. */
+export function client(hub: TestHub, token: string) {
+  const connection = connectHub(
+    {
+      JIG_HUB_URL: hub.listeners.feed?.origin ?? "",
+      JIG_HUB_TOKEN: token,
+    },
+    new AbortController().signal,
+  );
+  assert("client" in connection);
+  return connection.client;
+}
+
+/** Rows that the tracks which offer, claim and end work will store. */
+export function storeWork(hub: TestHub, run: (db: Database) => void) {
+  using db = new Database(hub.config.databasePath, { readwrite: true });
+  run(db);
 }
