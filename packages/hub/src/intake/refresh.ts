@@ -222,7 +222,8 @@ export function createSourceRefresher(
         moved = "source-moved";
         // An older judgment cannot survive a comparison known to have moved,
         // even while another governed read is in flight.
-        await leaveGap(captured, moved, null);
+        if (answer.failure.retireReadiness)
+          await leaveGap(captured, moved, null);
         readAt = captured;
         continue;
       }

@@ -275,6 +275,16 @@ class PullRead {
   }
 }
 
+function pullReadFailure(reason: CoverageGapReason, managed: boolean) {
+  const answer = unread(reason);
+  return reason === "source-moved" && managed
+    ? {
+        ...answer,
+        failure: { ...answer.failure, retireReadiness: true as const },
+      }
+    : answer;
+}
+
 async function readPull(
   session: Session,
   number: number,
@@ -298,9 +308,11 @@ async function readPull(
     if (!located.ok) return located;
     // A pull that disappears between two pages settles nothing.
     if (located.value.kind === "absent")
-      return page === 0 ? ok(located.value) : unread("source-moved");
+      return page === 0
+        ? ok(located.value)
+        : pullReadFailure("source-moved", managed);
     const broken = read.take(located.value);
-    if (broken) return unread(broken);
+    if (broken) return pullReadFailure(broken, managed);
     if (read.done) return read.finish(session, located.value);
   }
   return unread("incomplete-read");

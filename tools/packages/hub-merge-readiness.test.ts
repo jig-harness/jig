@@ -306,7 +306,7 @@ test.skipIf(!postgresAddress)(
 );
 
 test.skipIf(!postgresAddress)(
-  "PostgreSQL replay keeps the comparison and original readiness expiry",
+  "a Hub restart keeps the comparison and original readiness expiry",
   async () => {
     await using run = await setup();
     await run.read();

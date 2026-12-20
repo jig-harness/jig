@@ -73,6 +73,8 @@ export interface ReadHold {
   readonly holdUntilAtMs: number | null;
   /** What broke, for the supervisor, when the reason alone does not say it. */
   readonly cause?: string;
+  /** A moved comparison has a published readiness that may need withdrawing. */
+  readonly retireReadiness?: true;
 }
 export type ReadOutcome<Value> = Outcome<Value, CoverageGapReason, ReadHold>;
 

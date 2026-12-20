@@ -55,7 +55,7 @@ export const EVENT_FAMILIES = {
     body: "The checks and policy of one comparison, its verdict and the revision and expiry that bound it",
     bodyFields: ["evidenceRevision", "expiresAtMs", "facts", "verdict"],
     writers: ["OP-SRC-03"],
-    readers: ["OP-VIEW-01", "OP-VIEW-02"],
+    readers: ["OP-VIEW-02", "OP-VIEW-03", "OP-VIEW-04", "OP-VIEW-05"],
   },
   "offered-scope": {
     name: "offered-scope",
