@@ -1,0 +1,896 @@
+{
+  "given": {
+    "hosts": {
+      "11111111111111111111111111111111": {
+        "grantRevision": 11,
+        "grantExpiresAtMs": 1765910000000,
+        "incarnation": "inc-1",
+        "repos": ["sandbox/app"]
+      }
+    },
+    "viewers": {
+      "v1": {
+        "grantRevision": 11,
+        "grantExpiresAtMs": 1765910000000,
+        "read": ["sandbox/app"],
+        "operate": ["sandbox/app"],
+        "fleet": ["11111111111111111111111111111111"],
+        "scopeDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "join-echoes-challenge",
+      "title": "The join starts pending and returns the original challenge and a ten-minute deadline.",
+      "operation": {
+        "opId": "OP-ID-02",
+        "kind": "join.start",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["cli:hub join"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-id-02--joinstart-v-1",
+      "catches": ["field-type"],
+      "clockMs": 1765900500000,
+      "given": {},
+      "caller": {},
+      "request": {
+        "body": {
+          "kind": "join.start",
+          "v": 1,
+          "id": "join-echoes-challenge",
+          "payload": {
+            "publicKey": "example_signing_key",
+            "keyFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "encryptionPublicKey": "example_encryption_key",
+            "encryptionKeyFingerprint": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "role": "dispatcher",
+            "hostMode": "dispatcher",
+            "hostKind": "shared",
+            "totalSlots": 1,
+            "label": "test host",
+            "requestedScope": {
+              "repositories": ["sandbox/app"],
+              "queues": []
+            },
+            "challenge": "Zml4dHVyZV9jaGFsbGVuZ2VfMQ"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "join.started",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "join-echoes-challenge",
+          "payload": {
+            "joinId": {
+              "$pattern": "^[a-f0-9]{32}$",
+              "$as": "join"
+            },
+            "pollToken": {
+              "$type": "string",
+              "$as": "poll"
+            },
+            "userCode": {
+              "$pattern": "^[A-Z0-9]{8}$"
+            },
+            "verificationUri": {
+              "$type": "string"
+            },
+            "pollIntervalMs": 3000,
+            "expiresAtMs": 1765901100000,
+            "challenge": "Zml4dHVyZV9jaGFsbGVuZ2VfMQ"
+          }
+        },
+        "state": {
+          "joins/pending": {
+            "joinId": {
+              "$pattern": "^[a-f0-9]{32}$",
+              "$as": "join"
+            },
+            "status": "pending",
+            "expiresAtMs": 1765901100000,
+            "pollTokenDigest": {
+              "$sha256Of": "poll"
+            }
+          }
+        },
+        "effects": [],
+        "forbidden": ["enroll", "launch"]
+      }
+    },
+    {
+      "id": "join-poll-with-wrong-token",
+      "title": "Knowing the join ID cannot disclose the approval or its grant without the poll token.",
+      "operation": {
+        "opId": "OP-ID-04",
+        "kind": "join.status",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["cli:hub join"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-id-04--joinstatus-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "joins": {
+          "55555555555555555555555555555555": {
+            "pollTokenDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "status": "approved",
+            "joinGrantToken": "fixture_approval",
+            "expiresAtMs": 1765910000000
+          }
+        }
+      },
+      "caller": {},
+      "request": {
+        "body": {
+          "kind": "join.status",
+          "v": 1,
+          "id": "join-poll-with-wrong-token",
+          "payload": {
+            "joinId": "55555555555555555555555555555555",
+            "pollToken": "different_fixture_token",
+            "challenge": "Zml4dHVyZV9jaGFsbGVuZ2VfMg"
+          }
+        }
+      },
+      "expect": {
+        "status": 401,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "join-poll-with-wrong-token",
+          "payload": {
+            "code": "unauthorized",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": []
+      }
+    },
+    {
+      "id": "redeem-from-before-restore",
+      "title": "A grant against the previous recovery epoch cannot enroll a host.",
+      "operation": {
+        "opId": "OP-ID-05",
+        "kind": "join.redeem",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["cli:hub join"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-id-05--joinredeem-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "instance": {
+          "hub": {
+            "recoveryEpoch": 2
+          }
+        },
+        "joinGrants": {
+          "fixture_approval": {
+            "recoveryEpoch": 1,
+            "expiresAtMs": 1765910000000,
+            "consumed": false
+          }
+        }
+      },
+      "caller": {
+        "recoveryEpoch": 1
+      },
+      "request": {
+        "body": {
+          "kind": "join.redeem",
+          "v": 1,
+          "id": "redeem-from-before-restore",
+          "payload": {
+            "joinGrantToken": "fixture_approval",
+            "redeemChallenge": "Zml4dHVyZV9jaGFsbGVuZ2VfMw",
+            "initialIncarnation": "inc-1",
+            "hostKeyFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "encryptionKeyFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "hubKeyFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "hostProofSignature": "fixture_signature"
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "redeem-from-before-restore",
+          "payload": {
+            "code": "stale-recovery-epoch",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["authorization-log.append", "enroll"]
+      }
+    },
+    {
+      "id": "hello-cannot-reuse-retired-incarnation",
+      "title": "A retired incarnation cannot reclaim the current enrollment even with the active previous incarnation named.",
+      "operation": {
+        "opId": "OP-ID-06",
+        "kind": "host.hello",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["cli:hub join", "cli:hub rotate"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-id-06--hosthello-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "hosts": {
+          "11111111111111111111111111111111": {
+            "grantRevision": 11,
+            "grantExpiresAtMs": 1765910000000,
+            "incarnation": "inc-1",
+            "repos": ["sandbox/app"],
+            "retiredIncarnations": ["old-inc"]
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "old-inc",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "host.hello",
+          "v": 1,
+          "id": "hello-cannot-reuse-retired-incarnation",
+          "payload": {
+            "hostMode": "dispatcher",
+            "packageDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "protocolVersions": [1],
+            "capabilities": [],
+            "ownerEligible": false,
+            "previousIncarnation": "inc-1"
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "hello-cannot-reuse-retired-incarnation",
+          "payload": {
+            "code": "incarnation-fenced",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["authorization-log.append", "lease.fence"]
+      }
+    },
+    {
+      "id": "refresh-rejects-fenced-incarnation",
+      "title": "A retired incarnation cannot stage replacement credentials.",
+      "operation": {
+        "opId": "OP-ID-07",
+        "kind": "credential.refresh",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["cli:hub join", "cli:hub rotate"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-id-07--credentialrefresh-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {},
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "old-inc",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "credential.refresh",
+          "v": 1,
+          "id": "refresh-rejects-fenced-incarnation",
+          "payload": {
+            "idempotencyKey": "rotate-1"
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "refresh-rejects-fenced-incarnation",
+          "payload": {
+            "code": "incarnation-fenced",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["authorization-log.append", "credential.stage"]
+      }
+    },
+    {
+      "id": "leave-replay-spares-new-enrollment",
+      "title": "A delayed leave replay acknowledges the exact old generation without revoking a newer enrollment.",
+      "operation": {
+        "opId": "OP-ID-08",
+        "kind": "host.leave",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["cli:hub leave"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-id-08--hostleave-v-1",
+      "catches": ["refusal"],
+      "clockMs": 1765900500000,
+      "given": {
+        "hosts": {
+          "11111111111111111111111111111111": {
+            "grantRevision": 11,
+            "grantExpiresAtMs": 1765910000000,
+            "incarnation": "inc-1",
+            "repos": ["sandbox/app"],
+            "enrollmentGeneration": 3
+          }
+        },
+        "revocations": {
+          "11111111111111111111111111111111-2": {
+            "revokedAtMs": 1765900494000
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1",
+        "grantRevision": 11,
+        "recoveryEpoch": 2,
+        "enrollmentGeneration": 2
+      },
+      "request": {
+        "body": {
+          "kind": "host.leave",
+          "v": 1,
+          "id": "leave-replay-spares-new-enrollment",
+          "payload": {
+            "idempotencyKey": "leave-2",
+            "reason": "operator-leave"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "host.left",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "leave-replay-spares-new-enrollment",
+          "payload": {
+            "hostId": "11111111111111111111111111111111",
+            "revokedAtMs": 1765900494000,
+            "releasedLeaseCount": 0,
+            "alreadyRevoked": true
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["authorization-log.append", "lease.fence"]
+      }
+    },
+    {
+      "id": "policy-sync-rejects-stale-owner",
+      "title": "An old owner generation cannot replace the verified repository policy.",
+      "operation": {
+        "opId": "OP-ID-10",
+        "kind": "policy.sync",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["dispatcher:owner-notices-and-duties", "skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-id-10--policysync-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "ownerLeases": {
+          "33333333333333333333333333333333": {
+            "repo": "sandbox/app",
+            "hostId": "11111111111111111111111111111111",
+            "ownerGeneration": 4
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "policy.sync",
+          "v": 1,
+          "id": "policy-sync-rejects-stale-owner",
+          "payload": {
+            "idempotencyKey": "policy-1",
+            "repo": "sandbox/app",
+            "ownerLeaseId": "33333333333333333333333333333333",
+            "ownerGeneration": 3,
+            "defaultBranch": "main",
+            "defaultBranchSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "policyDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "policyVersion": 1
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "policy-sync-rejects-stale-owner",
+          "payload": {
+            "code": "stale-generation",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append"]
+      }
+    },
+    {
+      "id": "health-feed-hides-foreign-hold",
+      "title": "Health omits holds outside the caller scope before computing overall status.",
+      "operation": {
+        "opId": "OP-ID-12",
+        "kind": "health.check",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["cli:hub status"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-id-12--healthcheck-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "instance": {
+          "hub": {
+            "instanceId": "hub-test",
+            "recoveryEpoch": 2,
+            "quarantineActive": false
+          }
+        },
+        "breakers": {
+          "hidden": {
+            "scopeId": "hidden-scope",
+            "repo": "sandbox/private",
+            "cause": "unreachable",
+            "heldSinceAtMs": 1765900490000,
+            "recovery": {
+              "state": "operator"
+            }
+          }
+        }
+      },
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "cli"
+      },
+      "request": {
+        "body": null,
+        "route": "GET /health"
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "health.status",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "payload": {
+            "status": "ok",
+            "instanceId": "hub-test",
+            "recoveryEpoch": 2,
+            "hubCircuitBreakers": {
+              "complete": true,
+              "holds": []
+            },
+            "quarantineActive": false,
+            "serverTimeMs": 1765900500000
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": []
+      }
+    },
+    {
+      "id": "health-host-hides-foreign-hold",
+      "title": "Health omits holds outside the caller scope before computing overall status.",
+      "operation": {
+        "opId": "OP-ID-12",
+        "kind": "POST /v1/health",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["cli:hub status"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-id-12--healthcheck-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "instance": {
+          "hub": {
+            "instanceId": "hub-test",
+            "recoveryEpoch": 2,
+            "quarantineActive": false
+          }
+        },
+        "breakers": {
+          "hidden": {
+            "scopeId": "hidden-scope",
+            "repo": "sandbox/private",
+            "cause": "unreachable",
+            "heldSinceAtMs": 1765900490000,
+            "recovery": {
+              "state": "operator"
+            }
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": null,
+        "route": "POST /v1/health"
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "health.status",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "payload": {
+            "status": "ok",
+            "instanceId": "hub-test",
+            "recoveryEpoch": 2,
+            "hubCircuitBreakers": {
+              "complete": true,
+              "holds": []
+            },
+            "quarantineActive": false,
+            "serverTimeMs": 1765900500000
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": []
+      }
+    },
+    {
+      "id": "token-issue-service-from-browser",
+      "title": "A human browser cannot mint a service token.",
+      "operation": {
+        "opId": "OP-ID-13",
+        "kind": "viewer.token.manage",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["cli:hub"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-id-13--viewertokenmanage-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {},
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "browser",
+        "csrfValid": true
+      },
+      "request": {
+        "body": {
+          "kind": "viewer.token.issue",
+          "v": 1,
+          "id": "token-issue-service-from-browser",
+          "payload": {
+            "idempotencyKey": "issue-1",
+            "label": "service",
+            "tokenClass": "service-read",
+            "capabilities": ["work.read"],
+            "ttlMs": 60000
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "token-issue-service-from-browser",
+          "payload": {
+            "code": "outside-scope",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["token.issue"]
+      }
+    },
+    {
+      "id": "token-refresh-foreign-owner",
+      "title": "A viewer cannot refresh a token owned by another viewer.",
+      "operation": {
+        "opId": "OP-ID-13",
+        "kind": "viewer.token.refresh",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["cli:hub"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-id-13--viewertokenmanage-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "tokens": {
+          "55555555555555555555555555555555": {
+            "tokenId": "55555555555555555555555555555555",
+            "tokenClass": "human-cli",
+            "capabilities": ["work.read"],
+            "createdAtMs": 1765900440000,
+            "expiresAtMs": 1765910000000,
+            "revokedAtMs": null,
+            "viewerId": "v2",
+            "tokenDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "cli"
+      },
+      "request": {
+        "body": {
+          "kind": "viewer.token.refresh",
+          "v": 1,
+          "id": "token-refresh-foreign-owner",
+          "payload": {
+            "idempotencyKey": "refresh-1",
+            "tokenId": "55555555555555555555555555555555"
+          }
+        },
+        "route": "POST /feed/tokens/refresh"
+      },
+      "expect": {
+        "status": 404,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "token-refresh-foreign-owner",
+          "payload": {
+            "code": "not-found",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["authorization-log.append", "token.issue"]
+      }
+    },
+    {
+      "id": "token-revoke-foreign-owner",
+      "title": "A viewer cannot revoke a token owned by another viewer.",
+      "operation": {
+        "opId": "OP-ID-13",
+        "kind": "viewer.token.revoke",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["cli:hub"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-id-13--viewertokenmanage-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "tokens": {
+          "55555555555555555555555555555555": {
+            "tokenId": "55555555555555555555555555555555",
+            "tokenClass": "human-cli",
+            "capabilities": ["work.read"],
+            "createdAtMs": 1765900440000,
+            "expiresAtMs": 1765910000000,
+            "revokedAtMs": null,
+            "viewerId": "v2",
+            "tokenDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "cli"
+      },
+      "request": {
+        "body": {
+          "kind": "viewer.token.revoke",
+          "v": 1,
+          "id": "token-revoke-foreign-owner",
+          "payload": {
+            "idempotencyKey": "revoke-1",
+            "tokenId": "55555555555555555555555555555555"
+          }
+        },
+        "route": "POST /feed/tokens/revoke"
+      },
+      "expect": {
+        "status": 404,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "token-revoke-foreign-owner",
+          "payload": {
+            "code": "not-found",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["authorization-log.append", "token.issue"]
+      }
+    },
+    {
+      "id": "token-list-omits-storage-secrets",
+      "title": "Token listing includes the correlation metadata without exposing stored token material.",
+      "operation": {
+        "opId": "OP-ID-13",
+        "kind": "viewer.token.list",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["cli:hub"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-id-13--viewertokenmanage-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "tokens": {
+          "55555555555555555555555555555555": {
+            "tokenId": "55555555555555555555555555555555",
+            "tokenClass": "human-cli",
+            "capabilities": ["work.read"],
+            "createdAtMs": 1765900440000,
+            "expiresAtMs": 1765910000000,
+            "revokedAtMs": null,
+            "viewerId": "v1",
+            "tokenDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "clientCorrelationId": "issue-1"
+          },
+          "22222222222222222222222222222222": {
+            "tokenId": "22222222222222222222222222222222",
+            "tokenClass": "human-cli",
+            "capabilities": ["work.read"],
+            "createdAtMs": 1765900440000,
+            "expiresAtMs": 1765910000000,
+            "revokedAtMs": null,
+            "viewerId": "v2",
+            "tokenDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "cli"
+      },
+      "request": {
+        "body": {
+          "kind": "viewer.token.list",
+          "v": 1,
+          "id": "token-list-omits-storage-secrets",
+          "payload": {}
+        },
+        "route": "POST /feed/tokens/list"
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "viewer.token.list",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "token-list-omits-storage-secrets",
+          "payload": {
+            "items": [
+              {
+                "tokenId": "55555555555555555555555555555555",
+                "tokenClass": "human-cli",
+                "capabilities": ["work.read"],
+                "createdAtMs": 1765900440000,
+                "expiresAtMs": 1765910000000,
+                "revokedAtMs": null,
+                "clientCorrelationId": "issue-1"
+              }
+            ],
+            "page": {
+              "limit": 50,
+              "nextCursor": null,
+              "hasMore": false,
+              "watermarkRevision": 0,
+              "totalEstimate": 1
+            },
+            "serverTimeMs": 1765900500000
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": []
+      }
+    }
+  ]
+}
