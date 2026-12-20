@@ -438,7 +438,10 @@ async function runRequest(
   correlation: ReplyCorrelation,
 ): Promise<HubReply> {
   const timeoutMs =
-    route.target.path === "/v1/join-redeem"
+    route.target.path === "/v1/join-redeem" ||
+    route.target.path === "/v1/intake/tracker" ||
+    route.target.path === "/v1/intake/forge" ||
+    route.target.path === "/v1/intake/ci"
       ? 5_000
       : REQUEST_DEADLINE_MS[route.lane];
   return await withinRequestDeadline(
