@@ -23,7 +23,7 @@ import {
   gitIsRecentEnough,
   NO_LAZY_FETCH_GIT,
   parseGitVersion,
-} from "../../../../../../plugin/shared/conflicts/replay.ts";
+} from "../../../shared/conflicts/replay.ts";
 import {
   ghCall,
   git,

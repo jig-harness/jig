@@ -1966,7 +1966,7 @@ make, use the entry's term instead.
   on another machine resumes where the last one stopped. Across clones it is
   also how a stuck driver is taken over: the new driver posts a **takeover
   claim** on the pull request, the earliest claim wins, and every driver
-  reads the claims at each ledger beat and each round, and stops when a
+  reads the claims at each [ledger beat](#ledger-beat) and each round, and stops when a
   newer one is there ([drive-pr](plugin/skills/drive-pr/README.md#where-its-state-lives)).
 - **Park and framed decision (of a drive)** — a *PR drive loop* **parks** an
   item when its decision is a person's: it records it and stops counting it
@@ -2215,14 +2215,14 @@ make, use the entry's term instead.
   owner duty, renewed by that host's calls and lapsing when they stop.
 - <a id="lease-window"></a>**Lease window** — how long a running *drive
   ledger*'s heartbeat may go unrenewed before its driver counts as dead and
-  another clone may take the drive over: three *ledger beats* (9 minutes) when
+  another clone may take the drive over: three [ledger beats](#ledger-beat) (9 minutes) when
   the ledger declares that its driver beats, else the doctor's stall threshold
   (240 minutes by default)
   ([drive-pr](plugin/skills/drive-pr/README.md#how-a-dead-driver-is-noticed)).
-- **Ledger beat** — a *PR drive loop*'s renewal of its *drive ledger*'s
+- <a id="ledger-beat"></a>**Ledger beat** — a *PR drive loop*'s renewal of its *drive ledger*'s
   heartbeat, every 3 minutes from a timer that runs through whatever the
-  driver waits for, so a few missed beats mean the driver died and not that it
-  is busy.
+  driver waits for. A heartbeat that stays unrenewed for the
+  [lease window](#lease-window) marks the driver as dead.
 - **Process identity** — what a component records so another process can
   later tell whether the recorded one still runs: the machine's **host id**
   (an id that survives a rename and a restart), its host name, the boot it
@@ -2774,7 +2774,7 @@ make, use the entry's term instead.
   whose key names what it claims. Every kind is posted, read back and
   decided by one module (`plugin/shared/records/forge-claims.ts`) under one
   rule: of the trusted claims on one key, the earliest comment wins (a
-  takeover claim whose owner never acted lapses after the *lease window*), and
+  takeover claim whose owner never acted lapses after the [lease window](#lease-window)), and
   a later claimant stands down. The forge cannot create
   a comment only if none exists, so the claim is read back after posting and
   checked again before each act it guards
@@ -3619,6 +3619,25 @@ make, use the entry's term instead.
   protected, append-only registry repository the source's owner controls,
   outside every checkout. Publication entry points must verify it before
   publishing when they integrate the registry. See [who may publish](design/hosted-hub.md#who-may-publish).
+- <a id="checkpoint"></a>**Checkpoint** — a signed `checkpoint.json` at
+  the root of a protected [source-binding](#source-binding) registry. It
+  records every subject and the namespace declaration at `atCommit` in
+  canonical JSON and names the preceding checkpoint by its digest when
+  one exists. A verified checkpoint bounds the history a reader must walk
+  to the commits after it. See the [registry guide](packages/hub/src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof).
+- <a id="checkpoint-authority"></a>**Checkpoint authority** — the registry
+  owner's trusted [Ed25519](#ed25519) keys for signing a [checkpoint](#checkpoint).
+  The reader gets the public keys through its trusted `checkpointKeys`
+  configuration and checks the signer against that list. See the
+  [registry guide](packages/hub/src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof).
+- <a id="continuity-proof"></a>**Continuity proof** — the checks that let a
+  reader start at a [checkpoint](#checkpoint) and reach the same binding
+  as a reader walking history from the registry root. The signer checks
+  the history before signing. The reader verifies the signature, the
+  checkpoint's placement and ancestry, its link to the previous checkpoint,
+  the tree it records, and the append-only history after it. A reader
+  with a remembered head also checks that the head is still in that
+  history. See the [registry guide](packages/hub/src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof).
 - <a id="work-order"></a>**Work order** — the bounded inputs a host gives a
   worker for one task in [managed mode](design/hosted-hub.md). The work
   identifier stays the same across retries. An **attempt** identifies one
@@ -3872,7 +3891,7 @@ make, use the entry's term instead.
 - <a id="scim"></a>**SCIM (System for Cross-domain Identity Management)** — a
   standard REST protocol for automating user and group provisioning and
   deprovisioning from an enterprise directory.
-- **Ed25519** — a public-key signature system. The hub signs its replies with
+- <a id="ed25519"></a>**Ed25519** — a public-key signature system. The hub signs its replies with
   its private key and hosts pin and verify its public-key fingerprint at
   enrollment. A *release manifest* is signed with such a key too.
 - **Server-sent events** — a one-way stream of messages from a server to a
@@ -3948,6 +3967,24 @@ make, use the entry's term instead.
   results, with an overall class, the worst of them. Hosts and the
   dashboard read it
   ([design](design/hub-observability.md)).
+- <a id="fleet-health"></a>**Fleet Health** — the Relay app's view of the
+  viewer snapshot's `health` summary and `host.capacity` pages. It shows
+  capacity, 24-hour token usage, account limits, [active holds](#hub-hold),
+  [degraded sources](#degraded-source) and [escalated effects](#escalated-effect)
+  within the viewer's access. An unreported reading appears as unknown.
+- <a id="hub-hold"></a>**Hub hold (active hold)** — an entry in
+  `health.hubCircuitBreakers.holds`. After an outbound call exhausts its
+  retries, the Hub's circuit breaker suspends calls in that scope and
+  records the cause, how long the hold has been active and when to probe
+  again. A due hold with an unknown result stays active until a validated
+  probe closes it.
+- <a id="degraded-source"></a>**Degraded source** — a source named in
+  `health.degradedSources[]`. [Fleet Health](#fleet-health) shows it as
+  degraded. A viewer without `health.read` cannot infer source health from
+  an empty list.
+- <a id="escalated-effect"></a>**Escalated effect** — a Hub-managed effect
+  whose outcome needs a person to settle. The Hub counts these effects in
+  `health.escalatedEffects`.
 - **Percentile** — the value a given share of samples stays at or under:
   the 95th percentile of a latency is the time 95 of every 100 calls took
   at most, which, unlike an average, shows the slow tail a few calls meet.
@@ -3975,7 +4012,15 @@ make, use the entry's term instead.
 - **Chat bridge** — the one process that turns a person's click or command
   in a team's chat into one request to a station. It runs inside the *hub* or
   on a host that is not enrolled, connects out to the chat tool and listens
-  on no socket ([design/chat.md](design/chat.md)).
+  on no socket ([design/chat.md](design/chat.md)). The Hub's Slack bridge
+  uses [Socket Mode](#socket-mode) and looks up the caller's [chat-link](#chat-link).
+- <a id="socket-mode"></a>**Socket Mode** — the Slack connection mode in
+  which an app uses `apps.connections.open` to open an outbound WebSocket
+  and receive events and interactive actions without a listening endpoint.
+- <a id="chat-link"></a>**Chat-link** — a record in the Hub's
+  `event_record` directory family that links a Slack workspace user to a
+  verified forge login and a Hub principal. It records when the link
+  started and when it was revoked, if applicable.
 - **Device grant** — how a host enrolls in a *hub*: the host prints a short
   code, a person who administers the hub approves it, and the host receives a
   credential of its own, bound to the repositories and queues that person

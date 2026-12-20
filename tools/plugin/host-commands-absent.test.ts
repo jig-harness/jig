@@ -16,28 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { writeWorkingArtifact } from "./artifact.ts";
-
-/** What the artifact must not hold, relative to its `plugin/`. */
-const ABSENT = [
-  "jig.ts",
-  "budget",
-  "gc",
-  "runtime/launcher.ts",
-  "runtime/released-copy.ts",
-  "runtime/verbs.ts",
-  "runtime/verb-commands.ts",
-  "runtime/doctor.ts",
-  "runtime/upgrade.ts",
-  "runtime/upgrade-record.ts",
-  "runtime/upgrade-stamp.ts",
-  "runtime/scheduled-upgrade.ts",
-  "runtime/refresh.ts",
-  "runtime/job-status.ts",
-  "runtime/path-command.ts",
-  "runtime/launcher-call.ts",
-  "runtime/launcher-files.ts",
-  "runtime/codex-hook.ts",
-];
+import { RETIRED_PATHS } from "./layout.ts";
 
 let scratch: string;
 let plugin: string;
@@ -58,11 +37,12 @@ function sources(directory: string): string[] {
 }
 
 test("the shipped artifact holds no host command or retired launcher", () => {
-  for (const name of ABSENT) expect(existsSync(join(plugin, name))).toBe(false);
+  for (const name of RETIRED_PATHS)
+    expect(existsSync(join(plugin, name))).toBe(false);
 });
 
 test("nothing the artifact ships imports a host command's file", () => {
-  const gone = new Set(ABSENT.map((name) => join(plugin, name)));
+  const gone = new Set(RETIRED_PATHS.map((name) => join(plugin, name)));
   const found: string[] = [];
   for (const file of sources(plugin)) {
     const imports = new Bun.Transpiler({ loader: "ts" })

@@ -9,8 +9,8 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
-import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
+import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
+import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 import {
   claudeMarketplace,
   claudeScopedInstalls,
@@ -23,7 +23,7 @@ import {
   PLUGIN_ID,
   refreshScoped,
   sameSource,
-} from "../harness.ts";
+} from "../../../../packages/harness/src/plugin-tools/harness.ts";
 
 test("only the user-scope Claude Code install counts", () => {
   // `claude plugin list --json` lists one entry per scope; a project install
