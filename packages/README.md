@@ -99,13 +99,15 @@ dispatcher it carries out one *work order*: it checks the order, its checkout
 and its evidence, starts the agent tool, checks what the tool left and returns
 a proposal. A work order publishes nothing itself and reads no network. For a
 person it runs a skill on [work no hub manages](#without-a-hub), with the
-person's own credentials. Only `jig hub` talks to a hub. No release of it is
-published yet, and no skill starts it yet.
+person's own credentials. It also holds the [scripts](#the-skills-scripts) of
+the skills that have moved into it. Only `jig hub` talks to a hub. No release
+of it is published yet.
 
 | Command | What it does |
 | --- | --- |
 | `jig run <workflow> [arguments...]` | Runs a skill in the current checkout, once the work is proven [unmanaged](#without-a-hub). |
 | `jig run --request` | The same for another skill: one JSON request on standard input, one JSON answer on standard output. |
+| `jig skill <skill> <script> [arguments...]` | One [script of a skill](#the-skills-scripts), as the skill's text asks for it. |
 | `jig stdio` | One session of the worker protocol on standard input and output. |
 | `jig install ...` | Installs a release after checking its signature. |
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
@@ -128,7 +130,8 @@ and refuses them. Hidden `jig gc status` and
 code and its [README](harness/src/gc/README.md) live in `harness/src/gc/`,
 the budget report in `harness/src/budget/`.
 
-Every other command ends with one of these codes, and says why on standard error as
+`jig skill` also keeps its scripts' own exit codes, which each skill's text
+gives. Every other command ends with one of these codes, and says why on standard error as
 `jig: <code>: <reason>`:
 
 | Code | Meaning |
@@ -347,7 +350,10 @@ bun --no-env-file --config="$plugin/runtime/bunfig.toml" \
   run do-item '#12'
 ```
 
-`--tool claude-code` after `run` names the agent tool. The workflows are `do-item`, `drive-pr` and `followup`. Codex skill runs are
+`--tool claude-code` after `run` names the agent tool. The workflows are
+`do-item`, `drive-pr`, `followup`, `resolve-review-comments`,
+`resolve-conflicts`, `review`, `fix-ci`, `change-areas`, `changelog`,
+`reflect` and `review-reflections`. Codex skill runs are
 refused (`effect-forbidden`): Codex takes no plugin folder for one run, so
 nothing shows which copy of the skill it would follow. A plugin or an agent
 program that is not the tested one is named on standard error and does not stop
@@ -380,6 +386,12 @@ beforehand is proven not to be managed by a hub:
   which is the item and must answer when read as an issue of the checkout's one
   repository. Text in which `and/or` should stay a word goes in one argument
   with the rest of the sentence;
+- for `resolve-review-comments`, the one pull request it may be told, in the
+  same forms and of the checkout's own repository; it takes `--bots-only` and
+  `--dry-run`. Without one it works on the checkout's branch;
+- for the other workflows, which work on what the checkout holds: an address,
+  `owner/repo#N`, `#N`, `--pr N` or `--pr=N` in the arguments. Their other
+  arguments are files, branches and options, handed over as written;
 - for a named repository that the person's
   [`clones`](../plugin/CONFIGURATION.md#clones-user-file-only) setting maps to
   a clone, that clone's remotes and configuration;
@@ -467,9 +479,14 @@ checks cannot be turned off. GitHub Enterprise is not supported.
 **Proven again at launch.** Immediately before the tool starts, the whole proof
 is made again on fresh reads. The run refuses if anything differs: a
 repository's ID, owner or default branch, or the repository a fork was made
-from. This does not reach publication: the tools publish from their own
-scripts until their scripts move into the harness (#3717 to #3720), so what a
-tool writes to after it starts is not proven here.
+from. What a moved script publishes later is proven
+[once more, before each write](#the-skills-scripts). The scripts still in the
+plugin (`drive-pr`, `do-item` and the planning skills, until they move) make
+no such check, and neither does a command the agent runs by itself.
+
+The run hands what it proved to the scripts it leads to (`JIG_LOCAL_RUN_PROOF`),
+so a repository that changed owner, name or registry since then refuses even
+if it is unmanaged again.
 
 **Stopping.** A stop signal sent to the harness (`SIGINT`, `SIGTERM`, `SIGHUP`),
 or the deadline, ends the tool and everything that still carries the run's
@@ -531,6 +548,39 @@ code is `exitCode`, and the harness exits `1` when that is not zero. `id` is
 {"schema":"jig-local-result/v1","id":"r1","ok":false,"code":"authority-unverified","reason":"..."}
 ```
 
+### The skills' scripts
+
+The scripts of `resolve-review-comments`, `resolve-conflicts`, `review`,
+`fix-ci`, `change-areas`, `changelog`, `reflect` and `review-reflections` are
+in `harness/src/skills/<skill>/`. The plugin keeps each skill's text, which
+starts a script through the plugin's launcher:
+
+```sh
+bun <plugin>/runtime/standalone-harness.ts -- skill fix-ci parse-ci-log <log file>
+```
+
+Each skill's `scripts.ts` is the table of the names it answers to, and
+`harness/src/skills/run.ts` joins the tables. A name nobody holds is refused
+with the list. A script started this way gets its arguments, standard input,
+working directory and environment unchanged, and its exit code is the
+command's. Scripts start each other through the same command, so nothing
+depends on a path in the plugin or in a checkout. `drive-pr` there holds only
+the scripts of that skill the others call.
+
+A script that only reads needs no registry and no network of the harness's
+own. Before anything is **published**, that is each `gh` command that writes,
+each `git push` and each request a script sends itself to write, the harness
+proves on fresh reads that every repository the act names, and every one the
+checkout names, is still unmanaged. Otherwise the act is refused as
+`authority-unverified` and nothing is sent. So is an act whose target cannot
+be read, and one to a Linear or Jira project, because nothing ties their
+namespaces to a registry yet. A managed worker starts no script at all
+(`effect-forbidden`).
+
+The `changelog` action (`plugin/skills/changelog/action.yml`) is the one caller
+that starts the scripts from source: a CI job has the repository of Jig at the
+pinned ref and no installed harness, and its writes are the release App's.
+
 ### Making a release
 
 ```sh
@@ -567,6 +617,8 @@ seconds. `host-commands.test.ts` runs the compiled program's `jig gc` and
 `jig budget` against the last captured release's help, refusals and
 behaviour; the tests of the collection and budget modules are in
 `tools/packages/harness/gc/` and `tools/packages/harness/budget/`.
+`skill-commands.test.ts` does the same for the skills' scripts, and their own
+suites are in `tools/packages/harness/<skill>/`.
 
 ## The hosted hub contract
 
@@ -799,8 +851,9 @@ owes `typecheck`, `build` and `install-test`, and an internal package owes
 entry lifts one. Each package may read only its own
 directory, those of the workspace packages it declares and the repository
 folders its `package.json` lists in `bundledSources` (`harness` bundles
-`plugin/shared` and `plugin/skills/drive-pr/scripts`, the one source of code
-the skills also load; a bundled source must exist, lie outside `packages/`
+the plugin's shared code, its manifest and the scripts of `drive-pr`,
+`do-item` and `adr` that its own call, the one source of code the skills also
+load; a bundled source must exist, lie outside `packages/`
 and have a `globalDependencies` glob in `turbo.json`): a build or
 typecheck fails on any file it reads outside them (or on a git-ignored file
 the key does not hold, except an output of a package's `generate` task), and a

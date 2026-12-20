@@ -222,16 +222,23 @@ script for that shell.
 
 The [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
 is a `jig` program installed once on the machine, apart from the plugin and
-with releases of its own. It is meant to take over the local work the plugin's
-scripts do today, so that the copy each agent tool keeps of the plugin can stay
-small. No release of it is published yet and no skill starts it, so there is
-nothing to install. The plugin carries the launcher that will start it:
+with releases of its own. It takes over the local work of the plugin's scripts,
+so that the copy each agent tool keeps of the plugin can stay small. These
+skills need it, because their scripts are in it: `resolve-review-comments`,
+`resolve-conflicts`, `review`, `fix-ci`, `change-areas`, `changelog`,
+`reflect` and `review-reflections`. No release of it is published yet. The
+plugin carries the launcher that starts it:
 
 ```sh
 bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
   <plugin>/runtime/standalone-harness.ts [--operation <operation,...>] -- <harness arguments...>
 ```
 
+- **How a skill runs a script.** The harness arguments
+  `skill <skill> <script> [arguments...]` run one script of a skill and return
+  its exit code. Before a script publishes anything, the harness proves that
+  the repositories it writes to are not managed by a hub, and otherwise refuses
+  with `authority-unverified`.
 - **How it finds the program.** Through the installation record the harness's
   installer writes, `~/.jig/harness/installation.json` (`JIG_HOME` moves
   `~/.jig`). It never looks on `PATH`, in a checkout or in the plugin cache,

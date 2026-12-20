@@ -144,8 +144,8 @@ run under `bun test`, which can read any file at run time; only the imports
 are checked, not what a test reads by path.
 
 `bundledSources` is the one declared exception to "only its own directory": a
-list of repository folders (the harness lists `plugin/shared` and
-`plugin/skills/drive-pr/scripts`) whose code the package bundles from its single
+list of repository folders (the harness lists `plugin/shared`, the plugin's
+manifest and the scripts of three skills) whose code the package bundles from its single
 source, where the skills load it too. A listed folder must exist, lie outside
 `packages/`, and have a glob in `packages/turbo.json`'s `globalDependencies`,
 which the cache policy check requires. The input digest, the typecheck and the
@@ -255,6 +255,8 @@ still denies and records calls to bind a socket.
 | `harness/suite.ts`, `session.ts`, `agent-program.ts`              | Test support: an installed harness, its dispatcher and agent. |
 | `harness/github-estate.ts`, `harness/public-github.ts`                 | Test support: what public GitHub shows a local run.           |
 | `harness/host-commands.test.ts`, `harness/gc/`, `harness/budget/` | The harness's `jig gc` and `jig budget`: parity with the last captured release, and the moved modules' tests. |
+| `harness/skill-commands.test.ts`, `harness/<skill>/` | The moved skills' scripts: parity with the last captured release, and their own suites. |
+| `harness/skill-program.ts`, `harness/guarded-skill-program.ts` | Test support: the `jig skill` command from source, the second with a target that turns managed. |
 | `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures.                 |
 | `start-hub-postgres.sh`                                           | Starts a disposable PostgreSQL primary and synchronous standby. |
 | `hub-server-data.ts`, `hub-server-fixture.ts`, `hub-server-inbox.ts`, `hub-server-install.ts`, `hub-server-wire.ts` | Test support: installed Hub process, its messages, wire requests and fixtures. |

@@ -940,6 +940,11 @@ work as part of the plugin:
 
 - **Location:** `plugin/skills/<name>/SKILL.md`, with `name: <name>` in its
   frontmatter. Supporting files sit beside it (`scripts/`, `references/`).
+  The scripts of the delivery skills are in the standalone harness instead,
+  `packages/harness/src/skills/<name>/` with their tests in
+  `tools/packages/harness/<name>/`
+  ([packages/README.md](packages/README.md#the-skills-scripts)): a new one
+  gets its name in that directory's `scripts.ts`.
   Code more than one skill uses lives in `plugin/shared/` and is imported by
   relative path ([plugin/AGENTS.md](plugin/AGENTS.md)).
 - **Assets from a module:** a template or a gate the skill uses moves in from

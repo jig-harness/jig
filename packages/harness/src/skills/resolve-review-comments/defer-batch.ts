@@ -292,10 +292,8 @@ export function commentUrlPattern(repoSlug: string, pr: string): RegExp {
  * like `reviewer_key-1`; narrowing this validator to hex-only rejected a
  * real backlog fingerprint outright.
  *
- * Duplicated rather than imported: each skill ships self-contained (see
- * `resolve-review-comments/__tests__/scripts.test.ts`), and a sibling such as
- * `drive-pr` may live in the consumer repository instead, so a script here
- * may not import from a sibling skill directory. Keep this in
+ * Duplicated rather than imported: `drive-pr` may live in the consumer
+ * repository instead, so a script here may not import from it. Keep this in
  * sync with `MARKER_SAFE_FINGERPRINT` by hand if that shape ever changes.
  */
 export const FINDING_FINGERPRINT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
