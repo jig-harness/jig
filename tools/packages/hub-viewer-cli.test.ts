@@ -69,14 +69,14 @@ function fixture(
 }
 
 test("a held poll keeps the time remaining when the Hub produces its reply", async () => {
-  const started = performance.now();
-  const serverTimeMs = () => now + Math.round(performance.now() - started);
+  let elapsedMs = 0;
+  const serverTimeMs = () => now + elapsedMs;
   const grantExpiresAtMs = now + 1_100;
   const server = fixture(
     async (path, _payload, id) => {
       expect(path).toBe("/feed/changes");
-      // The test Hub holds the poll before stamping the response.
-      await Bun.sleep(700);
+      // Advance the Hub and client clocks together before stamping the poll.
+      elapsedMs += 700;
       return Response.json(
         frame<ViewerBatchReply>(
           "viewer.batch",
@@ -99,6 +99,7 @@ test("a held poll keeps the time remaining when the Hub produces its reply", asy
     const connection = connectHub(
       { JIG_HUB_URL: server.url.origin, JIG_HUB_TOKEN: "fixture-token" },
       new AbortController().signal,
+      () => elapsedMs,
     );
     expect("client" in connection).toBe(true);
     if (!("client" in connection)) return;
@@ -112,6 +113,7 @@ test("a held poll keeps the time remaining when the Hub produces its reply", asy
     );
     expect(result).toMatchObject({
       ok: true,
+      expiresAt: 1_099,
       reply: { payload: { cursor: "live-cursor" } },
     });
   } finally {

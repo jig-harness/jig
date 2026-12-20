@@ -36,6 +36,7 @@ export interface HubIdentityOptions {
   readonly frontSecret?: string;
   /** The configured GitHub label that requests evaluation of an open issue. */
   readonly githubPickupLabel?: string | undefined;
+  readonly dashboardApprovalHosts?: readonly string[];
   /** Cryptographically random bytes for names, codes and secrets. */
   readonly random: (size: number) => Buffer;
 }
