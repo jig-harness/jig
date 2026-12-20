@@ -160,7 +160,7 @@ fixtures, templates and vendored dependencies (`fixtures/`, `templates/`,
 practice is not the practice. A YAML anchor shares one probe between criteria
 of the same file; an anchor cannot reach across files, so the lists several
 files carry (the CI providers, the hook managers) are copies of the one in
-`M1-gates-enforcement-ladder.yaml`, and `__tests__/criteria-anchors.test.ts`
+`M1-gates-enforcement-ladder.yaml`, and [`criteria-anchors.test.ts`](https://github.com/jig-harness/jig/tree/main/tools/packages/harness/audit/criteria-anchors.test.ts)
 fails when a copy differs from it.
 
 ## `since`
@@ -176,5 +176,5 @@ it will ship in; Jig's release step replaces `next` with that version.
 Each module's README links its file here. A criterion's `id` is its key in
 every audit record (`M<n>/<id>`): renaming it makes earlier records report it
 as removed and the new name as new, so rename only when the meaning changes.
-`bun plugin/skills/audit/scripts/score.ts --check` checks the format and that
-every module carries criteria.
+Jig's gates (`bun run gates`) check the format and that every module carries
+criteria.

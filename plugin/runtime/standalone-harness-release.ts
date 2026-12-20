@@ -161,7 +161,7 @@ export interface VerifiedHarness {
 }
 
 /** Where the installer writes the installation record. */
-function recordPath(env: NodeJS.ProcessEnv): string {
+export function recordPath(env: NodeJS.ProcessEnv): string {
   return join(jigHome(env), "harness", "installation.json");
 }
 

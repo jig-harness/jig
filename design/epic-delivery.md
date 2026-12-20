@@ -54,7 +54,7 @@ implementer can use on this branch. Existing pieces it builds on:
   active sessions, queued items, waiting needs, ready-to-merge pull requests,
   and account slots (`plugin/dispatch/lib/dashboard-contract.ts`);
 - the host-local [orchestration notebook](../GLOSSARY.md) in
-  `plugin/skills/orchestrate/scripts/notebook.ts` and mechanical recovery under
+  `packages/harness/src/skills/orchestrate/notebook.ts` and mechanical recovery under
   a [standing grant](../GLOSSARY.md) in
   `plugin/skills/operator/SKILL.md#under-a-standing-grant`.
 
@@ -91,7 +91,7 @@ where no dispatcher runs:
 
 | Capability | On a dispatcher host | Without a dispatcher |
 | --- | --- | --- |
-| Child execution | `jig dispatch` admits ready children in parallel (`tracker.ts start <epic>` or served assignment), batches eligible small items, monitors drives, and launches follow-ups | `/jig:do-epic` reads ready children through `select_execution_issue.ts` and batch candidates through `plugin/skills/work-batch/scripts/candidates.ts "<EPIC>"`, guides local single-child `/jig:do-item` or `/jig:work-batch` runs, hands merges to the person, runs `/jig:followup`, and points to `jig dispatch` for parallel unattended execution |
+| Child execution | `jig dispatch` admits ready children in parallel (`tracker.ts start <epic>` or served assignment), batches eligible small items, monitors drives, and launches follow-ups | `/jig:do-epic` reads ready children through `select_execution_issue.ts` and batch candidates through `packages/harness/src/skills/work-batch/candidates.ts "<EPIC>"`, guides local single-child `/jig:do-item` or `/jig:work-batch` runs, hands merges to the person, runs `/jig:followup`, and points to `jig dispatch` for parallel unattended execution |
 | Epic state view | `jig ask --epic <KEY>` joins live tracker state with the local `LineSnapshot` (sessions, queue, needs, ready-to-merge, idle slots) | `jig ask --epic <KEY>` returns the live tracker, execution-plan, and acceptance-verdict state with `dispatcher: { available: false, reason }` and an explicit `unread` note explaining that no local line snapshot exists |
 | Acceptance trigger | The owner host's dispatcher tick detects finished-but-open and tail-only epics and launches a fresh headless `/jig:accept-epic` pass (or raises a need if the stage is off) | `reconcile_parent_status.ts` and `/jig:followup` direct the person (or `/jig:do-epic`) to run `/jig:accept-epic <KEY>` once children settle |
 | Closure | Wave 1: a framed need — a dispatcher wait card carrying structured options a person answers in one command or click — hands closure of a clean `ACCEPT` to a person via `/jig:do-epic` or `epic-sweep.ts --close-accepted`; an `ACCEPT-WITH-FOLLOWUPS` first needs its tails and status-page cleanup settled and a fresh clean `ACCEPT`. Post-credential-isolation opt-in: deterministic tick auto-close on clean `ACCEPT` once pass credentials are isolated or closure reads an attested human confirmation a pass cannot create | Person settles any follow-ups, then confirms closure of a clean `ACCEPT` via `/jig:do-epic` or `epic-sweep.ts --close-accepted` |
@@ -228,7 +228,7 @@ matching `commentTimes` in
 
 `/jig:accept-epic <epic>` is a standalone skill under
 `plugin/skills/accept-epic/` with a deterministic helper script
-(`plugin/skills/accept-epic/scripts/accept-epic.ts`) and fresh-context review
+(`packages/harness/src/skills/accept-epic/accept-epic.ts`) and fresh-context review
 instructions (`SKILL.md`). Its canonical name is `/jig:accept-epic`, matching
 the verb-first naming of `/jig:plan-epic`, `/jig:do-epic`, and `/jig:do-item`.
 
@@ -638,7 +638,7 @@ headroom. It writes nothing.
 #### Shared notebook library (`plugin/shared/notebook.ts`)
 
 Extract the core notebook logic from
-`plugin/skills/orchestrate/scripts/notebook.ts` into `plugin/shared/notebook.ts`,
+`packages/harness/src/skills/orchestrate/notebook.ts` into `plugin/shared/notebook.ts`,
 parameterized by:
 
 ```ts
@@ -654,7 +654,7 @@ export interface NotebookSpec {
 }
 ```
 
-- `plugin/skills/orchestrate/scripts/notebook.ts` becomes a thin CLI wrapper
+- `packages/harness/src/skills/orchestrate/notebook.ts` becomes a thin CLI wrapper
   for `{ namespace: "orchestrate", skill: "jig:orchestrate", sections: STATE_SECTIONS }`,
   preserving its exact CLI, exit codes (`0` to `4`), and
   `$JIG_HOME/orchestrate/<topic>/` layout.
@@ -714,7 +714,7 @@ grant as `/jig:orchestrate`:
      for idle slot capacity.
    - *Without a dispatcher:* pick the next eligible child via
      `select_execution_issue.ts` (or batch candidates via
-     `plugin/skills/work-batch/scripts/candidates.ts "<KEY>"`), guide local
+     `packages/harness/src/skills/work-batch/candidates.ts "<KEY>"`), guide local
      `/jig:do-item` or `/jig:work-batch` runs one at a time, wait for the
      person to merge, run `/jig:followup`, and note that `jig dispatch` enables
      parallel unattended execution.
@@ -850,7 +850,7 @@ tests, documentation, and the audit where applicable.
    and local `LineSnapshot` (`plugin/dispatch/lib/line-store.ts`) with clean
    no-dispatcher degradation.
 6. **Extract `plugin/shared/notebook.ts`** from
-   `plugin/skills/orchestrate/scripts/notebook.ts` with namespace, skill, and
+   `packages/harness/src/skills/orchestrate/notebook.ts` with namespace, skill, and
    repo-scoped numeric key support, leaving `/jig:orchestrate` behavior
    identical.
 7. **Widen `/jig:operator` § Under a standing grant** to cover `/jig:do-epic`

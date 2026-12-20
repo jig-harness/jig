@@ -49,7 +49,7 @@ the tooling.
 ## Simplified Technical English linter
 
 The `decide` skill's prose linter,
-[`ste-lint.ts`](../plugin/skills/decide/scripts/ste-lint/ste-lint.ts), is a Bun
+[`ste-lint.ts`](../packages/harness/src/skills/decide/ste-lint/ste-lint.ts), is a Bun
 translation of two Python files: a third-party upstream linter, and the
 wrapper that joins wrapped paragraphs before it measures sentence length. Both
 Python files ran unmodified under `python3 -I` from a separate directory. Every
@@ -71,5 +71,5 @@ which rounds the exact binary value and breaks a true tie to the even digit;
 example sentences of the same word counts.
 
 The compared corpora belong to that repository and are not committed. The skill's tests keep the Python output for each neutral fixture as
-a golden file in `plugin/skills/decide/__tests__/fixtures/ste-lint/`, and the
+a golden file in `tools/packages/harness/decide/fixtures/ste-lint/`, and the
 translation must reproduce each one byte for byte.
