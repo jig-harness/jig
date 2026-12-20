@@ -136,6 +136,24 @@ test("work that waits for a person without a question is named, with the way to 
     [waiting],
   );
   expect(other.root.querySelector(".inbox-unasked")).not.toBeNull();
+  expect(said(other.root, "h2")[0]).toBe("Needs your answer");
+  // Each of several is named, with its own way there.
+  const { view: several } = await open(
+    [],
+    [waiting, { ...waiting, workId: "w9", title: "Check the index" }],
+  );
+  expect(said(several.root, ".inbox-unasked p")).toEqual([
+    "2 items in Work wait for a person, and the Hub sends no question for them.",
+  ]);
+  expect(
+    [...several.root.querySelectorAll(".inbox-unasked a")].map((node) => [
+      node.textContent,
+      node.getAttribute("href"),
+    ]),
+  ).toEqual([
+    ["Draft the export guide", relayHref("work", pull.workId)],
+    ["Check the index", relayHref("work", "w9")],
+  ]);
   // With its question here, the list already has it.
   const { view: both } = await open([question], [waiting]);
   expect(both.root.querySelector(".inbox-unasked")).toBeNull();

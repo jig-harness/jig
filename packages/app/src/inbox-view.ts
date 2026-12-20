@@ -52,21 +52,39 @@ export function unasked(view: LiveState["view"]): ViewerRowUpdate[] {
   );
 }
 
-function unaskedLine([first, ...more]: readonly ViewerRowUpdate[]) {
+function unaskedLine(waiting: readonly ViewerRowUpdate[]): HTMLElement[] {
+  const [first, ...more] = waiting;
   if (!first) return [];
-  const open = link(
-    more.length ? "Open the first in Work" : "Open it in Work",
-    relayHref("work", first.workId),
-  );
-  open.dataset.focus = "unasked";
+  const open = ({ workId }: ViewerRowUpdate, words: string) => {
+    const node = link(words, relayHref("work", workId));
+    node.dataset.focus = `unasked ${workId}`;
+    return node;
+  };
+  if (!more.length)
+    return [
+      h(
+        "p",
+        "inbox-unasked",
+        `“${first.title ?? first.workId}” waits for a person, and the Hub sends no question for it. `,
+        open(first, "Open it in Work"),
+      ),
+    ];
   return [
     h(
-      "p",
+      "div",
       "inbox-unasked",
-      more.length
-        ? `${more.length + 1} items in Work wait for a person, and the Hub sends no question for them. `
-        : `“${first.title ?? first.workId}” waits for a person, and the Hub sends no question for it. `,
-      open,
+      h(
+        "p",
+        "",
+        `${waiting.length} items in Work wait for a person, and the Hub sends no question for them.`,
+      ),
+      h(
+        "ul",
+        "",
+        ...waiting.map((row) =>
+          h("li", "", open(row, row.title ?? row.workId)),
+        ),
+      ),
     ),
   ];
 }
@@ -81,8 +99,8 @@ export class InboxView {
   /** The question that stands open without a choice, kept while it is here so
    * that an answer's receipt is not replaced by the next question. */
   #first: string | undefined;
-  /** The Hub has sent something for the Inbox. One that sends no questions at
-   * all leaves it as empty as one without an open question. */
+  /** The Hub has sent a question. One that sends none at all leaves the Inbox
+   * as empty as one without an open question. */
   #asks = false;
   readonly #top = h("div", "detail-top");
   readonly #back = link("← All decisions", relayHref("inbox"), "detail-back");
@@ -111,7 +129,7 @@ export class InboxView {
     const cards = [...(state.view?.inbox.values() ?? [])].sort(
       (a, b) => a.createdAtMs - b.createdAtMs,
     );
-    this.#asks ||= cards.length > 0;
+    this.#asks ||= cards.some(({ category }) => category === "needs-decision");
     const open = cards
       .filter((item) => !this.#writes.answered(item))
       .map((item): Entry => ({ item, stage: "Open" }));

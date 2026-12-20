@@ -522,8 +522,8 @@ pre.command-text { margin: 0; max-height: 320px; overflow: auto; overflow-wrap: 
 [data-section="inbox"] .work-detail > .inbox-note { display: flex; align-items: center; gap: 10px; margin-block-start: 16px; font-size: 13px; }
 .inbox-list { gap: 24px; }
 .inbox-group { display: flex; align-items: center; gap: 10px; padding: 10px 0 14px; }
-.inbox-group + p, .inbox-group + p + p { padding-block: 14px; border-block-start: 1px solid var(--line); font-size: 13px; }
-.inbox-rows + p { padding-block-start: 14px; font-size: 13px; }
+.inbox-group + p, .inbox-group + p + .inbox-unasked { padding-block: 14px; border-block-start: 1px solid var(--line); font-size: 13px; }
+.inbox-rows + .inbox-unasked { padding-block-start: 14px; font-size: 13px; }
 .inbox-rows { margin: 0; padding: 0; list-style: none; }
 .inbox-row { position: relative; display: grid; gap: 8px; padding: 17px; border-block-start: 1px solid var(--line); font-size: 13px; }
 .inbox-row:last-child { border-block-end: 1px solid var(--line); }
@@ -538,6 +538,8 @@ pre.command-text { margin: 0; max-height: 320px; overflow: auto; overflow-wrap: 
 .inbox-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .inbox-row .inbox-line > span:not(.inbox-stage) { color: var(--muted); }
 .inbox-row .inbox-line > :last-child { flex-shrink: 0; }
+.inbox-unasked ul { margin: 6px 0 0; padding: 0; list-style: none; }
+.inbox-unasked li a { display: block; padding-block: 5px; font-size: 14px; }
 .inbox-stage { font-size: 13px; }
 .inbox-stage[data-stage] { color: var(--warning); }
 .inbox-stage[data-stage="Answered"] { color: var(--blue); }
@@ -801,6 +803,7 @@ a.host-report:hover { color: var(--accent); text-decoration: none; }
   .inbox-row { padding: 14px 8px; }
   .inbox-row.selected { background: none; box-shadow: none; }
   .open-work { min-height: 44px; }
+  .inbox-unasked li a { padding-block: 12px; }
   .inbox-origin { padding: 0; }
   .inbox-origin .source-link { display: inline-flex; align-items: center; min-height: 44px; }
   .answer-option { gap: 9px; padding: 12px; }
