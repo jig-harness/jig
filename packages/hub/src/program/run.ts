@@ -187,12 +187,19 @@ async function serve(
   const feed = feedReads(views);
   const viewReads = { ...workReadHandlers(views), ...feed.handlers };
   using stop = termination(config.shutdownMs);
+  let webhookRefusals = 0;
   const result = await startHub({
     ...server,
     relay,
     reservations: reserved.servers,
     signingKey: config.signingKey,
     now: clock.wallMs,
+    onWebhookRefusal: (code, status) =>
+      logger.log({
+        level: "warn",
+        event: "hub.webhook.refused",
+        fields: { code, status, count: ++webhookRefusals },
+      }),
     onDefect: ({ phase, listener, traceId }) =>
       logger.log({
         level: "error",
@@ -335,6 +342,11 @@ export async function run(command: "start" | "provision", args: string[]) {
           port: "finite",
         },
         "hub.stopped": {},
+        "hub.webhook.refused": {
+          code: "identifier",
+          status: "finite",
+          count: "finite",
+        },
         "hub.defect": {
           phase: {
             codes: ["request", "clock", "startup", "administration", "pickups"],
@@ -342,7 +354,9 @@ export async function run(command: "start" | "provision", args: string[]) {
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
         },
         "hub.source": {
-          stage: { codes: ["delivery", "drain", "read", "refresh", "scope"] },
+          stage: {
+            codes: ["delivery", "drain", "read", "refresh", "repair", "scope"],
+          },
           family: { labels: ["repository", "tracker", "work"] },
           fault: "identifier",
           detail: "identifier",

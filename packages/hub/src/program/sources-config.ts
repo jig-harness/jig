@@ -1,6 +1,7 @@
 // Scope: the `sources` part of the configuration file: which repositories and
 // teams the Hub reads, the registries that bind them, and the files that hold
 // each source's secrets. A problem names the field, never its value.
+import { createPrivateKey, sign } from "node:crypto";
 import {
   type ConfiguredRegistry,
   parseRegistryConfiguration,
@@ -49,6 +50,7 @@ export interface SourcesConfig {
     readonly repositories: readonly GithubRepository[];
     /** An open issue with this label may be offered without a command. */
     readonly pickupLabel?: string;
+    readonly app?: { readonly id: string; readonly privateKeyFile: string };
   };
   readonly linear?: SourceAccess & {
     readonly organizationId: string;
@@ -97,8 +99,18 @@ function labelName(value: unknown): string {
     : fail("Invalid pickupLabel");
 }
 
+function githubApp(value: unknown) {
+  exact(value, ["id", "privateKeyFile"]);
+  if (typeof value.id !== "string" || !/^[1-9][0-9]{0,15}$/.test(value.id))
+    return fail("Invalid GitHub App id");
+  return { id: value.id, privateKeyFile: path(value.privateKeyFile) };
+}
+
 function githubSource(value: unknown) {
-  const { pickupLabel, ...source } = Object(value) as Record<string, unknown>;
+  const { pickupLabel, app, ...source } = Object(value) as Record<
+    string,
+    unknown
+  >;
   exact(source, [...ACCESS, "repositories"]);
   const repositories = list(
     source.repositories,
@@ -107,9 +119,12 @@ function githubSource(value: unknown) {
     repository,
     ({ repositoryId }) => repositoryId,
   );
+  if (app !== undefined && repositories.length !== 1)
+    return fail("GitHub delivery repair requires one repository");
   return {
     ...access(source),
     repositories,
+    ...(app === undefined ? {} : { app: githubApp(app) }),
     ...(pickupLabel === undefined
       ? {}
       : { pickupLabel: labelName(pickupLabel) }),
@@ -245,6 +260,7 @@ export const readRepositories = (
 export interface SourceSecrets {
   readonly github: readonly string[];
   readonly linear: readonly string[];
+  readonly githubAppToken?: (nowMs: number) => string;
 }
 
 /** A credential as its file holds it now. */
@@ -260,6 +276,24 @@ function webhookSecret(file: string): string {
     : fail("Invalid webhook secret");
 }
 
+/** Mint the short-lived App credential, separate from the repository token. */
+function appToken({
+  id,
+  privateKeyFile,
+}: NonNullable<NonNullable<SourcesConfig["github"]>["app"]>) {
+  const key = createPrivateKey(readSecretFile(privateKeyFile));
+  if (key.asymmetricKeyType !== "rsa")
+    return fail("Invalid GitHub App private key");
+  const encode = (value: object) =>
+    Buffer.from(JSON.stringify(value)).toString("base64url");
+  const header = encode({ alg: "RS256", typ: "JWT" });
+  return (nowMs: number) => {
+    const now = Math.floor(nowMs / 1000);
+    const input = `${header}.${encode({ iss: id, iat: now - 60, exp: now + 540 })}`;
+    return `${input}.${sign("sha256", Buffer.from(input), key).toString("base64url")}`;
+  };
+}
+
 /** Read the webhook secrets, and prove that every token can be read. */
 export function readSourceSecrets(config: SourcesConfig): SourceSecrets {
   const { github, linear, registryTokenFile } = config;
@@ -269,6 +303,9 @@ export function readSourceSecrets(config: SourcesConfig): SourceSecrets {
   ])
     readToken(file);
   return {
+    ...(github?.app === undefined
+      ? {}
+      : { githubAppToken: appToken(github.app) }),
     github: (github?.webhookSecretFiles ?? []).map(webhookSecret),
     linear: (linear?.webhookSecretFiles ?? []).map(webhookSecret),
   };

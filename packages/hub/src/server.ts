@@ -389,6 +389,7 @@ function startupContext(options: HubOptions, accepting: () => boolean) {
     now,
     accepting,
     onDefect: options.onDefect,
+    onWebhookRefusal: options.onWebhookRefusal,
   };
   now();
   return { context, addresses };

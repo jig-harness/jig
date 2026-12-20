@@ -179,6 +179,7 @@ interface SourceState {
   registry?: () => Promise<Response | undefined>;
   /** What the issue is at its source now, where that is not the sample. */
   issue: Record<string, unknown>;
+  pull?: Parameters<typeof pullData>[0];
   /** The head of the default branch, where that is not the sample's. */
   base?: string;
 }
@@ -187,7 +188,11 @@ interface SourceState {
 const ANSWERS: Readonly<
   Record<string, (state: SourceState, variables: { number?: number }) => object>
 > = {
-  JigPull: () => repositoryAnswer({ pullRequest: pullData() }),
+  JigPull: ({ pull }) => repositoryAnswer({ pullRequest: pullData(pull) }),
+  JigOpenPulls: () =>
+    repositoryAnswer({
+      pullRequests: { nodes: [{ number: 7 }], pageInfo: noMore },
+    }),
   JigPulls: () =>
     repositoryAnswer({
       pullRequests: { nodes: [{ number: 7 }], pageInfo: noMore },
@@ -268,7 +273,10 @@ async function bind(
 }
 
 /** Both source APIs on loopback, with the registry bound to `instanceId`. */
-export async function openSources(instanceId: string) {
+export async function openSources(
+  instanceId: string,
+  appLog?: (request: Request) => Promise<Response> | Response,
+) {
   const registry = githubRegistry();
   await bind(registry, instanceId);
   const asked: string[] = [];
@@ -306,7 +314,18 @@ export async function openSources(instanceId: string) {
     );
   }
 
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: answer });
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: appLog
+      ? (request) =>
+          new URL(request.url).pathname.startsWith(
+            "/api.github.com/app/hook/deliveries",
+          )
+            ? appLog(request)
+            : answer(request)
+      : answer,
+  });
   return {
     registry,
     /** The owner moves the repository to another Hub, and leaves the team. */

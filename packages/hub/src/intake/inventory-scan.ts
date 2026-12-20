@@ -16,7 +16,7 @@ import type { ReadOutcome, SourceReader, TargetAnswer } from "./read.ts";
 import type { RefreshStorage, SourceRefresher } from "./refresh.ts";
 import type { SourceScope } from "./scope.ts";
 import type { StoragePort } from "./storage-port.ts";
-import { scopeNamespace } from "./targets.ts";
+import { issueTarget, pullTarget, scopeNamespace } from "./targets.ts";
 
 export type ScanStorage = StoragePort<
   | "startInventoryScan"
@@ -38,6 +38,8 @@ export interface ScanRequest {
   readonly partition: string;
   readonly scope: InventoryScope;
   readonly signal?: AbortSignal;
+  /** Reconcile an open GitHub inventory and read its current facts. */
+  readonly refreshOpen?: boolean;
 }
 
 export type ScanResult =
@@ -151,6 +153,25 @@ export function createInventoryScanner(options: InventoryScanOptions) {
       : await interrupted(request, reason);
   }
 
+  async function refreshPresent(
+    request: ScanRequest,
+    ids: readonly string[],
+  ): Promise<Stopped | undefined> {
+    const { partition, scope, signal } = request;
+    for (const id of ids) {
+      if (signal?.aborted) return { kind: "interrupted", reason: "cancelled" };
+      const target =
+        scope.kind === "pulls"
+          ? pullTarget(Number(id))
+          : issueTarget(scope.namespace, id);
+      const result = await refresher.refresh({ partition, target }, signal);
+      if (result.kind === "refused") return await ended(request, result.code);
+      if (result.kind === "unread")
+        return await interrupted(request, result.reason, result.holdUntilAtMs);
+    }
+    return undefined;
+  }
+
   /** Record every page of the scope. Answers the page count, or how the scan
    * ended before the last page. */
   async function enumerate(
@@ -158,10 +179,16 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     reader: SourceReader,
     scanBoundaryId: string,
   ): Promise<number | Stopped> {
-    const { partition, scope, signal } = request;
+    const { partition, scope, signal, refreshOpen } = request;
     let cursor: string | null = null;
     for (let pageSeq = 1; pageSeq <= MAX_PAGES; pageSeq += 1) {
-      const page = await reader.list(partition, scope, cursor, signal);
+      const page = await reader.list(
+        partition,
+        scope,
+        cursor,
+        signal,
+        refreshOpen,
+      );
       if (!page.ok) {
         const { code, holdUntilAtMs, cause } = page.failure;
         if (cause !== undefined)
@@ -169,6 +196,10 @@ export function createInventoryScanner(options: InventoryScanOptions) {
         return await interrupted(request, code, holdUntilAtMs);
       }
       const { authorityGeneration, presentIds, next } = page.value;
+      if (refreshOpen) {
+        const stopped = await refreshPresent(request, presentIds);
+        if (stopped) return stopped;
+      }
       const decision = await storage.recordInventoryPage({
         partition,
         scanBoundaryId,
@@ -196,7 +227,8 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     const settled = await refresher.settle(captured, answer);
     if (settled?.kind === "refused") return await ended(request, settled.code);
     // The next read would only meet the same spent quota.
-    return settled?.kind === "unread" && settled.reason === "quota-wait"
+    return settled?.kind === "unread" &&
+      (request.refreshOpen || settled.reason === "quota-wait")
       ? await interrupted(request, settled.reason, settled.holdUntilAtMs)
       : false;
   }

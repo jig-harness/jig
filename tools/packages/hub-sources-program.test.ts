@@ -4,6 +4,7 @@
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
+import { generateKeyPairSync, verify } from "node:crypto";
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildPackage } from "./build-package.ts";
@@ -299,6 +300,19 @@ test.skipIf(!postgres)(
             expect(await send(source, delivery)).toEqual(reply);
           // Nor is a signed delivery of a repository this Hub does not read.
           expect(await send("github", foreignDelivery())).toEqual(unauthorized);
+          const otherTeam = teamDelivery({
+            data: { id: "another-issue", teamId: "another-team" },
+          });
+          expect(await send("linear", otherTeam)).toEqual({
+            status: 200,
+            result: "ignored",
+          });
+          expect(
+            await send(
+              "linear",
+              teamDelivery({ organizationId: "another-organization" }),
+            ),
+          ).toEqual(unauthorized);
           expect(read(written).deliveries).toEqual([]);
 
           // Every other path and method on the listener stays closed.
@@ -645,4 +659,293 @@ test.skipIf(!postgres)(
     );
   },
   180_000,
+);
+
+/** GitHub accepts a redelivery request before sending the signed webhook. The
+ * test controls when the attempt becomes visible in the API. */
+function appDeliveryLog(now: () => number) {
+  const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const entries: {
+    id: number;
+    guid: string;
+    delivered_at: string;
+    redelivery: boolean;
+    status_code: number;
+    repository_id: number | null;
+    delivery: Delivery;
+  }[] = [];
+  const posts: number[] = [];
+  const pages: string[] = [];
+  let sent = 0;
+  function add(
+    delivery: Delivery,
+    status: number,
+    original?: (typeof entries)[number],
+    repositoryId: number | null = 1001,
+  ) {
+    const id = entries.length + 1;
+    entries.push({
+      id,
+      guid: original?.guid ?? `delivery-${id}`,
+      delivery,
+      delivered_at: Temporal.Instant.fromEpochMilliseconds(now()).toString(),
+      redelivery: original !== undefined,
+      status_code: status,
+      repository_id: repositoryId,
+    });
+  }
+  return {
+    add,
+    posts,
+    pages,
+    key: keys.privateKey.export({ type: "pkcs8", format: "pem" }),
+    answer(request: Request) {
+      const [header, claims, proof] = (
+        request.headers.get("authorization") ?? ""
+      )
+        .slice(7)
+        .split(".");
+      if (
+        !header ||
+        !claims ||
+        !proof ||
+        !verify(
+          "sha256",
+          Buffer.from(`${header}.${claims}`),
+          keys.publicKey,
+          Buffer.from(proof, "base64url"),
+        )
+      )
+        return new Response(null, { status: 401 });
+      const { iss, iat, exp } = JSON.parse(
+        Buffer.from(claims, "base64url").toString(),
+      );
+      if (iss !== "42" || iat * 1000 > now() || exp * 1000 < now())
+        return new Response(null, { status: 401 });
+      const url = new URL(request.url);
+      if (request.method === "POST") {
+        const id = Number(url.pathname.split("/").at(-2));
+        if (!entries[id - 1]) return new Response(null, { status: 404 });
+        posts.push(id);
+        return new Response(null, { status: 202 });
+      }
+      pages.push(url.search);
+      const after = Number(url.searchParams.get("cursor") ?? Infinity);
+      const visible = entries
+        .filter(
+          ({ id, delivered_at }) =>
+            id < after &&
+            Date.parse(delivered_at) >= now() - 3 * 24 * 3_600_000,
+        )
+        .reverse();
+      const page = visible.slice(0, 30);
+      const headers =
+        visible.length <= page.length
+          ? {}
+          : {
+              link: `<https://api.github.com/app/hook/deliveries?cursor=${page.at(-1)?.id}>; rel="next"`,
+            };
+      return Response.json(
+        page.map(({ delivery: _body, ...entry }) => entry),
+        { headers },
+      );
+    },
+    async sendQueued(send: (delivery: Delivery) => Promise<number>) {
+      while (sent < posts.length) {
+        const original = entries[(posts[sent++] ?? 0) - 1];
+        if (!original) throw new Error("Missing GitHub delivery");
+        add(original.delivery, await send(original.delivery), original);
+      }
+    },
+  };
+}
+
+test.skipIf(!postgres)(
+  "installed Hub recovers a GitHub burst, downtime and an interrupted repair",
+  async () => {
+    await withProgram(async ({ cwd, config, run, serve, clock }) => {
+      const gitHub = appDeliveryLog(clock.now);
+      await using apis = await openSources(config.instanceId, gitHub.answer);
+      const baseSources = sourcesConfig(cwd, apis.registry);
+      const privateKeyFile = join(cwd, "app-key");
+      writeFileSync(privateKeyFile, gitHub.key, { mode: 0o600 });
+      const sources = {
+        ...baseSources,
+        github: { ...baseSources.github, app: { id: "42", privateKeyFile } },
+      };
+      const anchor = await provisionAnchor(postgres ?? "");
+      writeFileSync(config.recoveryUrlFile, anchor.writer);
+      writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
+      run("provision", { sources });
+      const start = { ...apis.start, overrides: { sources } };
+      clock.set(-360_000);
+      await serve(async () => {
+        expect(gitHub.pages).toEqual([]);
+      }, start);
+      clock.set(0);
+      const read = <Value>(check: (db: Database) => Value) =>
+        readHub(config.databasePath, check);
+      const count = () => read(written).deliveries.length;
+      const through = () =>
+        read(
+          (db) =>
+            db
+              .query<{ through: number }, []>(
+                "SELECT max(revision) AS through FROM event_record WHERE family='delivery-repair'",
+              )
+              .get()?.through,
+        );
+      const send = async (webhooks: string, delivery: Delivery) =>
+        (
+          await sendRequest(new URL(webhooks), {
+            path: "/webhooks/github",
+            ...delivery,
+          })
+        ).status;
+
+      let refused = 0;
+      let originalThrough = 0;
+      const replay = issueDelivery("2026-12-10T00:00:00Z");
+      let listener = "";
+      const burst = await serve(async ({ webhooks }) => {
+        listener = webhooks;
+        await until(
+          "first delivery-log checkpoint",
+          () =>
+            gitHub.pages.length > 0 && (through() ?? 0) > clock.now() - 40_000,
+        );
+        originalThrough = through() ?? 0;
+        const deliveries = [
+          replay,
+          ...Array.from({ length: 49 }, (_, n) =>
+            issueDelivery(
+              Temporal.Instant.fromEpochMilliseconds(
+                1_800_000_000_000 + n * 1000,
+              ).toString(),
+            ),
+          ),
+        ];
+        const replies = await Promise.all(
+          deliveries.map((delivery) => send(webhooks, delivery)),
+        );
+        refused = replies.filter((status) => status === 503).length;
+        expect(refused).toBeGreaterThan(0);
+        for (const [index, delivery] of deliveries.entries())
+          gitHub.add(delivery, replies[index] ?? 500);
+        gitHub.add(replay, 503, undefined, null);
+        gitHub.add(replay, 503, undefined, 9999);
+        expect(count()).toBe(50 - refused);
+      }, start);
+      expect(
+        burst.filter(
+          ({ event, fields }) =>
+            event === "hub.webhook.refused" && fields.code === "hub-busy",
+        ),
+      ).toHaveLength(refused);
+
+      // Advance the installed program's clock while the service is down. GitHub
+      // attempts a real socket delivery and keeps its failure.
+      clock.set(3 * 3_600_000);
+      const offline = issueDelivery("2026-12-11T00:00:00Z");
+      await expect(send(listener, offline)).rejects.toThrow();
+      gitHub.add(offline, 0);
+      clock.set(3 * 3_600_000 + 60_000);
+
+      await serve(
+        async () => {
+          await until(
+            "a 202 with no delivery outcome",
+            () => gitHub.posts.length > 0,
+          );
+          expect(through()).toBe(originalThrough);
+        },
+        { ...start, crash: true },
+      );
+      const sentBeforeKill = gitHub.posts.length;
+      await gitHub.sendQueued(async (delivery) => {
+        try {
+          return await send(listener, delivery);
+        } catch {
+          return 0;
+        }
+      });
+      clock.set(3 * 3_600_000 + 120_000);
+      const title = () =>
+        read(
+          (db) =>
+            db
+              .query<{ title: string }, [string]>(
+                "SELECT title FROM source_item WHERE p = ? LIMIT 1",
+              )
+              .get(ISSUE_PARTITION)?.title,
+        );
+      apis.state.issue = {
+        title: "Current GitHub title",
+        updatedAt: "2027-01-16T10:00:00Z",
+      };
+      await serve(async ({ webhooks }) => {
+        const end = performance.now() + 25_000;
+        while (count() < 51 && performance.now() < end) {
+          await gitHub.sendQueued((delivery) => send(webhooks, delivery));
+          await Bun.sleep(50);
+        }
+        expect(count()).toBe(51);
+        expect(gitHub.posts.length).toBe(refused + 1 + sentBeforeKill);
+        expect(gitHub.pages.some((query) => query.includes("cursor"))).toBe(
+          true,
+        );
+        expect(gitHub.pages.length + gitHub.posts.length).toBeLessThan(75);
+        await until(
+          "current GitHub title",
+          () => title() === "Current GitHub title",
+        );
+        const before = read(written).deliveries;
+        expect(await send(webhooks, replay)).toBe(200);
+        expect(read(written).deliveries).toEqual(before);
+        expect(title()).toBe("Current GitHub title");
+        await until(
+          "checkpoint after GitHub confirms the retries",
+          () => (through() ?? 0) > originalThrough,
+          40_000,
+        );
+      }, start);
+
+      // Nothing in the three-day log covers this gap. A full read must discover
+      // facts for both open issues and open pulls using the installed program.
+      clock.set(4 * 24 * 3_600_000);
+      apis.state.issue = {
+        title: "Issue after retention",
+        updatedAt: "2027-02-16T10:00:00Z",
+      };
+      apis.state.pull = {
+        title: "Pull after retention",
+        updatedAt: "2027-02-16T10:00:00Z",
+      };
+      const posts = gitHub.posts.length;
+      const afterGap = await serve(async () => {
+        await until("the open issue and pull after the log aged out", () =>
+          read(
+            (db) =>
+              db
+                .query(
+                  "SELECT title FROM source_item WHERE title IN ('Issue after retention', 'Pull after retention')",
+                )
+                .all().length === 2,
+          ),
+        );
+        await until(
+          "checkpoint after full repository read",
+          () => (through() ?? 0) > clock.now() - 40_000,
+        );
+        expect(gitHub.posts.length).toBe(posts);
+      }, start);
+      expect(
+        afterGap.some(
+          ({ event, fields }) =>
+            event === "hub.source" && fields.fault === "delivery-log-expired",
+        ),
+      ).toBe(true);
+    });
+  },
+  150_000,
 );

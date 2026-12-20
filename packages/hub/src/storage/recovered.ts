@@ -81,6 +81,7 @@ import { pullReadinessOperations } from "./pull-readiness.ts";
 import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
 import { sourceOperations } from "./source.ts";
+import { deliveryRepairOperations } from "./delivery-repair.ts";
 import { viewerOperations } from "./viewers.ts";
 import { workOperations } from "./work.ts";
 import { workItemOperations } from "./work-items.ts";
@@ -532,7 +533,11 @@ export async function recoverHubStorage(
   return success(
     Object.assign(
       connectors,
-      Object.assign(decisions, effects, measured),
+      Object.assign(
+        decisions,
+        effects,
+        Object.assign(measured, deliveryRepairOperations(read, mutate, now)),
+      ),
       hosts,
       {
         addPartition: writer.addPartition,

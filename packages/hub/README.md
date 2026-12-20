@@ -933,6 +933,11 @@ the Hub reads only the other.
   hour of its clock. Verifying the bindings has its own budget of 4,500. A
   restart starts the hour again. After a jump of the clock the next hour starts
   only when its time can be trusted.
+- **`app`** enables GitHub delivery repair for one configured repository.
+  Set `sources.github.app.id` to the App ID as a string and
+  `sources.github.app.privateKeyFile` to the absolute path of its private RSA
+  key file. The Hub loads the key at startup and mints short-lived App tokens.
+  Keep the repository read credential in `tokenFile`.
 - **`pickupLabel`** is optional and stands in `github`. An open issue with this
   label is [offered without a command](#offers-without-the-command). It is
   compared exactly, has at most 64 characters, and cannot be `jig:hold`.
@@ -947,9 +952,30 @@ every five minutes.
 
 `createBindingScope` tells the parts which repositories and teams this Hub
 serves. One verification sends 14 requests to a binding registry, and more when
-it has several rulesets. So the Hub reuses a verified answer for 16 seconds per
+it has several rulesets. So the Hub reuses a served answer for 16 seconds per
 configured source, and for at least a minute. A source that moves to another Hub
-can be served that much longer. An outage is never kept as an answer.
+can be served that much longer. A verification that found a source outside
+this Hub is reused for five seconds. An outage is never kept as an answer.
+
+### Recovering GitHub deliveries
+
+With `sources.github.app` set, the Hub checks the App delivery log at startup
+and at least 30 seconds apart while the repository is bound and storage is
+serving outside recovery quarantine. It starts with one hour of history.
+It pads the cutoff by 30 seconds for new log entries to settle and records
+the reconciled position in recovered storage. Each pass reads up to ten
+pages of 100 entries and asks for up to 50 retries, with 600 requests per
+hour across listing, retries and breaker probes. It retries only transient
+failures from the configured repository. A successful response to a retry
+request still needs a successful delivery in the log. A repeated webhook
+body shares its durable identity with the original. Delivery payloads
+request a fresh read of their target.
+
+Three days is the GitHub retention limit. If the checkpoint is older, the
+page limit leaves a gap, or three logged redeliveries still fail, the Hub
+logs the gap and reads the open issues and pulls using the inventory scanner.
+It advances the checkpoint after both scans finish. This restores current
+facts after expiry. Only deliveries GitHub still keeps can be replayed.
 
 ### Receiving webhooks
 
@@ -1060,8 +1086,9 @@ service as an error in an HTTP success. The transports report those as failures
 too, so that the budget and the breaker learn of them. An answer larger than
 16 MiB is refused.
 
-The log's `hub.source` event says which step failed: a delivery, a binding
-check, a read, a refresh or a drain. An error message could quote a credential,
+The log's `hub.source` event names the step that failed. The
+`hub.webhook.refused` event records the status, closed refusal code and
+process-wide refusal count without request content. An error message could quote a credential,
 so the event holds only the kind of the error and the leading codes of a
 refusal.
 

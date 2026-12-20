@@ -24,6 +24,8 @@ export interface HttpRequest {
   /** A GraphQL query and its variables, sent as JSON by a POST. Without it the
    * request is a GET. */
   readonly graphql?: Fields;
+  /** An asynchronous REST action that answers with an empty 202. */
+  readonly acceptedPost?: true;
   readonly deadline: Deadline;
 }
 
@@ -121,7 +123,7 @@ async function textOf({ body }: Response): Promise<string | undefined> {
 /** Send a request one time. */
 export async function sendOnce(
   { fetch, clock }: Pick<HttpOptions, "fetch" | "clock">,
-  { url, headers, graphql, deadline }: HttpRequest,
+  { url, headers, graphql, acceptedPost, deadline }: HttpRequest,
 ): Promise<SendResult<HttpAnswer>> {
   const timeout = AbortSignal.timeout(
     Math.max(1, Math.ceil(deadline.remainingMs())),
@@ -130,7 +132,7 @@ export async function sendOnce(
   let text: string | undefined;
   try {
     response = await fetch(url, {
-      method: graphql === undefined ? "GET" : "POST",
+      method: graphql === undefined && !acceptedPost ? "GET" : "POST",
       headers: {
         "User-Agent": "jig-hub",
         ...headers,
@@ -150,6 +152,13 @@ export async function sendOnce(
     if (failure !== undefined) {
       await response.body?.cancel();
       return failure;
+    }
+    if (acceptedPost && response.status === 202) {
+      await response.body?.cancel();
+      return {
+        kind: "success",
+        value: { headers: response.headers, body: null },
+      };
     }
     text = await textOf(response);
   } catch {
