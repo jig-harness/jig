@@ -22,6 +22,7 @@ const tables = [
   "invalidation",
   "work_input",
   "observation",
+  "token_line",
   "source_item",
   "item_edge",
   "item_facet",
