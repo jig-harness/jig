@@ -56,11 +56,6 @@ export async function main(): Promise<number> {
     fail(2, `consumer-config: ${err instanceof Error ? err.message : err}`);
   }
   const gates = text(section(overlay.gates).command);
-  const tracker = section(overlay.issue_tracker);
-  const effectiveBots = effectiveBotLogins(
-    review,
-    section(overlay.review).reviewer_app,
-  );
   // The only value the procedure cannot run without: a fix is pushed only
   // after the repository's checks pass. Threads are worked whoever wrote
   // them, and the deferral team is read only when a finding is deferred.
@@ -69,6 +64,14 @@ export async function main(): Promise<number> {
       2,
       `consumer-config: ${overlayPath()} lacks required values: gates.command`,
     );
+  validate(overlay, review);
+  return printValues(overlay, review, gates);
+}
+
+function validate(
+  overlay: Record<string, unknown>,
+  review: ReturnType<typeof reviewConfig>,
+): void {
   // The same validation await-round.ts applies, before any work starts.
   try {
     reviewerSelection(review.job_pattern ?? "", review.required_checks ?? []);
@@ -88,10 +91,22 @@ export async function main(): Promise<number> {
       `consumer-config: ${withSource(overlay, ["issue_tracker", "review"], err).message}`,
     );
   }
+}
+
+function printValues(
+  overlay: Record<string, unknown>,
+  review: ReturnType<typeof reviewConfig>,
+  gates: string,
+): number {
+  const tracker = section(overlay.issue_tracker);
+  const effectiveBots = effectiveBotLogins(
+    review,
+    section(overlay.review).reviewer_app,
+  );
   const lines: [string, string][] = [
     ["repository", consumerRoot()],
     ["configuration", overlayPath()],
-    ["gates.command", gates ?? ""],
+    ["gates.command", gates],
     [
       "review.bots",
       effectiveBots.length

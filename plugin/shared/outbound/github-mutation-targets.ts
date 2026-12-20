@@ -76,21 +76,21 @@ function oneSelection(selection: string): boolean {
   return false;
 }
 
+const isNodeId = (value: unknown): value is string =>
+  typeof value === "string" && NODE_ID.test(value);
+
 function readNodes(
   fields: Record<string, unknown>,
   primary: string,
 ): string[] | undefined {
-  if (typeof fields[primary] !== "string" || !NODE_ID.test(fields[primary]))
-    return undefined;
+  if (!isNodeId(fields[primary])) return undefined;
   const nodes: string[] = [];
   for (const [name, value] of Object.entries(fields)) {
     if (NON_TARGET.has(name) || value === null || value === undefined) continue;
     if (!/Ids?$/.test(name) && name !== "id") return undefined;
     const ids = Array.isArray(value) ? value : [value];
-    for (const id of ids) {
-      if (typeof id !== "string" || !NODE_ID.test(id)) return undefined;
-      nodes.push(id);
-    }
+    if (!ids.every(isNodeId)) return undefined;
+    nodes.push(...ids);
   }
   return nodes;
 }

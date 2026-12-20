@@ -108,10 +108,9 @@ function mappedEntry(
   return clean;
 }
 
-export async function main(): Promise<number> {
+function parseArguments(args: string[]) {
   const positional: string[] = [];
   const options: Record<string, string> = {};
-  const args = process.argv.slice(2);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] as string;
     if (["--reason", "--command", "--dropped"].includes(arg)) {
@@ -131,20 +130,15 @@ export async function main(): Promise<number> {
       `record: unknown decision '${decision}'; use one of ${DECISIONS.join(", ")}`,
     );
 
-  const root = topLevel();
-  if (root === null) fail(2, "record: not inside a git work tree.");
-  const { snapshot, operation } = currentSnapshot("record", root);
-  // Both sides as the file system spells them: git prints the top level with
-  // links resolved and, on Windows, 8.3 short names expanded.
-  const fromCwd = relative(
-    realpathSync.native(root),
-    resolve(realpathSync.native(process.cwd()), given),
-  )
-    .split(sep)
-    .join("/");
-  const path = Object.hasOwn(snapshot.paths, given) ? given : fromCwd;
-  const entry = mappedEntry(root, operation, snapshot, path, given);
+  return { given, decision, options };
+}
 
+function resolutionFor(
+  decision: Resolution["decision"],
+  options: Record<string, string>,
+  entry: PathEntry,
+  path: string,
+): Resolution {
   const reason = options.reason ?? null;
   if (NEEDS_REASON.has(decision) && reason === null)
     fail(
@@ -181,8 +175,18 @@ export async function main(): Promise<number> {
         `record: no regeneration command is known for ${path}; pass --command`,
       );
   }
+  return resolution;
+}
+
+function acknowledgeDrops(
+  root: string,
+  path: string,
+  entry: PathEntry,
+  resolution: Resolution,
+  why: string | undefined,
+): string[] {
   const notes: string[] = [];
-  if (options.dropped !== undefined) {
+  if (why !== undefined) {
     const text = resolvedText(root, path);
     const dropped =
       text === null
@@ -202,18 +206,45 @@ export async function main(): Promise<number> {
       );
     else {
       resolution.dropped = {
-        why: options.dropped,
+        why,
         lines: dropped.map(({ side, text }) => ({ side, text })),
       };
       for (const d of dropped)
         notes.push(`acknowledged: ${d.side} line ${d.line} "${d.text}"`);
     }
   }
+  return notes;
+}
+
+export async function main(): Promise<number> {
+  const { given, decision, options } = parseArguments(process.argv.slice(2));
+  const root = topLevel();
+  if (root === null) fail(2, "record: not inside a git work tree.");
+  const { snapshot, operation } = currentSnapshot("record", root);
+  // Both sides as the file system spells them: git prints the top level with
+  // links resolved and, on Windows, 8.3 short names expanded.
+  const fromCwd = relative(
+    realpathSync.native(root),
+    resolve(realpathSync.native(process.cwd()), given),
+  )
+    .split(sep)
+    .join("/");
+  const path = Object.hasOwn(snapshot.paths, given) ? given : fromCwd;
+  const entry = mappedEntry(root, operation, snapshot, path, given);
+
+  const resolution = resolutionFor(decision, options, entry, path);
+  const notes = acknowledgeDrops(
+    root,
+    path,
+    entry,
+    resolution,
+    options.dropped,
+  );
   entry.resolution = resolution;
   saveSnapshot(root, snapshot);
   const detail = resolution.command ? ` (${resolution.command})` : "";
   console.log(
-    `recorded ${path}: ${decision}${detail}${reason ? ` — ${reason}` : ""}`,
+    `recorded ${path}: ${decision}${detail}${resolution.reason ? ` — ${resolution.reason}` : ""}`,
   );
   for (const note of notes) console.log(`  ${note}`);
   return 0;
