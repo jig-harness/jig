@@ -13,12 +13,12 @@ import {
 } from "./hub-freeze-checks.ts";
 import {
   caseFileProblems,
+  checkFreshness,
   inventoryProblems,
   parseInputSet,
   readInputSet,
   REGENERATE,
   snapshotId,
-  staleFields,
   writeDigests,
 } from "./hub-freeze-inputs.ts";
 import { verifyHubParity } from "./hub-parity/inventory.ts";
@@ -75,28 +75,14 @@ function write(root: string): number {
   if (parsed.error !== undefined)
     return reportProblems([`contract input set unreadable: ${parsed.error}`]);
   const { set } = parsed;
-  const blocked = [
-    ...inventoryProblems(root, set),
-    ...caseFileProblems(root),
-    ...requiredRegressionCaseProblems(root, set),
-  ];
+  const blocked = [...inventoryProblems(root, set), ...caseFileProblems(root)];
   if (blocked.length > 0) return reportProblems(blocked);
+  const regressions = requiredRegressionCaseProblems(root, set);
+  if (regressions.length > 0) return reportProblems(regressions);
   const problems = writeDigests(root, set);
   if (problems.length > 0) return reportProblems(problems);
   console.log(`contract input set: ${snapshotId(root)}`);
   return 0;
-}
-
-function check(root: string): number {
-  const parsed = parseInputSet(root);
-  if (parsed.error !== undefined)
-    return reportProblems([`contract input set unreadable: ${parsed.error}`]);
-  const stale = staleFields(root, parsed.set);
-  if (stale.length === 0) return 0;
-  return reportProblems([
-    ...stale.map((problem) => `stale: ${problem}`),
-    `regenerate: ${REGENERATE}`,
-  ]);
 }
 
 async function main(): Promise<number> {
@@ -113,11 +99,13 @@ async function main(): Promise<number> {
   );
   const root = resolve(values.root ?? join(import.meta.dir, "..", ".."));
   if (values.write) return write(root);
-  return values.check ? check(root) : gate(root);
+  return values.check ? checkFreshness(root) : gate(root);
 }
 
 /** Run the whole gate, printing each failure as it is found. */
 async function gate(root: string): Promise<number> {
+  if (checkFreshness(root) !== 0) return 1;
+  const id = snapshotId(root);
   const problems = await verifyHubFreeze(root, (problem) =>
     console.error(`FAIL: ${problem}`),
   );
@@ -128,7 +116,11 @@ async function gate(root: string): Promise<number> {
     console.error(`refresh contract digests: ${REGENERATE}`);
     return 1;
   }
-  const id = snapshotId(root);
+  if (snapshotId(root) !== id)
+    return reportProblems([
+      "contract digests changed during the freeze gate; run it again",
+    ]);
+  if (checkFreshness(root) !== 0) return 1;
   console.log(
     `hub contract freeze: OK — contract input set ${id} is reconciled`,
   );

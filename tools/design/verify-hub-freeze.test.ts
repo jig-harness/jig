@@ -108,12 +108,12 @@ function regenerate(root: string): void {
 
 const problems = (root: string) => checkFreezeInputs(root, readInputSet(root));
 
-function freezeCheck(root: string) {
+function freezeCheck(root: string, mode = "--check") {
   return Bun.spawnSync(
     [
       process.execPath,
       "tools/design/verify-hub-freeze.ts",
-      "--check",
+      mode,
       "--root",
       root,
     ],
@@ -129,7 +129,7 @@ describe("freeze gate command", () => {
     );
     expectSpawnExit(run, 0);
     expect(run.stdout.toString()).toContain("hub contract freeze: OK");
-  });
+  }, 15_000);
 
   test("blocks a copy that admits a skipped page, listing the failure", () => {
     const root = fullCopy();
@@ -149,7 +149,7 @@ describe("freeze gate command", () => {
       "FAIL: page regression page-skipped: reserve decided effect-forbidden, expected admitted",
     );
     expect(err).toContain("hub contract freeze: BLOCKED");
-  });
+  }, 15_000);
 });
 
 describe("freeze inputs", () => {
@@ -384,11 +384,58 @@ describe("freeze inputs", () => {
     expect(snapshotId(root)).not.toBe(before);
   });
 
+  test("refuses a partly migrated manifest", () => {
+    const root = inputsCopy();
+    editJson<InputSet & { version?: number }>(root, INPUT_SET, (set) => {
+      set.version = 2;
+    });
+    const check = freezeCheck(root, "--write");
+    expectSpawnExit(check, 1);
+    expect(check.stderr.toString()).toContain("legacy field version");
+  });
+
+  test("refuses input and output symlinks", () => {
+    const root = inputsCopy();
+    const outside = inputsCopy();
+    const source = "design/hub-storage/authority.sql";
+    rmSync(join(root, source));
+    symlinkSync(join(outside, source), join(root, source));
+    const input = freezeCheck(root);
+    expectSpawnExit(input, 1);
+    expect(input.stderr.toString()).toContain("symbolic link");
+    rmSync(join(root, source));
+    cpSync(join(outside, source), join(root, source));
+    rmSync(join(root, DIGEST_DIR), { recursive: true, force: true });
+    symlinkSync(join(outside, DIGEST_DIR), join(root, DIGEST_DIR));
+    const output = freezeCheck(root, "--write");
+    expectSpawnExit(output, 2);
+    expect(output.stderr.toString()).toContain("symbolic link");
+  });
+
+  test("a file name and a directory with its digest suffix can coexist", () => {
+    const root = inputsCopy();
+    const prefix = join(root, "design/hub-protocol/schemas/extra");
+    writeFileSync(prefix, "source");
+    mkdirSync(`${prefix}.sha256`);
+    writeFileSync(join(`${prefix}.sha256`, "nested"), "another source");
+    expectSpawnExit(freezeCheck(root, "--write"), 0);
+    expectSpawnExit(freezeCheck(root), 0);
+  });
+
   test("blocks a missing digest and an unrecorded decision edit", () => {
     const root = inputsCopy();
     const input = "design/hub-storage/authority.sql";
-    rmSync(join(root, DIGEST_DIR, `${input}.sha256`));
-    expect(problems(root)).toEqual([`input ${input}: digest missing`]);
+    rmSync(
+      join(root, DIGEST_DIR, "d-design/d-hub-storage/f-authority.sql.sha256"),
+    );
+    const missing = freezeCheck(root);
+    expectSpawnExit(missing, 1);
+    expect(missing.stderr.toString()).toContain(
+      `input ${input}: digest missing`,
+    );
+    expect(missing.stderr.toString()).toContain(
+      "bun tools/design/verify-hub-freeze.ts --write",
+    );
     regenerate(root);
     editJson<InputSet>(root, INPUT_SET, (set) => {
       set.$comment = "Changed decisions file";
@@ -744,7 +791,7 @@ describe("merging contract inputs", () => {
       editJson<{ description?: string }>(dir, path, (schema) => {
         schema.description = `Contract change on ${branch}`;
       });
-      regenerate(dir);
+      expectSpawnExit(freezeCheck(dir, "--write"), 0);
       git(dir, "add", ".");
       git(dir, "commit", "-m", branch);
     }

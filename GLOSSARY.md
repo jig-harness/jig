@@ -1017,7 +1017,7 @@ make, use the entry's term instead.
   candidates: the hub deletes one after a direct read confirms it is gone, or
   when the source has signed a snapshot of the whole scope without it.
   See [inventory and scoped reads](design/hub-storage/README.md#inventory-and-scoped-reads).
-- <a id="contract-input-set"></a>**Contract input set** — the versioned
+- <a id="contract-input-set"></a>**Contract input set** — the
   list of reconciled documents, schemas, examples, storage files and
   regression cases that shared validators and clients are generated from,
   with one recorded digest per source file and a digest for the inventory
