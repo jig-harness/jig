@@ -59,7 +59,7 @@ export const skillArgv = (
  * copy is never read as none. Start it with `runSibling` in code the harness
  * holds.
  */
-export function siblingArgv(
+function siblingArgv(
   skill: string,
   script: string,
   args: readonly string[] = [],

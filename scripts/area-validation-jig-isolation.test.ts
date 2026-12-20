@@ -25,7 +25,10 @@ test("on Jig's catalog an isolated plugin sub-area stays in the area profile wit
       "./plugin/skills/plan-epic/",
     ],
     ["packages/harness/src/skills/fix-ci/parse-ci-log.ts", "./tools/packages/"],
-    ["plugin/skills/followup/scripts/followup.ts", "./plugin/skills/followup/"],
+    [
+      "plugin/skills/followup/references/deferred-threads.md",
+      "./tools/packages/harness/followup/",
+    ],
   ] as const) {
     const plan = planOf(file);
     expect(plan.validation).toMatchObject({ profiles: ["area"] });

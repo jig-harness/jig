@@ -31,17 +31,22 @@ export interface SkillSearch {
   /** The user's home, whose `.agents/skills` holds skills either tool reads. */
   home: string;
   /** This plugin's `skills/` directory. */
-  pluginSkills: string;
+  pluginSkills: string | null;
   /** Where managed settings are read from; the platform's directory when unset. */
   managedDir?: string;
   /** The platform whose settings locations apply; this process's when unset. */
   platform?: NodeJS.Platform;
 }
 
-/** The search for `root`, from the environment and this plugin's own place. */
+/**
+ * The search for `root`, from the environment and this plugin's own place. A
+ * program that carries this module outside the plugin names the plugin's
+ * `skills/` itself.
+ */
 export function skillSearch(
   root: string,
   env: Record<string, string | undefined> = process.env,
+  pluginSkills: string | null = join(import.meta.dir, "..", "skills"),
 ): SkillSearch {
   const home = env.HOME ?? homedir();
   return {
@@ -49,7 +54,7 @@ export function skillSearch(
     claudeDir: env.CLAUDE_CONFIG_DIR || join(home, ".claude"),
     codexDir: env.CODEX_HOME || join(home, ".codex"),
     home,
-    pluginSkills: join(import.meta.dir, "..", "skills"),
+    pluginSkills,
   };
 }
 
@@ -67,7 +72,8 @@ export function parseSkillName(
   return { plugin, skill };
 }
 
-const skillFile = (dir: string, skill: string): string | null => {
+const skillFile = (dir: string | null, skill: string): string | null => {
+  if (dir === null) return null;
   const file = join(dir, skill, "SKILL.md");
   return existsSync(file) ? file : null;
 };

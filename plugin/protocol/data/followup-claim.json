@@ -118,7 +118,7 @@
       "carriedBy": null,
       "version": null,
       "key": null,
-      "meaning": "A person ran the follow-up, and its run posted the marker through the follow-up skill's marker command (`marker.ts claim`): the run writes its own outcome onto it (`marker.ts done`)."
+      "meaning": "A person ran the follow-up, and its run posted the marker through the follow-up skill's marker command (`followup marker claim`): the run writes its own outcome onto it (`followup marker done`)."
     },
     {
       "kind": "tick-outcome",
@@ -148,7 +148,7 @@
       "carriedBy": null,
       "version": null,
       "key": null,
-      "meaning": "A person's run claimed the follow-up and has not finished its last act. It holds the follow-up against every later run; a run that failed leaves it so (`marker.ts failed`) until a person marks it done or deletes it."
+      "meaning": "A person's run claimed the follow-up and has not finished its last act. It holds the follow-up against every later run; a run that failed leaves it so (`followup marker failed`) until a person marks it done or deletes it."
     },
     {
       "kind": "manual-outcome",
@@ -158,7 +158,7 @@
       "carriedBy": null,
       "version": null,
       "key": null,
-      "meaning": "A person's run finished its last act (`marker.ts done`): the follow-up is finished."
+      "meaning": "A person's run finished its last act (`followup marker done`): the follow-up is finished."
     },
     {
       "kind": "field",

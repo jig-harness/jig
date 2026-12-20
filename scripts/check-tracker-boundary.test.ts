@@ -57,7 +57,7 @@ describe("scope", () => {
   });
   test("not the adapters, tests, other skills' documents or other trees", () => {
     expect(inScope(`${ADAPTERS}linear.ts`)).toBe(false);
-    expect(inScope("plugin/skills/do-item/__tests__/tracker.test.ts")).toBe(
+    expect(inScope("plugin/shared/__tests__/tracker/tracker.test.ts")).toBe(
       false,
     );
     expect(inScope("plugin/skills/work-batch/__tests__/helpers.ts")).toBe(
