@@ -1,7 +1,7 @@
 {
   "$comment": "The contract input set: the reconciled inputs the shared contracts are generated from, with the decisions recorded beside them. Edit the decisions; `bun tools/design/verify-hub-freeze.ts --write` derives the digests, regressions, aggregate digest and version.",
-  "version": 30,
-  "aggregateDigest": "24919dbf5a3f4273a512867f3c262e87cbbe4e992e41944144bd9e47f5686ad5",
+  "version": 31,
+  "aggregateDigest": "014084c95cf392a7b55663dc3a52bbffef72e61b5784dd188a80e334eb3eca44",
   "inputs": [
     {
       "path": "design/hub-parity/cases",
@@ -21,7 +21,7 @@
     {
       "path": "design/hub-protocol/README.md",
       "role": "framing and error classes",
-      "sha256": "2be0d6d888d710005be1f4ab54c6110de449c8323b945eb8ff2571afb8663060"
+      "sha256": "f5070f6b5256aa7293084c1e57579c189905193e97cd09ea0a1fc52d5be2a5f8"
     },
     {
       "path": "design/hub-protocol/catalog-effects-and-extensions.md",
@@ -36,7 +36,7 @@
     {
       "path": "design/hub-protocol/catalog-identity-and-sources.md",
       "role": "catalog",
-      "sha256": "f5f955cd1d331509399127e7bb45551ed0b6bfb65f661e993fd14e3b2b5f4c67"
+      "sha256": "b2b79c54d452009b92aaaa39886ba98a380c010ddd3583e113ae4c08a843cff9"
     },
     {
       "path": "design/hub-protocol/catalog.md",
@@ -66,7 +66,7 @@
     {
       "path": "design/hub-protocol/schemas",
       "role": "schemas and operation registry",
-      "sha256": "e2edf7cfdb8c850a52f21145e958b81cb72b5bc47aad327ff78abdc937dfc370"
+      "sha256": "a64e2d3e244a7c33de5268c45b5148d245d8516d87f3c8c73c9a3a6bd94636b1"
     },
     {
       "path": "design/hub-protocol/traces.md",

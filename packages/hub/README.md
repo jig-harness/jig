@@ -663,6 +663,14 @@ your choice; it only reads, whatever its scope says. The Hub lists a viewer by
 this name and by its principal ID, which has no special characters: `@` appears
 there as `:40`. The commands take the name.
 
+Grant `work.merge` explicitly to a human by adding it to `capabilities` and
+setting `forgeLogin` in the scope file to their GitHub login. The login is
+recorded with the grant. Upgrade dashboard readers before granting the new
+capability. Existing grants keep their original capabilities on upgrade. When
+adding the capability to an existing grant, include all the scope values the
+person should keep. CLI and MCP
+tokens cannot take the merge capability.
+
 | On the server | What it does |
 | --- | --- |
 | `viewers hub.json` | Lists the viewers, their grants and their live tokens. |

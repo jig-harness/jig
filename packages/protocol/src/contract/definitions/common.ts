@@ -461,7 +461,14 @@ export const common: ContractDocument = {
       { type: "string" },
     ),
     viewerCapability: Type.Enum(
-      ["work.read", "health.read", "fleet.read", "work.operate", "fleet.admin"],
+      [
+        "work.read",
+        "health.read",
+        "fleet.read",
+        "work.operate",
+        "fleet.admin",
+        "work.merge",
+      ],
       { type: "string" },
     ),
     actorAttribution: Type.Object(

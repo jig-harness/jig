@@ -670,7 +670,8 @@
         "health.read",
         "fleet.read",
         "work.operate",
-        "fleet.admin"
+        "fleet.admin",
+        "work.merge"
       ]
     },
     "actorAttribution": {
