@@ -1,3 +1,4 @@
+import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -145,6 +146,12 @@ async function show(
   return reply.payload as unknown as MergeStatusReply["payload"];
 }
 
+async function firstControl(hub: TestHub, headers: Record<string, string>) {
+  const [control] = (await show(hub, headers)).items;
+  assert(control, "The requested pull has no merge control");
+  return control;
+}
+
 function wish(
   evidence: number,
   patch: Partial<MergeWishRequest["payload"]> = {},
@@ -183,7 +190,7 @@ test("wish admission uses the same protected controls as the person's browser", 
   await hub.admin.allowViewer(mergeTerms);
   const headers = await browser(hub);
   const desktop = { ...headers, ...DESKTOP };
-  const full = (await show(hub, desktop)).items[0]!;
+  const full = await firstControl(hub, desktop);
   const request = wish(full.evidenceRevision, {
     protectedPathsDigest: protectedPathsDigest([PROTECTED]),
   });
@@ -273,7 +280,7 @@ test("durable wish survives restart and can be withdrawn after the comparison mo
     draft: true,
   });
   const headers = await browser(hub);
-  const row = (await show(hub, headers)).items[0]!;
+  const row = await firstControl(hub, headers);
   expect(row).toMatchObject({
     button: "none",
     whenReady: "off",
@@ -336,7 +343,7 @@ test("bounded controls show missing evidence and count protected paths", async (
   await hub.admin.allowViewer(mergeTerms);
   const headers = { ...(await browser(hub)), ...DESKTOP };
   await keep(hub, scratch.clock.now());
-  const missing = (await show(hub, headers)).items[0]!;
+  const missing = await firstControl(hub, headers);
   expect(missing).toMatchObject({ button: "none", waitsFor: ["evidence"] });
   expect(
     await browserPost(
@@ -374,7 +381,7 @@ test("a delivery withholds the file evidence until the same comparison is read a
   await hub.admin.allowViewer(mergeTerms);
   const headers = { ...(await browser(hub)), ...DESKTOP };
   await keep(hub, scratch.clock.now(), { paths: [PROTECTED] });
-  const ready = (await show(hub, headers)).items[0]!;
+  const ready = await firstControl(hub, headers);
   expect(ready.button).toBe("merge");
   scratch.advance(1_000);
   expect(
@@ -386,7 +393,7 @@ test("a delivery withholds the file evidence until the same comparison is read a
       receivedAtMs: scratch.clock.now(),
     }),
   ).toMatchObject({ ok: true });
-  const invalidated = (await show(hub, headers)).items[0]!;
+  const invalidated = await firstControl(hub, headers);
   expect(invalidated).toMatchObject({ button: "none", waitsFor: ["evidence"] });
   expect(invalidated.protectedPaths).toBeUndefined();
 });
@@ -456,7 +463,7 @@ test("auth requires a browser session and a failed check or hold removes the but
     hold: true,
   });
   const headers = await browser(hub);
-  const held = (await show(hub, headers)).items[0]!;
+  const held = await firstControl(hub, headers);
   expect(held).toMatchObject({ button: "none", unavailable: "held" });
   expect(
     await browserPost(hub, headers, "wish", wish(held.evidenceRevision)),
@@ -464,7 +471,7 @@ test("auth requires a browser session and a failed check or hold removes the but
   scratch.advance(1_000);
   await keep(hub, scratch.clock.now(), { paths: ["src/widget.ts"] });
   failed = true;
-  const blocked = (await show(hub, headers)).items[0]!;
+  const blocked = await firstControl(hub, headers);
   expect(blocked).toMatchObject({
     button: "none",
     unavailable: "failed-check",
