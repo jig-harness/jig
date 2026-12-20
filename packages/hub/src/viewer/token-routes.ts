@@ -9,13 +9,14 @@ import { refuse, type ViewerResult } from "../core/viewer/ports.ts";
 import type { TokenActor, ViewerTokens } from "../core/viewer/tokens.ts";
 import { feedError, jsonResponse } from "./responses.ts";
 
-type TokenMessage = CliCalls[
+export type TokenMessage = CliCalls[
   | "viewer.token.issue"
   | "viewer.token.refresh"
   | "viewer.token.list"
   | "viewer.token.revoke"]["request"];
 
-function outcome(
+/** Run one validated token request for whoever the listener authenticated. */
+export function performTokenRequest(
   tokens: ViewerTokens,
   actor: TokenActor,
   request: TokenMessage,
@@ -33,7 +34,7 @@ function outcome(
       ),
     );
   return request.kind === "viewer.token.issue"
-    ? tokens.issue(actor.session, request.payload, signal)
+    ? tokens.issue(actor, request.payload, signal)
     : tokens.refresh(actor.session, request.payload, signal);
 }
 
@@ -53,7 +54,7 @@ export async function serveTokenRequest(
       ),
     );
   const request = read.message as TokenMessage;
-  const result = await outcome(tokens, actor, request, signal);
+  const result = await performTokenRequest(tokens, actor, request, signal);
   if (!result.ok) return feedError(result, request.id);
   const reply = writeReply(cli, route.name, {
     kind: cli.routes[route.name]?.replies[0]?.kind,

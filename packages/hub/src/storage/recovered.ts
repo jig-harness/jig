@@ -56,6 +56,7 @@ import {
 } from "./recover.ts";
 import { settlementOperations } from "./settlement.ts";
 import { sourceOperations } from "./source.ts";
+import { viewerOperations } from "./viewers.ts";
 import { workOperations } from "./work.ts";
 
 interface MutationConfig {
@@ -345,7 +346,10 @@ export async function recoverHubStorage(
   );
   const hosts = Object.assign(
     joinOperations(writer.mutate, read, fence.recoveryEpoch, now),
-    enrolledHostOperations(writer.mutate, read, now),
+    Object.assign(
+      enrolledHostOperations(writer.mutate, read, now),
+      viewerOperations(writer.mutate, read, now),
+    ),
     {
       recordNonce: writer.recordNonce,
       propagateGrant: (subject: string) =>

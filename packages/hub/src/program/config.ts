@@ -49,9 +49,24 @@ function address(value: unknown, listener: HubListener) {
   return bindAddress({ hostname, port }, listener);
 }
 
+/** Long enough that nobody who reaches the feed address can guess it. */
+function secret(value: unknown): string {
+  const content = readFileSync(path(value), "utf8").trim();
+  if (content.length < 32 || !/^[\x21-\x7e]+$/.test(content))
+    throw new ConfigurationError("Invalid front secret");
+  return content;
+}
+
 export function readConfig(file: string) {
   const input: unknown = JSON.parse(readFileSync(file, "utf8"));
+  // Only a Hub that trusts a front needs the secret that proves it.
+  const trustsFront =
+    !!input &&
+    typeof input === "object" &&
+    "authMode" in input &&
+    input.authMode !== "hub";
   exact(input, [
+    ...(trustsFront ? ["frontSecretFile"] : []),
     "instanceId",
     "generation",
     "databasePath",
@@ -109,6 +124,7 @@ export function readConfig(file: string) {
     compatiblePackageDigests: digests(input.compatiblePackageDigests),
     expectedRelayDigest: digest(input.expectedRelayDigest),
     relayPath: path(input.relayPath),
+    ...(trustsFront ? { frontSecret: secret(input.frontSecretFile) } : {}),
     shutdownMs,
     server: {
       instanceId,

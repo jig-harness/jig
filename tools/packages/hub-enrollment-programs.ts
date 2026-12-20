@@ -1,6 +1,7 @@
 // Scope: the two installed programs of a host's enrollment, each in its own
 // directory: the dispatcher on the host and the Hub's administration commands
-// on the server. Neither directory holds anything of the other.
+// on the server. Neither directory holds anything of the other. The viewer
+// commands need only the server's.
 import { expect } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -121,5 +122,57 @@ export function enrollmentPrograms(
     expect(await host("leave")).toMatchObject({ hostId, alreadyRevoked: true });
     expect(await host("status", [], 1)).toStartWith("not-enrolled:");
   }
-  return { administer, host, join: join_, walk };
+
+  /** Allow a person, give them a token, and end both through the commands. */
+  async function walkViewer(feedUrl: string) {
+    writeFileSync(
+      join(cwd, "viewer.json"),
+      JSON.stringify({
+        capabilities: ["work.read"],
+        repositories: ["sample/widgets"],
+      }),
+    );
+    const viewer = "front:alice@example.com";
+    const allow = ["allow", viewer, "--scope"];
+    // A host's scope names no capability, so it grants a viewer nothing.
+    expect(await administer([...allow, "scope.json"], 1)).toStartWith(
+      "invalid-request: invalid scope",
+    );
+    expect(await administer([...allow, "viewer.json"])).toMatchObject({
+      grantRevision: 1,
+      status: "active",
+    });
+    const token = ["token", viewer, "--class", "human-cli"];
+    const { token: secret, tokenId } = await administer(token);
+    const hello = async () => {
+      const response = await fetch(`${feedUrl}/feed/hello`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${secret}`,
+        },
+        body: JSON.stringify({
+          kind: "viewer.hello",
+          v: 1,
+          id: "hello",
+          payload: { clientKind: "cli", protocolVersions: [1] },
+        }),
+      });
+      return response.status;
+    };
+    expect(await hello()).toBe(200);
+    expect(await administer(["viewers"])).toMatchObject([
+      { status: "active", tokens: [{ tokenId }] },
+    ]);
+    expect(await administer(["revoke", "token", tokenId])).toMatchObject({
+      alreadyRevoked: false,
+    });
+    expect(await hello()).toBe(401);
+    expect(await administer(["revoke", "viewer", viewer])).toMatchObject({
+      grantRevision: 2,
+      status: "revoked",
+    });
+    expect(await administer(token, 1)).toStartWith("outside-scope:");
+  }
+  return { administer, host, join: join_, walk, walkViewer };
 }

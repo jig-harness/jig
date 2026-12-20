@@ -1,0 +1,188 @@
+// Scope: who a request on `feed` or `auth` speaks for: a person behind the
+// trusted front, a browser session, or a scoped CLI or MCP token. Each one is
+// bound to this Hub instance and to the viewer's current grant.
+import { createHash, createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
+import {
+  createRecoveredViewerDirectory,
+  viewerDecisionFailure,
+  visibleHosts,
+} from "../adapters/viewer/recovered-directory.ts";
+import {
+  createViewerAuthority,
+  effectiveScope,
+  tokenProblem,
+} from "../core/viewer/authority.ts";
+import {
+  type LiveViewerGrant,
+  refuse,
+  succeed,
+  type ViewerAccess,
+  type ViewerResult,
+  type ViewerSession,
+} from "../core/viewer/ports.ts";
+import { createViewerTokens } from "../core/viewer/tokens.ts";
+import { RequestRefusal } from "../server/refusal.ts";
+import type { HubAuth, ViewerPrincipal } from "../server/types.ts";
+import { type IdentityContext, secretHash } from "./context.ts";
+import { viewerRefusal, viewerValue } from "./refusals.ts";
+import { frontPrincipal } from "./viewer-names.ts";
+
+const SESSION_LIFETIME = 12 * 3_600_000;
+
+const digest = (value: string) => createHash("sha256").update(value).digest();
+
+/** A secret of this instance for one purpose. A second instance derives
+ * another one, even from the same signing key. */
+function derivedKey(
+  { instance, signingKey }: IdentityContext,
+  purpose: "csrf" | "cursor",
+) {
+  const secret = signingKey.export({ type: "pkcs8", format: "der" });
+  return new Uint8Array(
+    hkdfSync(
+      "sha256",
+      secret,
+      instance.instanceId,
+      `jig-viewer-${purpose}`,
+      32,
+    ),
+  );
+}
+
+/** Admit a viewer's change only under the grant it was prepared with. A grant
+ * that was revoked and given again has a higher revision. */
+function accessCheck(
+  { hub, now }: IdentityContext,
+  directory: ReturnType<typeof createRecoveredViewerDirectory>,
+) {
+  return (access: ViewerAccess): ViewerResult<undefined> => {
+    const grant = directory.currentGrant(access.principalId);
+    if (!grant.ok) return grant;
+    if (!hub.admitsViewer(access.principalId, access.grantRevision))
+      return refuse("grant-changed", "The viewer grant changed meanwhile.");
+    if (!("tokenId" in access)) return succeed(undefined);
+    const token = hub.findToken(String(access.tokenId));
+    return token
+      ? (tokenProblem(token, grant.value, now()) ?? succeed(undefined))
+      : refuse("unauthorized", "The viewer credential is unknown.");
+  };
+}
+
+function principal({ access, csrfToken, ...rest }: ViewerSession) {
+  const { instanceId, principalId, capabilities } = access;
+  return {
+    instanceId,
+    id: principalId,
+    capabilities,
+    ...(csrfToken ? { csrfToken } : {}),
+    session: { access, ...(csrfToken ? { csrfToken } : {}), ...rest },
+  } satisfies ViewerPrincipal;
+}
+
+export async function viewerSessions(context: IdentityContext) {
+  const { hub, instance, now, random, frontSecret } = context;
+  const { instanceId } = instance;
+  const directory = createRecoveredViewerDirectory(hub);
+  const authority = createViewerAuthority(instanceId, directory, now);
+  const csrfKey = derivedKey(context, "csrf");
+  const cursorKey = await crypto.subtle.importKey(
+    "raw",
+    derivedKey(context, "cursor"),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"],
+  );
+
+  function currentGrant(principalId: string): LiveViewerGrant {
+    const grant = viewerValue(directory.currentGrant(principalId));
+    if (grant.expiresAtMs <= now()) throw new RequestRefusal("grant-stale");
+    return grant;
+  }
+
+  async function browser(
+    grant: LiveViewerGrant,
+    proof: string,
+    session: Pick<ViewerSession, "authenticatedAtMs" | "sessionHash">,
+    expiresAtMs = grant.expiresAtMs,
+  ) {
+    const { principalId, principalKind, grantRevision } = grant;
+    const visibleHostIds = visibleHosts(hub, grant);
+    const access: ViewerAccess = {
+      instanceId,
+      audience: "browser",
+      principalId,
+      principalKind,
+      grantRevision,
+      grantExpiresAtMs: Math.min(grant.expiresAtMs, expiresAtMs),
+      ...(await effectiveScope(grant, grant, { teamIds: [], visibleHostIds })),
+    };
+    const csrfToken = createHmac("sha256", csrfKey)
+      .update(JSON.stringify([proof, principalId, grantRevision]))
+      .digest("base64url");
+    return principal({ ...session, access, csrfToken });
+  }
+
+  const auth: Required<Pick<HubAuth, "front" | "bearer" | "session">> = {
+    async front({ secret, identity }) {
+      if (!frontSecret || !timingSafeEqual(digest(secret), digest(frontSecret)))
+        return undefined;
+      const principalId =
+        identity === null ? undefined : frontPrincipal(identity);
+      if (!principalId) return undefined;
+      return await browser(currentGrant(principalId), "front", {
+        authenticatedAtMs: now(),
+      });
+    },
+
+    async bearer({ token, path }, signal) {
+      const access = viewerValue(
+        await authority.authorize(
+          `Bearer ${token}`,
+          path === "/mcp" ? "mcp" : "cli",
+          signal,
+        ),
+      );
+      return principal({ access, authenticatedAtMs: now() });
+    },
+
+    async session({ token }) {
+      if (!hub.serving()) throw new RequestRefusal("recovery-paused");
+      const session = hub.findSession(secretHash(token));
+      if (!session) return undefined;
+      const { sessionHash, signedInAtMs, expiresAtMs } = session;
+      return await browser(
+        currentGrant(session.principalId),
+        sessionHash,
+        { authenticatedAtMs: signedInAtMs, sessionHash },
+        expiresAtMs,
+      );
+    },
+  };
+
+  return {
+    auth,
+    directory,
+    tokens: createViewerTokens(instanceId, directory, cursorKey, now),
+    verifyAccess: accessCheck(context, directory),
+
+    /** Open a browser session for a person whose sign-in was just verified. */
+    async openSession(principalId: string) {
+      const token = random(32).toString("base64url");
+      const signedInAtMs = now();
+      const expiresAtMs = signedInAtMs + SESSION_LIFETIME;
+      const stored = await hub.admitSession(
+        {
+          principalId,
+          signedInAtMs,
+          expiresAtMs,
+          sessionHash: secretHash(token),
+        },
+        random(16).toString("hex"),
+      );
+      if (!stored.ok) throw viewerRefusal(viewerDecisionFailure(stored));
+      return { token, expiresAtMs };
+    },
+  };
+}
+
+export type ViewerSessions = Awaited<ReturnType<typeof viewerSessions>>;

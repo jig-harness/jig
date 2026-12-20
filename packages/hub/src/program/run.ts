@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createJsonLinesWriter } from "../adapters/json-lines-writer.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
-import { createHostIdentity } from "../identity/index.ts";
+import { createHubIdentity } from "../identity/index.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { startHub } from "../server.ts";
 import { openHubStorage } from "../storage/index.ts";
@@ -73,13 +73,14 @@ async function serve(
   // A stop between a revocation and its last partition left work to finish.
   const resumed = await authority.resumeGrants();
   if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
-  const identity = createHostIdentity({
+  const identity = await createHubIdentity({
     hub: authority,
     instance: storage.instance,
     signingKey: config.signingKey,
     dashboardOrigin: server.dashboardOrigin,
     quarantine: anchor.recovery,
     now: clock.wallMs,
+    ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
     random: randomBytes,
   });
   using stop = termination(config.shutdownMs);
@@ -97,7 +98,7 @@ async function serve(
       }),
     authority,
     auth: identity.auth,
-    handlers: { host: identity.handlers },
+    handlers: identity.handlers,
     recoveryEpoch: anchor.recovery.recoveryEpoch,
     startup: {
       packageDigest,

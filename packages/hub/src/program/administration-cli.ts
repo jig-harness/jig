@@ -1,6 +1,7 @@
 // Scope: the administrator's commands on the server: approve a join, look at
-// hosts, change a grant and revoke a host (OP-ID-03 and OP-ID-09). Each one
-// asks the running Hub, which makes the decision.
+// hosts and viewers, change their grants, issue a viewer token, and revoke any
+// of them (OP-ID-03, OP-ID-09 and OP-ID-13). Each one asks the running Hub,
+// which makes the decision.
 import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
@@ -8,7 +9,16 @@ import { administrationSocket } from "./administration-channel.ts";
 import { readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 
-const COMMANDS = ["joins", "approve", "hosts", "grant", "revoke"] as const;
+const COMMANDS = [
+  "joins",
+  "approve",
+  "hosts",
+  "grant",
+  "revoke",
+  "viewers",
+  "allow",
+  "token",
+] as const;
 type Command = (typeof COMMANDS)[number];
 
 export const isAdministration = (
@@ -30,15 +40,20 @@ function readArguments(args: string[]) {
       scope: { type: "string" },
       host: { type: "string" },
       "owner-eligible": { type: "boolean" },
+      days: { type: "string", default: "90" },
+      class: { type: "string" },
+      label: { type: "string", default: "administrator" },
+      hours: { type: "string", default: "24" },
     },
   });
 }
 
+const scopeFile = ({ scope }: Values) =>
+  scope ? { scope: JSON.parse(readFileSync(scope, "utf8")) } : {};
+
 const terms = (values: Values) => ({
   ownerEligible: values["owner-eligible"] === true,
-  ...(values.scope
-    ? { scope: JSON.parse(readFileSync(values.scope, "utf8")) }
-    : {}),
+  ...scopeFile(values),
 });
 
 /** What each command takes besides the configuration file, and its message. */
@@ -69,9 +84,29 @@ const messages: Record<
   },
   revoke: {
     takes: 2,
-    message: (_values, [kind, hostId]) => ({
+    message: (_values, [kind, target]) => ({
       command: `revoke-${kind}`,
-      hostId,
+      target,
+    }),
+  },
+  viewers: { takes: 0, message: () => ({ command: "viewers" }) },
+  allow: {
+    takes: 1,
+    message: (values, [viewer]) => ({
+      command: "allow",
+      viewer,
+      days: Number(values.days),
+      ...scopeFile(values),
+    }),
+  },
+  token: {
+    takes: 1,
+    message: (values, [viewer]) => ({
+      command: "token",
+      viewer,
+      tokenClass: values.class,
+      label: values.label,
+      hours: Number(values.hours),
     }),
   },
 };

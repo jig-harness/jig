@@ -6,6 +6,7 @@ import type {
 import {
   refuse,
   succeed,
+  type ViewerAccess,
   type ViewerProjection,
   type ViewerReadContext,
   type ViewerReadRoute,
@@ -57,11 +58,10 @@ function withScopeDigest(route: string): boolean {
   );
 }
 
-function hello(
+export function viewerHello(
   request: ViewerHelloRequest,
-  context: ViewerReadContext,
+  access: ViewerAccess,
 ): ViewerResult<object> {
-  const { access } = context;
   if (!request.payload.protocolVersions.includes(1))
     return refuse(
       "version-incompatible",
@@ -107,7 +107,7 @@ export function createViewerOperations(
   ) {
     const { access, signal } = context;
     if (route === "viewer.hello")
-      return hello(message as ViewerHelloRequest, context);
+      return viewerHello(message as ViewerHelloRequest, access);
     if (isOperatorRequest(route))
       return work.record(access, message as WorkRequest, signal);
     if (route === "request.show")

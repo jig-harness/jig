@@ -143,6 +143,16 @@ export interface BearerViewerAccess extends ViewerAccess {
   tokenHash: string;
 }
 
+/** A viewer as the listener verified it, from a front, a session or a token. */
+export interface ViewerSession {
+  readonly access: ViewerAccess | BearerViewerAccess;
+  /** When this person last proved who they are. */
+  readonly authenticatedAtMs: number;
+  /** The browser session behind the request. */
+  readonly sessionHash?: string;
+  readonly csrfToken?: string;
+}
+
 export interface ViewerReadContext {
   access: ViewerAccess;
   /** Cancels held polls on access changes, disconnects, and the request deadline. */

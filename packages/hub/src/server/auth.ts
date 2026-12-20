@@ -215,13 +215,17 @@ async function authenticateFeed(
     return {
       kind: "bearer",
       viewer: token
-        ? await auth.bearer?.({ instanceId, token }, signal, deadlineAtMs)
+        ? await auth.bearer?.({ instanceId, token, path }, signal, deadlineAtMs)
         : undefined,
     };
   }
   const viewer =
     secret && context.authMode !== "hub" && path !== "/mcp"
-      ? await auth.front?.({ instanceId, secret }, signal, deadlineAtMs)
+      ? await auth.front?.(
+          { instanceId, secret, identity: headers.get("x-jig-viewer") },
+          signal,
+          deadlineAtMs,
+        )
       : undefined;
   return { kind: "front", viewer };
 }
@@ -262,5 +266,10 @@ export async function authenticateViewer(
   if (kind !== "bearer" && requiresCsrf) {
     verifyCsrf(headers, context.dashboardOrigin, viewer.csrfToken);
   }
-  return { kind, id: viewer.id, capabilities: [...viewer.capabilities] };
+  return {
+    kind,
+    id: viewer.id,
+    capabilities: [...viewer.capabilities],
+    ...(viewer.session ? { session: viewer.session } : {}),
+  };
 }

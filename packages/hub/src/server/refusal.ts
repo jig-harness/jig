@@ -2,14 +2,17 @@ import type { Failure } from "./outcome.ts";
 
 const REFUSALS = {
   "invalid-request": [400, "The request is invalid"],
+  "cursor-invalid": [400, "The page cursor does not match this request"],
   "digest-mismatch": [400, "The body does not match Content-Digest"],
   unauthorized: [401, "The caller is not authenticated"],
+  "token-revoked": [401, "The viewer token has expired or been revoked"],
   "credential-revoked": [401, "The credential is no longer active"],
   "signature-expired": [401, "The signature timing window has passed"],
   "signature-invalid": [401, "The request signature is invalid"],
   "nonce-reused": [401, "The request nonce has already been used"],
   "outside-scope": [403, "The caller lacks access to this operation"],
   "grant-stale": [403, "The enabled grant changed before reply emission"],
+  "grant-changed": [403, "The viewer grant changed during the request"],
   "credential-suspended": [403, "The credential is suspended"],
   "instance-mismatch": [403, "The request is for another Hub instance"],
   "csrf-failed": [403, "The browser origin or synchronizer token is invalid"],
@@ -39,6 +42,9 @@ const REFUSALS = {
 } as const;
 
 export type RefusalCode = keyof typeof REFUSALS;
+
+export const isRefusalCode = (code: string): code is RefusalCode =>
+  Object.hasOwn(REFUSALS, code);
 
 export interface RequestFailure extends Failure<RefusalCode> {
   readonly status: number;

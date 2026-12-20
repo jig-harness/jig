@@ -13,8 +13,17 @@ import { sendRequest } from "./hub-server-wire.ts";
 
 test("the installed Hub checks the entire configuration before opening storage", async () => {
   await withProgram(async ({ config, run }) => {
+    const front = (name: string, secret: string) => {
+      const frontSecretFile = `${config.databasePath}.${name}`;
+      writeFileSync(frontSecretFile, secret);
+      return { authMode: "both", frontSecretFile };
+    };
+    const trusted = front("front", "f".repeat(32));
     for (const override of [
       { authMode: undefined },
+      { authMode: "both" },
+      { ...trusted, authMode: "hub" },
+      front("short", "f".repeat(31)),
       { unexpected: true },
       { listeners: { ...config.listeners, extra: {} } },
     ]) {
@@ -22,6 +31,7 @@ test("the installed Hub checks the entire configuration before opening storage",
       run("provision", override, "invalid-configuration");
     }
     run("start", {}, "unprovisioned-database");
+    run("start", trusted, "unprovisioned-database");
     run(
       "provision",
       { databasePath: `${config.databasePath}/missing.sqlite` },
@@ -216,7 +226,9 @@ test.skipIf(!postgres)(
       await serve(async ({ feed, host }) => {
         await ready(feed);
         // A host enrolled on a database that already served one Hub.
-        await enrollment(host).walk();
+        const programs = enrollment(host);
+        await programs.walk();
+        await programs.walkViewer(new URL(feed).origin);
       });
       await serve(async ({ host }) => {
         const programs = enrollment(host);

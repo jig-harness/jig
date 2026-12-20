@@ -92,5 +92,3 @@ export function administration(context: IdentityContext) {
     },
   };
 }
-
-export type Administration = ReturnType<typeof administration>;
