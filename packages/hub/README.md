@@ -66,7 +66,9 @@ manifest. Startup requires an existing matching database. An empty file, or one
 whose provisioning stopped before its instance row, is refused as unprovisioned;
 run `provision` again to finish it. Startup then fences the independent log,
 replays the decisions this database missed and passes the recovered authority
-to the listeners, which sign host replies under that fence. It checks each
+to the listeners, which sign host replies under that fence. A new Hub's first
+start also records a six-minute [quarantine](#opening-recovered-storage) from
+the Hub's clock, and a later start keeps that end time. It checks each
 local partition against the independent log before serving. A database that
 needs a restore, or that disagrees with the log, is refused. A start whose
 listeners cannot bind refuses before it fences the log, so it never stops a
@@ -78,6 +80,12 @@ on the loopback feed socket. This local startup probe is separate from the
 protocol health route. Only a 200 response means ready. Exclude
 this path from reverse proxy routes, since a local proxy also connects
 from loopback.
+
+A quarantined Hub serves, so `/ready` still answers 200. Its body adds a line:
+`quarantine-active until <time>`, or, when only a restored effect holds
+admissions, that it waits for restored effects to be settled or escalated.
+Until then the Hub refuses admissions with `quarantine-active`, including a
+host's join, so enroll hosts after it ends.
 
 ### Walk through Relay
 
@@ -408,7 +416,9 @@ path, the pinned instance identity, the independent log and the operator's
 expected fence. Opening advances the fence before inspecting the log. It
 checks the local operation and digest against every retained partition head,
 then replays missing decisions in their original order under one SQLite writer
-lock. A restore also advances the epoch and records the quarantine deadline.
+lock. A restore also advances the epoch and records the quarantine deadline,
+six minutes ahead. The first recovery of a newly provisioned database records
+the same deadline.
 The supervisor completes the [restore sequence](../../design/hub-protocol/ordering-and-recovery.md#restore-fence-recovery-epoch-and-reopening-predicate)
 before reopening admissions.
 

@@ -61,7 +61,7 @@ test("the installed dispatcher and administration commands carry one host from j
     }),
   );
   const env = installEnv(cwd, join(cwd, "denied.log"));
-  const programs = enrollmentPrograms(cwd, env, hub.pin);
+  const programs = enrollmentPrograms(cwd, env, [], hub.pin);
   expect(await programs.administer(["hosts"], 1)).toBe("hub-unreachable");
   const open = (fenceToken: number, instanceId: string) =>
     openAdministration(
