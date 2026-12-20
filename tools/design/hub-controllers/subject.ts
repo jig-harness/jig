@@ -1,6 +1,6 @@
 /**
- * The subject the independent contract cases run against: the stand-in's four
- * handlers (epoch, claim, consume and hold) mounted through the test-only
+ * The subject the independent contract cases run against: stand-in
+ * handlers mounted through the test-only
  * skeleton, so a retired legacy route is answered `not-found` because nothing
  * is registered there. The skeleton here routes by the registry and checks
  * that a reply's kind is declared and that its status goes with it (see
@@ -8,6 +8,7 @@
  * handler wrote it. A stand-in route that cannot be mounted throws: its cases
  * would otherwise read as refusals.
  */
+import { cutoverHandlers } from "../hub-contract/cutover-subject.ts";
 import type { Fault } from "../hub-contract/cases.ts";
 import {
   type ContractSubject,
@@ -56,7 +57,10 @@ function mountStandIn(
   signatures: readonly Signature[],
   faults: readonly Fault[],
 ): void {
-  for (const [route, run] of Object.entries(standInHandlers(faults))) {
+  for (const [route, run] of Object.entries({
+    ...standInHandlers(faults),
+    ...cutoverHandlers(new Set(faults)),
+  })) {
     const signature = signatures.find((s) =>
       hubEndpoints(s).some((e) => e.route === route),
     );

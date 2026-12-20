@@ -5,7 +5,7 @@ set of reviewed inputs. Tests produced by the same generator would share
 its mistakes: if the generator gets a field's type or a refusal wrong, a
 test derived from it expects the same wrong answer and passes. These
 cases are written by hand instead, from the protocol and workflow
-documents, before any handler exists. Each one says what a caller sends,
+documents, before consulting the corresponding handler. Each one says what a caller sends,
 what the hub must answer, how its state must change and which effects
 must not happen, so a handler that answers wrongly, changes the wrong
 state or starts something it should not fails its case.
@@ -28,7 +28,7 @@ from, beneath the case's own records.
 | `workflows` | The [inventoried workflows](../hub-parity/workflows.json) that rely on it, as listed for the operation in the [operation-to-workflow mapping](operation-workflows.json). |
 | `source` | The document and heading the expectation was written from. |
 | `given`, `clockMs` | The hub's state before the request, as tables of records, and the controlled clock. |
-| `caller`, `request` | Who sends it (the authenticated identity) and the message, with a route only when the registry lists none. |
+| `caller`, `request` | Who sends it and the message. A route selects a suboperation or names a retired endpoint. Webhook calls carry the native body and assume the authentication layer has supplied its verification result. |
 | `expect.status`, `expect.reply` | The answer: every field, its value and its type. A value the hub chooses is matched by `{ "$type": … }` or `{ "$pattern": … }`; adding `"$as": "<name>"` requires every value matched under that name to be the same, so a reply and the record it describes carry one identifier. |
 | `expect.state` | Every record the request changes, as `table/key` and the record afterwards. Any other change fails. |
 | `expect.effects`, `expect.forbidden` | The effects in order (recovery-log appends, feed events), and the effect kinds that must never happen. |
@@ -70,12 +70,10 @@ fault is named by no case.
 
 ## The subject
 
-No hub handler exists yet, so a small
-[stand-in subject](../../tools/design/hub-contract/stand-in.ts) answers the
-routes the cases call, following the catalog's rules, and carries the
-fault switches. It shows the cases catch each fault before anything is
-built. The stand-in's handlers (epoch, claim, consume and hold) are
-mounted through the [test-only route skeleton](../hub-controllers/README.md),
+A [stand-in subject](../../tools/design/hub-contract/stand-in.ts) answers
+from the catalog's rules and carries the fault switches. Its handlers,
+including the [cutover decisions](../../tools/design/hub-contract/cutover-subject.ts),
+are mounted through the [test-only route skeleton](../hub-controllers/README.md),
 which is the subject: a route the registry does not list, such as a retired
 legacy route, answers `not-found` because nothing is registered there. For
 the cases the skeleton routes by the registry and checks that a reply's kind

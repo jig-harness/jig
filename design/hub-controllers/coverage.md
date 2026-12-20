@@ -45,33 +45,32 @@ How to read the columns:
   owed. The other values are `owed` when the matrix requires a formal model
   that does not exist, `not required` for risk class C and `deferred` for
   risk class D.
-- **Replay** is `owed` wherever the matrix requires replay. No Hub handler
-  exists, so nothing has been replayed; a row may not claim otherwise. A
-  deferred row reads `deferred`.
+- **Replay** is `owed` wherever the matrix requires replay that the verifier
+  cannot yet check. A deferred row reads `deferred`.
 
 | ID | Operation or suboperation | v | Boundary | Status | Endpoints | Owner | Batch | Storage | Cases | Proof | Replay |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `OP-ID-01` | `epoch.fetch` | 1 | hub | cutover | `host client-to-hub POST /v1/epoch` | hub | A6 | R | `epoch-current`, `epoch-other-instance` | owed | owed |
-| `OP-ID-02` | `join.start` | 1 | hub | cutover | `host client-to-hub POST /v1/join` | hub | A6 | A | owed | owed | owed |
+| `OP-ID-02` | `join.start` | 1 | hub | cutover | `host client-to-hub POST /v1/join` | hub | A6 | A | `join-echoes-challenge` | owed | owed |
 | `OP-ID-03` | `join.approve` | 1 | admin | cutover | `local admin-cli-to-hub admin-cli` | hub | A6 | S | n/a | owed | owed |
-| `OP-ID-04` | `join.status` | 1 | hub | cutover | `host client-to-hub POST /v1/join-status` | hub | A6 | R | owed | owed | owed |
-| `OP-ID-05` | `join.redeem` | 1 | hub | cutover | `host client-to-hub POST /v1/join-redeem` | hub | A6 | A | owed | owed | owed |
-| `OP-ID-06` | `host.hello` | 1 | hub | cutover | `host client-to-hub POST /v1/hello` | hub | A6 | S | owed | lean: hub-admission | owed |
-| `OP-ID-07` | `credential.refresh` | 1 | hub | cutover | `host client-to-hub POST /v1/refresh` | hub | A6 | K | owed | owed | owed |
-| `OP-ID-08` | `host.leave` | 1 | hub | cutover | `host client-to-hub POST /v1/leave` | hub | A6 | S | owed | owed | owed |
+| `OP-ID-04` | `join.status` | 1 | hub | cutover | `host client-to-hub POST /v1/join-status` | hub | A6 | R | `join-poll-with-wrong-token` | owed | owed |
+| `OP-ID-05` | `join.redeem` | 1 | hub | cutover | `host client-to-hub POST /v1/join-redeem` | hub | A6 | A | `redeem-from-before-restore` | owed | owed |
+| `OP-ID-06` | `host.hello` | 1 | hub | cutover | `host client-to-hub POST /v1/hello` | hub | A6 | S | `hello-cannot-reuse-retired-incarnation` | lean: hub-admission | owed |
+| `OP-ID-07` | `credential.refresh` | 1 | hub | cutover | `host client-to-hub POST /v1/refresh` | hub | A6 | K | `refresh-rejects-fenced-incarnation` | owed | owed |
+| `OP-ID-08` | `host.leave` | 1 | hub | cutover | `host client-to-hub POST /v1/leave` | hub | A6 | S | `leave-replay-spares-new-enrollment` | owed | owed |
 | `OP-ID-09` | `admin.revoke` | 1 | admin | cutover | `local admin-cli-to-hub admin-cli` | hub | A6 | S | n/a | owed | owed |
-| `OP-ID-10` | `policy.sync` | 1 | hub | cutover | `host client-to-hub POST /v1/policy/sync` | hub | A6 | K | owed | owed | owed |
+| `OP-ID-10` | `policy.sync` | 1 | hub | cutover | `host client-to-hub POST /v1/policy/sync` | hub | A6 | K | `policy-sync-rejects-stale-owner` | owed | owed |
 | `OP-ID-11` | `mode.verify` | 1 | outbound | cutover | `outbound client-to-source outbound` | dispatcher / harness / hub | A3 | R | n/a | owed | owed |
-| `OP-ID-12` | `health.check` | 1 | hub | cutover | `feed client-to-hub GET /health` `auth client-to-hub GET /health` | hub | A6 | R | owed | not required | owed |
-| `OP-ID-12` | `POST /v1/health` | 1 | hub | cutover | `host client-to-hub POST /v1/health` | hub | A6 | R | owed | not required | owed |
-| `OP-ID-13` | `viewer.token.manage` | 1 | hub | cutover | `feed client-to-hub POST /feed/tokens/issue` `auth client-to-hub POST /feed/tokens/issue` `local admin-cli-to-hub admin-cli` | hub | A6 | A | owed | owed | owed |
-| `OP-ID-13` | `viewer.token.refresh @ POST /feed/tokens/refresh` | 1 | hub | cutover | `feed client-to-hub POST /feed/tokens/refresh` `auth client-to-hub POST /feed/tokens/refresh` | hub | A6 | A | owed | owed | owed |
-| `OP-ID-13` | `viewer.token.revoke @ POST /feed/tokens/revoke` | 1 | hub | cutover | `feed client-to-hub POST /feed/tokens/revoke` `auth client-to-hub POST /feed/tokens/revoke` `local admin-cli-to-hub admin-cli` | hub | A6 | S | owed | owed | owed |
-| `OP-ID-13` | `viewer.token.list @ POST /feed/tokens/list` | 1 | hub | cutover | `feed client-to-hub POST /feed/tokens/list` `auth client-to-hub POST /feed/tokens/list` | hub | A6 | R | owed | owed | owed |
+| `OP-ID-12` | `health.check` | 1 | hub | cutover | `feed client-to-hub GET /health` `auth client-to-hub GET /health` | hub | A6 | R | `health-feed-hides-foreign-hold` | not required | owed |
+| `OP-ID-12` | `POST /v1/health` | 1 | hub | cutover | `host client-to-hub POST /v1/health` | hub | A6 | R | `health-host-hides-foreign-hold` | not required | owed |
+| `OP-ID-13` | `viewer.token.manage` | 1 | hub | cutover | `feed client-to-hub POST /feed/tokens/issue` `auth client-to-hub POST /feed/tokens/issue` `local admin-cli-to-hub admin-cli` | hub | A6 | A | `token-issue-service-from-browser` | owed | owed |
+| `OP-ID-13` | `viewer.token.refresh @ POST /feed/tokens/refresh` | 1 | hub | cutover | `feed client-to-hub POST /feed/tokens/refresh` `auth client-to-hub POST /feed/tokens/refresh` | hub | A6 | A | `token-refresh-foreign-owner` | owed | owed |
+| `OP-ID-13` | `viewer.token.revoke @ POST /feed/tokens/revoke` | 1 | hub | cutover | `feed client-to-hub POST /feed/tokens/revoke` `auth client-to-hub POST /feed/tokens/revoke` `local admin-cli-to-hub admin-cli` | hub | A6 | S | `token-revoke-foreign-owner` | owed | owed |
+| `OP-ID-13` | `viewer.token.list @ POST /feed/tokens/list` | 1 | hub | cutover | `feed client-to-hub POST /feed/tokens/list` `auth client-to-hub POST /feed/tokens/list` | hub | A6 | R | `token-list-omits-storage-secrets` | owed | owed |
 | `OP-ID-14` | `admin.stop-release` | 1 | admin | cutover | `local admin-cli-to-hub admin-cli` | hub | A6 | K | n/a | owed | owed |
 | `OP-ID-14` | `admin.release @ admin-cli` | 1 | admin | cutover | `local admin-cli-to-hub admin-cli` | hub | A6 | K | n/a | owed | owed |
-| `OP-SRC-01` | `webhook.github` | 1 | hub | cutover | `webhooks source-to-hub POST /webhooks/github` | hub | L1 | S | owed | owed | owed |
-| `OP-SRC-02` | `webhook.linear` | 1 | hub | cutover | `webhooks source-to-hub POST /webhooks/linear` | hub | L1 | S | owed | owed | owed |
+| `OP-SRC-01` | `webhook.github` | 1 | hub | cutover | `webhooks source-to-hub POST /webhooks/github` | hub | L1 | S | `github-header-is-not-authentication` | owed | owed |
+| `OP-SRC-02` | `webhook.linear` | 1 | hub | cutover | `webhooks source-to-hub POST /webhooks/linear` | hub | L1 | S | `linear-stale-signed-body` | owed | owed |
 | `OP-SRC-03` | `source.github.read` | 1 | outbound | cutover | `outbound hub-to-source outbound` | hub | L1 | R | n/a | owed | owed |
 | `OP-SRC-04` | `source.linear.read` | 1 | outbound | cutover | `outbound hub-to-source outbound` | hub | L1 | R | n/a | owed | owed |
 | `OP-SRC-05` | `tracker.observed` | 1 | hub | cutover | `host client-to-hub POST /v1/intake/tracker` | hub | L2 | K | owed | owed | owed |
@@ -82,25 +81,25 @@ How to read the columns:
 | `OP-VIEW-01` | `viewer.hello` | 1 | hub | cutover | `feed client-to-hub POST /feed/hello` `auth client-to-hub POST /feed/hello` | hub | L4 | R | owed | owed | owed |
 | `OP-VIEW-02` | `viewer.snapshot` | 1 | hub | cutover | `feed client-to-hub POST /feed/snapshot` `auth client-to-hub POST /feed/snapshot` `feed client-to-hub POST /mcp (tool hub_snapshot)` | hub | L5 | R | owed | owed | owed |
 | `OP-VIEW-03` | `viewer.changes` | 1 | hub | cutover | `feed client-to-hub POST /feed/changes` `auth client-to-hub POST /feed/changes` | hub | L5 | R | owed | owed | owed |
-| `OP-VIEW-04` | `work.list` | 1 | hub | cutover | `feed client-to-hub POST /feed/work/list` `auth client-to-hub POST /feed/work/list` `feed client-to-hub POST /mcp (tool hub_work_list)` | hub | L5 | R | owed | owed | owed |
-| `OP-VIEW-05` | `work.show` | 1 | hub | cutover | `feed client-to-hub POST /feed/work/show` `auth client-to-hub POST /feed/work/show` `feed client-to-hub POST /mcp (tool hub_work_show)` | hub | L4 | R | owed | owed | owed |
+| `OP-VIEW-04` | `work.list` | 1 | hub | cutover | `feed client-to-hub POST /feed/work/list` `auth client-to-hub POST /feed/work/list` `feed client-to-hub POST /mcp (tool hub_work_list)` | hub | L5 | R | `list-hides-foreign-host-count` | owed | owed |
+| `OP-VIEW-05` | `work.show` | 1 | hub | cutover | `feed client-to-hub POST /feed/work/show` `auth client-to-hub POST /feed/work/show` `feed client-to-hub POST /mcp (tool hub_work_show)` | hub | L4 | R | `show-hides-foreign-work` | owed | owed |
 | `OP-VIEW-06` | `feed.watch` | 1 | hub | cutover | `feed hub-to-client POST /feed/snapshot` `auth hub-to-client POST /feed/snapshot` `feed hub-to-client POST /feed/changes` `auth hub-to-client POST /feed/changes` | harness / hub | L5 | R | owed | not required | owed |
 | `OP-VIEW-07` | `feed.receipt.get` | 1 | hub | cutover | `feed client-to-hub POST /feed/receipt/get` `auth client-to-hub POST /feed/receipt/get` `feed client-to-hub POST /mcp (tool hub_receipt_get)` | hub | L5 | R | owed | owed | owed |
 | `OP-VIEW-08` | `feed.thread.get` | 1 | hub | cutover | `feed client-to-hub POST /feed/thread/get` `auth client-to-hub POST /feed/thread/get` `feed client-to-hub POST /mcp (tool hub_thread_get)` | hub | L5 | R | owed | owed | owed |
-| `OP-VIEW-09` | `work.retry` | 1 | hub | cutover | `feed client-to-hub POST /feed/requests/retry` `auth client-to-hub POST /feed/requests/retry` `feed client-to-hub POST /mcp (tool hub_work_retry)` | hub | R2 | K | owed | owed | owed |
+| `OP-VIEW-09` | `work.retry` | 1 | hub | cutover | `feed client-to-hub POST /feed/requests/retry` `auth client-to-hub POST /feed/requests/retry` `feed client-to-hub POST /mcp (tool hub_work_retry)` | hub | R2 | K | `retry-replay-returns-original-receipt` | owed | owed |
 | `OP-VIEW-10` | `work.hold` | 1 | hub | cutover | `feed client-to-hub POST /feed/requests/hold` `auth client-to-hub POST /feed/requests/hold` `feed client-to-hub POST /mcp (tool hub_work_hold)` | hub | R2 | K | `hold-recorded`, `hold-without-operate`, `hold-stale-revision`, `hold-replayed` | owed | owed |
-| `OP-VIEW-11` | `work.release` | 1 | hub | cutover | `feed client-to-hub POST /feed/requests/release` `auth client-to-hub POST /feed/requests/release` `feed client-to-hub POST /mcp (tool hub_work_release)` | hub | R2 | K | owed | owed | owed |
-| `OP-VIEW-12` | `work.stop` | 1 | hub | cutover | `feed client-to-hub POST /feed/requests/stop` `auth client-to-hub POST /feed/requests/stop` `feed client-to-hub POST /mcp (tool hub_work_stop)` | hub | R2 | K | owed | owed | owed |
-| `OP-VIEW-13` | `request.show` | 1 | hub | cutover | `feed client-to-hub POST /feed/requests/show` `auth client-to-hub POST /feed/requests/show` `feed client-to-hub POST /mcp (tool hub_request_show)` | hub | R2 | R | owed | owed | owed |
+| `OP-VIEW-11` | `work.release` | 1 | hub | cutover | `feed client-to-hub POST /feed/requests/release` `auth client-to-hub POST /feed/requests/release` `feed client-to-hub POST /mcp (tool hub_work_release)` | hub | R2 | K | `release-service-cannot-clear-human-stop` | owed | owed |
+| `OP-VIEW-12` | `work.stop` | 1 | hub | cutover | `feed client-to-hub POST /feed/requests/stop` `auth client-to-hub POST /feed/requests/stop` `feed client-to-hub POST /mcp (tool hub_work_stop)` | hub | R2 | K | `stop-service-cannot-stop-drive` | owed | owed |
+| `OP-VIEW-13` | `request.show` | 1 | hub | cutover | `feed client-to-hub POST /feed/requests/show` `auth client-to-hub POST /feed/requests/show` `feed client-to-hub POST /mcp (tool hub_request_show)` | hub | R2 | R | `request-show-loses-repo-access` | owed | owed |
 | `OP-VIEW-14` | `browser.personal.write` | 1 | outbound | cutover | `outbound client-to-source outbound` | hub (UI framing) / external forge and tracker | R2 | A | n/a | owed | owed |
-| `OP-VIEW-15` | `host.capacity` | 1 | hub | cutover | `feed client-to-hub POST /feed/fleet/hosts` `auth client-to-hub POST /feed/fleet/hosts` `feed client-to-hub POST /mcp (tool hub_host_capacity)` | hub | R3 | R | owed | owed | owed |
-| `OP-HOST-01` | `host.feed` | 1 | hub | cutover | `host client-to-hub POST /v1/feed` | hub | M1 | R | owed | owed | owed |
+| `OP-VIEW-15` | `host.capacity` | 1 | hub | cutover | `feed client-to-hub POST /feed/fleet/hosts` `auth client-to-hub POST /feed/fleet/hosts` `feed client-to-hub POST /mcp (tool hub_host_capacity)` | hub | R3 | R | `capacity-hides-hosts-outside-fleet` | owed | owed |
+| `OP-HOST-01` | `host.feed` | 1 | hub | cutover | `host client-to-hub POST /v1/feed` | hub | M1 | R | `offer-outside-host-scope` | owed | owed |
 | `OP-HOST-02` | `host.ack` | 1 | hub | cutover | `host client-to-hub POST /v1/ack` `host client-to-hub POST /v1/feed` | hub | M2 | S | owed | owed | owed |
 | `OP-HOST-03` | `host.status` | 1 | hub | cutover | `host client-to-hub POST /v1/status` | hub | M2 | S | owed | not required | owed |
 | `OP-HOST-04` | `work.claim` | 1 | hub | cutover | `host client-to-hub POST /v1/work/claim` | hub | M2 | K | `claim-granted`, `claim-superseded-grant`, `claim-outside-scope`, `claim-replayed`, `claim-key-reused`, `claim-stale-revision`, `claim-held-work`, `claim-fenced-incarnation`, `claim-coerced-revision` | lean: hub-admission | owed |
-| `OP-HOST-05` | `lease.renew` | 1 | hub | cutover | `host client-to-hub POST /v1/lease/renew` | hub | M2 | S | owed | lean: hub-admission | owed |
-| `OP-HOST-06` | `lease.release` | 1 | hub | cutover | `host client-to-hub POST /v1/lease/release` | hub | M2 | S | owed | lean: hub-admission | owed |
-| `OP-HOST-07` | `work.result` | 1 | hub | cutover | `host client-to-hub POST /v1/work/result` | hub | M4 | K | owed | owed | owed |
+| `OP-HOST-05` | `lease.renew` | 1 | hub | cutover | `host client-to-hub POST /v1/lease/renew` | hub | M2 | S | `renew-stopped-and-live` | lean: hub-admission | owed |
+| `OP-HOST-06` | `lease.release` | 1 | hub | cutover | `host client-to-hub POST /v1/lease/release` | hub | M2 | S | `release-retains-unsettled-effect` | lean: hub-admission | owed |
+| `OP-HOST-07` | `work.result` | 1 | hub | cutover | `host client-to-hub POST /v1/work/result` | hub | M4 | K | `result-foreign-lease` | owed | owed |
 | `OP-HOST-08` | `world.read` | 1 | hub | cutover | `host client-to-hub POST /v1/read` | hub | M4 | R | owed | owed | owed |
 | `OP-HOST-09` | `owner.lease.acquire` | 1 | hub | cutover | `host client-to-hub POST /v1/owner/acquire` | hub | M5 | K | owed | owed | owed |
 | `OP-HOST-10` | `duty.notice` | 1 | hub | cutover | `host hub-to-client POST /v1/feed` | hub / dispatcher | M5 | K | owed | owed | owed |
@@ -125,10 +124,10 @@ How to read the columns:
 | `OP-WORK-08` | `worker.evidence.refresh` | 1 | worker | cutover | `local worker-to-dispatcher stdio` | harness / dispatcher | M4 | R | n/a | not required | owed |
 | `OP-WORK-09` | `local.unmanaged.run` | 1 | worker | cutover | `local person-to-harness stdio` | harness | A4 | L | n/a | owed | owed |
 | `OP-WORK-10` | `worker.cancel` | 1 | worker | cutover | `local dispatcher-to-worker stdio` | harness / dispatcher | M4 | S | n/a | not required | owed |
-| `OP-EFF-01` | `effect.reserve` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/reserve` | hub | M3 | K | owed | lean: hub-admission | owed |
+| `OP-EFF-01` | `effect.reserve` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/reserve` | hub | M3 | K | `reserve-stale-evidence-is-atomic` | lean: hub-admission | owed |
 | `OP-EFF-02` | `effect.consume` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/consume` | hub | M3 | A | `consume-admits-once`, `consume-merge-receipt-ends-at-deadline`, `consume-replayed`, `consume-expired-reservation`, `consume-past-expiry`, `consume-stale-revision`, `consume-superseded-grant`, `consume-without-proposal` | lean: hub-admission | owed |
 | `OP-EFF-03` | `effect.status` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/status` | hub | M3 | R | owed | owed | owed |
-| `OP-EFF-04` | `effect.reconcile` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/reconcile` | hub | M3 | K | owed | lean: hub-admission | owed |
+| `OP-EFF-04` | `effect.reconcile` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/reconcile` | hub | M3 | K | `settle-wrong-push-head` | lean: hub-admission | owed |
 | `OP-EFF-04` | `admin.effect.resolve @ admin-cli` | 1 | admin | cutover | `local admin-cli-to-hub admin-cli` | hub | M3 | K | n/a | lean: hub-admission | owed |
 | `OP-EFF-05` | `merge.delegate` | 1 | outbound | cutover | `host client-to-hub outbound` | dispatcher / hub | M5 | A | n/a | owed | owed |
 | `OP-EFF-06` | `authority.transfer` | 1 | admin | cutover | `local admin-cli-to-hub admin-cli` | hub | A6 | S | n/a | owed | owed |
@@ -158,33 +157,37 @@ How to read the columns:
 
 ## Batches
 
-Each batch is a later pull request that replaces the skeleton's fixture
-handlers with production ones for its rows. A deferred batch builds
-post-cutover extensions. `E7` is an epic of its own. `OP-EFF-06` is work for
+The branch serves enrollment, viewer identity, source webhooks and
+private intake, offers and claims, lease renewal and release, effect
+reservation, consumption and settlement, work results, and scoped Work
+and Merge views and commands. A batch is `merged` when its tracked
+delivery is complete. An `open` batch may already serve some operations.
+The case gate applies to the cutover Hub rows of merged batches.
+A deferred batch builds post-cutover extensions. `E7` is an epic of its own. `OP-EFF-06` is work for
 the same wave as A6, which builds the server's administration command line it
 is served on.
 
-| Batch | Issue | Subject |
-| --- | --- | --- |
-| A3 | [#3529](https://github.com/jig-harness/jig/issues/3529) | Protected source bindings |
-| A4 | [#3530](https://github.com/jig-harness/jig/issues/3530) | Standalone harness and minimal plugin launcher |
-| A6 | [#3532](https://github.com/jig-harness/jig/issues/3532) | Server administration and host enrollment with scoped sessions |
-| L1 | [#3548](https://github.com/jig-harness/jig/issues/3548) | Signed forge and tracker updates |
-| L2 | [#3550](https://github.com/jig-harness/jig/issues/3550) | Private reporting poller and reconciliation checkpoint |
-| L4 | [#3554](https://github.com/jig-harness/jig/issues/3554) | First scoped read with zero hosts |
-| L5 | [#3555](https://github.com/jig-harness/jig/issues/3555) | Work and Merge views, authorized snapshots and atomic feeds |
-| M1 | [#3558](https://github.com/jig-harness/jig/issues/3558) | Event-driven eligibility and offers |
-| M2 | [#3559](https://github.com/jig-harness/jig/issues/3559) | Host selection, capacity leases, durable intent and worker isolation |
-| M3 | [#3560](https://github.com/jig-harness/jig/issues/3560) | Shared reservation, consumption and reconciliation |
-| M4 | [#3561](https://github.com/jig-harness/jig/issues/3561) | First end-to-end managed loop in an isolated sandbox |
-| M5 | [#3562](https://github.com/jig-harness/jig/issues/3562) | Drive rounds, repairs, follow-up, owner duties and safe cleanup |
-| M6 | [#3563](https://github.com/jig-harness/jig/issues/3563) | Supported notifications and Slack chat actions |
-| R2 | [#3565](https://github.com/jig-harness/jig/issues/3565) | Direct browser Inbox replies and personal dispatch |
-| R3 | [#3566](https://github.com/jig-harness/jig/issues/3566) | Relay Fleet Health |
-| E1 | [#3588](https://github.com/jig-harness/jig/issues/3588) | Outbound workflow webhooks and agent inbox and outbox messages (deferred) |
-| E2 | [#3585](https://github.com/jig-harness/jig/issues/3585) | Enterprise identity provider sign-in and host self-enrollment (deferred) |
-| E3 | [#3589](https://github.com/jig-harness/jig/issues/3589) | Advanced analytics comparisons and JSON Lines export (deferred) |
-| E4 | [#3586](https://github.com/jig-harness/jig/issues/3586) | Hierarchical teams, host configuration overlays and ownership reassignment (deferred) |
-| E5 | [#3587](https://github.com/jig-harness/jig/issues/3587) | Shared organizational scaffolding bundles (deferred) |
-| E6 | [#3592](https://github.com/jig-harness/jig/issues/3592) | Offline verification-coverage, change-quality and learnings trials (deferred) |
-| E7 | [#3408](https://github.com/jig-harness/jig/issues/3408) | Shared account slot pools (deferred) |
+| Batch | Issue | Subject | Status |
+| --- | --- | --- | --- |
+| A3 | [#3529](https://github.com/jig-harness/jig/issues/3529) | Protected source bindings | open |
+| A4 | [#3530](https://github.com/jig-harness/jig/issues/3530) | Standalone harness and minimal plugin launcher | open |
+| A6 | [#3532](https://github.com/jig-harness/jig/issues/3532) | Server administration and host enrollment with scoped sessions | merged |
+| L1 | [#3548](https://github.com/jig-harness/jig/issues/3548) | Signed forge and tracker updates | merged |
+| L2 | [#3550](https://github.com/jig-harness/jig/issues/3550) | Private reporting poller and reconciliation checkpoint | open |
+| L4 | [#3554](https://github.com/jig-harness/jig/issues/3554) | First scoped read with zero hosts | open |
+| L5 | [#3555](https://github.com/jig-harness/jig/issues/3555) | Work and Merge views, authorized snapshots and atomic feeds | open |
+| M1 | [#3558](https://github.com/jig-harness/jig/issues/3558) | Event-driven eligibility and offers | open |
+| M2 | [#3559](https://github.com/jig-harness/jig/issues/3559) | Host selection, capacity leases, durable intent and worker isolation | open |
+| M3 | [#3560](https://github.com/jig-harness/jig/issues/3560) | Shared reservation, consumption and reconciliation | open |
+| M4 | [#3561](https://github.com/jig-harness/jig/issues/3561) | First end-to-end managed loop in an isolated sandbox | open |
+| M5 | [#3562](https://github.com/jig-harness/jig/issues/3562) | Drive rounds, repairs, follow-up, owner duties and safe cleanup | open |
+| M6 | [#3563](https://github.com/jig-harness/jig/issues/3563) | Supported notifications and Slack chat actions | open |
+| R2 | [#3565](https://github.com/jig-harness/jig/issues/3565) | Direct browser Inbox replies and personal dispatch | merged |
+| R3 | [#3566](https://github.com/jig-harness/jig/issues/3566) | Relay Fleet Health | merged |
+| E1 | [#3588](https://github.com/jig-harness/jig/issues/3588) | Outbound workflow webhooks and agent inbox and outbox messages (deferred) | open |
+| E2 | [#3585](https://github.com/jig-harness/jig/issues/3585) | Enterprise identity provider sign-in and host self-enrollment (deferred) | open |
+| E3 | [#3589](https://github.com/jig-harness/jig/issues/3589) | Advanced analytics comparisons and JSON Lines export (deferred) | open |
+| E4 | [#3586](https://github.com/jig-harness/jig/issues/3586) | Hierarchical teams, host configuration overlays and ownership reassignment (deferred) | open |
+| E5 | [#3587](https://github.com/jig-harness/jig/issues/3587) | Shared organizational scaffolding bundles (deferred) | open |
+| E6 | [#3592](https://github.com/jig-harness/jig/issues/3592) | Offline verification-coverage, change-quality and learnings trials (deferred) | open |
+| E7 | [#3408](https://github.com/jig-harness/jig/issues/3408) | Shared account slot pools (deferred) | open |
