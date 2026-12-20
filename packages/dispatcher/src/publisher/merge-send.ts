@@ -35,6 +35,7 @@ export function publisherMergeCycle(
   let proofAt = -Infinity;
   let isolated = false;
   let nextRepository = 0;
+  const cursors = new Map<string, string>();
   const repositories = [...new Set(settings.repositories)];
   return async (signal: AbortSignal) => {
     const ask: Ask = async (payload, requestSignal = signal) => {
@@ -50,15 +51,24 @@ export function publisherMergeCycle(
         isPublisherMergeReply,
         { signal: requestSignal },
       );
-      return result.payload;
+      const reply = result.payload;
+      const repo = payload.step === "poll" ? payload.forRepository : undefined;
+      if (repo) {
+        if (reply.step === "idle" && reply.nextRequestId)
+          cursors.set(repo, reply.nextRequestId);
+        else cursors.delete(repo);
+      }
+      return reply;
     };
     const forRepository = repositories[nextRepository];
+    const afterRequestId = forRepository && cursors.get(forRepository);
     const poll = {
       step: "poll",
       identity: merge.identity,
       dashboardOrigin: merge.dashboardOrigin,
       repositories,
       ...(forRepository ? { forRepository } : {}),
+      ...(afterRequestId ? { afterRequestId } : {}),
     } as const;
     nextRepository = (nextRepository + 1) % repositories.length;
     let token: string;

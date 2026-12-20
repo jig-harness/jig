@@ -2236,6 +2236,9 @@
                 "forRepository": {
                   "$ref": "common.schema.json#/$defs/repoSlug"
                 },
+                "afterRequestId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
                 "dashboardOrigin": {
                   "type": "string",
                   "pattern": "^https://[^/]+$",
@@ -2379,8 +2382,22 @@
               "required": ["step"],
               "properties": {
                 "step": {
-                  "enum": ["idle", "settled"],
-                  "type": "string"
+                  "type": "string",
+                  "const": "idle"
+                },
+                "nextRequestId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["step"],
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "const": "settled"
                 }
               },
               "additionalProperties": false

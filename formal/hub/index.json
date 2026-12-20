@@ -1397,12 +1397,12 @@
       "kind": "merge.send",
       "version": 1,
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "dd98a9947fffe10ef3449932d708b4abdf1d9bbae2484e38e0273adf2d8502b3",
+      "specSha256": "da4d81d943cf7286947ad9f0c5243c5c59a3168cbe7436bc34d6706fb62ba290",
       "risk": "D",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "The dashboard publisher has signed delivery and single-writer interleaving tests.",
-      "unchangedReason": "Dispatcher credential, isolation and read-back changes stay under the separate hosted merge tests."
+      "unchangedReason": "The publisher pages offers under the same signed and single-writer consume contract."
     },
     {
       "id": "OP-EXT-01",

@@ -60,8 +60,6 @@ interface Context {
   readonly random: () => string;
 }
 
-const idle = { ...unchanged, payload: { step: "idle" } } as const;
-
 function wireTarget(
   record: StoredMergeWish,
   repositories: readonly MergeRepository[],
@@ -173,23 +171,36 @@ function endAccess(
   return { ...changed, payload: { step: "settled" } };
 }
 
+const PAGE_SIZE = 50;
+
 function candidates(
   db: Queries,
   repositories: readonly string[],
   nowMs: number,
   epoch: number,
+  afterRequestId: string | undefined,
 ) {
-  return db.all<{ body: string }>(sql`SELECT body FROM merge_wish WHERE p='work'
-    AND json_extract(body,'$.repoId') IN (SELECT value FROM json_each(${canonicalJson(repositories)}))
-    AND ((json_extract(body,'$.wish.stage')='verifying' OR
-      (json_extract(body,'$.wish.stage')='needs-person' AND json_extract(body,'$.send.acknowledged') IS NULL))
-      OR (json_extract(body,'$.wish.stage') IN ('waiting','sending')
-        AND CAST(json_extract(body,'$.epoch') AS INTEGER)=${epoch}
-        AND CAST(json_extract(body,'$.wish.endsAtMs') AS INTEGER)>${nowMs}
-        AND COALESCE(CAST(json_extract(body,'$.send.retryAfter') AS INTEGER),0)<=${nowMs}))
-    ORDER BY CASE json_extract(body,'$.wish.stage') WHEN 'verifying' THEN 0 ELSE 1 END,
-      CASE json_extract(body,'$.wish.mode') WHEN 'when-ready' THEN 1 ELSE 0 END,
-      json_extract(body,'$.wish.askedAtMs'), pull_id LIMIT 50`);
+  return db.all<{ body: string; request_id: string }>(sql`
+    WITH ordered AS (
+      SELECT body, request_id, pull_id,
+        CASE json_extract(body,'$.wish.stage') WHEN 'verifying' THEN 0 WHEN 'needs-person' THEN 0 ELSE 1 END AS flight,
+        CASE json_extract(body,'$.wish.mode') WHEN 'when-ready' THEN 1 ELSE 0 END AS priority,
+        CAST(json_extract(body,'$.wish.askedAtMs') AS INTEGER) AS asked
+      FROM merge_wish WHERE p='work'
+      AND json_extract(body,'$.repoId') IN (SELECT value FROM json_each(${canonicalJson(repositories)}))
+      AND ((json_extract(body,'$.wish.stage')='verifying' OR
+        (json_extract(body,'$.wish.stage')='needs-person' AND json_extract(body,'$.send.acknowledged') IS NULL))
+        OR (json_extract(body,'$.wish.stage') IN ('waiting','sending')
+          AND CAST(json_extract(body,'$.epoch') AS INTEGER)=${epoch}
+          AND CAST(json_extract(body,'$.wish.endsAtMs') AS INTEGER)>${nowMs}
+          AND COALESCE(CAST(json_extract(body,'$.send.retryAfter') AS INTEGER),0)<=${nowMs}))
+    ), marker AS (
+      SELECT flight, priority, asked, pull_id FROM ordered WHERE request_id=${afterRequestId ?? null}
+    )
+    SELECT body, request_id FROM ordered
+      WHERE NOT EXISTS (SELECT 1 FROM marker)
+        OR (flight, priority, asked, pull_id) > (SELECT flight, priority, asked, pull_id FROM marker)
+      ORDER BY flight, priority, asked, pull_id LIMIT ${PAGE_SIZE + 1}`);
 }
 
 function flightIn(
@@ -234,12 +245,18 @@ function poll(
     ? allowed.filter((repo) => repo === request.forRepository)
     : allowed;
   const flights = new Map<string, boolean>();
-  for (const row of candidates(db, available, nowMs, epoch)) {
+  const page = candidates(db, available, nowMs, epoch, request.afterRequestId);
+  for (const row of page.slice(0, PAGE_SIZE)) {
     const record = readMergeWishRow(row);
     const offer = record && offerWish(db, record, context, enabled, flights);
     if (offer) return recorded ? { ...offer, changed: true } : offer;
   }
-  return recorded ? { ...idle, changed: true } : idle;
+  const nextRequestId =
+    page.length > PAGE_SIZE ? page[PAGE_SIZE - 1]?.request_id : undefined;
+  return {
+    ...(recorded ? changed : unchanged),
+    payload: { step: "idle", ...(nextRequestId ? { nextRequestId } : {}) },
+  };
 }
 
 function offerWish(

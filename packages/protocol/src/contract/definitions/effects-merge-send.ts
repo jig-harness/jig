@@ -40,6 +40,7 @@ export const effectsMergeSend = {
             }),
             isolated: Type.Boolean(),
             forRepository: Type.Optional(common("repoSlug")),
+            afterRequestId: Type.Optional(requestId),
             dashboardOrigin: Type.String({
               pattern: "^https://[^/]+$",
               maxLength: 255,
@@ -95,9 +96,13 @@ export const effectsMergeSend = {
       replyTo: common("idToken"),
       payload: OneOf([
         Type.Object(
-          { step: Type.Enum(["idle", "settled"], { type: "string" }) },
+          {
+            step: Type.Literal("idle"),
+            nextRequestId: Type.Optional(requestId),
+          },
           closed,
         ),
+        Type.Object({ step: Type.Literal("settled") }, closed),
         Type.Object({ step: Type.Literal("prepare"), target }, closed),
         Type.Object(
           {

@@ -1046,3 +1046,47 @@ test("the governed parser and real publisher bind the same forge snapshot", asyn
     endReason: "forge-refused",
   });
 });
+
+test("a later ready switch gets the next bounded publisher page", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers, signed } = await configuredPublisher(scratch, hub);
+  for (let number = 7; number <= 57; number++) {
+    scratch.advance(1_000);
+    await keep(hub, scratch.clock.now(), {
+      paths: ["src/widget.ts"],
+      prNumber: number,
+      behind: true,
+    });
+    const workId = `pull:github.com:1001:${number}`;
+    const [control] = (await show(hub, headers, [workId])).items;
+    assert(control);
+    const added = await browserPost(
+      hub,
+      headers,
+      "wish",
+      wish(control.evidenceRevision, {
+        workId,
+        prNumber: number,
+        idempotencyKey: `page-wish-${number}`,
+        mode: "when-ready",
+      }),
+    );
+    expect(added.status).toBe(200);
+  }
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), {
+    paths: ["src/widget.ts"],
+    prNumber: 57,
+  });
+  const first = await signed(publisherPoll);
+  expect(first).toMatchObject({
+    payload: { step: "idle", nextRequestId: expect.any(String) },
+  });
+  const { nextRequestId } = first.payload as { nextRequestId: string };
+  expect(
+    await signed({ ...publisherPoll, afterRequestId: nextRequestId }),
+  ).toMatchObject({
+    payload: { step: "prepare", target: { prNumber: 57 } },
+  });
+});
