@@ -329,11 +329,14 @@ test("a lost database is rebuilt from the recovery log", () => {
   expect(hub.restore()).toEqual({ epoch: 1, quarantined: true, decisions: 2 });
 });
 
-const unreachable = {
-  readPartitions: async () => ({ ok: false, code: "unavailable" }) as const,
-};
+const unavailable = async () => ({ ok: false, code: "unavailable" }) as const;
+const unreachable = { readPartitions: unavailable };
 
-test("a start refused by its log leaves a crashed database able to start", async () => {
+test.each([
+  "readPartitions",
+  "readTail",
+  "readPurgeMarkers",
+] as const)("a start refused by %s of its log leaves a crashed database able to start", async (read) => {
   using hub = installation();
   hub.start("decide", "kill");
   const before = hub.coordinator();
@@ -343,7 +346,7 @@ test("a start refused by its log leaves a crashed database able to start", async
     await expect(
       recoverAuthority(
         {
-          log: { ...port, ...unreachable },
+          log: { ...port, [read]: unavailable },
           coordinator: port,
           onFailure: (cause) => causes.push(cause),
         },
@@ -356,6 +359,35 @@ test("a start refused by its log leaves a crashed database able to start", async
   expect(causes).toMatchObject([{ code: "unavailable" }]);
   expect(hub.coordinator()).toEqual(before);
   expect(hub.start()).toMatchObject({ epoch: 0, decisions: 1 });
+});
+
+// The log cannot show this: only applying the entry finds the changed row.
+test("a copy that cannot take the missing decision is refused before the fence moves", async () => {
+  using hub = installation();
+  hub.start("decide", "backup", "decide");
+  {
+    using copy = new Database(hub.backup);
+    expect(
+      copy.run("UPDATE access_revision SET revision=revision+7").changes,
+    ).toBeGreaterThan(0);
+  }
+  const before = hub.coordinator();
+  hub.put("new");
+  const answer = hub.restore();
+  expect(answer).toHaveProperty("refused");
+  expect(hub.coordinator()).toEqual(before);
+  // Nor does a backup of it pass, and no rehearsal leaves its copy behind.
+  using port = openLocalRecoveryAnchor(hubFiles(hub.dir).anchor);
+  const target = join(hub.dir, "second.sqlite");
+  writeApplicationId(hub.storage.databasePath, HUB_APPLICATION_ID);
+  await expect(
+    writeBackup(hub.storage, target, (copy) =>
+      rehearseRestore({ log: port, coordinator: port }, copy),
+    ),
+  ).rejects.toThrow("recovery-unavailable");
+  expect(
+    readdirSync(hub.dir).filter((f) => /rehearsal|partial|second/.test(f)),
+  ).toEqual([]);
 });
 
 test("a refused first start leaves the Hub never started", async () => {

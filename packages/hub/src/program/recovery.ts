@@ -27,7 +27,7 @@ type Reason = HubRecoveryOptions["reason"];
 export interface RecoveryPorts {
   readonly log: HostedRecoveryLog;
   readonly coordinator: RecoveryCoordinatorPort;
-  /** Receives the cause of a refusal or pause, also one from the rehearsal. */
+  /** Receives what stopped a recovery or its rehearsal, or paused the Hub. */
   readonly onFailure?: HubRecoveryOptions["onFailure"];
 }
 
@@ -108,8 +108,10 @@ export async function recoverAuthority(
       !checked("storage-unavailable", () =>
         sameDatabase(databasePath, recorded),
       )
-    )
+    ) {
+      diagnose(onFailure, "restore-required");
       throw Refusal.restore();
+    }
   }
   const options = {
     log,

@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { rmSync } from "node:fs";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { sql } from "drizzle-orm/sql";
 import {
@@ -34,13 +35,20 @@ import {
   safeInteger,
   storedInteger,
 } from "./connection.ts";
-import { admitAlone, inspectDatabase, runCommits } from "./origin.ts";
+import { copyDatabase } from "./copy.ts";
+import {
+  admitAlone,
+  inspectDatabase,
+  runCommits,
+  writeApplicationId,
+} from "./origin.ts";
 import {
   canonicalJson,
   outstandingEffect,
   parseStoredJson,
 } from "./records.ts";
 import { recoveryRows } from "./row-changes.ts";
+import { HUB_APPLICATION_ID } from "./version.ts";
 
 export interface HubRecoveryOptions {
   readonly log: HostedRecoveryLog;
@@ -422,50 +430,88 @@ async function repeatLostPurges(
  * still holds the text, and a later release would append it to the log again.
  * It is refused whole, to be recreated with its log.
  */
-function refuseStoredReasons(db: Queries) {
+function holdsReason(db: Queries): boolean {
   const rows = db.all<{ arguments: string }>(
     sql`SELECT arguments FROM control_request`,
   );
-  for (const { arguments: stored } of rows) {
+  return rows.some(({ arguments: stored }) => {
     const body = parseStoredJson(stored);
     if (typeof body !== "object" || body === null || Array.isArray(body))
-      continue;
+      return false;
     const { args } = body as { args?: unknown };
-    if (
+    return (
       "reason" in body ||
       (typeof args === "object" && args !== null && "reason" in args)
-    )
-      throw new RecoveryStopped("invalid-input");
-  }
+    );
+  });
 }
 
-async function replay(
+/** Read what a recovery needs from the log: the decisions this database misses
+ * and the purge markers. A rehearsal reads under the fence still current. */
+async function readReplay(
+  { log, reason }: HubRecoveryOptions,
+  fence: RecoveryFence,
+  local: LocalPositions,
+  current = fence,
+) {
+  const plan = await planReplay(log, fence, reason, local, current);
+  const markers = required(await log.readPurgeMarkers(current));
+  if (!markers.every(validPurgeMarker))
+    throw new RecoveryStopped("invalid-anchor-evidence");
+  return { ...plan, markers };
+}
+
+type Replay = Awaited<ReturnType<typeof readReplay>>;
+
+/** Write what the database misses. This checks each row it replaces. */
+function applyReplay(
   sqlite: Database,
   db: Queries,
-  log: HostedRecoveryLog,
+  { adopted, entries, markers, position }: Replay,
   fence: RecoveryFence,
-  reason: HubRecoveryOptions["reason"],
 ) {
-  const { adopted, entries, position, anchorHeads } = await planReplay(
-    log,
-    fence,
-    reason,
-    localPositions(db),
-  );
   for (const partition of adopted) insertPartition(db, partition);
   const rows = recoveryRows(sqlite);
   for (const entry of entries) {
     rows.apply(entry.partition, entry.payload);
     advanceHead(db, entry.partition, entry, entry.opId);
   }
-  refuseStoredReasons(db);
-  const markers = required(await log.readPurgeMarkers(fence));
-  await repeatLostPurges(db, log, fence, markers);
+  if (holdsReason(db)) throw new RecoveryStopped("invalid-input");
   applyPurgeMarkers(db, markers);
   db.run(sql`INSERT INTO recovery_position (singleton,fence,epoch,serial,op_id)
     VALUES (1,${fence.coordinatorFenceToken},${fence.recoveryEpoch},${position.serial},${position.opId})
     ON CONFLICT(singleton) DO UPDATE SET fence=excluded.fence,epoch=excluded.epoch,serial=excluded.serial,op_id=excluded.op_id`);
-  return { rows, anchorHeads };
+  return rows;
+}
+
+/** Apply a replay to a copy that is then deleted. Only writing it proves that
+ * the rows of this database are the ones that the log expects. */
+function tryReplay(
+  config: ListenerStorageConfig,
+  alone: boolean,
+  replay: Replay,
+  fence: RecoveryFence,
+) {
+  const databasePath = `${config.databasePath}-rehearsal`;
+  const discard = () => {
+    for (const suffix of ["", "-wal", "-shm"])
+      rmSync(databasePath + suffix, { force: true });
+  };
+  // A command that was killed may have left its copy.
+  discard();
+  try {
+    copyDatabase(config.databasePath, databasePath, alone);
+    writeApplicationId(databasePath, HUB_APPLICATION_ID);
+    const { sqlite, db } = connect({ ...config, databasePath });
+    try {
+      sqlite.run("BEGIN IMMEDIATE");
+      applyReplay(sqlite, db, replay, fence);
+    } finally {
+      sqlite.close();
+    }
+  } finally {
+    discard();
+  }
 }
 
 export function diagnose(
@@ -483,8 +529,8 @@ function stopped(error: unknown) {
   return failure(error instanceof RecoveryStopped ? error.code : "unavailable");
 }
 
-/** Find out whether a recovery would succeed. It reads the database and the
- * log and changes neither, so a refusal disturbs no Hub that is serving. */
+/** Find out whether a recovery would succeed. It changes neither the database
+ * nor the log, so a refusal disturbs no Hub that is serving. */
 export async function rehearseRecovery(
   config: ListenerStorageConfig,
   options: HubRecoveryOptions,
@@ -496,10 +542,13 @@ export async function rehearseRecovery(
       throw new RecoveryStopped("restore-required");
     const local = readStored(
       config,
-      localPositions,
+      (db) => ({ ...localPositions(db), outdated: holdsReason(db) }),
       files.foreignLog ? files : undefined,
     );
-    await planReplay(options.log, next, options.reason, local, previous);
+    if (local.outdated) throw new RecoveryStopped("invalid-input");
+    const replay = await readReplay(options, next, local, previous);
+    if (replay.adopted.length + replay.entries.length)
+      tryReplay(config, files.foreignLog, replay, next);
     return success(undefined);
   } catch (error) {
     diagnose(options.onFailure, error);
@@ -536,13 +585,9 @@ export async function recoverDatabase(
       files.main,
     );
     sqlite.run("BEGIN IMMEDIATE");
-    const { rows, anchorHeads } = await replay(
-      sqlite,
-      db,
-      options.log,
-      fence,
-      options.reason,
-    );
+    const replay = await readReplay(options, fence, localPositions(db));
+    const rows = applyReplay(sqlite, db, replay, fence);
+    await repeatLostPurges(db, options.log, fence, replay.markers);
     // Provisioning records no deadline, so zero marks a Hub's first start. It
     // holds admissions from then, as a restore does.
     const fresh = first<{ found: bigint }>(
@@ -577,7 +622,7 @@ export async function recoverDatabase(
       fence,
       capture,
       run,
-      anchorHeads,
+      anchorHeads: replay.anchorHeads,
     });
   } catch (error) {
     diagnose(options.onFailure, error);
