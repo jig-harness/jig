@@ -146,6 +146,12 @@ function eventDigest(
   return digestOf(JSON.stringify(event));
 }
 
+/** What a recorded delivery is answered with. GitHub takes any 2xx. Linear
+ * counts only 200 as delivered, and otherwise sends the event again and may
+ * disable the webhook. */
+const recordedFor = (source: WebhookSource): HubReply =>
+  source === "linear" ? { ...REPLY.recorded, status: 200 } : REPLY.recorded;
+
 async function intake(
   options: WebhookHandlerOptions,
   source: WebhookSource,
@@ -168,7 +174,7 @@ async function intake(
   let recorded = false;
   for (const item of await served(options, items))
     recorded = (await record(options, item, bodyDigest, request)) || recorded;
-  return recorded ? REPLY.recorded : REPLY.duplicate;
+  return recorded ? recordedFor(source) : REPLY.duplicate;
 }
 
 /** The handlers for `HubHandlers.webhooks`, by the listener's source name. */

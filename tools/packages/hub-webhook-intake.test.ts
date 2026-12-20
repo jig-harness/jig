@@ -216,7 +216,7 @@ test("a tracker delivery is taken at both edges of the skew window", async () =>
           linearDelivery(issueEvent({ action, webhookTimestamp })),
         ),
       ),
-    ).toEqual({ status: 202, result: "recorded" });
+    ).toEqual({ status: 200, result: "recorded" });
 });
 
 test("a rotation accepts the new and the old secret, then only the new one", async () => {
@@ -296,7 +296,7 @@ describe("a recorded delivery", () => {
     await using hub = await openIntake();
     const sent = (overrides: Record<string, unknown>) =>
       hub.send("linear", linearDelivery(issueEvent(overrides)));
-    expect(replied(await sent({})).status).toBe(202);
+    expect(replied(await sent({})).status).toBe(200);
     const once = written(hub.db);
     expect(
       replied(await sent({ webhookTimestamp: CLOCK_MS + 60_000 })),
@@ -310,7 +310,7 @@ describe("a recorded delivery", () => {
           updatedFrom: { priority: 2 },
         }),
       ).status,
-    ).toBe(202);
+    ).toBe(200);
   });
 
   test("keeps the unsigned delivery header as a hint only", async () => {
@@ -418,7 +418,7 @@ describe("a recorded delivery", () => {
     });
     expect(
       replied(await hub.send("linear", linearDelivery(comment))).status,
-    ).toBe(202);
+    ).toBe(200);
     expect(written(hub.db).fences).toEqual([
       { p: LINEAR_PARTITION, target: `["${TEAM}","issue-42"]`, latest: 1 },
     ]);
@@ -568,7 +568,7 @@ describe("scope", () => {
       },
       { instanceId: "test-hub", unresolvedSends: 0 },
     );
-    expect(replied(await hub.send("linear", movedIssue)).status).toBe(202);
+    expect(replied(await hub.send("linear", movedIssue)).status).toBe(200);
     expect(asked(hub.db)).toEqual([
       issueTarget(TEAM, "issue-42"),
       issueTarget("team-2", "issue-42"),
@@ -580,7 +580,7 @@ describe("scope", () => {
 
   test("an issue that left for a team of another Hub is read again here", async () => {
     await using hub = await openIntake();
-    expect(replied(await hub.send("linear", movedIssue)).status).toBe(202);
+    expect(replied(await hub.send("linear", movedIssue)).status).toBe(200);
     expect(asked(hub.db)).toEqual([issueTarget(TEAM, "issue-42")]);
   });
 
@@ -631,7 +631,7 @@ describe("scope", () => {
     expect(written(hub.db)).toEqual(before);
     know(hub.storage, TEAM);
     expect(waiting(hub)).toEqual([]);
-    expect(replied(await hub.send("linear", attachment)).status).toBe(202);
+    expect(replied(await hub.send("linear", attachment)).status).toBe(200);
     expect(waiting(hub)).toEqual([issueTarget(TEAM, "issue-42")]);
   });
 
