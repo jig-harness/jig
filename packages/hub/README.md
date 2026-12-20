@@ -296,8 +296,8 @@ or it expires.
 A complete read with unchanged facts preserves the offer and the evidence of a
 running attempt. Each issue starts with one attempt. Replacing an unclaimed
 offer preserves that budget. An attempt that failed, was refused or was stopped
-has spent it, and so has one that a restart of the dispatcher ended. Open a new
-issue to have the work tried again.
+has spent it, and so has one that a restart of the dispatcher ended. `jig hub
+work retry` grants one more; release a stop or a hold first.
 
 The claim of an offer holds the issue and one new branch in its repository,
 `jig/issue-<number>-<attempt>`. The Hub reserves a push or a pull request of the
@@ -435,7 +435,7 @@ systemd start it again. Without that guard `run` refuses to start.
 
 Each step is on disk before it is taken, so a new dispatcher knows what the
 last one may have done. It never continues an attempt: it ends what is left
-and gives the lease back. The issue has then spent its one attempt. This also
+and gives the lease back. The attempt is spent. This also
 ends a proposal that waits for approval, so restart the dispatcher when
 `proposals` prints nothing and the journal shows no `waiting` after the last
 `released`. What an agent proposed is never deleted before it is published: the
