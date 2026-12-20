@@ -221,7 +221,7 @@ export async function openExecutionHost(
   const gh = at("gh");
   writeFileSync(
     gh,
-    `#!/bin/sh\necho "$*" >> '${at("gh.log")}'\nfor last; do :; done\nexec /bin/cat "${scratch.directory}/issue-\${last##*/}.json"\n`,
+    `#!/bin/sh\necho "$*" >> '${at("gh.log")}'\nfor last; do :; done\n[ ! -e '${at("gh.sh")}' ] || . '${at("gh.sh")}'\nexec /bin/cat "${scratch.directory}/issue-\${last##*/}.json"\n`,
   );
   chmodSync(gh, 0o755);
 

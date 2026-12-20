@@ -32,7 +32,7 @@ import {
 } from "./hub.ts";
 import { readIssue } from "./issue.ts";
 import { keepLease, type KeptLease, pause } from "./lease.ts";
-import { type Group, openGroup, ProgramFailed } from "./process.ts";
+import { type Group, openGroup, ProgramFailed, ToolFailed } from "./process.ts";
 import { PROCEDURES, roundOf, roundReader } from "./round.ts";
 import type { Runners } from "./runners.ts";
 import type { Seat, Seats } from "./seats.ts";
@@ -153,8 +153,8 @@ export interface HostPorts {
   readonly log: (event: string, details?: object) => void;
 }
 
-/** Why an offer was not taken. The hub serves one that is refused for now
- * again, once it can be claimed. */
+/** Why an offer was not taken. One that is refused for now is asked for again:
+ * the hub serves it once it can be claimed. */
 type NotTaken = "refused" | "refused-for-now";
 
 /** An attempt on its way. */
@@ -270,6 +270,23 @@ export function hostAttempts(
       if (!hasWaited) log("waiting-for-runner", { workId, attempt });
       await pause(RETRY_MS, signal);
     }
+  }
+
+  /** A runner that can work, and what the source says now. Another attempt may
+   * learn of the runner's limit while the source is read. */
+  async function readyToLaunch<T>(
+    claimed: Claimed,
+    signal: AbortSignal,
+    read: () => Promise<T>,
+  ): Promise<{ signIn: SignIn; frozen: T } | undefined> {
+    while (!signal.aborted) {
+      const signIn = await waitForSignIn(claimed, signal);
+      if (signal.aborted) break;
+      const frozen = await read();
+      if (signal.aborted) break;
+      if (runners.isUsable(claimed.seat.runner())) return { signIn, frozen };
+    }
+    return undefined;
   }
 
   async function claim(slot: Slot, offer: Offer) {
@@ -578,10 +595,14 @@ export function hostAttempts(
       );
     const { commit, base } = assignment;
     await workspace.create({ sha: commit, base }, signal);
-    const signIn = await waitForSignIn(claimed, signal);
-    if (signal.aborted) return "refused-before-launch";
-    const frozen = await evidence("1", READ_MS);
-    if (signal.aborted) return "refused-before-launch";
+    let reads = 0;
+    const read = (timeoutMs: number) => {
+      reads += 1;
+      return evidence(String(reads), timeoutMs);
+    };
+    const ready = await readyToLaunch(claimed, signal, () => read(READ_MS));
+    if (!ready) return "refused-before-launch";
+    const { signIn, frozen } = ready;
     const started = await launch(claimed, ledger, assignment, frozen, {
       signIn,
       signal,
@@ -596,11 +617,7 @@ export function hostAttempts(
       model: runner.model,
       process: session.name?.pid,
     });
-    let reads = 1;
-    const refresh = async () => {
-      reads += 1;
-      return (await evidence(String(reads), REFRESH_MS)).delivery;
-    };
+    const refresh = async () => (await read(REFRESH_MS)).delivery;
     const answer: Answer =
       mismatch || signal.aborted
         ? { kind: "ended" }
@@ -679,9 +696,12 @@ export function hostAttempts(
      * against it. `no-runner` says that it may be taken later. */
     async take(offer: Offer): Promise<Taken | NotTaken | "no-runner"> {
       const { ledger } = ports;
-      const refuse = (reason: string | undefined) => {
+      const refuse = (
+        reason: string | undefined,
+        how: NotTaken = "refused",
+      ) => {
         log("not-claimed", { workId: offer.workId, reason });
-        return "refused" as const;
+        return how;
       };
       const against = unfit(offer);
       const workflow = workflowOf(offer);
@@ -690,8 +710,9 @@ export function hostAttempts(
       try {
         wish = await wishOf(offer);
       } catch (error) {
-        if (error instanceof ProgramFailed) return refuse(error.message);
-        throw error;
+        if (!(error instanceof ProgramFailed)) throw error;
+        const mayPass = error instanceof ToolFailed;
+        return refuse(error.message, mayPass ? "refused-for-now" : "refused");
       }
       const seat = seats.take(wish);
       if (!seat) return "no-runner";

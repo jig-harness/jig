@@ -26,6 +26,9 @@ export class StillRunning extends Error {}
 
 export class ProgramFailed extends Error {}
 
+/** A tool gave no answer. It may the next time. */
+export class ToolFailed extends ProgramFailed {}
+
 function startOf(pid: number): string | undefined {
   let stat: string;
   try {
@@ -184,7 +187,7 @@ export function runTool(
     (error, stdout, stderr) => {
       if (error)
         reject(
-          new ProgramFailed(
+          new ToolFailed(
             `${program.split("/").at(-1)} failed: ${stderr.trim().slice(-400) || error.message}`,
           ),
         );

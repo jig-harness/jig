@@ -2,6 +2,7 @@
 // harness: never more than the slots, each started once, and whatever ends one
 // of them leaves the others alone.
 import { Database } from "bun:sqlite";
+import { rmSync, writeFileSync } from "node:fs";
 import {
   afterAll,
   beforeAll,
@@ -283,7 +284,7 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
 
   describe("on two kinds of agent", () => {
     /** Codex first, and Claude Code beside it. */
-    const both = (world: World, plan: object) => {
+    const both = (world: World, plan: object, slots = 1) => {
       world.planCodex(plan);
       world.configure(
         {},
@@ -294,7 +295,7 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
               kind: "codex",
               model: "gpt-6.2-sol",
               signIn: world.path("codex-home"),
-              slots: 1,
+              slots,
             },
             { name: "claude", slots: 1 },
           ],
@@ -365,6 +366,53 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
           [workIdOf(21), 2, "claude-sonnet-5-5"],
         ]);
         expect(orders(world)).toHaveLength(1);
+      },
+      SLOW,
+    );
+
+    test(
+      "a limit that another attempt meets meanwhile moves one that has not started",
+      async () => {
+        await using world = await openExecutionHost(suite, "meanwhile");
+        const refusal = { code: "rate-limited", retryMs: 3_600_000 };
+        both(world, { refusal }, 2);
+        // The issue's second read is the one for the agent.
+        writeFileSync(
+          world.path("gh.sh"),
+          `while [ "$last" != "\${last%/22}" ] && [ -e '${world.path("waits")}' ] &&
+            [ "$(/bin/grep -c /issues/22 '${world.path("gh.log")}')" -gt 1 ]; do /bin/sleep 0.05; done\n`,
+        );
+        writeFileSync(world.path("waits"), "");
+        const loop = world.start();
+        await loop.event("following");
+        await offer(world, [22]);
+        await loop.event("claimed");
+        await offer(world, [21]);
+        await loop.event("runner-skipped");
+        rmSync(world.path("waits"));
+        await ready(1);
+        expect(orders(world)).toMatchObject([{ workId: workIdOf(21) }]);
+        expect(models(world)).toEqual([
+          [workIdOf(21), 1, "gpt-6.2-sol"],
+          [workIdOf(22), 1, "claude-sonnet-5-5"],
+        ]);
+      },
+      SLOW,
+    );
+
+    test(
+      "an offer whose issue cannot be read for a moment is asked for again",
+      async () => {
+        await using world = await openExecutionHost(suite, "unread");
+        both(world, {});
+        const fails = world.path("gh.sh");
+        writeFileSync(fails, `/bin/rm '${fails}'; exit 1\n`);
+        const loop = world.start();
+        await loop.event("following");
+        await offer(world, [21]);
+        await loop.event("not-claimed");
+        await eventually("the order", () => orders(world)[0]);
+        expect(orders(world)).toMatchObject([{ workId: workIdOf(21) }]);
       },
       SLOW,
     );
