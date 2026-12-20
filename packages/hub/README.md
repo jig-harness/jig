@@ -151,7 +151,7 @@ then holds its enrollment in a private file below `~/.jig/dispatcher/`.
 | `approve hub.json <code> ...` | Approves one. `--scope` names a file with less than was asked; `--host` continues a revoked host's identity. |
 | `hosts hub.json` | Lists the enrolled and revoked hosts. |
 | `grant hub.json <host> --scope <file>` | Replaces what a host may do. Repeat `--owner-eligible` to keep it. |
-| `revoke hub.json host <host>` | Ends the enrollment and its credentials. |
+| `revoke hub.json host <host>` | Ends the enrollment, its credentials and an approval that the host has not used yet. |
 
 | On the host, with `--instance <id>` | What it does |
 | --- | --- |

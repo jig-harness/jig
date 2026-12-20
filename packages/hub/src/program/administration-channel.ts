@@ -38,8 +38,8 @@ const commands: typeof viewerCommands = {
   ...viewerCommands,
   joins: (operations) => operations.joins(),
   hosts: (operations) => operations.hosts(),
-  approve: (operations, input) =>
-    operations.approve({
+  approve: async (operations, input) => {
+    const { status, attempts, ...approved } = await operations.approve({
       userCode: text(input, "userCode"),
       keyFingerprint: text(input, "keyFingerprint"),
       encryptionKeyFingerprint: text(input, "encryptionKeyFingerprint"),
@@ -49,7 +49,15 @@ const commands: typeof viewerCommands = {
       ...(input.hostId === undefined
         ? {}
         : { rejoinHostId: text(input, "hostId") }),
-    }),
+    });
+    if (status !== "approved")
+      throw new InvalidCommand(
+        status === "denied"
+          ? "the fingerprints do not match, and the join is now denied"
+          : `the fingerprints do not match (attempt ${attempts})`,
+      );
+    return { status, attempts, ...approved };
+  },
   grant: (operations, input) =>
     operations.changeGrant({
       hostId: text(input, "hostId"),

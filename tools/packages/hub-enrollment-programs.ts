@@ -20,6 +20,8 @@ async function* lines(output: ReadableStream<Uint8Array>) {
   }
 }
 
+const LABEL = "runner \u009b31m\u202e\u{e0041}";
+
 export function enrollmentPrograms(
   cwd: string,
   env: Record<string, string>,
@@ -49,6 +51,10 @@ export function enrollmentPrograms(
     ]);
     expectSpawnExit({ exitCode, stdout, stderr }, code, args.join(" "));
     expect(stdout + stderr).not.toMatch(/PRIVATE KEY|credentialSecret/);
+    // What another machine named must not steer the administrator's terminal.
+    expect((stdout + stderr).trimEnd()).not.toMatch(
+      /[\p{Cc}\p{Cf}\u2028\u2029]/u,
+    );
     return code === 0 ? JSON.parse(stdout.trim()) : stderr.trim();
   }
 
@@ -72,7 +78,7 @@ export function enrollmentPrograms(
         "--fingerprint",
         hub.hubKeyFingerprint,
         "--label",
-        "runner",
+        LABEL,
         "--scope",
         "scope.json",
       ]),
@@ -86,15 +92,23 @@ export function enrollmentPrograms(
     expect(await administer(["joins"])).toMatchObject([
       { userCode: notice.userCode, status: "pending" },
     ]);
-    const approved = await administer([
-      "approve",
-      notice.userCode,
-      "--key-fingerprint",
-      notice.keyFingerprint,
-      "--encryption-key-fingerprint",
-      notice.encryptionKeyFingerprint,
-      "--owner-eligible",
-    ]);
+    const approve = (keyFingerprint: string, code?: number) =>
+      administer(
+        [
+          "approve",
+          notice.userCode,
+          "--key-fingerprint",
+          keyFingerprint,
+          "--encryption-key-fingerprint",
+          notice.encryptionKeyFingerprint,
+          "--owner-eligible",
+        ],
+        code,
+      );
+    expect(await approve(notice.encryptionKeyFingerprint, 1)).toBe(
+      "invalid-request: the fingerprints do not match (attempt 1)",
+    );
+    const approved = await approve(notice.keyFingerprint);
     expect(approved).toMatchObject({ status: "approved" });
     const joined = JSON.parse(String((await output.next()).value));
     const exitCode = await child.exited;
@@ -112,7 +126,7 @@ export function enrollmentPrograms(
     expect(await host("status")).toMatchObject({ hostId, grantRevision: 1 });
     expect(await host("restart")).toMatchObject({ grantRevision: 2 });
     expect(await administer(["hosts"])).toMatchObject([
-      { hostId, label: "runner", status: "active", grantRevision: 2 },
+      { hostId, label: LABEL, status: "active", grantRevision: 2 },
     ]);
     expect(await administer(["revoke", "host", hostId])).toMatchObject({
       hostId,

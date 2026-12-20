@@ -358,7 +358,7 @@ export async function recoverHubStorage(
   const hosts = Object.assign(
     joinOperations(writer.mutate, read, fence.recoveryEpoch, now),
     Object.assign(
-      enrolledHostOperations(writer.mutate, read, now),
+      enrolledHostOperations(writer.mutate, read, fence.recoveryEpoch, now),
       viewerOperations(writer.mutate, read, now),
     ),
     {

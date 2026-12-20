@@ -111,6 +111,79 @@ test("an approval needs both fingerprints and grants at most what was asked", as
   ]);
 });
 
+test("revoking a host withdraws an approval that nobody redeemed", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  const approveAndRevoke = async (rejoinHostId?: string) => {
+    const revoked: object[] = [];
+    const clock = {
+      ...scratch.clock,
+      async sleep() {
+        const pending = hub.admin.joins().at(-1);
+        assert(pending);
+        const { hostId = "" } = await hub.admin.approve({
+          ...pending,
+          ownerEligible: true,
+          actor: "operator",
+          ...(rejoinHostId ? { rejoinHostId } : {}),
+        });
+        for (const _ of [1, 2])
+          revoked.push(
+            await hub.admin
+              .revokeHost({ hostId, actor: "operator" })
+              .catch((error) => error),
+          );
+      },
+    };
+    const { state } = openHost(scratch, hub, `rejoin-${rejoinHostId}`);
+    await expect(
+      joinHub(hub.pin, request, state, ignore, clock),
+    ).rejects.toEqual(refused("join-denied"));
+    expect(hub.admin.joins()).toEqual([]);
+    return revoked;
+  };
+  const host = openHost(scratch, hub);
+  const { hostId } = await host.join();
+  await hub.admin.revokeHost({ hostId, actor: "operator" });
+  expect(await approveAndRevoke(hostId)).toMatchObject([
+    { hostId, alreadyRevoked: false },
+    { hostId, alreadyRevoked: true },
+  ]);
+  expect(hub.admin.hosts()).toMatchObject([{ hostId, status: "revoked" }]);
+  // A host that never joined has only its approval to lose.
+  expect(await approveAndRevoke()).toMatchObject([
+    { alreadyRevoked: false, releasedLeases: 0 },
+    { failure: { code: "not-found" } },
+  ]);
+  expect(hub.admin.hosts()).toHaveLength(1);
+});
+
+test("an approval outlives the revocation and the leave of other hosts", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  const [revoked, leaving, joining] = ["revoked", "leaving", "joining"].map(
+    (name) => openHost(scratch, hub, name),
+  );
+  assert(revoked && leaving && joining);
+  const { hostId } = await revoked.join();
+  await leaving.join();
+  let approved = "";
+  const clock = {
+    ...scratch.clock,
+    async sleep() {
+      const pending = hub.admin.joins().at(-1);
+      assert(pending);
+      const approval = { ...pending, ownerEligible: true, actor: "operator" };
+      approved = (await hub.admin.approve(approval)).hostId ?? "";
+      await hub.admin.revokeHost({ hostId, actor: "operator" });
+      await leaving.leave("operator-leave");
+    },
+  };
+  expect(
+    await joinHub(hub.pin, request, joining.state, ignore, clock),
+  ).toMatchObject({ hostId: approved });
+});
+
 test("a join that nobody approves runs out", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub");

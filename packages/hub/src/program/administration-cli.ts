@@ -137,6 +137,17 @@ async function ask(databasePath: string, message: object) {
     | { readonly ok: false; readonly code: string; readonly reason: string };
 }
 
+/** JSON for a terminal. Another machine chose some of the names in it, so every
+ * character that could steer or disguise what the terminal shows is escaped. */
+const printable = (value: unknown) =>
+  JSON.stringify(value).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) =>
+    Array.from(
+      { length: character.length },
+      (_, index) =>
+        `\\u${character.charCodeAt(index).toString(16).padStart(4, "0")}`,
+    ).join(""),
+  );
+
 /** Run one command against the Hub of this configuration and print its answer. */
 export async function administer(command: Command, args: string[]) {
   try {
@@ -153,7 +164,7 @@ export async function administer(command: Command, args: string[]) {
       instanceId: storage.instance.instanceId,
       actor: userInfo().username,
     });
-    if (answer.ok) return console.log(JSON.stringify(answer.value));
+    if (answer.ok) return console.log(printable(answer.value));
     console.error(`${answer.code}: ${answer.reason}`);
   } catch (error) {
     console.error(diagnostic(error));
