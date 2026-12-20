@@ -16,6 +16,7 @@ import {
   type FactFamily,
   forgeFacts,
   type FactSource,
+  HISTORY_FAMILY,
   type ItemFacet,
   presenceOf,
   REPOSITORY_FAMILY,
@@ -27,6 +28,7 @@ import { replaceAssertions } from "./source-links.ts";
 import type {
   FamilyRevision,
   SourceItemRef,
+  SourceTarget,
   SourceTrust,
 } from "./source-model.ts";
 import type { RecordedObservation } from "./source.ts";
@@ -441,6 +443,25 @@ export function projectObservation(
     case "ci":
       projectChecks(tx, partition, input.observation.headSha);
   }
+}
+
+/** Withhold a disputed history and retire its expiry. Keep the facts and
+ * the revision of the read or report that supplied them. */
+export function projectDisputedHistory(
+  tx: Queries,
+  { partition, target }: SourceTarget,
+) {
+  const row = readRow(tx, partition, target);
+  if (!row) return;
+  const family = row.kind === "pull" ? APPROVAL_FAMILY : HISTORY_FAMILY;
+  const prior = row.families[family];
+  if (!prior) return;
+  row.families[family] = { ...prior, coverage: "unknown" };
+  if (row.kind === "pull") {
+    row.columns.approval_coverage = "unknown";
+    retireJudgment(row.columns);
+  }
+  writeRow(tx, row, decidingRevision(tx, partition));
 }
 
 /** A signed change ends what was judged from it until the reread: a pull's own

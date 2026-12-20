@@ -221,8 +221,11 @@ test("a settled history is disputed again only over what the source confirmed", 
   expect(disputes(f)).toEqual(settled);
   reported(store, approvalHint([], 4));
   expect(disputes(f)).toEqual([...settled, [HISTORY, "open"]]);
-  // A claim leaves the decision the source confirmed alone.
-  expect(emitted(store, 2_000).ok).toBe(true);
+  expect(item(store, pull)).toMatchObject({
+    historyCoverage: "unknown",
+    approval: { decision: "approved", coverage: "unknown", expiresAtMs: null },
+  });
+  expect(emitted(store, 2_000)).toEqual(stale);
   expect(store.pendingSourceRefreshes(pull.partition, 5, 2_000)).toMatchObject([
     { target: pull.target },
   ]);

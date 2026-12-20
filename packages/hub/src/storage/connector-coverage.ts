@@ -130,16 +130,23 @@ export function checkHistory(
   input: SourceObservation,
 ) {
   if (input.kind === "ci")
-    return { effective: input, record: (_newest: boolean) => undefined };
+    return {
+      effective: input,
+      disputed: false,
+      record: (_newest: boolean) => undefined,
+    };
   const merge = mergeClaim(tx, partition, target, input);
   const check = compareHistory(tx, partition, target, input);
-  const disputed = merge?.disputed || check === "disputed";
-  const effective: SourceObservation =
-    disputed || isDisputed(tx, partition, input.kind, target)
-      ? { ...input, coverage: "unknown" }
-      : input;
+  const disputed =
+    merge?.disputed ||
+    check === "disputed" ||
+    isDisputed(tx, partition, input.kind, target);
+  const effective: SourceObservation = disputed
+    ? { ...input, coverage: "unknown" }
+    : input;
   return {
     effective,
+    disputed,
     /** `newest` says the report became the target's newest from its source. */
     record(newest: boolean) {
       if (check === "missing-transition")
