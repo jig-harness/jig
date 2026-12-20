@@ -1,7 +1,12 @@
 import { Database } from "bun:sqlite";
 import { statSync } from "node:fs";
-import { ForeignInstance, type ListenerStorageConfig } from "./connection.ts";
+import {
+  ForeignInstance,
+  type ListenerStorageConfig,
+  verifyStored,
+} from "./connection.ts";
 import { migrateHub } from "./schema.ts";
+import { HUB_SCHEMA_VERSION } from "./version.ts";
 
 /** Whether provisioning ran to its end: the file holds the instance row. An
  * absent or empty file, or one with a schema but no instance row, is not. */
@@ -25,10 +30,22 @@ export function isProvisioned(databasePath: string): boolean {
   );
 }
 
+function schemaVersion(databasePath: string): number {
+  using db = new Database(databasePath, { readonly: true });
+  return Number(db.query("PRAGMA main.user_version").values()[0]?.[0]);
+}
+
 /** Keep migration and identity checks in one transaction so even a schema
  * upgrade rolls back on a foreign database. A file that an earlier run left
- * empty, or migrated without its instance row, is finished here. */
-export function provision({ databasePath, instance }: ListenerStorageConfig) {
+ * empty, or migrated without its instance row, is finished here. A complete
+ * one is only read, so a Hub that serves it is not disturbed. */
+export function provision(config: ListenerStorageConfig) {
+  const { databasePath, instance } = config;
+  if (
+    isProvisioned(databasePath) &&
+    schemaVersion(databasePath) === HUB_SCHEMA_VERSION
+  )
+    return verifyStored(config);
   using db = new Database(databasePath, { create: true, readwrite: true });
   db.exec("PRAGMA foreign_keys=ON");
   db.transaction(() => {

@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { createJsonLinesWriter } from "../adapters/json-lines-writer.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
 import { createHubIdentity } from "../identity/index.ts";
@@ -6,7 +7,8 @@ import type { IntakeDefect } from "../intake/index.ts";
 import type { LogInput } from "../core/log-record.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { startHub } from "../server.ts";
-import { openHubStorage } from "../storage/index.ts";
+import { verifyStored } from "../storage/connection.ts";
+import { inspectDatabase } from "../storage/origin.ts";
 import { isProvisioned, provision } from "../storage/program.ts";
 import { openAdministration } from "./administration-channel.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
@@ -23,14 +25,22 @@ import { configuredRepositories } from "../work/repository.ts";
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
 function requireProvisioned(storage: Config["storage"]) {
+  const { databasePath } = storage;
+  // A log that a replaced database left behind is not part of its successor.
+  if (
+    existsSync(databasePath) &&
+    checked(
+      "storage-unavailable",
+      () => inspectDatabase(databasePath).foreignLog,
+    )
+  )
+    throw Refusal.restore();
   const ready = checked("storage-unavailable", () =>
-    isProvisioned(storage.databasePath),
+    isProvisioned(databasePath),
   );
   if (!ready) throw new Refusal("unprovisioned-database");
   // Refuse a foreign or damaged database before the anchor's fence moves.
-  checked("storage-unavailable", () => {
-    using _check = openHubStorage(storage);
-  });
+  checked("storage-unavailable", () => verifyStored(storage));
 }
 
 // The installed Hub owns the process. Signals only wake the main task,

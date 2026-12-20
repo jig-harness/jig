@@ -73,13 +73,13 @@ A Hub that also reads GitHub and Linear needs a
 Provisioning migrates the database and pins the instance, generation and
 manifest. Startup requires an existing matching database. An empty file, or one
 whose provisioning stopped before its instance row, is refused as unprovisioned;
-run `provision` again to finish it. Startup then fences the independent log,
-replays the decisions this database missed and passes the recovered authority
-to the listeners, which sign host replies under that fence. A new Hub's first
-start also records a six-minute [quarantine](#opening-recovered-storage) from
-the Hub's clock, and a later start keeps that end time. It checks each
-local partition against the independent log before serving, reading each
-partition once. PostgreSQL itself [verifies every entry and
+run `provision` again to finish it. Startup then takes its listener
+addresses and checks that the database is [not a copy](#back-up-and-restore)
+and that its recovery would succeed. A start refused by one of these checks
+leaves the log's fence alone, so it cannot stop a Hub that is serving. After
+them startup fences the independent log, replays the decisions this database
+missed and passes the recovered authority to the listeners, which sign host
+replies under that fence. PostgreSQL itself [verifies every entry and
 payload](#independent-hub-recovery-log) up to the local checkpoint, and the
 start reads only the entries from there to the independent head. An entry or a
 payload that was lost or changed on either side of the checkpoint refuses the
@@ -88,11 +88,12 @@ closed code, the kind of partition and the entry it concerns, and never a
 message or a connection string. A cause that concerns no single entry, such as
 a fence that another start moved, names the last decision this Hub recorded.
 The two are left out when recovery stops before it can tell, as when the
-coordinator cannot be read. A database that
-needs a restore, or that disagrees with the log, is refused. A start whose
-listeners cannot bind refuses before it fences the log, so it never stops a
-running Hub; `/ready` answers 503 once another start has fenced the log. An
-accepted start first finishes any grant change that a stopped Hub left
+coordinator cannot be read. A new Hub's first start also records a six-minute
+[quarantine](#opening-recovered-storage) from the Hub's clock, and a later
+start keeps that end time. `/ready` answers 503 once another start has fenced
+the log. A database that disagrees with the log is refused as
+`recovery-unsafe`. No command repairs it: put back a backup and restore that.
+An accepted start first finishes any grant change that a stopped Hub left
 unconfirmed. It prints the bound addresses and the fingerprint of the Hub's key
 on standard output and writes structured logs to standard error. Probe `GET /ready` directly
 on the loopback feed socket. This local startup probe is separate from the
@@ -108,6 +109,74 @@ host's join, so enroll hosts after it ends. The server's `approve`, `grant`,
 `allow` and `token` commands are refused too, and so is a viewer who issues or
 refreshes a token. No browser session opens either. Lists, `revoke` and signing
 out still work.
+
+### Back up and restore
+
+Take a backup with the `backup` command. The Hub may keep serving. The command
+writes the committed state to a new file that only the service account can
+read, and refuses a file that exists. First it rehearses the restore of that
+file, which reads every entry of the recovery log: a log that lost or changed
+an entry is found now, not when you need the backup. Store the file away from the Hub machine,
+and never beside the recovery log.
+
+```sh
+bun --no-env-file --no-install main.js backup hub.json /srv/backups/hub.sqlite
+```
+
+To restore it:
+
+1. Stop the Hub, and keep it from starting again by itself.
+2. Delete the database with its `-wal` and `-shm` files, and copy the backup to
+   `databasePath`, owned by the service account.
+3. Open the copy with the `restore` command. It replays every decision the copy
+   misses, advances the [recovery epoch](../../GLOSSARY.md#recovery-epoch),
+   starts the quarantine of at least six minutes and exits. It opens no
+   listener, and prints the new epoch and the end of the quarantine.
+4. Start the Hub.
+
+```sh
+bun --no-env-file --no-install main.js restore hub.json
+bun --no-env-file --no-install main.js start hub.json
+```
+
+`start` refuses a copy as `restore-required` until `restore` has opened it,
+even a copy that misses no decision. Such a copy has still forgotten the nonces
+of recent requests, so only the new epoch keeps a captured request from being
+accepted twice. A file made by `backup` carries a mark that only `restore`
+removes. For any other copy the Hub compares contents:
+
+- Each start opens a new run, named by its fence. Every commit to the database
+  also counts itself within that run.
+- `<databasePath>-run` holds the same count and is written after each commit.
+  After a crash the database is at most one commit ahead of it.
+- The recovery log records which run serves. A clean stop commits once more and
+  records the final count there, so every copy made during the run is behind.
+- The database remembers what its last checkpoint moved into the main file. A
+  main file that is older does not belong to the write-ahead log beside it.
+  `restore` then drops that log, and replays the decisions from the recovery log.
+
+When this evidence is missing or unclear, the Hub asks for a restore, and
+`restore` accepts every database that can be read. A restore that was not
+needed costs a new epoch and a quarantine, and loses no
+decision. To rebuild a lost database, `provision` a new one and run `restore`.
+
+A serving Hub pauses when another program changes the database file. Commands
+that are refused, and `backup`, only read it. When decisions are missing, they
+are first applied to a private copy in a new directory beside the database,
+which is then deleted. Keep enough free space there for a second database. A
+command that was killed can leave its `<databasePath>-rehearsal-…` directory;
+delete it.
+
+One case leaves no trace. A volume or machine snapshot that holds the database
+and its `-run` file, taken while the Hub runs and put back after that same run
+crashed or could not record its stop, looks like the crash itself. It starts
+only when it misses at most one decision, which is then replayed. Always run
+`restore` after you put back a snapshot. A copy taken after a clean stop and
+put back before the next start is the same database, and it starts.
+
+A restore refused as `recovery-unsafe` found a copy that does not belong to
+this recovery log, for example another installation's backup, and changed
+nothing in the log.
 
 ### Walk through Relay
 
@@ -714,10 +783,16 @@ more, or that carries an earlier epoch, returns `restore-required`. So does a
 database whose restore stopped before its local commit. Open each of them with
 the `restore` reason, which advances the epoch and starts a new quarantine.
 
-Always use `restore` for a database that came from a backup. Recovery cannot
-tell a copy from the current epoch that misses at most one decision from a
-crashed database. It still fences the earlier coordinator and replays to the
-verified head, so no admission or purge is lost, but it starts no quarantine.
+Always use `restore` for a database that came from a backup.
+`recoverHubStorage` cannot tell a copy from the current epoch that misses at
+most one decision from a crashed database. It still fences the earlier
+coordinator and replays to the verified head, so no admission or purge is
+lost, but it starts no quarantine. The installed program
+[checks the origin](#back-up-and-restore) before it calls this function. Use
+`rehearseRecovery` with the same options to learn whether a recovery would
+succeed. It changes neither the database nor the log, and applies missing
+decisions only to a copy. Call `stop` on the recovered authority to record the
+end of its run before you dispose of it.
 
 Each decision records the original row values and the exact durable changes.
 The writer appends that versioned transition, waits for confirmation and commits
@@ -836,10 +911,12 @@ GRANT EXECUTE ON FUNCTION
   public.recovery_hold_fence(text, bigint, bigint),
   public.recovery_store_evidence(text, bigint, bigint, text, bigint, text, bytea),
   public.recovery_purge_evidence(text, bigint, bigint, text, bigint),
-  public.recovery_add_partition(text, bigint, bigint, text)
+  public.recovery_add_partition(text, bigint, bigint, text),
+  public.recovery_record_run(text, bigint, bigint, bigint)
   TO hub_writer;
 
-GRANT SELECT ON public.coordinator TO recovery_operator;
+GRANT SELECT ON public.coordinator, public.recovery_run
+  TO recovery_operator;
 GRANT EXECUTE ON FUNCTION
   public.recovery_advance_fence(text, bigint, bigint, boolean)
   TO recovery_operator;
