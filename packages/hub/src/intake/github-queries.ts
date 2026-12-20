@@ -118,5 +118,5 @@ export const ISSUES_QUERY = listQuery(
 export const OPEN_ISSUES_QUERY = listQuery(
   "JigOpenIssues",
   "issues(first: 100, after: $cursor, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC})",
-  "number updatedAt",
+  "number updatedAt labels(first: 64) { nodes { name } pageInfo { hasNextPage } }",
 );

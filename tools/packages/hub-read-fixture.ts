@@ -284,10 +284,13 @@ const listing =
 export const pullsAnswer = listing("pullRequests");
 export const issuesAnswer = listing("issues");
 
-/** One page of the open issues, each with its last change. */
+/** One page of the open issues, each with its last change and its labels. */
 export const openIssuesAnswer = (
   issues: Readonly<Record<string, string>>,
   next?: string,
+  labels: Readonly<Record<string, readonly string[]>> = {},
+  /** In place of the labels of every issue. */
+  allLabels?: object,
 ) =>
   success(
     repositoryData({
@@ -295,6 +298,8 @@ export const openIssuesAnswer = (
         Object.entries(issues).map(([number, updatedAt]) => ({
           number: Number(number),
           updatedAt,
+          labels:
+            allLabels ?? list((labels[number] ?? []).map((name) => ({ name }))),
         })),
         next,
       ),

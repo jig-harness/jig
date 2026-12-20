@@ -8,6 +8,7 @@ import {
   absentIssue,
   hiddenRepository,
   issueAnswer,
+  list as connection,
   openIssuesAnswer,
   openReads,
   outage,
@@ -23,14 +24,18 @@ const target = (number: number) => issueTarget(NAMESPACE, String(number));
 /** A repository whose issues a test changes, as both queries answer them. */
 async function openListing(issues: Record<string, string>) {
   const reads = await openReads({ capacity: 1_000 });
-  const state = { issues, closed: new Set<string>() };
-  reads.answer("JigOpenIssues", () => openIssuesAnswer(state.issues));
+  const labels: Record<string, readonly string[]> = {};
+  const state = { issues, labels, closed: new Set<string>() };
+  reads.answer("JigOpenIssues", () =>
+    openIssuesAnswer(state.issues, undefined, state.labels),
+  );
   reads.answer("JigIssue", ({ variables }) => {
     const number = String(variables.number);
     return issueAnswer({
       number: variables.number,
       updatedAt: state.issues[number] ?? LATE,
       state: state.closed.has(number) ? "CLOSED" : "OPEN",
+      labels: labelled(state.labels[number] ?? []),
     });
   });
   const nowMs = () => reads.clock.wallMs();
@@ -62,6 +67,9 @@ async function openListing(issues: Record<string, string>) {
     [Symbol.dispose]: () => reads[Symbol.dispose](),
   };
 }
+
+const labelled = (names: readonly string[]) =>
+  connection(names.map((name) => ({ name })));
 
 const stateOf = ({ storage }: Reads, number: number) =>
   storage.sourceItem(ISSUE_PARTITION, target(number))?.state;
@@ -143,6 +151,37 @@ test("an issue that something else read during the pass is left alone", async ()
     return issueAnswer({ number: variables.number });
   });
   expect(await list()).toMatchObject({ read: 1, issues: [12, 13] });
+});
+
+test("a read that something else overtakes keeps none of its answer", async () => {
+  using listing = await openListing({ 12: EARLY });
+  const { reads, list } = listing;
+  const twelve = { partition: ISSUE_PARTITION, target: target(12) };
+  reads.answer("JigIssue", async () => {
+    reads.answer("JigIssue", () => issueAnswer({ title: "Newer" }));
+    await reads.refresher.refresh(twelve);
+    return issueAnswer({ title: "Older" });
+  });
+  expect(await list()).toMatchObject({ read: 0, issues: [12, 12] });
+  expect(reads.storage.sourceItem(ISSUE_PARTITION, target(12))?.title).toBe(
+    "Newer",
+  );
+  expect(reads.storage.captureSourceTarget(twelve).watermark).toBe(1);
+});
+
+test("a label that changed within the second of the last read is found", async () => {
+  using listing = await openListing({ 12: EARLY, 13: EARLY });
+  const { reads, state, list } = listing;
+  await list();
+  state.labels[12] = ["jig:hold"];
+  expect((await list()).issues).toEqual([12]);
+  expect((await list()).issues).toEqual([]);
+  // A listing that does not hold every label says nothing about them.
+  const page = { ...labelled(["more"]), pageInfo: { hasNextPage: true } };
+  reads.answer("JigOpenIssues", () =>
+    openIssuesAnswer({ 12: EARLY, 13: EARLY }, undefined, {}, page),
+  );
+  expect((await list()).issues).toEqual([]);
 });
 
 test("a spent quota ends the pass, and a held issue waits", async () => {

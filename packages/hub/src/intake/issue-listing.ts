@@ -11,7 +11,7 @@ import type { StoragePort } from "./storage-port.ts";
 
 export interface IssueListerOptions {
   readonly forgeId: string;
-  readonly storage: StoragePort<"issuesToRead" | "captureSourceTarget">;
+  readonly storage: StoragePort<"issuesToRead">;
   readonly reader: {
     openIssues(
       repositoryId: string,
@@ -19,7 +19,7 @@ export interface IssueListerOptions {
       signal?: AbortSignal,
     ): Promise<ReadOutcome<ListedIssues>>;
   };
-  readonly refresher: Pick<SourceRefresher, "refresh">;
+  readonly refresher: Pick<SourceRefresher, "refreshUnmoved">;
   readonly nowMs: () => number;
   readonly onDefect: OnDefect;
 }
@@ -88,12 +88,11 @@ export function createIssueLister(options: IssueListerOptions): IssueLister {
       const { listing, holdUntilAtMs } = await listOpen(repositoryId, signal);
       const due = await storage.issuesToRead({ ...listing, nowMs: nowMs() });
       let read = 0;
-      for (const { target, watermark } of due.slice(0, MAX_READS)) {
+      for (const captured of due.slice(0, MAX_READS)) {
         // Another read of one that was read or delivered since would end an
         // offer that rests on it.
-        const now = await storage.captureSourceTarget({ partition, target });
-        if (now.watermark !== watermark) continue;
-        const result = await refresher.refresh({ partition, target }, signal);
+        const result = await refresher.refreshUnmoved(captured, signal);
+        if (result === undefined) continue;
         if (result.kind === "refused")
           options.onDefect({
             stage: "refresh",

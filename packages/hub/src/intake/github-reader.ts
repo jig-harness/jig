@@ -11,6 +11,7 @@ import {
   commitFacts,
   type GithubContext,
   issueFacts,
+  issueLabels,
   pullFacts,
 } from "./github-facts.ts";
 import {
@@ -49,7 +50,13 @@ import {
   scopeNamespace,
   targetNamespace,
 } from "./targets.ts";
-import { instantMs, itemNumber, type Json, stableId } from "./values.ts";
+import {
+  instantMs,
+  itemNumber,
+  type Json,
+  stableId,
+  stated,
+} from "./values.ts";
 
 /** One repository this reader may ask about. Its IDs decide; its name only
  * addresses the query and may go out of date. */
@@ -360,6 +367,8 @@ export interface ListedIssues {
   readonly issues: readonly {
     readonly itemId: string;
     readonly updatedAtMs: number;
+    /** All its labels. Left out when the source did not list them all. */
+    readonly labels?: readonly string[];
   }[];
   readonly next: string | null;
 }
@@ -381,9 +390,15 @@ function listedIssue(node: unknown) {
   const issue = object(node);
   const number = itemNumber(issue?.number);
   const updatedAtMs = instantMs(issue?.updatedAt);
-  return number === undefined || updatedAtMs === undefined
+  return !issue || number === undefined || updatedAtMs === undefined
     ? []
-    : [{ itemId: String(number), updatedAtMs }];
+    : [
+        {
+          itemId: String(number),
+          updatedAtMs,
+          ...stated("labels", issueLabels(issue)),
+        },
+      ];
 }
 
 async function listOpenIssues(
