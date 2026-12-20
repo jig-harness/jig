@@ -17,6 +17,8 @@ export interface FeedChange {
   readonly targets: readonly string[];
   /** The repository some work belonged to before and does not any more. */
   readonly left: Readonly<Record<string, string>>;
+  /** The items some work linked to before and does not any more. */
+  readonly unlinked: Readonly<Record<string, readonly string[]>>;
 }
 
 /** Decisions a feed position stays valid for. */
@@ -30,6 +32,9 @@ const moved = ({ before, after }: RowWrite, columns: readonly string[]) =>
   !after ||
   columns.some((column) => before[column] !== after[column]);
 
+const idOf = (partition: unknown, item: unknown) =>
+  workIdOf({ partition: String(partition), item: String(item) });
+
 export function feedChangeOf(
   writes: readonly RowWrite[],
 ): FeedChange | undefined {
@@ -37,12 +42,10 @@ export function feedChangeOf(
   const work = new Set<string>();
   const targets = new Set<string>();
   const left = new Map<string, string>();
+  const unlinked = new Map<string, readonly string[]>();
 
   function touch(partition: unknown, item: unknown) {
-    const workId = workIdOf({
-      partition: String(partition),
-      item: String(item),
-    });
+    const workId = idOf(partition, item);
     if (workId !== undefined) items.add(workId);
     return workId;
   }
@@ -51,6 +54,15 @@ export function feedChangeOf(
     const workId = touch(row.p, row.item);
     if (workId === undefined || typeof before?.repo !== "string") return;
     if (before.repo !== after?.repo) left.set(workId, before.repo);
+  }
+
+  /** Only the item that states a link changes by it. Its peer is told when the
+   * reader may see that item, which is known when the feed is read. */
+  function link({ after }: RowWrite, row: StoredCells) {
+    const workId = touch(row.p, row.item);
+    const peer = idOf(row.peer_p, row.peer);
+    if (after || workId === undefined || peer === undefined) return;
+    unlinked.set(workId, [...(unlinked.get(workId) ?? []), peer]);
   }
 
   for (const write of writes) {
@@ -64,8 +76,7 @@ export function feedChangeOf(
         touch(row.p, row.item);
         break;
       case "item_edge":
-        touch(row.p, row.item);
-        touch(row.peer_p, row.peer);
+        link(write, row);
         break;
       case "work_order":
         if (moved(write, ORDER_COLUMNS)) work.add(String(row.work_id));
@@ -84,6 +95,7 @@ export function feedChangeOf(
     work: [...work],
     targets: [...targets],
     left: Object.fromEntries(left),
+    unlinked: Object.fromEntries(unlinked),
   };
 }
 
@@ -96,11 +108,12 @@ export function recordFeedChange(
 ) {
   if (!change) return;
   db.run(sql`INSERT INTO stream_delta (p,audience,stream_seq,part,revision,binding,delta)
-    VALUES ('work','viewer',${serial},0,${serial},'',${canonicalJson({ ...change, left: { ...change.left } })})`);
+    VALUES ('work','viewer',${serial},0,${serial},'',${canonicalJson({ ...change })})`);
   db.run(sql`DELETE FROM stream_delta WHERE p='work' AND audience='viewer'
     AND stream_seq<=${serial - FEED_DECISIONS}`);
-  // Copied rows may carry the details of an item that was deleted or moved to
-  // another repository, also inside the rows of work it is linked to.
-  if (Object.keys(change.left).length)
-    db.run(sql`DELETE FROM query_snapshot WHERE p='work'`);
+  // A copied row may still have the text of an item that was deleted or moved,
+  // so every snapshot that could show the item ends.
+  db.run(sql`DELETE FROM query_snapshot WHERE p='work' AND EXISTS (
+    SELECT 1 FROM json_each(stream_heads,'$.repositoryIds')
+      WHERE value IN (SELECT value FROM json_each(${JSON.stringify(Object.values(change.left))})))`);
 }

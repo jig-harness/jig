@@ -16,8 +16,6 @@ import { readPosition } from "./recover.ts";
 import { controlInForce } from "./work.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
-/** Changed work one read collects. Past it, a new snapshot costs less. */
-const MAX_CHANGED = 2_000;
 const SNAPSHOT_LIFETIME_MS = 5 * 60_000;
 /** Snapshots kept for one viewer. A new one drops the oldest. */
 const SNAPSHOTS_PER_VIEWER = 4;
@@ -50,6 +48,13 @@ export interface SnapshotRow {
   readonly body: string;
 }
 
+export interface SnapshotContent {
+  readonly position: FeedPosition;
+  /** The repositories whose items its rows may show. */
+  readonly repositoryIds: readonly string[];
+  readonly rows: readonly SnapshotRow[];
+}
+
 export interface SnapshotPage {
   readonly rows: readonly SnapshotRow[];
   readonly total: number;
@@ -76,39 +81,35 @@ function storedPosition(body: string): FeedPosition {
   return { serial: value.serial, atMs: value.atMs };
 }
 
-/** Work whose lease or offer ended in this time, and the targets of its holds. */
+/** Work whose lease, offer or readiness ended in this time, and the targets of
+ * the holds that did. */
 function lapsed(db: Queries, fromMs: number, toMs: number) {
   const ended = sql`expires_ms>${fromMs} AND expires_ms<=${toMs}`;
   const work = db.all<{ id: string }>(
     sql`SELECT work_id AS id FROM attempt WHERE p='work' AND terminal IS NULL AND ${ended}
       UNION SELECT work_id FROM offer WHERE p='work' AND status='pending' AND ${ended}`,
   );
+  const unready = db.all<{ partition: string; item: string }>(
+    sql`SELECT p AS partition,item FROM source_item
+      WHERE readiness_expires>${fromMs} AND readiness_expires<=${toMs}`,
+  );
   const targets = db.all<{ id: string }>(
     sql`SELECT DISTINCT target AS id FROM control_request WHERE p='work'
       AND ${controlInForce(fromMs)} AND NOT (${controlInForce(toMs)})`,
   );
   return {
-    work: work.map(({ id }) => id),
+    work: [
+      ...work.map(({ id }) => id),
+      ...unready.map(workIdOf).filter((id) => id !== undefined),
+    ],
     targets: targets.map(({ id }) => id),
   };
 }
 
-/** A row shows details of the items it is linked to, so it changes with them.
- * A change of an item the reader may not see gives no sign on the other end. */
-function linkedWork(
-  db: Queries,
-  workId: string,
-  left: readonly string[],
-  repositoryIds: readonly string[],
-): string[] {
+/** The work at the other end of every link of an item, whichever states it. */
+function linkedIds(db: Queries, workId: string): readonly string[] {
   const ref = sourceItemOf(workId);
   if (!ref) return [];
-  const bound = first<{ repo: string | null }>(
-    db,
-    sql`SELECT repo FROM source_item WHERE p=${ref.partition} AND item=${ref.item}`,
-  );
-  if (![...left, bound?.repo ?? ""].some((id) => repositoryIds.includes(id)))
-    return [];
   return db
     .all<{ partition: string; item: string }>(
       sql`SELECT peer_p AS partition,peer AS item FROM item_edge
@@ -120,9 +121,42 @@ function linkedWork(
     .filter((id) => id !== undefined);
 }
 
+/** Whether a reader may see an item, or could before it left. A row shows
+ * details of the items it is linked to, so it changes with them, but a change
+ * of an item the reader may not see gives no sign on the other end. */
+function shows(
+  db: Queries,
+  workId: string,
+  left: readonly string[],
+  repositoryIds: readonly string[],
+): boolean {
+  const ref = sourceItemOf(workId);
+  const bound =
+    ref &&
+    first<{ repo: string | null }>(
+      db,
+      sql`SELECT repo FROM source_item WHERE p=${ref.partition} AND item=${ref.item}`,
+    );
+  return [...left, bound?.repo ?? ""].some((id) => repositoryIds.includes(id));
+}
+
+/** Every value stated for a key, over all the entries. */
+function gathered(
+  entries: readonly (readonly [string, string | readonly string[]])[],
+): ReadonlyMap<string, readonly string[]> {
+  const found = new Map<string, readonly string[]>();
+  for (const [key, value] of entries)
+    found.set(key, [...(found.get(key) ?? []), value].flat());
+  return found;
+}
+
 export function feedOperations(db: Queries, keepDerived: KeepDerived) {
   const serialNow = () =>
     storedInteger(readPosition(db)?.serial ?? 0, "recovery serial");
+
+  /** Whether every entry after a position is still there. */
+  const reaches = (serial: number, current: number) =>
+    serial <= current && serial >= current - FEED_DECISIONS;
 
   function entriesSince(serial: number): readonly FeedChange[] {
     return db
@@ -151,16 +185,21 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
         )
       : [];
     const items = new Set(entries.flatMap((entry) => entry.items));
-    const left = new Map<string, readonly string[]>();
-    for (const entry of entries)
-      for (const [workId, repositoryId] of Object.entries(entry.left))
-        left.set(workId, [...(left.get(workId) ?? []), repositoryId]);
+    const left = gathered(
+      entries.flatMap((entry) => Object.entries(entry.left)),
+    );
+    const unlinked = gathered(
+      entries.flatMap((entry) => Object.entries(entry.unlinked)),
+    );
+    const linked = [...items].flatMap((workId) =>
+      shows(db, workId, left.get(workId) ?? [], repositoryIds)
+        ? [...linkedIds(db, workId), ...(unlinked.get(workId) ?? [])]
+        : [],
+    );
     return new Map(
       [
         ...items,
-        ...[...items].flatMap((workId) =>
-          linkedWork(db, workId, left.get(workId) ?? [], repositoryIds),
-        ),
+        ...linked,
         ...entries.flatMap((entry) => entry.work),
         ...targets,
         ...ended.work,
@@ -186,22 +225,27 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
     ): FeedChanges | undefined {
       return readQuery(() => {
         const serial = serialNow();
-        if (since.serial > serial || since.serial < serial - FEED_DECISIONS)
-          return undefined;
-        const work = collect(since, nowMs, repositoryIds);
-        if (work.size > MAX_CHANGED) return undefined;
+        if (!reaches(since.serial, serial)) return undefined;
         return {
           position: { serial, atMs: Math.max(since.atMs, nowMs) },
-          work,
+          work: collect(since, nowMs, repositoryIds),
         };
       });
     },
 
-    /** Whether an item was deleted or left its repository after a position, so
-     * that nothing built before then may still be sent. */
-    workLeftSince: (serial: number): boolean =>
-      readQuery(() =>
-        entriesSince(serial).some(({ left }) => Object.keys(left).length > 0),
+    /** Whether something these repositories showed at a position was deleted
+     * or moved away since, or nothing can tell, so that no row read at the
+     * position may still be sent. */
+    workLeftSince: (
+      serial: number,
+      repositoryIds: readonly string[],
+    ): boolean =>
+      readQuery(
+        () =>
+          !reaches(serial, serialNow()) ||
+          entriesSince(serial).some(({ left }) =>
+            Object.values(left).some((id) => repositoryIds.includes(id)),
+          ),
       ),
 
     /** Copy the rows of a snapshot for its later pages. `build` runs when no
@@ -210,13 +254,10 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
     keepSnapshot(
       key: SnapshotKey,
       nowMs: number,
-      build: () => {
-        readonly position: FeedPosition;
-        readonly rows: readonly SnapshotRow[];
-      },
+      build: () => SnapshotContent,
     ) {
       return keepDerived((tx) => {
-        const { position, rows } = build();
+        const { position, repositoryIds, rows } = build();
         tx.run(
           sql`DELETE FROM query_snapshot WHERE p='work' AND valid_until<=${nowMs}`,
         );
@@ -234,7 +275,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
         tx.run(sql`INSERT INTO query_snapshot (p,principal,grant_rev,scope_digest,audience,
             operation,query_digest,watermark,stream_heads,valid_until)
           VALUES ('work',${key.principalId},${key.grantRevision},${key.scopeDigest},${key.audience},
-            'viewer.snapshot',${key.queryDigest},${watermark},${JSON.stringify(position)},${nowMs + SNAPSHOT_LIFETIME_MS})`);
+            'viewer.snapshot',${key.queryDigest},${watermark},${JSON.stringify({ ...position, repositoryIds })},${nowMs + SNAPSHOT_LIFETIME_MS})`);
         for (const { sort, workId, body } of rows)
           tx.run(sql`INSERT INTO query_row (p,watermark,sort_tuple,stable_id,body)
             VALUES ('work',${watermark},${sort},${workId},${body})`);

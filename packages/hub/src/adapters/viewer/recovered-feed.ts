@@ -131,6 +131,11 @@ const shownIn = ({ views }: Query, { item, open }: WorkItem) =>
   (views.includes("work") ||
     (views.includes("merge") && isOpenPull(item) && !inConflict(item)));
 
+/** Whether a snapshot of these views may ever have had a row for this work. */
+const couldShow = ({ views }: Query, workId: string) =>
+  views.includes("work") ||
+  (views.includes("merge") && workId.startsWith("pull:"));
+
 export function createRecoveredFeed({
   storage,
   repositories,
@@ -152,6 +157,11 @@ export function createRecoveredFeed({
 
   const within = (access: ViewerAccess, { repoId }: Query) =>
     visible(access, repoId === null ? undefined : [repoId]);
+
+  function opened<T>(purpose: string, sent: string): T | undefined {
+    const found = cursors.open(purpose, sent);
+    return found.ok ? (found.value as T) : undefined;
+  }
 
   const feedCursor = (content: FeedCursor) =>
     cursors.seal("viewer.changes", content);
@@ -256,67 +266,66 @@ export function createRecoveredFeed({
     queryDigest: JSON.stringify(query),
   });
 
+  function keptPage(
+    access: ViewerAccess,
+    query: Query,
+    limit: number,
+    { watermark, sort, workId }: Omit<PageCursor, "owner">,
+  ): ViewerResult<Snapshot> | undefined {
+    const found = storage.snapshotPage(
+      snapshotKey(access, query),
+      watermark,
+      { sort, workId },
+      limit + 1,
+      now(),
+    );
+    return found && page(access, query, limit, watermark, found);
+  }
+
   function laterPage(
     access: ViewerAccess,
     query: Query,
     limit: number,
     pageCursor: string,
   ): ViewerResult<Snapshot> {
-    const cursor = cursors.open("viewer.snapshot", pageCursor) as
-      | PageCursor
-      | undefined;
+    const cursor = opened<PageCursor>("viewer.snapshot", pageCursor);
     const owner = ownerOf(access);
-    if (cursor && sameViewer(cursor.owner, owner)) {
-      if (!sameGrant(cursor.owner, owner))
-        return refuse("grant-changed", "The grant changed between the pages.");
-      const { watermark } = cursor;
-      const found =
-        cursor.owner.epoch === owner.epoch
-          ? storage.snapshotPage(
-              snapshotKey(access, query),
-              watermark,
-              cursor,
-              limit + 1,
-              now(),
-            )
-          : undefined;
-      if (found) return page(access, query, limit, watermark, found);
-    }
-    return refuse("cursor-invalid", "No such page of this snapshot is kept.");
+    const own = cursor && sameViewer(cursor.owner, owner) ? cursor : undefined;
+    if (own && !sameGrant(own.owner, owner))
+      return refuse("grant-changed", "The grant changed between the pages.");
+    return (
+      (own?.owner.epoch === owner.epoch
+        ? keptPage(access, query, limit, own)
+        : undefined) ??
+      refuse("cursor-invalid", "No such page of this snapshot is kept.")
+    );
   }
 
-  async function firstPage(
+  const tooMany = () => refuse("hub-busy", "The snapshot has too many rows.");
+
+  /** The first page, or undefined when there are more and no copy has them. */
+  function firstPage(
     access: ViewerAccess,
     query: Query,
     limit: number,
-  ): Promise<ViewerResult<Snapshot>> {
-    const overload = refuse("hub-busy", "The snapshot has too many rows.");
-    let built = build(access, query);
-    if (!built) return overload;
-    let watermark = built.position.atMs;
-    // A snapshot that ends on its first page has no later one to keep it for.
-    if (built.rows.length > limit) {
-      const kept = await storage.keepSnapshot(
-        snapshotKey(access, query),
+    watermark: number | undefined,
+  ): ViewerResult<Snapshot> | undefined {
+    if (watermark !== undefined)
+      return keptPage(access, query, limit, {
         watermark,
-        () => {
-          built = build(access, query);
-          return built ?? { position: storage.feedPosition(now()), rows: [] };
-        },
-      );
-      if (!kept.ok)
-        return kept.code === "busy"
-          ? refuse("hub-busy", "The Hub database is locked.")
-          : refuse("recovery-paused", "The Hub could not keep the snapshot.");
-      if (!built) return overload;
-      watermark = kept.value;
-    }
+        sort: "",
+        workId: "",
+      });
+    const built = build(access, query);
+    if (!built) return tooMany();
     const { rows, position } = built;
-    return page(access, query, limit, watermark, {
-      rows,
-      position,
-      total: rows.length,
-    });
+    return rows.length > limit
+      ? undefined
+      : page(access, query, limit, position.atMs, {
+          rows,
+          position,
+          total: rows.length,
+        });
   }
 
   function reset(reason: ResetReason, streamSeq = 0): Batch {
@@ -344,7 +353,8 @@ export function createRecoveredFeed({
     const row =
       work && shownIn(query, work) ? rowOf(work, access, nowMs) : undefined;
     if (row) return { row };
-    return work || left.some((id) => repositoryIds.includes(id))
+    return couldShow(query, workId) &&
+      (work || left.some((id) => repositoryIds.includes(id)))
       ? { gone: workId }
       : undefined;
   }
@@ -379,41 +389,64 @@ export function createRecoveredFeed({
     const own = [...held].filter(
       ([, { principalId }]) => principalId === batch.principalId,
     );
-    for (const [id] of own.slice(0, 1 + own.length - BATCHES_PER_VIEWER))
+    for (const [id] of own.slice(
+      0,
+      Math.max(0, 1 + own.length - BATCHES_PER_VIEWER),
+    ))
       held.delete(id);
     held.set(batch.parts[0]?.batchId ?? "", batch);
   }
 
   function heldPart(
     { cursor, batchId = "", partIndex = 0 }: ViewerChangesRequest["payload"],
-    { principalId }: ViewerAccess,
+    access: ViewerAccess,
   ): ViewerResult<Batch> {
     const batch = held.get(batchId);
     const part = batch?.parts[partIndex - 1];
     return part &&
       batch.cursor === cursor &&
-      batch.principalId === principalId &&
+      batch.principalId === access.principalId &&
       batch.untilMs > now() &&
-      !storage.workLeftSince(batch.serial)
+      !storage.workLeftSince(batch.serial, visible(access))
       ? succeed(part)
       : // The client starts over from the cursor it saved.
         refuse("hub-busy", "The Hub does not hold this batch any more.");
   }
 
-  function changesFrom(cursor: FeedCursor, sent: string, access: ViewerAccess) {
-    const { owner, query, position, streamSeq } = cursor;
+  const follows = (owner: Owner, access: ViewerAccess) => {
+    const reader = ownerOf(access);
+    return (
+      sameViewer(owner, reader) &&
+      sameGrant(owner, reader) &&
+      owner.epoch === reader.epoch
+    );
+  };
+
+  /** What a reader of this query is told since a position, or undefined when a
+   * new snapshot has to take its place. */
+  function read(query: Query, since: FeedPosition, access: ViewerAccess) {
     const nowMs = now();
-    const changes = storage.feedChanges(position, nowMs, visible(access));
-    if (!changes) return reset("cursor-expired", streamSeq);
+    const changes = storage.feedChanges(since, nowMs, visible(access));
+    if (!changes) return undefined;
     const repositoryIds = within(access, query);
     const deltas = [...changes.work]
       .map((entry) => deltaOf(access, query, repositoryIds, entry, nowMs))
       .filter((delta) => delta !== undefined);
+    return deltas.length > MAX_ROWS
+      ? undefined
+      : { nowMs, position: changes.position, deltas };
+  }
+
+  function changesFrom(cursor: FeedCursor, sent: string, access: ViewerAccess) {
+    const { owner, query, streamSeq } = cursor;
+    const found = read(query, cursor.position, access);
+    if (!found) return reset("cursor-expired", streamSeq);
+    const { nowMs, position, deltas } = found;
     const cursorAt = (seq: number) =>
       feedCursor({
         owner,
         query,
-        position: changes.position,
+        position,
         streamSeq: seq,
       });
     if (!deltas.length)
@@ -430,7 +463,7 @@ export function createRecoveredFeed({
           cursor: sent,
           principalId: access.principalId,
           parts,
-          serial: changes.position.serial,
+          serial: position.serial,
           untilMs: nowMs + BATCH_LIFETIME_MS,
         },
         nowMs,
@@ -438,23 +471,67 @@ export function createRecoveredFeed({
     return parts[0] ?? reset("cursor-expired", streamSeq);
   }
 
+  const queryOf = ({
+    views,
+    repoFilter,
+  }: ViewerSnapshotRequest["payload"]): Query => ({
+    views: [...new Set(views)].sort((a, b) => a.localeCompare(b)),
+    repoId: repoFilter ?? null,
+  });
+
   return {
+    /** One page of a snapshot, read without waiting. Undefined asks the caller
+     * to `keep` the rows first and to come back with the watermark. */
     snapshot(
-      {
-        views,
-        repoFilter,
-        pageCursor,
-        limit = PAGE,
-      }: ViewerSnapshotRequest["payload"],
+      payload: ViewerSnapshotRequest["payload"],
       access: ViewerAccess,
-    ): ViewerResult<Snapshot> | Promise<ViewerResult<Snapshot>> {
-      const query: Query = {
-        views: [...new Set(views)].sort(),
-        repoId: repoFilter ?? null,
-      };
+      watermark?: number,
+    ): ViewerResult<Snapshot> | undefined {
+      const query = queryOf(payload);
+      const { limit = PAGE, pageCursor } = payload;
       return pageCursor === undefined
-        ? firstPage(access, query, limit)
+        ? firstPage(access, query, limit, watermark)
         : laterPage(access, query, limit, pageCursor);
+    },
+
+    /** Copy the rows of a snapshot that has more than one page. */
+    async keep(
+      payload: ViewerSnapshotRequest["payload"],
+      access: ViewerAccess,
+    ): Promise<ViewerResult<number>> {
+      const query = queryOf(payload);
+      let complete = true;
+      const kept = await storage.keepSnapshot(
+        snapshotKey(access, query),
+        now(),
+        () => {
+          const built = build(access, query);
+          complete = built !== undefined;
+          return {
+            repositoryIds: visible(access),
+            ...(built ?? { position: storage.feedPosition(now()), rows: [] }),
+          };
+        },
+      );
+      if (!kept.ok)
+        return kept.code === "busy"
+          ? refuse("hub-busy", "The Hub database is locked.")
+          : refuse("recovery-paused", "The Hub could not keep the snapshot.");
+      return complete ? succeed(kept.value) : tooMany();
+    },
+
+    /** Where a held poll looks on from while there is nothing to tell after
+     * `since`, or undefined once `changes` has an answer. */
+    quietSince(
+      { cursor: sent, batchId }: ViewerChangesRequest["payload"],
+      access: ViewerAccess,
+      since?: FeedPosition,
+    ): FeedPosition | undefined {
+      const cursor = opened<FeedCursor>("viewer.changes", sent);
+      if (!cursor || batchId !== undefined || !follows(cursor.owner, access))
+        return undefined;
+      const found = read(cursor.query, since ?? cursor.position, access);
+      return found?.deltas.length === 0 ? found.position : undefined;
     },
 
     /** What changed since the cursor, read without waiting. With nothing new
@@ -466,9 +543,7 @@ export function createRecoveredFeed({
       const { cursor: sent, batchId, partIndex } = payload;
       if ((batchId === undefined) !== (partIndex === undefined))
         return refuse("invalid-request", "A part needs its batch and index.");
-      const cursor = cursors.open("viewer.changes", sent) as
-        | FeedCursor
-        | undefined;
+      const cursor = opened<FeedCursor>("viewer.changes", sent);
       const owner = ownerOf(access);
       if (!cursor || !sameViewer(cursor.owner, owner))
         return refuse("invalid-cursor", "This Hub gave no such feed cursor.");

@@ -46,6 +46,8 @@ type Snapshot = ViewerSnapshotReply["payload"];
 type Batch = ViewerBatchReply["payload"];
 const VIEWS = ["work", "merge", "inbox"];
 const HOST = "d".repeat(32);
+/** A reply that tells nothing and goes on. A reset has no cursor. */
+const QUIET = { cursor: expect.any(String), updates: [], removals: [] };
 
 const askSnapshot = (
   hub: TestHub,
@@ -95,11 +97,17 @@ const keepFix = (hub: TestHub, atMs: number, baseSha: string) =>
     facts: { baseSha, unresolvedThreadCount: 0 },
   });
 
-/** The tracker moved an issue to the repository that Alice may not see. */
-async function moveToSecrets(hub: TestHub, itemId: string, atMs: number) {
+/** The tracker moved an issue to a repository that Alice may not see. */
+async function moveAway(
+  hub: TestHub,
+  atMs: number,
+  itemId = "12",
+  namespace = "1001",
+  verifiedRepositoryId = SECRETS.repositoryId,
+) {
   const ref = {
     partition: `tracker:${FORGE}`,
-    target: JSON.stringify(["1001", itemId]),
+    target: JSON.stringify([namespace, itemId]),
   };
   const moved = await hub.hub.recordTrustedRead({
     captured: hub.hub.captureSourceTarget(ref),
@@ -108,10 +116,10 @@ async function moveToSecrets(hub: TestHub, itemId: string, atMs: number) {
     reads: [
       {
         kind: "tracker",
-        verifiedRepositoryId: SECRETS.repositoryId,
+        verifiedRepositoryId,
         observation: {
           sourceInstanceId: FORGE,
-          namespace: "1001",
+          namespace,
           itemId,
           observedAtMs: atMs,
           state: "open",
@@ -192,10 +200,36 @@ test("a moved base takes readiness from Work and Merge in one batch", async () =
   });
   // Readiness also ends by itself, at the time the row names.
   grantReadiness(hub, scratch.clock.now() + 1);
+  const ready = await snapshot(hub);
+  expect(rowIn(ready.rows, PULL).mergeReadiness).toBe("ready");
   scratch.advance(1);
-  expect(rowIn((await snapshot(hub)).rows, PULL).mergeReadiness).toBe(
-    "checking",
+  expect((await changes(hub, ready.cursor)).updates).toMatchObject([
+    { workId: PULL, mergeReadiness: "checking" },
+  ]);
+  // A request about the work names the revision of its order. The pull request
+  // it compares is the one its source told of last.
+  storeWork(hub, (db) =>
+    db.run(
+      "INSERT INTO work_order VALUES ('work',?,'refs/heads/main',41,1,NULL,2,'{}')",
+      [PULL],
+    ),
   );
+  expect(rowIn((await snapshot(hub)).rows, PULL)).toMatchObject({
+    evidenceRevision: 41,
+    mergeTarget: { evidenceRevision: 3 },
+  });
+});
+
+test("a pull request that no longer names an issue leaves the issue's row", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const now = scratch.clock.now();
+  await keepPull(hub, now, undefined, { closes: [ISSUE] });
+  const { cursor, rows } = await snapshot(hub);
+  expect(rowIn(rows, ISSUE).linkedPulls).toHaveLength(1);
+  await keepPull(hub, now + 1, undefined, { closes: [] });
+  const { updates } = await changes(hub, cursor);
+  expect(rowIn(updates, ISSUE)).not.toHaveProperty("linkedPulls");
 });
 
 test("a confirmed conflict leaves Merge and stays in Work", async () => {
@@ -204,6 +238,9 @@ test("a confirmed conflict leaves Merge and stays in Work", async () => {
   const merge = await snapshot(hub, { views: ["merge"] });
   expect(ids(merge.rows)).toEqual([PULL]);
   const work = await snapshot(hub);
+  // An issue never had a place in Merge, so its change is none there.
+  await keepIssue(hub, ISSUE, scratch.clock.now(), { title: "Renamed" });
+  expect(await changes(hub, merge.cursor)).toMatchObject(QUIET);
   await keepPull(hub, scratch.clock.now(), undefined, {
     facts: { mergeableState: "dirty", isDraft: true },
   });
@@ -295,7 +332,7 @@ test("an item that left a repository ends the copied pages that carry it", async
   await keepFix(hub, now, "b".repeat(40));
   const first = await snapshot(hub, { limit: 1 });
   // The issue now belongs to a repository that the viewer may not see.
-  await moveToSecrets(hub, "12", now + 1);
+  await moveAway(hub, now + 1);
   expect(
     await askSnapshot(hub, { limit: 1, pageCursor: first.page.nextCursor }),
   ).toEqual(refused(400, "cursor-invalid"));
@@ -323,12 +360,22 @@ test("nothing outside the grant shows in a snapshot or moves the feed", async ()
   const seen = await snapshot(hub);
   expect(rowIn(seen.rows, blocked).blockedBy).toEqual([blocker("12", "1001")]);
 
+  // A list the source did not give in full is unknown as well.
+  await keepIssue(
+    hub,
+    `issue:${FORGE}:1001:31`,
+    now,
+    { blockedBy: [blocker("12", "1001")] },
+    "partial",
+  );
+  const partial = rowIn((await snapshot(hub)).rows, `issue:${FORGE}:1001:31`);
+  expect(partial).not.toHaveProperty("blockedBy");
+
   // A blocker the viewer may not see makes the list unknown, not shorter.
   await keepIssue(hub, blocked, now + 1, {
     blockedBy: [blocker("12", "1001"), blocker("3", "1002")],
   });
-  const [row] = (await changes(hub, seen.cursor)).updates;
-  expect(row).toMatchObject({ workId: blocked });
+  const row = rowIn((await changes(hub, seen.cursor)).updates, blocked);
   expect(row).not.toHaveProperty("blockedBy");
 
   const { cursor } = await snapshot(hub);
@@ -337,10 +384,21 @@ test("nothing outside the grant shows in a snapshot or moves the feed", async ()
     facts: { title: "A secret fix" },
   });
   await keepIssue(hub, HIDDEN, now + 1, { title: "Another secret" });
-  expect(await changes(hub, cursor)).toMatchObject({
-    updates: [],
-    removals: [],
+  expect(await changes(hub, cursor)).toMatchObject(QUIET);
+  // Nor does a hidden pull request that links to a visible issue, or an item
+  // that leaves a repository which the viewer may not see.
+  const paged = await snapshot(hub, { limit: 1 });
+  await keepPull(hub, now + 1, undefined, {
+    repository: SECRETS,
+    closes: [ISSUE],
   });
+  await keepPull(hub, now + 2, undefined, { repository: SECRETS, closes: [] });
+  await moveAway(hub, now + 2, "3", "1002", "9999");
+  expect(await changes(hub, cursor)).toMatchObject(QUIET);
+  const { nextCursor } = paged.page;
+  expect(
+    (await askSnapshot(hub, { limit: 1, pageCursor: nextCursor })).status,
+  ).toBe(200);
   expect(await snapshot(hub, { repoFilter: SECRETS.repoId })).toMatchObject({
     rows: [],
     page: { totalEstimate: 0, hasMore: false },
@@ -386,6 +444,7 @@ test("a cursor serves only the viewer and the Hub it was made for", async () => 
   await using hub = await openWork(scratch);
   const { cursor } = await snapshot(hub);
   const bytes = Buffer.from(cursor, "base64url");
+  expect(bytes.toString("latin1")).not.toContain("serial");
   bytes[40] = (bytes[40] ?? 0) ^ 1;
   const { nextCursor } = (await snapshot(hub, { limit: 1 })).page;
   const invalid = refused(400, "invalid-cursor");
@@ -451,19 +510,67 @@ test("the feed shows nothing once the Hub cannot prove that it still decides", a
   });
   const { cursor } = await snapshot(hub);
 
-  // A grant that changes during the proof still ends what was read before it.
-  const proof = Promise.withResolvers<unknown>();
-  const asked = Promise.withResolvers<void>();
-  fence = () => {
-    asked.resolve();
-    return proof.promise;
+  // What changes during the proof still counts in the reply.
+  const during = async <T>(
+    ask: () => Promise<T>,
+    change: () => Promise<void>,
+  ) => {
+    const proof = Promise.withResolvers<unknown>();
+    const asked = Promise.withResolvers<void>();
+    fence = () => {
+      asked.resolve();
+      return proof.promise;
+    };
+    const reply = ask();
+    await asked.promise;
+    fence = undefined;
+    await change();
+    proof.resolve({ ok: true, value: true });
+    return await reply;
   };
-  const reply = changes(hub, cursor);
-  await asked.promise;
-  fence = undefined;
-  await hub.admin.allowViewer({ ...terms, repositories: ["sample/secrets"] });
-  proof.resolve({ ok: true, value: true });
-  expect(await reply).toMatchObject({ reset: true, updates: [] });
+  await keepIssue(hub, ISSUE, scratch.clock.now(), { title: "Renamed" });
+  // A held poll gives the parts of its answer for the cursor it was sent, also
+  // when it looked past changes of others meanwhile.
+  const { cursor: early } = await snapshot(hub);
+  const large = await during(
+    async () => {
+      const poll = changes(hub, early, { waitMs: 30_000 });
+      await hello(hub, asAlice);
+      await keepIssue(hub, HIDDEN, scratch.clock.now(), { title: "Hidden" });
+      await hello(hub, asAlice);
+      await keepIssue(hub, ISSUE, scratch.clock.now() + 1);
+      return await poll;
+    },
+    async () => {
+      for (let number = 1_000; number < 1_200; number++)
+        await keepIssue(
+          hub,
+          `issue:${FORGE}:1001:${number}`,
+          scratch.clock.now(),
+        );
+    },
+  );
+  expect(large).toMatchObject({ batchPart: 1, batchTotal: 2 });
+  const { batchId } = large;
+  expect(
+    (await changes(hub, early, { batchId, partIndex: 2 })).updates,
+  ).toHaveLength(1);
+  const { cursor: later } = await snapshot(hub, { limit: 1 });
+  expect(
+    await during(
+      () => changes(hub, later),
+      () => moveAway(hub, scratch.clock.now() + 2),
+    ),
+  ).toMatchObject({ updates: [], removals: [ISSUE] });
+  expect(
+    await during(
+      () => changes(hub, cursor),
+      async () => {
+        const repositories = ["sample/secrets"];
+        await hub.admin.allowViewer({ ...terms, repositories });
+      },
+    ),
+  ).toMatchObject({ reset: true, updates: [] });
 
   const paused = refused(503, "recovery-paused");
   const poll = askChanges(hub, {
@@ -573,8 +680,23 @@ test("a large change comes in parts of one moment and survives a restart between
 
   // No part may still show an issue that moved out of the viewer's sight.
   const early = await changes(hub, cursor);
-  await moveToSecrets(hub, "1200", scratch.clock.now() + 1);
+  await moveAway(hub, scratch.clock.now() + 1, "1200");
   expect(await secondOf(early)).toEqual(gone);
+
+  // A viewer's newest four batches are held.
+  const batches: Batch[] = [];
+  for (let next = 0; next < 4; next++) batches.push(await changes(hub, cursor));
+  const [oldest = first, ...newer] = batches;
+  expect((await secondOf(oldest)).status).toBe(200);
+  await changes(hub, cursor);
+  expect(await secondOf(oldest)).toEqual(gone);
+  const [kept = first] = newer;
+  expect((await secondOf(kept)).status).toBe(200);
+  // Nor is a part sent once the feed cannot tell what moved since.
+  storeWork(hub, (db) =>
+    db.run("UPDATE recovery_position SET serial=serial+20001"),
+  );
+  expect(await secondOf(kept)).toEqual(gone);
 });
 
 test("a cursor the feed no longer reaches back to asks for a new snapshot", async () => {
@@ -587,15 +709,27 @@ test("a cursor the feed no longer reaches back to asks for a new snapshot", asyn
     scopeInvalidation: { reason: "cursor-expired" },
   };
   await keepIssue(hub, ISSUE, scratch.clock.now(), { title: "Renamed" });
-  const items = Array.from({ length: 2_001 }, (_, index) => `item-${index}`);
-  const entry = { items, work: [], targets: [], left: {} };
-  storeWork(hub, (db) =>
-    db.run(
-      `UPDATE stream_delta SET delta=? WHERE stream_seq=
-        (SELECT MAX(stream_seq) FROM stream_delta)`,
-      [JSON.stringify(entry)],
-    ),
-  );
+  // Much change that the viewer may not see does not end the cursor.
+  const ended = (repositoryId: string) =>
+    storeWork(hub, (db) => {
+      const ids = Array.from({ length: 2_001 }, (_, index) => [
+        `issue:${FORGE}:1001:${5_000 + index}`,
+        repositoryId,
+      ]);
+      db.run(
+        `UPDATE stream_delta SET delta=? WHERE stream_seq=
+          (SELECT MAX(stream_seq) FROM stream_delta)`,
+        [
+          JSON.stringify({
+            ...{ items: ids.map(([id]) => id), work: [], targets: [] },
+            ...{ left: Object.fromEntries(ids), unlinked: {} },
+          }),
+        ],
+      );
+    });
+  ended(SECRETS.repositoryId);
+  expect(await changes(hub, cursor)).toMatchObject(QUIET);
+  ended(WIDGETS.repositoryId);
   expect(await changes(hub, cursor)).toMatchObject(expired);
   const later = await snapshot(hub);
   storeWork(hub, (db) =>

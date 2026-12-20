@@ -112,7 +112,7 @@ function blockedBy(
 ): Pick<ViewerRowUpdate, "blockedBy"> {
   const stated = presence.blockedBy;
   if (stated === undefined || stated === "absent" || unseenBlocker) return {};
-  if (families.blockedBy?.coverage === "unknown") return {};
+  if (families.blockedBy?.coverage !== "complete") return {};
   const blockers = links
     .filter(
       ({ relation, direction }) =>

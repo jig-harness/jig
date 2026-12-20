@@ -158,14 +158,9 @@ function facts(item: SourceItemView): Partial<Row> {
 }
 
 /** What a pull request's row says about merging it. */
-function mergeRow(
-  work: WorkItem,
-  repoId: string,
-  evidenceRevision: number,
-  nowMs: number,
-): Partial<Row> {
+function mergeRow(work: WorkItem, repoId: string, nowMs: number): Partial<Row> {
   const { item } = work;
-  const target = mergeTargetOf(item, repoId, evidenceRevision);
+  const target = mergeTargetOf(item, repoId, item.evidenceRevision);
   const readiness = readinessOf(work, nowMs);
   return {
     ...(target ? { mergeTarget: target } : {}),
@@ -226,7 +221,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       ...facts(item),
       ...linkTo(work.workId, repoId),
       ...linkFacts(item, storage.linkedItems(item, visible(access)), nameOf),
-      ...mergeRow(work, repoId, evidenceRevision, nowMs),
+      ...mergeRow(work, repoId, nowMs),
       state: stateOf(work, nowMs),
       evidenceRevision,
       updatedAtMs: work.changedAtMs,

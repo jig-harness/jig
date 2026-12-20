@@ -6,13 +6,10 @@ import type {
   ViewerChangesRequest,
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
-import {
-  type Batch,
-  createRecoveredFeed,
-} from "../adapters/viewer/recovered-feed.ts";
+import { createRecoveredFeed } from "../adapters/viewer/recovered-feed.ts";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { ViewerAccess } from "../core/viewer/ports.ts";
-import { viewerRefusal, viewerValue } from "../identity/refusals.ts";
+import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
 import { RequestRefusal } from "../server/refusal.ts";
@@ -36,9 +33,6 @@ type Route = "viewer.changes" | "viewer.snapshot";
 export interface FeedReads extends Disposable {
   readonly handlers: Readonly<Record<Route, HubHandler>>;
 }
-
-const isEmpty = ({ reset, updates, removals }: Batch) =>
-  !reset && !updates.length && !removals.length;
 
 export function feedReads({
   hub,
@@ -87,18 +81,16 @@ export function feedReads({
     },
   });
 
-  /** The viewer as the grant is now. A changed grant gives another revision or
-   * scope, which ends the cursor, so nothing read under the old one follows. */
+  /** The viewer as the grant is now, once the Hub has proven that it still
+   * decides. The caller reads and answers without waiting again, so nothing
+   * comes between this and the reply. A changed grant or other visible hosts
+   * give another scope, which ends the cursors made under the old one. */
   async function current(
     access: ViewerAccess,
     signal: AbortSignal,
   ): Promise<ViewerAccess> {
-    const verified = viewers.verifyAccess(access);
-    if (!verified.ok && verified.code !== "grant-changed")
-      throw viewerRefusal(verified);
-    const renewed = verified.ok
-      ? access
-      : viewerValue(await viewers.accessNow(access, signal));
+    await checkAuthority(hub, signal);
+    const renewed = viewerValue(await viewers.accessNow(access, signal));
     if (renewed.grantExpiresAtMs <= now())
       throw new RequestRefusal("grant-stale");
     if (!renewed.capabilities.includes("work.read"))
@@ -106,16 +98,17 @@ export function feedReads({
     return renewed;
   }
 
-  /** Read until there is something to tell, the wait is over, or the Hub stops
+  /** Wait until there is something to tell, the wait is over, or the Hub stops
    * holding polls. */
-  async function poll(
-    { payload }: ViewerChangesRequest,
-    first: ViewerAccess,
+  async function settled(
+    payload: ViewerChangesRequest["payload"],
+    access: ViewerAccess,
     signal: AbortSignal,
-  ) {
+  ): Promise<void> {
+    const { waitMs = 0 } = payload;
+    if (waitMs === 0) return;
     let woken = Promise.withResolvers<void>();
     const wake = () => woken.resolve();
-    const { waitMs = 0 } = payload;
     const over = AbortSignal.any([
       signal,
       ended.signal,
@@ -125,19 +118,11 @@ export function feedReads({
     const unsubscribe = hub.onDecision(wake);
     over.addEventListener("abort", wake, { once: true });
     try {
-      let { cursor } = payload;
-      let access = first;
-      for (;;) {
+      let since: ReturnType<typeof feed.quietSince>;
+      while (!over.aborted && viewers.verifyAccess(access).ok) {
         woken = Promise.withResolvers<void>();
-        const last = over.aborted || waitMs === 0;
-        access = await current(access, signal);
-        const batch = viewerValue(feed.changes({ ...payload, cursor }, access));
-        if (last || !isEmpty(batch)) {
-          await checkAuthority(hub, signal);
-          if (viewers.verifyAccess(access).ok) return { batch, access };
-          continue;
-        }
-        cursor = batch.cursor ?? cursor;
+        since = feed.quietSince(payload, access, since);
+        if (!since) return;
         await woken.promise;
       }
     } finally {
@@ -153,15 +138,20 @@ export function feedReads({
         const leave = enter(access, false);
         try {
           const message = request.message as ViewerSnapshotRequest;
-          // The grant may have changed since the listener read it, and again
-          // while the snapshot waited for the writer to keep its pages.
-          viewerValue(viewers.verifyAccess(access));
-          const found = viewerValue(
-            await feed.snapshot(message.payload, access),
-          );
-          await checkAuthority(hub, request.signal);
-          viewerValue(viewers.verifyAccess(access));
-          return answer("viewer.snapshot", message, found, access);
+          const { payload } = message;
+          let watermark: number | undefined;
+          for (;;) {
+            const reader = await current(access, request.signal);
+            const found = feed.snapshot(payload, reader, watermark);
+            if (found)
+              return answer(
+                "viewer.snapshot",
+                message,
+                viewerValue(found),
+                reader,
+              );
+            watermark = viewerValue(await feed.keep(payload, reader));
+          }
         } finally {
           leave();
         }
@@ -172,8 +162,11 @@ export function feedReads({
         const leave = enter(access, true);
         try {
           const message = request.message as ViewerChangesRequest;
-          const found = await poll(message, access, request.signal);
-          return answer("viewer.batch", message, found.batch, found.access);
+          const { payload } = message;
+          await settled(payload, access, request.signal);
+          const reader = await current(access, request.signal);
+          const batch = viewerValue(feed.changes(payload, reader));
+          return answer("viewer.batch", message, batch, reader);
         } finally {
           leave();
         }

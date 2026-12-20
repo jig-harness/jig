@@ -30,12 +30,15 @@ const ACCEPTED = { ok: true, changed: true } as const;
 
 type Tracker = Extract<TrustedRead, { kind: "tracker" }>["observation"];
 
+type Coverage = Parameters<TestHub["hub"]["recordTrustedRead"]>[0]["coverage"];
+
 async function keep(
   { hub }: TestHub,
   workId: string,
   sourceUpdatedAtMs: number,
   read: TrustedRead,
   links: readonly LinkAssertion[] = [],
+  coverage: Coverage = "complete",
 ) {
   const ref = sourceItemOf(workId);
   assert(ref);
@@ -48,7 +51,7 @@ async function keep(
     await hub.recordTrustedRead({
       captured,
       sourceUpdatedAtMs,
-      coverage: "complete",
+      coverage,
       reads,
       links,
     }),
@@ -61,9 +64,10 @@ export async function keepIssue(
   workId: string,
   atMs: number,
   facts: Partial<Tracker> = {},
+  coverage?: Coverage,
 ) {
   const [, , namespace = "", itemId = ""] = workId.split(":");
-  await keep(hub, workId, atMs, {
+  const read: TrustedRead = {
     kind: "tracker",
     ...(namespace === "unbound" ? {} : { verifiedRepositoryId: namespace }),
     observation: {
@@ -75,7 +79,8 @@ export async function keepIssue(
       title: `Issue ${itemId}`,
       ...facts,
     },
-  });
+  };
+  await keep(hub, workId, atMs, read, [], coverage);
 }
 
 type Forge = Extract<TrustedRead, { kind: "forge" }>["observation"];
