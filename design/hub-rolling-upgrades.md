@@ -51,15 +51,34 @@ including the optional `packageDigest` in `viewer.hello`, stay
 advisory: the schema cannot attest the running browser assets, so a
 reported or omitted digest never establishes app membership. The signed
 set therefore guarantees tested exchange and operation versions, not
-exact build membership, for browser apps: an unlisted or revoked
-browser build that negotiates a supported exchange version can still
-reconnect even when that build was never tested for the combination.
-Compatibility evidence for browser apps names those tested exchange and
-operation versions in the signed transition. The service operator
-serves immutable assets and stops a revoked browser app by revoking its
-viewer grant or tokens, or by withdrawing the exchange version it
-negotiates, refusing it as incompatible until it reloads or installs a
-verified successor.
+exact build membership, for browser apps: a browser build that
+negotiates a supported exchange version can still reconnect while a
+valid viewer grant admits it, even when that build was never tested for
+the combination. Compatibility evidence for browser apps names those
+tested exchange and operation versions in the signed transition. The
+service operator serves immutable assets and makes revocation
+enforceable at the server boundaries that admit an app, never at a
+client-supplied build report.
+
+To revoke the app's credentials, the operator revokes every viewer grant
+and token that could admit it. It identifies affected sessions from the
+server's viewer grant, session and token records, and uses a reported
+`packageDigest` only as an advisory filter for that work, never as proof
+of which build ran. Revoking one grant or token does not by itself stop
+a cached build that reconnects with another valid credential.
+[admin.revoke](hub-protocol/catalog-identity-and-sources.md#op-id-09--adminrevoke-v-1)
+blocks new admissions, rejects active and staged credentials and viewer
+tokens, closes held polls and disables the old grant revision in every
+affected partition; the operator confirms refusal on the app's next
+exchange and operation, and requires a fresh exchange to rejoin.
+
+When the app cannot be excluded from its credentials, the operator
+withdraws the exchange version it negotiates. Withdrawal affects every
+client using that version, so the operator announces it and makes a
+verified successor available first, then refuses the withdrawn version as
+incompatible before any feed read. Affected clients recover by reloading
+or installing the verified successor and starting a fresh exchange to
+rejoin.
 
 ### Authorize a path
 
@@ -151,8 +170,11 @@ fences again. A successful handshake cannot extend authorization.
 ### Prove each intermediate state
 
 Example for a release changing every component. Each cell denotes the
-exact old (A) or new (B) digest for that column. Execute each row and
-the transition into it with real packages. Reuse unchanged digests.
+exact old (A) or new (B) digest tested for that column; for the browser
+app, the cell names the tested build digest, while the signed-set
+guarantee above still admits an unlisted browser build that negotiates a
+supported exchange version. Execute each row and the transition into it
+with real packages. Reuse unchanged digests.
 
 A coordinated baseline already supports the exchange version negotiation
 and the first B Hub handover: the Hub keeps answering `OP-ID-06` v1 to
