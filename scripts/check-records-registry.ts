@@ -14,7 +14,7 @@
 //   run time any other way is not seen, and neither is a marker on a line of
 //   a template string that starts with `*`;
 // - every family the drive's state library tags a state-file pattern with
-//   (`family: "<name>"` in `plugin/skills/drive-pr/scripts/lib/state/`), so
+//   (`family: "<name>"` in `packages/harness/src/skills/drive-pr/lib/state/`), so
 //   a new pattern either joins a registered family or registers its own;
 // - SQLite CREATE TABLE declarations in source string literals, read as SQL
 //   tokens with cooked escapes decoded and String.raw escapes preserved. Source
@@ -66,7 +66,7 @@ const REGISTRY = "plugin/shared/records/registry.ts";
 const REMEDY = `register the record in the records registry, in the module for its medium beside ${REGISTRY} (its medium, owner, where it lives, its version and its meaning), and add it to plugin/RECORDS.md`;
 
 /** The drive's state library, whose patterns carry their family. */
-export const STATE_LIBRARY = "plugin/skills/drive-pr/scripts/lib/state/";
+export const STATE_LIBRARY = "packages/harness/src/skills/drive-pr/lib/state/";
 
 /** Where the code that keeps records lives: the plugin, and the skill scripts the standalone harness runs. */
 const PLUGIN_ROOT = "plugin";

@@ -463,8 +463,8 @@ the tracker comment with the arm outcome on every issue in the batch. One
 drive covers every issue.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/capture-intent-chain.ts" <PR> --pickup <pickupId>
-bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/arm-drive.ts" <PR>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr capture-intent-chain <PR> --pickup <pickupId>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr arm-drive <PR>
 ```
 
 ## After the merge

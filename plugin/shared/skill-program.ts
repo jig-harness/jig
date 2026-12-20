@@ -50,7 +50,15 @@ export const skillArgv = (
   skill: string,
   script: string,
   args: readonly string[] = [],
-): string[] => [...starter(), "skill", skill, script, ...args];
+  cwd?: string,
+): string[] => [
+  ...starter(),
+  "skill",
+  ...(cwd === undefined ? [] : ["--cwd", cwd]),
+  skill,
+  script,
+  ...args,
+];
 
 /**
  * The command that runs `script` of another skill: the repository's own copy

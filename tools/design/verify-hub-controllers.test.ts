@@ -272,7 +272,10 @@ describe("the coverage map", () => {
   test("names a case, proof or replay that is claimed but does not exist", () => {
     expect(
       issuesOf(changedRow("OP-ID-02", withCell(9, "`claim-phantom`"))),
-    ).toEqual(["OP-ID-02: claims case claim-phantom, which does not exist"]);
+    ).toEqual([
+      "OP-ID-02: claims case claim-phantom, which does not exist",
+      "OP-ID-02: case join-echoes-challenge exists, but the row does not claim it",
+    ]);
     expect(
       issuesOf(changedRow("OP-ID-02", withCell(10, "lean: hub-admission"))),
     ).toEqual([
@@ -674,6 +677,25 @@ describe("the check", () => {
     expect([...report.exercised].sort()).toEqual(expected);
     expect(new Set(report.exercised).size).toBe(report.exercised.length);
     expect(report.counts.requests).toBeGreaterThan(0);
+  });
+
+  test("a merged batch cannot owe a cutover Hub case", async () => {
+    const report = await verifyHubControllers({
+      root: changedMap((lines) =>
+        lines.map((line) =>
+          line.startsWith("| M5 |")
+            ? line.replace(/ open \|$/u, " merged |")
+            : line,
+        ),
+      ),
+    });
+    expect(report.failures).toContain(
+      "OP-HOST-09 owner.lease.acquire: merged batch M5 still owes independent contract cases",
+    );
+    expect(report.failures).not.toContain(
+      "OP-EFF-05 merge.delegate: merged batch M5 still owes independent contract cases",
+    );
+    expect(report.owedCases).toContain("M5 OP-HOST-09 owner.lease.acquire");
   });
 
   test("reports OP-EFF-05 misfiled as a Hub endpoint and a retired route claimed", async () => {

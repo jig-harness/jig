@@ -122,7 +122,7 @@ Coming has not started.
 ### Ready, exactly
 
 One predicate decides it, a pure function in
-`plugin/skills/drive-pr/scripts/lib/merge-ready.ts`. The tick calls it to
+`packages/harness/src/skills/drive-pr/lib/merge-ready.ts`. The tick calls it to
 place a card, `announce-merge-ready.ts` calls it before it posts, and
 `jig ask` calls it for what a converged drive waits on and for the `merge`
 station ([addresses](../plugin/protocol/addresses.md#stations)),

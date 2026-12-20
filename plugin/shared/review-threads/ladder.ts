@@ -60,7 +60,7 @@ const LADDER_CONFIG_RELPATH = ".config/review-triage.yaml";
 export const CATEGORY_UNKNOWN = "unknown";
 
 /**
- * The exact token set `severityOf` (drive-pr/scripts/summary-findings.ts) can
+ * The exact token set `severityOf` (harness:skills/drive-pr/summary-findings.ts) can
  * produce, duplicated here rather than imported — same convention as
  * reply-to-thread.ts's duplication of shared/drive/outcome.ts's markers — so
  * `severity_order` can be validated as a permutation of what a real finding
@@ -461,7 +461,7 @@ export function validateLadder(doc: unknown): LadderConfig {
       severityOrder.every((s, i) => s === CANONICAL_SEVERITIES[i]);
     if (!isCanonicalOrder) {
       throw new ConfigError(
-        `severity_order must be exactly [${CANONICAL_SEVERITIES.join(", ")}], weakest first (got [${severityOrder.join(", ")}]) — the tokens severityOf (drive-pr/scripts/summary-findings.ts) actually produces, in the order resolveStance's rank comparisons rely on` +
+        `severity_order must be exactly [${CANONICAL_SEVERITIES.join(", ")}], weakest first (got [${severityOrder.join(", ")}]) — the tokens severityOf (harness:skills/drive-pr/summary-findings.ts) actually produces, in the order resolveStance's rank comparisons rely on` +
           (missing.length > 0 ? `; missing: ${missing.join(", ")}` : "") +
           (extra.length > 0 ? `; unexpected: ${extra.join(", ")}` : ""),
       );

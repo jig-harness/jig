@@ -14,14 +14,13 @@ import {
   TERMINAL_STATES,
   type TerminalStateCategory,
   type TerminalStateEntry,
-} from "../../../plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts";
+} from "../../../packages/harness/src/skills/drive-pr/lib/status/terminal-states.ts";
 import { checkHeldPhrases } from "../held.ts";
 import { checkDriveExitChapter } from "../drive-exit-gate.ts";
 import type { Chapter, DataValue, FieldSpec } from "../chapter.ts";
 import { code, flag, table } from "../markdown.ts";
 
-const SOURCE_FILE =
-  "plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts";
+const SOURCE_FILE = "harness:skills/drive-pr/lib/status/terminal-states.ts";
 
 /** The order of kinds among values that share a code. */
 const KIND_ORDER: readonly TerminalStateCategory[] = [

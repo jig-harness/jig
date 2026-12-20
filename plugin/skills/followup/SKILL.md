@@ -257,8 +257,8 @@ deferred thread resolves as soon as its reply posts, so include the
 resolved ones:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments list-unresolved-threads <PR> --resolved-summary --verify-authors
-bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/summary-findings.ts" <PR> --json
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments list-unresolved-threads <PR> --resolved-summary --verify-authors
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr summary-findings <PR> --json
 ```
 
 `--resolved-summary` previews each resolved thread's outcome and its
@@ -361,7 +361,7 @@ dispatcher keeps the release decision by version, so there is no
 | Thing | Check | Resolution |
 |---|---|---|
 | Scaffolding in the merged diff | `scaffolding` in the facts (a focused or skipped test, a suppression, a timeout set or raised, a gate turned off), read against the diff | One meant to be temporary is owed: a follow-up change, filed |
-| A live driver on this pull request | `bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/drives.ts"` | Stop it, ask first: `bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/drives.ts" --stop <PR>` |
+| A live driver on this pull request | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr drives` | Stop it, ask first: `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr drives --stop <PR>` |
 | Temporary operational resources | An environment, flag, dial or seeded data the work introduced that still affects behaviour, cost or access | Done or filed with its owner |
 
 Routine local housekeeping (local branches, retired workspaces, scratch

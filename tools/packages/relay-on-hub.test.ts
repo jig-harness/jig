@@ -79,9 +79,12 @@ async function openPage() {
     seen,
     row: () => viewer.state.view?.rows.get(WORK),
     /** The Hub ends and starts again, with the page still open. */
-    async restart(reason?: "restore") {
+    async restart(
+      reason: "restore" | undefined,
+      whileStopped: () => Promise<void>,
+    ) {
       const port = Number(new URL(hub.listeners.host.origin).port);
-      await hub.restart(port, reason);
+      await hub.restart(port, reason, whileStopped);
       // Its feed listener has a new port, so the front has to learn it.
       await hangUp();
       front = await listen();
@@ -171,13 +174,12 @@ test("Relay gets over a restart and a restored Hub, and never calls old rows cur
     [undefined, 0],
     ["restore", 1],
   ] as const) {
-    // Between two polls a quick restart goes unnoticed, so wait for a held one.
-    asked.length = 0;
-    await until(page, "a held poll", () => asked.includes("/feed/changes"));
     asked.length = 0;
     seen.length = 0;
-    await page.restart(reason);
-    await until(page, "the lost connection", () => seen.length > 0);
+    // Keep the old listener down until Relay has observed the outage.
+    await page.restart(reason, async () => {
+      await until(page, "the lost connection", ({ current }) => !current);
+    });
     await until(page, "the new Hub", isLive);
     expect([
       reason,

@@ -31,7 +31,7 @@ export interface Evidence {
   readonly riskClass: ReadonlyMap<string, string>;
   /** Catalog ids the Lean hub-admission model covers. */
   readonly lean: ReadonlySet<string>;
-  /** Replay evidence needs a Hub handler; none exists yet, so no operation has any. */
+  /** Handler replay evidence is pending a reader. */
   readonly replayed: ReadonlySet<string>;
   readonly issues: readonly string[];
 }

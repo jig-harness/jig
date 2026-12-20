@@ -84,7 +84,7 @@ person re-arms the drive once the failure is addressed. A repository's `autonomy
 
 ## The states and exits of `drive-status.ts` and `drive.ts`
 
-<!-- protocol:generated source=plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts#TERMINAL_STATES,DRIVE_EXIT -->
+<!-- protocol:generated source=harness:skills/drive-pr/lib/status/terminal-states.ts#TERMINAL_STATES,DRIVE_EXIT -->
 
 | State | Kind | `drive-status.ts` exits | `drive.ts` exits | Ends the drive | Meaning |
 | --- | --- | --- | --- | --- | --- |
@@ -130,7 +130,7 @@ Most of the drive's helper scripts number their exits on their own. An exit
 a caller could mistake for one of the drive's takes a code from this
 numbering instead, and is listed here so that no state or exit is given it.
 
-<!-- protocol:generated source=plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts#TERMINAL_STATES -->
+<!-- protocol:generated source=harness:skills/drive-pr/lib/status/terminal-states.ts#TERMINAL_STATES -->
 
 | State | Kind | Exit | Exited by | Ends the drive | Meaning |
 | --- | --- | --- | --- | --- | --- |
@@ -157,7 +157,7 @@ did not reach is not a tool failure. An exit this table does not list has
 cause `unknown` and a next step a person investigates. A `cause` is absent where the drive did not
 fall short of its goal.
 
-<!-- protocol:generated source=plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts#TERMINAL_STATES.report -->
+<!-- protocol:generated source=harness:skills/drive-pr/lib/status/terminal-states.ts#TERMINAL_STATES.report -->
 
 | State | `drive.ts` exits | The stop's text | `cause` | Next: owner | Next: act | Next: step |
 | --- | --- | --- | --- | --- | --- | --- |

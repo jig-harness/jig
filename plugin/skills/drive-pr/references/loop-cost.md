@@ -31,7 +31,7 @@ and its measurement window, or an explicit "unmeasured for a current window"
 marker when none applies. Never silently absent. A speed number read alone
 invites optimizing convergence speed at the expense of escaped defects — see
 § Defect escape below for what the figure means and
-[`lib/escape-baseline.ts`](../scripts/lib/escape-baseline.ts) for how it is
+`harness:skills/drive-pr/lib/escape-baseline.ts` for how it is
 resolved. Any other surface reporting these economy figures points at this
 paragraph rather than restating the rule.
 
@@ -42,7 +42,7 @@ PR, driven or not, at any time:
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/scripts/loop-metrics.ts" [PR] [--json]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr loop-metrics [PR] [--json]
 ```
 
 ```
@@ -149,7 +149,7 @@ there was never anything to escape.
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/scripts/defect-escape.ts" --since YYYY-MM-DD --until YYYY-MM-DD [--limit N] [--json]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr defect-escape --since YYYY-MM-DD --until YYYY-MM-DD [--limit N] [--json]
 ```
 
 **Pass `--until` whenever you are reproducing a recorded window.** A one-sided
@@ -170,7 +170,7 @@ commits touching the file. A decline whose own PR later accepted a proximate
 finding is flagged as possibly superseded — also **reported, never excluded**,
 because that heuristic is mostly coincidence too.
 
-The anchoring, proximity and ordering rules are `scripts/lib/escape.ts`, which
+The anchoring, proximity and ordering rules are `harness:skills/drive-pr/lib/escape.ts`, which
 owns them; note that anchoring falls back to `originalLine`, because a thread
 loses its `line` exactly when someone acts on it. The mechanical signals do
 count **candidate** re-finds — that is what the `re-found` headline reports —
@@ -182,7 +182,7 @@ repository's recorded review-loop baseline rather than being restated here.
 would produce a number with the authority of a measurement and the content of a
 guess, on the one question the whole recall trade rests on. Record verdicts in
 the repository's baseline document (the one the `defect-escape anchor` line
-names; `scripts/lib/escape-baseline.ts` says where it is read from).
+names; `harness:skills/drive-pr/lib/escape-baseline.ts` says where it is read from).
 
 ### The whole program — is the delivery process bending the curves?
 
@@ -196,7 +196,7 @@ ledger:
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/scripts/fractal-metrics.ts" [--pr-days N] [--days N] [--until YYYY-MM-DD] [--json] [--out FILE]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr fractal-metrics [--pr-days N] [--days N] [--until YYYY-MM-DD] [--json] [--out FILE]
 ```
 
 It prints a verdict per metric (improved / flat / worse) against the recorded
@@ -205,7 +205,7 @@ baseline, or says why there is none — `context` (no "better" direction),
 into `fractal-baseline.ts`), `not-measured` (the value or a valid comparison
 could not be established: a half that failed, low blame coverage, or a
 non-default `--days`). The metric catalogue, directions and tolerances are
-`scripts/lib/fractal-baseline.ts`; the ladder's round bands come from
+`harness:skills/drive-pr/lib/fractal-baseline.ts`; the ladder's round bands come from
 `.config/review-triage.yaml`, so retuning the ladder retunes the cut. Exit `3`
 means the scoreboard is **partial** and is still printed. Who runs it, when,
 and where the result is recorded is the repository's decision; this section
@@ -241,7 +241,7 @@ accepted)?
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/scripts/fleet-health.ts" [--days N] [--until YYYY-MM-DD] [--limit N] [--json] [--out FILE] [--post]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr fleet-health [--days N] [--until YYYY-MM-DD] [--limit N] [--json] [--out FILE] [--post]
 ```
 
 One command produces every signal — ceremony ratio per epic, follow-up
@@ -254,7 +254,7 @@ in the repository's fleet-health file (`fleet_health.config`, by default
 `.config/fleet-health.yaml`); the signal lifecycle
 (suspected → diagnosis comment on the epic → resolved or cleared, with a
 cooldown) and what a diagnosis comment looks like are in the header of
-`scripts/fleet-health.ts`.
+`harness:skills/drive-pr/fleet-health.ts`.
 
 The report also carries an **epic census** of the started epics beside
 `stuck-epic`: `finished-but-open`, `tail-blocked` and `orphan-risk`
@@ -272,9 +272,9 @@ comment pages and permission checks — is charged before it is sent, and a
 charge whose request may still be on its way to GitHub when a probe answers
 stays counted until a probe that provably includes it)
 and stops sampling after a run of consecutive failures — see
-`scripts/lib/fleet-health-budget.ts` for the floors and the header of
+`harness:skills/drive-pr/lib/fleet-health-budget.ts` for the floors and the header of
 `fleet-health.ts`. What it
 asks GitHub for a pull request (its reviews, comments, changed files and
 body) it asks as conditional requests, each page revalidated with the ETag
-an earlier run kept (`scripts/lib/fleet-health-reads.ts`), so a page that
+an earlier run kept (`harness:skills/drive-pr/lib/fleet-health-reads.ts`), so a page that
 did not change since costs no primary rate limit.

@@ -46,6 +46,8 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { runningCompiled } from "./bun-child.ts";
+import { skillArgv } from "./skill-program.ts";
 import { runMain } from "./cli.ts";
 import { errnoCode, swallow } from "./errors.ts";
 import { isRecord } from "./guards.ts";
@@ -463,20 +465,18 @@ function startCloser(
   mkdirSync(root, { recursive: true });
   const log = openSync(join(root, "closer.log"), "a");
   try {
+    const close = ["close", tab.handle, String(pid), known.join(",")];
+    const compiled = runningCompiled();
+    const [program = "", ...args] = compiled
+      ? skillArgv("drive-pr", "orca-tabs", close)
+      : [process.execPath, "--no-env-file", SELF, ...close];
     const child = spawn(
-      process.execPath,
-      [
-        "--no-env-file",
-        SELF,
-        "close",
-        tab.handle,
-        String(pid),
-        known.join(","),
-      ],
+      program,
+      args,
       // Its own session, so closing the tab does not end the closer, and a
       // directory with no bunfig.toml of a consumer's in it.
       {
-        cwd: import.meta.dir,
+        cwd: compiled ? root : import.meta.dir,
         detached: true,
         env: { ...process.env, JIG_ORCA_TABS_DIR: root },
         stdio: ["ignore", log, log],
@@ -511,7 +511,10 @@ function startCloser(
 export async function endOwnTab(
   closes: boolean,
   root: string = tabsRoot(),
-  self: { pid: number; ppid: number } = process,
+  self: { pid: number; ppid: number } = {
+    pid: process.pid,
+    ppid: process.ppid,
+  },
   start: (
     tab: RunTab,
     pid: number,
@@ -612,7 +615,7 @@ async function closeAfterExit(
   }
 }
 
-async function closerMain(): Promise<number> {
+export async function closerMain(): Promise<number> {
   const [verb, handle, pid, known = ""] = process.argv.slice(2);
   const knownPids = known === "" ? [] : known.split(",").map(Number);
   if (

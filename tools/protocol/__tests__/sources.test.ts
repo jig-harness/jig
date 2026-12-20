@@ -31,7 +31,7 @@ import {
   FACET_TABLE,
   PRIORITIES,
 } from "../../../plugin/shared/tracker/facets/facet-values.ts";
-import { TERMINAL_STATES } from "../../../plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts";
+import { TERMINAL_STATES } from "../../../packages/harness/src/skills/drive-pr/lib/status/terminal-states.ts";
 import { CHAPTERS } from "../chapters.ts";
 import { ADDRESSES } from "../chapters/addresses.ts";
 import { COMMENT_MARKERS } from "../chapters/comment-markers.ts";
@@ -129,7 +129,7 @@ describe("the inventory entry's sources", () => {
 
   test("would miss a module a chapter imports, directly or through another, without listing it", () => {
     const table =
-      "plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts";
+      "packages/harness/src/skills/drive-pr/lib/status/terminal-states.ts";
     expect(unlisted(DRIVE_EXITS.module, ["tools/protocol/**"])).toContain(
       table,
     );
