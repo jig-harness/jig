@@ -105,3 +105,8 @@ export function replaceWithFocus(node: HTMLElement, ...children: Node[]): void {
     (open ?? node).focus({ preventScroll: true });
   }
 }
+
+export function paint(node: HTMLElement, children: HTMLElement[]): void {
+  const next = children.map((child) => child.outerHTML).join("");
+  if (node.innerHTML !== next) replaceWithFocus(node, ...children);
+}

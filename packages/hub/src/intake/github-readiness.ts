@@ -283,6 +283,7 @@ export function readReadiness(
   const checks = members(object(rollup)?.contexts, pullCheck, 100);
   const mergeable = pull.mergeable;
   const parsedPolicy = readPolicy(policy);
+  const mergeSha = commitSha(object(pull.mergeCommit)?.oid);
   return {
     fingerprint: mergeReadFingerprint(pull, policy),
     threadsComplete: completeThreads(pull.reviewThreads),
@@ -297,6 +298,7 @@ export function readReadiness(
         : null,
     mergeState:
       typeof pull.mergeStateStatus === "string" ? pull.mergeStateStatus : null,
+    ...(pull.state === "MERGED" && mergeSha ? { mergeSha } : {}),
   };
 }
 

@@ -39,7 +39,11 @@ export {
   createSqliteRecoveryLog,
   type SqliteLogOptions,
 } from "./sqlite-file.ts";
-export { type LogFaultCode, RecoveryLogFault } from "./sqlite-place.ts";
+export {
+  LOG_FAULT_CODES,
+  type LogFaultCode,
+  RecoveryLogFault,
+} from "./sqlite-place.ts";
 
 const pageEntries = 256;
 const defaultTailBytes = 512 * 1024 * 1024;

@@ -12,12 +12,48 @@ const SHORT_CODE = /^[a-z][a-z0-9:-]{0,63}$/;
 /** The program of the dispatcher, as its host runs it. */
 const DISPATCHER = "bun --no-env-file --no-install main.js";
 
-/** What a person calls the newest attempt: on a pull request it is a round. */
-const nameOf = ({ item, attempt }: WorkItem) =>
-  item.kind === "pull"
-    ? `repair round ${attempt?.number}`
-    : `attempt ${attempt?.number}`;
+/** Whether the newest attempt on a pull request followed up its merge. The
+ * rounds of a pull request come before that, and each is one attempt. */
+const isFollowup = ({ item, settled, repair, attempt }: WorkItem) =>
+  item.kind === "pull" &&
+  !!settled?.followup &&
+  (attempt?.number ?? 0) > (repair?.rounds ?? 0);
+
+/** What a person calls the newest attempt: on a pull request it is a round, or
+ * once it was merged the follow-up. */
+function nameOf(work: WorkItem): string {
+  const number = work.attempt?.number;
+  if (isFollowup(work)) return `follow-up attempt ${number}`;
+  return work.item.kind === "pull"
+    ? `repair round ${number}`
+    : `attempt ${number}`;
+}
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+const FOLLOWUPS: Record<
+  NonNullable<NonNullable<WorkItem["settled"]>["followup"]>,
+  string
+> = {
+  due: "Its follow-up is next.",
+  working: "Its follow-up is under way.",
+  unsettled:
+    "Its follow-up waits until it is known how an earlier write ended.",
+  held: "Its follow-up waits until the hold or stop is released.",
+  person: "Its follow-up failed too often, so a person takes over or retries.",
+  done: "Its follow-up is done.",
+};
+
+/** How the pull request of this work ended, and where its follow-up stands. */
+export function settledText({ settled }: WorkItem): string[] {
+  if (!settled) return [];
+  const { prNumber, settlement, followup } = settled;
+  if (settlement.outcome !== "merged")
+    return [`Pull request #${prNumber} was closed without a merge.`];
+  return [
+    `Pull request #${prNumber} was merged as ${settlement.mergeSha.slice(0, 12)}.`,
+    ...(followup ? [FOLLOWUPS[followup]] : []),
+  ];
+}
 
 const ROUND_WAITS: Record<
   Extract<RoundDecision, { reason: string }>["reason"],
@@ -90,6 +126,7 @@ function idleState(
   if (readiness) return readiness === "ready" ? "ready-to-merge" : readiness;
   if (controls.includes("hold")) return "waiting";
   if (work.offeredUntilMs !== undefined) return "queued";
+  if (work.settled?.settlement.outcome === "merged") return "waiting";
   if (hostVisible && isPublished(work)) return "waiting";
   return order?.remaining === 0 ? "blocked" : "waiting";
 }
@@ -174,8 +211,8 @@ export function attemptText(
   const result = hostVisible ? resultText(work) : [];
   if (result.length) return result;
   const running =
-    work.item.kind === "pull"
+    work.item.kind === "pull" && !isFollowup(work)
       ? `Repairing: round ${number} of ${MAX_ROUNDS} is running`
-      : `Attempt ${number} is running`;
+      : `${capital(name)} is running`;
   return [hostVisible ? `${running}; its lease ends${lease}.` : `${running}.`];
 }

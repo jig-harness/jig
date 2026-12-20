@@ -73,6 +73,7 @@ import {
   readPosition,
   recoverDatabase,
 } from "./recover.ts";
+import { followupOfferOperations } from "./followup-offers.ts";
 import { offerOperations } from "./offers.ts";
 import { roundOfferOperations } from "./round-offers.ts";
 import { pickupOperations } from "./pickups.ts";
@@ -487,6 +488,7 @@ export async function recoverHubStorage(
       Object.assign(
         pickupOperations(writer.mutate, read, now),
         roundOfferOperations(writer.mutate, read, now),
+        followupOfferOperations(writer.mutate, read, now),
         leaseOperations(writer.mutate, now),
       ),
     ),
