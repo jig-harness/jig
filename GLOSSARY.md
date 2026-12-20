@@ -3605,6 +3605,25 @@ make, use the entry's term instead.
   protected, append-only registry repository the source's owner controls,
   outside every checkout. Publication entry points must verify it before
   publishing when they integrate the registry. See [who may publish](design/hosted-hub.md#who-may-publish).
+- <a id="checkpoint"></a>**Checkpoint** — a signed `checkpoint.json` at
+  the root of a protected [source-binding](#source-binding) registry. It
+  records every subject and the namespace declaration at `atCommit` in
+  canonical JSON and names the preceding checkpoint by its digest when
+  one exists. A verified checkpoint bounds the history a reader must walk
+  to the commits after it. See the [registry guide](packages/hub/src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof).
+- <a id="checkpoint-authority"></a>**Checkpoint authority** — the registry
+  owner's trusted [Ed25519](#ed25519) keys for signing a [checkpoint](#checkpoint).
+  The reader gets the public keys through its trusted `checkpointKeys`
+  configuration and checks the signer against that list. See the
+  [registry guide](packages/hub/src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof).
+- <a id="continuity-proof"></a>**Continuity proof** — the checks that let a
+  reader start at a [checkpoint](#checkpoint) and reach the same binding
+  as a reader walking history from the registry root. The signer checks
+  the history before signing. The reader verifies the signature, the
+  checkpoint's placement and ancestry, its link to the previous checkpoint,
+  the tree it records, and the append-only history after it. A reader
+  with a remembered head also checks that the head is still in that
+  history. See the [registry guide](packages/hub/src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof).
 - <a id="work-order"></a>**Work order** — the bounded inputs a host gives a
   worker for one task in [managed mode](design/hosted-hub.md). The work
   identifier stays the same across retries. An **attempt** identifies one
@@ -3858,7 +3877,7 @@ make, use the entry's term instead.
 - <a id="scim"></a>**SCIM (System for Cross-domain Identity Management)** — a
   standard REST protocol for automating user and group provisioning and
   deprovisioning from an enterprise directory.
-- **Ed25519** — a public-key signature system. The hub signs its replies with
+- <a id="ed25519"></a>**Ed25519** — a public-key signature system. The hub signs its replies with
   its private key and hosts pin and verify its public-key fingerprint at
   enrollment. A *release manifest* is signed with such a key too.
 - **Server-sent events** — a one-way stream of messages from a server to a
