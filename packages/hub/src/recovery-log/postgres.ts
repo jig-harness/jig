@@ -1,4 +1,4 @@
-import { SQL } from "bun";
+import type { SQL } from "bun";
 import {
   type CoordinatorRow,
   decodeFence,
@@ -116,7 +116,10 @@ function recoveryLimits(options: PostgresOptions) {
   return { timeoutMs, maxTailBytes };
 }
 
-function open(url: string | URL, options: PostgresOptions) {
+export function parseRecoveryConnection(
+  url: string | URL,
+  options: PostgresOptions = {},
+) {
   const parsed = anchorUrl(url);
   const verifyServer = pinTransport(parsed, options);
   const username = decodeURIComponent(parsed.username);
@@ -127,9 +130,15 @@ function open(url: string | URL, options: PostgresOptions) {
       "The recovery anchor URL must name its database and login role",
     );
   }
+  return { parsed, verifyServer, username, password, database };
+}
+
+function open(url: string | URL, options: PostgresOptions) {
+  const { parsed, verifyServer, username, password, database } =
+    parseRecoveryConnection(url, options);
   const { timeoutMs, maxTailBytes } = recoveryLimits(options);
   const connect = () =>
-    new SQL(parsed, {
+    new Bun.SQL(parsed, {
       username,
       password: () => password,
       database,

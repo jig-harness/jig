@@ -5,6 +5,92 @@ to the wrong socket. The Hub binds a separate server for each audience and
 selects routes from the [protocol bindings](../protocol/src/bindings/).
 The existing plugin remains the production writer.
 
+## Run the installed Hub
+
+Install the contents of the Hub and app [builds](../README.md) in separate
+directories. The example runs from the Hub directory and reads Relay from
+`/srv/relay`. Keep both directories read-only. Prepare the
+[independent recovery log](#independent-hub-recovery-log) first, with
+`directory` and `work` heads for the same instance. The Hub needs the
+writer role for its log. Starting also fences the log, which only the operator
+role may do, so give the Hub a second connection file for that role. The Hub
+opens it at start, advances the fence once and closes it.
+
+Save the following as `hub.json` after replacing the paths and digest
+placeholders. All paths must be absolute. Mount an Ed25519 private key in
+Privacy-Enhanced Mail format, the PostgreSQL writer connection URL and the
+operator connection URL as separate files
+readable only by the service account. Keep secret values out of the
+configuration. Use the approved lowercase SHA-256 values for the release
+manifest and each package. The package values come from `outputDigest` in
+each trusted build's `.evidence/build.record`. Until signed manifests arrive
+in #3572, protect the configuration itself as the source of approval.
+
+```json
+{
+  "instanceId": "hub",
+  "generation": 1,
+  "databasePath": "/var/lib/hub/hub.sqlite",
+  "relayPath": "/srv/relay",
+  "signingKeyFile": "/run/secrets/hub-signing-key",
+  "recoveryUrlFile": "/run/secrets/hub-writer-url",
+  "recoveryOperatorUrlFile": "/run/secrets/hub-operator-url",
+  "expectedManifestDigest": "<approved manifest digest>",
+  "expectedPackageDigest": "<approved Hub digest>",
+  "expectedRelayDigest": "<approved app digest>",
+  "authMode": "hub",
+  "dashboardOrigin": "http://127.0.0.1:8083",
+  "listeners": {
+    "webhooks": { "hostname": "127.0.0.1", "port": 8080 },
+    "host": { "hostname": "127.0.0.1", "port": 8081 },
+    "feed": { "hostname": "127.0.0.1", "port": 8082 },
+    "auth": { "hostname": "127.0.0.1", "port": 8083 }
+  },
+  "shutdownMs": 5000
+}
+```
+
+Create the database's parent directory with write access for the service
+account. Provision the local database once, then start the foreground process.
+
+```sh
+bun --no-env-file --no-install main.js provision hub.json
+bun --no-env-file --no-install main.js start hub.json
+```
+
+Provisioning migrates the database and pins the instance, generation and
+manifest. Startup requires an existing matching database. An empty file, or one
+whose provisioning stopped before its instance row, is refused as unprovisioned;
+run `provision` again to finish it. Startup then fences the independent log,
+replays the decisions this database missed and passes the recovered authority
+to the listeners, which sign host replies under that fence. It checks each
+local partition against the independent log before serving. A database that
+needs a restore, or that disagrees with the log, is refused. Startup prints the bound addresses on standard output
+and writes structured logs to standard error. Probe `GET /ready` directly
+on the loopback feed socket. This local startup probe is separate from the
+protocol health route. Only a 200 response means ready. Exclude
+this path from reverse proxy routes, since a local proxy also connects
+from loopback.
+
+### Walk through Relay
+
+1. Open the dashboard origin in a browser. The auth listener serves Relay
+   in `hub` and `both` modes. In `front` mode omit the auth listener and route
+   browser requests to the feed listener. Preserve the public Host header.
+2. Try signing in with `GET /auth/login` on the auth listener. Expect
+   `not-found` until #3532 supplies login.
+3. Request an item with `POST /feed/work/show` on the same dashboard
+   origin as Relay. An anonymous request returns `unauthorized`. #3554 supplies
+   the work item for an authorized viewer.
+4. Send SIGTERM or press Ctrl+C. The Hub withdraws readiness, stops
+   accepting requests and drains pending work within `shutdownMs` before
+   closing storage and flushing the log.
+
+The [installed walkthrough](../../tools/packages/hub-program.test.ts) exercises
+these steps and restarts the same database. It needs a disposable local
+PostgreSQL cluster with an empty `jig_hub_test` database and an owner
+connection in `JIG_HUB_POSTGRES_TEST_URL`. It creates roles and tables.
+
 ## Starting the server
 
 Import `startHub` from `@jig/hub/server` in the workspace or from the
