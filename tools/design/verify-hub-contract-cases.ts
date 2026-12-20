@@ -26,6 +26,7 @@ import {
   loadCases,
   loadProtocol,
   mappingIssues,
+  registryEntry,
   type Protocol,
 } from "./hub-contract/cases.ts";
 import { judge, type Observation } from "./hub-contract/judge.ts";
@@ -55,7 +56,7 @@ function replySchema(
 ): string | undefined {
   if (kind === "error") return ERROR_SCHEMA;
   if (kind === "effect.refused") return REFUSED_SCHEMA;
-  const entry = protocol.registry.get(c.operation.opId);
+  const entry = registryEntry(c, protocol);
   return entry?.replyKind === kind ? entry?.replySchemaRef : undefined;
 }
 
@@ -64,6 +65,12 @@ function replyIssues(
   protocol: Protocol,
   o: Observation,
 ): string[] {
+  if (
+    c.operation.audience === "webhooks" &&
+    o.reply === undefined &&
+    [200, 202].includes(o.status)
+  )
+    return [];
   const kind = isRecord(o.reply) ? o.reply.kind : undefined;
   const ref = replySchema(c, protocol, kind);
   if (!ref)
@@ -75,9 +82,7 @@ function replyIssues(
 
 /** The route a case calls: its own, or the operation's registered route. */
 function routeOf(c: ContractCase, protocol: Protocol): string {
-  return (
-    c.request.route ?? protocol.registry.get(c.operation.opId)?.route ?? ""
-  );
+  return c.request.route ?? registryEntry(c, protocol)?.route ?? "";
 }
 
 /** What a subject does with a case's request, from the case's given state. */
@@ -158,22 +163,26 @@ export function verifyHubContractCases(options: Options): Summary {
   fail(issues);
   const protocol = loadProtocol(options.root);
   fail([...protocol.issues]);
-  for (const c of cases) fail(mappingIssues(c, protocol, options.root));
+  const runnable = cases.filter((c) => {
+    const found = mappingIssues(c, protocol, options.root);
+    fail(found);
+    return found.length === 0;
+  });
   const subject = make([]);
-  for (const c of cases)
+  for (const c of runnable)
     fail(runCase(c, subject, protocol).map((issue) => `${c.id}: ${issue}`));
   const faults = Object.fromEntries(
     FAULTS.map((fault) => {
       const faulty = make([fault]);
       return [
         fault,
-        cases
+        runnable
           .filter((c) => judgeCase(c, faulty, protocol).length > 0)
           .map((c) => c.id),
       ];
     }),
   ) as Record<Fault, string[]>;
-  fail(faultFailures(cases, faults));
+  if (runnable.length === cases.length) fail(faultFailures(runnable, faults));
   return {
     cases: cases.length,
     operations: [...new Set(cases.map((c) => c.operation.opId))].sort((a, b) =>
