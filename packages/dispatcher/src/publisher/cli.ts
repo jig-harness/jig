@@ -48,7 +48,7 @@ function perform(command: Command, args: string[]): object[] {
       ...prepared,
       approved: publication.approved(prepared.id),
       waiting: publication.waitsFor(),
-      inspect: `git --git-dir=${repositoryDirectory(directory, prepared.repo)} show ${prepared.commit}`,
+      inspect: `git --git-dir=${repositoryDirectory(directory, prepared.repo)} show ${prepared.round?.merges ? "--remerge-diff " : ""}${prepared.commit}`,
     }));
   }
   const [id, ...more] = positionals;

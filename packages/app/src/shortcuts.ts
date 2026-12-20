@@ -68,17 +68,14 @@ export function shortcut(event: Key, going = false): Shortcut | undefined {
   const target = event.target as HTMLElement | null;
   if (ignored(event, target)) return undefined;
   const key = event.key.toLowerCase();
-  if (target?.closest?.('input, select, textarea, [role="textbox"]'))
-    // Escape leaves the list's search. Elsewhere it belongs to the control.
-    return key === "escape" &&
-      !event.metaKey &&
-      !event.ctrlKey &&
-      target.matches?.(".query-find input")
-      ? "escape"
-      : undefined;
   if (event.metaKey || event.ctrlKey)
     return key === "k" && !(event.metaKey && event.ctrlKey)
       ? "palette"
+      : undefined;
+  if (target?.closest?.('input, select, textarea, [role="textbox"]'))
+    // Escape leaves the list's search. Elsewhere it belongs to the control.
+    return key === "escape" && target.matches?.(".query-find input")
+      ? "escape"
       : undefined;
   if (key === "escape") return "escape";
   if (going) return destination(key);

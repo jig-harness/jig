@@ -1,0 +1,60 @@
+/* What stands above Work's list: activity by host and epic progress. The build
+   puts it in the place of its import in styles.css. */
+.act { grid-column: 1 / -1; min-width: 0; font-size: 13px; }
+.act-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); align-items: start; gap: 16px; }
+.act-panels > section, .act-toggle { min-width: 0; padding: 14px 18px; border: 1px solid var(--line); border-radius: 13px; background: var(--panel); }
+.act-toggle { display: none; align-items: center; gap: 8px; width: 100%; padding: 12px; color: var(--accent); font-size: 14px; font-weight: 650; }
+.act-toggle .icon:last-child { margin-inline-start: auto; }
+.act-toggle[aria-expanded="true"] .icon:last-child { transform: rotate(180deg); }
+.act-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-block-end: 10px; }
+.act-top h2 { font-size: 17px; }
+.act-top select { max-width: 100%; min-height: 34px; padding: 5px 8px; background: var(--raised); text-overflow: ellipsis; }
+.act-chart { display: grid; grid-template-columns: fit-content(34%) minmax(0, 1fr) auto auto; align-content: center; gap: 0 8px; min-height: 75px; }
+.act-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 25px; }
+.act-row :is(strong, span) { text-align: end; }
+.act-row span, .act-key, .act-note { color: var(--muted); font-size: 12px; }
+.act-row .act-stale { grid-column: 2 / -1; color: var(--warning); text-align: start; }
+.act-track { display: flex; height: 11px; overflow: hidden; border-radius: 3px; background: var(--raised); }
+.act-track i { height: 100%; border-inline-end: 1px solid var(--panel); }
+.act-key { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 14px; margin-block-start: 8px; }
+.act-key span { display: flex; align-items: center; gap: 5px; }
+.act-key i { width: 8px; height: 8px; border-radius: 2px; }
+.act-key b, .act-note strong { color: var(--text); }
+.act-note { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; min-height: 44px; }
+.act-note b { color: var(--warning); }
+.act-note strong { font-size: 25px; letter-spacing: -0.04em; }
+.act-coverage { margin-inline-start: auto; }
+.act-blocks { display: flex; align-items: center; gap: 3px; height: 31px; }
+.act-blocks i { flex: 1; max-width: 45px; height: 20px; border-radius: 3px; }
+.act-blocks i[style] { max-width: none; }
+.act i { background: var(--muted); }
+.act i:is([data-kind="completed"], [data-kind="done"]) { background: var(--accent); }
+.act i:is([data-kind="in-progress"], [data-kind="utilization"]) { background: var(--blue); }
+.act i:is([data-kind="aborted"], [data-kind="blocked"]) { background: var(--warning); }
+.act i:is([data-kind="failed"], [data-kind="cancelled"]) { background: var(--error); }
+.act i:is([data-kind="backlogged"], [data-kind="unknown"]) { background: var(--line); }
+.act details { margin-block-start: 8px; padding-block-start: 7px; border-block-start: 1px solid var(--line); }
+.act summary { color: var(--blue); }
+.act ul { margin: 6px 0; padding-inline-start: 17px; }
+.act li { padding: 2px 0; }
+.act li a { text-decoration: underline; text-underline-offset: 3px; }
+
+@media (max-width: 1050px) {
+  [data-section="work"][data-open] .act { display: none; }
+}
+
+@media (max-width: 980px) {
+  .act-toggle { display: flex; }
+  .act-panels { grid-template-columns: minmax(0, 1fr); gap: 10px; margin-block-start: 8px; }
+  .act-panels[data-open="false"] { display: none; }
+  .act-panels > section { padding: 12px; }
+  .act-top select { min-height: 44px; }
+  .act-coverage { margin-inline-start: 0; }
+  .act-note { margin-block-end: 6px; }
+  .act-chart { gap: 0 5px; }
+  .act summary { padding: 8px 0; }
+}
+
+@media (forced-colors: active) {
+  .act i { forced-color-adjust: none; }
+}

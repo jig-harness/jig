@@ -1,0 +1,433 @@
+import { expect, test } from "bun:test";
+import type {
+  HostCapacityEntry,
+  ViewerRowUpdate,
+  WorkListRequest,
+} from "@jig/protocol/contract";
+import { Activity } from "../activity.ts";
+import { epicsOf } from "../epic-progress.ts";
+import type { LiveState, LiveViewer } from "../live-viewer.ts";
+import { ViewerError } from "../protocol.ts";
+import { until, useDocument } from "./dom.ts";
+import { hello, NOW, ready, snapshot } from "./fixtures.ts";
+import { minute, shared } from "./health-case.ts";
+
+useDocument();
+
+const ref = (number: number) => ({
+  trackerInstanceId: "github.com",
+  namespace: "1001",
+  issueId: String(number),
+  issueKey: String(number),
+});
+function issue(
+  number: number,
+  title: string,
+  facts: Partial<ViewerRowUpdate> = {},
+): ViewerRowUpdate {
+  return {
+    workId: `issue:github.com:1001:${number}`,
+    repoId: "example/app",
+    issueKey: String(number),
+    issueRef: ref(number),
+    title,
+    state: "waiting",
+    blockedBy: [],
+    evidenceRevision: 1,
+    updatedAtMs: NOW,
+    ...facts,
+  };
+}
+const part = (number: number, facts: Partial<ViewerRowUpdate> = {}) =>
+  issue(number, `Part ${number}`, { parentIssueId: "1", ...facts });
+const closed = (number: number, facts: Partial<ViewerRowUpdate> = {}) =>
+  part(number, { state: "closed", workflowState: "done", ...facts });
+const epic = issue(1, "Account access");
+
+const metrics: NonNullable<HostCapacityEntry["metrics24h"]> = {
+  completedAttempts: 6,
+  failedAttempts: 3,
+  abortedAttempts: 1,
+  medianAttemptDurationMs: 26 * minute,
+  slotUtilizationPct: 75.6,
+};
+
+function stateOf(
+  rows: readonly ViewerRowUpdate[],
+  hosts?: HostCapacityEntry[],
+  more: object = {},
+): LiveState {
+  return {
+    phase: "live",
+    now: NOW,
+    scopeEpoch: 1,
+    authority: { ...hello, fleetScope: "all" },
+    view: {
+      rows: new Map(rows.map((row) => [row.workId, row])),
+      inbox: new Map(),
+      health: { ...snapshot.health, ...(hosts ? { hosts } : {}) },
+      ...more,
+    },
+  } as unknown as LiveState;
+}
+
+type Answer = { items: ViewerRowUpdate[]; nextCursor?: string };
+function open(
+  state: LiveState,
+  answer: (read: number) => Answer = () => ({ items: [] }),
+) {
+  const asked: WorkListRequest["payload"][] = [];
+  const view = new Activity({
+    state,
+    list: async (payload: WorkListRequest["payload"]) => {
+      asked.push(payload);
+      const { items, nextCursor = null } = answer(asked.length);
+      return { items, page: { nextCursor } };
+    },
+  } as unknown as LiveViewer);
+  const said = (selector: string) =>
+    [...view.root.querySelectorAll<HTMLElement>(selector)].map(
+      (node) => node.textContent,
+    );
+  return { view, asked, said };
+}
+const panels = ({ root }: Activity) =>
+  [...root.querySelectorAll<HTMLElement>(".act-panels > section")].map(
+    ({ hidden }) => !hidden,
+  );
+
+test("an epic counts each visible part once, by where it stands", () => {
+  const [found, ...others] = epicsOf([
+    epic,
+    closed(2, { blockedBy: [ref(5)] }),
+    closed(3, { workflowState: "cancelled" }),
+    part(4, { state: "running" }),
+    part(5),
+    part(6, { blockedBy: [ref(4)] }),
+    part(7, { workflowState: "queued", blockedBy: [ref(2), ref(5)] }),
+    // A pull request names an issue that has its own row, and one that has not.
+    {
+      ...ready,
+      linkedIssues: [4, 8].map((number) => ({
+        ...ref(number),
+        parentIssueId: "1",
+        linkSource: "pr-body" as const,
+      })),
+    },
+  ]);
+  expect(others).toEqual([]);
+  expect(found?.name).toBe("Account access");
+  expect(
+    found?.children.map(({ issue, step }) => [issue.issueKey, step]),
+  ).toEqual([
+    ["2", "done"],
+    ["3", "cancelled"],
+    ["4", "in-progress"],
+    ["5", "open"],
+    ["6", "blocked"],
+    ["7", "queued"],
+    ["8", "unknown"],
+  ]);
+  expect(
+    found?.waits.map(({ from, to }) => [from.issueKey, to.issueKey]),
+  ).toEqual([
+    ["4", "6"],
+    ["5", "7"],
+  ]);
+  // Nothing says what the linked issue waits for.
+  expect(found?.partialWaits).toBe(true);
+});
+
+test("an epic that nobody can name is left out, unless the tracker names it", () => {
+  expect(epicsOf([part(2)])).toEqual([]);
+  const named = [part(2, { epicId: "EPIC-4" }), part(3, { epicId: "EPIC-4" })];
+  expect(epicsOf(named).map(({ name }) => name)).toEqual(["EPIC-4"]);
+  // An equal key in another repository names something else.
+  const other = issue(9, "Elsewhere", {
+    issueKey: "EPIC-4",
+    issueRef: { ...ref(9), namespace: "2002", issueKey: "EPIC-4" },
+  });
+  expect(epicsOf([...named, other]).map(({ name }) => name)).toEqual([
+    "EPIC-4",
+  ]);
+  const own = issue(9, "Data import", {
+    issueKey: "EPIC-4",
+    issueRef: { ...ref(9), issueKey: "EPIC-4" },
+  });
+  expect(epicsOf([...named, own]).map(({ name }) => name)).toEqual([
+    "Data import",
+  ]);
+});
+
+test("epics of two trackers stay apart though their IDs are equal", () => {
+  const other = part(3, {
+    epicId: "EPIC-4",
+    issueRef: { ...ref(3), trackerInstanceId: "linear.app" },
+  });
+  expect(
+    epicsOf([part(2, { epicId: "EPIC-4" }), other]).map(
+      ({ children }) => children.length,
+    ),
+  ).toEqual([1, 1]);
+});
+
+test("a dependency outside what the viewer sees leaves the list partial", () => {
+  const { blockedBy, ...silent } = part(2);
+  const partial = (row: ViewerRowUpdate) =>
+    epicsOf([epic, row])[0]?.partialWaits;
+  expect(blockedBy).toEqual([]);
+  expect(partial(part(2))).toBe(false);
+  expect(partial(silent)).toBe(true);
+  const gone = part(2, { blockedBy: [ref(99)] });
+  // The feed of GitHub issues drops one that closed, and nothing else.
+  expect(partial(gone)).toBe(false);
+  expect(partial({ ...gone, workId: "linear-2" })).toBe(true);
+  // How this one ended is not told, so nobody is said to wait for it.
+  const [found] = epicsOf([
+    epic,
+    issue(5, "Elsewhere", { state: "closed" }),
+    part(2, { blockedBy: [ref(5)] }),
+  ]);
+  expect([found?.waits, found?.partialWaits]).toEqual([[], true]);
+});
+
+test("the steps no part is at are not named, and the closures are counted", async () => {
+  const { view, asked, said } = open(stateOf([epic, part(2), part(3)]), () => ({
+    items: [closed(4), closed(3)],
+  }));
+  expect(said(".act-note")).toEqual([
+    "2visible childrenLoading recently closed work…",
+  ]);
+  await until(() => said(".act-key b").length === 2);
+  expect(asked[0]?.filter).toEqual({
+    workflowStates: ["done", "cancelled"],
+    includeRecentlyDone: true,
+  });
+  // The feed still has #3 open, and it knows better than the list.
+  expect(said(".act-note")).toEqual([
+    "3visible childrenClosed in last 14 days included",
+  ]);
+  expect(said("section:last-child .act-key span")).toEqual([
+    "Done 1",
+    "Open 2",
+  ]);
+  expect(view.root.querySelectorAll(".act-blocks i")).toHaveLength(3);
+  expect(panels(view)).toEqual([false, true]);
+  view.dispose();
+});
+
+test("an issue that leaves the feed has its closure read again", async () => {
+  const { view, asked, said } = open(
+    stateOf([epic, part(2), part(3)]),
+    (read) => ({ items: read > 1 ? [closed(3)] : [] }),
+  );
+  await until(() => said(".act-coverage")[0]?.includes("14 days") === true);
+  view.update(stateOf([epic, part(2), part(3), part(4)]));
+  expect(asked).toHaveLength(1);
+  view.update(stateOf([epic, part(2), part(4)]));
+  expect(asked).toHaveLength(2);
+  await until(() => said(".act-note strong")[0] === "3");
+  view.dispose();
+});
+
+test("closures that cannot all be read leave the count partial", async () => {
+  const endless = open(stateOf([epic, part(2)]), (read) => ({
+    items: [],
+    nextCursor: `page-${read}`,
+  }));
+  await until(() => endless.said(".act-note b").length === 1);
+  expect(endless.asked).toHaveLength(5);
+  expect(endless.asked[1]?.pageCursor).toBe("page-1");
+  expect(endless.said(".act-note")).toEqual([
+    "1child loaded · partialSome recently closed work is missing",
+  ]);
+  endless.view.dispose();
+
+  const refused = open(stateOf([epic, part(2)]), () => {
+    throw new ViewerError("hub-busy");
+  });
+  await until(() => refused.said(".act-note b").length === 1);
+  expect(refused.asked).toHaveLength(1);
+  refused.view.dispose();
+});
+
+test("rows that move during a read have it made again, after a pause", async () => {
+  const { view, asked, said } = open(stateOf([epic, part(2)]), (read) => {
+    if (read === 1) throw new ViewerError("superseded");
+    return { items: [closed(3)] };
+  });
+  const started = performance.now();
+  await until(() => said(".act-note strong")[0] === "2", 5000);
+  expect(performance.now() - started).toBeGreaterThan(400);
+  expect(asked).toHaveLength(2);
+  view.dispose();
+});
+
+test("rows that never rest leave the count partial", async () => {
+  const { view, asked, said } = open(stateOf([epic, part(2)]), () => {
+    throw new ViewerError("superseded");
+  });
+  expect(said(".act-coverage")).toEqual(["Loading recently closed work…"]);
+  await until(() => said(".act-note b").length === 1, 8000);
+  expect(asked).toHaveLength(4);
+  view.dispose();
+}, 10_000);
+
+test("closures are read again each hour, as old ones drop out", async () => {
+  const state = stateOf([epic, part(2)]);
+  const { view, asked, said } = open(state, (read) => ({
+    items: read > 1 ? [] : [closed(3)],
+  }));
+  await until(() => said(".act-note strong")[0] === "2");
+  view.update({ ...state, now: NOW + 59 * minute });
+  expect(asked).toHaveLength(1);
+  view.update({ ...state, now: NOW + 60 * minute });
+  expect(asked).toHaveLength(2);
+  await until(() => said(".act-note strong")[0] === "1");
+  view.dispose();
+});
+
+test("a page that comes back reads what the browser cut short", async () => {
+  const state = stateOf([epic, part(2)]);
+  const { view, asked, said } = open(state, () => ({ items: [closed(3)] }));
+  // The browser freezes the page, and wakes the same one.
+  view.dispose();
+  view.update(state);
+  expect(asked).toHaveLength(2);
+  await until(() => said(".act-note strong")[0] === "2");
+  // What closed while the connection was away never shows as a lost row.
+  view.update({ ...state, phase: "offline" });
+  view.update(state);
+  expect(asked).toHaveLength(3);
+  view.dispose();
+});
+
+test("the epic with the most left to do stands first", () => {
+  const second = issue(50, "Data import");
+  const left = [51, 52].map((number) =>
+    issue(number, "Read it", { parentIssueId: "50" }),
+  );
+  const { view, said } = open(stateOf([epic, part(2), second, ...left]));
+  expect(said(".act-note strong")).toEqual(["2"]);
+  expect(view.root.querySelectorAll("select")[1]?.selectedIndex).toBe(1);
+  view.dispose();
+});
+
+test("a lost connection ends the read, and the next one asks again", async () => {
+  const state = stateOf([epic, part(2)]);
+  const { view, asked, said } = open(state, () => ({ items: [closed(3)] }));
+  view.update({ ...state, phase: "offline" });
+  expect(asked).toHaveLength(1);
+  view.update(state);
+  expect(asked).toHaveLength(2);
+  await until(() => said(".act-note strong")[0] === "2");
+  view.dispose();
+});
+
+test("an epic with many parts gets one bar for each step", () => {
+  const parts = Array.from({ length: 61 }, (_, index) =>
+    part(index + 2, index ? {} : { state: "running" }),
+  );
+  const { view } = open(stateOf([epic, ...parts]));
+  expect(
+    [...view.root.querySelectorAll<HTMLElement>(".act-blocks i")].map(
+      ({ dataset, style }) => [dataset.kind, style.flexGrow],
+    ),
+  ).toEqual([
+    ["in-progress", "1"],
+    ["open", "60"],
+  ]);
+  view.dispose();
+});
+
+test("the chosen epic stays chosen while others come and go", () => {
+  const second = issue(50, "Data import");
+  const child = issue(51, "Read it", { parentIssueId: "50" });
+  const { view, said } = open(stateOf([epic, part(2), part(3), second, child]));
+  const menu = view.root.querySelectorAll("select")[1];
+  if (!menu) throw new Error("No menu of epics");
+  expect(said(".act-note strong")).toEqual(["2"]);
+  expect([...menu.options].map((option) => option.textContent)).toEqual([
+    "Account access",
+    "Data import",
+  ]);
+  menu.value = menu.options[1]?.value ?? "";
+  menu.dispatchEvent(new Event("change"));
+  expect(said(".act-note strong")).toEqual(["1"]);
+  view.update(stateOf([epic, part(2), part(3), part(4), second, child]));
+  expect(said(".act-note strong")).toEqual(["1"]);
+  view.update(stateOf([epic, part(2), part(3), part(4)]));
+  expect(said(".act-note strong")).toEqual(["3"]);
+  view.dispose();
+});
+
+test("a host's day is shown to scale, and an unknown one is never zero", () => {
+  const { view, said } = open(
+    stateOf(
+      [],
+      [
+        { ...shared, displayName: "Cedar", metrics24h: metrics },
+        {
+          ...shared,
+          displayName: "Elm",
+          metrics24h: { ...metrics, failedAttempts: 0, abortedAttempts: 0 },
+        },
+        // An offline host has only an old day to tell of.
+        {
+          ...shared,
+          displayName: "Pine",
+          status: "offline",
+          lastSeenAtMs: NOW - 32 * minute,
+          metrics24h: metrics,
+        },
+      ],
+    ),
+  );
+  expect(panels(view)).toEqual([true, false]);
+  expect(said(".act-row")).toEqual([
+    "Cedar106 / 3 / 1",
+    "Elm66 / 0 / 0",
+    "PineUnavailable · last report 32 min ago",
+  ]);
+  const widths = () =>
+    [...view.root.querySelectorAll<HTMLElement>(".act-track")].map((track) => [
+      track.getAttribute("aria-label"),
+      [...track.children].map((bar) => (bar as HTMLElement).style.width),
+    ]);
+  expect(widths()).toEqual([
+    ["Completed 6, Failed 3, Aborted 1", ["60%", "30%", "10%"]],
+    ["Completed 6, Failed 0, Aborted 0", ["60%", "0%", "0%"]],
+  ]);
+  expect(said("details li")[0]).toContain("Cedar · 26 min median attempt");
+  expect(said("details li")[2]).toContain("Pine · Duration unavailable");
+  const menu = view.root.querySelector("select");
+  if (!menu) throw new Error("No menu of figures");
+  menu.value = "slots";
+  menu.dispatchEvent(new Event("change"));
+  expect(widths()[0]).toEqual(["Slot utilization 76%", ["75.6%"]]);
+  view.dispose();
+});
+
+test("nothing reported leaves the whole place out", () => {
+  const { view } = open(stateOf([part(2)], [{ ...shared }]));
+  expect(view.root.hidden).toBe(true);
+  view.dispose();
+  // A Hub without feeds lists open work alone.
+  const bare = open(stateOf([epic, part(2)], undefined, { listed: 2 }));
+  expect(bare.view.root.hidden).toBe(true);
+  expect(bare.asked).toHaveLength(0);
+  bare.view.dispose();
+});
+
+test("a narrow page folds the panels under a button that says what it opens", () => {
+  const { view } = open(stateOf([epic, part(2)]));
+  const toggle = view.root.querySelector("button");
+  expect(toggle?.textContent).toBe("Epic progress");
+  expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+  toggle?.click();
+  expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+  expect(
+    view.root.querySelector<HTMLElement>(".act-panels")?.dataset.open,
+  ).toBe("true");
+  view.dispose();
+});

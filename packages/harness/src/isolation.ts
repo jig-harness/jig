@@ -109,10 +109,12 @@ interface Shown extends Place {
 
 /** An isolation that is built and not yet entered. */
 export interface Isolation {
-  /** The program and arguments that start `program` inside it. */
+  /** The program and arguments that start `program` inside it, after the merge
+   * of a commit into the checkout was started there if one is named. */
   enter(
     program: string,
     args: readonly string[],
+    merge?: string,
   ): { readonly program: string; readonly args: readonly string[] };
   readonly env: Readonly<Record<string, string>>;
   /** Why the model's service turned the agent away when it was last asked, where the harness hears it. */
@@ -303,12 +305,12 @@ function entered(
   };
   return {
     env: isolatedEnv(env, tool.id),
-    enter: (program, args) => ({
+    enter: (program, args, merge) => ({
       program: BUBBLEWRAP,
       args: [
         ...bubblewrapArgs(links, shown, workspace),
         ...["--", HARNESS, ISOLATED_COMMAND],
-        JSON.stringify({ expected, program, args }),
+        JSON.stringify({ expected, program, args, merge }),
       ],
     }),
     refusal: () => way.refusal?.(),

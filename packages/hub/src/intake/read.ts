@@ -117,6 +117,7 @@ export interface SourceReader {
     scope: InventoryScope,
     cursor: string | null,
     signal?: AbortSignal,
+    openOnly?: boolean,
   ): Promise<ReadOutcome<InventoryAnswer>>;
 }
 

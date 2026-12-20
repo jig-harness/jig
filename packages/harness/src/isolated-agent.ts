@@ -3,7 +3,9 @@
 // itself in, opens the loopback address the agent reaches its model through,
 // and only then starts the agent, whose input, output and exit code are its
 // own. It says on standard error what it found, before the agent can write.
-import { spawn } from "node:child_process";
+// For a conflict it also starts the merge in here: the attributes, filters and
+// drivers of the repository then act on nothing but the agent's own copy.
+import { spawn, spawnSync } from "node:child_process";
 import { writeSync } from "node:fs";
 import {
   EXPECTED,
@@ -19,11 +21,15 @@ import { closed, listOf, parseJson, text } from "./shape.ts";
 export const ISOLATED_COMMAND = "isolated-agent";
 
 const anyText = text(/^/);
-const LAUNCH = closed({
-  expected: EXPECTED,
-  program: anyText,
-  args: listOf(anyText, 0, 256),
-});
+const LAUNCH = closed(
+  {
+    expected: EXPECTED,
+    program: anyText,
+    args: listOf(anyText, 0, 256),
+  },
+  { merge: text(/^[0-9a-f]{40}$/) },
+);
+const MERGE_MS = 300_000;
 
 const STDERR = 2;
 const say = (line: string): void => {
@@ -34,14 +40,40 @@ const refused = (problem: string): number => {
   return EXIT.refused;
 };
 
+/** Merges a commit into the checkout as far as Git can, and leaves its conflicts
+ * to the agent. Gives why it could not. */
+function startMerge(commit: string): string | undefined {
+  const git = (...args: string[]) =>
+    spawnSync("git", args, { encoding: "utf8", timeout: MERGE_MS });
+  const { status, stderr } = git(
+    ...["-c", "user.name=Jig", "-c", "user.email=jig@localhost"],
+    // Each conflict also shows the text that both sides started from.
+    ...["-c", "merge.conflictStyle=diff3"],
+    ...["merge", "--no-commit", "--no-ff", "--no-rerere-autoupdate", commit],
+  );
+  // Git ends with 1 for a conflict, and for some merges it never began.
+  const isStarted =
+    status === 0 ||
+    (status === 1 && git("rev-parse", "--verify", "MERGE_HEAD").status === 0);
+  return isStarted
+    ? undefined
+    : `the merge of ${commit} did not start: ${stderr?.trim().slice(0, 300)}`;
+}
+
 export async function runIsolated(args: readonly string[]): Promise<number> {
   const launch = parseJson(args[0] ?? "", LAUNCH, "launch");
   if (!launch.ok) return refused(`the launch is not valid at ${launch.at}`);
-  const { expected, program, args: given } = launch.value;
+  const { expected, program, args: given, merge } = launch.value;
   const problem = await isolationProblem(expected);
   if (problem !== undefined) return refused(problem);
   const way = await forwardTo(GATEWAY, MODEL_PORT);
   say(VERIFIED);
+  const unmerged = merge === undefined ? undefined : startMerge(merge);
+  if (unmerged !== undefined) {
+    way.end();
+    say(unmerged);
+    return EXIT.refused;
+  }
   const child = spawn(program, [...given], {
     env: { ...process.env, HTTPS_PROXY: way.proxy },
     stdio: "inherit",

@@ -76,7 +76,9 @@ function launch(
     settingsFile: isolation?.settingsFile,
     timeoutSeconds: remainingSec,
   });
-  const entered = isolation?.enter(tool.program, args) ?? {
+  const merge =
+    order.kind === "conflict.resolve" ? order.payload.baseSha : undefined;
+  const entered = isolation?.enter(tool.program, args, merge) ?? {
     program: tool.program,
     args,
   };
