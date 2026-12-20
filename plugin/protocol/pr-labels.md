@@ -54,7 +54,7 @@ label with the prefix that neither table lists ignores it.
 ### Which stop earns which label
 
 Where state labels are on, each stop of a drive is labelled by one table of
-exits (`plugin/skills/drive-pr/scripts/lib/status/exit-classes.ts`), which the
+exits (`harness:skills/drive-pr/lib/status/exit-classes.ts`), which the
 dispatcher's ledger classifier reads too. A recorded person's stop is parked
 whatever its exit, so it takes precedence over the mapping below; for the rest
 (the exit codes are the [drive-exits chapter's](drive-exits.md)):

@@ -35,22 +35,22 @@ pre-commit:
         - "plugin/README.md"
         - "plugin/skills/do-item/SKILL.md"
         - "plugin/skills/drive-pr/SKILL.md"
-        - "plugin/skills/drive-pr/scripts/drive-status.ts"
+        - "packages/harness/src/skills/drive-pr/drive-status.ts"
         - "plugin/shared/drive/outcome.ts"
-        - "plugin/skills/drive-pr/scripts/drive.ts"
-        - "plugin/skills/drive-pr/scripts/lib/driver/**"
-        - "plugin/skills/drive-pr/scripts/lib/state/lease.ts"
-        - "plugin/skills/drive-pr/scripts/lib/state/lease-model.ts"
-        - "plugin/skills/drive-pr/__tests__/terminal-states-consistency.ts"
-        - "plugin/skills/drive-pr/__tests__/terminal-states-ts-service.ts"
-        - "plugin/skills/drive-pr/__tests__/terminal-state-source-files.ts"
-        - "plugin/skills/drive-pr/__tests__/protocol-check.ts"
-        - "plugin/skills/drive-pr/__tests__/protocol-test.ts"
+        - "packages/harness/src/skills/drive-pr/drive.ts"
+        - "packages/harness/src/skills/drive-pr/lib/driver/**"
+        - "packages/harness/src/skills/drive-pr/lib/state/lease.ts"
+        - "packages/harness/src/skills/drive-pr/lib/state/lease-model.ts"
+        - "tools/drive-pr/__tests__/terminal-states-consistency.ts"
+        - "tools/drive-pr/__tests__/terminal-states-ts-service.ts"
+        - "tools/drive-pr/__tests__/terminal-state-source-files.ts"
+        - "tools/drive-pr/__tests__/protocol-check.ts"
+        - "tools/drive-pr/__tests__/protocol-test.ts"
         - "plugin/shared/acts.ts"
         - "plugin/shared/forge-logins.ts"
         - "plugin/shared/orca-tabs.ts"
-        - "plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts"
-        - "plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts"
+        - "packages/harness/src/skills/drive-pr/lib/status/terminal-states.ts"
+        - "packages/harness/src/skills/drive-pr/lib/state/mailbox-values.ts"
         - "plugin/shared/pr-labels/projection.ts"
         - "plugin/shared/repo-commands.ts"
         - "plugin/shared/records/registry*.ts"
@@ -95,11 +95,11 @@ pre-commit:
         - "plugin/shared/shapes.ts"
         - "plugin/shared/time.ts"
         - "plugin/shared/tracker/facets/facet-values.ts"
-        - "plugin/skills/drive-pr/scripts/lib/state/ledger-shapes.ts"
-        - "plugin/skills/drive-pr/scripts/lib/state/ledger-values.ts"
-        - "plugin/skills/drive-pr/scripts/lib/state/mailbox-shapes.ts"
-        - "plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts"
-        - "plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts"
+        - "packages/harness/src/skills/drive-pr/lib/state/ledger-shapes.ts"
+        - "packages/harness/src/skills/drive-pr/lib/state/ledger-values.ts"
+        - "packages/harness/src/skills/drive-pr/lib/state/mailbox-shapes.ts"
+        - "packages/harness/src/skills/drive-pr/lib/state/mailbox-values.ts"
+        - "packages/harness/src/skills/drive-pr/lib/status/terminal-states.ts"
         - "plugin/shared/reflection/event-shapes.ts"
         - "plugin/shared/acts.ts"
         - "plugin/shared/decisions/answer-normalize.ts"
@@ -123,7 +123,10 @@ pre-push:
     # drive-pr's push-hold recheck: a hold-push directive sent while the
     # commands above ran still stops the push. Armed only by guarded-push.ts
     # (DRIVE_PR_HOLD_RECHECK_PR), so an ordinary push skips it before bun
-    # starts. It must stay the last command.
+    # starts. It runs through the harness's `skill` command so the publication
+    # guard is installed and re-proves the destination. The harness refuses
+    # to start with a Bun or Node variable that changes it, which a terminal or
+    # a shell may set, so they are unset first. It must stay the last command.
     push-hold-recheck:
       priority: 2
-      run: '[ -z "${DRIVE_PR_HOLD_RECHECK_PR+x}" ] && exit 0; bun plugin/skills/drive-pr/scripts/push-hold-recheck.ts'
+      run: '[ -z "${DRIVE_PR_HOLD_RECHECK_PR+x}" ] && exit 0; unset $(env | sed -nE "s/^(BUN_[A-Za-z0-9_]*|NODE_OPTIONS)=.*/\1/p"); bun --no-env-file --config=plugin/runtime/bunfig.toml packages/harness/src/main.ts skill drive-pr push-hold-recheck'

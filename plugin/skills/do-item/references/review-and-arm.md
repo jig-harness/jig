@@ -195,7 +195,7 @@ no push whose pre-push hook may run the full gates unless it can finish
 before the deadline.
 
 Before that push, when `pull_requests.commit_prefix` is set, run
-`bun "<skill-dir>/../drive-pr/scripts/commit-prefix.ts"`: it rewords every
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr commit-prefix`: it rewords every
 unpushed commit whose message lacks the prefix (exit `0`); exit `3` means the
 branch name carries no key, so the prefix cannot be rendered: stop and report
 it.
@@ -373,7 +373,7 @@ path in step 1 and stop after printing.
 
 With clearance or without a checkpoint, a level-1 pickup (a person runs `do-item` on work no dispatcher or hub
 manages) hands its PR to drive-pr's local loop instead of the steps below:
-`bun "<skill-dir>/../drive-pr/scripts/drive-local.ts" <PR>`, started the way
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-local <PR>`, started the way
 step 2's `spawn` starts a command, its exit and log reported as step 3
 reports the driver's. The loop runs the same round tasks a dispatcher would
 and keeps the same mailbox, ledger and lease
@@ -387,7 +387,7 @@ Otherwise:
    carries `hitl` **and** this run did not receive explicit clearance.
 
    ```bash
-   bun "<skill-dir>/../drive-pr/scripts/arm-drive.ts" <PR>
+   bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr arm-drive <PR>
    ```
 
    It reads `do_item.arm_drive` (default `auto`: a terminal tab of this
@@ -435,7 +435,7 @@ Otherwise:
    `drive.ts: driver log unavailable: <reason>` line instead means this driver
    keeps none: say so and include the reason), or, when the arm was refused,
    from the refusing driver's diagnostics or its row in
-   `bun "<skill-dir>/../drive-pr/scripts/drives.ts" --json`. A per-PR lock
+   `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --json`. A per-PR lock
    refusal always names this PR's own driver; a worktree lock refusal can name
    a different PR, so first confirm the diagnostics' `pr` field (or the row's
    `pr`) equals the PR being armed. A log for a different PR is not this PR's

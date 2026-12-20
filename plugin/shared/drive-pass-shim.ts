@@ -45,6 +45,8 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runningCompiled } from "./bun-child.ts";
+import { skillArgv } from "./skill-program.ts";
 import { readRequestDocument, type StdinReader } from "./drive-pass-graphql.ts";
 import { PASS_GUARD_ENV, refusalForArgv } from "./drive-pass-guard.ts";
 import {
@@ -376,15 +378,11 @@ function posixShimScript(
   tool: GuardedTool,
   trigger: string,
   envConfigExpandsSubcommand: boolean,
-  bunPath: string,
-  bunfigPath: string,
-  shimScript: string,
+  guard: readonly string[],
   configPath: string,
   shimDir: string,
 ): string {
-  const qBun = shellQuote(bunPath);
-  const qConfig = shellQuote(`--config=${bunfigPath}`);
-  const qShim = shellQuote(shimScript);
+  const qGuard = guard.map(shellQuote).join(" ");
   const qCfgFile = shellQuote(configPath);
   const qDir = shellQuote(shimDir);
   return [
@@ -416,7 +414,7 @@ function posixShimScript(
         ]
       : []),
     'if [ "$guard" = "1" ]; then',
-    `  exec ${qBun} --no-env-file ${qConfig} ${qShim} ${qCfgFile} ${tool} "$@"`,
+    `  exec ${qGuard} ${qCfgFile} ${tool} "$@"`,
     "fi",
     `shim_dir=${qDir}`,
     "# Search only what follows this directory on PATH, when it is listed.",
@@ -449,6 +447,17 @@ function posixShimScript(
   ].join("\n");
 }
 
+/** The command that runs this module on one guarded call: the harness's own entry where the module is inside a compiled program. */
+const guardArgv = (bunfigPath: string): string[] =>
+  runningCompiled()
+    ? skillArgv("drive-pr", "pass-guard")
+    : [
+        process.execPath,
+        "--no-env-file",
+        `--config=${bunfigPath}`,
+        resolve(import.meta.filename),
+      ];
+
 /**
  * Create the per-pass shim directory and write its config and wrapper
  * scripts; throws on any filesystem failure after removing the partial
@@ -458,8 +467,7 @@ function writeShimDirectory(
   baseEnv: Record<string, string | undefined>,
   cwd: string,
   existingShimDir: string | null,
-  bunPath: string | null,
-  shimEntrypoint: string | null,
+  wraps: boolean,
 ): string {
   const shimDir = safeRealpath(mkdtempSync(join(tmpdir(), "jig-pass-guard-")));
   try {
@@ -483,8 +491,9 @@ function writeShimDirectory(
     // No wrapper scripts where none can be installed (native Windows):
     // the directory still holds the recorded identity, so the exempt
     // entries bind to it there as they do everywhere else.
-    if (bunPath === null || shimEntrypoint === null) return shimDir;
+    if (!wraps) return shimDir;
     writeFileSync(bunfigPath, "", "utf8");
+    const guard = guardArgv(bunfigPath);
     for (const { name, trigger, envConfigExpandsSubcommand } of GUARDED_TOOLS) {
       if (findRealBinary(name, baseEnv, existingShimDir) === null) continue;
       const target = join(shimDir, name);
@@ -494,9 +503,7 @@ function writeShimDirectory(
           name,
           trigger,
           envConfigExpandsSubcommand,
-          bunPath,
-          bunfigPath,
-          shimEntrypoint,
+          guard,
           configPath,
           shimDir,
         ),
@@ -546,12 +553,7 @@ export function installPassGuardShims(
   // Only a POSIX host installs wrapper scripts; every platform records
   // the identity.
   const wraps = process.platform !== "win32";
-  const bunPath = wraps ? process.execPath : null;
-  const shimEntrypoint = wraps ? resolve(import.meta.filename) : null;
-  if (
-    bunPath !== null &&
-    (/[\r\n\0]/.test(bunPath) || /[\r\n\0]/.test(shimEntrypoint ?? ""))
-  ) {
+  if (wraps && /[\r\n\0]/.test(guardArgv("").join(""))) {
     return refuse(
       "the runtime path cannot be embedded in a shim script (it contains a newline or NUL byte)",
     );
@@ -559,13 +561,7 @@ export function installPassGuardShims(
   const existingShimDir = baseEnv[PASS_GUARD_SHIM_DIR_ENV] ?? null;
   let shimDir: string | null = null;
   try {
-    shimDir = writeShimDirectory(
-      baseEnv,
-      cwd,
-      existingShimDir,
-      bunPath,
-      shimEntrypoint,
-    );
+    shimDir = writeShimDirectory(baseEnv, cwd, existingShimDir, wraps);
   } catch (error) {
     // writeShimDirectory removed its own partial directory, so nothing leaks:
     // refuse to arm the pass, with the reason told.
@@ -869,7 +865,7 @@ async function checkInvocation(tool: string, args: string[]) {
   return { refusal: check(() => input?.toString("utf8") ?? null), input };
 }
 
-async function runShimMain(argv: string[]): Promise<number> {
+export async function runShimMain(argv: string[]): Promise<number> {
   const [configPath = "", tool = "", ...args] = argv;
   const config = configPath === "" ? null : readConfig(configPath);
   if (config === null || tool === "") {

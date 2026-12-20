@@ -24,7 +24,7 @@ const SCRIPT = join(
 );
 const DRIVE_STATE = join(
   import.meta.dir,
-  "../../../../plugin/skills/drive-pr/scripts/drive-state.ts",
+  "../../../../packages/harness/src/skills/drive-pr/drive-state.ts",
 );
 describe("isRoundOrdinal", () => {
   it("accepts a counted round", () => {
