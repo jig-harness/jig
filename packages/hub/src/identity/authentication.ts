@@ -69,6 +69,20 @@ export function approvedJoin(
   return { join, approval };
 }
 
+/** Make a staged credential the host's own. False when the change did not
+ * finish, so the request must not act. A revocation that decided first is no
+ * obstacle here: the request itself is refused where it decides. */
+async function activateReplacement(
+  hub: IdentityContext["hub"],
+  credentialId: string,
+): Promise<boolean> {
+  const found = hub.findCredential(credentialId);
+  if (!found?.live || !found.credential.staged) return true;
+  const activated = await hub.activateCredential(credentialId);
+  if (!activated.ok) return activated.code === "credential-revoked";
+  return (await hub.propagateGrant(found.enrollment.hostId)).ok;
+}
+
 export function hostAuth(
   context: IdentityContext,
 ): Required<Pick<HubAuth, "credential" | "recordNonce" | "enrollment">> {
@@ -102,18 +116,10 @@ export function hostAuth(
         nonce,
         retainUntilAtMs,
       });
-      const found =
-        recorded === "recorded" ? hub.findCredential(credentialId) : undefined;
-      if (!found?.live || !found.credential.staged) return recorded;
-      const activated = await hub.activateCredential(credentialId);
-      // A concurrent revocation decided first. The request itself is refused
-      // where it decides, so only an unfinished change stops it here.
-      if (!activated.ok && activated.code === "credential-revoked")
-        return recorded;
-      const settled = activated.ok
-        ? await hub.propagateGrant(found.enrollment.hostId)
-        : undefined;
-      return settled?.ok ? recorded : "unavailable";
+      if (recorded !== "recorded") return recorded;
+      return (await activateReplacement(hub, credentialId))
+        ? "recorded"
+        : "unavailable";
     },
 
     enrollment({ message }) {

@@ -62,6 +62,23 @@ const unverified = (what: string) =>
     `The reply did not come from the pinned hub: ${what}`,
   );
 
+/** The expected message of a reply that verified, or the hub's refusal. */
+function answer<T>(status: number, bytes: Buffer, isReply: Guard<T>): T {
+  let message: unknown;
+  try {
+    message = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    throw unverified("it is not JSON");
+  }
+  if (isErrorEnvelope(message)) {
+    const { code, reason, retryMs } = message.payload;
+    throw new HubRefusal(code, reason, retryMs);
+  }
+  if (status !== 200 || !isReply(message))
+    throw unverified("it is not the expected answer");
+  return message;
+}
+
 export function createHubClient(pin: HubPin, clock: HostClock, knownEpoch = 0) {
   let recoveryEpoch = knownEpoch;
   let hubKey = "";
@@ -111,12 +128,12 @@ export function createHubClient(pin: HubPin, clock: HostClock, knownEpoch = 0) {
     const digest = createHash("sha256").update(bytes).digest("base64");
     if (!key || keyFingerprint(wireKey) !== pin.hubKeyFingerprint)
       throw unverified("another key signed it");
-    if (field("x-jig-instance-id") !== pin.instanceId)
-      throw unverified("it names another instance");
-    if (field("x-jig-nonce") !== nonce)
-      throw unverified("it answers another request");
-    if (field("content-digest") !== `sha-256=:${digest}:`)
-      throw unverified("its content was changed");
+    for (const [name, expected, problem] of [
+      ["x-jig-instance-id", pin.instanceId, "it names another instance"],
+      ["x-jig-nonce", nonce, "it answers another request"],
+      ["content-digest", `sha-256=:${digest}:`, "its content was changed"],
+    ] as const)
+      if (field(name) !== expected) throw unverified(problem);
     const signed = hubReplyBytes({
       instanceId: pin.instanceId,
       recoveryEpoch: epoch,
@@ -140,19 +157,7 @@ export function createHubClient(pin: HubPin, clock: HostClock, knownEpoch = 0) {
       throw unverified("it comes from before the hub's last recovery");
     recoveryEpoch = epoch;
     hubKey = wireKey;
-    let message: unknown;
-    try {
-      message = JSON.parse(bytes.toString("utf8"));
-    } catch {
-      throw unverified("it is not JSON");
-    }
-    if (isErrorEnvelope(message)) {
-      const { code, reason, retryMs } = message.payload;
-      throw new HubRefusal(code, reason, retryMs);
-    }
-    if (response.status !== 200 || !isReply(message))
-      throw unverified("it is not the expected answer");
-    return message;
+    return answer(response.status, bytes, isReply);
   }
 
   /** A request the hub answers over a fresh challenge, without a credential. */

@@ -31,7 +31,13 @@ import {
 } from "./enrollment-records.ts";
 import { CREDENTIAL_LIFETIME } from "./joins.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import { checkReplay, conflict, replayIdentity, saveReplay } from "./replay.ts";
+import {
+  checkReplay,
+  conflict,
+  type ReplayIdentity,
+  replayIdentity,
+  saveReplay,
+} from "./replay.ts";
 
 const ROTATION_WINDOW = 14 * 86_400_000;
 const HOUR = 3_600_000;
@@ -65,12 +71,15 @@ interface StagedCredential {
   readonly priorCredentialGraceEndsAtMs: number;
 }
 
-function activeBoot(tx: Queries, hostId: string): string | undefined {
-  return first<{ boot: string }>(
+function incarnation(tx: Queries, hostId: string, boot: string) {
+  return first<{ retired_ms: bigint | null }>(
     tx,
-    sql`SELECT boot FROM incarnation_history WHERE p='directory' AND host_id=${hostId} AND retired_ms IS NULL`,
-  )?.boot;
+    sql`SELECT retired_ms FROM incarnation_history WHERE p='directory' AND host_id=${hostId} AND boot=${boot}`,
+  );
 }
+
+const isActive = (tx: Queries, hostId: string, boot: string) =>
+  incarnation(tx, hostId, boot)?.retired_ms === null;
 
 /** A credential and the enrollment it belongs to. A credential of an earlier
  * generation never reads the enrollment that followed it. */
@@ -118,6 +127,22 @@ function heldOwnerLeases(tx: Queries, hostId: string, nowMs: number): number {
   return storedInteger(row?.held, "held owner leases");
 }
 
+/** A hello from an incarnation this host already used: the active one again,
+ * which may name the one it replaced, or one that is gone for good. */
+function repeatedIncarnation(
+  tx: Queries,
+  hostId: string,
+  boot: string,
+  previous: string | undefined,
+) {
+  if (!isActive(tx, hostId, boot)) return refuse("incarnation-fenced");
+  if (previous === undefined || previous === boot) return unchanged;
+  const replaced = incarnation(tx, hostId, previous);
+  return replaced && replaced.retired_ms !== null
+    ? { ...unchanged, fencedIncarnation: previous }
+    : refuse("incarnation-fenced");
+}
+
 function incarnationOperations(mutate: RecoveryMutation, clock: () => number) {
   return {
     /**
@@ -137,32 +162,11 @@ function incarnationOperations(mutate: RecoveryMutation, clock: () => number) {
         if (!found) return refuse("credential-revoked");
         const { enrollment } = found;
         const { hostId } = enrollment;
-        const known = first<{ retired_ms: bigint | null }>(
-          tx,
-          sql`SELECT retired_ms FROM incarnation_history WHERE p='directory' AND host_id=${hostId} AND boot=${boot}`,
-        );
-        if (known) {
-          const retired =
-            previous === undefined || previous === boot
-              ? undefined
-              : first<{ retired_ms: bigint | null }>(
-                  tx,
-                  sql`SELECT retired_ms FROM incarnation_history WHERE p='directory' AND host_id=${hostId} AND boot=${previous}`,
-                );
-          if (
-            known.retired_ms !== null ||
-            (previous !== undefined &&
-              previous !== boot &&
-              (!retired || retired.retired_ms === null))
-          )
-            return refuse("incarnation-fenced");
-          return {
-            ...unchanged,
-            enrollment,
-            ...(retired ? { fencedIncarnation: previous } : {}),
-          };
+        if (incarnation(tx, hostId, boot)) {
+          const repeated = repeatedIncarnation(tx, hostId, boot, previous);
+          return repeated.ok ? { ...repeated, enrollment } : repeated;
         }
-        if (!previous || activeBoot(tx, hostId) !== previous)
+        if (!previous || !isActive(tx, hostId, previous))
           return refuse("incarnation-fenced");
         tx.run(sql`UPDATE incarnation_history SET retired_ms=${nowMs}
           WHERE p='directory' AND host_id=${hostId} AND boot=${previous}`);
@@ -184,6 +188,61 @@ function incarnationOperations(mutate: RecoveryMutation, clock: () => number) {
   };
 }
 
+/** The answer a repeated idempotency key gets. A newer request may have
+ * replaced that credential, and then its old answer names nothing. */
+function repeatedRefresh(tx: Queries, identity: ReplayIdentity) {
+  const replay = checkReplay(tx, identity, "directory");
+  if (replay.kind === "new") return undefined;
+  if (replay.kind === "conflict") return conflict("key-reused");
+  const staged = replay.outcome as StagedCredential;
+  return readCredential(tx, staged.credentialId)
+    ? { ...unchanged, staged }
+    : conflict("key-reused");
+}
+
+function refreshRefusal(
+  tx: Queries,
+  credential: StoredCredential,
+  nowMs: number,
+) {
+  if (credential.staged || credential.expiresAtMs - nowMs > ROTATION_WINDOW)
+    return refuse("outside-scope");
+  const recent = first<{ count: bigint }>(
+    tx,
+    sql`SELECT count(*) AS count FROM replay WHERE caller=${credential.hostId}
+      AND operation='OP-ID-07' AND received_ms>${nowMs - HOUR}`,
+  );
+  return storedInteger(recent?.count, "credential refreshes") >=
+    MAX_REFRESHES_PER_HOUR
+    ? refuse("rate-limited")
+    : undefined;
+}
+
+/** Put the replacement in place of one that was never used. */
+function replaceStaged(
+  tx: Queries,
+  credential: StoredCredential,
+  { newKey, replacement }: Pick<StageCredential, "newKey" | "replacement">,
+  nowMs: number,
+) {
+  const { hostId, generation, publicKey, keyFingerprint } = credential;
+  tx.run(sql`DELETE FROM credential WHERE p='directory' AND subject=${hostId} AND kind='host-staged'
+    AND revoked_ms IS NULL`);
+  if (newKey && keyIsEnrolled(tx, newKey.keyFingerprint, nowMs))
+    return refuse("host-conflict");
+  insertCredential(tx, {
+    credentialId: replacement.credentialId,
+    hostId,
+    generation,
+    ...(newKey ?? { publicKey, keyFingerprint }),
+    secretHash: replacement.secretHash,
+    staged: true,
+    predecessor: credential.credentialId,
+    expiresAtMs: nowMs + CREDENTIAL_LIFETIME,
+  });
+  return changed;
+}
+
 function credentialOperations(mutate: RecoveryMutation, clock: () => number) {
   return {
     /**
@@ -198,8 +257,8 @@ function credentialOperations(mutate: RecoveryMutation, clock: () => number) {
         const found = liveCredential(tx, input.credentialId, nowMs);
         if (!found) return refuse("credential-revoked");
         const { credential, enrollment } = found;
-        const { hostId, generation } = credential;
-        if (activeBoot(tx, hostId) !== input.boot)
+        const { hostId } = credential;
+        if (!isActive(tx, hostId, input.boot))
           return refuse("incarnation-fenced");
         const identity = replayIdentity(
           hostId,
@@ -208,52 +267,17 @@ function credentialOperations(mutate: RecoveryMutation, clock: () => number) {
           input.payload,
           nowMs,
         );
-        const replay = checkReplay(tx, identity, "directory");
-        if (replay.kind === "conflict") return conflict("key-reused");
-        if (replay.kind === "prior") {
-          const prior = replay.outcome as StagedCredential;
-          // A newer request replaced this one, so its answer names a
-          // credential that no longer exists.
-          return readCredential(tx, prior.credentialId)
-            ? { ...unchanged, staged: prior }
-            : conflict("key-reused");
-        }
-        if (
-          credential.staged ||
-          credential.expiresAtMs - nowMs > ROTATION_WINDOW
-        )
-          return refuse("outside-scope");
-        const recent = first<{ count: bigint }>(
-          tx,
-          sql`SELECT count(*) AS count FROM replay WHERE caller=${hostId} AND operation='OP-ID-07'
-            AND received_ms>${nowMs - HOUR}`,
-        );
-        if (
-          storedInteger(recent?.count, "credential refreshes") >=
-          MAX_REFRESHES_PER_HOUR
-        )
-          return refuse("rate-limited");
-        tx.run(sql`DELETE FROM credential WHERE p='directory' AND subject=${hostId} AND kind='host-staged'
-          AND revoked_ms IS NULL`);
-        if (newKey && keyIsEnrolled(tx, newKey.keyFingerprint, nowMs))
-          return refuse("host-conflict");
-        const expiresAtMs = nowMs + CREDENTIAL_LIFETIME;
-        insertCredential(tx, {
-          credentialId: replacement.credentialId,
-          hostId,
-          generation,
-          publicKey: newKey?.publicKey ?? credential.publicKey,
-          keyFingerprint: newKey?.keyFingerprint ?? credential.keyFingerprint,
-          secretHash: replacement.secretHash,
-          staged: true,
-          predecessor: credential.credentialId,
-          expiresAtMs,
-        });
+        const answered =
+          repeatedRefresh(tx, identity) ??
+          refreshRefusal(tx, credential, nowMs);
+        if (answered) return answered;
+        const replaced = replaceStaged(tx, credential, input, nowMs);
+        if (!replaced.ok) return replaced;
         const { sealedCredential } = replacement;
         const staged: StagedCredential = {
           credentialId: replacement.credentialId,
           grantRevision: enrollment.grantRevision,
-          grantExpiresAtMs: expiresAtMs,
+          grantExpiresAtMs: nowMs + CREDENTIAL_LIFETIME,
           rotatedKey: newKey !== undefined,
           ...(sealedCredential ? { sealedCredential } : {}),
           priorCredentialGraceEndsAtMs: credential.expiresAtMs,
@@ -294,6 +318,27 @@ function credentialOperations(mutate: RecoveryMutation, clock: () => number) {
   };
 }
 
+type RevocationTarget =
+  | { readonly hostId: string }
+  | { readonly credentialId: string };
+
+/** The enrollment a revocation names: the host's current one, or the one that
+ * a credential belonged to. */
+function enrollmentToRevoke(tx: Queries, target: RevocationTarget) {
+  const credential =
+    "credentialId" in target
+      ? readCredential(tx, target.credentialId)
+      : undefined;
+  const hostId = "hostId" in target ? target.hostId : credential?.hostId;
+  const enrollment =
+    hostId === undefined ? undefined : readEnrollment(tx, hostId);
+  if (!enrollment) return undefined;
+  const generation = credential?.generation ?? enrollment.generation;
+  const live =
+    enrollment.status === "active" && enrollment.generation === generation;
+  return { credential, enrollment, generation, live };
+}
+
 function grantOperations(mutate: RecoveryMutation, clock: () => number) {
   return {
     /** Replace what an enrolled host may do. The prior revision ends with it. */
@@ -328,26 +373,19 @@ function grantOperations(mutate: RecoveryMutation, clock: () => number) {
      * late leave cannot reach the enrollment that followed.
      */
     revokeHost(
-      target: { readonly hostId: string } | { readonly credentialId: string },
+      target: RevocationTarget,
       reason: RevocationReason,
       actor?: string,
     ) {
       return mutate("directory", [], (tx) => {
         const nowMs = clock();
-        const credential =
-          "credentialId" in target
-            ? readCredential(tx, target.credentialId)
-            : undefined;
-        const hostId = "hostId" in target ? target.hostId : credential?.hostId;
-        const enrollment = hostId ? readEnrollment(tx, hostId) : undefined;
-        if (!hostId || !enrollment) return refuse("not-found");
-        const generation = credential?.generation ?? enrollment.generation;
+        const found = enrollmentToRevoke(tx, target);
+        if (!found) return refuse("not-found");
+        const { credential, enrollment, generation } = found;
+        const { hostId } = enrollment;
         const prior = readRevocation(tx, hostId, generation);
         if (prior) return { ...unchanged, hostId, revocation: prior };
-        if (
-          enrollment.status !== "active" ||
-          enrollment.generation !== generation
-        )
+        if (!found.live)
           throw new HubStorageError(
             "invalid-database",
             "a revoked Hub enrollment has no revocation",

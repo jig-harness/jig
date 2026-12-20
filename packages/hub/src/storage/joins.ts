@@ -101,6 +101,64 @@ function enrollmentConflict(
   );
 }
 
+/** The enrollment that would follow this host's last one. */
+function nextGeneration(tx: Queries, hostId: string) {
+  const prior = readEnrollment(tx, hostId);
+  return prior && { hostId, generation: prior.generation + 1 };
+}
+
+/** What an approval would give, or why it cannot be given. */
+function approvalOf(
+  tx: Queries,
+  join: StoredJoin,
+  input: ApproveJoin,
+  nowMs: number,
+) {
+  const { ownerEligible, actor, redeemChallenge, rejoinHostId } = input;
+  const scope = input.scope ?? join.requestedScope;
+  if (
+    !scopeWithin(scope, join.requestedScope) ||
+    (join.role === "integration" && ownerEligible)
+  )
+    return refuse("outside-scope");
+  const identity = rejoinHostId
+    ? nextGeneration(tx, rejoinHostId)
+    : { hostId: input.newHostId, generation: 1 };
+  if (!identity) return refuse("not-found");
+  const { hostId, generation } = identity;
+  if (enrollmentConflict(tx, hostId, generation, join.keyFingerprint, nowMs))
+    return refuse("host-conflict");
+  return {
+    ...changed,
+    approval: {
+      hostId,
+      generation,
+      scope,
+      actor,
+      redeemChallenge,
+      ownerEligible,
+    },
+  };
+}
+
+/** The approved join, while one redemption is still open to it. */
+function redeemable(
+  tx: Queries,
+  joinId: string,
+  recoveryEpoch: number,
+  nowMs: number,
+) {
+  const stored = readJoin(tx, joinId);
+  if (!stored) return undefined;
+  const { record: join, revision } = stored;
+  return join.approval &&
+    join.status === "approved" &&
+    join.recoveryEpoch === recoveryEpoch &&
+    join.expiresAtMs > nowMs
+    ? { join, revision, approval: join.approval }
+    : undefined;
+}
+
 export function joinOperations(
   mutate: RecoveryMutation,
   read: Queries,
@@ -156,7 +214,7 @@ export function joinOperations(
      * and the fifth locks it.
      */
     approveJoin(input: ApproveJoin) {
-      const { actor, redeemChallenge } = input;
+      const { actor } = input;
       identifier(actor);
       return mutate("directory", [], (tx) => {
         const nowMs = clock();
@@ -199,34 +257,10 @@ export function joinOperations(
             status: attempts >= MAX_FAILURES ? "denied" : "pending",
           });
         }
-        const scope = input.scope ?? join.requestedScope;
-        if (
-          !scopeWithin(scope, join.requestedScope) ||
-          (join.role === "integration" && input.ownerEligible)
-        )
-          return refuse("outside-scope");
-        const prior = input.rejoinHostId
-          ? readEnrollment(tx, input.rejoinHostId)
-          : undefined;
-        if (input.rejoinHostId && !prior) return refuse("not-found");
-        const hostId = prior?.hostId ?? input.newHostId;
-        const generation = prior ? prior.generation + 1 : 1;
-        if (
-          enrollmentConflict(tx, hostId, generation, join.keyFingerprint, nowMs)
-        )
-          return refuse("host-conflict");
-        return save({
-          ...join,
-          status: "approved",
-          approval: {
-            hostId,
-            generation,
-            scope,
-            actor,
-            redeemChallenge,
-            ownerEligible: input.ownerEligible,
-          },
-        });
+        const granted = approvalOf(tx, join, input, nowMs);
+        return granted.ok
+          ? save({ ...join, status: "approved", approval: granted.approval })
+          : granted;
       });
     },
 
@@ -240,18 +274,9 @@ export function joinOperations(
       identifier(boot);
       return mutate("directory", [], (tx) => {
         const nowMs = clock();
-        const stored = readJoin(tx, joinId);
-        const join = stored?.record;
-        const approval = join?.approval;
-        if (
-          !stored ||
-          !join ||
-          !approval ||
-          join.status !== "approved" ||
-          join.recoveryEpoch !== recoveryEpoch ||
-          join.expiresAtMs <= nowMs
-        )
-          return refuse("not-found");
+        const open = redeemable(tx, joinId, recoveryEpoch, nowMs);
+        if (!open) return refuse("not-found");
+        const { join, approval } = open;
         const { hostId, generation, ownerEligible, scope } = approval;
         const { keyFingerprint, publicKey, role, hostKind, totalSlots, label } =
           join;
@@ -268,7 +293,7 @@ export function joinOperations(
           tx,
           "join",
           joinId,
-          stored.revision + 1,
+          open.revision + 1,
           join.pollTokenHash,
           nowMs,
           { ...join, status: "redeemed" },

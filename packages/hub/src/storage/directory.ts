@@ -176,6 +176,25 @@ function confirmPropagation(
   return changed;
 }
 
+/** Every partition this or the prior revision reaches. */
+function affectedPartitions(
+  tx: Queries,
+  subject: string,
+  prior: Access | undefined,
+  destinations: readonly string[],
+) {
+  const old = prior
+    ? tx.all<{
+        destination: string;
+      }>(sql`SELECT destination FROM propagation
+          WHERE p='directory' AND subject=${subject} AND revision=${prior.grant_rev}`)
+    : [];
+  return orderedPartitions([
+    ...destinations,
+    ...old.map((row) => storedIdentifier(row.destination)),
+  ]);
+}
+
 /** Check a grant and return the decision that records it with one propagation
  * obligation for every partition this or the prior revision reaches. */
 export function directoryGrant(input: DirectoryGrant) {
@@ -191,22 +210,11 @@ export function directoryGrant(input: DirectoryGrant) {
   const access = desiredAccess(input, destinations);
   function decide(tx: Queries) {
     const prior = readAccess(tx, "directory", subject);
-    if (prior && prior.grant_rev === access.grant_rev)
+    if (prior && prior.grant_rev >= access.grant_rev)
       return sameAccess(prior, access)
         ? unchanged
         : refuse("revision-conflict");
-    if (prior && prior.grant_rev > access.grant_rev)
-      return refuse("revision-conflict");
-    const old = prior
-      ? tx.all<{
-          destination: string;
-        }>(sql`SELECT destination FROM propagation
-          WHERE p='directory' AND subject=${subject} AND revision=${prior.grant_rev}`)
-      : [];
-    const affected = orderedPartitions([
-      ...destinations,
-      ...old.map((row) => storedIdentifier(row.destination)),
-    ]);
+    const affected = affectedPartitions(tx, subject, prior, destinations);
     setAccess(tx, "directory", subject, access);
     for (const p of affected) {
       const enabled = input.enabled && destinations.includes(p);

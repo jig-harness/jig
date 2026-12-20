@@ -10,7 +10,11 @@ import { EnrollmentFailure, HubRefusal } from "./failure.ts";
 import { type HostClock, hubOrigin } from "./hub-client.ts";
 import { joinHub, type JoinRequest } from "./join.ts";
 import { hostLifecycle } from "./lifecycle.ts";
-import { defaultStateDirectory, openEnrollmentState } from "./state.ts";
+import {
+  defaultStateDirectory,
+  type EnrollmentState,
+  openEnrollmentState,
+} from "./state.ts";
 
 const COMMANDS = ["join", "status", "restart", "rotate", "leave"] as const;
 type Command = (typeof COMMANDS)[number];
@@ -56,22 +60,30 @@ function readScope(file: string | undefined) {
   return scope;
 }
 
-function joinRequest(values: Values): JoinRequest {
-  const { role = "dispatcher", kind = "personal" } = values;
-  const totalSlots = Number(values.slots ?? 1);
-  const label = values.label ?? hostname();
-  if (role !== "dispatcher" && role !== "integration")
-    throw invalid("The role is dispatcher or integration");
-  if (kind !== "personal" && kind !== "shared")
-    throw invalid("The kind is personal or shared");
-  if (!Number.isInteger(totalSlots) || totalSlots < 0 || totalSlots > 200)
+function choice<T extends string>(
+  name: string,
+  value: string,
+  choices: readonly T[],
+): T {
+  const chosen = choices.find((known) => known === value);
+  if (!chosen) throw invalid(`The ${name} is ${choices.join(" or ")}`);
+  return chosen;
+}
+
+function slots(value: string): number {
+  if (!/^[0-9]{1,3}$/.test(value) || Number(value) > 200)
     throw invalid("The slots are a number from 0 to 200");
+  return Number(value);
+}
+
+function joinRequest(values: Values): JoinRequest {
+  const { role = "dispatcher", kind = "personal", label = hostname() } = values;
   if (!label || label.length > 128)
     throw invalid("The label has 1 to 128 characters");
   return {
-    role,
-    hostKind: kind,
-    totalSlots,
+    role: choice("role", role, ["dispatcher", "integration"]),
+    hostKind: choice("kind", kind, ["personal", "shared"]),
+    totalSlots: slots(values.slots ?? "1"),
     label,
     scope: readScope(values.scope),
   };
@@ -94,29 +106,33 @@ const clock: HostClock = {
 
 const print = (value: unknown) => console.log(JSON.stringify(value));
 
-async function perform(command: Command, values: Values) {
-  const { instance = "" } = values;
-  if (!/^[A-Za-z0-9._-]{1,128}$/.test(instance) || instance.startsWith("."))
-    throw invalid("The instance is the hub's instance ID");
-  const state = openEnrollmentState(
-    values.state ?? defaultStateDirectory(),
-    instance,
+async function join(values: Values, instance: string, state: EnrollmentState) {
+  const { hostId, grantRevision, grantExpiresAtMs, scope } = await joinHub(
+    hubPin(values, instance),
+    joinRequest(values),
+    state,
+    print,
+    clock,
   );
-  if (command === "join") {
-    const joined = await joinHub(
-      hubPin(values, instance),
-      joinRequest(values),
-      state,
-      print,
-      clock,
-    );
-    const { hostId, grantRevision, grantExpiresAtMs, scope } = joined;
-    return { hostId, grantRevision, grantExpiresAtMs, scope };
-  }
+  return { hostId, grantRevision, grantExpiresAtMs, scope };
+}
+
+function instanceIn({ instance = "" }: Values): string {
+  if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/.test(instance))
+    throw invalid("The instance is the hub's instance ID");
+  return instance;
+}
+
+async function perform(command: Command, values: Values) {
+  const instance = instanceIn(values);
+  const directory = values.state ?? defaultStateDirectory();
+  const state = openEnrollmentState(directory, instance);
+  if (command === "join") return await join(values, instance, state);
   const host = hostLifecycle(state, measureProgram(import.meta.dir), clock);
-  return command === "leave"
-    ? await host.leave(values.decommission ? "decommission" : "operator-leave")
-    : await host[command]();
+  if (command !== "leave") return await host[command]();
+  return await host.leave(
+    values.decommission ? "decommission" : "operator-leave",
+  );
 }
 
 export async function enroll(command: Command, args: string[]) {

@@ -18,9 +18,10 @@ export const isAdministration = (
 // A revocation waits for every partition, so it can take several seconds.
 const ANSWER_MS = 30_000;
 
-/** The message one command line stands for. */
-function commandMessage(command: Command, args: string[]): object {
-  const { values, positionals } = parseArgs({
+type Values = ReturnType<typeof readArguments>["values"];
+
+function readArguments(args: string[]) {
+  return parseArgs({
     args,
     allowPositionals: true,
     options: {
@@ -31,34 +32,56 @@ function commandMessage(command: Command, args: string[]): object {
       "owner-eligible": { type: "boolean" },
     },
   });
-  const [first, second, ...extra] = positionals;
-  const named =
-    command === "revoke" ? 2 : Number(/approve|grant/.test(command));
-  if (positionals.length !== named || extra.length)
-    throw new Refusal("invalid-configuration");
-  const scope = values.scope
+}
+
+const terms = (values: Values) => ({
+  ownerEligible: values["owner-eligible"] === true,
+  ...(values.scope
     ? { scope: JSON.parse(readFileSync(values.scope, "utf8")) }
-    : {};
-  const ownerEligible = values["owner-eligible"] === true;
-  switch (command) {
-    case "approve":
-      return {
-        command,
-        userCode: first?.toUpperCase(),
-        keyFingerprint: values["key-fingerprint"],
-        encryptionKeyFingerprint: values["encryption-key-fingerprint"],
-        hostId: values.host,
-        ownerEligible,
-        ...scope,
-      };
-    case "grant":
-      return { command, hostId: first, ownerEligible, ...scope };
-    case "revoke":
-      if (first !== "host") throw new Refusal("invalid-configuration");
-      return { command: "revoke-host", hostId: second };
-    default:
-      return { command };
-  }
+    : {}),
+});
+
+/** What each command takes besides the configuration file, and its message. */
+const messages: Record<
+  Command,
+  { readonly takes: number; message(values: Values, named: string[]): object }
+> = {
+  joins: { takes: 0, message: () => ({ command: "joins" }) },
+  hosts: { takes: 0, message: () => ({ command: "hosts" }) },
+  approve: {
+    takes: 1,
+    message: (values, [userCode]) => ({
+      command: "approve",
+      userCode: userCode?.toUpperCase(),
+      keyFingerprint: values["key-fingerprint"],
+      encryptionKeyFingerprint: values["encryption-key-fingerprint"],
+      hostId: values.host,
+      ...terms(values),
+    }),
+  },
+  grant: {
+    takes: 1,
+    message: (values, [hostId]) => ({
+      command: "grant",
+      hostId,
+      ...terms(values),
+    }),
+  },
+  revoke: {
+    takes: 2,
+    message: (_values, [kind, hostId]) => ({
+      command: `revoke-${kind}`,
+      hostId,
+    }),
+  },
+};
+
+/** The message one command line stands for. */
+function commandMessage(command: Command, args: string[]): object {
+  const { values, positionals } = readArguments(args);
+  const { takes, message } = messages[command];
+  if (positionals.length !== takes) throw new Refusal("invalid-configuration");
+  return message(values, positionals);
 }
 
 async function ask(databasePath: string, message: object) {

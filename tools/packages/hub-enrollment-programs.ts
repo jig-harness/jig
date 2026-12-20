@@ -5,6 +5,7 @@ import { expect } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { HubFixtureError } from "./hub-server-data.ts";
 import { within } from "./hub-server-inbox.ts";
 
 /** A child's output as lines, read as they arrive. */
@@ -79,7 +80,7 @@ export function enrollmentPrograms(
     const errors = child.stderr.text();
     const output = lines(child.stdout);
     const shown = await within(output.next(), 15_000);
-    if (!shown?.value) throw new TypeError(await errors);
+    if (!shown?.value) throw new HubFixtureError(await errors);
     const notice = JSON.parse(shown.value);
     expect(await administer(["joins"])).toMatchObject([
       { userCode: notice.userCode, status: "pending" },

@@ -154,24 +154,27 @@ function checkGrant(
   hubKey: string,
   pin: HubPin,
   keys: HostKeys,
-  expected: Pick<JoinGrant, "joinId" | "role" | "recoveryEpoch"> & {
-    readonly redeemChallenge: string;
-  },
+  expected: Pick<
+    JoinGrant,
+    "joinId" | "role" | "recoveryEpoch" | "redeemChallenge"
+  >,
 ): JoinGrant {
   const key = readPublicKey("Ed25519", hubKey);
   const grant =
     key && keyFingerprint(hubKey) === pin.hubKeyFingerprint
       ? readJoinGrant(token, key)
       : undefined;
+  const bound = {
+    ...expected,
+    instanceId: pin.instanceId,
+    publicKey: keys.publicKey,
+    encryptionPublicKey: keys.encryptionPublicKey,
+  };
   if (
     !grant ||
-    grant.instanceId !== pin.instanceId ||
-    grant.publicKey !== keys.publicKey ||
-    grant.encryptionPublicKey !== keys.encryptionPublicKey ||
-    grant.joinId !== expected.joinId ||
-    grant.role !== expected.role ||
-    grant.recoveryEpoch !== expected.recoveryEpoch ||
-    grant.redeemChallenge !== expected.redeemChallenge
+    Object.entries(bound).some(
+      ([name, value]) => grant[name as keyof typeof bound] !== value,
+    )
   )
     throw new EnrollmentFailure(
       "unverified-reply",
