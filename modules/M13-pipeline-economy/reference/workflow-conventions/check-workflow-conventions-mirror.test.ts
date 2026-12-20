@@ -36,15 +36,20 @@ function mirrored({
   lintIf = HEAVY_IF,
   verdictIf = "!cancelled()",
   verdictSteps = `${SENTINEL_STEP}${MIRROR_STEP}${JUDGE_STEP}`,
+  separateSentinel = false,
   on = PR_HOLD,
 } = {}) {
+  const sentinelJob = separateSentinel
+    ? `  hold:\n    runs-on: x\n    timeout-minutes: 5\n    steps:\n${SENTINEL_STEP}`
+    : "";
+  const verdictNeeds = separateSentinel ? "e2e, lint, hold" : "e2e, lint";
   return repo({
     ".config/jig.yaml": `ci:\n  required_checks: [verdict]\n  hold_label: "hold"\n`,
     ".config/workflow-conventions.yaml":
       "heavy:\n  - ci.yml#e2e\n  - ci.yml#lint\n",
     ".config/workflow-conventions-exceptions.txt":
       "# The merge waits for them.\nheavy-per-change .github/workflows/ci.yml\n",
-    ".github/workflows/ci.yml": `${runName}${on}${group}jobs:\n  e2e:\n    if: \${{ ${e2eIf} }}\n    runs-on: x\n    timeout-minutes: 10\n    steps:\n      - run: make e2e\n  lint:\n    if: \${{ ${lintIf} }}\n    runs-on: x\n    timeout-minutes: 10\n    steps:\n      - run: make lint\n  verdict:\n    needs: [e2e, lint]\n    if: \${{ ${verdictIf} }}\n    runs-on: x\n    timeout-minutes: 5\n    steps:\n${verdictSteps}`,
+    ".github/workflows/ci.yml": `${runName}${on}${group}jobs:\n${sentinelJob}  e2e:\n    if: \${{ ${e2eIf} }}\n    runs-on: x\n    timeout-minutes: 10\n    steps:\n      - run: make e2e\n  lint:\n    if: \${{ ${lintIf} }}\n    runs-on: x\n    timeout-minutes: 10\n    steps:\n      - run: make lint\n  verdict:\n    needs: [${verdictNeeds}]\n    if: \${{ ${verdictIf} }}\n    runs-on: x\n    timeout-minutes: 5\n    steps:\n${verdictSteps}`,
   });
 }
 
@@ -92,6 +97,24 @@ test("the required job may skip only closed mirrors and still needs the configur
   ]);
   exits(noSentinel, 1, "a missing hold sentinel");
   expect(rulesOf(noSentinel.err)).toEqual(["ci-hold-sentinel"]);
+});
+
+test("the closed-mirror guard still lets a directly needed sentinel fail the verdict", () => {
+  exits(
+    run([
+      "--root",
+      mirrored({
+        verdictIf: CLOSED_VERDICT_IF,
+        verdictSteps:
+          "      - if: needs.hold.result == 'failure'\n        run: exit 1\n" +
+          MIRROR_STEP +
+          JUDGE_STEP,
+        separateSentinel: true,
+      }),
+    ]),
+    0,
+    "direct hold sentinel",
+  );
 });
 
 test("a workflow that skips on other labels' events needs a step that repeats the real result", () => {

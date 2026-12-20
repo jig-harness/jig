@@ -2155,10 +2155,10 @@ make, use the entry's term instead.
   read one number ([records](plugin/RECORDS.md#on-the-machine)).
 - **Mirror run** — the run a continuous-integration workflow makes for an
   event of a pull-request label other than the *CI hold*'s, where labels
-  change too often for each event to run real CI: it skips the expensive
-  jobs, cancels no other run, and its required check repeats the result of
-  the newest real run on the same commit, failing whenever it cannot show
-  that result passed
+  change too often for each event to run real CI. On an open pull request it
+  skips the expensive jobs, cancels no other run, and its required check
+  repeats the newest real result on an unheld head. It fails unless it can
+  confirm that result passed. On a closed pull request every job may skip
   ([M13](modules/M13-pipeline-economy/README.md#7-hold)).
 - **Held-head check** — the step of a required check that fails, or cancels
   its own run, while a pull request carries the *CI hold* label, so a held

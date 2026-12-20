@@ -278,14 +278,15 @@ and a label added just after a release cancels the run the driver is waiting
 for. Such a pipeline answers an event for any label but the hold's with a
 [mirror run](../../GLOSSARY.md):
 
-> A label event other than the hold's may skip work only when its run cancels
-> nothing and its required check repeats the newest real run's result on the
-> same head; otherwise it runs real CI.
+> On an open pull request, a label event other than the hold's may skip work
+> only when its run cancels nothing and its required check repeats the newest
+> real result on the same head or enforces the hold. A mirror of a closed
+> pull request can skip all jobs if reopening starts a real run.
 
 - **It skips every heavy job and cancels nothing.** The run takes a
   concurrency slot of its own, since it covers nothing a real run checks
   ([piece 3](#3-supersede)).
-- **Its required check repeats the real result, and fails closed.** It does
+- **An unheld, open mirror repeats the real result and fails closed.** It does
   not simply skip. A provider may judge the required check by the newest run
   alone: a run that skips the required job under its name passes the check, and
   a run that reports no such check leaves it unreported, blocking a passing
@@ -298,8 +299,8 @@ for. Such a pipeline answers an event for any label but the hold's with a
   taken for one, so a mirror repeats a real run only, and only one of its own
   pull request; where the provider cannot say which pull request a run
   belongs to, the mirror fails.
-- **The hold still wins.** On a held pull request the required job fails, or
-  cancels itself, as in any held run.
+- **The hold still wins.** On an open held pull request the required job
+  fails or cancels its own run.
 
 A mirror that waits for the real run holds a runner, and its required check
 stays pending meanwhile. A short probe on the lightest available runner can

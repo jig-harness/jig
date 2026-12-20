@@ -144,7 +144,8 @@ Jig's own form of [M7's loop](modules/M7-pr-lifecycle-review/templates/PR-LIFECY
    while it is on, the `gates` check fails without running the jobs, and
    removing it runs them in full. Any other label's event starts a mirror
    run. On an open pull request it skips the heavy jobs and has its own
-   concurrency group. While held, the mirror cancels itself. Otherwise it
+   concurrency group. While held, the mirror requests cancellation and fails
+   if it keeps running. Otherwise it
    waits on a runner to repeat the newest real run's `gates` result. On a
    closed pull request every mirror job skips. A drive adopts an existing
    hold. A person stops a running drive with `drives.ts --stop`. A drive that

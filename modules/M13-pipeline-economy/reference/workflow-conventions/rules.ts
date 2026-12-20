@@ -749,18 +749,18 @@ function missingEvents(
 }
 
 /** The jobs whose failure fails a required check: the required jobs, and
- * the jobs a required job running on exactly `!cancelled()` needs directly,
- * since that job runs whatever they return and judges their results. A job
+ * the jobs an aggregator needs directly when it judges those results while
+ * the pull request is held. A job
  * reached only through another can have its failure absorbed there (an
  * intermediary on `!cancelled()` that succeeds anyway), and a required job on
  * any other condition is skipped by a failed need, which counts as passing;
  * so neither is taken. None when the workflow holds no required check. */
-function gating(wf: Workflow, settings: Settings): Job[] {
+function gating(wf: Workflow, settings: Settings, label: string): Job[] {
   const byId = new Map(wf.jobs.map((job) => [job.id, job]));
   const reached = new Set<Job>();
   for (const job of requiredJobs(wf, settings)) {
     reached.add(job);
-    if (!unlessCancelled(condition(job))) continue;
+    if (!runsWhileHeld(job, label) || !failsOnError(job.def)) continue;
     for (const id of needs(job)) {
       const needed = byId.get(id);
       if (needed) reached.add(needed);
@@ -775,7 +775,9 @@ function missingSentinel(
 ): Found[] {
   const found = workflows
     .filter(isPullRequest)
-    .some((wf) => gating(wf, settings).some((job) => sentinel(job, label)));
+    .some((wf) =>
+      gating(wf, settings, label).some((job) => sentinel(job, label)),
+    );
   if (found) return [];
   return [
     {

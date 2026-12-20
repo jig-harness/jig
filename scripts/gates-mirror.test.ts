@@ -71,6 +71,10 @@ test("closed mirrors skip every job while real runs keep the required check", ()
 test("the hold step requests self-cancellation and fails when the run continues", () => {
   const hold = workflow.jobs.gates?.steps[0];
   expect(hold?.if).toBe(`\${{ ${held} }}`);
+  expect(hold?.env).toMatchObject({
+    GH_TOKEN: `\${{ github.token }}`,
+    RUN_URL: `\${{ github.api_url }}/repos/\${{ github.repository }}/actions/runs/\${{ github.run_id }}`,
+  });
   if (!hold?.run) throw new Error("gates.yml has no hold step");
   const bin = join(scratch, "hold");
   mkdirSync(bin);
@@ -94,7 +98,7 @@ exit "$CURL_STATUS"
         "bash",
         "-e",
         "-c",
-        `sleep() { SECONDS=$((SECONDS + 120)); }\n${hold.run}`,
+        `sleep() { echo 'fixture waited for cancellation'; SECONDS=$((SECONDS + 120)); }\n${hold.run}`,
       ],
       {
         env: {
@@ -117,9 +121,9 @@ exit "$CURL_STATUS"
       "Accept: application/vnd.github+json",
       `${url}/cancel`,
     ]);
-    expect(
-      result.stdout.toString().includes("cancellation did not arrive"),
-    ).toBe(accepted);
+    const output = result.stdout.toString();
+    expect(output.includes("fixture waited for cancellation")).toBe(accepted);
+    expect(output.includes("cancellation did not arrive")).toBe(accepted);
   }
 });
 
