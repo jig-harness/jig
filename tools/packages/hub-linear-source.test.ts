@@ -227,6 +227,7 @@ describe("stand-in Linear GraphQL server: listing, auth, paging, budget, complex
         (r) => r.authorization === `Bearer ${LINEAR_OAUTH_TOKEN}`,
       ),
     ).toBe(true);
+    expect(defects).toEqual([]);
     expect(JSON.stringify(defects)).not.toContain(LINEAR_PERSONAL_KEY);
     expect(JSON.stringify(defects)).not.toContain(LINEAR_OAUTH_TOKEN);
   });
@@ -467,6 +468,7 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
       `issue:${WORKSPACE}:${TEAM}:iss-low`,
       `issue:${WORKSPACE}:${TEAM}:iss-blocked`,
     ]);
+    expect(env.defects).toEqual([]);
   });
 
   test("startPickups runs when only sources.linear.pickupLabel is set, and holds an unbound Linear team as not-enrolled", async () => {

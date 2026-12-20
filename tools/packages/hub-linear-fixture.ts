@@ -348,19 +348,42 @@ export async function openLinearHub(
   const defects: IntakeDefect[] = [];
   const storage = hub.hub as unknown as RecoveredHubStorage;
 
-  const routedFetch = (url: string, init: RequestInit) => {
-    const { host, pathname, search } = new URL(url);
-    if (host === "api.linear.app") {
-      return fetch(new URL(pathname + search, linearServer.url), init);
+  let inFlight = 0;
+  let requestsDone = 0;
+  const routedFetch = async (url: string, init: RequestInit) => {
+    inFlight += 1;
+    try {
+      const { host, pathname, search } = new URL(url);
+      if (host === "api.linear.app") {
+        return await fetch(new URL(pathname + search, linearServer.url), init);
+      }
+      return await fetch(
+        new URL(
+          `/${host}${pathname}${search}`,
+          apis.start.env.JIG_TEST_SOURCES_URL,
+        ),
+        init,
+      );
+    } finally {
+      inFlight -= 1;
+      requestsDone += 1;
     }
-    return fetch(
-      new URL(
-        `/${host}${pathname}${search}`,
-        apis.start.env.JIG_TEST_SOURCES_URL,
-      ),
-      init,
-    );
   };
+
+  async function waitForNetworkQuiet(idleTicks = 15, maxTicks = 1_500) {
+    let seen = requestsDone;
+    let quietTicks = 0;
+    for (let tick = 0; tick < maxTicks; tick += 1) {
+      await Bun.sleep(10);
+      if (inFlight > 0 || requestsDone !== seen) {
+        seen = requestsDone;
+        quietTicks = 0;
+      } else {
+        quietTicks += 1;
+        if (quietTicks >= idleTicks) return;
+      }
+    }
+  }
 
   const intake = connectSources({
     config: parsed,
@@ -392,11 +415,17 @@ export async function openLinearHub(
     feed,
     tokenFile: rawSources.linear.tokenFile,
     async pass(check: () => boolean, limitMs = 60_000) {
+      await waitForNetworkQuiet();
       for (let elapsed = 0; elapsed < limitMs; elapsed += 1_000) {
         if (check()) return elapsed;
+        const before = requestsDone;
         await clock.advance(1_000);
-        await Bun.sleep(5);
+        await Bun.sleep(0);
+        if (inFlight > 0 || requestsDone !== before) {
+          await waitForNetworkQuiet();
+        }
       }
+      if (check()) return limitMs;
       throw new HubFixtureError(
         `condition not met after ${limitMs}ms; defects=${JSON.stringify(defects)}`,
       );
