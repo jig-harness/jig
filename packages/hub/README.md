@@ -1212,8 +1212,8 @@ systemd service proves it when no other process is left in the service. That
 counts only for a Claude model, because the harness isolates its agent, which
 then cannot leave the service. Any other launch, and one that was started
 outside a systemd service, stays held until the host's machine has restarted.
-The dispatcher then settles the launch by itself, and the issue goes on in a
-new attempt. The Hub accepts a runtime fence only from a later incarnation of
+The dispatcher then settles the launch by itself, and the launch holds its
+issue no longer. The Hub accepts a runtime fence only from a later incarnation of
 the host than the one that launched, and only if the fence names both
 incarnations and its runtime handle contains the launch's invocation id.
 

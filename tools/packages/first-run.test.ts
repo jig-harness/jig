@@ -256,8 +256,8 @@ test.skipIf(isSkipped)(
         expect(forge.pulls).toHaveLength(2);
         expect(started()).toBe(1);
 
-        // The harness dies while its agent works. The unit ends the agent,
-        // and only the machine's restart proves that to the Hub.
+        // The harness dies while its agent works. The unit ends the agent, and
+        // the unit's next run proves that to the Hub.
         world.openIssue(14);
         plan(world, "The sample, once more.\n", true);
         await world.dispatch(14);
@@ -267,8 +267,11 @@ test.skipIf(isSkipped)(
         await world.event("released", 14);
         expect(isolatedProcesses(suite)).toEqual([]);
         expect(started()).toBe(1);
-        expect(await world.dispatch(14, 1)).toStartWith("already-claimed:");
         expect(world.attempts(14)).toEqual(["released:host-shutdown"]);
+        expect(world.effects(14)).toEqual(["1 launch settled"]);
+
+        // So nothing holds the issue, but its one attempt is spent.
+        expect(await world.dispatch(14, 1)).toStartWith("attempts-exhausted:");
         expect(forge.pushes).toBe(2);
       });
     });

@@ -85,7 +85,19 @@ export function hostEffects(
   });
 
   return {
-    ledger,
+    ledger: {
+      ...ledger,
+      /** An effect whose end could not be looked for is named, and the others
+       * go on. */
+      async recover() {
+        for (const { effect, error } of await ledger.recover())
+          if (error !== undefined) {
+            const { workId, attempt, effectKind } = effect.request;
+            const reason = String(error);
+            log("recovery-failed", { workId, attempt, effectKind, reason });
+          }
+      },
+    },
     refuses: ({ repo }) =>
       settings.repositories.includes(repo)
         ? undefined
