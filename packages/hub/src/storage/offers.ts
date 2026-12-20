@@ -112,6 +112,31 @@ function obstacle(
       ),
     );
   if (open || held) return refuse("already-claimed");
+  if (
+    first(
+      tx,
+      sql`SELECT 1 FROM attempt
+    WHERE p='work' AND work_id=${workId} AND terminal='completed'`,
+    )
+  )
+    return refuse("work-completed");
+  if (
+    first(
+      tx,
+      sql`SELECT 1 FROM effect
+    WHERE p='work' AND work_id=${workId} AND effect_kind='forge.write'
+      AND status='confirmed-applied' AND json_extract(target_body,'$.action')='pr-open'`,
+    )
+  )
+    return refuse("already-published");
+  if (
+    first(
+      tx,
+      sql`SELECT 1 FROM work_order
+    WHERE p='work' AND work_id=${workId} AND remaining=0`,
+    )
+  )
+    return refuse("attempts-exhausted");
   const pending = tx.all<PendingOffer>(
     sql`SELECT host_id,boot,grant_rev,payload FROM offer
       WHERE p='work' AND work_id=${workId} AND status='pending' AND expires_ms>${nowMs}`,
@@ -175,9 +200,6 @@ function decide(tx: Queries, terms: OfferTerms, nowMs: number): Decision {
     canonicalJson(offerBody({ ...terms, targets })),
   );
   if (!stored.ok) return stored;
-  // Each offer allows one attempt, also after an earlier one has ended.
-  tx.run(sql`UPDATE work_order SET remaining=1
-    WHERE p='work' AND work_id=${workId} AND remaining<>1`);
   announce(tx, terms, {
     offerId,
     workId,

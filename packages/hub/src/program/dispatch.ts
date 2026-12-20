@@ -58,6 +58,9 @@ const REASONS = {
   "work-held": "the issue is held or stopped",
   "already-offered": "the issue is already offered to a host",
   "already-claimed": "a host already works on the issue",
+  "work-completed": "an attempt has completed this issue",
+  "already-published": "an attempt has published a pull request for this issue",
+  "attempts-exhausted": "the issue has no attempts remaining",
   "stale-evidence": "the issue keeps changing; try again",
 } as const;
 

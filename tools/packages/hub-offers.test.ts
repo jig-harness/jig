@@ -2,12 +2,16 @@
 // dispatch decision over the real governed read, storage and refusals, and the
 // feed that serves the offer to its host through the Hub's own listener.
 import { expect, spyOn, test } from "bun:test";
-import { Database } from "bun:sqlite";
 import { createHmac, randomBytes } from "node:crypto";
+import { join } from "node:path";
 import {
   createDispatch,
   type IssueSource,
 } from "../../packages/hub/src/program/dispatch.ts";
+import {
+  openPostgresRecoveryCoordinator,
+  openPostgresRecoveryLog,
+} from "../../packages/hub/src/recovery-log/postgres.ts";
 import {
   type RecoveredHubStorage,
   trackerPartition,
@@ -26,6 +30,14 @@ import {
   signedBy,
   type TestHub,
 } from "./hub-enrollment-fixture.ts";
+import {
+  opened,
+  openLedger,
+  PATCH,
+  pullRequest,
+  push,
+  pushed,
+} from "./hub-effects-fixture.ts";
 import { BASE, FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import {
   absentIssue,
@@ -38,6 +50,11 @@ import {
 } from "./hub-read-fixture.ts";
 import { CLOCK_MS, INSTANCE_ID } from "./hub-server-data.ts";
 
+import {
+  postgresAddress,
+  recoveryDatabase,
+} from "./recovery-log/postgres-fixture.ts";
+
 const REPO = "example-owner/sample";
 const ISSUE = { repo: REPO, number: "12" };
 const WORK_ID = `issue:${FORGE}:${REPO_ID}:12`;
@@ -45,6 +62,7 @@ const PARTITION = trackerPartition(FORGE);
 const TARGET = JSON.stringify([String(REPO_ID), "12"]);
 const SCOPE = { repositories: [REPO], queues: ["default"] };
 const OFFER_MS = 600_000;
+const LEASE = "1".repeat(32);
 
 type Served = HostBatchReply["payload"];
 
@@ -86,7 +104,16 @@ function feedOf(
 
 async function openOffers({ partition = true } = {}) {
   const scratch = enrollmentScratch();
-  const hub = await openHub(scratch, INSTANCE_ID);
+  const database = postgresAddress
+    ? await recoveryDatabase(INSTANCE_ID, ["directory", "work"])
+    : undefined;
+  const recovery = database && {
+    log: database.use(openPostgresRecoveryLog(database.login("writer"))),
+    coordinator: database.use(
+      openPostgresRecoveryCoordinator(database.login("operator")),
+    ),
+  };
+  const hub = await openHub(scratch, INSTANCE_ID, recovery ? { recovery } : {});
   if (partition) expect((await hub.hub.addPartition(PARTITION)).ok).toBe(true);
   const host = openHost(scratch, hub);
   const asked = { ...request, scope: SCOPE };
@@ -130,6 +157,7 @@ async function openOffers({ partition = true } = {}) {
     async [Symbol.asyncDispose]() {
       reads[Symbol.dispose]();
       await hub[Symbol.asyncDispose]();
+      await database?.[Symbol.asyncDispose]();
       scratch[Symbol.dispose]();
     },
   };
@@ -167,6 +195,7 @@ function claim(
   { hub, host, scratch }: Offers,
   served: Served,
   leaseId = "lease",
+  leaseMs = 60_000,
 ) {
   const [event] = served.events;
   const enrollment = host.state.read();
@@ -186,7 +215,7 @@ function claim(
     expectedEvidenceRevision: evidenceRevision,
     evaluationGeneration,
     leaseId,
-    expiresAtMs: nowMs + 60_000,
+    expiresAtMs: nowMs + leaseMs,
     nowMs,
   });
 }
@@ -269,10 +298,10 @@ test("an offer waits while a read of its issue fails, and an attempt goes on", a
   expect((await feed.poll(null)).events).toEqual([]);
   expect(await claim(offers, served)).toMatchObject({ code: "stale-evidence" });
 
-  reads.answer("JigIssue", () => issueAnswer());
+  reads.answer("JigIssue", () => issueAnswer({ title: "Revised issue" }));
   await offers.dispatch();
   const again = await feed.poll(null);
-  expect(await claim(offers, again, "lease-1")).toMatchObject({ ok: true });
+  expect(await claim(offers, again, LEASE)).toMatchObject({ ok: true });
   await failedRead();
   expect(
     await reserve(offers, again, 1, "git.push", "jig/issue-12-1"),
@@ -337,7 +366,7 @@ function reserve(
     boot: enrollment.incarnation,
     grantRevision: enrollment.grantRevision,
     authorityGeneration: 1,
-    leaseId: `lease-${attempt}`,
+    leaseId: LEASE,
     expectedEvidenceRevision: event.payload.evidenceRevision,
     reservationId: randomBytes(16).toString("hex"),
     effectDigest: canonicalDigest(effect),
@@ -347,32 +376,159 @@ function reserve(
 }
 
 test("a claimed offer lets its attempt publish to its own branch, and to no other", async () => {
-  await using offers = await openOffers();
-  const { hub, feed, dispatch } = offers;
-  await offers.join();
-  for (const [attempt, kind] of [
-    [1, "git.push"],
-    [2, "forge.write"],
-  ] as const) {
+  for (const kind of ["git.push", "forge.write"] as const) {
+    await using offers = await openOffers();
+    const { feed, dispatch } = offers;
+    await offers.join();
     await dispatch();
     const served = await feed.poll(null);
-    expect(await claim(offers, served, `lease-${attempt}`)).toMatchObject({
-      ok: true,
-    });
+    expect(await claim(offers, served, LEASE)).toMatchObject({ ok: true });
     const ask = (branch: string, repo?: string) =>
-      reserve(offers, served, attempt, kind, branch, repo);
-    for (const other of ["main", `jig/issue-12-${3 - attempt}`])
+      reserve(offers, served, 1, kind, branch, repo);
+    for (const other of ["main", "jig/issue-12-2"])
       expect(await ask(other)).toMatchObject({ code: "effect-forbidden" });
-    const own = `jig/issue-12-${attempt}`;
+    const own = "jig/issue-12-1";
     expect(await ask(own, "example-owner/other")).toMatchObject({
       code: "effect-forbidden",
     });
     expect(await ask(own)).toMatchObject({ ok: true });
-    // End the attempt as its settled release would.
-    using db = new Database(hub.config.databasePath, { readwrite: true });
-    db.run("DELETE FROM exclusive_target");
-    db.run("UPDATE attempt SET terminal='released'");
   }
+});
+
+async function report(
+  offers: Offers,
+  served: Served,
+  outcome?: "completed" | "failed",
+) {
+  const { hub, host, scratch } = offers;
+  const event = served.events[0];
+  const enrollment = host.state.read();
+  if (event?.kind !== "work.offered" || !enrollment)
+    throw new Error("nothing was offered");
+  const nowMs = scratch.clock.now();
+  return hub.hub.recordWorkResult({
+    hostId: enrollment.hostId,
+    id: outcome ?? "proposal",
+    authorityGeneration: 1,
+    nowMs,
+    result: {
+      workId: WORK_ID,
+      attempt: 1,
+      leaseId: LEASE,
+      idempotencyKey: outcome ?? "proposal",
+      ...(outcome
+        ? { resultKind: "terminal", outcome }
+        : { resultKind: "proposal", outcome: "proposed", patchDigest: PATCH }),
+      evidenceRevision: event.payload.evidenceRevision,
+      completedAtMs: nowMs,
+    },
+  });
+}
+
+test("completed work and exhausted work are not offered again", async () => {
+  for (const [outcome, code] of [
+    ["completed", "work-completed"],
+    ["failed", "attempts-exhausted"],
+  ] as const) {
+    await using offers = await openOffers();
+    await offers.join();
+    await offers.dispatch();
+    const served = await offers.feed.poll(null);
+    expect(await claim(offers, served, LEASE)).toMatchObject({ ok: true });
+    expect(await report(offers, served, outcome)).toMatchObject({ ok: true });
+    await expect(offers.dispatch()).rejects.toEqual(refusal(code));
+    expect((await offers.feed.poll(null)).events).toEqual([]);
+  }
+});
+
+test("an attempt that published its pull request is not offered again after a failed result", async () => {
+  await using offers = await openOffers();
+  const { scratch, feed, dispatch, reads } = offers;
+  await offers.join();
+  await dispatch();
+  const served = await feed.poll(null);
+  expect(await claim(offers, served, LEASE)).toMatchObject({ ok: true });
+  expect(await report(offers, served)).toMatchObject({ ok: true });
+  const event = served.events[0];
+  if (event?.kind !== "work.offered") throw new Error("nothing was offered");
+  const { grantRevision, evidenceRevision } = event.payload;
+  const lease = {
+    workId: WORK_ID,
+    attempt: 1,
+    leaseId: LEASE,
+    grantRevision,
+    evidenceRevision,
+  };
+  using ledger = openLedger(
+    join(scratch.directory, "host"),
+    INSTANCE_ID,
+    scratch.clock.now,
+  );
+  const own = "jig/issue-12-1";
+  expect(
+    await ledger.perform(
+      lease,
+      { ...push, target: { ...push.target, repo: REPO, branch: own } },
+      async () => ({ applied: pushed }),
+    ),
+  ).toMatchObject({ state: "applied", reported: true });
+  expect(
+    await ledger.perform(
+      lease,
+      {
+        ...pullRequest,
+        target: { ...pullRequest.target, repo: REPO, headBranch: own },
+      },
+      async () => ({ applied: opened }),
+    ),
+  ).toMatchObject({ state: "applied", reported: true });
+  expect(await report(offers, served, "failed")).toMatchObject({ ok: true });
+  expect(
+    await reads.refresher.refresh(
+      { partition: PARTITION, target: TARGET },
+      AbortSignal.timeout(5_000),
+    ),
+  ).toMatchObject({ kind: "refreshed" });
+  await expect(dispatch()).rejects.toEqual(refusal("already-published"));
+  expect((await feed.poll(null)).events).toEqual([]);
+});
+
+test("repeated reads preserve an unchanged offer and an hour-old attempt can still publish", async () => {
+  await using offers = await openOffers();
+  const { hub, reads, feed, scratch } = offers;
+  const source = { partition: PARTITION, target: TARGET };
+  const refresh = async (issue: Record<string, unknown> = {}) => {
+    reads.answer("JigIssue", () => issueAnswer(issue));
+    expect(
+      await reads.refresher.refresh(source, AbortSignal.timeout(5_000)),
+    ).toMatchObject({ kind: "refreshed" });
+  };
+  await offers.join();
+  await offers.dispatch();
+  const original = await feed.poll(null);
+  const event = original.events[0];
+  if (event?.kind !== "work.offered") throw new Error("nothing was offered");
+  await refresh();
+  expect((await feed.poll(null)).events).toEqual(original.events);
+  expect(await claim(offers, original, LEASE, 7_200_000)).toMatchObject({
+    ok: true,
+  });
+  scratch.advance(3_600_000);
+  for (const updatedAt of ["2026-12-16T13:00:00Z", "2026-12-16T13:05:00Z"]) {
+    await deliver(offers);
+    await refresh({ updatedAt });
+  }
+  expect(
+    hub.hub.workItem(WORK_ID, [String(REPO_ID)])?.order?.evidenceRevision,
+  ).toEqual(event.payload.evidenceRevision);
+  expect(
+    await reserve(offers, original, 1, "git.push", "jig/issue-12-1"),
+  ).toMatchObject({ ok: true });
+  await deliver(offers);
+  await refresh({ state: "CLOSED", updatedAt: "2026-12-16T13:10:00Z" });
+  expect(
+    await reserve(offers, original, 1, "forge.write", "jig/issue-12-1"),
+  ).toMatchObject({ code: "stale-evidence" });
 });
 
 test("the command names each reason not to offer, and records nothing then", async () => {

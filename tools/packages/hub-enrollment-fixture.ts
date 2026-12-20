@@ -35,7 +35,10 @@ import {
   type HostedRecoveryLog,
 } from "../../packages/hub/src/recovery-log/port.ts";
 import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
-import { recoverHubStorage } from "../../packages/hub/src/storage/index.ts";
+import {
+  type HubRecoveryOptions,
+  recoverHubStorage,
+} from "../../packages/hub/src/storage/index.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
 import { feedReads } from "../../packages/hub/src/viewer/feed-reads.ts";
 import {
@@ -104,6 +107,7 @@ export async function openHub(
     readonly seed?: string;
     readonly signingKey?: KeyObject;
     readonly hostPackage?: string;
+    readonly recovery?: Pick<HubRecoveryOptions, "log" | "coordinator">;
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
     /** The repositories bound to this Hub. */
     readonly repositories?: WorkReadOptions["repositories"];
@@ -127,11 +131,12 @@ export async function openHub(
     port = 0,
     reason: "reconcile" | "restore" = "reconcile",
   ) {
-    const fence = await anchor.readCoordinator(instanceId);
+    const coordinator = options.recovery?.coordinator ?? anchor;
+    const fence = await coordinator.readCoordinator(instanceId);
     assert(fence.ok);
     const recovered = await recoverHubStorage(config, {
-      log: options.wrapLog?.(anchor) ?? anchor,
-      coordinator: anchor,
+      log: options.recovery?.log ?? options.wrapLog?.(anchor) ?? anchor,
+      coordinator,
       expectedFence: fence.value,
       reason,
       now: scratch.clock.now,
@@ -213,7 +218,8 @@ export async function openHub(
     running.hostOffers.stop();
     running.feed[Symbol.dispose]();
     await running.server.stop(1_000);
-    running.hub[Symbol.dispose]();
+    if (options.recovery) await running.hub.stop();
+    else running.hub[Symbol.dispose]();
   }
   return {
     config,

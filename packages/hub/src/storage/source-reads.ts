@@ -48,10 +48,10 @@ import {
   checkSourcePartition,
   observationEntity,
   type RecordedObservation,
-  sourceEvidenceMatches,
   sourceKeys,
   type SourceObservation,
   sourceOperations,
+  startedEvidenceMatches,
   type SourcePosition,
 } from "./source.ts";
 
@@ -376,7 +376,7 @@ export function latestGap(db: Queries, { partition, target }: SourceTarget) {
 /** Whether an offer can rest on this evidence: it is the newest, and no read
  * has failed since. A failed read can hide a hold or a closed issue. */
 export const offerEvidenceMatches = (tx: Queries, input: SourcePosition) =>
-  sourceEvidenceMatches(tx, input) && !latestGap(tx, input)?.open;
+  startedEvidenceMatches(tx, input) && !latestGap(tx, input)?.open;
 
 function appendGap(
   tx: Queries,

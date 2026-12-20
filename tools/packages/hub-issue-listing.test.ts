@@ -122,6 +122,21 @@ test("an issue that is no longer listed is read, if the listing is whole", async
   expect((await list()).issues).toEqual([]);
 });
 
+test("a listing finds a reopened issue even at the last read's timestamp", async () => {
+  using listing = await openListing({ 12: EARLY });
+  const { reads, state, list } = listing;
+  await list();
+  state.issues = {};
+  state.closed.add("12");
+  await list();
+  expect(stateOf(reads, 12)).toBe("closed");
+
+  state.issues = { 12: LATE };
+  state.closed.delete("12");
+  expect((await list()).issues).toEqual([12]);
+  expect(stateOf(reads, 12)).toBe("open");
+});
+
 test("a listing stays within its pages and reads, and goes on where it stopped", async () => {
   const numbers = Array.from({ length: 130 }, (_, at) => at + 1);
   using listing = await openListing(

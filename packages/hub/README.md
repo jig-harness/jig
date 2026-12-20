@@ -283,14 +283,17 @@ feed. A refusal stores no offer and names the reason:
 | `grant-unavailable` | The host has not connected with its current grant. |
 | `not-found`, `closed`, `held`, `work-held` | The issue does not exist or is not open, has the label `jig:hold`, or was held or stopped in the Hub. |
 | `already-offered`, `already-claimed` | A host can still claim an earlier offer, or works on the issue. |
+| `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget. |
 | `source-unread`, `stale-evidence` | GitHub gave no usable answer, or the issue changed during each of three reads. |
 
 `host.feed` returns the host's open offers after the position in its cursor,
 oldest first, and waits up to 30 seconds for one. An offer keeps its position
 when the Hub restarts. It leaves the feed once it is claimed, held or stopped,
-after ten minutes, when a delivery or another read of the issue replaces its
-evidence, when a read of the issue fails, and when the host starts a new process
-or gets another grant. Run `dispatch` again then: each offer allows one attempt.
+after ten minutes, or when the host starts a new process or gets another grant.
+A new delivery or failed read suspends the offer until the issue is read again.
+A complete read with unchanged facts preserves the offer and the evidence of a
+running attempt. Each issue starts with one attempt. Replacing an unclaimed
+offer preserves that budget.
 
 The claim of an offer holds the issue and one new branch in its repository,
 `jig/issue-<number>-<attempt>`. The Hub reserves a push or a pull request of the
@@ -299,9 +302,10 @@ attempt only for that branch and that repository.
 A cursor belongs to one host of one Hub. After a changed grant or a restored
 Hub, the reply sets `reset` and the feed starts again from the first open
 offer. The host follows the new cursor until a batch is empty, and has then seen
-every offer it can still claim.
+every offer it can still claim. The protocol's subsequent `host.resync`
+operation is still pending.
 
-The [offer suite](../../tools/packages/hub-offers.test.ts) covers each refusal
+The [offer suite](../../tools/packages/hub-offers.test.ts) covers dispatch refusals
 and each way an offer ends. The
 [installed walkthrough](../../tools/packages/hub-dispatch-program.test.ts)
 enrolls a host and offers it an issue through the installed programs. The test
