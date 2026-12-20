@@ -4,7 +4,7 @@
 import { realpathSync } from "node:fs";
 import { attemptsDir } from "./attempts.ts";
 import { HANDSHAKE_BYTES } from "./frames.ts";
-import { type Arrival, Inbox } from "./inbox.ts";
+import { type Arrival, Inbox, STOPS } from "./inbox.ts";
 import {
   type Installed,
   managedProblem,
@@ -211,6 +211,9 @@ export async function stdio(place: Place): Promise<number> {
   try {
     return await converse(inbox, write, place);
   } finally {
+    // The process ends right after this: a stop that comes now may not put
+    // its own exit code in place of the session's.
+    for (const stop of STOPS) process.on(stop, Boolean);
     inbox.close();
   }
 }

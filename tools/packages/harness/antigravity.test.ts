@@ -87,7 +87,7 @@ describe.skipIf(
       ...manifest,
       sequence: 2,
       tools: [
-        lockedTool("codex", suite.pluginRoot),
+        lockedTool("claude-code", suite.pluginRoot),
         lockedTool("antigravity", suite.pluginRoot),
       ],
     }));
@@ -748,36 +748,49 @@ describe.skipIf(
     while (!holds() && performance.now() < until) await Bun.sleep(20);
   }
 
-  test("takes the agent and its settings directory with a harness killed by force", async () => {
-    planAgy(agyDir, {
-      version: "1.6.0",
-      signedIn: true,
-      stays: "until killed",
-    });
-    const attempt = newAttempt(suite, "agy-killed");
-    const session = new Dispatcher(suite, installed, attempt.root, agyExtra());
-    await session.send(handshake(installed, true));
-    await session.next();
-    await session.send(reviewOrder(attempt));
-    const entry = (event: string) =>
-      readAgyLog(agyDir).find((line) => line.event === event);
-    await waitFor(() => entry("staying") !== undefined);
-    const args = entry("print")?.args as string[];
-    const settingsDir = dirname(args[args.indexOf("--settings") + 1] ?? "");
-    expect(basename(settingsDir)).toStartWith("jig-agy-settings-");
-    expect(existsSync(settingsDir)).toBe(true);
-    await session.killed();
-    try {
-      await expectAgentGone("killed harness");
-      await waitFor(() => !existsSync(settingsDir));
-      expect(existsSync(settingsDir)).toBe(false);
-    } finally {
-      const { pid, child } = entry("staying") ?? {};
-      for (const left of [pid, child].filter(isAlive))
-        process.kill(Number(left), "SIGKILL");
-      rmSync(settingsDir, { recursive: true, force: true });
-    }
-  }, 30_000);
+  test.each([
+    ["with the parent-death signal", false],
+    ["by its guard alone, without that signal", true],
+  ])(
+    "takes the agent and its settings with a harness killed by force, %s",
+    async (_, outlivesHarness) => {
+      planAgy(agyDir, {
+        version: "1.6.0",
+        signedIn: true,
+        stays: "until killed",
+        outlivesHarness,
+      });
+      const attempt = newAttempt(suite, `agy-killed-${outlivesHarness}`);
+      const session = new Dispatcher(
+        suite,
+        installed,
+        attempt.root,
+        agyExtra(),
+      );
+      await session.send(handshake(installed, true));
+      await session.next();
+      await session.send(reviewOrder(attempt));
+      const entry = (event: string) =>
+        readAgyLog(agyDir).find((line) => line.event === event);
+      await waitFor(() => entry("staying") !== undefined);
+      const args = entry("print")?.args as string[];
+      const settingsDir = dirname(args[args.indexOf("--settings") + 1] ?? "");
+      expect(basename(settingsDir)).toStartWith("jig-agent-");
+      expect(existsSync(settingsDir)).toBe(true);
+      await session.killed();
+      try {
+        await expectAgentGone("killed harness");
+        await waitFor(() => !existsSync(settingsDir));
+        expect(existsSync(settingsDir)).toBe(false);
+      } finally {
+        const { pid, child } = entry("staying") ?? {};
+        for (const left of [pid, child].filter(isAlive))
+          process.kill(Number(left), "SIGKILL");
+        rmSync(settingsDir, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
 
   test("demonstrates the normal @jig/dispatcher host entry point with a controlled fixture", async () => {
     const fixtureFile = join(suite.scratch, "dispatcher-agy-fixture.json");

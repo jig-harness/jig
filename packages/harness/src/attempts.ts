@@ -1,5 +1,5 @@
 // Scope: the record of an attempt under way: the mark its processes carry,
-// the harness that started it and its temporary settings directory. It is
+// the harness that started it and its temporary directory. It is
 // written before the agent starts and removed once nothing of the attempt is
 // left, so a record whose harness is gone names an attempt that was cut off.
 import {
@@ -10,21 +10,17 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { type Mark, MARK_ID, markId } from "./marked.ts";
+import { removeWritten } from "./paths.ts";
 import { processIdentity, thisProcess } from "./proc.ts";
-import {
-  errorName,
-  ok,
-  type Outcome,
-  type Refusal,
-  refuse,
-} from "./refusal.ts";
+import { errorName, ok, type Outcome, refuse } from "./refusal.ts";
 import {
   closed,
   literal,
@@ -45,10 +41,7 @@ const attemptRecord = closed({
   attempt: whole(0),
   startedAtMs: whole(0),
   harness: processIdentity,
-  settingsDir: that(
-    (value): value is string | null =>
-      value === null || typeof value === "string",
-  ),
+  directory: that((value): value is string => typeof value === "string"),
 });
 export type AttemptRecord = Read<typeof attemptRecord>;
 
@@ -66,22 +59,25 @@ export function idOfFile(file: string): string | undefined {
   return MARK_ID.test(id) && basename(file) === `${id}.json` ? id : undefined;
 }
 
-const settingsName = (id: string): string => `jig-agy-settings-${id}`;
+const directoryName = (id: string): string => `jig-agent-${id}`;
 
-/** Where the attempt's temporary settings go; nothing is made yet. */
-export const settingsDirOf = (mark: Mark): string =>
-  resolve(tmpdir(), settingsName(markId(mark)));
+/**
+ * Where the attempt's temporary files go: the settings of its tool, or what
+ * its isolation is built from. Nothing is made yet, and not every tool needs it.
+ */
+const directoryOf = (mark: Mark): string =>
+  join(realpathSync.native(tmpdir()), directoryName(markId(mark)));
 
 /**
  * Writes `value` whole or not at all, and to the disk before it has its name,
  * so a loss of power leaves no empty record. Without `replaces`, a file that
- * is already there stays as it is.
+ * is already there stays as it is, and the answer is false.
  */
 export function writeWhole(
   path: string,
   value: unknown,
   replaces: boolean,
-): void {
+): boolean {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const next = `${path}.${process.pid}.tmp`;
   try {
@@ -94,27 +90,33 @@ export function writeWhole(
     }
     if (replaces) renameSync(next, path);
     else linkSync(next, path);
+    return true;
   } catch (error) {
     if (replaces || errorName(error) !== "EEXIST") throw error;
+    return false;
   } finally {
     rmSync(next, { force: true });
   }
 }
 
-/** Puts an attempt of this harness on record, or says why it could not. */
+/** Puts an attempt of this harness on record in `file`, or says why it could not. */
 export function recordAttempt(
   file: string,
-  attempt: Pick<AttemptRecord, "mark" | "workId" | "attempt" | "settingsDir">,
-): Refusal | undefined {
+  mark: Mark,
+  { workId, attempt }: Pick<AttemptRecord, "workId" | "attempt">,
+): Outcome<AttemptRecord> {
   try {
     const record: AttemptRecord = {
       schema: ATTEMPT_SCHEMA,
-      ...attempt,
+      mark: markId(mark),
+      workId,
+      attempt,
       startedAtMs: now(),
       harness: thisProcess(),
+      directory: directoryOf(mark),
     };
     writeWhole(file, record, true);
-    return undefined;
+    return ok(record);
   } catch (error) {
     return refuse(
       "dependency-unavailable",
@@ -149,30 +151,29 @@ export function readAttempt(file: string): Outcome<AttemptRecord | undefined> {
 }
 
 /**
- * Removes the attempt's settings directory and returns its path, or null when
+ * Removes the attempt's temporary directory and returns its path, or null when
  * there is none. Only the directory the record's own mark names is removed,
  * and only when it is a real directory of this user.
  */
-export function removeSettingsDir(
-  record: Pick<AttemptRecord, "mark" | "settingsDir">,
+export function removeDirectory(
+  record: Pick<AttemptRecord, "mark" | "directory">,
 ): Outcome<string | null> {
-  const { mark, settingsDir: dir } = record;
-  if (dir === null) return ok(null);
+  const { mark, directory } = record;
   const stays = (why: string) =>
     refuse(
       "dependency-unavailable",
-      `the settings directory ${dir} of an earlier attempt was not removed (${why})`,
+      `the temporary directory ${directory} of an earlier attempt was not removed (${why})`,
     );
-  if (!isAbsolute(dir) || basename(dir) !== settingsName(mark))
+  if (!isAbsolute(directory) || basename(directory) !== directoryName(mark))
     return stays("it is not the attempt's own");
   try {
-    const stat = lstatSync(dir, { throwIfNoEntry: false });
+    const stat = lstatSync(directory, { throwIfNoEntry: false });
     if (stat === undefined) return ok(null);
     if (!stat.isDirectory()) return stays("it is not a directory");
     if (stat.uid !== process.getuid?.())
       return stays("it belongs to another user");
-    rmSync(dir, { recursive: true, force: true });
-    return ok(dir);
+    removeWritten(directory);
+    return ok(directory);
   } catch (error) {
     return stays(errorName(error));
   }

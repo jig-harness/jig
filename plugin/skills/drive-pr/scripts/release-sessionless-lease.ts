@@ -75,7 +75,7 @@ import { openStore, resolveStateDir } from "./lib/state/store.ts";
 
 const LABEL = "release-sessionless-lease.ts";
 
-async function main(): Promise<number> {
+export async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   let pr = "";
   let what = LABEL;

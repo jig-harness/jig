@@ -1,18 +1,26 @@
 // Scope: settling attempts whose harness is gone: every process that still
-// carries the attempt's mark is killed, its settings directory is removed and
+// carries the attempt's mark is killed, its temporary directory is removed and
 // what was ended is written down. The attempt's guard does it as soon as the
 // harness is gone, and the next start does it for whatever the guard did not,
 // before it takes new work. Several may settle one attempt at once, so each
 // makes sure for itself that nothing is left.
-import { readdirSync, rmSync, statSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import {
   type AttemptRecord,
   readAttempt,
-  removeSettingsDir,
+  removeDirectory,
   writeWhole,
 } from "./attempts.ts";
-import { endMarked, markOf } from "./marked.ts";
+import { endMarked, MARK_ID, markOf } from "./marked.ts";
 import { ifThere, standingOf } from "./proc.ts";
 import {
   errorName,
@@ -21,6 +29,17 @@ import {
   type Refusal,
   refuse,
 } from "./refusal.ts";
+import {
+  closed,
+  listOf,
+  literal,
+  oneOf,
+  parseJson,
+  type Read,
+  text,
+  that,
+  whole,
+} from "./shape.ts";
 import { now } from "./time.ts";
 
 /** How long a whole pass over what earlier attempts left may take. */
@@ -34,8 +53,22 @@ const NAMED_PIDS = 10;
 /** What ended in an attempt that was cut off. */
 interface Ended {
   readonly pids: readonly number[];
-  readonly settingsDir: string | null;
+  readonly directory: string | null;
 }
+
+const endedRecord = closed({
+  schema: literal(ENDED_SCHEMA),
+  mark: text(MARK_ID),
+  workId: text(/^.+$/),
+  attempt: whole(0),
+  endedAtMs: whole(0),
+  by: oneOf(["guard", "next-start"]),
+  pids: listOf(whole(1), 0, Number.MAX_SAFE_INTEGER),
+  directory: that(
+    (value): value is string | null =>
+      value === null || typeof value === "string",
+  ),
+});
 
 /** Keeps the newest records of ended attempts. */
 function prune(dir: string): void {
@@ -50,27 +83,44 @@ function prune(dir: string): void {
     rmSync(file, { force: true });
 }
 
-/** Writes down what was ended; who found nothing leaves the record of who did. */
+const foundNothing = ({ pids, directory }: Ended): boolean =>
+  pids.length === 0 && directory === null;
+
+/** What is on record in `file` already, when it can be read. */
+function earlierIn(file: string): Read<typeof endedRecord> | undefined {
+  const written = ifThere(() => readFileSync(file, "utf8"));
+  if (written === undefined) return undefined;
+  const parsed = parseJson(written, endedRecord, "ended");
+  return parsed.ok ? parsed.value : undefined;
+}
+
+/** Writes down what was ended, together with what another start or guard ended of the same attempt. */
 function recordEnded(
   dir: string,
   { mark, workId, attempt }: AttemptRecord,
   by: "guard" | "next-start",
-  { pids, settingsDir }: Ended,
+  what: Ended,
 ): void {
-  writeWhole(
-    join(dir, "ended", `${mark}.json`),
-    {
-      schema: ENDED_SCHEMA,
-      mark,
-      workId,
-      attempt,
-      endedAtMs: now(),
-      by,
-      pids,
-      settingsDir,
-    },
-    pids.length > 0 || settingsDir !== null,
-  );
+  const file = join(dir, "ended", `${mark}.json`);
+  const record: Read<typeof endedRecord> = {
+    schema: ENDED_SCHEMA,
+    ...{ mark, workId, attempt, by },
+    endedAtMs: now(),
+    ...what,
+  };
+  if (!writeWhole(file, record, false) && !foundNothing(what)) {
+    const earlier = earlierIn(file);
+    const merged =
+      earlier === undefined
+        ? record
+        : {
+            ...record,
+            by: foundNothing(earlier) ? by : earlier.by,
+            pids: [...new Set([...earlier.pids, ...what.pids])],
+            directory: what.directory ?? earlier.directory,
+          };
+    writeWhole(file, merged, true);
+  }
   prune(join(dir, "ended"));
 }
 
@@ -89,11 +139,12 @@ export async function settleAttempt(
       "dependency-unavailable",
       `process ${left.slice(0, NAMED_PIDS).join(", ")} left by attempt ${attempt} of ${workId} could not be ended`,
     );
-  const removed = removeSettingsDir(record);
-  if (!removed.ok) return removed;
-  const what = { pids: ended, settingsDir: removed.value };
+  const removed = removeDirectory(record);
+  const what = { pids: ended, directory: removed.ok ? removed.value : null };
   try {
+    // Also when the directory stays: the processes cannot be found again.
     recordEnded(dirname(file), record, by, what);
+    if (!removed.ok) return removed;
     rmSync(file, { force: true });
   } catch (error) {
     return refuse(
@@ -113,21 +164,46 @@ async function settleLeftover(
   const read = readAttempt(file);
   if (!read.ok) return read;
   const record = read.value;
-  if (record === undefined || standingOf(record.harness) !== "gone")
-    return undefined;
+  if (record === undefined) return undefined;
+  const standing = standingOf(record.harness);
+  const name = `attempt ${record.attempt} of ${record.workId}`;
+  if (standing === "hidden")
+    say(
+      `${name} is left alone: its harness was started in another pid namespace, so whether it still runs cannot be seen from here`,
+    );
+  if (standing !== "gone") return undefined;
   const settled = await settleAttempt(file, record, "next-start", until);
   if (!settled.ok) return settled;
   const { length } = settled.value.pids;
   say(
-    `ended ${length} ${length === 1 ? "process" : "processes"} left by attempt ${record.attempt} of ${record.workId}`,
+    `ended ${length} ${length === 1 ? "process" : "processes"} left by ${name}`,
   );
   return undefined;
 }
 
+/** The records in `dir`, which must be a directory new attempts can be recorded in. */
+function recordsIn(dir: string): Outcome<string[]> {
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    accessSync(dir, constants.W_OK | constants.X_OK);
+    return ok(
+      readdirSync(dir)
+        .filter((name) => name.endsWith(".json"))
+        .map((name) => join(dir, name)),
+    );
+  } catch (error) {
+    return refuse(
+      "dependency-unavailable",
+      `attempts cannot be recorded and looked up in ${dir} (${errorName(error)})`,
+    );
+  }
+}
+
 /**
- * Ends what earlier attempts left, and returns why new work may not start
- * beside something that could not be ended. Managed work starts on Linux
- * alone, so elsewhere there is nothing to end.
+ * Ends what earlier attempts left, and returns why new work may not start:
+ * something could not be ended, or no attempt can be recorded. What else
+ * stands in the way is said. Managed work starts on Linux alone, so elsewhere
+ * there is nothing to end.
  */
 export async function settleLeftovers(
   dir: string,
@@ -136,18 +212,12 @@ export async function settleLeftovers(
 ): Promise<Refusal | undefined> {
   if (process.platform !== "linux") return undefined;
   const until = now() + limitMs;
-  try {
-    const files = readdirSync(dir).filter((name) => name.endsWith(".json"));
-    const problems = await Promise.all(
-      files.map((name) => settleLeftover(join(dir, name), until, say)),
-    );
-    return problems.find((problem) => problem !== undefined);
-  } catch (error) {
-    return errorName(error) === "ENOENT"
-      ? undefined
-      : refuse(
-          "dependency-unavailable",
-          `what earlier attempts left could not be looked up in ${dir} (${errorName(error)})`,
-        );
-  }
+  const files = recordsIn(dir);
+  if (!files.ok) return files;
+  const settled = await Promise.all(
+    files.value.map((file) => settleLeftover(file, until, say)),
+  );
+  const [first, ...others] = settled.filter((one) => one !== undefined);
+  for (const { reason } of others) say(reason);
+  return first;
 }

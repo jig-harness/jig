@@ -1,9 +1,11 @@
 // What a real killed harness cannot show about settling an earlier attempt: a
 // process that cannot be ended, a harness number that was used again, another
-// boot or pid namespace, and a settings directory that is not the attempt's.
+// boot or pid namespace, a directory
+// that is not the attempt's, and two who settle the same attempt.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -20,7 +22,10 @@ import type { AttemptRecord } from "../../../packages/harness/src/attempts.ts";
 import { guardedAttempt } from "../../../packages/harness/src/guard.ts";
 import { settleLeftovers } from "../../../packages/harness/src/leftovers.ts";
 import { markId } from "../../../packages/harness/src/marked.ts";
-import { dyingWithHarness } from "../../../packages/harness/src/parent-death.ts";
+import {
+  dyingWithHarness,
+  startFailureOf,
+} from "../../../packages/harness/src/parent-death.ts";
 import { thisProcess } from "../../../packages/harness/src/proc.ts";
 import { guardsOf, isAlive } from "./session.ts";
 
@@ -54,7 +59,7 @@ describe.skipIf(process.platform !== "linux")("settling an attempt", () => {
   const recorded = (
     id: string,
     harness: Partial<AttemptRecord["harness"]>,
-    settingsDir: string | null = null,
+    directory = join(dir, `jig-agent-${id}`),
   ): string => {
     const file = join(attempts, `${id}.json`);
     const record: AttemptRecord = {
@@ -64,7 +69,7 @@ describe.skipIf(process.platform !== "linux")("settling an attempt", () => {
       attempt: 4,
       startedAtMs: 1,
       harness: { ...thisProcess(), ...harness },
-      settingsDir,
+      directory,
     };
     writeFileSync(file, JSON.stringify(record));
     return file;
@@ -121,38 +126,80 @@ describe.skipIf(process.platform !== "linux")("settling an attempt", () => {
     expect(said).toEqual(["ended 1 process left by attempt 4 of w9"]);
   });
 
-  test.each([
-    ["that still runs", {}],
-    ["in another pid namespace", { pidNamespace: "pid:[1]", startTicks: 1 }],
-  ])("leaves the attempt of a harness %s alone", async (_, harness) => {
+  test.each<[string, Partial<AttemptRecord["harness"]>, string[]]>([
+    ["that still runs", {}, []],
+    [
+      "in another pid namespace",
+      { pidNamespace: "pid:[1]", startTicks: 1 },
+      [
+        "attempt 4 of w9 is left alone: its harness was started in another pid namespace, so whether it still runs cannot be seen from here",
+      ],
+    ],
+  ])("leaves the attempt of a harness %s alone", async (_, harness, told) => {
     const id = randomUUID();
     const pid = marked(id);
     const file = recorded(id, harness);
     expect(await settle()).toBeUndefined();
     expect([existsSync(file), isAlive(pid)]).toEqual([true, true]);
-    expect(said).toEqual([]);
+    expect(said).toEqual(told);
   });
 
-  test("removes the settings directory that is the attempt's own", async () => {
+  test("records together what two who settled it ended", async () => {
     const id = randomUUID();
-    const settings = join(dir, `jig-agy-settings-${id}`);
-    mkdirSync(settings);
-    writeFileSync(join(settings, "settings.json"), "{}");
-    recorded(id, RECYCLED, settings);
+    const directory = join(dir, `jig-agent-${id}`);
+    mkdirSync(directory);
+    const first = marked(id);
+    recorded(id, RECYCLED, directory);
     expect(await settle()).toBeUndefined();
-    expect(existsSync(settings)).toBe(false);
-    expect(endedOf(id)).toMatchObject({ pids: [], settingsDir: settings });
+    const second = marked(id);
+    recorded(id, RECYCLED, directory);
+    expect(await settle()).toBeUndefined();
+    recorded(id, RECYCLED, directory);
+    expect(await settle()).toBeUndefined();
+    expect(endedOf(id)).toMatchObject({ pids: [first, second], directory });
+  });
+
+  test("is refused where no attempt can be recorded", async () => {
+    chmodSync(attempts, 0o500);
+    try {
+      expect((await settle())?.reason).toBe(
+        `attempts cannot be recorded and looked up in ${attempts} (EACCES)`,
+      );
+    } finally {
+      chmodSync(attempts, 0o700);
+    }
+  });
+
+  test("records the processes it ended although the directory stays", async () => {
+    const id = randomUUID();
+    const pid = marked(id);
+    recorded(id, RECYCLED, join(dir, "somebody-elses"));
+    expect((await settle())?.reason).toContain("not the attempt's own");
+    expect(endedOf(id)).toMatchObject({ pids: [pid], directory: null });
+  });
+
+  test("removes the temporary directory that is the attempt's own", async () => {
+    const id = randomUUID();
+    const directory = join(dir, `jig-agent-${id}`);
+    // An agent can take the right to write from what it made.
+    const kept = join(directory, "git", "kept");
+    mkdirSync(join(kept, "below"), { recursive: true });
+    chmodSync(kept, 0o500);
+    recorded(id, RECYCLED, directory);
+    expect(await settle()).toBeUndefined();
+    expect(existsSync(directory)).toBe(false);
+    expect(endedOf(id)).toMatchObject({ pids: [], directory });
   });
 
   test("removes no directory another name leads to, and refuses", async () => {
     const id = randomUUID();
     const other = join(dir, "somebody-elses");
     mkdirSync(other);
-    const link = join(dir, `jig-agy-settings-${id}`);
+    const link = join(dir, `jig-agent-${id}`);
     symlinkSync(other, link);
     for (const [path, why] of [
       [other, "not the attempt's own"],
-      [`jig-agy-settings-${id}`, "not the attempt's own"],
+      [`jig-agent-${id}`, "not the attempt's own"],
       [link, "not a directory"],
     ] as const) {
       const file = recorded(id, RECYCLED, path);
@@ -170,13 +217,19 @@ describe.skipIf(process.platform !== "linux")("settling an attempt", () => {
     writeFileSync(stranger, readFileSync(file));
     expect((await settle())?.reason).toContain(stranger);
     expect([existsSync(file), isAlive(pid)]).toEqual([false, false]);
+    // Every record in the way is named, the first one as the refusal.
+    const another = join(attempts, "more.json");
+    writeFileSync(another, "{");
+    const refused = (await settle())?.reason ?? "";
+    const named = [refused, ...said.slice(1)].join("\n");
+    expect(named).toContain(stranger);
+    expect(named).toContain(another);
   });
 
   test("a guard that ends early is told, and the attempt still ends", async () => {
     const guarded = guardedAttempt(
       attempts,
       { workId: "w9", attempt: 4 },
-      false,
       (line) => said.push(line),
     );
     if (!guarded.ok) throw new Defect(guarded.reason);
@@ -186,7 +239,7 @@ describe.skipIf(process.platform !== "linux")("settling an attempt", () => {
       workId: "w9",
       attempt: 4,
       harness: thisProcess(),
-      settingsDir: null,
+      directory: guarded.value.directory,
     });
     const [guard] = guardsOf(process.pid);
     expect(guard).toBeDefined();
@@ -211,11 +264,31 @@ describe.skipIf(process.platform !== "linux")("settling an attempt", () => {
 });
 
 test("a program is tied to the harness only where setpriv is", () => {
-  expect(dyingWithHarness("/bin/agent", ["-p"], "/nowhere/setpriv")).toBe(
-    undefined,
-  );
+  expect(dyingWithHarness("/bin/agent", ["-p"], "/nowhere/setpriv")).toEqual({
+    program: "/bin/agent",
+    args: ["-p"],
+    problem: expect.stringContaining("setpriv"),
+  });
   expect(dyingWithHarness("/bin/agent", ["-p"], process.execPath)).toEqual({
     program: process.execPath,
     args: ["--pdeathsig", "KILL", "--", "/bin/agent", "-p"],
   });
 });
+
+test.skipIf(process.platform !== "linux")(
+  "a program setpriv cannot start never started",
+  async () => {
+    const { program, args } = dyingWithHarness("/nowhere/agent", []);
+    const ran = Bun.spawnSync([program, ...args], { env: {}, stderr: "pipe" });
+    const end = {
+      code: ran.exitCode,
+      signal: null,
+      stdout: "",
+      stderr: ran.stderr.toString(),
+    };
+    expect(startFailureOf(end).failure).toBe("No such file or directory");
+    // A program's own exit code stays what it is.
+    expect(startFailureOf({ ...end, stderr: "no" }).failure).toBeUndefined();
+    expect(startFailureOf({ ...end, code: 1 }).failure).toBeUndefined();
+  },
+);

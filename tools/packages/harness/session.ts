@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
 import { ifThere } from "../../../packages/harness/src/proc.ts";
+import { swallow } from "../../../plugin/shared/errors.ts";
 import { isRecord } from "../../../plugin/shared/guards.ts";
 import { processAlive } from "../../../plugin/shared/orca-workspace/process-start.ts";
 import { Defect } from "../../../plugin/shared/outcome.ts";
@@ -203,7 +204,7 @@ export function newAttempt(suite: Suite, name: string): Attempt {
       workspaceRef: "worktrees/w7-a3",
       outputDir: "artifacts/w7-a3",
       procedure: "resolve-conflicts",
-      model: "gpt-6-codex",
+      model: "claude-sonnet-5-5",
       effort: "high",
       deadlineAtMs: Temporal.Now.instant().epochMilliseconds + 60_000,
       ...execution,
@@ -250,13 +251,15 @@ export function newAttempt(suite: Suite, name: string): Attempt {
   };
 }
 
-/** Codex's closing line, with the tokens of one model. */
+/** Claude Code's result, with the tokens of one model. */
 export const USAGE_LINE = `${JSON.stringify({
-  type: "turn.completed",
-  usage: {
-    input_tokens: 120,
-    output_tokens: 30,
-    cached_input_tokens: 7,
+  type: "result",
+  modelUsage: {
+    "claude-sonnet-5-5": {
+      inputTokens: 120,
+      outputTokens: 30,
+      cacheReadInputTokens: 7,
+    },
   },
 })}\n`;
 
@@ -280,18 +283,59 @@ export const conflictPlan = (edit: Fields = {}): Fields => ({
 export function planAgent(suite: Suite, plan: Fields): void {
   writeFileSync(join(suite.agentDir, "plan.json"), JSON.stringify(plan));
   writeFileSync(join(suite.agentDir, "log.jsonl"), "");
-  writeFileSync(join(suite.agentDir, "pids"), "");
+  suite.model.plan = JSON.stringify(plan);
+  suite.model.log.length = 0;
 }
 
-/** The process id of every agent started since the agent was last planned. */
-export const agentPids = (suite: Suite): number[] =>
-  readFileSync(join(suite.agentDir, "pids"), "utf8")
-    .split("\n")
-    .filter((line) => line !== "")
-    .map(Number);
+/** What a process was started with, or nothing when it is gone or another user's. */
+function startedWith(pid: string, what: "cmdline" | "environ"): string {
+  try {
+    return readFileSync(`/proc/${pid}/${what}`, "latin1");
+  } catch (error) {
+    swallow(error, "no process, one that has ended since, or another user's");
+    return "";
+  }
+}
+
+const processes = (): string[] =>
+  readdirSync("/proc").filter((name) => /^\d+$/.test(name));
+
+/**
+ * Every process of an isolated attempt, by this host's own numbers: an agent
+ * sees others. They carry the suite's model and an attempt's mark.
+ */
+export const isolatedProcesses = (suite: Suite): string[] =>
+  processes().filter((pid) => {
+    const env = startedWith(pid, "environ");
+    return (
+      env.includes(`ANTHROPIC_BASE_URL=${suite.model.url}\0`) &&
+      env.includes("JIG_WORKER_ATTEMPT=")
+    );
+  });
+
+/** Let the stand-in finish its plan without signalling the surrounding sandbox. */
+export function signalIsolatedAgent(suite: Suite): void {
+  const pid = isolatedProcesses(suite).find(
+    (each) =>
+      startedWith(each, "cmdline").split("\0")[0] === suite.isolatedAgent,
+  );
+  if (pid === undefined) throw new Defect("the isolated agent did not start");
+  process.kill(Number(pid), "SIGTERM");
+}
+
+/** Whether the process that was asked to sleep exactly so long is still there. */
+export const isSleeping = (sleep: unknown): boolean =>
+  processes().some((pid) =>
+    startedWith(pid, "cmdline").includes(`\0${sleep}\0`),
+  );
 
 /** What the suite's agent wrote down since it was last planned. */
-export const agentLog = (suite: Suite): Fields[] =>
+export const agentLog = (suite: Suite): Fields[] => [
+  ...suite.model.log,
+  ...fileLog(suite),
+];
+
+const fileLog = (suite: Suite): Fields[] =>
   readFileSync(join(suite.agentDir, "log.jsonl"), "utf8")
     .split("\n")
     .filter((line) => line !== "")

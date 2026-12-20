@@ -1,7 +1,8 @@
-// What a harness killed by force leaves, with the real program: the agent, its
-// child and the process that left its group are ended by the parent-death
-// signal and the attempt's guard, and what outlives both is ended by the next
-// start before it takes an order, or that start is refused.
+// What a harness killed by force leaves, with the real program: the isolated
+// agent and everything in its isolation, a process outside it that carries the
+// attempt's mark, and the attempt's temporary directory. The parent-death
+// signal and the attempt's guard end them, and what outlives both is ended by
+// the next start before it takes an order, or that start is refused.
 import {
   afterAll,
   afterEach,
@@ -22,15 +23,17 @@ import {
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { isRecord } from "../../../plugin/shared/guards.ts";
+import { skipsIsolation } from "./isolated-host.ts";
 import {
   agentEvent,
   agentLog,
-  agentPids,
   conflictPlan,
   Dispatcher,
   guardsOf,
   handshake,
   isAlive,
+  isolatedProcesses,
+  isSleeping,
   message,
   newAttempt,
   planAgent,
@@ -65,15 +68,16 @@ const kill = (pid: number): void => {
   }
 };
 
-describe.skipIf(process.platform !== "linux")("a killed harness", () => {
+describe.skipIf(skipsIsolation("a killed harness"))("a killed harness", () => {
   let suite: Suite;
   let installed: Home;
   let attempts: string;
   let sessions: Dispatcher[] = [];
-  let started: number[] = [];
+  let strays: number[] = [];
+  let directories: string[] = [];
 
   beforeAll(async () => {
-    suite = await startSuite();
+    suite = await startSuite({ managed: true });
     const home = await installInto(suite, "leftovers");
     expectSpawnExit(home.ran, 0, "jig install");
     installed = home;
@@ -81,23 +85,20 @@ describe.skipIf(process.platform !== "linux")("a killed harness", () => {
   }, SLOW);
   afterAll(() => suite?.stop());
   beforeEach(() => {
-    declare(suite.forge, "unmanaged");
+    declare(suite.forge, "managed");
     planAgent(suite, conflictPlan());
   });
   afterEach(async () => {
-    for (const pid of [...started, ...agentPids(suite), ...leftPids()])
-      kill(pid);
     for (const session of sessions) await session.killed();
+    for (const pid of [...strays, ...isolatedProcesses(suite).map(Number)])
+      kill(pid);
     sessions = [];
-    started = [];
-    rmSync(attempts, { recursive: true, force: true });
+    strays = [];
+    for (const dir of [...directories, attempts])
+      rmSync(dir, { recursive: true, force: true });
+    directories = [];
   });
 
-  /** Every process the agent wrote down: itself, its child and the one that left its group. */
-  const leftPids = (): number[] =>
-    agentLog(suite).flatMap(({ pid, child }) =>
-      [pid, child].filter((value) => typeof value === "number"),
-    );
   const jsonIn = (dir: string): Record<string, unknown>[] =>
     existsSync(dir)
       ? readdirSync(dir)
@@ -107,8 +108,6 @@ describe.skipIf(process.platform !== "linux")("a killed harness", () => {
       : [];
   const underWay = () => jsonIn(attempts);
   const ended = () => jsonIn(join(attempts, "ended"));
-  const isGone = (pids: readonly number[]) => () =>
-    pids.every((pid) => !isAlive(pid));
 
   const open = (name: string) => {
     const attempt = newAttempt(suite, name);
@@ -116,31 +115,45 @@ describe.skipIf(process.platform !== "linux")("a killed harness", () => {
     sessions.push(session);
     return { attempt, session };
   };
-  /** A managed attempt whose agent ignores the polite signal and left a process outside its group. */
-  const stubborn = async (name: string, plan: Record<string, unknown> = {}) => {
+  const shakeHands = async (session: Dispatcher): Promise<void> => {
+    await session.send(handshake(installed, true));
+    expect((await session.next())?.payload.ready).toBe(true);
+  };
+  /**
+   * A managed attempt whose agent ignores the polite signal, left a process
+   * outside its group, and has a stray: a process outside the isolation with
+   * the attempt's mark, which never had a parent-death signal.
+   */
+  const stubborn = async (name: string) => {
     planAgent(suite, {
       ...conflictPlan(),
       stays: "until killed",
-      leaves: "a marked process",
-      ...plan,
+      leaves: "an unmarked process",
     });
     const { attempt, session } = open(name);
-    await session.send(handshake(installed, true));
-    expect((await session.next())?.kind).toBe("harness.handshake");
+    await shakeHands(session);
     await session.send(attempt.order());
-    const staying = await agentEvent(suite, "staying");
-    const agent = Number(agentLog(suite)[0]?.pid);
-    const left = Number((await agentEvent(suite, "left")).pid);
-    const pids = [agent, Number(staying.child), left];
-    started.push(...pids);
-    expect(pids.map(isAlive)).toEqual([true, true, true]);
-    return { session, agent, pids };
+    await agentEvent(suite, "staying");
+    const sleeps = agentLog(suite).flatMap(({ sleep }) => sleep ?? []);
+    expect(sleeps).toHaveLength(2);
+    const [record] = underWay();
+    const directory = String(record?.directory);
+    const stray = Bun.spawn(["/bin/sleep", "60"], {
+      env: { JIG_WORKER_ATTEMPT: String(record?.mark) },
+    }).pid;
+    strays.push(stray);
+    directories.push(directory);
+    const isAgentThere = () =>
+      isolatedProcesses(suite).length > 0 || sleeps.some(isSleeping);
+    expect([isAgentThere(), isAlive(stray)]).toEqual([true, true]);
+    expect(existsSync(join(directory, "git"))).toBe(true);
+    return { session, stray, directory, isAgentThere };
   };
   const killGuard = async (session: Dispatcher): Promise<void> => {
     const guards = guardsOf(session.pid);
     expect(guards).toHaveLength(1);
     guards.forEach(kill);
-    expect(await soon(isGone(guards))).toBe(true);
+    expect(await soon(() => !guards.some(isAlive))).toBe(true);
   };
   /** Sends an order to a session that shook hands, and takes it to a proposal. */
   const propose = async ({ attempt, session }: ReturnType<typeof open>) => {
@@ -159,36 +172,21 @@ describe.skipIf(process.platform !== "linux")("a killed harness", () => {
   };
 
   test(
-    "takes the agent, its child and the process that left its group with it",
+    "takes the agent, what it started and its temporary directory with it",
     async () => {
-      const { session, pids } = await stubborn("killed");
+      const { session, stray, directory, isAgentThere } =
+        await stubborn("killed");
       await session.killed();
-      expect(await soon(isGone(pids))).toBe(true);
+      expect(await soon(() => !isAgentThere() && !isAlive(stray))).toBe(true);
       expect(await soon(() => underWay().length === 0)).toBe(true);
+      expect(existsSync(directory)).toBe(false);
       const [entry, ...more] = ended();
       expect(more).toEqual([]);
       expect(entry).toMatchObject({
         schema: "jig-harness-ended-attempt/v1",
-        workId: "w7",
-        attempt: 3,
-        by: "guard",
-        settingsDir: null,
+        ...{ workId: "w7", attempt: 3, by: "guard", directory },
+        pids: expect.arrayContaining([stray]),
       });
-      expect(entry?.pids).toEqual(expect.arrayContaining(pids));
-    },
-    SLOW,
-  );
-
-  test(
-    "is stood in for by the guard when the agent has no parent-death signal",
-    async () => {
-      const { session, pids } = await stubborn("guard-alone", {
-        outlivesHarness: true,
-      });
-      await session.killed();
-      expect(await soon(isGone(pids))).toBe(true);
-      expect(await soon(() => underWay().length === 0)).toBe(true);
-      expect(ended()).toMatchObject([{ by: "guard" }]);
     },
     SLOW,
   );
@@ -196,10 +194,10 @@ describe.skipIf(process.platform !== "linux")("a killed harness", () => {
   test(
     "takes the agent with it when its guard is gone too",
     async () => {
-      const { session, agent } = await stubborn("signal-alone");
+      const { session, isAgentThere } = await stubborn("signal-alone");
       await killGuard(session);
       await session.killed();
-      expect(await soon(isGone([agent]))).toBe(true);
+      expect(await soon(() => !isAgentThere())).toBe(true);
       expect(underWay()).toHaveLength(1);
     },
     SLOW,
@@ -208,31 +206,27 @@ describe.skipIf(process.platform !== "linux")("a killed harness", () => {
   test(
     "has its leftovers ended and recorded by the next start, which then works",
     async () => {
-      const { session, pids } = await stubborn("outlived", {
-        outlivesHarness: true,
-      });
+      const { session, stray, directory, isAgentThere } =
+        await stubborn("outlived");
       await killGuard(session);
       await session.killed();
-      expect(pids.map(isAlive)).toEqual([true, true, true]);
+      expect(await soon(() => !isAgentThere())).toBe(true);
+      expect([isAlive(stray), existsSync(directory)]).toEqual([true, true]);
 
       planAgent(suite, conflictPlan());
       const next = open("after-the-outlived");
-      await next.session.send(handshake(installed, true));
-      const answer = await next.session.next();
-      expect(pids.map(isAlive)).toEqual([false, false, false]);
-      expect(answer?.payload.ready).toBe(true);
+      await shakeHands(next.session);
+      expect([isAlive(stray), existsSync(directory)]).toEqual([false, false]);
       expect(underWay()).toEqual([]);
-      const [entry] = ended();
-      expect(entry).toMatchObject({ workId: "w7", by: "next-start" });
-      expect(new Set(entry?.pids as number[])).toEqual(new Set(pids));
+      expect(ended()).toMatchObject([
+        { workId: "w7", by: "next-start", pids: [stray], directory },
+      ]);
 
       await propose(next);
       await next.session.close();
       const ran = await next.session.ended();
       expectSpawnExit(ran, 0, "the start after a killed harness");
-      expect(ran.stderr).toContain(
-        "ended 3 processes left by attempt 3 of w7\n",
-      );
+      expect(ran.stderr).toContain("ended 1 process left by attempt 3 of w7\n");
     },
     SLOW,
   );
@@ -240,13 +234,13 @@ describe.skipIf(process.platform !== "linux")("a killed harness", () => {
   test(
     "is told from one that still runs, whose attempt goes on",
     async () => {
-      const { pids } = await stubborn("under-way");
+      const { stray, directory, isAgentThere } = await stubborn("under-way");
       const other = open("beside-it");
-      await other.session.send(handshake(installed, true));
-      expect((await other.session.next())?.payload.ready).toBe(true);
+      await shakeHands(other.session);
       await other.session.close();
       expectSpawnExit(await other.session.ended(), 0, "a session beside it");
-      expect(pids.map(isAlive)).toEqual([true, true, true]);
+      expect([isAgentThere(), isAlive(stray)]).toEqual([true, true]);
+      expect(existsSync(directory)).toBe(true);
       expect([underWay().length, ended().length]).toEqual([1, 0]);
     },
     SLOW,
@@ -272,18 +266,19 @@ describe.skipIf(process.platform !== "linux")("a killed harness", () => {
     expect(agentLog(suite)).toEqual([]);
   });
 
-  test("leaves nothing to settle after an attempt that ended by itself", async () => {
-    const one = open("ordinary");
-    await one.session.send(handshake(installed, true));
-    await one.session.next();
-    await one.session.send(one.attempt.order());
-    const asked = await one.session.next();
-    expect(asked?.kind).toBe("worker.evidence.refresh");
-    // The agent ended, and the harness still runs.
-    expect([underWay(), ended()]).toEqual([[], []]);
-    expect(await soon(() => guardsOf(one.session.pid).length === 0)).toBe(true);
-    await one.session.close();
-    await one.session.ended();
-    expect([underWay(), ended()]).toEqual([[], []]);
-  });
+  test(
+    "leaves nothing to settle after an attempt that ended by itself",
+    async () => {
+      const one = open("ordinary");
+      await shakeHands(one.session);
+      await propose(one);
+      await one.session.close();
+      expectSpawnExit(await one.session.ended(), 0, "an ordinary attempt");
+      expect([underWay(), ended()]).toEqual([[], []]);
+      expect(await soon(() => guardsOf(one.session.pid).length === 0)).toBe(
+        true,
+      );
+    },
+    SLOW,
+  );
 });

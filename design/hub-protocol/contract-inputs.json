@@ -1,7 +1,7 @@
 {
   "$comment": "The contract input set: the reconciled inputs the shared contracts are generated from, with the decisions recorded beside them. Edit the decisions; `bun tools/design/verify-hub-freeze.ts --write` derives the digests, regressions, aggregate digest and version.",
-  "version": 16,
-  "aggregateDigest": "af352f55c109aa4a01cde6f5c4bfe2709d9a3719c698146ffc7de3e181e9e9f0",
+  "version": 18,
+  "aggregateDigest": "5bfe233295a3af04e5652e45ef83f01166c5859cea161e05699fce2daa04dec6",
   "inputs": [
     {
       "path": "design/hub-parity/cases",
@@ -26,7 +26,7 @@
     {
       "path": "design/hub-protocol/catalog-effects-and-extensions.md",
       "role": "catalog",
-      "sha256": "ba67ffb8f635b7b6db7d9c32743cab7802817de005eb07ae20768cb3e00f12c6"
+      "sha256": "1fef5cfae9608a5faa4eb4a0de95c20bc46db7484c2bf052a2cbdad812948651"
     },
     {
       "path": "design/hub-protocol/catalog-host-and-worker.md",
@@ -36,7 +36,7 @@
     {
       "path": "design/hub-protocol/catalog-identity-and-sources.md",
       "role": "catalog",
-      "sha256": "44c082c76763b09bfb9663a1e347b230798950be3e510a811f372d24994ffb4b"
+      "sha256": "d0475fbe52d0d7ba8c5f06151e9c21f70895d7c19ca3576c863c1ddedf2b557e"
     },
     {
       "path": "design/hub-protocol/catalog.md",
@@ -56,7 +56,7 @@
     {
       "path": "design/hub-protocol/ordering-and-recovery.md",
       "role": "recovery and admission rules",
-      "sha256": "a3cade43db4850668b542253897130b67d6961fb2e5973032ecb40b35bd2e792"
+      "sha256": "05e7e1aab52b7e8f462ead0b4e9ceeec022e7658da27dad7f7f63544321b3552"
     },
     {
       "path": "design/hub-protocol/page-admission-cases.json",
@@ -66,27 +66,27 @@
     {
       "path": "design/hub-protocol/schemas",
       "role": "schemas and operation registry",
-      "sha256": "a10ca844a7f6e015244ac790008e4118bf3498ebd8aa96deffc2ef9e7d48c18e"
+      "sha256": "421e6559edd14325fe70d0470c490732646653e1782a530ae4bb52462134e23e"
     },
     {
       "path": "design/hub-protocol/traces.md",
       "role": "examples",
-      "sha256": "3ccbf99e33495c9de675ea31a31536f473e96d097f2e6eceb7c61f6d33bc6278"
+      "sha256": "8b7abcdf381cfbf2ee00fdc415be7f95b73481f1ab0123e62040753e57692b47"
     },
     {
       "path": "design/hub-protocol/typebox-blueprint.md",
       "role": "generator blueprint",
-      "sha256": "a4a1afbef992f9ebd4aa2ec4c604ce0bcdc3672db5691ff368afc2db79b12b9e"
+      "sha256": "cbf64290424f7e0164973354f583310f51861078f4c8f63a6dbfed48545aecb1"
     },
     {
       "path": "design/hub-protocol/verification-matrix.md",
       "role": "verification matrix",
-      "sha256": "f080dcfd43a951ed754695562a17f6be5c7ecf90c8be60239e442a94d5e08de0"
+      "sha256": "452124939b85f1c8bf510ae503b653d1c9b86e198386aecb066ba1cc9e202968"
     },
     {
       "path": "design/hub-storage/README.md",
       "role": "event record families",
-      "sha256": "4b5963378cc5f5fc9954abd0d726c5cdbd1d9aa9b221ff007faff846c6b30d5b"
+      "sha256": "8d750ff1f17859ab4997dcd59683406e0672b21a33500ae8e7e761382d9e62d2"
     },
     {
       "path": "design/hub-storage/anchor.sql",

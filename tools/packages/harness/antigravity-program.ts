@@ -14,6 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import { MERGE } from "./session.ts";
 
 /** `object-restored` changes a byte and puts the size, mode and times back. */
@@ -31,6 +32,8 @@ export interface AgyFixturePlan {
   readonly stderr?: string;
   readonly exitCode?: number;
   readonly stays?: "until signalled" | "until killed";
+  /** Take back the parent-death signal this program was started with, so that it outlives a killed harness. */
+  readonly outlivesHarness?: boolean;
 }
 
 const STOP: NodeJS.Signals = "SIGTERM";
@@ -70,6 +73,17 @@ function writeFixtureFiles(outputDir: string, plan: AgyFixturePlan): void {
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, body);
   }
+}
+
+/** Linux's `prctl(PR_SET_PDEATHSIG, 0)`. */
+async function clearParentDeathSignal(): Promise<void> {
+  const { dlopen, FFIType } = await import("bun:ffi");
+  const { i32, u64 } = FFIType;
+  const libc = dlopen("libc.so.6", {
+    prctl: { args: [i32, u64, u64, u64, u64], returns: i32 },
+  });
+  const failed = libc.symbols.prctl(1, 0n, 0n, 0n, 0n);
+  if (failed !== 0) throw new Defect("the parent-death signal stays");
 }
 
 async function waitUntilSignalled(
@@ -173,6 +187,7 @@ async function runPrintMode(plan: AgyFixturePlan): Promise<number> {
   writeFixtureFiles(outputDir, plan);
   if (plan.touchGitMetadata !== undefined)
     touchGitMetadata(plan.touchGitMetadata);
+  if (plan.outlivesHarness === true) await clearParentDeathSignal();
   if (plan.stays !== undefined) await waitUntilSignalled(plan.stays, true);
   if (plan.stderr !== undefined) process.stderr.write(plan.stderr);
   if (plan.stdout !== undefined) process.stdout.write(plan.stdout);

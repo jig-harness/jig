@@ -22,6 +22,7 @@ import {
   PollStopped,
   reportDiagnostic,
 } from "./intake.ts";
+import type { GapLog } from "./gaps.ts";
 
 export type Cursor = string | null;
 export type Pending = {
@@ -29,6 +30,8 @@ export type Pending = {
   nextCursor: Cursor;
   done: boolean;
   gap: boolean;
+  /** The recorded gap this page was read for. */
+  repairOf?: string;
 };
 
 export interface Scan {
@@ -45,12 +48,12 @@ export interface Refusal {
   cursor: Cursor;
 }
 
-export interface Checkpoint {
+export interface Checkpoint extends GapLog {
   version: 1;
   target: string;
   cursor: Cursor;
+  /** The sync from this cursor has not reached the source's end. */
   incomplete: boolean;
-  gapInProgress: boolean;
   lastReadAtMs?: number;
   lastAcknowledgedAtMs?: number;
   lastCompletedAtMs?: number;
@@ -135,8 +138,66 @@ function validPending(value: unknown): boolean {
       isIntakeRequest(value.request) &&
       validCursor(value.nextCursor) &&
       typeof value.done === "boolean" &&
-      typeof value.gap === "boolean")
+      typeof value.gap === "boolean" &&
+      (value.repairOf === undefined || typeof value.repairOf === "string"))
   );
+}
+
+function validRange(value: unknown): value is Record<string, unknown> {
+  return (
+    record(value) &&
+    (value.reason === "missing-page" || value.reason === "incomplete-scan") &&
+    validCursor(value.from) &&
+    validCursor(value.to) &&
+    (value.from === null || value.from !== value.to) &&
+    value.recordedAtMs !== undefined &&
+    timestamp(value.recordedAtMs)
+  );
+}
+
+function validGap(value: unknown): boolean {
+  return (
+    validRange(value) &&
+    typeof value.id === "string" &&
+    timestamp(value.triedAtMs)
+  );
+}
+
+function validRepair(value: unknown): boolean {
+  return (
+    validRange(value) &&
+    typeof value.gapId === "string" &&
+    typeof value.repairedBy === "string" &&
+    (value.method === "range-read" || value.method === "complete-scan") &&
+    value.repairedAtMs !== undefined &&
+    timestamp(value.repairedAtMs)
+  );
+}
+
+function validGapLog({ gaps, repairs }: Record<string, unknown>): boolean {
+  return (
+    Array.isArray(gaps) &&
+    gaps.every(validGap) &&
+    Array.isArray(repairs) &&
+    repairs.every(validRepair)
+  );
+}
+
+/** A checkpoint once kept only that a gap was open. Nobody knows where it was,
+ * so everything up to the cursor has to be read again. */
+function withGapLog(value: unknown): unknown {
+  if (!record(value) || typeof value.gapInProgress !== "boolean") return value;
+  const { gapInProgress, ...kept } = value;
+  const { cursor, target, lastGapAtMs = 0 } = kept;
+  const scans = typeof target === "string" && target.endsWith('"inventory"]');
+  const gap = {
+    id: crypto.randomUUID(),
+    reason: scans ? "incomplete-scan" : "missing-page",
+    from: null,
+    to: scans ? null : cursor,
+    recordedAtMs: lastGapAtMs,
+  };
+  return { gaps: gapInProgress ? [gap] : [], repairs: [], ...kept };
 }
 
 function validCheckpoint(value: unknown, target: string): value is Checkpoint {
@@ -146,7 +207,7 @@ function validCheckpoint(value: unknown, target: string): value is Checkpoint {
     value.target === target &&
     validCursor(value.cursor) &&
     typeof value.incomplete === "boolean" &&
-    typeof value.gapInProgress === "boolean" &&
+    validGapLog(value) &&
     [
       value.lastReadAtMs,
       value.lastAcknowledgedAtMs,
@@ -232,7 +293,7 @@ function readCheckpoint(
 function parseCheckpoint(text: string, target: string): Checkpoint {
   let value: unknown;
   try {
-    value = JSON.parse(text);
+    value = withGapLog(JSON.parse(text));
   } catch (cause) {
     throw new PollStopped("invalid-checkpoint", {
       operation: "checkpoint-parse",
@@ -259,7 +320,8 @@ export function loadCheckpoint(
       target,
       cursor: null,
       incomplete: false,
-      gapInProgress: false,
+      gaps: [],
+      repairs: [],
     };
   return parseCheckpoint(readCheckpoint(fd, diagnostic), target);
 }

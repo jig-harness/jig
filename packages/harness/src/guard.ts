@@ -12,8 +12,7 @@ import {
   idOfFile,
   readAttempt,
   recordAttempt,
-  removeSettingsDir,
-  settingsDirOf,
+  removeDirectory,
 } from "./attempts.ts";
 import { SETTLE_MS, settleAttempt } from "./leftovers.ts";
 import {
@@ -24,7 +23,7 @@ import {
   markOf,
   newMark,
 } from "./marked.ts";
-import { ifThere } from "./proc.ts";
+import { ifThere, standingOf } from "./proc.ts";
 import {
   errorName,
   EXIT,
@@ -34,18 +33,33 @@ import {
   refuse,
 } from "./refusal.ts";
 import { selfCommand } from "./self.ts";
-import { now } from "./time.ts";
+import { now, pause } from "./time.ts";
 
 /** The internal command a guard runs as. */
 export const GUARD_COMMAND = "guard-attempt";
 
+/** How often a guard whose channel failed looks whether the harness is gone. */
+const LOOK_MS = 100;
+
+/** Waits until the harness of the attempt in `file` is gone, for a guard that can no longer be told. */
+async function untilGone(file: string): Promise<void> {
+  for (;;) {
+    const read = readAttempt(file);
+    if (!read.ok || read.value === undefined) return;
+    if (standingOf(read.value.harness) !== "running") return;
+    await pause(LOOK_MS);
+  }
+}
+
 /** Reads the channel until the harness is gone, and returns what it was told. */
-async function toldUntilAlone(): Promise<string> {
+async function toldUntilAlone(file: string): Promise<string> {
   let told = "";
   try {
     for await (const chunk of process.stdin) told += chunk;
-  } catch {
-    // A channel that fails is one nobody holds any more.
+  } catch (error) {
+    // Only the channel's end says that the harness is gone.
+    console.error(`the channel failed (${errorName(error)})`);
+    await untilGone(file);
   }
   return told;
 }
@@ -94,7 +108,7 @@ export async function guardAttempt(args: readonly string[]): Promise<number> {
   const [file = ""] = args;
   const id = idOfFile(file);
   if (id === undefined) return EXIT.malformed;
-  const agent = agentIn(await toldUntilAlone());
+  const agent = agentIn(await toldUntilAlone(file));
   const read = readAttempt(file);
   if (!read.ok) return standIn(file, markOf(id), read, agent);
   // The harness settled the attempt itself.
@@ -130,7 +144,9 @@ function startGuard(file: string, say: (line: string) => void): Outcome<Guard> {
       stdio: ["pipe", "ignore", "pipe"],
     });
     // One that did not start has no process number, which is read below.
-    guard.on("error", () => undefined);
+    guard.on("error", (error) =>
+      say(`the attempt's guard failed (${errorName(error)})`),
+    );
     if (guard.pid === undefined) return failed("it has no process");
     // A guard that is gone closes the pipe; the next start stands in for it.
     guard.stdin.on("error", () => undefined);
@@ -164,25 +180,25 @@ function startGuard(file: string, say: (line: string) => void): Outcome<Guard> {
 /** An attempt that is on record and guarded. */
 export interface GuardedAttempt {
   readonly mark: Mark;
-  /** Where the agent's temporary settings go, when its tool has any. */
-  readonly settingsDir: string | null;
+  /** Where the attempt's temporary files go; whoever needs it makes it. */
+  readonly directory: string;
   /** Tells the guard which process the agent is. */
   readonly started: (agent: Agent) => void;
   /**
-   * Removes the settings directory and the record, then lets the guard go.
+   * Removes the temporary directory and the record, then lets the guard go.
    * While something of the agent may be left, both stay, and the guard tries
    * again once the harness is gone.
    */
-  readonly end: (agent?: Agent) => void;
+  readonly end: () => void;
 }
 
-/** Removes the attempt's settings directory and then its record; false when one of them stays. */
+/** Removes the attempt's temporary directory and then its record; false when one of them stays. */
 function removeTraces(
   file: string,
-  record: Pick<AttemptRecord, "mark" | "settingsDir">,
+  record: Pick<AttemptRecord, "mark" | "directory">,
   say: (line: string) => void,
 ): boolean {
-  const removed = removeSettingsDir(record);
+  const removed = removeDirectory(record);
   if (!removed.ok) {
     say(removed.reason);
     return false;
@@ -202,7 +218,6 @@ function removeTraces(
 export function guardedAttempt(
   dir: string,
   order: { readonly workId: string; readonly attempt: number },
-  hasSettings: boolean,
   say: (line: string) => void,
 ): Outcome<GuardedAttempt> {
   if (process.platform !== "linux")
@@ -212,30 +227,27 @@ export function guardedAttempt(
     );
   const mark = newMark();
   const id = markId(mark);
-  const settingsDir = hasSettings ? settingsDirOf(mark) : null;
   const file = attemptFile(dir, id);
-  const recorded = recordAttempt(file, {
-    mark: id,
-    workId: order.workId,
-    attempt: order.attempt,
-    settingsDir,
-  });
-  if (recorded !== undefined) return recorded;
+  const recorded = recordAttempt(file, mark, order);
+  if (!recorded.ok) return recorded;
+  const { directory } = recorded.value;
   const guard = startGuard(file, say);
   if (!guard.ok) {
     rmSync(file, { force: true });
     return guard;
   }
   const { tell, release } = guard.value;
+  let agent: Agent | undefined;
   return ok({
     mark,
-    settingsDir,
-    started: ({ pid }) => {
-      if (pid !== undefined) tell(pid);
+    directory,
+    started: (it) => {
+      agent = it;
+      if (it.pid !== undefined) tell(it.pid);
     },
-    end: (agent) => {
+    end: () => {
       if (agent?.isCleared() === false) return;
-      if (removeTraces(file, { mark: id, settingsDir }, say)) release();
+      if (removeTraces(file, { mark: id, directory }, say)) release();
     },
   });
 }

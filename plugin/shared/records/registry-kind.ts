@@ -11,8 +11,9 @@ export interface RecordKind {
   readonly name: string;
   readonly medium: Medium;
   /**
-   * The plugin file, from `plugin/`, that writes it; for a kind written
-   * outside Jig (`foreign`), the one that reads it.
+   * The file that writes it, from `plugin/`, or, written `harness:<path>`,
+   * from the standalone harness's source; for a kind written outside Jig
+   * (`foreign`), the one that reads it.
    */
   readonly owner: string;
   /** Who writes a kind Jig only reads: another tool, or a person. */

@@ -5,6 +5,7 @@
 // a link at any step, so a concurrent change of an intermediate directory
 // cannot redirect a read; a platform without that walk refuses.
 import {
+  chmodSync,
   closeSync,
   constants,
   existsSync,
@@ -15,6 +16,7 @@ import {
   readdirSync,
   readSync,
   realpathSync,
+  rmSync,
   type Stats,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
@@ -26,6 +28,32 @@ import {
   refuse,
 } from "./refusal.ts";
 import { isWithin } from "./trusted-file.ts";
+
+/** Removes a directory an agent wrote in, restoring access where the agent removed it; throws when it stays. */
+export function removeWritten(directory: string): void {
+  const remove = (): void =>
+    rmSync(directory, { recursive: true, force: true });
+  const restore = (dir: string): void => {
+    chmodSync(dir, 0o700);
+    for (const entry of readdirSync(dir, { withFileTypes: true }))
+      if (entry.isDirectory()) restore(join(dir, entry.name));
+  };
+  try {
+    remove();
+  } catch {
+    restore(directory);
+    remove();
+  }
+}
+
+/** Removes a directory owned by a finished attempt, and says so when it stays. */
+export function removeAttemptDirectory(directory: string): void {
+  try {
+    removeWritten(directory);
+  } catch (error) {
+    console.error(`jig: ${directory} was not removed (${errorName(error)})`);
+  }
+}
 
 const RELATIVE = /^(?!.*\.\.)[A-Za-z0-9._-][A-Za-z0-9._/-]{0,255}$/;
 
