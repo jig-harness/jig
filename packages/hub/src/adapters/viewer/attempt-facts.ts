@@ -26,6 +26,7 @@ export const isPublished = ({ attempt }: WorkItem): boolean =>
 export const awaitsApproval = (work: WorkItem, nowMs: number): boolean =>
   isLive(work, nowMs) &&
   work.attempt?.publication?.state === "waiting" &&
+  !work.attempt.publication.approvedBy &&
   work.controls.length === 0;
 
 /** An attempt that was asked to stop is stopped only once it is over: its host
@@ -82,13 +83,23 @@ function resultText(work: WorkItem): string[] {
   const { attempt } = work;
   if (!attempt?.publication) return [];
   const { number, publication } = attempt;
+  const approval = publication.approvedBy
+    ? [
+        `Approved by ${publication.approvedBy.actor} at ${time(publication.approvedBy.atMs)}.`,
+      ]
+    : [];
   if (publication.state === "opened")
     return [
+      ...approval,
       `Attempt ${number} opened draft pull request #${publication.pullNumber}.`,
     ];
   if (work.controls.length) return [];
   if (publication.state === "publishing")
-    return [`The host is publishing the result of attempt ${number}.`];
+    return [
+      ...approval,
+      `The host is publishing the result of attempt ${number}.`,
+    ];
+  if (approval.length) return [...approval, "Waiting for its host to publish."];
   return [
     `Attempt ${number} waits for the owner's approval.`,
     `In its host's dispatcher folder, \`proposals\` shows it and this publishes it: \`${DISPATCHER} approve ${publication.approvalId} --state <dir>\`.`,
@@ -122,6 +133,8 @@ export function attemptText(
   const { number, terminal, leaseExpiresAtMs, publication } = attempt;
   if (terminal !== null) return endText(work, number, terminal, hostVisible);
   const lease = hostVisible ? ` at ${time(leaseExpiresAtMs)}` : "";
+  if (hostVisible && publication?.approvedBy && !work.controls.length)
+    return resultText(work);
   if (!isLive(work, nowMs))
     return [
       hostVisible && publication

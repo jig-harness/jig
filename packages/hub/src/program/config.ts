@@ -56,23 +56,35 @@ export function readConfig(
   return readSecrets(input as Record<string, unknown>, config);
 }
 
+function dashboardHosts(value: unknown): readonly string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 64 || !value.every(isId))
+    throw new ConfigurationError("Invalid dashboardApprovalHosts");
+  return value;
+}
+
 /** The fields that only some Hubs have, apart from those every Hub needs. */
 function splitFields(value: unknown) {
   if (!value || typeof value !== "object")
     throw new ConfigurationError("Missing or unknown configuration field");
   // A Hub that reads no source leaves the field out.
-  const { sources, ...input } = value as Record<string, unknown>;
+  const { sources, dashboardApprovalHosts, ...input } = value as Record<
+    string,
+    unknown
+  >;
   // Only a Hub that trusts a front needs the secret that proves it.
   const trustsFront = "authMode" in input && input.authMode !== "hub";
   return {
     sources: sources === undefined ? undefined : readSources(sources),
     input,
+    dashboardApprovalHosts: dashboardHosts(dashboardApprovalHosts),
     trustsFront,
   };
 }
 
 function readBase(value: unknown) {
-  const { sources, input, trustsFront } = splitFields(value);
+  const { sources, input, trustsFront, dashboardApprovalHosts } =
+    splitFields(value);
   exact(input, [
     ...(trustsFront ? ["frontSecretFile"] : []),
     "instanceId",
@@ -134,6 +146,7 @@ function readBase(value: unknown) {
     relayPath: path(input.relayPath),
     shutdownMs,
     sources,
+    dashboardApprovalHosts,
     server: {
       instanceId,
       authMode,

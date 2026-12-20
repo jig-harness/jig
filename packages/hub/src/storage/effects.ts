@@ -1,3 +1,4 @@
+import { publicationAllowsPush } from "./publication-decisions.ts";
 import {
   type EffectAdmittedReply,
   type EffectTarget,
@@ -306,7 +307,8 @@ function checkAdmissionTarget(
       !input.patchDigest ||
       input.patchDigest !== target.patchDigest ||
       input.patchDigest !== current.patch_digest ||
-      current.proposal === null)
+      current.proposal === null ||
+      !publicationAllowsPush(tx, current.proposal, target, input))
   )
     return conflict("proposal-mismatch");
   return undefined;
@@ -548,6 +550,11 @@ export function effectOperations(
             return replayReservation(checked.replay.outcome);
           const current = readyAttempt(tx, input);
           if (!current.ok) return current;
+          if (
+            isGitPushTarget(target) &&
+            !publicationAllowsPush(tx, current.attempt.proposal, target, input)
+          )
+            return conflict("proposal-mismatch");
           const expiresAtMs = Math.min(
             nowMs + 60_000,
             storedInteger(current.attempt.expires_ms, "lease expiry"),

@@ -42,6 +42,7 @@ import {
   recoverHubStorage,
 } from "../../packages/hub/src/storage/index.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
+import { publicationActions } from "../../packages/hub/src/viewer/publication-actions.ts";
 import { feedReads } from "../../packages/hub/src/viewer/feed-reads.ts";
 import {
   workReadHandlers,
@@ -107,6 +108,7 @@ export async function openHub(
   instanceId: string,
   options: {
     readonly seed?: string;
+    readonly dashboardApprovalHosts?: readonly string[];
     readonly signingKey?: KeyObject;
     readonly hostPackage?: string;
     readonly recovery?: Pick<HubRecoveryOptions, "log" | "coordinator">;
@@ -183,7 +185,18 @@ export async function openHub(
       now: scratch.clock.now,
     };
     const feed = feedReads(views);
-    const viewReads = { ...workReadHandlers(views), ...feed.handlers };
+    const viewReads = {
+      ...workReadHandlers(views),
+      ...feed.handlers,
+      ...(options.dashboardApprovalHosts
+        ? publicationActions({
+            ...views,
+            repositoryOf,
+            generation: config.instance.generation,
+            verifiedHosts: options.dashboardApprovalHosts,
+          })
+        : {}),
+    };
     const head = EMPTY_RECOVERY_CHECKPOINT;
     const started = await startHub({
       instanceId,

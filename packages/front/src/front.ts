@@ -51,6 +51,8 @@ const PASSED = [
   "content-length",
   "content-type",
   "origin",
+  "sec-ch-ua-mobile",
+  "user-agent",
   "traceparent",
   "x-jig-csrf",
   "x-jig-instance-id",

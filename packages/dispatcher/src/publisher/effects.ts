@@ -30,6 +30,7 @@ export type PublishEffect =
         readonly branch: string;
         readonly expectedHeadSha: null;
         readonly expectedNewHeadSha: string;
+        readonly publicationDecisionId?: string;
         readonly patchDigest: string;
         readonly bindingAuthorityGeneration: number;
       };

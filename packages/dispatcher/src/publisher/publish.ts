@@ -2,7 +2,10 @@
 // proposed and makes them one new branch and one draft pull request in the
 // claimed repository. The agent has none of this: not the token, not the
 // repository copy and no say in where the work goes.
-import type { WorkResultRequest } from "@jig/protocol/contract";
+import type {
+  WorkPublicationApprovedEvent,
+  WorkResultRequest,
+} from "@jig/protocol/contract";
 import { HubRefusal } from "../enrollment/failure.ts";
 import type {
   AppliedProof,
@@ -12,6 +15,7 @@ import type {
   PublisherEffects,
 } from "./effects.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
+import { previewOf } from "./dashboard-preview.ts";
 import { githubForge, type ShownPull } from "./forge.ts";
 import { gitRepository } from "./git.ts";
 import { PublicationProblem, Unanswered } from "./problem.ts";
@@ -46,6 +50,9 @@ export interface PublisherOptions {
   readonly effects: PublisherEffects;
   /** Give the hub a result. It answers a repeated one as it did the first. */
   readonly report: (result: WorkResult) => Promise<void>;
+  readonly dashboardDecision?: (
+    prepared: Prepared,
+  ) => WorkPublicationApprovedEvent | undefined;
   readonly now: () => number;
   /** Returns at once when `signal` ends. */
   readonly sleep: (ms: number, signal?: AbortSignal) => Promise<unknown>;
@@ -271,7 +278,7 @@ export function createPublisher(options: PublisherOptions) {
       title,
       seconds: Math.floor(preparedAtMs / 1_000),
     });
-    return publication.prepare({
+    const content = {
       workId: claim.workId,
       attempt: claim.attempt,
       repo,
@@ -285,7 +292,15 @@ export function createPublisher(options: PublisherOptions) {
       body,
       files: made.files,
       preparedAtMs,
-    });
+    };
+    if (!settings.dashboardApproval || !settings.approval)
+      return publication.prepare(content);
+    const [config, diff] = await Promise.all([
+      git.publicationPolicy(),
+      git.publicationDiff(baseSha, made.sha),
+    ]);
+    const preview = previewOf(content, config, diff);
+    return publication.prepare({ ...content, ...(preview ? { preview } : {}) });
   }
 
   /** What the remote shows of the push, if it shows that it happened. */
@@ -382,10 +397,30 @@ export function createPublisher(options: PublisherOptions) {
     throw person("The issue changed while the attempt worked on it");
   }
 
-  async function push(work: Work, prepared: Prepared) {
+  async function push(
+    work: Work,
+    prepared: Prepared,
+    publicationDecisionId?: string,
+  ) {
     const { request } = work;
     const { repo, branch, commit, patchDigest } = prepared;
-    const { git } = places(repo);
+    const { git, forge } = places(repo);
+    if (publicationDecisionId)
+      await work.pause.answered(async () => {
+        if ((await forge.defaultBranch()) !== prepared.baseBranch)
+          throw person(
+            "The default branch changed after the proposal was prepared",
+          );
+        await git.prepare(prepared.baseBranch, prepared.baseSha);
+        const config = await git.publicationPolicy();
+        if (
+          previewOf(prepared, config, prepared.preview?.diff)?.digest !==
+          prepared.preview?.digest
+        )
+          throw person(
+            "The protected files changed after the proposal was prepared",
+          );
+      });
     await carryOut(
       work,
       {
@@ -395,6 +430,7 @@ export function createPublisher(options: PublisherOptions) {
           branch,
           expectedHeadSha: null,
           expectedNewHeadSha: commit,
+          ...(publicationDecisionId ? { publicationDecisionId } : {}),
           patchDigest,
           bindingAuthorityGeneration: request.claim.authorityGeneration,
         },
@@ -459,10 +495,14 @@ export function createPublisher(options: PublisherOptions) {
 
   async function propose({ request, pause }: Work, prepared: Prepared) {
     const { claim, proposal } = request;
+    const preview =
+      settings.dashboardApproval && settings.approval
+        ? prepared.preview
+        : undefined;
     const result: WorkResult = {
       // The owner may turn the approval off while a proposal waits for it. That
       // is another report, and a key stands for one report.
-      idempotencyKey: `proposal:${prepared.id}${settings.approval ? "" : ":unasked"}`,
+      idempotencyKey: `proposal:${prepared.id}${preview ? ":dashboard" : settings.approval ? "" : ":unasked"}`,
       workId: claim.workId,
       attempt: claim.attempt,
       leaseId: claim.leaseId,
@@ -471,6 +511,7 @@ export function createPublisher(options: PublisherOptions) {
       evidenceRevision: claim.evidenceRevision,
       patchDigest: prepared.patchDigest,
       ...(settings.approval ? { approvalId: prepared.id } : {}),
+      ...(preview ? { publicationPreview: preview } : {}),
       artifactDigests: proposal.artifacts.map(
         ({ artifactId, kind, digest, sizeBytes }) => ({
           artifactId,
@@ -489,11 +530,26 @@ export function createPublisher(options: PublisherOptions) {
     await pause.answered(() => options.report(result));
   }
 
-  async function approved({ publication, pause }: Work, { id }: Prepared) {
+  async function approved({ publication, pause }: Work, prepared: Prepared) {
+    const { id, preview } = prepared;
     const cause = { for: "approval", reason: `approve ${id}` } as const;
-    while (settings.approval && !publication.approved(id))
+    while (settings.approval && !publication.approved(id)) {
+      const decision =
+        settings.dashboardApproval &&
+        preview &&
+        options.dashboardDecision?.(prepared);
+      if (
+        decision &&
+        decision.payload.approvalId === id &&
+        decision.payload.digest === preview.digest
+      ) {
+        pause.goOn();
+        return decision.id;
+      }
       await pause.wait(cause, "steady");
+    }
     pause.goOn();
+    return undefined;
   }
 
   async function carry(work: Work): Promise<Ended> {
@@ -507,8 +563,8 @@ export function createPublisher(options: PublisherOptions) {
       if (prepared.patchDigest !== request.proposal.patchDigest)
         throw person("The attempt already proposed another patch");
       await propose(work, prepared);
-      await approved(work, prepared);
-      await push(work, prepared);
+      const decision = await approved(work, prepared);
+      await push(work, prepared, decision);
       const pullRequest = await openPull(work, prepared);
       return { state: "published", pullRequest };
     } catch (error) {

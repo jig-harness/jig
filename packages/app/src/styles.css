@@ -501,3 +501,21 @@ pre.command-text { margin: 0; max-height: 320px; overflow: auto; overflow-wrap: 
   .relay-nav a[aria-current], .view-tabs a[aria-current] { outline: 1px solid Highlight; }
   .tag { border-color: CanvasText; }
 }
+
+.publication-review:empty {
+  display: none;
+}
+
+.publication-review {
+  padding: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.publication-text {
+  white-space: pre-wrap;
+}
+
+.publication-diff {
+  overflow: auto;
+  max-height: 28rem;
+}

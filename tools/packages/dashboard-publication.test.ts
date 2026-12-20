@@ -1,0 +1,374 @@
+import { strict as assert } from "node:assert";
+import { expect, test } from "bun:test";
+import { join } from "node:path";
+import { LiveViewer } from "../../packages/app/src/live-viewer.ts";
+import { ViewerProtocol } from "../../packages/app/src/protocol.ts";
+import { browser } from "../../packages/app/src/__tests__/binding.ts";
+import { createFront } from "../../packages/front/src/front.ts";
+import { hubEffects } from "../../packages/dispatcher/src/effects/hub.ts";
+import { openEffectJournal } from "../../packages/dispatcher/src/effects/journal.ts";
+import { effectLedger } from "../../packages/dispatcher/src/effects/ledger.ts";
+import { createPublisher } from "../../packages/dispatcher/src/publisher/publish.ts";
+import { digestOf } from "../../packages/dispatcher/src/publisher/proposal.ts";
+import { hubResults } from "../../packages/dispatcher/src/publisher/results.ts";
+import {
+  isHostBatchReply,
+  type PublicationDecideRequest,
+  type WorkPublicationApprovedEvent,
+} from "../../packages/protocol/src/contract/entry.ts";
+import { publicationPreviewBytes } from "../../packages/protocol/src/publication-preview.ts";
+import { eventually } from "./dispatcher-host-fixture.ts";
+import {
+  enrollmentScratch,
+  FRONT_SECRET,
+  openHub,
+  ORIGIN,
+} from "./hub-enrollment-fixture.ts";
+import {
+  claimedWork,
+  LEASE,
+  repositories,
+  WORK,
+} from "./hub-work-result-fixture.ts";
+import { ask, bearer, frame, terms } from "./hub-viewer-requests.ts";
+import { BRANCH, publisherScratch } from "./publisher-fixture.ts";
+
+const COMPUTER = "Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/150.0";
+const PHONE =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) Mobile Safari/605.1";
+
+async function openWorld() {
+  const scratch = enrollmentScratch();
+  const verified: string[] = [];
+  const hub = await openHub(scratch, "hub", {
+    repositories,
+    dashboardApprovalHosts: verified,
+  });
+  const host = await claimedWork(hub, scratch, `refs/heads/${BRANCH}`);
+  const enrollment = hub.hub.enrollments()[0];
+  assert(enrollment);
+  verified.push(enrollment.hostId);
+  await hub.admin.allowViewer(terms);
+  const unix = join(scratch.directory, "front.sock");
+  const front = createFront({
+    hubUrl: hub.listeners.feed.origin,
+    dashboardOrigin: ORIGIN,
+    secret: FRONT_SECRET,
+  });
+  await new Promise<void>((ready) => front.listen(unix, ready));
+  let origin = ORIGIN;
+  let agent = COMPUTER;
+  const viewer = new LiveViewer(
+    new ViewerProtocol(browser, (wire, headers, signal) => {
+      headers.set("Origin", origin);
+      headers.set("X-Forwarded-Host", new URL(ORIGIN).host);
+      headers.set("Tailscale-User-Login", "alice@example.com");
+      headers.set("User-Agent", agent);
+      return fetch(`http://localhost${wire.path}`, {
+        unix,
+        method: wire.method,
+        headers,
+        signal,
+        ...(wire.body === undefined ? {} : { body: wire.body }),
+      });
+    }),
+  );
+  viewer.setActive(true);
+  await eventually("viewer live", () => viewer.state.phase === "live");
+  const signal = new AbortController().signal;
+  return {
+    scratch,
+    hub,
+    host,
+    enrollment,
+    verified,
+    desktop: (desktop: boolean) => {
+      agent = desktop ? COMPUTER : PHONE;
+    },
+    sameOrigin: (same: boolean) => {
+      origin = same ? ORIGIN : "https://other.example.test";
+    },
+    waitForViewer: () =>
+      eventually(
+        "viewer reauthenticated",
+        () =>
+          viewer.state.phase === "live" && viewer.state.authority?.csrfToken,
+      ),
+    show: () => viewer.publication(WORK, signal),
+    decide: (payload: PublicationDecideRequest["payload"]) =>
+      viewer.change("work.publication.decide", payload, signal),
+    async approvals(cursor: string | null, enabled = true) {
+      const message = {
+        kind: "host.feed",
+        v: 1,
+        id: crypto.randomUUID(),
+        payload: {
+          cursor,
+          waitMs: 0,
+          ...(enabled ? { publicationEvents: true } : {}),
+        },
+      };
+      return (
+        await host.client.signed(
+          "/v1/feed",
+          message,
+          host.signer(),
+          isHostBatchReply,
+        )
+      ).payload;
+    },
+    async [Symbol.asyncDispose]() {
+      viewer.dispose();
+      front.closeAllConnections();
+      await new Promise((resolve) => front.close(resolve));
+      await hub[Symbol.asyncDispose]();
+      scratch[Symbol.dispose]();
+    },
+  };
+}
+
+test("Work accepts a desktop decision and the signed host feed leads to one exact push and draft", async () => {
+  await using world = await openWorld();
+  await using scratch = publisherScratch();
+  const { host, enrollment } = world;
+  const reported = Promise.withResolvers<void>();
+  const wake = Promise.withResolvers<void>();
+  const journal = openEffectJournal(
+    join(scratch.state, "effects.sqlite"),
+    join(scratch.state, "guard", "spent"),
+    {
+      instanceId: "hub",
+      hostId: enrollment.hostId,
+    },
+  );
+  const effects = effectLedger({
+    journal,
+    hub: hubEffects(host.client, host.signer),
+    identity: host.signer,
+    now: world.scratch.clock.now,
+    observe: async () => undefined,
+  });
+  let event: WorkPublicationApprovedEvent | undefined;
+  const report = hubResults(host.client, host.signer);
+  const publisher = createPublisher({
+    instanceId: "hub",
+    directory: join(scratch.state, "publisher"),
+    settings: scratch.settings({ dashboardApproval: true }),
+    effects,
+    now: world.scratch.clock.now,
+    sleep: () => wake.promise,
+    dashboardDecision: () => event,
+    async report(result) {
+      await report(result);
+      if (result.resultKind === "proposal") reported.resolve();
+    },
+  });
+  const publish = publisher.publish(
+    scratch.request(scratch.propose(scratch.patch())),
+  );
+  try {
+    await Promise.race([
+      reported.promise,
+      publish.then(() => {
+        throw new Error("Publisher ended before showing a proposal");
+      }),
+    ]);
+    const shown = await world.show();
+    const { preview } = shown;
+    assert(preview);
+    expect(preview).toMatchObject({
+      title: "Say two",
+      body: "It says two now.",
+      files: ["README.md"],
+    });
+    expect(preview.diff).toContain("+two");
+    expect(scratch.remote.branches()).toEqual(["main"]);
+    const approval = {
+      workId: WORK,
+      attempt: 1,
+      digest: preview.digest,
+      action: "approve",
+      idempotencyKey: "approve",
+      protectedFilesRead: true,
+    } as const;
+
+    world.sameOrigin(false);
+    await expect(world.decide(approval)).rejects.toMatchObject({
+      code: "csrf-failed",
+    });
+    world.sameOrigin(true);
+    await world.waitForViewer();
+    world.desktop(false);
+    await expect(world.decide(approval)).rejects.toMatchObject({
+      code: "effect-forbidden",
+    });
+    world.desktop(true);
+    await expect(
+      world.decide({ ...approval, digest: digestOf("old result") }),
+    ).rejects.toMatchObject({ code: "stale-revision" });
+
+    const [first, repeated] = await Promise.all([
+      world.decide(approval),
+      world.decide(approval),
+    ]);
+    expect(first.requestId).toBe(repeated.requestId);
+    expect(await world.show()).toMatchObject({
+      canApprove: false,
+      canWithdraw: true,
+      decision: { state: "approved" },
+    });
+    expect((await world.approvals(null, false)).events).toEqual([]);
+
+    const batch = await world.approvals(null);
+    expect(batch.events).toHaveLength(1);
+    expect((await world.approvals(batch.cursor)).events).toEqual([]);
+    const [received] = batch.events;
+    assert(received?.kind === "work.publication.approved");
+    event = received;
+    wake.resolve();
+    expect(await publish).toEqual({ state: "published", pullRequest: 41 });
+    expect(scratch.remote.show("rev-parse", BRANCH)).toBe(preview.commit);
+    expect(scratch.forge.pulls).toMatchObject([
+      { title: preview.title, body: preview.body, draft: true },
+    ]);
+    expect(await world.show()).toMatchObject({
+      canApprove: false,
+      canWithdraw: false,
+      decision: { state: "approved" },
+    });
+    await expect(
+      world.decide({ ...approval, idempotencyKey: "late" }),
+    ).rejects.toMatchObject({ code: "stale-revision" });
+    expect(scratch.forge.pulls).toHaveLength(1);
+  } finally {
+    scratch.stop.abort();
+    wake.resolve();
+    await publish.catch(() => undefined);
+  }
+}, 20_000);
+
+test("withdrawal, expiry, an unverified host and replacement leave no usable approval event", async () => {
+  await using world = await openWorld();
+  const content = {
+    commit: "a".repeat(40),
+    title: "Initial result",
+    body: "The result",
+    files: ["README.md"],
+    protectedFiles: [],
+    diff: "+line",
+  };
+  async function report(body: string) {
+    const preview = { ...content, body };
+    const digest = digestOf(publicationPreviewBytes(preview));
+    await world.host.report(
+      {
+        resultKind: "proposal",
+        outcome: "proposed",
+        idempotencyKey: `proposal-${body}`,
+        approvalId: "f".repeat(24),
+        patchDigest: digestOf("patch"),
+        publicationPreview: { ...preview, digest },
+      },
+      crypto.randomUUID(),
+    );
+    return {
+      workId: WORK,
+      attempt: 1,
+      digest,
+      action: "approve",
+      idempotencyKey: crypto.randomUUID(),
+    } as const;
+  }
+  const first = await report("original");
+  const current = await report("replacement");
+  const token = await world.hub.admin.issueToken({
+    viewer: terms.viewer,
+    tokenClass: "human-cli",
+    label: "Test",
+    lifetimeMs: 60_000,
+  });
+  const denied = await ask(
+    world.hub,
+    "feed",
+    "/feed/work/publication/decide",
+    bearer(token.token),
+    frame("work.publication.decide", current),
+  );
+  expect(denied.status).toBe(403);
+  await expect(world.decide(first)).rejects.toMatchObject({
+    code: "stale-revision",
+  });
+  world.verified.push("another-host");
+  const verified = world.verified.shift();
+  assert(verified);
+  await expect(world.decide(current)).rejects.toMatchObject({
+    code: "effect-forbidden",
+  });
+  world.verified.push(verified);
+  const approved = await world.decide(current);
+  const api = hubEffects(world.host.client, world.host.signer);
+  const effects = effectLedger({
+    journal: openEffectJournal(
+      join(world.scratch.directory, "effects.sqlite"),
+      join(world.scratch.directory, "spent"),
+      {
+        instanceId: "hub",
+        hostId: world.enrollment.hostId,
+      },
+    ),
+    hub: {
+      ...api,
+      async consume(request) {
+        await world.decide({
+          ...current,
+          idempotencyKey: "withdraw",
+          action: "withdraw",
+        });
+        return api.consume(request);
+      },
+    },
+    identity: world.host.signer,
+    now: world.scratch.clock.now,
+    observe: async () => undefined,
+  });
+  const refusal = await effects.perform(
+    {
+      workId: WORK,
+      attempt: 1,
+      leaseId: LEASE,
+      grantRevision: 1,
+      evidenceRevision: 1,
+    },
+    {
+      effectKind: "git.push",
+      target: {
+        repo: "sample/widgets",
+        branch: BRANCH,
+        expectedHeadSha: null,
+        expectedNewHeadSha: content.commit,
+        patchDigest: digestOf("patch"),
+        publicationDecisionId: approved.requestId,
+        bindingAuthorityGeneration: 1,
+      },
+    },
+    async () => {
+      throw new Error("The withdrawn push was handed over");
+    },
+  );
+  expect(refusal).toMatchObject({
+    state: "not-started",
+    code: "proposal-mismatch",
+  });
+  expect((await world.approvals(null)).events).toEqual([]);
+  expect(await world.show()).toMatchObject({
+    canApprove: true,
+    decision: { state: "withdrawn" },
+  });
+  await world.decide({ ...current, idempotencyKey: "approve-again" });
+  world.scratch.advance(3_600_001);
+  expect((await world.approvals(null)).events).toEqual([]);
+  expect(await world.show()).toMatchObject({
+    canApprove: true,
+    decision: { state: "expired" },
+  });
+});

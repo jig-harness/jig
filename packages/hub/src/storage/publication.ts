@@ -2,6 +2,7 @@
 // read from what its host reported and from the effects the Hub admitted.
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
+import { publicationStarted, proposalRecord } from "./publication-decisions.ts";
 import { parseStoredJson } from "./records.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
@@ -11,6 +12,10 @@ export type Publication =
   | { readonly state: "waiting"; readonly approvalId: string }
   | { readonly state: "publishing" }
   | { readonly state: "opened"; readonly pullNumber: number };
+
+export type PublicationWithApproval = Publication & {
+  readonly approvedBy?: { readonly actor: string; readonly atMs: number };
+};
 
 /** A pull request that an attempt's host opened for some work. */
 export interface OpenedPull {
@@ -40,14 +45,24 @@ export function publicationOf(
   workId: string,
   attempt: number,
   proposal: string | null,
-): Publication | undefined {
+  nowMs: number,
+  generation: number,
+): PublicationWithApproval | undefined {
   const opened = first<{ number: string | null }>(
     db,
     sql`SELECT ${NUMBER} AS number FROM effect AS e
       WHERE ${OPENED} AND e.work_id=${workId} AND e.attempt_no=${attempt}`,
   );
   const number = pullNumber(opened?.number ?? null);
-  if (number !== undefined) return { state: "opened", pullNumber: number };
+  const decision = proposalRecord(proposal)?.decision;
+  const approvedBy =
+    decision?.state === "approved" &&
+    ((decision.generation === generation && decision.expiresAtMs > nowMs) ||
+      publicationStarted(db, workId, attempt))
+      ? { approvedBy: { actor: decision.actor, atMs: decision.recordedAtMs } }
+      : {};
+  if (number !== undefined)
+    return { state: "opened", pullNumber: number, ...approvedBy };
   if (proposal === null) return undefined;
   const { approvalId } = parseStoredJson(proposal) as { approvalId?: unknown };
   // The host asks for the push only once its owner has approved.
@@ -57,8 +72,8 @@ export function publicationOf(
       AND attempt_no=${attempt} AND effect_kind='git.push' LIMIT 1`,
   );
   return !asked && typeof approvalId === "string" && APPROVAL.test(approvalId)
-    ? { state: "waiting", approvalId }
-    : { state: "publishing" };
+    ? { state: "waiting", approvalId, ...approvedBy }
+    : { state: "publishing", ...approvedBy };
 }
 
 /** The pull requests that attempts opened for this item, or the work for which

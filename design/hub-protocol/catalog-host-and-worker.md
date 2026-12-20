@@ -35,6 +35,15 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Limits, Timeouts & Retries:** Max 200 events/batch, max 1 MiB; normal empty reply is `200` success; full-jitter exponential backoff (`15s` base, `300s` cap) on transport error
 - **Coded failure modes:** `invalid-request`, `invalid-cursor`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `credential-suspended`, `instance-mismatch`, `stale-recovery-epoch`, `incarnation-fenced`, `grant-stale`, `cursor-expired`, `quarantine-active`, `recovery-paused`, `hub-busy`, `rate-limited`, `deadline-passed`, `internal-defect`
 
+A dispatcher that supports dashboard publication opts in with
+`publicationEvents: true`. `work.publication.approved` carries a durable
+decision's ID, work, attempt, local approval ID, preview digest and deadline
+only to its holding host. A separate position inside the opaque cursor
+keeps approval delivery independent of pending offers. Approval events are
+instructions to ask for a push using `publicationDecisionId`; the effect
+decision checks the approval again. Repeating an event cannot admit a second
+publication. A dispatcher must be upgraded before it opts in.
+
 ### `OP-HOST-02` — `host.ack` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
@@ -167,6 +176,13 @@ Persist these facts with the result under the same replay and
 historical-result rules. Apply [charge and check reconciliation](../hub-storage/evidence.md#folding-work-results)
 separately from work state. A conflicting report cannot reopen an
 attempt, satisfy a review requirement or authorize any effect.
+
+For dashboard review, a proposal with an `approvalId` may also carry
+`publicationPreview` from the publisher's prepared commit. The content digest
+covers the exact commit, title, body, file list, protected paths and bounded
+diff. The whole title, body and file list must fit. An unavailable or
+oversized diff is omitted. The host command remains available for a result
+without a preview.
 
 ### `OP-HOST-08` — `world.read` (`v: 1`)
 
