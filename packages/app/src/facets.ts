@@ -262,6 +262,7 @@ export function makeFacets(
   const count = h("span", "facet-count");
   const toggle = h("button", "button filter-toggle", icon("filters", 16));
   toggle.type = "button";
+  toggle.title = "Filters";
   toggle.append(h("span", "", "Filters"), count);
   toggle.setAttribute("aria-expanded", "false");
   toggle.setAttribute("aria-controls", "relay-filters");
