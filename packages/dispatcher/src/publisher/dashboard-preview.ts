@@ -26,8 +26,9 @@ function configuredProtection(text: string | undefined) {
     )
       return undefined;
     return patterns.map((pattern: string) => new Bun.Glob(pattern));
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
   }
 }
 

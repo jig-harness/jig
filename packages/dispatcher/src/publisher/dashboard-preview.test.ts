@@ -27,6 +27,9 @@ test("the approved digest binds the complete review, including the exact title a
   expect(
     previewOf({ ...draft, files: Array(51).fill(draft.files[0]) }, config, ""),
   ).toBeUndefined();
+  expect(previewOf(draft, "pull_requests: [", "")?.protectedFiles).toEqual(
+    draft.files.map(({ path }) => path),
+  );
   for (const cut of [{ title: "Fix \ud83d" }, { body: "Fix \ud83d" }])
     expect(previewOf({ ...draft, ...cut }, config, "")).toBeUndefined();
 });
