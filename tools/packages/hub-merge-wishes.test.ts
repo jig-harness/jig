@@ -82,6 +82,7 @@ async function keep(
     ref?: string;
     hold?: boolean;
     draft?: boolean;
+    closed?: boolean;
     behind?: boolean;
     wire?: Parameters<typeof readReadiness>;
   } = {},
@@ -99,6 +100,7 @@ async function keep(
     ref = "main",
     hold,
     draft,
+    closed,
     behind,
     wire,
   } = options;
@@ -152,6 +154,7 @@ async function keep(
         prNumber,
         headSha: head,
         baseSha: base,
+        state: closed ? "closed" : "open",
         isDraft: draft ?? false,
         unresolvedThreadCount: 0,
         pullLabels: hold ? ["jig:hold"] : [],
@@ -1334,6 +1337,7 @@ for (const [options, reason] of [
   [{ hold: true }, "hold"],
   [{ reviewer: "human" }, "changes-requested"],
   [{ draft: true }, "made-draft"],
+  [{ closed: true }, "pull-closed"],
   [{ ref: "release" }, "base-changed"],
 ] as const) {
   test(`a standing wish ends at ${reason}, even if the next read is ready`, async () => {
@@ -1501,3 +1505,92 @@ for (const state of [
     }
   });
 }
+
+test("a switch waits for an existing human gate and ends at a new one", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers, signed } = await configuredPublisher(scratch, hub);
+  const nowMs = scratch.clock.now();
+  const leaseId = "b".repeat(32);
+  const approvalId = "a".repeat(24);
+  storeWork(hub, (db) => {
+    db.run(
+      "INSERT INTO work_order VALUES ('work',?,'refs/heads/main',41,1,NULL,2,'{}')",
+      [PULL],
+    );
+    db.run(
+      `INSERT INTO attempt VALUES ('work',?,1,'host','boot',1,?,?,NULL,?,NULL,?)`,
+      [PULL, leaseId, nowMs + 60_000, JSON.stringify({ approvalId }), nowMs],
+    );
+  });
+  const requestId = await newWish(
+    hub,
+    headers,
+    "existing-human-gate",
+    "when-ready",
+  );
+  expect(await firstControl(hub, headers)).toMatchObject({
+    whenReady: "on",
+    waitsFor: ["human-gate", "jig-working"],
+  });
+  expect(await signed(publisherPoll)).toMatchObject({
+    payload: { step: "idle" },
+  });
+
+  scratch.advance(1);
+  expect(
+    await hub.hub.recordWorkResult({
+      hostId: "host",
+      id: "proposal-2",
+      authorityGeneration: 1,
+      nowMs: scratch.clock.now(),
+      result: {
+        workId: PULL,
+        attempt: 1,
+        leaseId,
+        idempotencyKey: "proposal-2",
+        resultKind: "proposal",
+        outcome: "proposed",
+        approvalId: "c".repeat(24),
+        evidenceRevision: 41,
+        completedAtMs: scratch.clock.now(),
+      },
+    }),
+  ).toMatchObject({ ok: true });
+  expect((await firstControl(hub, headers)).wish).toMatchObject({
+    requestId,
+    stage: "ended",
+    endReason: "human-gate",
+  });
+  expect(await signed(publisherPoll)).toMatchObject({
+    payload: { step: "idle" },
+  });
+});
+
+test("a Hub stop ends a standing wish as part of the stop decision", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers, signed } = await configuredPublisher(scratch, hub);
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), {
+    paths: ["src/widget.ts"],
+    behind: true,
+  });
+  await newWish(hub, headers, "stop-switch", "when-ready");
+  expect(
+    await hub.hub.recordWorkControl({
+      requestId: "stop-1",
+      revision: 1,
+      target: PULL,
+      action: "stop",
+      actor: "administrator",
+    }),
+  ).toMatchObject({ ok: true });
+  expect((await firstControl(hub, headers)).wish?.endReason).toBe("stop");
+  expect(await firstControl(hub, headers)).toMatchObject({
+    whenReady: "unavailable",
+  });
+  expect(await signed(publisherPoll)).toMatchObject({
+    payload: { step: "idle" },
+  });
+});

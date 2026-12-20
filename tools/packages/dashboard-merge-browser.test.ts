@@ -423,7 +423,7 @@ async function browserMerge(standing: boolean) {
     expect(writes).toHaveLength(1);
   } catch (error) {
     throw new Error(
-      `${calls.join("\n")}\n${await page.locator("body").innerText()}`,
+      `${calls.join("\n")}\n${await page.locator("body").textContent()}`,
       { cause: error },
     );
   } finally {

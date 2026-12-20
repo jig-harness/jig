@@ -1,4 +1,3 @@
-import { endWishesAtNewGate } from "./merge-wish-rows.ts";
 import { sql } from "drizzle-orm/sql";
 import {
   changed,
@@ -12,7 +11,7 @@ import {
   unchanged,
 } from "./connection.ts";
 import { foldWorkResult, type WorkResult } from "./measurement/report.ts";
-import { endHeldWishes } from "./merge-wish-rows.ts";
+import { endHeldWishes, endWishesAtNewGate } from "./merge-wish-rows.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { canonicalJson, decidedNow } from "./records.ts";
 import {
