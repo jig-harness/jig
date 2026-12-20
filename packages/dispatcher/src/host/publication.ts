@@ -9,7 +9,7 @@ import { createPublisher } from "../publisher/publish.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import { hubResults } from "../publisher/results.ts";
 import { readSettings, readToken } from "../publisher/settings.ts";
-import type { Finished, HostPorts, LaunchLedger } from "./attempt.ts";
+import type { Finished, HostPorts } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
 import type { HostHub } from "./hub.ts";
 import { pause } from "./lease.ts";
@@ -77,7 +77,7 @@ export function hostEffects(
   });
 
   return {
-    ledger: ledger as LaunchLedger,
+    ledger,
     refuses: ({ repo }) =>
       settings.repositories.includes(repo)
         ? undefined

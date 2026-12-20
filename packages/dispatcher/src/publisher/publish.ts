@@ -560,11 +560,17 @@ export function createPublisher(options: PublisherOptions) {
      * nobody any more, because an approval could not publish it. */
     over(attempt: AttemptRef) {
       const publication = publications.of(instanceId, attempt);
-      if (publication.prepared() && !publication.ended())
-        publication.end(
-          { state: "stopped", reason: "The attempt ended before it published" },
-          now(),
-        );
+      try {
+        if (!publication.prepared() || publication.ended()) return;
+      } catch (error) {
+        // A damaged record approves nothing either.
+        if (error instanceof PublicationProblem) return;
+        throw error;
+      }
+      publication.end(
+        { state: "stopped", reason: "The attempt ended before it published" },
+        now(),
+      );
     },
 
     /** What the destination shows of an effect the ledger handed over before

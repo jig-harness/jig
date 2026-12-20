@@ -616,9 +616,25 @@ jobs:
         run: |
           url=$(tools/packages/start-hub-postgres.sh)
           echo "url=$url" >> "$GITHUB_OUTPUT"
+      # The first run starts the dispatcher's own unit and an isolated agent.
+      # The runner's user has no login session, so lingering keeps a service
+      # manager running.
+      - name: Allow the dispatcher's unit and isolated agents
+        if: ${{ !cancelled() && steps.hub-postgres.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          bash .github/scripts/allow-bubblewrap-userns.sh
+          uid=$(id -u)
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl start "user@$uid.service"
+          {
+            echo "XDG_RUNTIME_DIR=/run/user/$uid"
+            echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
+          } >> "$GITHUB_ENV"
       - name: Run the installed Hub walkthrough on PostgreSQL
         if: ${{ !cancelled() && steps.hub-postgres.outcome == 'success' }}
         env:
+          JIG_REQUIRE_CONFINEMENT: "1"
           JIG_HUB_POSTGRES_TEST_URL: ${{ steps.hub-postgres.outputs.url }}
           JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
           JIG_SELECTION_AUDIT_PRODUCER: packages (linux)
@@ -627,14 +643,16 @@ jobs:
           : "${JIG_HUB_POSTGRES_TEST_URL:?the PostgreSQL setup step gave no URL}"
           set -o pipefail
           # The files provision this one database, so one runs after the other.
-          bun run test --parallel=1 ./tools/packages/hub-program.test.ts ./tools/packages/hub-sources-program.test.ts ./tools/packages/hub-dispatch-program.test.ts 2>&1 | tee "$RUNNER_TEMP/hub-program.out"
+          bun run test --parallel=1 ./tools/packages/hub-program.test.ts ./tools/packages/hub-sources-program.test.ts ./tools/packages/hub-dispatch-program.test.ts ./tools/packages/first-run.test.ts 2>&1 | tee "$RUNNER_TEMP/hub-program.out"
           # The other cases need no database and would pass if one of these
           # were skipped or renamed away.
           for walk in \
             "open Relay, try login and work, stop during a held request and restart" \
             "take signed deliveries on the installed Hub, read their items and hold what it cannot read" \
             "read the bound repository's work with the installed client and no host" \
-            "offer one issue to the enrolled host on the installed Hub, also after a restart"; do
+            "offer one issue to the enrolled host on the installed Hub, also after a restart" \
+            "take an issue from dispatch to one draft pull request, and then the next issue" \
+            "do nothing twice when the Hub, the dispatcher or the harness is killed"; do
             grep -qE "^\(pass\) $walk \[[0-9.]+ms\]$" "$RUNNER_TEMP/hub-program.out" \
               || { echo "::error::this PostgreSQL walkthrough did not run and pass: $walk"; exit 1; }
           done
