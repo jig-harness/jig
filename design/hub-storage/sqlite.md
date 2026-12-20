@@ -22,7 +22,8 @@ definitions. Refuse mismatches without attempting repair or downgrade.
 | 3 | Authority, inventory and recovery state | Add the [origin](origin.sql) table, which counts the commits of a run |
 | 4 | Authority, inventory, recovery state and origin | Add the [measurement](measurement.sql) tables, which hold what is left of trimmed evidence, how far the totals are stored and how far purges have come. Add the column `boundary` to `observation` and `charge`, which is null in the rows from before |
 | 5 | All of the above | Rebuild the `effect` table with its rows, so that a reservation that nobody consumed can be escalated and decided |
-| 6 | The same tables | Validate and reopen |
+| 6 | The same tables | Add [merge wishes](merge-wishes.sql) to the work partition |
+| 7 | All of the above | Validate and reopen |
 
 Apply all missing steps and stamp the current version in one transaction.
 On interruption roll back the definitions, identity and version together.
@@ -30,8 +31,8 @@ Each version step is preserved under [migrations](../../packages/hub/src/storage
 upgrade adds a new step and never edits an earlier one, so every supported
 predecessor keeps its baseline. The current schema inputs
 ([authority](authority.sql), [inventory](inventory.sql),
-[recovery state](recovery.sql), [origin](origin.sql) and
-[measurement](measurement.sql)) match the freshly migrated schema.
+[recovery state](recovery.sql), [origin](origin.sql),
+[measurement](measurement.sql) and [merge wishes](merge-wishes.sql)) match the freshly migrated schema.
 
 The [migration tests](../../tools/design/hub-sqlite.test.ts) build the
 version-1 image from the preserved [version-1 schema](fixtures/hub-v1.sql),

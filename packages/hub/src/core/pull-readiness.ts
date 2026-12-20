@@ -1,4 +1,4 @@
-// The merge judgment for one GitHub comparison and the default-branch policy
+// The merge judgment for one GitHub comparison and its base policy
 // read with it. Authority to send a merge is a separate decision.
 import type { ForgeObservation } from "@jig/protocol/contract";
 
@@ -23,7 +23,16 @@ export const MERGE_REASONS = [
 ] as const;
 export type MergeReason = (typeof MERGE_REASONS)[number];
 
+export interface MergeFileEvidence {
+  /** Complete for this comparison, including the old side of renames. */
+  readonly paths: readonly string[];
+  /** From the governed read of policy on the default branch. */
+  readonly protectedGlobs: readonly string[];
+  readonly checkRequired: boolean;
+}
+
 export interface MergePolicy {
+  readonly dashboardMerge?: Omit<MergeFileEvidence, "paths">;
   readonly revision: string | null;
   readonly requiredChecks: readonly string[];
   readonly reviewerApp: string | null;
@@ -58,6 +67,12 @@ export interface ReviewPoint {
 }
 
 export interface PullReadinessFacts {
+  /** Supplied only by a complete governed changed-file read. */
+  readonly changedFiles?: {
+    readonly headSha: string;
+    readonly baseSha: string;
+    readonly paths: readonly string[];
+  };
   /** Null when the read could not see all of them. */
   readonly points: readonly ReviewPoint[] | null;
   readonly policy: MergePolicy | null;
@@ -71,6 +86,7 @@ export interface PullReadinessFacts {
 }
 
 export interface PullJudgment {
+  readonly files?: MergeFileEvidence;
   readonly reasons: readonly MergeReason[];
   readonly checks: "queued" | "failed" | "passed" | null;
 }

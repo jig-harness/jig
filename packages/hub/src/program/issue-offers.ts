@@ -92,9 +92,10 @@ export function pickupTerms(
     readonly repo: string;
     readonly number: string;
     readonly baseSha: string;
+    readonly baseBranch: string;
   },
 ): OfferTerms {
-  const { offerId, watermark, repo, number, baseSha } = offer;
+  const { offerId, watermark, repo, number, baseSha, baseBranch } = offer;
   return {
     ...work,
     offerId,
@@ -105,7 +106,7 @@ export function pickupTerms(
     grantRevision,
     repo,
     actionKind: "pickup",
-    offered: { targetKind: "pickup", itemId: number, baseSha },
+    offered: { targetKind: "pickup", itemId: number, baseSha, baseBranch },
     lifetimeMs: OFFER_MS,
   };
 }

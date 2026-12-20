@@ -206,6 +206,31 @@ do_item:
       "area:work-batch": work-batch
       "area:modules": modules
 pull_requests:
+  merge:
+    protected_paths:
+      - ".github/**"
+      - "plugin/hooks/**"
+      - "hooks/**"
+      - "plugin/shared/orca-workspace/hooks.ts"
+      - "tools/orca/hooks.ts"
+      - "plugin/dispatch/**/*credential*.ts"
+      - "plugin/dispatch/**/*provider*.ts"
+      - "plugin/dispatch/**/*account*.ts"
+      - "plugin/dispatch/lib/machine-local.ts"
+      - "plugin/dispatch/**/merge-*.ts"
+      - "plugin/dispatch/lib/tick-merge.ts"
+      - "plugin/shared/**/*credential*.ts"
+      - "plugin/shared/outbound/github-app-jwt.ts"
+      - "plugin/shared/*config*.ts"
+      - "plugin/shared/agent-harness/**"
+      - "plugin/hub/**"
+      # Where the code named above lives since it left the plugin.
+      - "packages/hub/**"
+      - "packages/front/**"
+      - "packages/dispatcher/**"
+      - "packages/harness/src/shared/orca-workspace/hooks.ts"
+      - "packages/harness/src/shared/**/*config*.ts"
+      - "packages/harness/src/shared/**/*credential*.ts"
   # One pull request per change, with main as the default base. A person merges.
   stacking: none
   # The hosted-hub program's items branch from and open against its
