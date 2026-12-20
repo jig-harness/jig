@@ -1,10 +1,13 @@
 import { expect } from "bun:test";
+import { generateKeyPairSync, sign } from "node:crypto";
 import {
+  burnAttestationBytes,
   canonicalDigest,
   journalGenesis,
   journalLinkDigest,
   type JournalLinkFields,
 } from "../../packages/hub/src/storage/burn.ts";
+import type { LocalBurnAttestation } from "../../packages/protocol/src/contract/entry.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import * as storage from "../../packages/hub/src/storage/index.ts";
 import {
@@ -46,13 +49,20 @@ export function recoveryFixture() {
   };
 }
 
+/** `lifetimeMs` keeps the grant, offer and lease alive for a test that runs
+ * the Hub clock past the defaults. */
 export async function offerToRunner(
   hub: storage.RecoveredHubStorage,
   runner = host,
+  lifetimeMs?: number,
 ) {
   const accepted = { ok: true, changed: true } as const;
   expect(
-    await hub.recordDirectoryGrant({ ...grant, subject: runner.hostId }),
+    await hub.recordDirectoryGrant({
+      ...grant,
+      subject: runner.hostId,
+      ...(lifetimeMs === undefined ? {} : { expiresAtMs: lifetimeMs }),
+    }),
   ).toEqual(accepted);
   expect(
     await hub.applyDirectoryGrant({
@@ -83,7 +93,7 @@ export async function offerToRunner(
       evidenceRevision: 1,
       evaluation: 1,
       remaining: 1,
-      expiresAtMs: 500,
+      expiresAtMs: lifetimeMs ?? 500,
       targets: [branch, assignment],
       inputs: [input],
     }),
@@ -98,7 +108,7 @@ export async function offerToRunner(
     idempotencyKey: "claim",
     offerId: "offer",
     leaseId: "lease",
-    expiresAtMs: 900,
+    expiresAtMs: lifetimeMs ?? 900,
   };
 }
 
@@ -117,9 +127,21 @@ export const target = {
   bindingAuthorityGeneration: 1,
 } as const;
 
-export async function reserveLaunch(hub: storage.RecoveredHubStorage) {
-  const claim = await offerToRunner(hub, runner);
+export async function reserveLaunch(
+  hub: storage.RecoveredHubStorage,
+  lifetimeMs?: number,
+) {
+  const claim = await offerToRunner(hub, runner, lifetimeMs);
   expect(await hub.claimWork(claim)).toMatchObject({ ok: true, changed: true });
+  return await reserveClaimed(hub, claim, lifetimeMs);
+}
+
+/** Reserve the launch effect of a claimed work order. */
+export async function reserveClaimed(
+  hub: storage.RecoveredHubStorage,
+  claim: Awaited<ReturnType<typeof offerToRunner>>,
+  lifetimeMs?: number,
+) {
   const effect = {
     effectKind: "launch",
     workId: claim.workId,
@@ -135,7 +157,7 @@ export async function reserveLaunch(hub: storage.RecoveredHubStorage) {
       reservationId,
       effectDigest: canonicalDigest(effect),
       exclusiveTargets: [branch],
-      evidenceDeadlineAtMs: 890,
+      evidenceDeadlineAtMs: lifetimeMs === undefined ? 890 : lifetimeMs - 10,
     }),
   ).toMatchObject({ ok: true, changed: true });
   const pending = chainLink(1, journalGenesis(journal), "consume-pending");
@@ -167,6 +189,47 @@ export function chainLink(
     recordedAtMs: 200 + seq,
   };
   return { ...fields, entryDigest: journalLinkDigest(fields) };
+}
+
+export const key = generateKeyPairSync("ed25519");
+
+export type Link = ReturnType<typeof chainLink>;
+
+/** Attest that `chain` burns the invocation, seen from the `signed` tip. */
+export function attest(base: Link, burned: Link, chain: Link[], signed = base) {
+  const tip = chain.at(-1) ?? burned;
+  const fields: Omit<LocalBurnAttestation, "signature"> = {
+    kind: "local-burn-attestation",
+    ...journal,
+    reservationId: burned.reservationId,
+    invocationId: burned.invocationId,
+    baseAnchorSeq: base.seq,
+    baseAnchorDigest: base.entryDigest,
+    anchoredTipSeq: signed.seq,
+    anchoredTipDigest: signed.entryDigest,
+    journalSeq: burned.seq,
+    journalPrevDigest: burned.prevDigest,
+    checkpointKind: "os-monotonic-counter",
+    checkpointSeq: tip.seq,
+    checkpointTipDigest: tip.entryDigest,
+    chainProof: chain,
+    burnedAtMs: burned.recordedAtMs,
+  };
+  const signature = sign(null, burnAttestationBytes(fields), key.privateKey);
+  return { ...fields, signature: signature.toString("base64url") };
+}
+
+export function burnProof(pending: Link) {
+  const burned = chainLink(2, pending.entryDigest, "burned-unused");
+  return { burned, proof: attest(pending, burned, [burned]) };
+}
+
+export function consumeLink(
+  consume: Awaited<ReturnType<typeof reserveLaunch>>,
+) {
+  const link = consume.anchorExtension[0];
+  if (!link) throw new Error("Missing consume-pending link");
+  return link;
 }
 
 export type Fixture = ReturnType<typeof recoveryFixture>;
