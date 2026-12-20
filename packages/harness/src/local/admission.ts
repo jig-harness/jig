@@ -35,13 +35,17 @@ export interface Admission {
   readonly nowMs?: () => number;
 }
 
+/** What the verifiers of one run remember, so a second proof checks that no registry's history was rewritten after the first. */
+export type VerifierMemory = Map<string, SourceBindings>;
+
 /** The verifiers of the registries met so far, each made once so it reads a history once. */
 class Verifiers {
-  readonly #made = new Map<string, SourceBindings>();
+  readonly #made: VerifierMemory;
   readonly #admission: Admission;
 
-  constructor(admission: Admission) {
+  constructor(admission: Admission, made: VerifierMemory) {
     this.#admission = admission;
+    this.#made = made;
   }
 
   of(registry: ConfiguredRegistry): SourceBindings {
@@ -124,14 +128,18 @@ async function proven(
 
 /** The repository a pull request's head is in, or the refusal when it cannot be established, a deleted fork for one. */
 async function headOf(
-  { owner, name, pull }: Remote,
+  { owner, name, pull, maybePull }: Remote,
   where: string,
   { github, nowMs = now }: Admission,
-): Promise<Outcome<Remote>> {
+): Promise<Outcome<Remote | undefined>> {
+  const number = pull ?? maybePull;
   const answer = await github.get(
-    `repos/${owner}/${name}/pulls/${pull}`,
+    `repos/${owner}/${name}/pulls/${number}`,
     nowMs() + DISCOVERY_MS,
   );
+  // A number that is no pull request of a repository that was shown is an issue's.
+  if (maybePull !== undefined && !answer.ok && answer.isMissing)
+    return ok(undefined);
   const at = (...keys: string[]): unknown =>
     keys.reduce<unknown>(
       (value, key) => {
@@ -146,7 +154,7 @@ async function headOf(
     ? ok({ host: GITHUB, owner: login, name: headName })
     : unverified(
         where,
-        `the head repository of pull request ${pull} cannot be established${answer.ok ? " (its fork may be deleted)" : ` (${answer.reason})`}, so what it publishes to is unproven`,
+        `the head repository of pull request ${number} cannot be established${answer.ok ? " (its fork may be deleted)" : ` (${answer.reason})`}, so what it publishes to is unproven`,
       );
 }
 
@@ -158,13 +166,11 @@ async function alsoReached(
 ): Promise<Outcome<readonly Remote[]>> {
   const parent =
     found.parent === undefined ? [] : [{ host: GITHUB, ...found.parent }];
-  if (target.pull === undefined) return ok(parent);
-  const head = await headOf(
-    target,
-    `${nameOf(target)}#${target.pull}`,
-    admission,
-  );
-  return head.ok ? ok([head.value, ...parent]) : head;
+  const number = target.pull ?? target.maybePull;
+  if (number === undefined) return ok(parent);
+  const head = await headOf(target, `${nameOf(target)}#${number}`, admission);
+  if (!head.ok) return head;
+  return ok(head.value === undefined ? parent : [head.value, ...parent]);
 }
 
 const nameOf = ({ host, owner, name }: Remote): string =>
@@ -178,6 +184,7 @@ const nameOf = ({ host, owner, name }: Remote): string =>
 export async function provenTargets(
   targets: readonly Remote[],
   admit: () => Outcome<Admission>,
+  memory: VerifierMemory = new Map(),
 ): Promise<Outcome<readonly Repository[]>> {
   const foreign = targets.find(({ host }) => host !== GITHUB);
   if (foreign !== undefined)
@@ -187,28 +194,33 @@ export async function provenTargets(
     );
   const admission = admit();
   if (!admission.ok) return admission;
-  const verifiers = new Verifiers(admission.value);
+  const verifiers = new Verifiers(admission.value, memory);
   const left = new Map(
     targets.map((target) => [
-      `${nameOf(target)}#${target.pull ?? ""}`.toLowerCase(),
+      `${nameOf(target)}#${target.pull ?? ""}/${target.maybePull ?? ""}`.toLowerCase(),
       target,
     ]),
   );
-  const evidence: Repository[] = [];
+  const evidence = new Map<string, Repository>();
   // A map is walked in the order it was filled, entries added on the way included.
   for (const target of left.values()) {
     const where = nameOf(target);
-    const read = await proven(target, where, admission.value, verifiers);
+    // A repository is read and proven once, however many numbers name pull requests of it.
+    const known = evidence.get(where.toLowerCase());
+    const read =
+      known === undefined
+        ? await proven(target, where, admission.value, verifiers)
+        : ok(known);
     if (!read.ok) return read;
-    evidence.push(read.value);
+    evidence.set(where.toLowerCase(), read.value);
     const more = await alsoReached(target, read.value, admission.value);
     if (!more.ok) return more;
     for (const next of more.value) {
-      const key = `${nameOf(next)}#`.toLowerCase();
+      const key = `${nameOf(next)}#/`.toLowerCase();
       if (!left.has(key)) left.set(key, next);
     }
   }
-  return ok(evidence);
+  return ok([...evidence.values()]);
 }
 
 /** The refusal for the first repository that is not proven unmanaged, or nothing. */

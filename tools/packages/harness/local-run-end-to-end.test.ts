@@ -255,6 +255,31 @@ describe.skipIf(
       expect(isAlive(left?.pid)).toBe(false);
     });
 
+    test("answers an interrupt as it answers a terminate, so a nested run can end its own tool", async () => {
+      planAgent(suite, { stays: "until signalled" });
+      const child = Bun.spawn(
+        [installed.record().harness.path, "run", "--request"],
+        {
+          cwd: checkout,
+          env: homeEnv(suite, installed.home, {
+            GH_TOKEN: PERSON,
+            ...github.env,
+          }),
+          stdin: new Blob([`${JSON.stringify(request())}\n`]),
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      await agentEvent(suite, "staying");
+      child.kill("SIGINT");
+      await agentEvent(suite, "asked to end");
+      await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+    });
+
     test("leaves what a tool that ended by itself armed", async () => {
       planAgent(suite, { leaves: "a marked process" });
       // What the tool left holds its standard error, so none is read.

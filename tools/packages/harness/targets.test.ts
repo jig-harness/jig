@@ -7,7 +7,13 @@ const HOST = "forge.example";
 const named = (...args: string[]): string | string[] => {
   const targets = argumentTargets(args, [HOST], [HOST, "github.com"]);
   return targets.ok
-    ? targets.value.map(({ host, owner, name }) => `${host}/${owner}/${name}`)
+    ? [
+        ...new Set(
+          targets.value.map(
+            ({ host, owner, name }) => `${host}/${owner}/${name}`,
+          ),
+        ),
+      ]
     : targets.code;
 };
 

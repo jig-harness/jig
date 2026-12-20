@@ -229,7 +229,12 @@ describe("a whole run", () => {
     write(dir, "person/jig.yaml", `clones:\n  acme/other: ${clone}\n`);
     expect(asked(dir, ["acme/other#5"])).toEqual({
       ok: true,
-      value: [APP, on("other"), on("other", "me")],
+      value: [
+        APP,
+        on("other"),
+        { ...on("other"), maybePull: 5 },
+        on("other", "me"),
+      ],
     });
     expect(asked(dir)).toEqual({ ok: true, value: [APP] });
   });

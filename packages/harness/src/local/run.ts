@@ -49,7 +49,11 @@ import {
 import { takeStdout } from "../stdout.ts";
 import { now } from "../time.ts";
 import { TOOL_IDS, TOOLS, type ToolId } from "../tools.ts";
-import { type Admission, provenTargets } from "./admission.ts";
+import {
+  type Admission,
+  provenTargets,
+  type VerifierMemory,
+} from "./admission.ts";
 import {
   GITHUB,
   GITHUB_API,
@@ -203,9 +207,11 @@ async function targetsProblem(
       env,
     });
   const admit = () => admissionFor(installed, place, env, signal);
+  // One memory for both proofs, so the second sees a registry rewritten after the first.
+  const memory: VerifierMemory = new Map();
   const before = seen();
   if (!before.ok) return before;
-  const proof = await provenTargets(before.value, admit);
+  const proof = await provenTargets(before.value, admit, memory);
   if (!proof.ok) return proof;
   // The proof took its time; what it was made for must still be what is there.
   const after = seen();
@@ -216,7 +222,7 @@ async function targetsProblem(
       "what this run writes to changed while it was being proven; start it again",
     );
   // Immediately before the tool starts, everything is proven again on fresh reads; what GitHub says now must be what it said.
-  const again = await provenTargets(after.value, admit);
+  const again = await provenTargets(after.value, admit, memory);
   if (!again.ok) return again;
   if (!Bun.deepEquals(again.value, proof.value))
     return refuse(
@@ -360,7 +366,8 @@ function runTool(
       // In the person's terminal the interrupt reached the tool as well.
       if (interactive && stopped === "SIGINT")
         stop(CANCELLED, undefined, INTERRUPT_GRACE_MS);
-      else stop(CANCELLED, stopped, STOP_GRACE_MS);
+      // Headless, every stop asks the tool to end the way a terminate does, which a tool and a run it started in turn both answer; an interrupt is often ignored.
+      else stop(CANCELLED, interactive ? stopped : "SIGTERM", STOP_GRACE_MS);
     }
     for (const name of STOPS) process.on(name, onStop);
     const deadline = deadlineOf(run, isRequest);

@@ -19,7 +19,7 @@ import {
   type Remote,
   workingTrees,
 } from "./remotes.ts";
-import { argumentTargets } from "./targets.ts";
+import { argumentTargets, bareNumbers } from "./targets.ts";
 import { settingsProblem } from "./tool-settings.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -79,6 +79,8 @@ export function runTargets({
   const root = consumerRoot(cwd, env);
   const named = argumentTargets(args, hostsOf(own.value), [GITHUB]);
   if (!named.ok) return named;
+  const numbers = bareNumbers(args);
+  if (!numbers.ok) return numbers;
   const clones = clonesOf(named.value, root, env);
   if (!clones.ok) return clones;
   const trees: string[] = [];
@@ -89,7 +91,14 @@ export function runTargets({
   }
   const problem = settingsProblem(settings?.([...new Set(trees)], env) ?? []);
   if (problem !== undefined) return problem;
-  const targets = [...own.value, ...named.value];
+  // A number on its own may be a pull request of the checkout's repository, whose head may be elsewhere.
+  const targets = [
+    ...own.value,
+    ...named.value,
+    ...own.value.flatMap((remote) =>
+      numbers.value.map((maybePull) => ({ ...remote, maybePull })),
+    ),
+  ];
   // What names a place for the checkout does not follow the work into a clone.
   const { JIG_CONSUMER_ROOT: _, JIG_OVERLAY: __, ...elsewhere } = env;
   // The skills read the configuration of the checkout itself as well as of the root a variable names.
