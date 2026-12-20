@@ -323,14 +323,16 @@ function stepById(id: string): Step {
 
 /** The check step, which has no id. */
 const checkStep = (): Step => {
-  const step = steps().find((s) => s.run?.includes("scripts/check.ts"));
+  const step = steps().find((s) =>
+    s.run?.includes("skills/changelog/check.ts"),
+  );
   if (!step) throw new Error("action.yml has no check step");
   return step;
 };
 
 /** The whole-changelog check's step, which has no id. */
 const lintStep = (): Step => {
-  const step = steps().find((s) => s.run?.includes("scripts/lint.ts"));
+  const step = steps().find((s) => s.run?.includes("skills/changelog/lint.ts"));
   if (!step) throw new Error("action.yml has no lint step");
   return step;
 };

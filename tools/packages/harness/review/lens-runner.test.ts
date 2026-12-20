@@ -65,7 +65,7 @@ test("a selected lens's brief holds the lens, the diff, the touched files and th
     readFileSync(
       resolve(
         import.meta.dir,
-        "../../../../plugin/skills/review/lenses/jig.swallowed-failure.md",
+        "../../../../plugin/shared/review-lenses/lenses/jig.swallowed-failure.md",
       ),
       "utf8",
     ).trimEnd(),

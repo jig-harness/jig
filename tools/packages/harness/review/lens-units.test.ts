@@ -41,7 +41,7 @@ import {
 
 const seedFile = resolve(
   import.meta.dir,
-  "../../../../plugin/skills/review/lenses/jig.swallowed-failure.md",
+  "../../../../plugin/shared/review-lenses/lenses/jig.swallowed-failure.md",
 );
 const seed = parseLens(readFileSync(seedFile, "utf8"), seedFile, "seed");
 

@@ -51,10 +51,8 @@ describe("list-unresolved-threads.ts", () => {
       scriptArgv(
         join(
           SCRIPTS,
-          "..",
-          "..",
-          "resolve-review-comments",
-          "scripts",
+          "../../../..",
+          "packages/harness/src/skills/resolve-review-comments",
           "list-unresolved-threads.ts",
         ),
         "999",
@@ -169,10 +167,8 @@ describe("list-unresolved-threads.ts", () => {
       scriptArgv(
         join(
           SCRIPTS,
-          "..",
-          "..",
-          "resolve-review-comments",
-          "scripts",
+          "../../../..",
+          "packages/harness/src/skills/resolve-review-comments",
           "list-unresolved-threads.ts",
         ),
         "999",
@@ -223,10 +219,8 @@ describe("list-unresolved-threads.ts", () => {
       scriptArgv(
         join(
           SCRIPTS,
-          "..",
-          "..",
-          "resolve-review-comments",
-          "scripts",
+          "../../../..",
+          "packages/harness/src/skills/resolve-review-comments",
           "list-unresolved-threads.ts",
         ),
         "999",
@@ -290,10 +284,8 @@ describe("list-unresolved-threads.ts", () => {
       scriptArgv(
         join(
           SCRIPTS,
-          "..",
-          "..",
-          "resolve-review-comments",
-          "scripts",
+          "../../../..",
+          "packages/harness/src/skills/resolve-review-comments",
           "list-unresolved-threads.ts",
         ),
         "999",

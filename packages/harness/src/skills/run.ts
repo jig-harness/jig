@@ -17,7 +17,10 @@ const SKILLS: Readonly<Record<string, () => Promise<Scripts>>> = {
     (await import("./resolve-conflicts/scripts.ts")).SCRIPTS,
   "resolve-review-comments": async () =>
     (await import("./resolve-review-comments/scripts.ts")).SCRIPTS,
-  review: async () => (await import("./review/scripts.ts")).SCRIPTS,
+  review: async () => ({
+    ...(await import("./review/scripts.ts")).SCRIPTS,
+    ...(await import("./base-snapshot.ts")).SCRIPTS,
+  }),
   "review-reflections": async () =>
     (await import("./review-reflections/scripts.ts")).SCRIPTS,
 };

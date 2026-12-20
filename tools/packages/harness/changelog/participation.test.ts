@@ -70,7 +70,7 @@ const probe = (name: string): string =>
   name === "resolve-conflicts"
     ? "skill changelog convert"
     : name === "followup"
-      ? "skill changelog status"
+      ? "skill changelog tag --json"
       : "skill changelog check";
 
 describe("asksFirst", () => {

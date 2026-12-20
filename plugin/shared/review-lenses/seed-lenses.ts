@@ -3,7 +3,7 @@
  * The seed lenses the `review` skill ships, held as text: the standalone
  * harness runs where the plugin's files are not on disk.
  */
-import swallowedFailure from "../../skills/review/lenses/jig.swallowed-failure.md" with {
+import swallowedFailure from "./lenses/jig.swallowed-failure.md" with {
   type: "text",
 };
 import { Defect } from "../errors.ts";
@@ -11,7 +11,7 @@ import { type Lens, parseLens } from "./lens-file.ts";
 
 /** Each seed lens by its file's path in the plugin. */
 const SEEDS: Readonly<Record<string, string>> = {
-  "skills/review/lenses/jig.swallowed-failure.md": swallowedFailure,
+  "shared/review-lenses/lenses/jig.swallowed-failure.md": swallowedFailure,
 };
 
 /** Every seed lens, in name order. */

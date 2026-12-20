@@ -1591,11 +1591,20 @@ function pluginFiles(): ReadonlySet<string> {
   return pluginList;
 }
 
+/**
+ * Whether the plugin owns a path the evidence says is its own: one of its
+ * files, or a script of a skill whose scripts the standalone harness holds,
+ * which nothing in the plugin lists.
+ */
+const isPlugins = (path: string): boolean =>
+  resolvePath(path, pluginFiles()) !== undefined ||
+  /^(?:skills\/[a-z-]+\/)?scripts\/[\w./-]+\.ts$/.test(path);
+
 /** What is wrong with one cited path at the commit, or null. */
 function pathWarning(p: EvidencePath, tree: CommitTree): string | null {
   const file = resolvePath(p.path, tree.files);
   if (file === undefined && resolvePath(p.path, tree.folders) === undefined)
-    return p.plugin && resolvePath(p.path, pluginFiles()) !== undefined
+    return p.plugin && isPlugins(p.path)
       ? null
       : `${p.token} is not in commit ${tree.short}`;
   const last = p.end ?? p.line;

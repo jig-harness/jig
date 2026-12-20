@@ -43,7 +43,7 @@ repository is still measured before it may block (below).
 ### The lens file
 
 Each lens is one Markdown file with frontmatter. The plugin ships the seed
-lenses in `plugin/skills/review/lenses/<name>.md`; a repository keeps its own
+lenses in `plugin/shared/review-lenses/lenses/<name>.md`; a repository keeps its own
 in the same format, in the directory its configuration names. The file is the
 lens contract M7 refers to: `review` reads it, and so can a repository's
 [shadow reviewer](../GLOSSARY.md), so a lens is written once.
@@ -99,7 +99,7 @@ registry, its test layout) by pointing at the repository's instruction
 files, never as a value written into the lens.
 
 A reviewer outside the plugin, such as a shadow reviewer in CI, reads a seed
-lens from Jig at a release tag (`plugin/skills/review/lenses/<name>.md` at
+lens from Jig at a release tag (`plugin/shared/review-lenses/lenses/<name>.md` at
 `v<version>`) and runs the selection script on its own, which prints its
 result as JSON for that purpose.
 
@@ -409,7 +409,7 @@ record names the measurement, so a person sees which runner produced it.
 Selection is tested in CI like any script. Whether a lens finds what it
 should is not a CI test, because it needs a model run. Each lens therefore
 ships with constructed [eval fixtures](../GLOSSARY.md) in
-`plugin/skills/review/lenses/fixtures/<name>/`: a diff it must flag and a
+`plugin/shared/review-lenses/lenses/fixtures/<name>/`: a diff it must flag and a
 diff from its *Not a finding* list it must stay quiet on. They are written
 for the lens rather than pinned from a repository's history, so they prove
 the lens reads its own instructions, not that it catches a real miss; a

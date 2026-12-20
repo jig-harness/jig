@@ -136,10 +136,7 @@ test("--json gives each lens's id, version, source, file, decision, reason and m
     id: "jig.swallowed-failure",
     version: 1,
     source: "seed",
-    file: resolve(
-      import.meta.dir,
-      "../../../../plugin/skills/review/lenses/jig.swallowed-failure.md",
-    ),
+    file: "shared/review-lenses/lenses/jig.swallowed-failure.md",
     runs: true,
     reason: "src/a.py:2 added line matches \\bexcept\\b",
     match: {
