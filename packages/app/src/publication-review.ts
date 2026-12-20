@@ -110,6 +110,10 @@ function problem(error: unknown) {
   return diagnostic(error, "The Hub could not confirm the decision.");
 }
 
+/** How long an item stays chosen before its result is asked for: the keyboard
+ * passes many on its way to one. */
+const STEADY_MS = 150;
+
 export class PublicationReview {
   readonly root = h("section", "publication-review");
   readonly #viewer: LiveViewer;
@@ -141,7 +145,11 @@ export class PublicationReview {
     this.#key = key;
     if (available) {
       this.#session = new AbortController();
-      void this.#load(workId, this.#session.signal);
+      const { signal } = this.#session;
+      this.#timer = setTimeout(
+        () => void this.#load(workId, signal),
+        STEADY_MS,
+      );
     }
   }
 

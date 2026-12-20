@@ -13,6 +13,7 @@ import {
   unchanged,
 } from "./connection.ts";
 import { foldWorkResult, type WorkResult } from "./measurement/report.ts";
+import { endHeldWishes } from "./merge-wish-rows.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { publicationStarted, proposalRecord } from "./publication-record.ts";
 import { canonicalJson, decidedNow } from "./records.ts";
@@ -130,9 +131,11 @@ function closeAttempt(
   tx.run(sql`UPDATE work_order SET evaluation=evaluation+1,next_due=${nowMs}
     WHERE p='work' AND work_id=${workId}`);
   // Only a person can decide what follows a refusal, and a release ends the hold.
-  if (outcome === "refused")
+  if (outcome === "refused") {
     tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments)
       VALUES ('work',${`refused:${opId}`},${workId},'hold','hub',1,'{}')`);
+    endHeldWishes(tx, workId, "hold");
+  }
 }
 
 function checkResult({ result }: HostWorkResult) {

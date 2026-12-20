@@ -16,6 +16,7 @@ export const viewerPart3 = {
       "check-failed",
       "threads",
       "approval",
+      "review",
       "conflict",
       "behind-base",
       "dependency",
@@ -236,6 +237,7 @@ export const viewerPart3 = {
       payload: Type.Object(
         {
           items: Type.Array(Type.Ref("#/$defs/mergeControl"), { maxItems: 50 }),
+          truncated: Type.Optional(Type.Literal(true)),
           grantRevision: Type.Ref("common.schema.json#/$defs/posSeq"),
           grantExpiresAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
           serverTimeMs: Type.Ref("common.schema.json#/$defs/epochMs"),

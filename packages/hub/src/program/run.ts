@@ -182,6 +182,7 @@ async function serve(
     ...(sources?.github ? { repositoryOf } : {}),
     githubPickupLabel: issueSource?.pickupLabel,
     offeredTarget: authority.offeredTarget,
+    merge: { repositories },
   };
   const identity = await createHubIdentity(identityOptions);
   const hostOffers = hostFeed(identityOptions);

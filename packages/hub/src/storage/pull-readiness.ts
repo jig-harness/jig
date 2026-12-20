@@ -11,7 +11,11 @@ import { first, type Queries, readQuery } from "./connection.ts";
 import { decidedNow } from "./records.ts";
 import { APPROVAL_FAMILY } from "./source-facts.ts";
 import { readRow } from "./source-row.ts";
-import { openedPullEffect, openedPullNumber } from "./publication.ts";
+import {
+  matchesOpeningBase,
+  openedPullEffect,
+  openedPullNumber,
+} from "./publication.ts";
 import { settlePull, unsettledMerge } from "./pull-settlement.ts";
 import { appendEvent, decidingRevision, latestEvent } from "./source-events.ts";
 import { pullItem } from "./source-facts.ts";
@@ -23,6 +27,14 @@ import type {
 
 const FAMILY = "pull-readiness";
 const FRESH_MS = 120_000;
+
+const generationOf = (db: Queries) =>
+  Number(
+    first<{ generation: bigint }>(
+      db,
+      sql`SELECT generation FROM instance_root WHERE singleton=1`,
+    )?.generation ?? 0,
+  );
 
 export function recordPullReadiness(
   db: Queries,
@@ -38,11 +50,17 @@ export function recordPullReadiness(
   const read = reads[0];
   if (!pullReadiness || read?.kind !== "forge") return;
   const pull = read.observation;
+  const sameBase = matchesOpeningBase(
+    db,
+    { partition, item: target },
+    pull.approvalEvidence?.baseRef,
+  );
   const { observedAtMs, headSha, baseSha } = pull;
   const row = readRow(db, partition, target);
   const history = row?.families[APPROVAL_FAMILY];
   const comparison = row?.families.comparison;
   const complete =
+    sameBase &&
     coverage === "complete" &&
     Boolean(headSha && baseSha) &&
     history?.coverage === "complete" &&
@@ -62,12 +80,18 @@ export function recordPullReadiness(
     binding: target,
     occurredAtMs: observedAtMs,
     body: {
+      authorityGeneration: generationOf(db),
       evidenceRevision: decidingRevision(db, partition),
       expiresAtMs,
       facts: pullReadiness,
+      headSha,
+      baseRef: pull.approvalEvidence?.baseRef,
       verdict,
     },
   });
+  // Keep the changed comparison so a merge wish can end even if the pull
+  // is later retargeted back. Only a merge into the recorded base can settle.
+  if (!sameBase) return withholdPullReadiness(db, { partition, target });
   db.run(sql`UPDATE source_item SET readiness_expires=${current ? expiresAtMs : null}
     WHERE p=${partition} AND item=${target}`);
   const ref = { partition, item: target };
@@ -114,12 +138,19 @@ function recordedVerdict(
   const last = lastRead(db, item, nowMs);
   if (!last) return undefined;
   const { event, isCurrent } = last;
-  const { verdict } = event.body;
-  if (!isCurrent || !verdict || typeof verdict !== "object")
+  const { verdict, expiresAtMs } = event.body;
+  if (
+    !isCurrent ||
+    event.body.authorityGeneration !== generationOf(db) ||
+    item.readinessExpiresAtMs !== expiresAtMs ||
+    !verdict ||
+    typeof verdict !== "object"
+  )
     return { reasons: ["evidence"], checks: null };
   const { reasons, checks } = verdict as PullJudgment;
   return {
     checkedAtMs: event.occurredAtMs,
+    ...fileFacts(event.body.facts, item),
     reasons: Array.isArray(reasons)
       ? MERGE_REASONS.filter((reason) => reasons.includes(reason))
       : ["evidence"],
@@ -128,6 +159,50 @@ function recordedVerdict(
         ? checks
         : null,
   };
+}
+
+function fileFacts(
+  value: unknown,
+  item: SourceItemView,
+): Pick<PullJudgment, "changedFiles" | "files"> {
+  const facts = value as PullReadinessFacts | undefined;
+  const policy = facts?.policy;
+  const changed = facts?.changedFiles;
+  if (
+    !changed ||
+    changed.headSha !== item.headSha ||
+    changed.baseSha !== item.baseSha ||
+    !Array.isArray(changed.paths)
+  )
+    return {};
+  const dashboard = policy?.dashboardMerge;
+  return {
+    changedFiles: changed,
+    ...(dashboard ? { files: { ...dashboard, paths: changed.paths } } : {}),
+  };
+}
+
+/** The first read after `since` that saw another head or base branch, or a hold
+ * label. It stays on record, so undoing the change does not undo the answer. */
+export function comparisonEnd(
+  db: Queries,
+  { partition, item }: Pick<SourceItemView, "partition" | "item">,
+  since: { evidenceRevision: number; headSha: string; baseRef: string },
+): "head-moved" | "base-changed" | "hold" | undefined {
+  const { evidenceRevision, headSha, baseRef } = since;
+  return (
+    first<{ reason: "head-moved" | "base-changed" | "hold" | null }>(
+      db,
+      sql`SELECT reason FROM (SELECT revision,CASE
+        WHEN json_extract(body,'$.headSha')<>${headSha} THEN 'head-moved'
+        WHEN json_extract(body,'$.baseRef')<>${baseRef} THEN 'base-changed'
+        WHEN EXISTS (SELECT 1 FROM json_each(body,'$.verdict.reasons') WHERE value='hold') THEN 'hold'
+      END AS reason FROM event_record
+      WHERE p=${partition} AND entity=${item} AND family=${FAMILY}
+        AND json_extract(body,'$.evidenceRevision')>${evidenceRevision})
+      WHERE reason IS NOT NULL ORDER BY revision LIMIT 1`,
+    )?.reason ?? undefined
+  );
 }
 
 export const pullJudgment = (

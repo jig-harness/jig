@@ -133,6 +133,10 @@ export async function openHub(
     readonly forge?: HubIdentityOptions["forge"];
     /** The address people open, when a test needs another than `ORIGIN`. */
     readonly dashboardOrigin?: string;
+    readonly merge?: Omit<
+      NonNullable<Parameters<typeof createHubIdentity>[0]["merge"]>,
+      "repositories"
+    >;
     /** The page's files, as the Hub loads them from the built app. */
     readonly relay?: ReadonlyMap<string, Uint8Array>;
     /** The label that makes this Hub offer an issue by itself. */
@@ -168,7 +172,7 @@ export async function openHub(
       reason,
       now: scratch.clock.now,
     });
-    assert(recovered.ok);
+    assert(recovered.ok, JSON.stringify(recovered));
     const hub = recovered.value;
     assert((await hub.resumeGrants()).ok);
     const repositories = options.repositories ?? [];
@@ -191,6 +195,10 @@ export async function openHub(
         : {}),
       ...(options.repositories ? { repositoryOf } : {}),
       offeredTarget: options.offeredTarget ?? hub.offeredTarget,
+      merge: {
+        repositories,
+        ...options.merge,
+      },
       githubPickupLabel: options.githubPickupLabel,
     };
     const identity = await createHubIdentity(identityOptions);

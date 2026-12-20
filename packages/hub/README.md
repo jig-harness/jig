@@ -686,10 +686,10 @@ separate part of the dispatcher, the publisher, does the rest with a credential
 the agent never sees. It checks both files against what the harness measured,
 makes the patch one commit on the commit the attempt started from, pushes it as
 the new branch `jig/issue-<number>-<attempt>` and opens one draft pull request
-to the default branch. The host names the branch; the name the agent proposes
+to the recorded base branch. The host names the branch; the name the agent proposes
 is not used.
 
-The publisher never pushes to another repository or to the default branch. It
+The publisher pushes only to the attempt branch in the bound repository. It
 pushes to a branch that exists only in [a repair round](#repair-the-pull-request),
 and it never discards a commit. Each of its steps is
 recorded before it starts. It looks for a step that may have happened, and does
@@ -860,7 +860,7 @@ publisher then makes these writes, in this order:
 2. It comments on the issue.
 3. It closes the issue, when the agent found its criteria met and nothing about
    the issue blocked. It leaves the issue open when the pull request says only
-   `Part of` it, or was merged into another branch than the default one.
+   `Part of` it, or was merged into another branch than the recorded base.
 
 For this the token also needs write access to the issues of the repositories.
 
@@ -1207,6 +1207,13 @@ the Hub reads only the other.
   hour of its clock. Verifying the bindings has its own budget of 4,500. A
   restart starts the hour again. After a jump of the clock the next hour starts
   only when its time can be trusted.
+- **`baseBranch`** is optional on each entry in `github.repositories`. It
+  selects the branch for managed issues and their draft pull requests. The Hub
+  uses the repository's default branch when the field is omitted. Restart the
+  Hub to change the setting. The new value applies to new offers. Work already
+  offered keeps its recorded base through publication, repair and settlement.
+  The branch must exist and must be outside the namespace used for attempt
+  branches.
 - **`pickupLabel`** is optional and stands in `github`. An open issue with this
   label is [offered without a command](#offers-without-the-command). It is
   compared exactly, has at most 64 characters, and cannot be `jig:hold`.

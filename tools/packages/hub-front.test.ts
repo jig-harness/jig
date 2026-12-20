@@ -227,6 +227,33 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
   });
 });
 
+test("merge calls forward device headers without forwarding browser credentials", async () => {
+  using scratch = enrollmentScratch();
+  let forwarded: IncomingMessage["headers"] | undefined;
+  using hub = await scriptedHub((request, reply) => {
+    forwarded = request.headers;
+    reply.end("ok");
+  });
+  using front = await openFront(scratch, hub.origin);
+  const response = await front.post(
+    "/feed/merge/show",
+    {},
+    {
+      ...asAlice,
+      "User-Agent": "Mozilla/5.0 (Android) Mobile",
+      "Sec-CH-UA-Mobile": "?1",
+      Authorization: "Bearer ignored",
+    },
+  );
+  expect(await response.text()).toBe("ok");
+  expect(forwarded).toMatchObject({
+    "user-agent": "Mozilla/5.0 (Android) Mobile",
+    "sec-ch-ua-mobile": "?1",
+    "x-jig-viewer": "alice@example.com",
+  });
+  expect(forwarded?.authorization).toBeUndefined();
+});
+
 test("two names in one request reach nobody", async () => {
   using scratch = enrollmentScratch();
   let asked = 0;

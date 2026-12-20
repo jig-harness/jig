@@ -6,6 +6,7 @@ import { effectHandlers } from "../effects/handlers.ts";
 import { administration } from "./administration.ts";
 import type { HubHandler } from "../server/types.ts";
 import { controlHandlers, type RepositoryOfWork } from "../work/controls.ts";
+import { mergeHandlers, type MergeOptions } from "../work/merge-handlers.ts";
 import { resultHandlers } from "../work/results.ts";
 import { hostAuth } from "./authentication.ts";
 import { type HubIdentityOptions, identityContext } from "./context.ts";
@@ -20,6 +21,7 @@ import { worldHandlers } from "../work/world.ts";
 export interface HubHandlerOptions extends HubIdentityOptions {
   /** Without it no viewer can see a work item, so none can stop one. */
   readonly repositoryOf?: RepositoryOfWork;
+  readonly merge?: MergeOptions;
   /** What an offer asks for. Without it this Hub grants no claim. */
   readonly offeredTarget?: (offerId: string) => OfferedTarget | undefined;
 }
@@ -27,6 +29,7 @@ export interface HubHandlerOptions extends HubIdentityOptions {
 export async function createHubIdentity({
   repositoryOf = () => undefined,
   offeredTarget = () => undefined,
+  merge,
   ...options
 }: HubHandlerOptions) {
   const context = identityContext(options);
@@ -36,6 +39,11 @@ export async function createHubIdentity({
     context,
     viewers,
     repositoryOf,
+  );
+  const merges: Readonly<Record<string, HubHandler>> = mergeHandlers(
+    context,
+    viewers,
+    merge,
   );
   return {
     auth: { ...hostAuth(context), ...viewers.auth },
@@ -48,8 +56,8 @@ export async function createHubIdentity({
         ...resultHandlers(context),
         ...worldHandlers(context),
       },
-      auth: { ...auth, ...controls },
-      feed: { ...feed, ...controls },
+      auth: { ...auth, ...controls, ...merges },
+      feed: { ...feed, ...controls, ...merges },
     },
     administration: {
       ...administration(context),
