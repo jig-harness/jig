@@ -32,6 +32,7 @@ import {
 import { claimOperations } from "./claim.ts";
 import { controlOperations, storedViewerRequest } from "./control.ts";
 import { directoryOperations } from "./directory.ts";
+import { effectOutcomeOperations } from "./effect-outcomes.ts";
 import { effectOperations } from "./effects.ts";
 import { evidenceOperations, purgedThrough } from "./evidence.ts";
 import { grantStale } from "./replay.ts";
@@ -439,7 +440,10 @@ export async function recoverHubStorage(
   );
   const effects = Object.assign(
     effectOperations(writer.mutate, read, fence.instanceId, writer.sign, now),
-    settlementOperations(writer.mutate, read, fence.instanceId, now),
+    Object.assign(
+      settlementOperations(writer.mutate, read, fence.instanceId, now),
+      effectOutcomeOperations(writer.mutate, now),
+    ),
     evidenceOperations(
       writer.mutate,
       read,

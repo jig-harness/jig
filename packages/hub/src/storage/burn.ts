@@ -5,76 +5,26 @@ import {
   type JournalChainEntry,
   type LocalBurnAttestation,
 } from "@jig/protocol/contract";
+import {
+  burnAttestationBytes,
+  type JournalIdentity,
+  journalGenesis,
+  journalLinkDigest,
+} from "@jig/protocol/effect-journal";
 import { sql } from "drizzle-orm/sql";
-import { digestBytes, validDigest } from "../recovery-log/integrity.ts";
+import { validDigest } from "../recovery-log/integrity.ts";
 import {
   first,
   HubStorageError,
   type Queries,
   storedInteger,
 } from "./connection.ts";
-import { canonicalJson } from "./records.ts";
 
 export const MAX_JOURNAL_PROOF_LINKS = 256;
-
-export interface JournalIdentity {
-  readonly instanceId: string;
-  readonly hostId: string;
-  readonly incarnation: string;
-}
 
 export interface BurnTip {
   readonly seq: number;
   readonly digest: string;
-}
-
-export type JournalLinkFields = Omit<JournalChainEntry, "entryDigest">;
-
-export function canonicalDigest(value: unknown): string {
-  return digestBytes(new TextEncoder().encode(canonicalJson(value)));
-}
-
-export function journalGenesis({
-  instanceId,
-  hostId,
-  incarnation,
-}: JournalIdentity): string {
-  return canonicalDigest({
-    instanceId,
-    hostId,
-    incarnation,
-    kind: "journal-genesis",
-  });
-}
-
-export function journalLinkDigest(fields: JournalLinkFields): string {
-  return canonicalDigest(fields);
-}
-
-export function burnAttestationBytes(
-  proof: Omit<LocalBurnAttestation, "signature">,
-): Uint8Array {
-  return new TextEncoder().encode(
-    [
-      "jig-burn-v1",
-      proof.instanceId,
-      proof.hostId,
-      proof.incarnation,
-      proof.reservationId,
-      proof.invocationId,
-      proof.baseAnchorSeq,
-      proof.baseAnchorDigest,
-      proof.anchoredTipSeq,
-      proof.anchoredTipDigest,
-      proof.journalSeq,
-      proof.journalPrevDigest,
-      proof.checkpointKind,
-      proof.checkpointSeq,
-      proof.checkpointTipDigest,
-      proof.burnedAtMs,
-      "local-burn-unused",
-    ].join("\n"),
-  );
 }
 
 function verifySignature(proof: LocalBurnAttestation, key: KeyObject): boolean {
