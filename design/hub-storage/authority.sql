@@ -117,7 +117,9 @@ CREATE TABLE effect (
   PRIMARY KEY(p,reservation), UNIQUE(p,invocation), UNIQUE(p,work_id,attempt_no,reservation),
   FOREIGN KEY(p,work_id,attempt_no) REFERENCES attempt,
   CHECK(effect_kind IN ('launch','git.push','forge.write','tracker.write','pr.merge')),
-  CHECK((invocation IS NULL) = (status IN ('reserved','abandoned'))),
+  CHECK((invocation IS NULL) = (status IN ('reserved','abandoned'))
+    OR (invocation IS NULL AND status IN ('escalated','operator-resolved')
+        AND json_extract(evidence,'$.escalationCause') IS 'host-revoked')),
   CHECK((consumed_ms IS NULL) = (invocation IS NULL)),
   CHECK(consumed_ms IS NULL OR consumed_ms>=0),
   CHECK(invocation IS NULL OR length(invocation)=32),

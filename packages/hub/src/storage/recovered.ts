@@ -63,6 +63,7 @@ import {
   readPosition,
   recoverDatabase,
 } from "./recover.ts";
+import { operatorOperations } from "./operator-resolution.ts";
 import { settlementOperations } from "./settlement.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { sourceReadOperations } from "./source-reads.ts";
@@ -457,19 +458,28 @@ export async function recoverHubStorage(
     ),
   );
   return success(
-    Object.assign(sources, Object.assign(decisions, effects), hosts, {
-      addPartition: writer.addPartition,
-      serving: writer.serving,
-      partitionHead: (partition: string) => readHead(read, partition),
-      /** The committed quarantine state at the storage clock. */
-      quarantine: () => readQuery(() => quarantineState(read, now())),
-      fence,
-      sign: writer.sign,
-      ready: writer.ready,
-      stop: writer.stop,
-      anchorHeads,
-      [Symbol.dispose]: writer[Symbol.dispose],
-    }),
+    Object.assign(
+      sources,
+      Object.assign(
+        decisions,
+        effects,
+        operatorOperations(writer.mutate, read, now),
+      ),
+      hosts,
+      {
+        addPartition: writer.addPartition,
+        serving: writer.serving,
+        partitionHead: (partition: string) => readHead(read, partition),
+        /** The committed quarantine state at the storage clock. */
+        quarantine: () => readQuery(() => quarantineState(read, now())),
+        fence,
+        sign: writer.sign,
+        ready: writer.ready,
+        stop: writer.stop,
+        anchorHeads,
+        [Symbol.dispose]: writer[Symbol.dispose],
+      },
+    ),
   );
 }
 

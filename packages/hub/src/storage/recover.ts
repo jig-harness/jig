@@ -702,7 +702,7 @@ export async function recoverDatabase(
         sql`UPDATE instance_root SET quarantine_until=max(quarantine_until,${until},
           COALESCE((SELECT max(consumed_ms)+1 FROM effect WHERE ${outstandingEffect}),0),
           COALESCE((SELECT max(expires_ms) FROM effect WHERE p='work'
-            AND status='reserved'),0)) WHERE singleton=1`,
+            AND (status='reserved' OR (invocation IS NULL AND status='escalated'))),0)) WHERE singleton=1`,
       );
     }
     const capture = rows.capture();

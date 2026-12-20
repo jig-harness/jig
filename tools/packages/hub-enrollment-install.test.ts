@@ -91,6 +91,11 @@ test("the installed dispatcher and administration commands carry one host and on
   expect(
     await programs.administer(["revoke", "host", "absent"], 1),
   ).toStartWith("not-found:");
+  expect(await programs.administer(["escalations"])).toEqual([]);
+  writeFileSync(join(cwd, "decision.json"), "{}");
+  expect(
+    await programs.administer(["resolve", "decision.json"], 1),
+  ).toStartWith("invalid-request:");
   await programs.walk();
   await programs.walkViewer(hub.listeners.feed.origin);
   await hub.restart(0, "restore");

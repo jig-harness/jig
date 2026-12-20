@@ -37,6 +37,19 @@ function scopeIn(input: Input): HostScope {
 
 const commands: typeof viewerCommands = {
   ...viewerCommands,
+  escalations: (operations) => operations.escalatedEffects(),
+  resolve: (operations, input) => {
+    if (
+      !input.decision ||
+      typeof input.decision !== "object" ||
+      Array.isArray(input.decision)
+    )
+      throw new InvalidCommand("expected a resolution object");
+    return operations.resolveEffect({
+      ...input.decision,
+      operatorId: text(input, "actor"),
+    } as Parameters<Administration["resolveEffect"]>[0]);
+  },
   joins: (operations) => operations.joins(),
   hosts: (operations) => operations.hosts(),
   approve: async (operations, input) => {

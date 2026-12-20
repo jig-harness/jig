@@ -341,6 +341,17 @@ function enrollmentToRevoke(tx: Queries, target: RevocationTarget) {
   return { credential, enrollment, generation, live };
 }
 
+function escalateRevokedEffects(tx: Queries, hostId: string) {
+  // Strip SQLite's JSON subtype so the recovery log captures evidence as text.
+  return (
+    tx.all(sql`UPDATE effect SET status='escalated',
+    evidence=json_set(evidence,'$.escalationCause','host-revoked') || ''
+    WHERE p='work' AND status IN ('reserved','possibly-started','possibly-sent','running')
+    AND (work_id,attempt_no) IN (SELECT work_id,attempt_no FROM attempt
+      WHERE p='work' AND host_id=${hostId}) RETURNING reservation`).length > 0
+  );
+}
+
 const revocationOf = (
   revokedAtMs: number,
   releasedLeases: number,
@@ -392,7 +403,7 @@ function grantOperations(
       reason: RevocationReason,
       actor?: string,
     ) {
-      return mutate("directory", [], (tx) => {
+      return mutate("directory", ["work"], (tx) => {
         const nowMs = clock();
         const found = enrollmentToRevoke(tx, target);
         // A host that leaves keeps the approval to join again. An
@@ -417,12 +428,16 @@ function grantOperations(
         const { credential, enrollment, generation } = found;
         const { hostId } = enrollment;
         const prior = readRevocation(tx, hostId, generation);
-        if (prior)
+        if (prior) {
+          // A late leave must never reach a subsequent enrollment.
+          const escalated =
+            "hostId" in target && escalateRevokedEffects(tx, hostId);
           return {
-            ...(withdrawn ? changed : unchanged),
+            ...(withdrawn || escalated ? changed : unchanged),
             hostId,
             revocation: prior,
           };
+        }
         if (!found.live)
           throw new HubStorageError(
             "invalid-database",
@@ -451,6 +466,7 @@ function grantOperations(
           nowMs,
           revocation,
         );
+        escalateRevokedEffects(tx, hostId);
         return { ...changed, hostId, revocation };
       });
     },

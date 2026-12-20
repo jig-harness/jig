@@ -35,6 +35,9 @@ export function administration(context: IdentityContext) {
   const { hub } = context;
   return {
     quarantine: () => hub.quarantine(),
+    escalatedEffects: hub.escalatedEffects,
+    resolveEffect: async (input: Parameters<typeof hub.resolveEffect>[0]) =>
+      accepted(await hub.resolveEffect(input)),
 
     joins: () =>
       hub.openJoins().map((join) => ({

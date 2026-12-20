@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { migrateHub } from "../../packages/hub/src/storage/schema.ts";
+import { HUB_SCHEMA_VERSION } from "../../packages/hub/src/storage/version.ts";
 
 function seedV1(db: Database) {
   db.exec(
@@ -21,7 +22,9 @@ function checkCurrent(db: Database) {
   expect(db.query("PRAGMA application_id").get()).toEqual({
     application_id: 0x4a485542,
   });
-  expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 4 });
+  expect(db.query("PRAGMA user_version").get()).toEqual({
+    user_version: HUB_SCHEMA_VERSION,
+  });
   expect(db.query("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
   expect(db.query("SELECT * FROM source_item").all()).toEqual([]);
   expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -99,7 +102,7 @@ test("interruption rolls back inventory and version together before retry", () =
   });
 });
 
-for (const version of [-1, 0, 5]) {
+for (const version of [-1, 0, HUB_SCHEMA_VERSION + 1]) {
   test(`reject unsupported Hub version ${version} without writes`, () => {
     using db = new Database(":memory:");
     seedV1(db);

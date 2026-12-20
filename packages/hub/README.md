@@ -103,7 +103,8 @@ from loopback.
 
 A quarantined Hub serves, so `/ready` still answers 200. Its body adds a line:
 `quarantine-active until <time>`, or, when only a restored effect holds
-admissions, that it waits for restored effects to be settled or escalated.
+admissions, that it waits for restored effects to be settled or escalated
+and revoked hosts' effects to be resolved.
 Until then the Hub refuses admissions with `quarantine-active`, including a
 host's join, so enroll hosts after it ends. The server's `approve`, `grant`,
 `allow` and `token` commands are refused too, and so is a viewer who issues or
@@ -244,7 +245,9 @@ then holds its enrollment in a private file below `~/.jig/dispatcher/`.
 | `approve hub.json <code> ...` | Approves one. `--scope` names a file with less than was asked; `--host` continues a revoked host's identity. |
 | `hosts hub.json` | Lists the enrolled and revoked hosts. |
 | `grant hub.json <host> --scope <file>` | Replaces what a host may do. Repeat `--owner-eligible` to keep it. |
-| `revoke hub.json host <host>` | Ends the enrollment, its credentials and an approval that the host has not used yet. |
+| `revoke hub.json host <host>` | Ends the enrollment, its credentials and any unused approval. Escalates open effects on every call. |
+| `escalations hub.json` | Lists effects waiting for an administrator, including their reservations and targets. |
+| `resolve hub.json <file>` | Records an administrator's decision for one escalated effect and releases its targets. |
 
 | On the host, with `--instance <id>` | What it does |
 | --- | --- |
@@ -262,6 +265,16 @@ held the prior grant has applied the new one. If the command fails with
 `recovery-paused`, the revocation may already be recorded and is not confirmed:
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
+
+For `resolve`, give a JSON file matching
+[`OperatorDecision`](src/storage/operator-resolution.ts) without `operatorId`.
+The administration socket supplies the operator identity. Include the
+`reservationId`, the `invocationId` when present, a `reason` and an
+`externalCheckSummary`. For an `applied` decision, give `appliedEvidence` from
+the destination. For an `absent` decision, give `senderExclusionProof` and
+`destinationExclusionProof` showing why the effect cannot still happen.
+A reservation with no invocation accepts only `absent`. Omit `invocationId`
+in that case. If the outcome remains uncertain, leave the effect locked.
 
 ## Let a viewer in
 
@@ -690,20 +703,21 @@ before reopening admissions.
 Storage and the server answer from one quarantine rule, evaluated on each
 request. With the recovered storage as `startHub`'s `authority`, admissions
 stay closed until the deadline has passed and every restored effect has a
-disposition. A restored effect is one consumed before the deadline. It holds
-admissions while it is possibly started, possibly sent or running, and
-settling or escalating it releases them without a restart. An unconsumed
-reservation expires within the quarantine, and an effect consumed after
-reopening never closes admissions again. A backup written under a faster clock
-moves the deadline past its latest outstanding effect or reservation, so
-admissions wait for that time.
+disposition. A consumed effect holds admissions while it is possibly started,
+possibly sent or running. The host can settle or escalate it while its grant
+is enabled and unexpired. An ordinary unconsumed reservation expires within
+the quarantine. A backup written under a faster clock moves the deadline past
+its latest outstanding effect or reservation.
 
-Only the host that consumed an effect can settle or escalate it, and only
-while its grant is enabled and unexpired. A restored effect of a host whose
-grant was revoked or has expired therefore holds admissions until a newer
-enabled grant is applied and that host settles or escalates it. A restored
-effect of a host that never returns holds them until an administrator can
-resolve it, which this package does not yet offer. Until admissions reopen,
+If a host never returns, revoke it. The same decision escalates its open
+effects, including unconsumed reservations, and keeps their targets locked.
+Repeat the revocation to pick up any effects left open by an earlier
+revocation. The administrator can inspect them with `escalatedEffects` and
+record each disposition with `resolveEffect`. A restored effect escalated by
+revocation holds admissions until the administrator resolves it. Effects
+admitted after reopening do not close admissions again.
+
+Until admissions reopen,
 the Hub also refuses every other host operation that does not settle, release
 or report, including credential refresh and a leave. Do not edit the
 database to release an effect.

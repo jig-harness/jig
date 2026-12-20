@@ -32,6 +32,7 @@ const VECTOR_SUITES = [
   { name: "delegated-merge", path: "formal/vectors/delegated-merge.json" },
   { name: "drive-pr-lease", path: "formal/vectors/drive-pr-lease.json" },
   { name: "hub-admission", path: "formal/vectors/hub-admission.json" },
+  { name: "hub-revocation", path: "formal/vectors/hub-revocation.json" },
 ] as const;
 const DEFAULT_VECTORS_REL = VECTOR_SUITES[0].path;
 const BUILD_DEADLINE_MS = 15 * 60_000;

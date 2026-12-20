@@ -13,6 +13,8 @@ const COMMANDS = [
   "joins",
   "approve",
   "hosts",
+  "escalations",
+  "resolve",
   "grant",
   "revoke",
   "viewers",
@@ -61,6 +63,14 @@ const messages: Record<
   Command,
   { readonly takes: number; message(values: Values, named: string[]): object }
 > = {
+  escalations: { takes: 0, message: () => ({ command: "escalations" }) },
+  resolve: {
+    takes: 1,
+    message: (_values, [file]) => ({
+      command: "resolve",
+      decision: JSON.parse(readFileSync(file ?? "", "utf8")),
+    }),
+  },
   joins: { takes: 0, message: () => ({ command: "joins" }) },
   hosts: { takes: 0, message: () => ({ command: "hosts" }) },
   approve: {

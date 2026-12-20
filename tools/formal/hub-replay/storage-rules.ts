@@ -77,7 +77,7 @@ export const STORAGE_OPERATIONS = {
   ),
   "admin.effect.resolve": owed(
     OWED_RESERVATION,
-    "administrator resolution has no storage operation",
+    "the admission replay does not supply the operator evidence required by storage",
   ),
 } as const satisfies OperationTable;
 

@@ -30,7 +30,7 @@ retention. Neither a read nor replay of an outcome confers new authority.
 | `OP-ID-06` | `host.hello` | S | Active or matching previous boot and package set | Directory retire prior boot and enqueue advance → local access and anchor genesis |
 | `OP-ID-07` | `credential.refresh` | K | Active credential, boot, grace and grant | Directory stage one hashed replacement and sealed outcome, retire predecessor on use |
 | `OP-ID-08` | `host.leave` | S | Signing identity and prior revocation | Directory leave tombstone, `revocation` and `audit` family events and propagation |
-| `OP-ID-09` | `admin.revoke` | S | Admin and host, viewer or token grant | Directory revoke, `revocation` and `audit` family events, block, invalidate tokens and propagate |
+| `OP-ID-09` | `admin.revoke` | S | Admin and host, viewer or token grant | Directory revoke, `revocation` and `audit` family events, block, invalidate tokens and propagate. Each host revocation also escalates its open work effects in the same log entry, retaining locks and recording the cause |
 | `OP-ID-10` | `policy.sync` | K | Current owner lease, boot and repository policy | Repository policy event, evidence and invalidation under owner fence |
 | `OP-ID-11` | `mode.verify` | R | Protected external mode registry | Verify pinned instance and generation before action |
 | `OP-ID-12` | `health.check` | R | Scoped job, breaker, quarantine and freshness state | Return scrubbed health including held scopes and recovery |

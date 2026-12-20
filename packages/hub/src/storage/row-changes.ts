@@ -100,7 +100,47 @@ export function recoveryRows(sqlite: Database) {
     ]),
   );
 
-  /** Check a change against the one partition and row its entry may touch. */
+  // A directory revocation can only escalate an open effect held by the
+  // revoked host. Check the same narrow exception on capture and on replay,
+  // after the revocation rows, without permitting a target or proof rewrite.
+  function revocation(
+    columns: readonly Column[],
+    before: Cell[],
+    after: Cell[],
+  ) {
+    const old = Object.fromEntries(
+      columns.map(({ name }, i) => [name, before[i]]),
+    );
+    if (
+      old.p !== "work" ||
+      typeof old.evidence !== "string" ||
+      !["reserved", "possibly-started", "possibly-sent", "running"].includes(
+        String(old.status),
+      )
+    )
+      return false;
+    const owner = sqlite
+      .query<{ evidence: string }, Cell[]>(`
+      SELECT json_set(?,'$.escalationCause','host-revoked') AS evidence
+      FROM attempt a JOIN access_revision g ON g.subject=a.host_id AND g.p='directory'
+      JOIN event_record r ON r.p=g.p AND r.family='revocation' AND r.entity=g.subject AND r.revision=g.grant_rev
+      WHERE a.p='work' AND a.work_id=? AND a.attempt_no=? AND g.enabled=0`)
+      .get(old.evidence, old.work_id ?? null, old.attempt_no ?? null);
+    return (
+      owner &&
+      columns.every(
+        ({ name }, i) =>
+          after[i] ===
+          (name === "status"
+            ? "escalated"
+            : name === "evidence"
+              ? owner.evidence
+              : before[i]),
+      )
+    );
+  }
+
+  /** Check a change against the partition and row its entry may touch. */
   function decode(partition: string, change: RowChange) {
     const columns = schemas.get(change.table_name);
     if (!columns?.some(({ pk }) => pk > 0n)) invalidChange();
@@ -109,7 +149,16 @@ export function recoveryRows(sqlite: Database) {
     const image = before ?? after;
     if (image === null) invalidChange();
     const scope = columns.findIndex(({ name }) => name === "p");
-    if (scope === -1 ? partition !== "work" : image[scope] !== partition)
+    if (
+      (scope === -1 ? partition !== "work" : image[scope] !== partition) &&
+      !(
+        partition === "directory" &&
+        change.table_name === "effect" &&
+        before &&
+        after &&
+        revocation(columns, before, after)
+      )
+    )
       invalidChange();
     const key = columns.flatMap(({ name, pk }, i) => {
       if (pk === 0n) return [];

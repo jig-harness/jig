@@ -114,9 +114,10 @@ export function hostGrantMatches(
   );
 }
 
-/** A consumed effect whose outcome nobody has settled or escalated. */
+/** Effects that still hold a restored Hub in quarantine. */
 export const outstandingEffect = sql.raw(
-  "p='work' AND status IN ('possibly-started','possibly-sent','running')",
+  `p='work' AND (status IN ('possibly-started','possibly-sent','running')
+    OR (status='escalated' AND json_extract(evidence,'$.escalationCause')='host-revoked'))`,
 );
 
 export interface QuarantineState {
@@ -127,9 +128,10 @@ export interface QuarantineState {
 }
 
 /** Admissions reopen when the deadline has passed and every restored effect
- * is settled or escalated. Nothing is consumed during a quarantine, so the
- * consumption time tells a restored effect from one admitted after reopening.
- * A reservation left unconsumed has expired by the deadline. */
+ * is settled or escalated by a host. Revocation keeps the hold until an
+ * administrator resolves even an unconsumed reservation. Admission stops
+ * during quarantine, so earlier effects can be identified by consumption
+ * before the deadline or, for reservations, expiry by the deadline. */
 export function quarantineState(db: Queries, nowMs: number): QuarantineState {
   const root = first<{ quarantine_until: bigint }>(
     db,
@@ -144,7 +146,7 @@ export function quarantineState(db: Queries, nowMs: number): QuarantineState {
   const restored = first<{ found: bigint }>(
     db,
     sql`SELECT 1 AS found FROM effect
-      WHERE ${outstandingEffect} AND consumed_ms<${until} LIMIT 1`,
+      WHERE ${outstandingEffect} AND (consumed_ms<${until} OR (consumed_ms IS NULL AND expires_ms<=${until})) LIMIT 1`,
   );
   return { active: restored !== undefined, endsAtMs: null };
 }
