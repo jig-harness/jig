@@ -616,7 +616,8 @@ committed: no copy of the skill, no install script, no generated files.
    [EXTENDING.md](EXTENDING.md).
    Fields a skill does not read are ignored, so other tooling can share the
    file. Check it by running the skill's first step from the repository:
-   `jig skill resolve-review-comments consumer-config`
+   `jig skill resolve-review-comments consumer-config` (the
+   [standalone harness](#the-standalone-harness)'s command)
    prints the values or says what is missing, and
    `bun <plugin>/skills/audit/scripts/config-fit.ts` checks every field
    against the plugin's schema and the repository (misspelt or deprecated
@@ -676,7 +677,8 @@ committed: no copy of the skill, no install script, no generated files.
    (`"permissions": { "allow": ["Bash(pnpm *)"] }` in `.claude/settings.json`)
    or approve it when asked.
 
-The skills find each other beside themselves in the plugin: `drive-pr` runs
+The skills find each other beside themselves in the plugin, or through the
+standalone harness where it holds the scripts: `drive-pr` runs
 `resolve-review-comments` for each round, and `do-item` starts `drive-pr`.
 One exception: when the repository keeps its own copy of `drive-pr` in
 `.claude/skills/drive-pr`, the review skill uses that copy instead of the
@@ -949,7 +951,7 @@ them together.
 
 Normally only the agent runs a skill's scripts. When a repository's own code
 also needs them (for example a sibling skill that imports a shared module, a
-status board that runs `await-round.ts`, or a dashboard that asks
+status board, or a dashboard that asks
 `work-batch`'s `candidates.ts --eligibility` which issues may be batched), it
 must find the installed copy,
 because the repository holds none. Look in this order and fail

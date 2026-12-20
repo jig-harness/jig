@@ -369,9 +369,9 @@ that runs a single file:
 | PHPUnit | `phpunit <file>` |
 
 ```bash
-# From the repository whose check failed, with the plugin's skill directory in SKILL
-bun "$SKILL/scripts/probe-base.ts" --base main --setup "bun install --frozen-lockfile" --expect "total rounds to cents" --junit probe.xml -- bun test src/cart/total.test.ts --reporter=junit --reporter-outfile=probe.xml
-bun "$SKILL/scripts/probe-base.ts" --base develop --remote upstream --setup "uv sync" --expect test_total_rounds --junit probe.xml -- uv run pytest tests/test_total.py --junitxml=probe.xml
+# From the repository whose check failed, with the standalone harness installed as jig
+jig skill fix-ci probe-base --base main --setup "bun install --frozen-lockfile" --expect "total rounds to cents" --junit probe.xml -- bun test src/cart/total.test.ts --reporter=junit --reporter-outfile=probe.xml
+jig skill fix-ci probe-base --base develop --remote upstream --setup "uv sync" --expect test_total_rounds --junit probe.xml -- uv run pytest tests/test_total.py --junitxml=probe.xml
 ```
 
 The tracker item that records a deleted stale test is opened with the

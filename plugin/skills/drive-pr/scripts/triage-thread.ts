@@ -1012,6 +1012,13 @@ async function main(): Promise<number> {
         env: { ...process.env, [LEAVE_OPEN_MARKER_PRODUCER_ENV]: "1" },
       },
     );
+    // 4 is this script's own answer for an undismissed alert; from the
+    // launcher it means the harness did not start, and nothing was posted.
+    if (posted.code === 4)
+      fail(
+        1,
+        "triage-thread.ts: the standalone harness refused to start reply-to-thread; nothing was posted.",
+      );
     if (posted.code !== 0) return posted.code;
     const postedUrl = posted.stdout.trim();
     if (postedUrl === "") {

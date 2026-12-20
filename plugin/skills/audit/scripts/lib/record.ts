@@ -1591,14 +1591,17 @@ function pluginFiles(): ReadonlySet<string> {
   return pluginList;
 }
 
+/** A script of a skill whose scripts the standalone harness holds, by its plugin path. */
+const HARNESS_SCRIPT =
+  /^(?:skills\/(?:change-areas|changelog|fix-ci|reflect|resolve-conflicts|resolve-review-comments|review|review-reflections)\/)?scripts\/[\w./-]+\.ts$/;
+
 /**
  * Whether the plugin owns a path the evidence says is its own: one of its
  * files, or a script of a skill whose scripts the standalone harness holds,
  * which nothing in the plugin lists.
  */
 const isPlugins = (path: string): boolean =>
-  resolvePath(path, pluginFiles()) !== undefined ||
-  /^(?:skills\/[a-z-]+\/)?scripts\/[\w./-]+\.ts$/.test(path);
+  resolvePath(path, pluginFiles()) !== undefined || HARNESS_SCRIPT.test(path);
 
 /** What is wrong with one cited path at the commit, or null. */
 function pathWarning(p: EvidencePath, tree: CommitTree): string | null {

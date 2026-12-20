@@ -341,11 +341,11 @@ The invariant: a repository working in parallel measures where its merges
 conflict, and each hotspot is removed at its cause or kept by a recorded
 decision. This works across ecosystems because the evidence is in git.
 
-Run the plugin command from its installed cache, with the repository as the
-working directory (`<skill-dir>` is the installed `resolve-conflicts` skill):
+Run the command of the standalone harness (a separately installed `jig`), with
+the repository as the working directory:
 
 ```sh
-bun <skill-dir>/scripts/history.ts --days 30 --json > <scratch>/merge-conflicts.json
+jig skill resolve-conflicts history --days 30 --json > <scratch>/merge-conflicts.json
 ```
 
 | Source | What it observes | Limit to retain with the report |
