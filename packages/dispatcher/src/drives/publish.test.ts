@@ -35,6 +35,14 @@ const request: DrivePublication = {
   review: { outcomes: [{ ...thread, disposition: "fixed" }], replies: [reply] },
 };
 
+const replyOnly: DrivePublication = {
+  frozen: request.frozen,
+  review: {
+    outcomes: [{ ...thread, disposition: "replied" }],
+    replies: [reply],
+  },
+};
+
 function fakePublisher(remoteHead = headSha) {
   const effects: Parameters<DrivePublisher["perform"]>[0][] = [];
   const writes: Parameters<DrivePublisher["writeThread"]>[1][] = [];
@@ -129,7 +137,6 @@ test("a stale branch prevents publication and an unsettled reply prevents resolu
   const stale = fakePublisher("f".repeat(40));
   expect(await publishDriveRound(request, stale.publisher)).toBe("incomplete");
   expect(stale.writes).toEqual([]);
-  const { patch: _patch, ...replyOnly } = request;
   expect(await publishDriveRound(replyOnly, stale.publisher)).toBe(
     "incomplete",
   );
@@ -138,7 +145,6 @@ test("a stale branch prevents publication and an unsettled reply prevents resolu
 });
 
 test("reply-only publication leaves a human-owned thread untouched", async () => {
-  const { patch: _patch, ...replyOnly } = request;
   const { publisher, effects } = fakePublisher();
   expect(
     await publishDriveRound(
@@ -206,4 +212,11 @@ test("publishing a partial fix still hands a human outcome to the owner", async 
     ),
   ).toBe("owner");
   expect(effects.map(({ effectKind }) => effectKind)).toEqual(["git.push"]);
+});
+
+test("a thread called fixed without a patch is neither answered nor resolved", async () => {
+  const { patch: _patch, ...noPatch } = request;
+  const { publisher, effects } = fakePublisher();
+  expect(await publishDriveRound(noPatch, publisher)).toBe("incomplete");
+  expect(effects).toEqual([]);
 });

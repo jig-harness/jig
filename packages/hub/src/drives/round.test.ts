@@ -232,3 +232,24 @@ test("a check without an excerpt is left out when another check can be repaired"
     }),
   ).toMatchObject({ kind: "ci.repair", failedChecks: [failedCheck] });
 });
+
+test("a check whose repairs are spent goes to the owner though another has no log", () => {
+  const { logExcerpt: _excerpt, ...withoutLog } = failedCheck;
+  const prior = {
+    headSha,
+    kind: "ci.repair" as const,
+    state: "ended" as const,
+    checkNames: ["test"],
+  };
+  expect(
+    nextDriveRound({
+      ...facts,
+      checks: { headSha, state: "red" },
+      snapshot: {
+        ...snapshot,
+        failedChecks: [failedCheck, { ...withoutLog, checkName: "lint" }],
+      },
+      rounds: [prior, prior],
+    }),
+  ).toMatchObject({ kind: "owner", reason: "round-limit" });
+});

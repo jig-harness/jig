@@ -92,7 +92,10 @@ function repairChecks(facts: DriveFacts, fence: RoundFence): DriveDecision {
   if (facts.rounds.length >= TOTAL_ROUNDS || !remaining.length)
     return roundLimit(fence);
   const logged = remaining.filter((check) => check.logExcerpt?.trim());
-  if (!logged.length) return { kind: "wait", reason: "check-details-pending" };
+  if (!logged.length)
+    return remaining.length < failures.length
+      ? roundLimit(fence)
+      : { kind: "wait", reason: "check-details-pending" };
   return {
     ...fence,
     kind: "ci.repair",

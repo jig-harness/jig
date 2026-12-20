@@ -94,6 +94,13 @@ function assignedReplies(
   )
     return;
 
+  // Nothing was fixed if no patch came with it, so nobody may be told so.
+  if (
+    !request.patch &&
+    review.outcomes.some(({ disposition }) => disposition === "fixed")
+  )
+    return;
+
   const seen = new Set<string>();
   const settled: ThreadReply[] = [];
   for (const reply of review.replies) {
