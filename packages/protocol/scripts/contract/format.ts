@@ -1,13 +1,7 @@
 // Scope: the formatter the protocol package's generate step writes its outputs
 // through, shared with the contract check so the check holds the files on disk
 // to the same text the generator writes.
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -45,11 +39,12 @@ export async function formatted(
   const result = new Map(all);
   if (toFormat.length === 0) return result;
   const dir = mkdtempSync(join(tmpdir(), "jig-protocol-format-"));
+  // Laid out flat, so no directory the configuration excludes skips a file.
+  const staged = (i: number, name: string) =>
+    join(dir, `${i}-${name.replaceAll("/", "-")}`);
   try {
-    for (const [name, text] of toFormat) {
-      mkdirSync(dirname(join(dir, name)), { recursive: true });
-      writeFileSync(join(dir, name), text);
-    }
+    for (const [i, [name, text]] of toFormat.entries())
+      writeFileSync(staged(i, name), text);
     const run = Bun.spawn(
       [
         process.execPath,
@@ -75,8 +70,8 @@ export async function formatted(
       throw new FormatError(
         `the formatter failed on generated output: ${err.trim()}`,
       );
-    for (const [name] of toFormat)
-      result.set(name, readFileSync(join(dir, name), "utf8"));
+    for (const [i, [name]] of toFormat.entries())
+      result.set(name, readFileSync(staged(i, name), "utf8"));
     return result;
   } finally {
     rmSync(dir, { recursive: true, force: true });

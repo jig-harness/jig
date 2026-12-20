@@ -72,6 +72,14 @@ test("a file over 1 MiB is still formatted", async () => {
   );
 });
 
+test("a name under a directory the configuration excludes is still formatted", async () => {
+  const result = await formatted(realRoot, [
+    ["fixtures/one.ts", "export const   x=1\n"],
+    ["two.ts", "export const   y=2\n"],
+  ]);
+  expect(result.get("fixtures/one.ts")).toBe("export const x = 1;\n");
+});
+
 test("a syntax error names the file", async () => {
   await expect(
     formatted(realRoot, [["broken/bad.ts", "export const = ;\n"]]),
