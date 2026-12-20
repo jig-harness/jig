@@ -93,6 +93,8 @@ export const ALWAYS_RUN: Readonly<Record<string, string>> = {
     "reads the contract input set at the merge base through git",
   "bun tools/protocol/generate.ts --check":
     "reads the stable chapters at the merge base and the branch's change notes through git",
+  "bun tools/formal/check-hub-replay.ts":
+    "imports the protocol contract the generate step writes, which a fresh checkout lacks, so its imports cannot be followed",
   "bun design/prototypes/relay-website/builder/build-catalog.mjs --check":
     "reads the manual at a pinned release through git",
 };
