@@ -285,7 +285,9 @@ or explicit removals. A narrowing must specify the surviving grants.
 A pending retry needs its arguments, caller, key, revision, receipt
 and remaining budget.
 
-Use independent durable storage outside the hub backup set. If a
+Use independent durable storage outside the hub backup set. By default
+this will be [a second file on the same machine](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-20--the-recovery-log-is-a-sqlite-file-by-default-v113),
+which a lost disk takes as well. If a
 record refers to a payload, first persist that immutable payload
 independently, restrict access and verify its digest. Omit unrelated
 personal data. A digest alone cannot restore the change. After the

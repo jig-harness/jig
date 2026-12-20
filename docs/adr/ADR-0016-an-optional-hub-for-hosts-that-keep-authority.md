@@ -461,15 +461,22 @@ Touches *Share storage behavior across databases* in the
 [hosted application amendment](#2026-12-16--hosted-application-and-managed-mode-v111)
 and the recovery service in
 [design/hub-application.md](../../design/hub-application.md#deployment-and-recovery).
-The Hub's database is one SQLite file, yet every installation also needs
-a PostgreSQL primary and a synchronous standby for the
-[recovery log](../../design/hub-storage/README.md#restore-and-transfer).
-That is too much to run for one person or a small team.
+The Hub's database is one SQLite file. Its
+[recovery log](../../design/hub-storage/README.md#restore-and-transfer)
+has one built adapter, which needs a PostgreSQL primary and a synchronous
+standby. The design allowed another append service, but none exists. So
+every installation must run two database servers, which is too much for
+one person or a small team.
+
+The maintainer agreed with this direction on 2026-12-20. Merging this
+amendment confirms three limits with it: what is lost with a single disk,
+that agents must not be able to open the log, and that no log is moved.
 
 **The default log will be a second SQLite file beside the Hub, with no
 database server.** It will implement the existing
-[port](../../packages/hub/src/recovery-log/port.ts) and pass the same
-contract tests as the PostgreSQL adapter. That adapter stays, chosen by
+[port](../../packages/hub/src/recovery-log/port.ts) and pass the port's
+contract tests. Tests that damage a closed log will expect its earlier
+refusal as a replaced file, instead of the code for the damaged entry. That adapter stays, chosen by
 configuration. PostgreSQL will be offered to teams for both stores
 together ([#3584](https://github.com/jig-harness/jig/issues/3584),
 [#3808](https://github.com/jig-harness/jig/issues/3808)).
@@ -528,6 +535,10 @@ recovery code.
   process under that account. Agents must run where they cannot open it.
 - **A disk that hangs also hangs the Hub**, without the adapter's 5-second
   limit. The Hub's own database has the same weakness today.
+
+Where [the storage design](../../design/hub-storage/README.md) asks for
+independent durable storage, the default file meets it only within these
+limits. The pull request that builds the log will say so there.
 
 **A second copy will be optional and synchronous.** It will sit on another
 disk, be synced before the answer, and stop the Hub when it fails, as a lost
