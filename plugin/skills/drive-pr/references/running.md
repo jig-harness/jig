@@ -554,6 +554,30 @@ doctor read also records which read failed. Dispatch reports those read
 failures as **read failed**, tool errors as **tool failed**, and failed gates
 or CI checks as **gates failed**.
 
+**Targeted local checks.** `--targeted-checks` (on `arm-drive.ts` or
+`drive.ts`) opts the drive in to a repository's targeted form of its local
+checks. The driver records the choice with the drive (`targetedChecks` in the
+drive state and, like `roundsGranted`, in the ledger), so a re-arm, a restart
+and a takeover from this or another clone keep it, and hands every pass
+`JIG_TARGETED_CHECKS=1`; a drive that did not opt in has the variable removed
+from every pass, whatever its parent held. Cross-clone persistence needs a
+current writer: an installed copy that predates the field rewrites the ledger
+without `targetedChecks`, and a later clone reads that absence as off, so a
+takeover keeps the choice only while every driver that publishes a new ledger
+generation knows the field. The driver confirms the initial ledger publication
+of a changed choice when mirroring is on and refuses to drive if it did not
+land. `--no-targeted-checks` withdraws a
+recorded opt-in; without either flag the drive keeps what it recorded, else
+off, and both together are a usage error. It never sets or reuses
+`JIG_LAUNCH` or `JIG_DISPATCHED_FROM`. The driver log names the choice and
+where it came from on one line, `drives.ts` lists it, and a `--dry-run`
+records nothing. A gate command honours it under the repository's own setting
+(Jig's `gates.dispatch_fast`) and never in CI. It adds to a dispatcher's
+launch and takes nothing from it: a dispatched drive's passes run the targeted
+form with or without the opt-in. Arming a pull request a live drive already
+holds changes nothing: in a tab, the arm's report names the live drive's own
+choice; a background start is refused on the live drive's lock.
+
 ### Picking up a stopped drive
 
 **exact** — Re-arm or take over only on the states below; the scripts admit or refuse, never your judgement.

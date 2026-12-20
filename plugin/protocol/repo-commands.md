@@ -43,7 +43,7 @@ command runs as long as the step that runs it lets it.
 
 | Setting | Run by | Command store's rules | Deadline | Meaning |
 | --- | --- | --- | --- | --- |
-| `gates.command` | resolve-review-comments, drive-pr, fix-ci, resolve-conflicts, descar | no | — | The repository's local checks, run before every push: all of them, except in a session its dispatcher starts, where `gates.dispatch_fast` may leave some to CI. resolve-review-comments refuses to start without it, and it is drive-pr's one local check where `drive.validation_plan_command` is not set. |
+| `gates.command` | resolve-review-comments, drive-pr, fix-ci, resolve-conflicts, descar | no | — | The repository's local checks, run before every push: all of them, except in a session its dispatcher starts and in a drive's pass whose drive opted in (`JIG_TARGETED_CHECKS` is `1`), where `gates.dispatch_fast` may leave some to CI. resolve-review-comments refuses to start without it, and it is drive-pr's one local check where `drive.validation_plan_command` is not set. |
 | `drive.validation_plan_command` | drive-pr, fix-ci, resolve-conflicts, review, descar | no | — | Says which checks and reviews a change needs. The change-areas skill's resolver prints such a plan from the change-area catalog. |
 | `drive.load_guard_command` | drive-pr | no | — | Waits until the machine can take a round's heavy checks. |
 | `drive.dependency_install` | drive-pr, resolve-conflicts | no | 1200 s (`fixed per merge`) | Overrides the frozen dependency install command for a recognized lockfile. A drive round reads overrides from its trusted policy. |
@@ -69,7 +69,7 @@ command runs as long as the step that runs it lets it.
 
 | Setting | Through a shell | Given | Answers with |
 | --- | --- | --- | --- |
-| `gates.command` | yes | Nothing: it runs from the repository root, in the working tree being changed. | Exit 0 when every local check the repository runs in this session passes. A repository may run fewer in a session its dispatcher starts, as `gates.dispatch_fast` describes, and leave the rest to CI. |
+| `gates.command` | yes | Nothing: it runs from the repository root, in the working tree being changed. | Exit 0 when every local check the repository runs in this session passes. A repository may run fewer in a session its dispatcher starts, or in a drive's pass whose drive opted in (`JIG_TARGETED_CHECKS` is `1`), as `gates.dispatch_fast` describes, and leave the rest to CI. |
 | `drive.validation_plan_command` | yes | The changed files on standard input, one path per line. | Exit 0 and the validation plan as one JSON object on standard output; a nonzero exit or output that is not a JSON object is reported apart from a plan. |
 | `drive.load_guard_command` | yes | Nothing: it runs from the repository root before a round's heavy checks. | Exit 0 once the machine can take the checks; any other exit is a warning that the round's heavy checks may be refused. |
 | `drive.dependency_install` | yes | Nothing on standard input. Each command runs in its lockfile's directory in the merged worktree. | Exit 0 when the pinned dependencies are available without changing the dependency inputs. Any other exit stops the round before validation. |

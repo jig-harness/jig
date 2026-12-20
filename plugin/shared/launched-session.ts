@@ -17,6 +17,14 @@
  * gate command reads it to choose the targeted form); what a pass reports as
  * its launch stays `JIG_LAUNCH`, since the pickup's launch record ends
  * before its drive does.
+ *
+ * A drive nobody dispatched can still ask for the targeted local checks: its
+ * arm records the choice with the drive (`--targeted-checks`), and the driver
+ * hands it to every pass as `JIG_TARGETED_CHECKS=1`, or removes the variable
+ * when the drive did not opt in. It is a variable of its own, never a launch
+ * record id: `JIG_LAUNCH` and `JIG_DISPATCHED_FROM` keep their meaning, and
+ * nothing that reads them as "this came from the dispatcher" changes. Jig's
+ * gate command reads it beside a launch id.
  */
 
 /** The variable a session the line started carries. */
@@ -24,6 +32,9 @@ const LAUNCH_VARIABLE = "JIG_LAUNCH";
 
 /** The variable naming the dispatched launch a drive was armed from. */
 export const DISPATCHED_FROM_VARIABLE = "JIG_DISPATCHED_FROM";
+
+/** The variable a drive's passes carry when the drive opted in to the targeted local checks. */
+export const TARGETED_CHECKS_VARIABLE = "JIG_TARGETED_CHECKS";
 
 /** A launch record's id: `<yyyymmdd>T<hhmmss>Z-<8 hex>`. */
 const dispatchLaunchId = /^\d{8}T\d{6}Z-[a-f\d]{8}$/;
@@ -80,4 +91,11 @@ export function passLaunchEnv(
     [LAUNCH_VARIABLE]: passLaunch(env, pr, generation),
     ...(origin === null ? {} : { [DISPATCHED_FROM_VARIABLE]: origin }),
   };
+}
+
+/** Whether this process runs in a drive that opted in to the targeted local checks: only the exact value `1` counts. */
+export function targetedChecksOptedIn(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return env[TARGETED_CHECKS_VARIABLE] === "1";
 }

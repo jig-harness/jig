@@ -3,7 +3,10 @@ import { join, posix } from "node:path";
 import { resolveBaseRef } from "../lib/base-ref.ts";
 import { loadLayeredConfig, valueAt } from "../plugin/shared/config-layers.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
-import { dispatchedFrom } from "../plugin/shared/launched-session.ts";
+import {
+  dispatchedFrom,
+  targetedChecksOptedIn,
+} from "../plugin/shared/launched-session.ts";
 import { CATALOG_PATH } from "../tools/packages/boundaries.ts";
 import { ROOT_TOOLCHAIN, TOOL_DIR } from "../tools/packages/select.ts";
 import {
@@ -15,7 +18,8 @@ import {
 
 const { basename, dirname, extname } = posix;
 /** What a session of the line carries and a test must not read as its own. */
-const lineVariable = /^(?:JIG_LAUNCH$|JIG_DISPATCHED_FROM$|DRIVE_PR_)/;
+const lineVariable =
+  /^(?:JIG_LAUNCH$|JIG_DISPATCHED_FROM$|JIG_TARGETED_CHECKS$|DRIVE_PR_)/;
 const PACKAGE_TOOLCHAIN = new Set([CATALOG_PATH, ...ROOT_TOOLCHAIN]);
 
 /**
@@ -40,16 +44,38 @@ export interface DispatchSelection extends DispatchTests {
   packages: boolean;
 }
 
+/**
+ * Whether the environment marks a CI run: the signal manual selection also
+ * reads (`isManual` in `gates.ts`). A CI run never takes the targeted form.
+ */
+export function ciRun(env: Record<string, string | undefined>): boolean {
+  return env.CI === "true" || env.CI === "1" || Boolean(env.GITHUB_ACTIONS);
+}
+
+/**
+ * Whether a session takes the targeted run: `gates.dispatch_fast` is true,
+ * this is not CI, and the session is the dispatcher's (a launch record id) or
+ * a drive that opted in to the targeted checks.
+ */
 export function dispatchFastEnabled(
   setting: unknown,
   env: Record<string, string | undefined>,
 ): boolean {
   return (
     setting === true &&
-    env.CI !== "1" &&
-    env.CI !== "true" &&
-    dispatchedFrom(env) !== null
+    !ciRun(env) &&
+    (dispatchedFrom(env) !== null || targetedChecksOptedIn(env))
   );
+}
+
+/**
+ * Why a session runs the targeted form: the dispatcher's launch record takes
+ * precedence over a drive's own opt-in.
+ */
+export function targetedReason(
+  env: Record<string, string | undefined>,
+): "dispatched" | "opted-in" {
+  return dispatchedFrom(env) === null ? "opted-in" : "dispatched";
 }
 
 export function useDispatchFastGates(

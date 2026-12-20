@@ -413,6 +413,8 @@ export interface DriveState extends CircuitBreakerState {
   transportRetries?: number;
   /** Rounds a re-arm added to the round budget (`round-grant.ts`). */
   roundsGranted?: number;
+  /** The drive opted in to the targeted local checks; absent for off (`targeted-checks.ts`). */
+  targetedChecks?: boolean;
   /** Decisions the agent took and recorded, oldest first (`decisions.ts`). */
   decisions?: UnattendedDecision[];
   /** The drive's self-restarts and re-arms, oldest first (`events.ts`). */
