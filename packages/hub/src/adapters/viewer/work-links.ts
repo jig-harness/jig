@@ -34,6 +34,12 @@ function issueRefOf(item: SourceItemView): IssueDependencyRef | undefined {
     : undefined;
 }
 
+/** An item this one is linked to, and who says so. */
+interface Peer {
+  readonly peer: SourceItemView;
+  readonly linkSource: LinkedPullSummary["linkSource"];
+}
+
 const sourceOf = ({ producers }: LinkedItem) =>
   producers.some(({ factFamily }) => factFamily === "closing-references")
     ? "pr-body"
@@ -42,10 +48,9 @@ const sourceOf = ({ producers }: LinkedItem) =>
 const titled = ({ title }: SourceItemView) => (title === null ? {} : { title });
 
 function linkedIssue(
-  link: LinkedItem,
+  { peer, linkSource }: Peer,
   nameOf: NameOf,
 ): LinkedIssueSummary | undefined {
-  const { peer } = link;
   const ref = issueRefOf(peer);
   const repoId = nameOf(peer);
   if (!ref || !repoId) return undefined;
@@ -61,15 +66,14 @@ function linkedIssue(
           >,
         }),
     ...(peer.closedAtMs === null ? {} : { closedAtMs: peer.closedAtMs }),
-    linkSource: sourceOf(link),
+    linkSource,
   };
 }
 
 function linkedPull(
-  link: LinkedItem,
+  { peer, linkSource }: Peer,
   nameOf: NameOf,
 ): LinkedPullSummary | undefined {
-  const { peer } = link;
   const repoId = nameOf(peer);
   const target = repoId && mergeTargetOf(peer, repoId, peer.evidenceRevision);
   if (!target) return undefined;
@@ -91,16 +95,30 @@ function linkedPull(
     ...(ciStatus === null
       ? {}
       : { ciStatus: ciStatus as NonNullable<LinkedPullSummary["ciStatus"]> }),
-    linkSource: sourceOf(link),
+    linkSource,
   };
 }
 
-/** One link to each peer, however many relations or producers state it. */
-function peersOf(links: readonly LinkedItem[], kind: SourceItemView["kind"]) {
-  const peers = new Map<string, LinkedItem>();
+/** One link to each peer, however many relations or producers state it. What
+ * the source itself says comes before what the Hub knows of its own attempts,
+ * and a host may name only the repository that the peer is in. */
+function peersOf(
+  { links, published }: LinkedItems,
+  kind: SourceItemView["kind"],
+  hostIds: readonly string[],
+  nameOf: NameOf,
+) {
+  const peers = new Map<string, Peer>();
+  const add = (found: Peer) => {
+    const { partition, item } = found.peer;
+    if (found.peer.kind === kind) peers.set(`${partition} ${item}`, found);
+  };
+  for (const { peer, hostId, repoId } of published)
+    if (hostIds.includes(hostId) && nameOf(peer) === repoId)
+      add({ peer, linkSource: "dispatcher" });
   for (const link of links)
-    if (link.relation !== "blocked-by" && link.peer.kind === kind)
-      peers.set(`${link.peer.partition} ${link.peer.item}`, link);
+    if (link.relation !== "blocked-by")
+      add({ peer: link.peer, linkSource: sourceOf(link) });
   return [...peers.values()];
 }
 
@@ -128,12 +146,13 @@ export function linkFacts(
   item: SourceItemView,
   linked: LinkedItems,
   nameOf: NameOf,
+  hostIds: readonly string[],
 ): Partial<ViewerRowUpdate> {
-  const issues = peersOf(linked.links, "issue")
+  const issues = peersOf(linked, "issue", hostIds, nameOf)
     .map((link) => linkedIssue(link, nameOf))
     .filter((link) => link !== undefined)
     .slice(0, MAX_LINKS);
-  const pulls = peersOf(linked.links, "pull")
+  const pulls = peersOf(linked, "pull", hostIds, nameOf)
     .map((link) => linkedPull(link, nameOf))
     .filter((link) => link !== undefined)
     .slice(0, MAX_LINKS);

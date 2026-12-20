@@ -3,6 +3,7 @@
 // first; an item outside them is found no more than one that does not exist.
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
+import { openedPulls, type Publication, publicationOf } from "./publication.ts";
 import { keptEvents } from "./source-history.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { itemLinks } from "./source-links.ts";
@@ -20,6 +21,8 @@ export interface WorkAttempt {
   readonly leaseExpiresAtMs: number;
   /** How it ended, or null while it is open. */
   readonly terminal: string | null;
+  /** Absent until it has a result. */
+  readonly publication?: Publication;
 }
 
 export interface WorkItem {
@@ -45,10 +48,20 @@ export type LinkedItem = Omit<SourceLink, "peer"> & {
   readonly peer: SourceItemView;
 };
 
+/** A peer that the Hub knows of only because an attempt opened the pull
+ * request. Whoever may not see the attempt's host may not learn it. */
+export interface PublishedLink {
+  readonly peer: SourceItemView;
+  readonly hostId: string;
+  /** The pull request's repository as the host named it. */
+  readonly repoId: string;
+}
+
 export interface LinkedItems {
   readonly links: readonly LinkedItem[];
   /** Whether a blocker is left out, because the read may not see it. */
   readonly unseenBlocker: boolean;
+  readonly published: readonly PublishedLink[];
 }
 
 export interface WorkItems {
@@ -82,19 +95,23 @@ export function workItemOperations(db: Queries, now: () => number) {
       expires_ms: bigint;
       granted_ms: bigint;
       terminal: string | null;
+      proposal: string | null;
     }>(
       db,
-      sql`SELECT attempt_no,host_id,expires_ms,granted_ms,terminal FROM attempt
+      sql`SELECT attempt_no,host_id,expires_ms,granted_ms,terminal,proposal FROM attempt
         WHERE p='work' AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
     );
     if (!row) return undefined;
+    const number = storedInteger(row.attempt_no, "attempt.attempt_no", 1);
+    const publication = publicationOf(db, workId, number, row.proposal);
     return {
       grantedAtMs: storedInteger(row.granted_ms, "attempt.granted_ms"),
       attempt: {
-        number: storedInteger(row.attempt_no, "attempt.attempt_no", 1),
+        number,
         hostId: row.host_id,
         leaseExpiresAtMs: storedInteger(row.expires_ms, "attempt.expires_ms"),
         terminal: row.terminal,
+        ...(publication ? { publication } : {}),
       },
     };
   }
@@ -272,7 +289,19 @@ export function workItemOperations(db: Queries, now: () => number) {
           )
             unseenBlocker = true;
         }
-        return { links, unseenBlocker };
+        const ref = { partition, item };
+        const id = workIdOf(ref);
+        const published = openedPulls(db, ref).flatMap(
+          ({ workId, pullId, hostId, repoId }): PublishedLink[] => {
+            const other = sourceItemOf(id === pullId ? workId : pullId);
+            const peer = other && sourceItem(other.partition, other.item);
+            return peer?.repositoryId &&
+              repositoryIds.includes(peer.repositoryId)
+              ? [{ peer, hostId, repoId }]
+              : [];
+          },
+        );
+        return { links, unseenBlocker, published };
       });
     },
 

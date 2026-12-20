@@ -104,6 +104,7 @@ test("an attempt becomes one branch and one draft pull request", async () => {
     },
     { resultKind: "terminal", outcome: "completed" },
   ]);
+  expect(host.reports[0]).not.toHaveProperty("approvalId");
 
   // Asked again, after this program or the next one ended.
   expect(await host.start(trusting).publish(request)).toEqual(published);
@@ -143,6 +144,23 @@ test("by default nothing is pushed until the owner approves exactly this", async
   expect(await host.start().publish(request)).toEqual(published);
   expect(host.forge.pulls).toHaveLength(1);
   expect(host.cli("proposals").stdout).toBe("");
+  // The hub can name what `approve` takes.
+  expect(host.reports[0]).toMatchObject({ approvalId: shown?.id });
+});
+
+test("an owner who turns the approval off frees a proposal that waits for it", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  host.onWait(() => host.stop.abort());
+  expect(await host.start().publish(request)).toBeUndefined();
+  const { signal } = new AbortController();
+  expect(await host.start(trusting).publish({ ...request, signal })).toEqual(
+    published,
+  );
+  // The hub takes one key for one report only.
+  const [asked, unasked] = host.reports;
+  expect(asked?.idempotencyKey).not.toBe(unasked?.idempotencyKey);
+  expect(unasked).not.toHaveProperty("approvalId");
 });
 
 test("an approval of other content approves nothing", async () => {

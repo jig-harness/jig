@@ -56,6 +56,7 @@ export async function claimedWork(hub: TestHub, scratch: Scratch) {
             sourceInstanceId: "github.com",
             namespace: "12345",
             itemId: "7",
+            issueKey: "widgets-7",
             state: "open",
             observedAtMs: nowMs,
           },
