@@ -74,12 +74,14 @@ test("the installed dispatcher and administration commands carry one host from j
       "instance-mismatch:",
     );
   }
-  await using _administration = await openAdministration(
-    databasePath,
-    "hub",
-    hub.admin,
-    console.error,
-  );
+  const open = () =>
+    openAdministration(databasePath, "hub", hub.admin, console.error);
+  // A start that fenced this Hub takes over its socket, and keeps it when the
+  // fenced one stops later.
+  const fenced = await open();
+  await using _administration = await open();
+  await fenced[Symbol.asyncDispose]();
+  expect(readdirSync(`${databasePath}.admin`)).toEqual(["socket"]);
   expect(
     await programs.administer(["revoke", "host", "absent"], 1),
   ).toStartWith("not-found:");

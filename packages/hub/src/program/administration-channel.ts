@@ -2,7 +2,8 @@
 // system account that runs the Hub can open its directory, and no listener
 // address reaches it. A second process must not open the storage itself: that
 // would fence the Hub it means to administer.
-import { chmodSync, lstatSync, mkdirSync, rmSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, lstatSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { type HostScope, isHostScope } from "@jig/protocol/contract";
@@ -115,7 +116,6 @@ export async function openAdministration(
   if (!lstatSync(directory).isDirectory())
     throw new InvalidCommand("the administration path is not a directory");
   chmodSync(directory, 0o700);
-  rmSync(path, { force: true });
   const server = createServer(async (request, response) => {
     let body: object;
     try {
@@ -134,15 +134,21 @@ export async function openAdministration(
   });
   const listening = Promise.withResolvers<void>();
   server.once("error", listening.reject);
-  server.listen(path, listening.resolve);
+  // Closing a server removes the path it listened on. Moving the socket into
+  // place leaves the one of a Hub that takes over out of this one's reach.
+  const own = join(directory, randomBytes(3).toString("hex"));
+  server.listen(own, listening.resolve);
   await listening.promise;
+  const { ino } = lstatSync(own);
+  renameSync(own, path);
   return {
     async [Symbol.asyncDispose]() {
+      if (lstatSync(path, { throwIfNoEntry: false })?.ino === ino)
+        rmSync(path, { force: true });
       const closed = Promise.withResolvers<void>();
       server.close(() => closed.resolve());
       server.closeAllConnections();
       await closed.promise;
-      rmSync(path, { force: true });
     },
   };
 }
