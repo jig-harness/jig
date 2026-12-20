@@ -85,9 +85,10 @@ function isHeld(db: Queries, works: readonly string[], nowMs: number) {
   });
 }
 
-/** Whether an effect of this pull request came after the last read of it. What
- * was read may then be what the effect changed: a round on it would start from
- * a head that Jig itself moved, or one that a push was just refused for. */
+/** Whether a round of this pull request began or acted after the last read of
+ * it. What was read may then be what the round changed: the next one would
+ * start from a head that Jig itself moved, or one that a push was just refused
+ * for. One that could not even start would only fail again. */
 function changedSince(
   db: Queries,
   workId: string,
@@ -98,7 +99,8 @@ function changedSince(
     db,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND (consumed_ms>=${readAtMs}
       OR (effect_kind='git.push' AND json_extract(target_body,'$.expectedHeadSha')=${headSha}
-        AND ${madeEffect})) LIMIT 1`,
+        AND ${madeEffect}))
+      UNION ALL SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId} AND granted_ms>=${readAtMs} LIMIT 1`,
   );
 }
 
@@ -117,9 +119,14 @@ export function roundState(db: Queries, workId: string, nowMs: number) {
   const among = sql`p='work' AND work_id IN (SELECT value FROM json_each(${JSON.stringify(works)}))`;
   const judgment = pullJudgment(db, item, nowMs);
   const readAtMs = judgment?.checkedAtMs ?? 0;
-  const readiness = changedSince(db, workId, readAtMs, headSha)
-    ? undefined
-    : readinessFacts(db, item, nowMs);
+  const { pullLabels, comparison } = item.families;
+  // Without its labels nobody knows whether the pull request is held.
+  const isWhole =
+    !!pullLabels &&
+    !!comparison &&
+    pullLabels.revision >= comparison.revision &&
+    !changedSince(db, workId, readAtMs, headSha);
+  const readiness = isWhole ? readinessFacts(db, item, nowMs) : undefined;
   const rounds = earlierRounds(db, workId);
   const decision = nextRound({
     pull: { repo, prNumber, branch, headSha, baseSha },

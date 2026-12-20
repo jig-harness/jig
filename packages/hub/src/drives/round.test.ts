@@ -204,6 +204,9 @@ test("a repair is over once each of its checks passed by itself", () => {
   expect(repairedItself(round, readiness([check("pending")]))).toBe(false);
   expect(repairedItself(round, readiness([check("passed")]))).toBe(true);
   expect(
+    repairedItself(round, readiness([check("passed", { app: "another" })])),
+  ).toBe(false);
+  expect(
     repairedItself(
       { ...round, task: "review.respond" },
       readiness([check("passed")]),

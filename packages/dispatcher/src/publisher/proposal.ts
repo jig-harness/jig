@@ -171,5 +171,14 @@ export function readRound(
     throw unusable("The round replies to something it was not given");
   if (!patch && !replies.length)
     throw unusable("The round changed nothing and answered nobody");
-  return { patch, replies };
+  return {
+    patch,
+    replies: replies.map((reply) => ({
+      ...reply,
+      // A thread that waits for a person, or was only answered, stays open.
+      resolve:
+        reply.resolve === true &&
+        outcomes.get(reply.threadId)?.disposition === "fixed",
+    })),
+  };
 }

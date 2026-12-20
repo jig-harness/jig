@@ -448,14 +448,16 @@ export const opensPullRequest = (
 ): target is Extract<EffectTarget, { action: "pr-open" }> =>
   "action" in target && target.action === "pr-open";
 
-/** One attempt launches once, opens one pull request and replies once to a
- * thread, whatever their content, and never repeats the very effect it already made. One still under
- * way counts, whichever targets it holds. A runtime fence proves the worker
- * can no longer run, so a later launch needs a new attempt. A write that the
- * owner found was never made may be asked for again. */
+/** One attempt launches once, opens one pull request, moves an existing branch
+ * once and replies once to a thread, whatever their content, and never repeats
+ * the very effect it already made. One still under way counts, whichever
+ * targets it holds. A runtime fence proves the worker can no longer run, so a
+ * later launch needs a new attempt. A write that the owner found was never
+ * made may be asked for again. */
 function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
   const { workId, attempt, effectKind, effectDigest, target } = request;
   const thread = threadWrite(target);
+  const movesBranch = "expectedHeadSha" in target && !!target.expectedHeadSha;
   const single =
     effectKind === "launch"
       ? sql`effect_kind='launch'`
@@ -464,7 +466,9 @@ function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
         : thread
           ? sql`json_extract(target_body,'$.action')=${thread.action}
               AND json_extract(target_body,'$.threadId')=${thread.threadId}`
-          : sql`0`;
+          : movesBranch
+            ? sql`effect_kind='git.push'`
+            : sql`0`;
   return !!first(
     tx,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}

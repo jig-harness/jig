@@ -15,7 +15,8 @@ const list = (value: unknown): readonly Json[] =>
 /** GitHub's words for a request that it read and will not carry out. */
 const REFUSALS = ["NOT_FOUND", "FORBIDDEN", "UNPROCESSABLE"];
 
-const COMMENTS = "comments(last: 100) { nodes { id body viewerDidAuthor } }";
+const COMMENTS =
+  "comments(last: 100) { totalCount nodes { id body viewerDidAuthor } }";
 const PULL = "id number repository { nameWithOwner }";
 const LOOK = `query JigThread($id: ID!) { node(id: $id) { __typename
   ... on PullRequestReviewThread { isResolved ${COMMENTS} pullRequest { ${PULL} } }
@@ -87,13 +88,18 @@ export function githubThreads(api: string, repo: string, token: () => string) {
     )
       return undefined;
     const isThread = node.__typename === "PullRequestReviewThread";
+    const comments = object((isThread ? node : pull).comments);
     return {
       isThread,
       isResolved: node.isResolved === true,
       pullId: String(pull.id),
-      comments: list(object((isThread ? node : pull).comments).nodes),
+      count: comments.totalCount,
+      comments: list(comments.nodes),
     };
   }
+
+  const isReply = (mark: string) => (comment: Json | undefined) =>
+    comment?.viewerDidAuthor === true && String(comment.body).includes(mark);
 
   const idOf = (value: unknown): string => {
     const { id } = object(value);
@@ -108,10 +114,7 @@ export function githubThreads(api: string, repo: string, token: () => string) {
       place: ThreadPlace,
       mark: string,
     ): Promise<string | undefined> {
-      const found = (await look(place))?.comments.find(
-        ({ body, viewerDidAuthor }) =>
-          viewerDidAuthor === true && String(body).includes(mark),
-      );
+      const found = (await look(place))?.comments.find(isReply(mark));
       return found && idOf(found);
     },
 
@@ -130,9 +133,19 @@ export function githubThreads(api: string, repo: string, token: () => string) {
       return (await look(place))?.isResolved ? place.threadId : undefined;
     },
 
-    async resolve(place: ThreadPlace): Promise<Written> {
+    /** Resolve a thread that says nothing more than what the round was given,
+     * its `threadRevision` comments, and the reply that carries the mark. */
+    async resolve(
+      place: ThreadPlace,
+      { threadRevision, mark }: { threadRevision: number; mark: string },
+    ): Promise<Written> {
       const thread = await look(place);
       if (!thread?.isThread) return { refused: "It is not a review thread" };
+      if (
+        thread.count !== threadRevision + 1 ||
+        !isReply(mark)(thread.comments.at(-1))
+      )
+        return { refused: "Somebody wrote to it meanwhile" };
       const answer = await ask(RESOLVE, { id: place.threadId });
       if ("refused" in answer) return answer;
       return { id: idOf(object(answer.data.made).thread) };

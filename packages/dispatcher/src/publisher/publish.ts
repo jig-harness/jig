@@ -559,8 +559,8 @@ export function createPublisher(options: PublisherOptions) {
     return Number((proof as { forgeRecordId?: string }).forgeRecordId);
   }
 
-  /** One answer to a thread. What GitHub or the hub refuses leaves the thread
-   * as it is, and the next round finds it again. */
+  /** One answer to a thread, or false when GitHub or the hub refuses it. The
+   * thread stays as it is then, and the next round finds it again. */
   async function answer(
     work: Work,
     prepared: Prepared,
@@ -608,12 +608,14 @@ export function createPublisher(options: PublisherOptions) {
     }
   }
 
+  /** Give every answer that can be given, whatever happens to another one. */
   async function answerThreads(
     work: Work,
     prepared: Prepared,
     { prNumber, replies }: PreparedRound,
   ) {
     const { threads } = places(prepared.repo);
+    let refused = 0;
     for (const reply of replies) {
       const place = { prNumber, threadId: reply.threadId };
       const told = await answer(
@@ -624,11 +626,17 @@ export function createPublisher(options: PublisherOptions) {
         "reply-thread",
         () => threads.reply(place, reply.body),
       );
-      if (told && reply.resolve)
+      if (!told) refused += 1;
+      else if (reply.resolve)
         await answer(work, prepared, place, reply, "resolve-thread", () =>
-          threads.resolve(place),
+          threads.resolve(place, reply),
         );
     }
+    if (refused)
+      throw new PublicationProblem(
+        "failed",
+        `${refused} of ${replies.length} replies were refused`,
+      );
   }
 
   /** A round never opens a pull request. When its push is refused, somebody

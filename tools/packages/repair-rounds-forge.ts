@@ -57,7 +57,10 @@ export function openReview({ number, repo, head, base }: ReviewedPull) {
     path: "README.md",
     line: 1,
     pullRequest: pull,
-    comments: list(commentsOf(thread)),
+    comments: {
+      ...list(commentsOf(thread)),
+      totalCount: thread.comments.length,
+    },
   });
   const find = (id: unknown) => threads.find((thread) => thread.id === id);
 

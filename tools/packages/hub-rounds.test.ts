@@ -4,6 +4,7 @@ import { strict as assert } from "node:assert";
 import { randomBytes } from "node:crypto";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import type { PublishEffect } from "../../packages/dispatcher/src/publisher/effects.ts";
 import {
   attemptOnHub,
@@ -108,15 +109,17 @@ async function pullOnHub() {
     boot: enrollment.incarnation,
     grantRevision: enrollment.grantRevision,
   };
-  const ended = await store.releaseLease({
-    ...lease,
-    hostId: host.hostId,
-    authorityGeneration: 1,
-    reason: "completed",
-    nowMs: scratch.clock.now(),
-    id: "release-1",
-  });
-  expect(ended).toMatchObject({ ok: true });
+  type Lease = typeof lease;
+  const end = (ended: Lease) =>
+    store.releaseLease({
+      ...ended,
+      hostId: host.hostId,
+      authorityGeneration: 1,
+      reason: "completed",
+      nowMs: scratch.clock.now(),
+      id: `release-${ended.leaseId}`,
+    });
+  expect(await end(lease)).toMatchObject({ ok: true });
   expect(await store.addPartition(REPO_PARTITION)).toMatchObject({ ok: true });
   const reads = await openReads({ storage: store, nowMs: scratch.clock.now });
   const order = () => {
@@ -131,6 +134,28 @@ async function pullOnHub() {
   return {
     ...on,
     ledger,
+    end,
+    /** Ask the Hub for an effect as a host without a ledger would. */
+    reserve(
+      { workId, attempt, leaseId, evidenceRevision }: Lease,
+      effect: PublishEffect,
+    ) {
+      const nowMs = scratch.clock.now();
+      return store.reserveEffect({
+        ...host,
+        ...effect,
+        workId,
+        attempt,
+        leaseId,
+        authorityGeneration: 1,
+        expectedEvidenceRevision: evidenceRevision,
+        id: "reserve-again",
+        reservationId: randomBytes(16).toString("hex"),
+        effectDigest: effectDigest({ ...effect, workId, attempt }),
+        evidenceDeadlineAtMs: nowMs + 60_000,
+        nowMs,
+      });
+    },
     /** Let the Hub read the pull request as it is now. */
     async read(
       threads: Readonly<Record<string, number>>,
@@ -269,6 +294,13 @@ test("a round writes only to what it was offered for, and once", async () => {
   expect(sent).toEqual([]);
 
   expect(await ask(moved(HEAD))).toBe("applied");
+  // The host's own ledger asks for one push only, and the Hub allows no more.
+  expect(
+    await on.reserve(lease, {
+      effectKind: "git.push",
+      target: { ...moved(HEAD).target, expectedNewHeadSha: "8".repeat(40) },
+    }),
+  ).toMatchObject({ ok: false, code: "effect-forbidden" });
   expect(await ask(reply("thread-1"))).toBe("applied");
   expect(await ask(resolve("thread-1"))).toBe("applied");
   expect(await ask(reply("thread-2"))).toBe("applied");
@@ -318,6 +350,18 @@ test("a change request with a text of its own asks for a round", async () => {
   expect(on.due()).toEqual([ROUND]);
 });
 
+test("a round needs a read after the one that the round before began from", async () => {
+  await using on = await pullOnHub();
+  await on.read({ "thread-1": 1 });
+  expect(await on.offer()).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  expect(await on.end(lease)).toMatchObject({ ok: true });
+  expect(on.due()).toEqual([]);
+  await on.read({ "thread-1": 1 });
+  expect(on.due()).toEqual([ROUND]);
+});
+
 test("a held pull request gets no round", async () => {
   await using on = await pullOnHub();
   await on.read(
@@ -327,8 +371,12 @@ test("a held pull request gets no round", async () => {
   expect(on.due()).toEqual([]);
   await on.read({}, checked("SUCCESS"));
   expect(on.due()).toEqual([]);
-  await on.read({}, checked("FAILURE"));
+  // A newer state without its labels does not say whether it is held.
+  const updatedAt = "2026-12-16T11:30:00Z";
+  await on.read({}, { ...checked("FAILURE"), labels: null, updatedAt });
+  expect(on.due()).toEqual([]);
+  await on.read({}, { ...checked("FAILURE"), updatedAt });
   expect(on.due()).toEqual([ROUND]);
-  await on.read({}, { ...checked("FAILURE"), state: "MERGED" });
+  await on.read({}, { ...checked("FAILURE"), state: "MERGED", updatedAt });
   expect(on.due()).toEqual([]);
 });

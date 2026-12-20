@@ -620,12 +620,20 @@ offers no more and [Work](#follow-the-work) says that a person takes over. A
 round counts once it was claimed, also when its host stopped. A commit that
 someone else pushes lifts the second limit.
 
-A round replies and leaves the threads open. To let it also resolve the threads
-it fixed, name the repository in `publisher.json`:
+A round replies and leaves the threads open. It also resolves the threads it
+fixed in each repository that `resolveThreads` in `publisher.json` names:
 
 ```json
-"resolveThreads": ["acme/app"]
+{
+  "repositories": ["acme/app"],
+  "resolveThreads": ["acme/app"],
+  "tokenFile": "/home/builder/.jig/forge-token",
+  "committer": { "name": "Builder", "email": "builder@example.com" }
+}
 ```
+
+A thread that somebody wrote to meanwhile stays open. When a reply is refused,
+the attempt ends as `failed` and keeps what the agent proposed, as above.
 
 The host carries out rounds only for a branch that the publisher named, and the
 Hub offers them only while exactly one host is enrolled. It does not repair a

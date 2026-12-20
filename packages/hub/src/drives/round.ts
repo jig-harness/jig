@@ -131,8 +131,10 @@ export function repairedItself(
 ): boolean {
   if (task !== "ci.repair") return false;
   const required = headChecks(readiness)?.required ?? [];
-  return checks.every(({ name }) => {
-    const now = required.filter((check) => check.name === name);
+  return checks.every(({ name, app }) => {
+    const now = required.filter(
+      (check) => check.name === name && check.app === app,
+    );
     return now.length > 0 && now.every(({ status }) => status === "passed");
   });
 }
