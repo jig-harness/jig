@@ -87,6 +87,7 @@ export const LINEAR_CREDENTIAL_ROUTES: Readonly<
   // Writes.
   TrackerUpdate: "personal",
   TrackerComment: "personal",
+  TrackerUpdateComment: "personal",
   TrackerCreate: "personal",
   TrackerAssign: "personal",
   TrackerDeleteComment: "personal",

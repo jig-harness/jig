@@ -271,7 +271,7 @@ are not proof that full CI passed.
 | hold a merged pull request's follow-up | `jig send followup@<owner>/<name> <PR> hold --dry-run` |
 | release a merged pull request's follow-up | `jig send followup@<owner>/<name> <PR> release --dry-run` |
 | drive a pull request that has no drive yet | `jig send drive@<owner>/<name> <PR> drive --dry-run` |
-| request a fresh acceptance review of an epic | `jig send pickup@<owner>/<name> <EPIC> accept --dry-run` |
+| request a fresh acceptance review of an epic | `jig send pickup@<owner>/<name> <item key> accept --dry-run` |
 | retry an initial arm held at the current head | `jig send drive@<owner>/<name> <PR> rearm --dry-run` |
 | re-arm a stopped drive | `jig send drive@<owner>/<name> <PR> rearm --dry-run` |
 | answer a parked question in their own words | `jig send drive@<owner>/<name> <PR> answer <key> '<their words>' --dry-run` |
@@ -308,9 +308,9 @@ is pending leaves the first standing.
 
 `accept` requests a new review of the epic's current children and description.
 The owner host handles it with `epic-accept` enabled after any active pass ends.
-A clean `ACCEPT` asks the person to approve closing via
-the epic sweep’s `--close-accepted` option. `ACCEPT-WITH-FOLLOWUPS` asks for tail
-settlement via the sweep’s `--settle-followups` option, status-page cleanup and a
+A clean `ACCEPT` asks the person to approve closing through the epic sweep's
+close-accepted mode. `ACCEPT-WITH-FOLLOWUPS` asks for tail settlement through
+the sweep's settle-followups mode, status-page cleanup and a
 fresh review. A `REJECT` asks the person how to address the gaps. Use
 `jig ask --waiting` to read these needs and their report links.
 
