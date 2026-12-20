@@ -12,6 +12,12 @@ import {
   sameConfirmation,
 } from "./merge-confirmation.ts";
 import {
+  clearPendingMerge,
+  keepPendingMerge,
+  MergeStorageError,
+  pendingMerge,
+} from "./merge-pending.ts";
+import {
   changedConfirmation,
   ends,
   refusalText,
@@ -134,7 +140,6 @@ export class MergeActions {
   #note = "";
   #sending = false;
   #retry: Send | undefined;
-  readonly #pending = new Map<string, Wish>();
   #confirmed: Confirmation | undefined;
   #version = -1;
   #stamp = "";
@@ -181,8 +186,7 @@ export class MergeActions {
     this.#refreshAgain = false;
     this.#sending = false;
     this.#item = undefined;
-    this.#retry = this.#pendingRetry();
-    this.#note = this.#retry ? "Checking whether the Hub got this." : "";
+    this.#restoreRetry();
     this.#stamp = "";
     this.#confirmed = undefined;
     if (this.dialog.open) this.dialog.close();
@@ -192,19 +196,27 @@ export class MergeActions {
     const { authority } = this.#state;
     const target = this.#target;
     if (!authority || !target) return undefined;
-    return JSON.stringify([
+    return `jig:pending-merge:${JSON.stringify([
       authority.instanceId,
       authority.principalId,
       target.repoId,
       target.prNumber,
-    ]);
+    ])}`;
   }
 
-  #pendingRetry(): Send | undefined {
+  #restoreRetry(): void {
+    this.#retry = undefined;
+    this.#note = "";
     const key = this.#pendingKey();
-    if (!key) return undefined;
-    const wish = this.#pending.get(key);
-    return wish && ((signal) => this.#recordWish(key, wish, signal));
+    if (!key || !this.#allowed) return;
+    try {
+      const wish = pendingMerge(key);
+      if (!wish) return;
+      this.#retry = (signal) => this.#recordWish(key, wish, signal);
+      this.#note = "Checking whether the Hub got this.";
+    } catch (error) {
+      if (error instanceof MergeStorageError) this.#note = error.message;
+    }
   }
 
   async #recordWish(key: string, wish: Wish, signal: AbortSignal) {
@@ -212,10 +224,24 @@ export class MergeActions {
       await this.#viewer.change("merge.wish", wish, signal);
     } catch (error) {
       if (!(error instanceof ViewerRefusal)) throw error;
-      if (this.#pending.get(key) === wish) this.#pending.delete(key);
+      await clearPendingMerge(key, wish);
       throw error;
     }
-    if (this.#pending.get(key) === wish) this.#pending.delete(key);
+    await clearPendingMerge(key, wish);
+  }
+
+  async #keepWish(
+    key: string,
+    wish: Wish,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    const saved = await keepPendingMerge(key, wish, signal);
+    if (signal.aborted) return false;
+    this.#retry = (abort) => this.#recordWish(key, saved, abort);
+    if (saved.idempotencyKey === wish.idempotencyKey) return true;
+    this.#note =
+      "An earlier merge request is unanswered. Check that request first.";
+    return false;
   }
 
   get #allowed() {
@@ -375,7 +401,7 @@ export class MergeActions {
     request: Wish,
     signal: AbortSignal,
   ) {
-    this.#pending.set(key, request);
+    if (!(await this.#keepWish(key, request, signal))) return;
     try {
       await this.#recordWish(key, request, signal);
     } catch (error) {
@@ -387,9 +413,8 @@ export class MergeActions {
         sameConfirmation(shown, current) &&
         (await confirmedWish(current));
       if (!retry || signal.aborted) throw error;
-      this.#pending.set(key, retry);
-      this.#retry = (abort) => this.#recordWish(key, retry, abort);
-      await this.#retry(signal);
+      if (await this.#keepWish(key, retry, signal))
+        await this.#recordWish(key, retry, signal);
     }
   }
 
@@ -401,16 +426,20 @@ export class MergeActions {
       try {
         await send(signal);
       } catch (error) {
-        if (signal.aborted || error instanceof ViewerRefusal || !this.#retry)
+        if (
+          signal.aborted ||
+          error instanceof ViewerRefusal ||
+          error instanceof MergeStorageError ||
+          !this.#retry
+        )
           throw error;
         await this.#retry(signal);
       }
-      if (!signal.aborted) {
-        this.#retry = undefined;
-        this.#note = "";
-      }
+      if (!signal.aborted) this.#restoreRetry();
     } catch (error) {
-      if (!signal.aborted && error instanceof ViewerRefusal) {
+      if (signal.aborted) return;
+      if (error instanceof MergeStorageError) this.#note = error.message;
+      if (error instanceof ViewerRefusal) {
         this.#note = refusalText(error.code);
         this.#retry = undefined;
       }

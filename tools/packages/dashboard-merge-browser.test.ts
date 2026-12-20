@@ -266,6 +266,8 @@ test("Chromium confirms the shown comparison and waits for GitHub proof", async 
     await recover.waitFor({ timeout: 8_000 });
     await page.goto(`${ORIGIN}/#work`);
     await open();
+    await recover.waitFor({ timeout: 8_000 });
+    await page.reload();
     await recover.click({ timeout: 8_000 });
     await page
       .getByText("In line", { exact: true })
