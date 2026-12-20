@@ -3,6 +3,7 @@
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import type { OfferedTarget } from "../../packages/hub/src/work/leases.ts";
+import { reserveLaunch } from "./hub-enrollment-effects.ts";
 import {
   enrollmentScratch,
   openHost,
@@ -65,6 +66,64 @@ async function world(scratch: Scratch) {
 
 const leaseOf = (reply: { payload: object }) =>
   (reply.payload as { leaseId: string }).leaseId;
+
+test("replaying a lost claim after its lease expires frees the issue", async () => {
+  using scratch = enrollmentScratch();
+  const w = await world(scratch);
+  await using _hub = w.hub;
+  await w.offer(w.host);
+  expect(await w.claim()).toMatchObject({ status: 200 });
+  scratch.advance(5 * MINUTE);
+  for (let replay = 0; replay < 2; replay += 1) {
+    expect(await w.claim()).toMatchObject({
+      status: 409,
+      payload: { code: "attempt-closed" },
+    });
+  }
+  await w.offer(w.host, { offerId: hex("c"), evaluation: 2 });
+  expect(
+    await w.claim({
+      idempotencyKey: "claim-2",
+      offerId: hex("c"),
+      evaluationGeneration: 2,
+    }),
+  ).toMatchObject({ status: 200, payload: { attempt: 2 } });
+});
+
+test("replaying an expired claim preserves an attempt that reserved a launch", async () => {
+  using scratch = enrollmentScratch();
+  const w = await world(scratch);
+  await using hub = w.hub;
+  const { hostId, incarnation: boot, grantRevision } = w.host.state.current();
+  const { reservationId, workId, leaseId } = await reserveLaunch(
+    hub.hub,
+    { hostId, boot, grantRevision },
+    scratch.clock.now(),
+    hex("d"),
+  );
+  scratch.advance(MINUTE);
+  expect(
+    await w.ask("/v1/work/claim", "work.claim", {
+      idempotencyKey: `claim-${workId}`,
+      offerId: workId,
+      workId,
+      expectedEvidenceRevision: 1,
+      evaluationGeneration: 1,
+      grantRevision,
+    }),
+  ).toMatchObject({ status: 409, payload: { code: "lease-expired" } });
+  expect(
+    await hub.hub.renewLeases({
+      hostId,
+      boot,
+      grantRevision,
+      authorityGeneration: 1,
+      nowMs: scratch.clock.now(),
+      leases: [{ leaseId, workId, attempt: 1 }],
+    }),
+  ).toMatchObject({ ok: true, value: [{ status: "lease-expired" }] });
+  expect(hub.hub.effectStatus(reservationId)?.state).toBe("reserved");
+});
 
 test("one offer has one winner, and a lost reply gets the first answer again", async () => {
   using scratch = enrollmentScratch();
@@ -142,6 +201,10 @@ test("a renewal extends a live lease, and an expired one cannot be renewed", asy
     },
   });
   scratch.advance(4 * MINUTE);
+  expect(await w.claim()).toMatchObject({
+    status: 409,
+    payload: { code: "lease-expired" },
+  });
   expect(await w.renew(leaseId)).toMatchObject({
     payload: { results: [{ status: "renewed" }] },
   });
