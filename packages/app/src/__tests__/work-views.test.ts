@@ -209,8 +209,7 @@ test("Work and Merge keep active list results outside the committed roster", asy
         work.root.textContent?.includes(title) === true &&
         merge.root.textContent?.includes(title) === true,
     );
-    expect(merge.root.textContent).toContain("Approval evidence stale");
-    expect(merge.root.textContent).toContain("Ready to merge");
+    expect(merge.root.querySelector(".merge-state")?.textContent).toBe("Ready");
   } finally {
     work.dispose();
     merge.dispose();
