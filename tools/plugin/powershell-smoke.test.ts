@@ -498,7 +498,7 @@ async function stopDriver(fixture: Fixture, driver: Driver): Promise<void> {
     join(fixture.skill, "references/states.md"),
     "utf8",
   ).match(
-    /bun "<skill-dir>[^"]*\/standalone-harness\.ts" -- skill drive-pr drives --stop <PR>/,
+    /bun --no-env-file --config="<skill-dir>[^"]*\/bunfig\.toml" "<skill-dir>[^"]*\/standalone-harness\.ts" -- skill drive-pr drives --stop <PR>/,
   )?.[0];
   if (!example) throw new Error("documented stop command missing");
   expectSpawnExit(

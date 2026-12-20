@@ -75,7 +75,11 @@ if (process.env.JIG_TEST_BECOMES_MANAGED !== undefined) becomeManaged();
 
 // `skill` is the harness's own command word, as a script's child names it.
 const command = process.argv.slice(3);
-if (command[0] === "--cwd") process.chdir(command.splice(0, 2)[1]!);
+if (command[0] === "--cwd") {
+  const [, cwd] = command.splice(0, 2);
+  if (cwd === undefined) throw new Defect("--cwd requires a directory");
+  process.chdir(cwd);
+}
 guardPublications(guard);
 const call = await scriptCall(command);
 if (!call.ok) throw new Defect(call.reason);

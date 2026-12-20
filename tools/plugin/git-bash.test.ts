@@ -104,6 +104,7 @@ test("push-hold hook skips only an unset variable and propagates a failed rechec
     expectSpawnExit(armed, 17);
     expect(armed.stdout.split("\0").filter(Boolean)).toEqual([
       "--no-env-file",
+      "--config=plugin/runtime/bunfig.toml",
       "packages/harness/src/main.ts",
       "skill",
       "drive-pr",

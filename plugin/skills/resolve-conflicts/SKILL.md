@@ -499,7 +499,7 @@ running the validation plan. The command compares the staged resolution with
 the pre-merge branch, so it also sees dependency inputs Git merged cleanly.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr dependency-install
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr dependency-install
 ```
 
 Keep the JSON outcome for the resolution and round reports. Record each
@@ -513,7 +513,7 @@ Never conclude a merge that does not build. Run the repository's checks over
 the resolved tree:
 
 - inside a drive, the round's validation plan from drive-pr
-  (`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr round-plan`), which
+  (`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr round-plan`), which
   covers the uncommitted tree: an open merge whose conflicts are all
   resolved is planned against the merge base its commit will have;
 - otherwise the repository's gate command, `gates.command`
@@ -598,7 +598,7 @@ commits where the repository sets `pull_requests.commit_prefix`; it does
 nothing where it does not:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr commit-prefix [--branch <head branch>]
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr commit-prefix [--branch <head branch>]
 ```
 
 It rewords each unpushed commit that lacks the prefix, the merge commit and
@@ -733,7 +733,7 @@ each question.
   could not conclude, then record it before returning a nonzero exit:
 
   ```bash
-  bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr round-report .context/scratch/round-report.json
+  bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr round-report .context/scratch/round-report.json
   ```
 
   The driver checks for files the round created even if the pass already

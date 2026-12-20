@@ -495,7 +495,7 @@ Run the same checks CI runs. The validation plan for the branch's whole diff
 says which:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr round-plan
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr round-plan
 ```
 
 It runs `drive.validation_plan_command` with the changed files when the
@@ -536,7 +536,7 @@ checkout. Check `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git status
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git add -- <each file this repair changed or regenerated>
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git commit -F ci-fix-message.txt
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git clean -f -- ci-fix-message.txt
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr commit-prefix [--branch <head branch>]
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr commit-prefix [--branch <head branch>]
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git push
 ```
 

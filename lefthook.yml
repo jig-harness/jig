@@ -128,4 +128,4 @@ pre-push:
     # command.
     push-hold-recheck:
       priority: 2
-      run: '[ -z "${DRIVE_PR_HOLD_RECHECK_PR+x}" ] && exit 0; bun --no-env-file packages/harness/src/main.ts skill drive-pr push-hold-recheck'
+      run: '[ -z "${DRIVE_PR_HOLD_RECHECK_PR+x}" ] && exit 0; bun --no-env-file --config=plugin/runtime/bunfig.toml packages/harness/src/main.ts skill drive-pr push-hold-recheck'

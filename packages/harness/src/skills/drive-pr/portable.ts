@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 /** Shell-free operations whose ordering or filesystem checks belong to the drive. */
-import { driveScript, scriptArgv, skillScript } from "./lib/scripts.ts";
+import { skillArgv } from "../self.ts";
+import { driveScript, scriptArgv } from "./lib/scripts.ts";
 import { closeSync, constants, fstatSync, openSync, statSync } from "node:fs";
 import {
   fail,
@@ -34,10 +35,7 @@ export async function collectFindings(
     fail(2, "enumeration takes [PR] [--bots-only]");
   const producer =
     kind === "threads"
-      ? scriptArgv(
-          skillScript("resolve-review-comments", "list-unresolved-threads"),
-          args,
-        )
+      ? skillArgv("resolve-review-comments", "list-unresolved-threads", args)
       : scriptArgv(driveScript("summary-findings"), [
           ...pr,
           "--configured-reviewer-only",

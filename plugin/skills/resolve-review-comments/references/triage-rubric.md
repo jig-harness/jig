@@ -234,7 +234,7 @@ does for all `wont-fix` outcomes.
 Monthly, over the declines the ladder itself made:
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr defect-escape --since <YYYY-MM-DD> --until <YYYY-MM-DD> --ladder-only --json
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr defect-escape --since <YYYY-MM-DD> --until <YYYY-MM-DD> --ladder-only --json
 ```
 
 `--ladder-only` narrows the sample to replies carrying the config's own
@@ -473,7 +473,7 @@ adds round cost, so:
   them changes `converge.ts`'s own exit code.
 
   Detection, when you need to ask the question directly, is
-  `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state lease <PR> --all` — every live lease on the PR from any
+  `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state lease <PR> --all` — every live lease on the PR from any
   tree, each with its worktree path, its `pid` field (`0` for a `worktree`
   holder, which has no session to name) and a `self` flag. Use
   that and nothing else. The obvious alternative is wrong in a way worth

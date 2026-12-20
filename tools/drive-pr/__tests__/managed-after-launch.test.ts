@@ -388,7 +388,7 @@ exec "${GIT}" "$@"
     it("aborts the push before it transfers when the target becomes managed during the hook", async () => {
       const marker = join(scratch, `managed-in-hook-${made++}`);
       const r = await push(marker, true);
-      expect(r.exitCode).toBe(1);
+      expectSpawnExit(r, 1);
       // The late proof's refusal, printed through git's relayed hook output.
       expect(r.stderr).toContain("authority-unverified");
       expect(r.stderr).toContain("it is managed");
@@ -399,7 +399,7 @@ exec "${GIT}" "$@"
     it("pushes when no authority change lands during the hook", async () => {
       const marker = join(scratch, `managed-in-hook-${made++}`);
       const r = await push(marker, false);
-      expect(r.exitCode).toBe(0);
+      expectSpawnExit(r, 0);
       expect(r.stderr).toContain("PUSHED");
       expect(r.stderr).not.toContain("authority-unverified");
     }, 60_000);

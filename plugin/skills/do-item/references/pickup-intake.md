@@ -260,7 +260,7 @@ expired archive is a missing source, never permission to guess from an item
 alias or `.current`.
 
 After opening the PR, pin this pickup before arming the drive with
-`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr capture-intent-chain <PR> --pickup <pickupId>`. Capture verifies the open
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr capture-intent-chain <PR> --pickup <pickupId>`. Capture verifies the open
 PR, its head branch and an owned identifier. A later capture can use the
 original token even after another pickup; existing valid pins stay
 first-write-wins unless explicitly refreshed. If `pickupId` is null or capture

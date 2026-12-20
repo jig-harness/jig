@@ -242,8 +242,10 @@ describe("drive.ts loop control", () => {
     // The arm goes through the arm script in the portable one-line `bun`
     // form, started in the tree the place step chose, and the command it
     // builds keeps --bots-only and names the pass model.
+    const skillDir = "${" + "CLAUDE_SKILL_DIR}";
+    const runtime = `${skillDir}/../../runtime`;
     expect(section).toContain(
-      'bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill --cwd "<tree>" drive-pr arm-drive <PR>',
+      `bun --no-env-file --config="${runtime}/bunfig.toml" "${runtime}/standalone-harness.ts" -- skill --cwd "<tree>" drive-pr arm-drive <PR>`,
     );
     expect(section).toContain(
       '`bun --cwd <tree> <drive.ts> <PR> --bots-only -- claude --model <model> -p "/jig:drive-pr --bots-only <PR> <pass role>"`',

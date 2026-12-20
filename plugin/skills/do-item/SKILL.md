@@ -34,7 +34,7 @@ would expand the unset variable to an empty string. The reference files under
 `references/` write the same directory as `<skill-dir>`. Sibling skills are
 reached the same way, e.g. `skill changelog check`;
 drive-pr's scripts run in Jig's standalone harness, through
-`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr <script>`,
+`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr <script>`,
 which says how to install it when it is missing.
 
 This skill's own scripts are in the
@@ -231,7 +231,7 @@ bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CL
 Retain `pickupId` for `capture-intent-chain.ts` after opening the PR:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr capture-intent-chain <PR> --pickup <pickupId>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr capture-intent-chain <PR> --pickup <pickupId>
 ```
 
 A non-zero exit never blocks work; report it and continue. Session-copy
@@ -371,7 +371,7 @@ pre-flight.
    remains):
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr arm-drive <PR>
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr arm-drive <PR>
    ```
 
    Always emit `command`, model, permission mode, and verified observability

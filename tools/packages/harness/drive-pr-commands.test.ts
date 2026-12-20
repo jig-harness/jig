@@ -118,8 +118,8 @@ test("the drive-pr skill starts the launcher from its skill directory", () => {
   );
   expect(launchers.length).toBeGreaterThan(0);
   for (const [, path] of launchers)
-    expect(path).toBe(
-      "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts",
+    expect(path).toMatch(
+      /^\$\{CLAUDE_SKILL_DIR\}\/\.\.\/\.\.\/runtime\/standalone-harness\.ts$/,
     );
 });
 

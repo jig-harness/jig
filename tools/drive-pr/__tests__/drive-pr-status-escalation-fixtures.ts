@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import { SCRIPTS } from "./drive-pr-harness.ts";
+import { gitCleanEnv, SCRIPTS } from "./drive-pr-harness.ts";
 
 import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 
@@ -13,7 +13,7 @@ export function createStatusEscalationFixtures() {
     const proc = Bun.spawn(
       scriptArgv(join(SCRIPTS, "drive-state.ts"), ...args),
       {
-        env: { ...process.env, DRIVE_PR_STATE_DIR: stateDir },
+        env: { ...gitCleanEnv(), DRIVE_PR_STATE_DIR: stateDir },
         ...(cwd === undefined ? {} : { cwd }),
         stdin: "ignore",
         stdout: "pipe",

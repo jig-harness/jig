@@ -56,10 +56,10 @@ export function guardPublications(next: PublicationGuard | undefined): void {
   guard = next;
 }
 
-/** Why this publication may not go ahead, or `null`. A guard that throws refuses. */
 /** Whether the harness installed its guard in this process. */
 export const publicationsGuarded = (): boolean => guard !== undefined;
 
+/** Why this publication may not go ahead, or `null`. A guard that throws refuses. */
 export async function publicationRefusal(
   publication: Publication,
 ): Promise<PublicationRefusal | null> {
