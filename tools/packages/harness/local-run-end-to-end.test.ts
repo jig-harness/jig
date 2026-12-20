@@ -34,6 +34,7 @@ import {
   type Suite,
 } from "./suite.ts";
 
+const PLUGIN = join(import.meta.dir, "..", "..", "..", "plugin");
 const SLOW = 60_000;
 const SLUG = `${APP.owner}/${APP.name}`;
 const ORIGIN = `https://github.com/${SLUG}.git`;
@@ -187,6 +188,28 @@ describe.skipIf(
       expect(existsSync(join(suite.decoys, "ran.log"))).toBe(false);
     });
 
+    test("starts through the plugin's launcher", async () => {
+      const ran = await runProgram(
+        process.execPath,
+        [
+          "--no-env-file",
+          `--config=${join(PLUGIN, "runtime/bunfig.toml")}`,
+          join(PLUGIN, "runtime/standalone-harness.ts"),
+          ...["--operation", "local.unmanaged.run", "--"],
+          ...["run", "do-item", "#12"],
+        ],
+        {
+          cwd: checkout,
+          env: homeEnv(suite, installed.home, {
+            GH_TOKEN: PERSON,
+            ...github.env,
+          }),
+        },
+      );
+      expectSpawnExit(ran, 0, "the launcher's jig run");
+      expect(agentLog(suite)[0]?.args).toContain("/jig:do-item #12");
+    });
+
     test("gives another skill one JSON answer, and keeps the tool's output off standard output", async () => {
       planAgent(suite, { exitCode: 3, stdout: "words for a person\n" });
       const ran = await jig(["run", "--request"], {
@@ -251,12 +274,20 @@ describe.skipIf(
         env: {
           GH_REPO: "other/managed",
           GH_HOST: "other.example",
+          JIG_GITHUB_API_URL: "https://other.example/api/v3",
+          JIG_GITHUB_GRAPHQL_URL: "https://other.example/api/graphql",
           BUN_INSTALL: "/opt/bun",
         },
       });
       expectSpawnExit(ran, 0, "jig run do-item");
       const given = agentLog(suite)[0]?.env;
-      for (const name of ["GH_REPO", "GH_HOST", "BUN_INSTALL"])
+      for (const name of [
+        "GH_REPO",
+        "GH_HOST",
+        "JIG_GITHUB_API_URL",
+        "JIG_GITHUB_GRAPHQL_URL",
+        "BUN_INSTALL",
+      ])
         expect(given).not.toHaveProperty(name);
     });
 
@@ -322,12 +353,21 @@ describe.skipIf(
         1,
         "registries.json does not exist",
       );
-      stateRegistries({ registries: [{ owner: "acme" }] });
-      expectRefused(
-        await jig(["run", "do-item", "12"]),
-        1,
-        "jig: authority-unverified: ",
-      );
+      const elsewhere = {
+        forgeId: "GitHub.com",
+        owner: "acme",
+        ownerId: "9001",
+        repository: "hub-records",
+        repositoryId: "5005",
+        branch: "main",
+      };
+      for (const [registry, reason] of [
+        [{ owner: "acme" }, "registries.json: "],
+        [elsewhere, 'forgeId "GitHub.com" is not github.com'],
+      ] as const) {
+        stateRegistries({ registries: [registry] });
+        expectRefused(await jig(["run", "do-item", "12"]), 1, reason);
+      }
       stateRegistries({ registries: [] });
       expectSpawnExit(await jig(["run", "do-item", "12"]), 0, "jig run");
     });
@@ -338,6 +378,61 @@ describe.skipIf(
         1,
         "there is no GitHub credential to ask with",
       );
+      expectRefused(
+        await jig(["run", "do-item", "12"], { env: { GH_TOKEN: "a b" } }),
+        1,
+        "GH_TOKEN is set, but to nothing that can be a token",
+      );
+    });
+
+    test("a checkout that changed while it was being proven", async () => {
+      estate.registry(await records(UNMANAGED));
+      const moving = clone("moving");
+      estate.answers.set(`repos/${SLUG}/properties/values`, () => {
+        git(moving, ["remote", "set-url", "origin", `${ORIGIN}-managed`]);
+        return Response.json([]);
+      });
+      expectRefused(
+        await jig(["run", "do-item", "12"], { cwd: moving }),
+        1,
+        "changed while it was being proven",
+      );
+    });
+
+    test("a run that is asked to stop while its work is being proven", async () => {
+      estate.registry(await records(UNMANAGED));
+      const { promise: reading, resolve: isReading } =
+        Promise.withResolvers<void>();
+      estate.fake.hook = () => {
+        isReading();
+        return Promise.withResolvers<Response>().promise;
+      };
+      const child = Bun.spawn(
+        [installed.record().harness.path, "run", "--request"],
+        {
+          cwd: checkout,
+          env: homeEnv(suite, installed.home, {
+            GH_TOKEN: PERSON,
+            ...github.env,
+          }),
+          stdin: new Blob([`${JSON.stringify(request())}\n`]),
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      await reading;
+      child.kill("SIGTERM");
+      const [stdout, stderr, exitCode] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expectRefused(
+        { exitCode, stdout, stderr },
+        1,
+        "a stop signal cancelled the request",
+      );
+      expect(JSON.parse(stdout)).toMatchObject({ id: "r1", ok: false });
     });
 
     test("a checkout on another forge, which is sent no credential", async () => {

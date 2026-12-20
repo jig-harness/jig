@@ -124,6 +124,17 @@ describe("the registry's record decides", () => {
   });
 });
 
+describe("an operator's statement that fits nobody refuses", () => {
+  test("when it gives the owner another ID", async () => {
+    estate.registry(await records({}), { name: "hub-records", id: 5005 });
+    const registries = configured("hub-records", 5005).map((registry) => ({
+      ...registry,
+      location: { ...registry.location, ownerId: "1" },
+    }));
+    expect(await problem({ registries })).toContain("another ownerId");
+  });
+});
+
 describe("a registry kept elsewhere is found", () => {
   const ELSEWHERE = { name: "hub-records", id: 5005 };
 
@@ -290,11 +301,17 @@ describe("what the targets are", () => {
     expect(await problem()).toBeUndefined();
   });
 
+  test("a fork that does not say what it was made from is not proven", async () => {
+    estate.registry(await records(UNMANAGED));
+    estate.parents.set("acme/app", "");
+    expect(await problem()).toContain("did not show it whole");
+  });
+
   test("a repository under a former name is not the one that was asked for", async () => {
     const [app] = estate.repositories;
     app?.formerNames.push(APP.name);
     if (app !== undefined) app.name = "renamed";
-    expect(await problem()).toContain("did not show it under that name");
+    expect(await problem()).toContain("did not show it whole under that name");
   });
 
   test("another host is refused before a credential is looked for", async () => {

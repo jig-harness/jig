@@ -54,12 +54,16 @@ function ownerIn(
     : undefined;
 }
 
-/** What a fork's answer says it was made from. */
-function parentIn(value: unknown): Repository["parent"] {
-  const { name, owner } = fieldsOf(value);
+/** What a fork's answer says it was made from, nothing for a repository of its own, or undefined when it says neither. */
+function parentIn({
+  fork,
+  parent,
+}: Fields): Pick<Repository, "parent"> | undefined {
+  if (fork === false) return {};
+  const { name, owner } = fieldsOf(parent);
   const { login } = fieldsOf(owner);
   return typeof name === "string" && typeof login === "string"
-    ? { owner: login, name }
+    ? { parent: { owner: login, name } }
     : undefined;
 }
 
@@ -71,8 +75,9 @@ function repositoryIn(
 ): Repository | undefined {
   const found = fieldsOf(body);
   const holder = ownerIn(found.owner, owner);
-  const parent = parentIn(found.parent);
+  const madeFrom = parentIn(found);
   return holder !== undefined &&
+    madeFrom !== undefined &&
     isName(found.name, name) &&
     isId(found.id) &&
     typeof found.default_branch === "string"
@@ -81,7 +86,7 @@ function repositoryIn(
         id: found.id,
         name: found.name,
         defaultBranch: found.default_branch,
-        ...(parent === undefined ? {} : { parent }),
+        ...madeFrom,
       }
     : undefined;
 }
@@ -244,9 +249,17 @@ export async function discoverRegistry(
 ): Promise<Outcome<ConfiguredRegistry | undefined>> {
   const { owner, ownerId } = repository;
   const named = configured.filter(
-    ({ location }) =>
-      location.forgeId === GITHUB && location.ownerId === String(ownerId),
+    ({ location }) => location.ownerId === String(ownerId),
   );
+  if (
+    configured.some(
+      (registry) =>
+        !named.includes(registry) && isName(registry.location.owner, owner),
+    )
+  )
+    return unverified(
+      `the registry configuration gives ${owner} another ownerId than GitHub's, ${ownerId}`,
+    );
   const property = await propertyOf(github, repository, deadlineAt);
   if (!property.ok) return property;
   if (property.value !== undefined) {

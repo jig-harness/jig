@@ -105,7 +105,7 @@ async function proven(
   if (found === undefined)
     return unverified(
       where,
-      `GitHub did not show it under that name${answer.ok ? "" : ` (${answer.reason})`}`,
+      `GitHub did not show it whole under that name${answer.ok ? "" : ` (${answer.reason})`}`,
     );
   const registry = await discoverRegistry(
     github,

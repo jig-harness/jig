@@ -3,6 +3,8 @@
 // models it runs, whether managed work may start it, and how it reports the
 // tokens it used.
 // A tool is added here and nowhere else.
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { type Parsed, parseJson, whole, type Fields, fields } from "./shape.ts";
 
 /** What one model used, as the tool reported it. */
@@ -42,6 +44,11 @@ interface Tool {
   readonly order: (launch: OrderLaunch) => readonly string[];
   /** A person's own run of a skill from the plugin at `pluginRoot`; absent when the tool cannot be held to that plugin. */
   readonly skill?: (launch: SkillLaunch) => readonly string[];
+  /** The settings files that can give a skill's run variables of their own, for work in `dirs`. */
+  readonly settings?: (
+    dirs: readonly string[],
+    env: Readonly<Record<string, string | undefined>>,
+  ) => readonly string[];
   /** The tokens used, read from the tool's output; undefined when it says none. */
   readonly usage: (
     stdout: string,
@@ -145,6 +152,16 @@ const TABLE = {
       "--plugin-dir",
       pluginRoot,
       [`/${skill}`, ...args].join(" "),
+    ],
+    settings: (dirs, env) => [
+      join(
+        env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude"),
+        "settings.json",
+      ),
+      ...dirs.flatMap((dir) => [
+        join(dir, ".claude", "settings.json"),
+        join(dir, ".claude", "settings.local.json"),
+      ]),
     ],
     usage: (stdout, model) =>
       lastLine(stdout, (line) => {

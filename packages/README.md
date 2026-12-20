@@ -243,15 +243,21 @@ network access.
 
 `jig run` starts one skill of the installed plugin in the current checkout,
 with the person's own credentials. It asks no hub, no dispatcher and no
-marketplace:
+marketplace. `jig` here is the harness's own program and not the plugin's
+command of the same name, which has another `run`. The plugin's launcher finds
+and checks the installed one, so a person starts a run through it:
 
 ```sh
-jig run [--tool claude-code] do-item '#12'
+bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
+  <plugin>/runtime/standalone-harness.ts --operation local.unmanaged.run -- \
+  run do-item '#12'
 ```
 
-The workflows are `do-item`, `drive-pr` and `followup`. Codex skill runs are
+`--tool claude-code` after `run` names the agent tool. The workflows are `do-item`, `drive-pr` and `followup`. Codex skill runs are
 refused (`effect-forbidden`): Codex takes no plugin folder for one run, so
-nothing shows which copy of the skill it would follow.
+nothing shows which copy of the skill it would follow. A plugin or an agent
+program that is not the tested one is named on standard error and does not stop
+a local run; it would stop managed work.
 
 **What is proven.** The run starts only when every repository it can name
 beforehand is proven not to be managed by a hub:
@@ -264,13 +270,26 @@ beforehand is proven not to be managed by a hub:
   read. A project board must belong to an owner whose repository is proven;
 - every repository the arguments name: an address with any page behind it
   (`https://github.com/acme/app/pull/3`), `acme/app#3` anywhere, and
-  `acme/app` as an argument of its own. An address that names no repository on
+  `acme/app` or `acme/app/pull/3` as an argument of its own. An address that names no repository on
   public GitHub refuses the run. Text in which `and/or` should stay a word
   goes in one argument with the rest of the sentence;
+- for a named repository that the person's
+  [`clones`](../plugin/CONFIGURATION.md#clones-user-file-only) setting maps to
+  a clone, that clone's remotes and configuration;
 - for a fork among them, the repository it was made from.
 
-`GH_REPO` and `GH_HOST` would send gh somewhere else, so they are left out of
-the environment of git, gh and the agent.
+What could lead the run elsewhere after the proof is taken away or refused:
+
+- `GH_REPO`, `GH_HOST`, `JIG_GITHUB_API_URL` and `JIG_GITHUB_GRAPHQL_URL` are
+  left out of the environment of git, gh and the agent;
+- a Claude Code settings file (the person's, the checkout's or its local one)
+  whose `env` sets one of those, or any `GIT_*` or `JIG_*` variable, refuses
+  the run: the tool would set it after the proof. Set it in the environment
+  instead, where the proof reads it too;
+- git settings included on some branches only (`includeIf "onbranch:…"`)
+  refuse it;
+- what the checkout names is read again after the proof, and a difference
+  refuses it.
 
 **Where the registry is.** The owner's
 [registry](hub/src/core/source-bindings/README.md) says who manages a
@@ -292,7 +311,10 @@ repository. All three places that can name it are asked at every start:
    a repository of the same owner, on its default branch.
 3. `<owner>/.jig-hub-authority`, by convention, on its default branch.
 
-Two that name different registries prove nothing.
+Two that name different registries prove nothing. Where the first or the second
+names one, a conventional repository that GitHub does not show the credential
+counts as not there. An entry of the operator's file for another forge, or with
+another `ownerId` than the owner has, refuses the run.
 
 **What counts as proof.** The registry is verified as the hub verifies it: the
 rules that protect its branch, its whole history from the first commit, and
@@ -321,7 +343,9 @@ them, so the operator's file then carries
 [their attestation](hub/src/core/source-bindings/README.md#who-may-bypass-the-ruleset).
 
 **The credential** is the person's own for public GitHub: `GH_TOKEN`, else
-`GITHUB_TOKEN`, else what the recorded gh gives. It goes to
+`GITHUB_TOKEN`, else what the recorded gh gives, which is its active account's.
+The agent inherits the same environment, so a person with several accounts sets
+`GH_TOKEN` to the one that works on this repository. It goes to
 `https://api.github.com` and nowhere else: a checkout on another host is
 refused before a credential is looked for, as is an installation record that
 gives github.com another address; a redirect is not followed, and certificate
@@ -331,8 +355,7 @@ checks cannot be turned off. GitHub Enterprise is not supported.
 [governed transport](../GLOSSARY.md#governed-transport) the skills use,
 bundled from `plugin/shared/`. They count against the machine's shared budget,
 are recorded in its cost ledger as `harness/local-run`, and stop at a deadline
-of five seconds for finding a registry and five for verifying it. One
-repository with a short registry history costs about 17 requests.
+of five seconds for finding a registry and five for verifying it.
 
 Some things are **not** proven:
 
@@ -340,6 +363,12 @@ Some things are **not** proven:
   (`acme/app` inside a longer sentence included), or that the agent finds by
   itself while it works. The agent has the person's own credentials and can
   reach whatever they can.
+- **What a later working tree says.** `drive-pr` can work in a tree at the pull
+  request's head, whose own configuration may name another issue repository or
+  store. Only the configuration that is there at the start is read.
+- **What is no repository.** A reflection store that is a database or a command
+  is not proven, and neither is what a hook or a connector of the agent tool
+  does, nor the settings an administrator gives the tool for the whole machine.
 - **Another tracker.** A configured tracker other than GitHub Issues refuses
   the run, because nothing yet ties its namespace to a registry.
 - **A registry with checkpoints.** The operator's file has no place for the
@@ -350,7 +379,7 @@ Some things are **not** proven:
   verification itself.
 
 **From a skill**, `jig run --request` reads one request, one line on standard
-input:
+input, which ends with a newline and comes within two seconds:
 
 ```json
 {"schema":"jig-local-request/v1","id":"r1","workflow":"do-item","args":["#12"],"cwd":"/home/a/app"}
@@ -358,7 +387,9 @@ input:
 
 `tool` may name the agent tool; without it the first installed one that can run
 skills does. The answer is one line on standard output, and everything the
-tool prints goes to standard error:
+tool prints goes to standard error. `ok` says that the tool ran; its own exit
+code is `exitCode`, and the harness exits `1` when that is not zero. `id` is
+`null` when the input was no request:
 
 ```json
 {"schema":"jig-local-result/v1","id":"r1","ok":true,"tool":"claude-code","exitCode":0}

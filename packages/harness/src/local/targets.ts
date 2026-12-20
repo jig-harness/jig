@@ -11,8 +11,10 @@ const SEGMENT = "[A-Za-z0-9._-]+";
 /** An address with a scheme, up to the first character that ends one in text. */
 const WITH_SCHEME =
   /(?<![a-z0-9+.-])[0-9+.-]*[a-z][a-z0-9+.-]*:\/\/[^\s<>"'`]*/giu;
-/** `git@host:owner/repo`, and `host.example/owner/repo` without a scheme. */
+/** `git@host:owner/repo`, with or without the user, and `host.example/owner/repo` without a scheme. */
 const SCP_LIKE = /(?<![^\s<>"'`(=])[^\s<>"'`()=/:@]+@[^\s/:]+:[^\s<>"'`]+/gu;
+const SCP_HOST =
+  /(?<![^\s<>"'`(=])[a-z0-9-]+(?:\.[a-z0-9-]+)+:(?!\d+\/)[^\s/:]+\/[^\s<>"'`]+/giu;
 const WITHOUT_SCHEME =
   /(?<![^\s<>"'`(=])[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?\/[^\s/]+\/[^\s<>"'`]+/giu;
 /** `owner/repo#12`, not as the end of a longer path. */
@@ -20,9 +22,9 @@ const NUMBERED = new RegExp(
   String.raw`(?<![\w./-])(${SEGMENT})/(${SEGMENT})#\d+`,
   "gu",
 );
-/** `owner/repo` as a whole argument or an option's value, with `@` or `#` and more behind it. */
+/** `owner/repo` as a whole argument or an option's value, with `@`, `#` or one of its pages and more behind it. */
 const ALONE = new RegExp(
-  String.raw`^(?:--?[\w-]+=)?(${SEGMENT})/(${SEGMENT})(?:[#@].*)?$`,
+  String.raw`^(?:--?[\w-]+=)?(${SEGMENT})/(${SEGMENT})(?:(?:[#@]|/(?:pull|pulls|issues)/).*)?$`,
   "u",
 );
 
@@ -67,8 +69,12 @@ function addressesIn(text: string): { found: string[]; rest: string } {
     SCP_LIKE,
     (address) => `ssh://${address.replace(/:\/?/, "/")}`,
   );
+  const scpHost = take(
+    SCP_HOST,
+    (address) => `ssh://${address.replace(/:\/?/, "/")}`,
+  );
   const withoutScheme = take(WITHOUT_SCHEME, (address) => `https://${address}`);
-  return { rest: withoutScheme(scpLike(withScheme(text))), found };
+  return { rest: withoutScheme(scpHost(scpLike(withScheme(text)))), found };
 }
 
 /** `owner/repo` in what is left of an argument once its addresses are out. */

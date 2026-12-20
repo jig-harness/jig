@@ -148,6 +148,14 @@ function directAddresses(
 
 /** Every address the checkout in `cwd` uses, each once. */
 function addresses(program: string, cwd: string): Outcome<readonly string[]> {
+  // Git reads such a file only on its branches, where the skill will be later.
+  const later = settings(program, cwd, "^includeif[.]onbranch:");
+  if (!later.ok) return later;
+  if (later.value.length > 0)
+    return refuse(
+      "authority-unverified",
+      "git includes other settings on some branches of this checkout (includeIf onbranch), so where those publish cannot be read",
+    );
   const named = git(program, cwd, ["remote"]);
   if (!named.ok) return named;
   const remotes = lines(named.value);

@@ -76,10 +76,10 @@ export function agentEnv(
 
 /** Variables that load code into, or change, the programs a person's own run starts. */
 const LOADING = /^(?:BUN_.*|NODE_OPTIONS|NODE_PATH|LD_.*|DYLD_.*)$/;
-/** Variables that point gh at a repository or a host other than the proven ones. */
-const REDIRECTING = /^GH_(?:REPO|HOST)$/;
+/** Variables that point gh or the skills at a repository or an API other than the proven ones. */
+const REDIRECTING = /^(?:GH_(?:REPO|HOST)|JIG_GITHUB_(?:API|GRAPHQL)_URL)$/;
 
-/** The person's own environment without the variables that load code or redirect gh. */
+/** The person's own environment without the variables that load code or lead to another forge. */
 export const personEnv = (from: Environment): Record<string, string> =>
   Object.fromEntries(
     Object.entries(from).flatMap(([name, value]) =>

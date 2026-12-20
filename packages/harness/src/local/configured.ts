@@ -4,8 +4,15 @@
 // The same layers are read as the skills read. Configuration only adds targets
 // to prove; it never says where a registry is. A tracker that has no proof yet
 // refuses the run.
+import { clonePath } from "../../../../plugin/shared/config-layers.ts";
 import { layeredConfig } from "../../../../plugin/shared/consumer.ts";
-import { ok, type Outcome, type Refusal, refuse } from "../refusal.ts";
+import {
+  errorName,
+  ok,
+  type Outcome,
+  type Refusal,
+  refuse,
+} from "../refusal.ts";
 import { type Fields, fields } from "../shape.ts";
 import { GITHUB } from "./github.ts";
 import type { Remote } from "./remotes.ts";
@@ -17,10 +24,14 @@ const BOARD =
 const unverified = (problem: string): Refusal =>
   refuse("authority-unverified", problem);
 
-const section = (value: unknown): Fields => {
-  const read = fields(value, "configuration");
-  return read.ok ? read.value : {};
-};
+/** A section of the configuration; one that is no section has a meaning nothing here can tell. */
+function section(value: unknown, field: string): Outcome<Fields> {
+  if (value === undefined || value === null) return ok({});
+  const read = fields(value, field);
+  return read.ok
+    ? ok(read.value)
+    : unverified(`${field} is not a mapping, so what it means is unproven`);
+}
 
 const isSet = (value: unknown): boolean =>
   value !== undefined && value !== null && value !== "";
@@ -48,46 +59,81 @@ function boardProblem(
       );
 }
 
-/** The repositories the configuration at `root` adds to `remotes`, or the refusal for a target nothing can prove. */
-export function configuredTargets(
+/** The configuration the skills read at `root`, in its layers. */
+export function readConfiguration(
   root: string,
-  remotes: readonly Remote[],
   env: Readonly<Record<string, string | undefined>>,
-): Outcome<readonly Remote[]> {
-  let config: Fields;
+): Outcome<Fields> {
   try {
-    config = layeredConfig(root, env).values;
-  } catch {
+    return ok(layeredConfig(root, env).values);
+  } catch (error) {
     // Its message may quote the file, which is the checkout's.
     return unverified(
-      "the Jig configuration cannot be read, so what the skill writes to is unknown",
+      `the Jig configuration of ${root} cannot be read (${errorName(error)}), so what the skill writes to is unknown`,
     );
   }
-  const tracker = section(config.issue_tracker);
-  const adapter = isSet(tracker.adapter) ? tracker.adapter : "github";
-  if (adapter !== "github")
+}
+
+/** The clone on this machine in which `drive-pr` works on `repository`, when the person mapped one. */
+export function mappedClone(
+  config: Fields,
+  { owner, name }: Remote,
+  env: Readonly<Record<string, string | undefined>>,
+): Outcome<string | undefined> {
+  try {
+    return ok(clonePath(config, `${owner}/${name}`, env));
+  } catch (error) {
+    return unverified(
+      `the clones setting cannot be read (${errorName(error)})`,
+    );
+  }
+}
+
+/** The repository the issues are in and the board's problem, from `issue_tracker`. */
+function trackerTargets(
+  value: unknown,
+  remotes: readonly Remote[],
+): Outcome<Remote[]> {
+  const tracker = section(value, "issue_tracker");
+  if (!tracker.ok) return tracker;
+  const { adapter } = tracker.value;
+  if (isSet(adapter) && adapter !== "github")
     return unverified(
       "the configured issue tracker is not GitHub Issues, and nothing can prove another tracker's namespace unmanaged yet",
     );
-  const github = section(tracker.github);
+  const github = section(tracker.value.github, "issue_tracker.github");
+  if (!github.ok) return github;
   const issues = repositoryOf(
-    github.repository,
+    github.value.repository,
     "issue_tracker.github.repository",
   );
   if (!issues.ok) return issues;
-  const reflection = section(config.reflection);
-  const reflections = repositoryOf(
-    reflection.store === "github"
-      ? section(reflection.github).repository
-      : undefined,
-    "reflection.github.repository",
-  );
-  if (!reflections.ok) return reflections;
   const owners = [...remotes, ...issues.value].map(({ owner }) =>
     owner.toLowerCase(),
   );
-  return (
-    boardProblem(github.project, owners) ??
-    ok([...issues.value, ...reflections.value])
-  );
+  return boardProblem(github.value.project, owners) ?? issues;
+}
+
+/** The repository reflections are kept in, from `reflection`. */
+function reflectionTargets(value: unknown): Outcome<Remote[]> {
+  const reflection = section(value, "reflection");
+  if (!reflection.ok) return reflection;
+  if (reflection.value.store !== "github") return ok([]);
+  const github = section(reflection.value.github, "reflection.github");
+  return github.ok
+    ? repositoryOf(github.value.repository, "reflection.github.repository")
+    : github;
+}
+
+/** The repositories `config` adds to `remotes`, or the refusal for a target nothing can prove. */
+export function configuredTargets(
+  config: Fields,
+  remotes: readonly Remote[],
+): Outcome<readonly Remote[]> {
+  const issues = trackerTargets(config.issue_tracker, remotes);
+  if (!issues.ok) return issues;
+  const reflections = reflectionTargets(config.reflection);
+  return reflections.ok
+    ? ok([...issues.value, ...reflections.value])
+    : reflections;
 }

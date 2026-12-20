@@ -137,7 +137,7 @@ async function withParent(answer: Response, parent: string): Promise<Response> {
   return json(answer.status, {
     ...((await answer.json()) as Record<string, unknown>),
     fork: true,
-    parent: { name, owner: { login } },
+    ...(name === undefined ? {} : { parent: { name, owner: { login } } }),
   });
 }
 

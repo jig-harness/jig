@@ -5,10 +5,15 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { git } from "../../plugin/artifact.ts";
 import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
-import { configuredTargets } from "../../../packages/harness/src/local/configured.ts";
+import {
+  configuredTargets,
+  readConfiguration,
+} from "../../../packages/harness/src/local/configured.ts";
+import { runTargets } from "../../../packages/harness/src/local/run-targets.ts";
+import { TOOLS } from "../../../packages/harness/src/tools.ts";
 import { forgeRemotes } from "../../../packages/harness/src/local/remotes.ts";
 
 const GIT = unshimmedGit() ?? "git";
@@ -86,6 +91,13 @@ describe("the checkout's remotes", () => {
       ],
     ],
     [
+      "settings git reads on some branches only",
+      [
+        remote("origin", "https://github.com/acme/app.git"),
+        setting("includeIf.onbranch:feature/**.path", "/tmp/feature.inc"),
+      ],
+    ],
+    [
       "a gh setting that names no repository",
       [
         remote("origin", "https://github.com/acme/app.git"),
@@ -108,7 +120,8 @@ describe("the repositories the configuration names", () => {
       mkdirSync(join(dir, ".config"));
       writeFileSync(join(dir, ".config", "jig.yaml"), config);
     }
-    return configuredTargets(dir, [APP], { JIG_HOME: join(dir, "person") });
+    const read = readConfiguration(dir, { JIG_HOME: join(dir, "person") });
+    return read.ok ? configuredTargets(read.value, [APP]) : read;
   };
 
   test.each<[string, string | null, unknown[]]>([
@@ -155,11 +168,95 @@ describe("the repositories the configuration names", () => {
       "a board of an owner none of whose repositories",
     ],
     ["a file that cannot be read", "a: [", "cannot be read"],
+    [
+      "a tracker that is no mapping",
+      "issue_tracker: github\n",
+      "is not a mapping",
+    ],
+    [
+      "a reflection store that is no mapping",
+      "reflection:\n  store: github\n  github: acme/lessons\n",
+      "reflection.github is not a mapping",
+    ],
   ])("refuses for %s", (_, config, reason) => {
     expect(targets(config)).toMatchObject({
       ok: false,
       code: "authority-unverified",
       reason: expect.stringContaining(reason),
     });
+  });
+});
+
+describe("a whole run", () => {
+  const asked = (
+    cwd: string,
+    args: string[] = [],
+    env: Record<string, string> = {},
+  ) =>
+    runTargets({
+      git: GIT,
+      settings: TOOLS["claude-code"].settings,
+      args,
+      cwd,
+      env: { HOME: join(cwd, "home"), JIG_HOME: join(cwd, "person"), ...env },
+    });
+  const write = (dir: string, path: string, text: string): void => {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  };
+  const app = (): string =>
+    checkout(remote("origin", "https://github.com/acme/app.git"));
+
+  test("also writes to the repository a variable names in the checkout's place", () => {
+    const other = checkout(remote("origin", "https://github.com/acme/other"));
+    write(
+      other,
+      ".config/jig.yaml",
+      "issue_tracker:\n  github:\n    repository: acme/issues\n",
+    );
+    expect(asked(app(), [], { JIG_CONSUMER_ROOT: other })).toEqual({
+      ok: true,
+      value: [APP, on("other"), on("issues")],
+    });
+  });
+
+  test("also writes to the clone the person mapped a named repository to", () => {
+    const clone = checkout(
+      remote("origin", "https://github.com/acme/other"),
+      setting("remote.origin.pushurl", "https://github.com/me/other"),
+    );
+    const dir = app();
+    write(dir, "person/jig.yaml", `clones:\n  acme/other: ${clone}\n`);
+    expect(asked(dir, ["acme/other#5"])).toEqual({
+      ok: true,
+      value: [APP, on("other"), on("other", "me")],
+    });
+    expect(asked(dir)).toEqual({ ok: true, value: [APP] });
+  });
+
+  test.each([
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    "home/.claude/settings.json",
+  ])("refuses when %s can lead the tool elsewhere", (file) => {
+    for (const name of [
+      "GH_REPO",
+      "GIT_CONFIG_COUNT",
+      "JIG__ISSUE_TRACKER__GITHUB__REPOSITORY",
+    ]) {
+      const dir = app();
+      write(dir, file, JSON.stringify({ env: { [name]: "acme/managed" } }));
+      expect(asked(dir)).toMatchObject({
+        ok: false,
+        code: "authority-unverified",
+        reason: expect.stringContaining(`sets ${name}`),
+      });
+    }
+    const unreadable = app();
+    write(unreadable, file, "{");
+    expect(asked(unreadable)).toMatchObject({ ok: false });
+    const harmless = app();
+    write(harmless, file, JSON.stringify({ env: { EDITOR: "vi" } }));
+    expect(asked(harmless)).toEqual({ ok: true, value: [APP] });
   });
 });

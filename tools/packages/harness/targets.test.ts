@@ -28,6 +28,9 @@ test.each([
   ["other/managed", `${HOST}/other/managed`],
   ["--repo=other/managed", `${HOST}/other/managed`],
   ["other/managed@main", `${HOST}/other/managed`],
+  ["github.com:other/managed.git", "github.com/other/managed"],
+  ["other/managed/pull/3", `${HOST}/other/managed`],
+  ["other/managed/issues/3#top", `${HOST}/other/managed`],
 ])("%s names %s", (argument, target) => {
   expect(named("7", argument)).toEqual([target]);
 });

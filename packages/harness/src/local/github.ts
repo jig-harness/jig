@@ -77,7 +77,7 @@ export function githubAs(token: string, transport: Transport): GitHub {
         return {
           ok: false,
           isMissing: called.failure.code === "not-found",
-          reason: called.failure.code,
+          reason: `${called.failure.code}: ${called.failure.reason.replace(/\p{Cc}+/gu, " ")}`,
         };
       const read = parseJson(
         called.value.body,
@@ -107,10 +107,13 @@ export function githubToken(
   cwd: string,
   env: Environment,
 ): { readonly token: string } | { readonly missing: string } {
-  const named = [env.GH_TOKEN, env.GITHUB_TOKEN].find(
-    (value) => value !== undefined && TOKEN.test(value),
-  );
-  if (named !== undefined) return { token: named };
+  // The same one gh takes, so the proof is made as whoever does the work.
+  const name = env.GH_TOKEN ? "GH_TOKEN" : "GITHUB_TOKEN";
+  const named = env[name];
+  if (named)
+    return TOKEN.test(named)
+      ? { token: named }
+      : { missing: `${name} is set, but to nothing that can be a token` };
   if (programs.gh === undefined)
     return { missing: "GH_TOKEN is not set and no gh is installed" };
   const run = childProcess.spawnSync(
@@ -129,5 +132,7 @@ export function githubToken(
   const token = run.status === 0 ? run.stdout.trim() : "";
   return TOKEN.test(token)
     ? { token }
-    : { missing: `gh gave no token (${ghFailure(run)})` };
+    : {
+        missing: `gh gave no token (${ghFailure(run)}); \`gh auth status --hostname ${GITHUB}\` may say why`,
+      };
 }

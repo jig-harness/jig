@@ -1,12 +1,12 @@
 // Scope: `jig run`: one workflow of the installed plugin, in the current
 // checkout, with the person's own credentials and no hub. It starts only when
-// the installed set is the tested one and every repository it can be seen to
-// write to, the checkout's, the configuration's and the arguments', is proven
-// unmanaged. A skill asks the same thing with one JSON request on standard
-// input and reads one JSON answer.
+// the installed program is the released one and every repository it can be seen
+// to write to, the checkout's, the configuration's and the arguments', is
+// proven unmanaged. A plugin or a tool that is not the tested one is said, and
+// does not stop it. A skill asks the same thing with one JSON request on
+// standard input and reads one JSON answer.
 import childProcess from "node:child_process";
 import { isAbsolute } from "node:path";
-import { consumerRoot } from "../../../../plugin/shared/consumer.ts";
 import { type Environment, MANAGED_MARK, personEnv } from "../agent-env.ts";
 import { FRAME_BYTES } from "../frames.ts";
 import { Inbox, STOPS } from "../inbox.ts";
@@ -43,7 +43,6 @@ import { takeStdout } from "../stdout.ts";
 import { now } from "../time.ts";
 import { TOOL_IDS, TOOLS, type ToolId } from "../tools.ts";
 import { type Admission, unmanagedProblem } from "./admission.ts";
-import { configuredTargets } from "./configured.ts";
 import {
   GITHUB,
   GITHUB_API,
@@ -52,8 +51,7 @@ import {
   machineTransport,
 } from "./github.ts";
 import { operatorRegistries } from "./registries.ts";
-import { distinct, forgeRemotes, hostsOf, type Remote } from "./remotes.ts";
-import { argumentTargets } from "./targets.ts";
+import { runTargets } from "./run-targets.ts";
 import { WORKFLOW_NAMES, type WorkflowName, WORKFLOWS } from "./workflows.ts";
 
 /** What to run and with which tool; the first installed tool when none is named. */
@@ -133,29 +131,6 @@ function toolOf(
     : (programProblem(tool.program, tool.id) ?? ok(tool));
 }
 
-/** Every repository the run can be seen to write to: the checkout's, the configuration's and the arguments'. */
-function targetsOf(
-  { record }: Installed,
-  args: readonly string[],
-  cwd: string,
-  env: Environment,
-): Outcome<readonly Remote[]> {
-  // The skills work on the repository this names, which a variable can move.
-  const root = consumerRoot(cwd, env);
-  const remotes: Remote[] = [];
-  for (const at of new Set([cwd, root])) {
-    const found = forgeRemotes(record.programs.git, at);
-    if (!found.ok) return found;
-    remotes.push(...found.value);
-  }
-  const named = argumentTargets(args, hostsOf(remotes), [GITHUB]);
-  if (!named.ok) return named;
-  const configured = configuredTargets(root, remotes, env);
-  return configured.ok
-    ? ok(distinct([...remotes, ...named.value, ...configured.value]))
-    : configured;
-}
-
 /** What the proof reads with: the operator's registries and the person's own credential, for the public API only. */
 function admissionFor(
   { record }: Installed,
@@ -182,6 +157,39 @@ function admissionFor(
       );
 }
 
+/** Why what the run writes to is not proven unmanaged, or nothing when it is. */
+async function targetsProblem(
+  run: LocalRun,
+  tool: ToolId,
+  installed: Installed,
+  place: Place,
+): Promise<Refusal | undefined> {
+  const env = personEnv(process.env);
+  const seen = () =>
+    runTargets({
+      git: installed.record.programs.git,
+      settings: TOOLS[tool].settings,
+      args: run.args,
+      cwd: place.caller.cwd,
+      env,
+    });
+  const before = seen();
+  if (!before.ok) return before;
+  const unproven = await unmanagedProblem(before.value, () =>
+    admissionFor(installed, place, env),
+  );
+  if (unproven !== undefined) return unproven;
+  // The proof took its time; what it was made for must still be what is there.
+  const after = seen();
+  if (!after.ok) return after;
+  return Bun.deepEquals(after.value, before.value)
+    ? undefined
+    : refuse(
+        "authority-unverified",
+        "what this run writes to changed while it was being proven; start it again",
+      );
+}
+
 /** The tool to start, once nothing stands against the run. */
 async function admitted(
   run: LocalRun,
@@ -201,11 +209,11 @@ async function admitted(
   if (!tool.ok) return tool;
   for (const drift of driftedTools(installed.value))
     say(`${drift.reason}; managed work would be refused`);
-  const env = personEnv(process.env);
-  const targets = targetsOf(installed.value, run.args, place.caller.cwd, env);
-  if (!targets.ok) return targets;
-  const unproven = await unmanagedProblem(targets.value, () =>
-    admissionFor(installed.value, place, env),
+  const unproven = await targetsProblem(
+    run,
+    tool.value.id,
+    installed.value,
+    place,
   );
   return unproven ?? tool;
 }
@@ -304,13 +312,30 @@ interface Ended {
   readonly exitCode: number;
 }
 
+const CANCELLED = refuse(
+  "dependency-unavailable",
+  "a stop signal cancelled the request",
+);
+
+/** `work`, or the refusal as soon as a signal asks the harness to stop. */
+async function untilStopped<T>(work: Promise<Outcome<T>>): Promise<Outcome<T>> {
+  const { promise: stopped, resolve } = Promise.withResolvers<Refusal>();
+  const onStop = (): void => resolve(CANCELLED);
+  for (const stop of STOPS) process.on(stop, onStop);
+  try {
+    return await Promise.race([work, stopped]);
+  } finally {
+    for (const stop of STOPS) process.off(stop, onStop);
+  }
+}
+
 /** What became of a run: the tool and its exit code, or a refusal. */
 async function outcomeOf(
   run: LocalRun,
   place: Place,
   isRequest: boolean,
 ): Promise<Outcome<Ended>> {
-  const tool = await admitted(run, place, toStderr);
+  const tool = await untilStopped(admitted(run, place, toStderr));
   if (!tool.ok) return tool;
   const ended = await runTool(run, tool.value, place.caller.cwd, isRequest);
   return ended.ok ? ok({ tool: tool.value.id, exitCode: ended.value }) : ended;
@@ -358,11 +383,6 @@ function requestIn(body: string): Outcome<LocalRequest> {
   const run = enough(asked);
   return run.ok ? ok({ id, cwd, run: run.value }) : run;
 }
-
-const CANCELLED = refuse(
-  "dependency-unavailable",
-  "a stop signal cancelled the request",
-);
 
 /** The one request on standard input, which must end after it. */
 async function requested(): Promise<Outcome<LocalRequest>> {

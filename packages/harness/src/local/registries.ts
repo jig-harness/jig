@@ -14,6 +14,7 @@ import type { Place } from "../installed.ts";
 import { ok, type Outcome, type Refusal, refuse } from "../refusal.ts";
 import { parseJson } from "../shape.ts";
 import { readTrusted } from "../trusted-file.ts";
+import { GITHUB } from "./github.ts";
 
 const REGISTRIES_FILE = "registries.json";
 
@@ -38,5 +39,13 @@ export function operatorRegistries(
   );
   if (!json.ok) return unverified(`${file} is not JSON`);
   const read = parseRegistryConfiguration(json.value);
-  return read.ok ? ok(read.value) : unverified(`${file}: ${read.problem}`);
+  if (!read.ok) return unverified(`${file}: ${read.problem}`);
+  const foreign = read.value.find(
+    ({ location }) => location.forgeId !== GITHUB,
+  );
+  return foreign === undefined
+    ? ok(read.value)
+    : unverified(
+        `${file}: forgeId ${JSON.stringify(foreign.location.forgeId)} is not ${GITHUB}, the one forge a registry can be read on`,
+      );
 }
