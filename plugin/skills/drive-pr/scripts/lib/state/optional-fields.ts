@@ -5,6 +5,7 @@ import { isOptionalEvents } from "./events.ts";
 import { isOptionalCiActions } from "./ci-actions.ts";
 import { isOptionalRulings } from "./rulings.ts";
 import { isOptionalRetryCount } from "./deadline-retries.ts";
+import { isOptionalTargetedChecks } from "./targeted-checks.ts";
 import { isOptionalLadderVerdicts } from "./ladder-verdict-model.ts";
 import { isOptionalResolvedParks } from "./resolution-receipt.ts";
 import { isOptionalCircuit } from "./circuit-breaker.ts";
@@ -22,6 +23,7 @@ export function hasUsableOptionalFields(s: Record<string, unknown>): boolean {
     isOptionalRetryCount(s.deadlineRetries),
     isOptionalRetryCount(s.transportRetries),
     isOptionalRetryCount(s.roundsGranted),
+    isOptionalTargetedChecks(s.targetedChecks),
     isOptionalCircuit(s),
     isOptionalDecisions(s.decisions),
     isOptionalEvents(s.events),
