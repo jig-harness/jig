@@ -138,6 +138,20 @@ test.skipIf(!address)(
         ok: false,
         code: "evidence-purged",
       });
+      // Its place in the log is taken, so the entry is refused after the
+      // evidence. Neither stays, and the refusal keeps its code.
+      const unrecorded = { objectId: "effect:unrecorded", revision: 1 };
+      expect(
+        await writer.append({
+          ...input,
+          opId: "late",
+          evidence: { ...evidence, ...unrecorded },
+        }),
+      ).toEqual({ ok: false, code: "checkpoint-mismatch" });
+      expect(await writer.readEvidence(initialFence, unrecorded)).toEqual({
+        ok: true,
+        value: undefined,
+      });
       await expect(
         writerDb`UPDATE public.coordinator SET recovery_epoch = 0`,
       ).rejects.toThrow();

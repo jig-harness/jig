@@ -198,8 +198,10 @@ allow-list of built-ins (`node:fs`, `node:path`, `node:crypto` and a few more;
 `node:process`, whose import would hand out a loader under another name; code
 reads the `process` global; `EXTRA_MODULES` names the exceptions with their
 reasons: `@jig/harness` may import `node:child_process`, because it starts the
-agent tools, and `@jig/hub` may import `node:net`, because it holds its
-listening sockets from before the recovery fence moves), a
+agent tools, and `node:async_hooks` and `bun:sqlite`, because its governed
+GitHub transport records each call's caller, budget and cost; and `@jig/hub`
+may import `node:net`, because it holds its listening sockets from before the
+recovery fence moves), a
 load by a computed name (`import()` or `require()` of a variable, `createRequire`,
 `getBuiltinModule`; a member of those names counts when read from the global
 object, `process`, `Bun`, `import.meta`, `require` or a module object
@@ -251,6 +253,7 @@ still denies and records calls to bind a socket.
 | `turbo.ts`, `git-source.ts`                                       | The pinned Turborepo and git as sources.                      |
 | `harness/release.ts`                                              | Compiles and signs a release of the standalone harness.       |
 | `harness/suite.ts`, `session.ts`, `agent-program.ts`              | Test support: an installed harness, its dispatcher and agent. |
+| `harness/github-estate.ts`, `harness/public-github.ts`                 | Test support: what public GitHub shows a local run.           |
 | `harness/host-commands.test.ts`, `harness/gc/`, `harness/budget/` | The harness's `jig gc` and `jig budget`: parity with the last captured release, and the moved modules' tests. |
 | `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures.                 |
 | `start-hub-postgres.sh`                                           | Starts a disposable PostgreSQL primary and synchronous standby. |

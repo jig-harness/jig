@@ -98,4 +98,21 @@ test("a package's bundled sources are repository folders it declares, none by de
   expect(() =>
     parsePackage(manifest({ bundledSources: "plugin/shared" }), "packages/x"),
   ).toThrow(SnapshotError);
+  expect(() =>
+    parsePackage(manifest({ bundledSources: null }), "packages/x"),
+  ).toThrow(SnapshotError);
+  for (const path of [
+    "",
+    ".",
+    "/plugin/shared",
+    "../plugin/shared",
+    "plugin/../plugin/shared",
+    "plugin//shared",
+    "plugin/shared/",
+    "./plugin/shared",
+    "plugin\\shared",
+  ])
+    expect(() =>
+      parsePackage(manifest({ bundledSources: [path] }), "packages/x"),
+    ).toThrow(SnapshotError);
 });

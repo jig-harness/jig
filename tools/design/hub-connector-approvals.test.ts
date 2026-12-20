@@ -33,6 +33,8 @@ const dismissal: ApprovalReviewEvent = {
   occurredAtMs: 12,
 };
 
+const reporter = { credentialId: "reader", recordedAtMs: 20 };
+
 function report(
   events: ApprovalEvidence["events"],
   overrides: Partial<ApprovalEvidence> = {},
@@ -160,6 +162,7 @@ test.each([false, true])(
           },
         ],
         () => undefined,
+        reporter,
       );
     }
     const events = () =>
@@ -186,6 +189,7 @@ test.each([false, true])(
             },
           ],
           () => undefined,
+          reporter,
         ).ok,
       ).toBe(true);
     }
@@ -245,6 +249,7 @@ test("a delayed page cannot complete a snapshot after an intervening observation
         },
       ],
       () => undefined,
+      reporter,
     );
   }
   const events = () =>
@@ -269,6 +274,7 @@ test("a delayed page cannot complete a snapshot after an intervening observation
         },
       ],
       () => undefined,
+      reporter,
     ).ok,
   ).toBe(true);
   expect(save(last, 1, 13)).toMatchObject({ ok: true });
