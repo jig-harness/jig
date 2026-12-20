@@ -36,6 +36,9 @@ const PASS_READS = 100;
 const SCAN_MS = 3_600_000;
 /** When a source that could not be bound or scanned is asked again. */
 const RETRY_MS = 300_000;
+/** How many sources are asked about at one time. Each check takes a registry
+ * several requests, which GitHub limits when many come together. */
+const CHECKS = 4;
 
 /** A wait that `wake` ends early. One that comes before the wait counts. */
 function wakeable(clock: HubClock) {
@@ -86,9 +89,18 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
 
   /** Give each newly bound source its partitions before its first event. */
   async function bind(): Promise<void> {
-    for (const [source, dueAtMs] of unbound) {
-      if (signal.aborted) return;
-      if (clock.monotonicMs() < dueAtMs) continue;
+    const startedAtMs = clock.monotonicMs();
+    const due = [...unbound]
+      .filter(([, dueAtMs]) => dueAtMs <= startedAtMs)
+      .map(([source]) => source);
+    await Promise.all(Array.from({ length: CHECKS }, () => bindNext(due)));
+  }
+
+  /** Check the sources of one list until it is empty. */
+  async function bindNext(due: ConfiguredSource[]): Promise<void> {
+    for (;;) {
+      const source = signal.aborted ? undefined : due.shift();
+      if (source === undefined) return;
       unbound.set(source, clock.monotonicMs() + RETRY_MS);
       const partition = subjectPartition(source.subject);
       await step(partition, async () => {
@@ -142,21 +154,26 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     }
   }
 
-  /** Scan once. Answers how long after its start the next scan is due. */
+  /** Scan once. Answers how long to wait for the next scan: from the start of
+   * this one, or until the hold that stopped it ends. */
   async function scanOnce({ partition, scope }: ScanTarget): Promise<number> {
-    let wait = RETRY_MS;
+    const startedAtMs = clock.monotonicMs();
+    let dueAtMs = startedAtMs + RETRY_MS;
     await step(partition, async () => {
       const result = await scanner.scan({ partition, scope, signal });
-      if (result.kind === "completed") wait = SCAN_MS;
+      if (result.kind === "completed") dueAtMs = startedAtMs + SCAN_MS;
       else if (result.kind === "refused")
         onDefect({ stage: "refresh", partition, cause: result.code });
       else if (result.holdUntilAtMs !== undefined)
-        wait = Math.min(
-          SCAN_MS,
-          Math.max(RETRY_MS, result.holdUntilAtMs - options.nowMs()),
+        dueAtMs = Math.min(
+          startedAtMs + SCAN_MS,
+          Math.max(
+            dueAtMs,
+            clock.monotonicMs() + result.holdUntilAtMs - options.nowMs(),
+          ),
         );
     });
-    return wait;
+    return Math.max(0, dueAtMs - clock.monotonicMs());
   }
 
   async function scanLoop(
@@ -164,11 +181,9 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     target: ScanTarget,
   ): Promise<void> {
     while (!signal.aborted) {
-      const startedAtMs = clock.monotonicMs();
       // A source without its partitions has nothing to scan into.
       const wait = unbound.has(source) ? IDLE_MS : await scanOnce(target);
-      const left = wait - (clock.monotonicMs() - startedAtMs);
-      await clock.sleep(Math.max(0, left), signal);
+      await clock.sleep(wait, signal);
     }
   }
 

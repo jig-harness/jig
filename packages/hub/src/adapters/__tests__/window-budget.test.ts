@@ -37,12 +37,15 @@ test("each key has its own requests in every hour", async () => {
   }
 });
 
-test("a clock that steps back opens no hour again", async () => {
+test("a clock that steps opens no hour again, and none before its time is trusted", async () => {
   const { clock, reserve } = open({ forge: 1 });
   expect((await reserve("forge")).ok).toBe(true);
   clock.stepWall(-HOUR_MS);
   expect((await reserve("forge")).ok).toBe(false);
   clock.stepWall(2 * HOUR_MS);
+  expect((await reserve("forge")).ok).toBe(false);
+  // The step is trusted once the clock has run on without another.
+  await clock.advance(5 * 60_000);
   expect((await reserve("forge")).ok).toBe(true);
   clock.stepWall(-HOUR_MS);
   expect((await reserve("forge")).ok).toBe(false);

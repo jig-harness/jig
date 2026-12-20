@@ -1976,9 +1976,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "a5ea2bce0f9889439e6368178575b35ffc0730aceb5de157186d2f95619e727f",
+      "specSha256": "bbfe49bdd9850942e3c9ce3eb39029c52c25a5adb092174ff69bc1cdea1a47f5",
       "disposition": "modeled",
-      "rules": ["decisions", "source-intake"]
+      "rules": ["decisions", "source-intake"],
+      "unchangedReason": "The section now says that a delivery records its event, the watermark and the obligation, and that the governed read updates the source facts. The model already keeps deliveries and reads apart."
     },
     {
       "id": "OP-SRC-02",
@@ -1986,10 +1987,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "3e72062fca0a5b01184231a72cc6e7bf92b126cd64a6f8710b7142e3aa2e06fa",
+      "specSha256": "74077d78bef9731c73869150e033e409a0f10ec450c5c68316854b7a9956e359",
       "disposition": "modeled",
       "rules": ["decisions", "source-intake"],
-      "unchangedReason": "The tracker delivery is now acknowledged with 200 instead of 202, because the tracker retries any other status. The model covers when the acknowledgement follows the commit, not its status code."
+      "unchangedReason": "The section now says that a delivery records its event, the watermark and the obligation, and that the governed read updates the tracker facts. The model already keeps deliveries and reads apart, and covers when the acknowledgement follows the commit, not its status code."
     },
     {
       "id": "OP-SRC-03",

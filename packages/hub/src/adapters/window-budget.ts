@@ -25,8 +25,10 @@ export function createWindowBudget({
   let latest = 0;
 
   function current(key: string): { slot: string; budget: MemoryBudget } {
-    // A clock that steps back must not open an hour again.
-    latest = Math.max(latest, Math.floor(clock.wallMs() / WINDOW_MS));
+    const hour = Math.floor(clock.wallMs() / WINDOW_MS);
+    // A clock that steps back must not open an hour again, and one that steps
+    // ahead opens none until its time can be trusted.
+    if (latest === 0 || (hour > latest && trust.check().ok)) latest = hour;
     for (const window of windows.keys())
       if (window < latest - 1) windows.delete(window);
     const budgets = windows.get(latest) ?? new Map<string, MemoryBudget>();

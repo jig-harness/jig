@@ -22,8 +22,16 @@ const loopback = { hostname: "127.0.0.1", port: 0 };
 
 const ROLES = ["hub_writer", "recovery_operator"];
 
-/** Another walkthrough may have provisioned the disposable database before. */
+/** Another walkthrough may have provisioned the disposable database before.
+ * Roles belong to the whole server, so one that holds another database is not
+ * disposable and is left as it is. */
 async function clearAnchor(owner: SQL) {
+  const others = await owner`SELECT 1 FROM pg_database
+    WHERE NOT datistemplate AND datname NOT IN ('postgres', current_database())`;
+  if (others.length > 0)
+    throw new HubFixtureError(
+      "The walkthrough requires a server with no other database",
+    );
   await owner
     .unsafe("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
     .simple();

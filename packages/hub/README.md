@@ -321,7 +321,8 @@ the Hub reads only the other.
   read access to its metadata and contents, given an attestation.
 - **`callsPerHour`** is the most requests the Hub sends to that source in an
   hour of its clock. Verifying the bindings has its own budget of 4,500. A
-  restart starts the hour again.
+  restart starts the hour again. After a jump of the clock the next hour starts
+  only when its time can be trusted.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 
@@ -428,8 +429,8 @@ and every scan has its own turn, so a busy source holds up no other.
   did not finish starts again after five minutes, or when the hold that stopped
   it ends.
 
-A source is first read once its registry has been asked about it, and a slow
-registry holds up no source that was asked about before.
+A source is first read once its registry has been asked about it. Four sources
+are asked about at a time, so one slow registry does not hold up the others.
 
 A reader never repeats a failed request. The
 [transports](src/adapters/sources/) repeat one that met an outage once, charge

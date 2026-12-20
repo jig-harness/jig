@@ -32,6 +32,7 @@ async function open(
     read?: (partition: string) => Promise<void>;
     scan?: (partition: string, clock: ScriptedClock) => Promise<ScanResult>;
     check?: (repoId: string) => Promise<void>;
+    sources?: ConfiguredSource[];
   } = {},
 ) {
   const clock = createScriptedClock();
@@ -42,7 +43,7 @@ async function open(
   const schedule = startSourceSchedule({
     clock,
     nowMs: clock.wallMs,
-    sources: [BUSY, QUIET],
+    sources: parts.sources ?? [BUSY, QUIET],
     scope: {
       async check({ repoId }: { repoId: string }) {
         await parts.check?.(repoId);
@@ -90,19 +91,45 @@ test("a partition whose reads take long holds up no other", async () => {
   await schedule[Symbol.asyncDispose]();
 });
 
-test("a source whose registry is slow holds up none checked before it", async () => {
+test("a source whose registry is slow holds up no other", async () => {
   const held = Promise.withResolvers<void>();
   const { clock, schedule, times } = await open({
-    check: (repoId) => (repoId === "quiet" ? held.promise : Promise.resolve()),
+    check: (repoId) => (repoId === "busy" ? held.promise : Promise.resolve()),
   });
-  expect(times(`read ${partitionOf(BUSY)}`)).toEqual([0]);
-  expect(times(`scan ${partitionOf(BUSY)}`)).toEqual([0]);
+  expect(times(`read ${partitionOf(QUIET)}`)).toEqual([0]);
+  expect(times(`scan ${partitionOf(QUIET)}`)).toEqual([0]);
   await clock.advance(5_000);
-  expect(times(`read ${partitionOf(QUIET)}`)).toEqual([]);
+  expect(times(`read ${partitionOf(BUSY)}`)).toEqual([]);
   held.resolve();
   await clock.advance(0);
-  expect(times(`read ${partitionOf(QUIET)}`)).toEqual([5_000]);
-  expect(times(`scan ${partitionOf(QUIET)}`)).toEqual([5_000]);
+  expect(times(`read ${partitionOf(BUSY)}`)).toEqual([5_000]);
+  expect(times(`scan ${partitionOf(BUSY)}`)).toEqual([5_000]);
+  await schedule[Symbol.asyncDispose]();
+});
+
+test("only a few sources are asked about at one time", async () => {
+  const names = Array.from({ length: 10 }, (_, at) => `repo-${at}`);
+  const waiting: (() => void)[] = [];
+  let most = 0;
+  let asking = 0;
+  const { clock, schedule, times } = await open({
+    sources: names.map(source),
+    async check() {
+      asking += 1;
+      most = Math.max(most, asking);
+      const { promise, resolve } = Promise.withResolvers<void>();
+      waiting.push(resolve);
+      await promise;
+      asking -= 1;
+    },
+  });
+  for (let round = 0; round < names.length; round += 1) {
+    for (const answer of waiting.splice(0)) answer();
+    await clock.advance(0);
+  }
+  expect(most).toBe(4);
+  for (const name of names)
+    expect(times(`scan ${partitionOf(source(name))}`)).toEqual([0]);
   await schedule[Symbol.asyncDispose]();
 });
 
@@ -139,14 +166,16 @@ test("a scan is due an hour after the last one began, however long any takes", a
 
 test("a scan that stopped waits for the hold its source named", async () => {
   const { clock, schedule, times } = await open({
-    scan: (partition, clock) =>
-      Promise.resolve({
+    async scan(partition, clock) {
+      const named = partition === partitionOf(BUSY);
+      // The hold ends at its own time, however long the scan took.
+      if (named) await clock.sleep(4 * MINUTE_MS);
+      return {
         kind: "interrupted",
         reason: "budget-exhausted",
-        ...(partition === partitionOf(BUSY)
-          ? { holdUntilAtMs: clock.wallMs() + 40 * MINUTE_MS }
-          : {}),
-      }),
+        ...(named ? { holdUntilAtMs: clock.wallMs() + 36 * MINUTE_MS } : {}),
+      };
+    },
   });
   await clock.advance(41 * MINUTE_MS);
   expect(times(`scan ${partitionOf(BUSY)}`)).toEqual([0, 40 * MINUTE_MS]);
@@ -155,5 +184,7 @@ test("a scan that stopped waits for the hold its source named", async () => {
     5 * MINUTE_MS,
     10 * MINUTE_MS,
   ]);
-  await schedule[Symbol.asyncDispose]();
+  const stopped = schedule[Symbol.asyncDispose]();
+  await clock.advance(4 * MINUTE_MS);
+  await stopped;
 });
