@@ -1,7 +1,7 @@
 {
   "$comment": "The contract input set: the reconciled inputs the shared contracts are generated from, with the decisions recorded beside them. Edit the decisions; `bun tools/design/verify-hub-freeze.ts --write` derives the digests, regressions, aggregate digest and version.",
-  "version": 33,
-  "aggregateDigest": "2375629044ec52256f3bf8e2ceb129cf7399b1a7b9713a0c212f1a82282e9447",
+  "version": 34,
+  "aggregateDigest": "ac5d5022f3f381328f7af5a90da5367ca6d008a4ca18bc3a9de17d905b6dbc3c",
   "inputs": [
     {
       "path": "design/hub-parity/cases",
@@ -26,7 +26,7 @@
     {
       "path": "design/hub-protocol/catalog-effects-and-extensions.md",
       "role": "catalog",
-      "sha256": "4720022b50b18a81170ae26ed0d722daa24fb2ab4873201f1ffd2bec88ff4c10"
+      "sha256": "0b7809fb9fa3909ca73207cfd64ecc6a54a43cd3e983081f03797533b5044592"
     },
     {
       "path": "design/hub-protocol/catalog-host-and-worker.md",
@@ -36,7 +36,7 @@
     {
       "path": "design/hub-protocol/catalog-identity-and-sources.md",
       "role": "catalog",
-      "sha256": "929367582de3f4401e46810b114c9d2b64a064e40502da5f57718821c96559ed"
+      "sha256": "4868a1924b298dbc88e35a9a64b113272809aa7ebb9435f0d976d3b124ac4db2"
     },
     {
       "path": "design/hub-protocol/catalog.md",
@@ -56,7 +56,7 @@
     {
       "path": "design/hub-protocol/ordering-and-recovery.md",
       "role": "recovery and admission rules",
-      "sha256": "9c8e20b7ffee76f8f1f2e881cce8263829cae2e91e6f4b431076ee9b557f8fd3"
+      "sha256": "276c8dfbc326814f20c436a4ac77e26c57a1b7d185037de4b4903c39acf8425c"
     },
     {
       "path": "design/hub-protocol/page-admission-cases.json",
@@ -86,7 +86,7 @@
     {
       "path": "design/hub-storage/README.md",
       "role": "event record families",
-      "sha256": "57dd1e580884f7195c3fad78d7ce5ba7105f031f0eff1cacbcd9cdf3471ff0c9"
+      "sha256": "3681a43c124d16287ed99210ca5be08d8da31d93b300c48127df07ced1e07e0b"
     },
     {
       "path": "design/hub-storage/anchor.sql",

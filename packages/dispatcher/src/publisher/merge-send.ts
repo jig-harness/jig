@@ -4,7 +4,7 @@ import {
   type PublisherMergeReply,
   type PublisherMergeRequest,
 } from "@jig/protocol/contract";
-import { randomId } from "../enrollment/hub-client.ts";
+import { randomId } from "@jig/protocol/hub-client";
 import type { HostHub } from "../host/hub.ts";
 import type { HostConfig } from "../host/config.ts";
 import { mergeGithub, type Target } from "./merge-github.ts";
