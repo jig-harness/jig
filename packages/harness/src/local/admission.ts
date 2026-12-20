@@ -104,7 +104,7 @@ export type Proof = Repository & {
 export const LAUNCH_PROOF = "JIG_LOCAL_RUN_PROOF";
 
 /** What must stay the same of a repository while a run goes on: its owner, its name and who proved it. */
-export const identityOf = ({ ownerId, owner, name, registry }: Proof): string =>
+const identityOf = ({ ownerId, owner, name, registry }: Proof): string =>
   [ownerId, owner, name, registry].join(" ").toLowerCase();
 
 /** Keys pin both the repository ID and its canonical address. */
