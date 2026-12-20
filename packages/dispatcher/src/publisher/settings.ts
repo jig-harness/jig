@@ -167,7 +167,7 @@ export function storedToken(path: string): StoredToken {
 }
 
 /** The token, if it is good for `forMs` longer. */
-function readToken(path: string, forMs = 0): string {
+export function readToken(path: string, forMs = 0): string {
   const stored = storedToken(path);
   if (endsWithin(stored, forMs))
     throw new SettingsProblem(

@@ -838,21 +838,29 @@ test("a wait for a renewed token looks at the destination again", async () => {
   expect(seen.slice(1, 4)).toEqual([first + 1, first + 2, first + 3]);
 });
 
-test("a token that runs short while the ledger admits a write hands nothing over", async () => {
+test("a token that runs short while the ledger admits a write is waited for, and the destination read again", async () => {
   await using host = publisherScratch();
   const request = host.request(host.propose(host.patch()));
-  let short = 0;
+  let readsWhenShort: number | undefined;
   host.effects.beforeHandOver = () => {
-    if (short++ > 0) return;
+    if (host.effects.handOvers.length !== 1 || readsWhenShort !== undefined)
+      return;
+    readsWhenShort = host.forge.requests.length;
     const end = Temporal.Now.instant().add({ seconds: 50 });
     writeFileSync(host.tokenFile, `${TOKEN}\n${end}\n`);
   };
   host.onWait((count) => {
-    expect(host.effects.handOvers).toEqual([]);
+    expect(host.effects.handOvers).toEqual(["git.push"]);
     if (count === 2) writeFileSync(host.tokenFile, `${TOKEN}\n`);
   });
   expect(await host.start(trusting).publish(request)).toEqual(published);
   expect(host.effects.handOvers).toEqual(["git.push", "forge.write"]);
+  const after = host.forge.requests
+    .slice(readsWhenShort)
+    .map(({ method, path }) => `${method} ${path.split("/").at(-1)}`);
+  const looks = after.slice(0, after.indexOf("POST pulls"));
+  // The hand-over reads once itself; each wait for the token read before it.
+  expect(looks.filter((one) => one === "GET pulls").length).toBeGreaterThan(1);
 });
 
 test("an attempt that ended for its host leaves no proposal to approve", async () => {
