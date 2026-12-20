@@ -136,6 +136,41 @@ for (const lose of ["consume", "send"] as const) {
   });
 }
 
+test("a host that slept after the consumption does not send when it wakes", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers, signed } = await configuredPublisher(scratch, hub);
+  await newWish(hub, headers, "slept");
+  // The monotonic clock stands still while the machine sleeps; the wall clock does not.
+  let wall = 1_000_000;
+  let reads = 0;
+  let sends = 0;
+  const forge = {
+    inspect: async () => {
+      if (++reads === 2) wall += 15 * 60_000;
+      return { kind: "ready", evidence: EVIDENCE } as const;
+    },
+    send: async () => {
+      sends++;
+      return undefined;
+    },
+    observe: async () => undefined,
+  };
+  const ask = async (payload: PublisherMergeRequest["payload"]) =>
+    (await signed(payload)).payload as PublisherMergeReply["payload"];
+  await sendMergeTick(
+    forge,
+    ask,
+    publisherPoll,
+    new AbortController().signal,
+    () => undefined,
+    () => wall,
+  );
+  expect(reads).toBe(2);
+  expect(sends).toBe(0);
+  expect((await firstControl(hub, headers)).wish?.stage).not.toBe("verifying");
+});
+
 test("an administrator ends a send that GitHub never confirmed, and the person can press again", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);

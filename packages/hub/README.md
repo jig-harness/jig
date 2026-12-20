@@ -709,8 +709,11 @@ acknowledgment and never authorizes another send for that wish.
 A host that stops after the Hub admitted a send, and before GitHub took it,
 leaves a wish in Verifying that GitHub never confirms. It holds the repository's
 other merges. The dispatcher's log names its request ID as `merge-unconfirmed`.
-When GitHub still shows the pull request open after ten minutes, the same command
-ends the wish, and the person can press again.
+A dispatcher never writes later than 25 seconds after the Hub admitted the
+send; it checks the wall clock as well, so a host that slept does not send when
+it wakes. When GitHub still shows the pull request open after ten minutes, and
+the dispatcher that held the send has stopped or restarted since, the same
+command ends the wish, and the person can press again.
 
 Unless the settings say `"approval": false`, the publisher waits for the
 owner of the host before each push. A push can start the repository's CI with
