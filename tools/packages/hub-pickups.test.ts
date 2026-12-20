@@ -213,7 +213,7 @@ test("only one host that is connected and may work there gets an offer", async (
 
 test("nothing is offered during a quarantine, and the end of it counts", async () => {
   await using pickups = await openPickups();
-  const { hub } = pickups;
+  const { hub, scratch } = pickups;
   await pickups.change(12);
   await pickups.evaluate();
   await hub.restart(0, "restore");
@@ -222,6 +222,12 @@ test("nothing is offered during a quarantine, and the end of it counts", async (
   expect(await pickups.evaluate()).toBe(endsAtMs);
   expect(pickups.stored(12).offer).toBeUndefined();
   expect(pickups.reasons(12)).toEqual(["hub-down"]);
+
+  // The restore ended the offer of the backup, so the issue is offered anew.
+  if (endsAtMs === null) throw new HubFixtureError("the quarantine has no end");
+  scratch.advance(endsAtMs - scratch.clock.now());
+  await pickups.evaluate();
+  expect(pickups.stored(12).offer).toBeDefined();
 });
 
 test("a dependency holds its issue until it is closed, and again when it reopens", async () => {

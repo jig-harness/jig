@@ -205,7 +205,9 @@ asks the registry itself before it reads a source, and serves one again only
 once the registry binds it to this Hub.
 
 The new authority generation ends every attempt from before the restore: the
-Hub admits no further effect of it. A host
+Hub admits no further effect of it. The restore also ends every offer that still
+waited for a host in the backup. Issues with the pickup label are offered again
+after the quarantine; repeat `dispatch` for any other. A host
 learns the new generation when it greets the Hub again, and can then settle the
 effects it had already started. The restore does not write to a registry, so the
 generation in a source's own record stays as its owner left it.

@@ -25,9 +25,9 @@ export interface RestoreBindingsOptions {
 }
 
 /** The refusals that come from not reading the registry at all, rather than
- * from what it holds. */
+ * from what it holds. A verification that broke off settles nothing. */
 const UNREAD =
-  /^authority-unverified: (?:deadline-passed|registry-(?:denied|unavailable|undiscovered|unreadable)|history-unreadable):/;
+  /^authority-unverified: (?:deadline-passed|registry-(?:denied|unavailable|undiscovered|unreadable)|history-unreadable|verification-failed):/;
 
 /** A source as the operator's own configuration names it. */
 function nameOf({ github }: SourcesConfig, subject: SourceSubject): string {

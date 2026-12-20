@@ -166,7 +166,7 @@ test.skipIf(!postgres)(
   120_000,
 );
 
-test("a record that cannot be trusted refuses its own source only", async () => {
+test("a record that cannot be trusted refuses its own source only, and a check that broke off stops the restore", async () => {
   const dir = mkdtempSync(join(tmpdir(), "jig-restore-bindings-"));
   try {
     const registry = githubRegistry();
@@ -192,14 +192,15 @@ test("a record that cannot be trusted refuses its own source only", async () => 
       },
     ]);
     const logged: LogInput[] = [];
-    const refused = await verifyBindings({
-      config,
-      instanceId: "hub",
-      clock: createSystemClock(),
-      fetch: registry.fake.fetch,
-      log: (entry) => logged.push(entry),
-    });
-    expect(refused).toEqual(["example-owner/sample"]);
+    const verify = (clock = createSystemClock()) =>
+      verifyBindings({
+        config,
+        instanceId: "hub",
+        clock,
+        fetch: registry.fake.fetch,
+        log: (entry) => logged.push(entry),
+      });
+    expect(await verify()).toEqual(["example-owner/sample"]);
     expect(logged).toMatchObject([
       {
         event: "hub.binding-refused",
@@ -211,6 +212,34 @@ test("a record that cannot be trusted refuses its own source only", async () => 
         },
       },
     ]);
+
+    const stops = async (clock = createSystemClock()) => {
+      logged.length = 0;
+      await expect(verify(clock)).rejects.toMatchObject({
+        code: "registry-unavailable",
+      });
+      expect(logged.map(({ fields }) => fields?.source)).toEqual([
+        "example-owner/sample",
+        "team-1",
+      ]);
+    };
+    // The verification itself breaks off, so it settles nothing.
+    const clock = createSystemClock();
+    let readings = 0;
+    await stops({
+      ...clock,
+      wallMs() {
+        readings += 1;
+        if (readings > 1) throw new HubFixtureError("the clock broke off");
+        return clock.wallMs();
+      },
+    });
+    expect(logged[0]?.fields?.cause).toStartWith(
+      "authority-unverified: verification-failed: ",
+    );
+    // Nobody can read the token any more.
+    rmSync(config.registryTokenFile);
+    await stops();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

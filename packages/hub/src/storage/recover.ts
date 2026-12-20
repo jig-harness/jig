@@ -736,10 +736,16 @@ export async function recoverDatabase(
     const rows = applyReplay(sqlite, db, replay, fence, place);
     // This writes to the log, so no rehearsal can do it.
     await repeatLostPurges(db, options.log, fence, replay.markers);
-    if (options.reason === "restore")
+    if (options.reason === "restore") {
       db.run(
         sql`UPDATE instance_root SET generation=${restored} WHERE singleton=1`,
       );
+      // A claim does not ask the registry, and the source of an offer may have
+      // moved to another Hub since the backup.
+      db.run(
+        sql`UPDATE offer SET status='invalidated' WHERE p='work' AND status='pending'`,
+      );
+    }
     // Provisioning records no deadline, so zero marks a Hub's first start. It
     // holds admissions from then, as a restore does.
     const fresh = first<{ found: bigint }>(

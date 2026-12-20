@@ -361,6 +361,35 @@ for (const how of ["escalate", "burn"] as const) {
   });
 }
 
+test("an offer from before the backup cannot be claimed after a restore", async () => {
+  using f = recoveryFixture();
+  const clock = clockAt(200);
+  using hub = await open(f, { now: clock.now });
+  const claim = await offerToRunner(hub, runner, LIFETIME);
+  const databasePath = join(f.dir, "backup.sqlite");
+  f.db.query("VACUUM INTO ?").run(databasePath);
+  const restored = await storage.recoverHubStorage(
+    { ...f.config, databasePath },
+    {
+      log: f.anchor,
+      coordinator: f.anchor,
+      expectedFence: hub.fence,
+      reason: "restore",
+      now: clock.now,
+    },
+  );
+  if (!restored.ok) throw new Error(restored.code);
+  using recovered = restored.value;
+  clock.nowMs += SIX_MINUTES;
+  expect(
+    await recovered.claimWork({
+      ...claim,
+      ...afterRestore,
+      nowMs: clock.nowMs,
+    }),
+  ).toMatchObject({ ok: false, code: "work-unavailable" });
+});
+
 test("a restore with no outstanding effect reopens at the deadline and later effects do not close it", async () => {
   using f = recoveryFixture();
   const restored = await restore(f, { bare: true });

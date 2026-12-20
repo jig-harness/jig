@@ -739,11 +739,12 @@ test("a cursor is worth something only to its own host and grant", async () => {
   );
   expect((await feed.poll(changed.cursor)).events).toHaveLength(1);
 
-  // A restored Hub serves from its first open offer again.
+  // A restored Hub starts the feed again, without the offers of its backup.
   await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
   await host.status();
   expect(await feed.poll(changed.cursor)).toMatchObject({
     reset: true,
     resetReason: "restore-resync",
+    events: [],
   });
 });
