@@ -13,6 +13,8 @@ export type RefusalCode =
   | "deadline-passed"
   | "dependency-unavailable"
   | "outside-scope"
+  /** What the agent left is not what its order takes. */
+  | "proposal-mismatch"
   | "internal-defect";
 
 export interface Refusal {

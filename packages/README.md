@@ -260,7 +260,11 @@ One session carries one order:
    every identity from the order, so an agent cannot claim a digest, a commit
    or a thread. A review must answer exactly the assigned threads and findings
    at their revisions, whether the order lists them or the snapshot of a
-   review page does.
+   review page does. Files that are missing or not what the order takes are
+   refused as `proposal-mismatch`, the agent's failure and not the harness's.
+   For an isolated agent, one line on standard error reports how it ended,
+   what it cost, the output entry count and a fixed diagnostic for its final
+   output.
 5. Before it proposes, it asks the dispatcher whether the evidence still
    stands. A superseded revision ends the session without a proposal, and
    evidence that says anything else than before is refused.
