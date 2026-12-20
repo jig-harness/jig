@@ -104,10 +104,10 @@ function threadOf(
 
 /** The end of a log, and the part that leads to its last error. */
 function excerpt(log: string): string {
-  const text = log
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal colours start with one.
-    .replace(/\u001b\[[0-9;]*m/g, "")
-    .replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /gm, "");
+  const text = Bun.stripANSI(log).replace(
+    /^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /gm,
+    "",
+  );
   const error = text.lastIndexOf("##[error]");
   const end =
     error === -1 ? text.length : Math.min(text.length, error + AFTER_ERROR);
