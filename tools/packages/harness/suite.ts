@@ -306,7 +306,11 @@ export function releaseWith(
 }
 
 /** The arguments that install `release` with the suite's agent as Claude Code. */
-export const installArgs = (suite: Suite, release: string): string[] => [
+export const installArgs = (
+  suite: Suite,
+  release: string,
+  extra: readonly string[] = [],
+): string[] => [
   "install",
   "--release",
   release,
@@ -318,6 +322,7 @@ export const installArgs = (suite: Suite, release: string): string[] => [
   `codex=${suite.pluginRoot},${suite.agent}`,
   "--forge",
   `${FORGE_HOST}=${suite.forge.apiBase}`,
+  ...extra,
 ];
 
 /** A clean home, and what is installed in it. */
@@ -343,11 +348,12 @@ export async function installInto(
   suite: Suite,
   name: string,
   release: string = suite.release,
+  extra: readonly string[] = [],
 ): Promise<Home & { readonly ran: Ran }> {
   const home = newHome(suite, name);
   const ran = await runProgram(
     join(release, buildName()),
-    installArgs(suite, release),
+    installArgs(suite, release, extra),
     { cwd: suite.checkout, env: homeEnv(suite, home.home) },
   );
   return { ...home, ran };

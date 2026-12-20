@@ -1,6 +1,7 @@
 // Scope: what `jig install` is asked to install, read from its arguments.
 import { parseArgs } from "node:util";
 import {
+  dependencyDirName,
   type Forge,
   forgeEntry,
   programEntries,
@@ -17,10 +18,12 @@ export interface InstallRequest {
   readonly tools: readonly RequestedTool[];
   readonly programs: { readonly git: string; readonly gh?: string };
   readonly forges: readonly Forge[];
+  /** Directory names whose installed contents a worktree may hold; none when omitted. */
+  readonly dependencyDirs?: readonly string[];
 }
 
 const USAGE =
-  "usage: jig install --release <directory> --trust-key <file> --git <absolute path> [--gh <absolute path>] [--tool <id>=<plugin root>,<program>]... [--forge <host>=<api base>]...";
+  "usage: jig install --release <directory> --trust-key <file> --git <absolute path> [--gh <absolute path>] [--tool <id>=<plugin root>,<program>]... [--forge <host>=<api base>]... [--dependencies <directory name>]...";
 
 const malformed = (problem: string) =>
   refuse("invalid-request", `${problem}; ${USAGE}`);
@@ -54,6 +57,17 @@ function forgesFrom(written: readonly string[]): Outcome<readonly Forge[]> {
   return ok(forges);
 }
 
+/** The dependency directory names written, or why one is not a plain name. */
+function dependenciesFrom(
+  written: readonly string[],
+): Outcome<readonly string[]> {
+  for (const name of written) {
+    if (!dependencyDirName(name, "--dependencies").ok)
+      return malformed("a dependency directory name is not valid");
+  }
+  return ok(written);
+}
+
 function optionsOf(args: readonly string[]) {
   return parseArgs({
     args: [...args],
@@ -66,6 +80,7 @@ function optionsOf(args: readonly string[]) {
       gh: { type: "string" },
       tool: { type: "string", multiple: true },
       forge: { type: "string", multiple: true },
+      dependencies: { type: "string", multiple: true },
     },
   }).values;
 }
@@ -92,6 +107,7 @@ export function installRequest(
     gh,
     tool,
     forge,
+    dependencies,
   } = options.value;
   if (!release || !trustKey)
     return malformed("a release and its key are needed");
@@ -107,13 +123,15 @@ export function installRequest(
     tools.push(read.value);
   }
   const forges = forgesFrom(forge ?? []);
-  return forges.ok
-    ? ok({
-        release,
-        trustKey,
-        tools,
-        programs: programs.value,
-        forges: forges.value,
-      })
-    : forges;
+  if (!forges.ok) return forges;
+  const dirs = dependenciesFrom(dependencies ?? []);
+  if (!dirs.ok) return dirs;
+  return ok({
+    release,
+    trustKey,
+    tools,
+    programs: programs.value,
+    forges: forges.value,
+    ...(dirs.value.length === 0 ? {} : { dependencyDirs: dirs.value }),
+  });
 }

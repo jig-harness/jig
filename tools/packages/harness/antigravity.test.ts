@@ -197,6 +197,8 @@ describe.skipIf(
         ...installArgs(suite, releaseDir),
         "--tool",
         `antigravity=${suite.pluginRoot},${agyProgram}`,
+        "--dependencies",
+        "node_modules",
       ],
       { cwd: suite.checkout, env: homeEnv(suite, installed.home) },
     );
@@ -257,8 +259,10 @@ describe.skipIf(
     name: string,
     extra: Record<string, string | undefined> = {},
     order?: ReturnType<typeof reviewOrder>,
+    prepare?: (workspace: string, root: string) => void,
   ) {
     const attempt = newAttempt(suite, name);
+    prepare?.(join(attempt.root, "worktrees", "w7-a3"), attempt.root);
     const snapshot = attempt.deliver("evidence.json");
     const dispatcher = new Dispatcher(
       suite,
@@ -613,6 +617,50 @@ describe.skipIf(
       code: "effect-forbidden",
       reason: expect.stringContaining("workspace"),
     });
+
+    // 7a. An installed dependency directory changed or added to by the run
+    const populate = (workspace: string, root: string): void => {
+      mkdirSync(join(workspace, "node_modules", "left"), { recursive: true });
+      writeFileSync(join(workspace, "node_modules", "left", "index.js"), "1\n");
+      mkdirSync(join(root, "git", "info"), { recursive: true });
+      writeFileSync(join(root, "git", "info", "exclude"), "node_modules/\n");
+    };
+    for (const touched of [
+      "node_modules/left/index.js",
+      "node_modules/new.js",
+    ]) {
+      planAgy(agyDir, {
+        version: "1.6.0",
+        signedIn: true,
+        files: reviewFiles(false),
+        touchWorkspaceFile: touched,
+        stdout: SUCCESS_STDOUT,
+        exitCode: 0,
+      });
+      const ran = await runReviewOnce(
+        `agy-deps-${touched}`.replaceAll("/", "-"),
+        {},
+        undefined,
+        populate,
+      );
+      expect(ran.reply?.payload).toMatchObject({
+        code: "effect-forbidden",
+        reason: expect.stringContaining(
+          "an installed dependency directory changed",
+        ),
+      });
+    }
+    planAgy(agyDir, {
+      version: "1.6.0",
+      signedIn: true,
+      files: reviewFiles(false),
+      stdout: SUCCESS_STDOUT,
+      exitCode: 0,
+    });
+    expect(
+      (await runReviewOnce("agy-deps-untouched", {}, undefined, populate)).reply
+        ?.kind,
+    ).toBe("review.proposed");
 
     // 7b. Git metadata mutation in the shared repository or the worktree's .git file
     for (const mode of [

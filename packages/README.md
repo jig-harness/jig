@@ -179,10 +179,11 @@ One session carries one order:
    lockfile once more and rechecks that the checkout is still the one it
    verified. A stale, foreign or changed checkout launches nothing; a tool or
    plugin that changed since the handshake also refuses the order, and ends
-   the session with exit code 4. The check does not lock the checkout: the
-   dispatcher keeps every other writer out of a worktree it hands over. The
-   snapshot must be read-only and have the order's digest, revision,
-   generation and commits.
+   the session with exit code 4. The worktree holds no file the commit does
+   not name, except [installed dependencies](#installed-dependencies). The
+   check does not lock the checkout: the dispatcher keeps every other writer
+   out of a worktree it hands over. The snapshot must be read-only and have
+   the order's digest, revision, generation and commits.
 3. The agent tool that runs the order's model gets the instructions on its
    standard input, with the snapshot named as untrusted data and the verified
    plugin's directory as the only place to read the procedure from. It runs
@@ -253,6 +254,50 @@ not isolate the file system or the network, so a dispatcher runs it as a
 user, or in a container, whose home holds no credentials and that reaches no
 forge; managed work runs on Codex, whose `workspace-write` sandbox denies
 network access.
+
+### Installed dependencies
+
+A worktree must be exactly its commit: a file the index does not name refuses
+the order, and so does a file that git ignores, because an ignored file can
+change what an agent does. One exception exists for a dispatcher that installs
+dependencies (a `node_modules` directory, say) into the worktree before it
+hands the worktree over. This is the rule for that dispatcher:
+
+- **Name the directories when you install the harness.** Pass
+  `--dependencies node_modules` to `jig install`, once for each name (`.venv`
+  and others). A name is a plain directory name, never a path, `.`, `..` or
+  `.git`. Without the option no directory is accepted, and each install states
+  it anew.
+- **Git must ignore the directory.** The `.gitignore` files of the checked-out
+  commit or the repository's `info/exclude` ignore it. The harness reads the
+  `.gitignore` files from the commit, not from the disk. It does not read the
+  person's global ignore file or `core.excludesFile`.
+- **It is a real directory without tracked files.** It may sit at any depth
+  (`packages/x/node_modules`). A link with a configured name is refused. A
+  directory that git does not ignore, or that holds a tracked file, is checked
+  as any other directory, so its untracked files refuse the order.
+- **Install with copies.** A file shared by a hard link with a place outside
+  the dependency directories is refused: an agent that edits it would change
+  it for every other attempt. Bun on Linux and pnpm share files with their
+  global cache or store in this way. Use `bun install --backend=copyfile`, or
+  `pnpm install --config.package-import-method=copy`. npm copies already.
+- **Keep links inside the worktree.** A symbolic link below the directory may
+  lead to any place inside the worktree (the links Bun and pnpm make for
+  `.bin` and for workspace packages do). A link that leads outside it, into
+  `.git`, or in a loop is refused. A link whose target does not exist yet is
+  accepted when the place would be inside. A named pipe, socket or device file
+  is refused.
+- **Finish before the handover.** The harness records every entry below the
+  directory and checks them again right before the agent starts. A change,
+  addition or removal after the scan refuses the order.
+- **You vouch for the contents.** The harness does not compare them with a
+  lockfile.
+- **Every other ignored file refuses the order**, with a reason that says the
+  file is ignored by git.
+
+A read-only tool is held to the same record: the harness scans the worktree
+again after the run, and refuses the attempt as `effect-forbidden` when
+anything below a dependency directory differs from what the run started with.
 
 ### Without a hub
 

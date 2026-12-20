@@ -293,6 +293,9 @@ function replaceInstalled(
       tools,
       programs: request.programs,
       forges: request.forges,
+      ...(request.dependencyDirs === undefined
+        ? {}
+        : { dependencyDirs: request.dependencyDirs }),
     }),
   );
   if (!record.ok) return record;

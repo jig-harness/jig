@@ -18,7 +18,6 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { requireUnshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { verifyCheckout } from "../../../packages/harness/src/checkout.ts";
 import { GitObjects } from "../../../packages/harness/src/git-objects.ts";
@@ -32,32 +31,12 @@ import type { Order } from "../../../packages/harness/src/protocol.ts";
 import { refuse } from "../../../packages/harness/src/refusal.ts";
 import type { Snapshot } from "../../../packages/harness/src/snapshot.ts";
 import { verifyLaunch } from "../../../packages/harness/src/verify.ts";
+import { git } from "./git-fixture.ts";
 
-const GIT = requireUnshimmedGit();
 const FORGES = ["forge.example"];
+const RULES = { forges: FORGES, dependencyDirs: [] };
 const BRANCH = "jig/feat-7";
 const REPO = "acme/app";
-
-const git = (cwd: string, args: readonly string[]): string => {
-  const ran = Bun.spawnSync([GIT, ...args], {
-    cwd,
-    env: {
-      PATH: process.env.PATH ?? "",
-      HOME: cwd,
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_TERMINAL_PROMPT: "0",
-    },
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  expectSpawnExit(
-    { exitCode: ran.exitCode, stdout: ran.stdout, stderr: ran.stderr },
-    0,
-    `git ${args[0] ?? ""}`,
-  );
-  return ran.stdout.toString().trim();
-};
 
 let scratch: string;
 let repository: string;
@@ -125,7 +104,7 @@ const reasonOf = (found: Checked): string | undefined =>
   found !== undefined && "reason" in found ? found.reason : undefined;
 
 const check = async (): Promise<string | undefined> =>
-  reasonOf(await checkoutProblem(repository, order(), snapshot(), FORGES));
+  reasonOf(await checkoutProblem(repository, order(), snapshot(), RULES));
 
 describe.skipIf(
   skipsOnWindows("file-system", "the rules read POSIX modes and links"),
@@ -145,7 +124,7 @@ describe.skipIf(
         repository,
         order({ headSha: "c".repeat(40) }),
         snapshot(),
-        FORGES,
+        RULES,
       ),
     );
     expect(reason).toContain("the workspace is at");
@@ -163,7 +142,7 @@ describe.skipIf(
           repository,
           order({ headSha: blob }),
           snapshot(),
-          FORGES,
+          RULES,
         ),
       );
       expect(reason).toContain(`has a blob at the checked-out commit ${blob}`);
@@ -220,10 +199,10 @@ describe.skipIf(
 
   test("more than one installed forge makes the repository ambiguous", async () => {
     const reason = reasonOf(
-      await checkoutProblem(repository, order(), snapshot(), [
-        FORGES[0] as string,
-        "other.example",
-      ]),
+      await checkoutProblem(repository, order(), snapshot(), {
+        forges: [FORGES[0] as string, "other.example"],
+        dependencyDirs: [],
+      }),
     );
     expect(reason).toContain("more than one installed forge");
   });
@@ -245,7 +224,7 @@ describe.skipIf(
           repository,
           order({ headSha: linked }),
           snapshot(),
-          FORGES,
+          RULES,
         ),
       );
       expect(reason).toContain("has a gitlink at sub");
@@ -288,7 +267,7 @@ describe.skipIf(
       repository,
       order(),
       snapshot(),
-      FORGES,
+      RULES,
       () => (++calls > 1 ? stop : undefined),
     );
     expect(found).toBe(stop);
@@ -312,7 +291,7 @@ describe.skipIf(
             repository,
             order({ headSha: at }),
             snapshot(),
-            FORGES,
+            RULES,
           ),
         ),
       ).toBeUndefined();
@@ -363,7 +342,7 @@ describe.skipIf(
       repository,
       order(),
       snapshot(),
-      FORGES,
+      RULES,
     );
     expect("ok" in checked && checked.ok).toBe(true);
     if (!("ok" in checked) || !checked.ok) return;
@@ -383,7 +362,7 @@ describe.skipIf(
       repository,
       order(),
       snapshot(),
-      FORGES,
+      RULES,
     );
     expect("ok" in checked && checked.ok).toBe(true);
     if (!("ok" in checked) || !checked.ok) return;
@@ -404,7 +383,7 @@ describe.skipIf(
       repository,
       order(),
       snapshot(),
-      FORGES,
+      RULES,
     );
     expect("ok" in checked && checked.ok).toBe(true);
     if (!("ok" in checked) || !checked.ok) return;
@@ -425,7 +404,7 @@ describe.skipIf(
       repository,
       order(),
       snapshot(),
-      FORGES,
+      RULES,
     );
     expect("ok" in checked && checked.ok).toBe(true);
     if (!("ok" in checked) || !checked.ok) return;
@@ -449,7 +428,7 @@ describe.skipIf(
       repository,
       order(),
       snapshot(),
-      FORGES,
+      RULES,
     );
     expect("ok" in checked && checked.ok).toBe(true);
     if (!("ok" in checked) || !checked.ok) return;
