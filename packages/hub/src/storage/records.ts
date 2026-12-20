@@ -112,7 +112,7 @@ export const OPEN_EFFECT = [
 
 /** Why an effect waits for the owner when its host was revoked. A host states
  * none of its own reasons this way. */
-export const HOST_REVOKED = "host-revoked";
+const HOST_REVOKED = "host-revoked";
 
 /** What the Hub keeps of an effect that a revocation escalates. */
 export const revokedEvidence = (evidence: string) =>
