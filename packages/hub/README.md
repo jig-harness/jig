@@ -92,7 +92,8 @@ A quarantined Hub serves, so `/ready` still answers 200. Its body adds a line:
 admissions, that it waits for restored effects to be settled or escalated.
 Until then the Hub refuses admissions with `quarantine-active`, including a
 host's join, so enroll hosts after it ends. The server's `approve`, `grant`,
-`allow` and `token` commands are refused too. Its lists and `revoke` still work.
+`allow` and `token` commands are refused too, and so is a viewer who issues or
+refreshes a token. Lists, `revoke` and signing out still work.
 
 ### Walk through Relay
 
@@ -218,7 +219,7 @@ there as `:40`. The commands take the name.
 | How a viewer proves itself | Where |
 | --- | --- |
 | The front's secret and the identity it verified | `feed`, in `front` and `both` modes |
-| `Authorization: Bearer <token>` | `feed`; only a `human-mcp` or service token opens `/mcp` |
+| `Authorization: Bearer <token>` | `feed`; only a `human-mcp` or service token is accepted at `/mcp`, which the installed Hub does not serve yet |
 | The `__Host-jig_session` cookie, for 12 hours after signing in | `auth`, in `hub` and `both` modes |
 
 `viewer.hello` answers with the grant revision, the scope digest and, for a

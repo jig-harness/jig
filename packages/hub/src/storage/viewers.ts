@@ -29,7 +29,7 @@ import {
   latestEvents,
   nextGrantRevision,
 } from "./enrollment-records.ts";
-import { canonicalJson, parseStoredJson } from "./records.ts";
+import { canonicalJson, parseStoredJson, quarantined } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 
 /** A viewer's grant, as its latest `viewer` event holds it. */
@@ -327,6 +327,7 @@ function tokenDecisions(mutate: RecoveryMutation, clock: () => number) {
     ) {
       return mutate("directory", [], (tx) => {
         const { principalId, grantRevision } = record;
+        if (quarantined(tx, clock())) return refuse("quarantine-active");
         if (!holdsGrant(tx, principalId, grantRevision, clock()))
           return refuse("grant-unavailable");
         const ended = endedProof(tx, principalId, proof, clock());

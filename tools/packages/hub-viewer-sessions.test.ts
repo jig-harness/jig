@@ -534,7 +534,8 @@ async function admitted(
 const principalOfAlice = "front:alice:40example.com";
 const refreshOf = (tokenId: string, key: string) =>
   frame("viewer.token.refresh", { idempotencyKey: key, tokenId });
-const revokeOf = (tokenId: string) => frame("viewer.token.revoke", { tokenId });
+const revokeOf = (tokenId: string) =>
+  frame("viewer.token.revoke", { idempotencyKey: "revoke", tokenId });
 
 test("a token request that a new grant overtook changes no token", async () => {
   using scratch = enrollmentScratch();
@@ -570,6 +571,32 @@ test("a token request that a new grant overtook changes no token", async () => {
   ]);
   const { decide: current } = await admitted(hub, "front");
   expect(await current(revokeOf(tokenId))).toMatchObject({ status: 200 });
+});
+
+test("a quarantined Hub gives out no token, and still revokes and signs out", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  await hub.admin.allowViewer(terms);
+  const before = await browser(hub);
+  const { payload } = await tokens(hub, before, "issue", issue("before"));
+  const { tokenId } = payload;
+  await hub.restart(0, "restore");
+  const alice = await browser(hub);
+  const held = refused(503, "quarantine-active");
+  expect(await tokens(hub, alice, "issue", issue("held"))).toEqual(held);
+  const refresh = refreshOf(tokenId, "held");
+  expect(await tokens(hub, alice, "refresh", refresh)).toEqual(held);
+  expect(await tokens(hub, alice, "revoke", revokeOf(tokenId))).toMatchObject({
+    status: 200,
+  });
+  const { access } = await admitted(hub, "session");
+  expect(
+    await hub.hub.endSessions(access.principalId, access.sessionHash, true),
+  ).toMatchObject({ ok: true, changed: true });
+  scratch.advance(360_000);
+  expect(await tokens(hub, alice, "issue", issue("after"))).toMatchObject({
+    status: 200,
+  });
 });
 
 test("a token refreshed all day takes one of the twenty places", async () => {

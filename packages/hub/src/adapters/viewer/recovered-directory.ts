@@ -25,6 +25,8 @@ export function viewerDecisionFailure(
       return refuse("grant-changed", "The viewer grant changed meanwhile.");
     case "credential-revoked":
       return refuse("unauthorized", "The session or token has ended.");
+    case "quarantine-active":
+      return refuse("quarantine-active", "The Hub admits nothing new yet.");
     default:
       return refuse(
         "recovery-paused",
