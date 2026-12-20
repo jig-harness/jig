@@ -13,6 +13,7 @@ import {
 import { installEnv } from "./artifact-check.ts";
 import { buildPackage } from "./build-package.ts";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
+import { signInInside } from "./hub-program-sign-in.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 import { within } from "./hub-server-inbox.ts";
@@ -190,6 +191,7 @@ async function install(cwd: string) {
     });
   const env = installEnv(cwd, join(cwd, "denied.log"));
   const clock = controlledClock(cwd);
+  const signIn = signInInside(cwd);
   function command(action: string, overrides: object = {}, preload?: string) {
     writeFileSync(
       join(cwd, "config.json"),
@@ -200,6 +202,7 @@ async function install(cwd: string) {
       "--no-install",
       "--no-env-file",
       ...clock.preload,
+      ...signIn.preload,
       ...(preload === undefined ? [] : ["--preload", preload]),
       "hub/main.js",
       action,
@@ -296,7 +299,7 @@ async function install(cwd: string) {
       hubUrl: new URL(hubUrl).origin,
       hubKeyFingerprint,
     });
-  return { cwd, config, run, serve, enrollment, clock };
+  return { cwd, config, run, serve, enrollment, clock, signIn };
 }
 
 /** The wall clock of the installed programs, set from outside them: a preload
