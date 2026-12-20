@@ -18,10 +18,10 @@ import type { RecoveryMutation, RecoveryPurge } from "../recovered.ts";
 import { repoPartition } from "../records.ts";
 import type { BoundRepository, MeasurementReader } from "./boundary.ts";
 import {
+  chargeUpkeep,
   checkCharge,
   type ConfirmedCharge,
   foldCharge,
-  transferMerged,
 } from "./charges.ts";
 import { purgeObject } from "./erased.ts";
 import { readHostMetrics } from "./host-metrics.ts";
@@ -69,19 +69,6 @@ function heldAttempt(
   } as const;
 }
 
-/** One kind of upkeep at a time, so that no decision grows without bound.
- * Finished days are stored first, so a purge only has the current one left. */
-const UPKEEP = [
-  publishNextDay,
-  publishNextMonth,
-  erasePurged,
-  (tx: Queries, partition: string, nowMs: number) => {
-    if (partition === "work") transferMerged(tx, nowMs);
-  },
-  trimEvidence,
-  expireTotals,
-];
-
 const settled = (tx: Queries, decide: () => void): Decision =>
   wrote(tx, decide) ? changed : unchanged;
 
@@ -127,6 +114,15 @@ function upkeep(
   purge: RecoveryPurge,
   clock: () => number,
 ) {
+  // Store finished periods before erasing their evidence.
+  const steps = [
+    publishNextDay,
+    publishNextMonth,
+    erasePurged,
+    chargeUpkeep(),
+    trimEvidence,
+    expireTotals,
+  ];
   return {
     /** The partitions that hold measurements. */
     measuredPartitions: (): string[] =>
@@ -142,9 +138,7 @@ function upkeep(
     maintainMeasurements: (partition: string) =>
       mutate(partition, [], (tx): Decision => {
         const nowMs = clock();
-        return UPKEEP.some((step) =>
-          wrote(tx, () => step(tx, partition, nowMs)),
-        )
+        return steps.some((step) => wrote(tx, () => step(tx, partition, nowMs)))
           ? changed
           : unchanged;
       }),

@@ -693,6 +693,7 @@ test("a host's last day is complete or it is empty", async () => {
   for (const [seq, sampledAtMs, free] of [
     [1, NOON - HOUR, 4],
     [2, NOON - HOUR / 2, 1],
+    [3, NOON, 1],
   ] as const)
     expect(
       await hub.recordHostStatus(sender, status(seq, sampledAtMs, free)),
@@ -707,6 +708,12 @@ test("a host's last day is complete or it is empty", async () => {
       slotUtilizationPct: 37.5,
       tokenSummary: { inputTokens: 200, outputTokens: 20 },
     },
+  });
+  // Once samples stop arriving, their last reading does not imply capacity.
+  m.clock.ms += HOUR / 2;
+  expect(metrics(wide)).toMatchObject({
+    ok: true,
+    metrics: { slotUtilizationPct: 37.5 },
   });
   // A reader who may not see one of the attempts is told nothing.
   const narrow = await m.grantReader(NARROW);

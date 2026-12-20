@@ -58,28 +58,29 @@ function slotUse(
 ): number | undefined {
   const since = nowMs - DAY_MS;
   const samples = tx
-    .all<{ details: string; at_ms: bigint }>(
-      sql`SELECT o.details,${countedSql} AS at_ms FROM observation AS o
+    .all<{ details: string; at_ms: bigint; boot: string }>(
+      sql`SELECT o.details,o.event_id AS boot,${countedSql} AS at_ms FROM observation AS o
         WHERE o.p=${hostPartition(hostId)} AND o.source='host-status' AND ${countedSql}<=${nowMs}
           AND (${countedSql}>${since} OR ${countedSql}=(
             SELECT MAX(COALESCE(occurred_ms,observed_ms)) FROM observation
             WHERE p=${hostPartition(hostId)} AND source='host-status'
               AND COALESCE(occurred_ms,observed_ms)<=${since}
           ))
-        ORDER BY ${countedSql}`,
+        ORDER BY ${countedSql},o.observed_ms,o.event_id,o.revision`,
     )
-    .map(({ details, at_ms }) => {
+    .map(({ details, at_ms, boot }) => {
       const payload = fields(fields(parseStoredJson(details))?.payload);
       const { availableSlots: free, totalSlots: all } = payload ?? {};
       return typeof free === "number" && typeof all === "number"
-        ? { atMs: Number(at_ms), used: Math.max(0, all - free), all }
+        ? { atMs: Number(at_ms), used: Math.max(0, all - free), all, boot }
         : undefined;
     });
   if (!samples.every((sample) => sample !== undefined)) return undefined;
   const weighted = samples.flatMap((sample, index) => {
     const next = samples[index + 1];
-    const until = next?.atMs ?? nowMs;
-    const duration = Math.max(0, until - Math.max(since, sample.atMs));
+    // A later sample from the same boot bounds the observed capacity window.
+    if (!next || next.boot !== sample.boot) return [];
+    const duration = Math.max(0, next.atMs - Math.max(since, sample.atMs));
     return duration > 0 ? [{ ...sample, duration }] : [];
   });
   const all = weighted.reduce(

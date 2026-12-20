@@ -10,6 +10,7 @@ import {
   confirmedOf,
   DAY,
   DAY_ONE,
+  deliveryOf,
   type Delivery,
   digest,
   DOLLAR,
@@ -413,6 +414,28 @@ test("spend on open work moves once to the month of its merge", async () => {
   expect(f.db.query("SELECT count(*) AS n FROM charge").get()).toEqual({
     n: 0,
   });
+});
+
+test("upkeep reaches merged charges beyond a full batch of still-open work", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using hub = m.hub;
+  const reader = await m.grantReader(BOTH);
+  for (let n = 0; n < 100; n += 1) {
+    const workId = `ahead-${n}`;
+    const work = deliveryOf(workId, ALPHA.repositoryId, "c");
+    await m.offer(work, 1, [ALPHA.pull]);
+    expect(await hub.confirmCharge(confirmedOf(work, claimOf(workId)))).toEqual(
+      accepted,
+    );
+  }
+  expect(await hub.confirmCharge(confirmedOf(BETA, claimOf("behind")))).toEqual(
+    accepted,
+  );
+  await land(m, BETA, m.clock.ms);
+  await m.settle();
+  await m.settle();
+  expect(figures(m, reader, "merged-spend")).toEqual(dollars(1, 1));
 });
 
 /** Read an issue whose whole history says that its one pull finishes it. */

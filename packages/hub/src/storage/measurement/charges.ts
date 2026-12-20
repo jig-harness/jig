@@ -266,20 +266,31 @@ function mergedAt(tx: Queries, workId: string): number | undefined {
 
 /** Move the charges of merged work to the period of its merge. A charge that
  * has moved stays where it is, whatever is reported about the merge later. */
-export function transferMerged(tx: Queries, nowMs: number, only?: string) {
-  const open = tx.all<{ work_id: string }>(
-    sql`SELECT DISTINCT work_id FROM charge WHERE p='work' AND merge_ms IS NULL
-      AND work_id IS NOT NULL AND (${only ?? null} IS NULL OR work_id=${only ?? null})
-      ORDER BY work_id LIMIT ${only ? 1 : TRANSFER_BATCH}`,
+function transferMerged(tx: Queries, nowMs: number, workId: string) {
+  const at = mergedAt(tx, workId);
+  if (at === undefined) return;
+  const moving = readCharges(tx, sql`work_id=${workId} AND merge_ms IS NULL`);
+  if (moving.length === 0) return;
+  tx.run(
+    sql`UPDATE charge SET merge_ms=${at} WHERE p='work' AND work_id=${workId} AND merge_ms IS NULL`,
   );
-  for (const { work_id: workId } of open) {
-    const at = mergedAt(tx, workId);
-    if (at === undefined) continue;
-    const moving = readCharges(tx, sql`work_id=${workId} AND merge_ms IS NULL`);
-    tx.run(
-      sql`UPDATE charge SET merge_ms=${at} WHERE p='work' AND work_id=${workId} AND merge_ms IS NULL`,
-    );
-    const moved = moving.map((charge) => ({ ...charge, mergedAtMs: at }));
-    chargesAdded(tx, boundaryReader(tx), "merged", moved, nowMs);
-  }
+  const moved = moving.map((charge) => ({ ...charge, mergedAtMs: at }));
+  chargesAdded(tx, boundaryReader(tx), "merged", moved, nowMs);
+}
+
+/** Continue past work that has not merged yet. This cursor only orders checks.
+ * Charge transfers themselves are durable and idempotent. */
+export function chargeUpkeep() {
+  let after: string | null = null;
+  return (tx: Queries, partition: string, nowMs: number) => {
+    if (partition !== "work") return;
+    const later =
+      after === null ? sql`work_id IS NOT NULL` : sql`work_id>${after}`;
+    const open = tx.all<{ work_id: string }>(sql`
+      SELECT DISTINCT work_id FROM charge WHERE p='work' AND merge_ms IS NULL
+        AND ${later} ORDER BY work_id LIMIT ${TRANSFER_BATCH}`);
+    for (const { work_id } of open) transferMerged(tx, nowMs, work_id);
+    after =
+      open.length === TRANSFER_BATCH ? (open.at(-1)?.work_id ?? null) : null;
+  };
 }

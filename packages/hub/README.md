@@ -1226,8 +1226,9 @@ repository. If the reader may not see that repository, the row only says in
 out when its report is about work that the reader may not see.
 
 `hostMetrics24h` is `null` as soon as one input is missing or hidden, and for 24
-hours after a purge of any repository. It checks the repositories and not
-whether the reader may see the host, which is for the caller to check.
+hours after a purge of any repository. Slot utilization uses intervals between
+status samples from the same boot. The caller checks whether the reader may see
+the host.
 
 `purgeMeasurements` ends every measurement of one repository up to now. The
 purge stands in the recovery log, so a backup from before it denies the same
@@ -1259,8 +1260,8 @@ facts once it is restored.
   deleted account, is taken for the same event once its evidence was trimmed.
 - Work also counts as open while one of its merges is disputed or names a pull
   request that the Hub does not know, so its charges are not in the merged spend.
-- An issue that moves out of a purged repository takes its history along, and it
-  then counts for the new repository.
+- When an issue changes repositories, history covered by a purge stays erased,
+  even if a trusted source reports it again.
 - Recording a fact that a purge covers changes nothing, as a repeated one does.
 - A proposal and a terminal report count as one run only if both name the same
   run or neither names one.
