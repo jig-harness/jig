@@ -28,6 +28,7 @@ import {
   mergeStanding,
 } from "./merge-detail.ts";
 import { othersReady } from "./merge-order.ts";
+import { PublicationReview } from "./publication-review.ts";
 import { diagnostic } from "./protocol.ts";
 import { displayHost, visibleHosts } from "./query.ts";
 import {
@@ -204,6 +205,7 @@ export class WorkDetail {
   readonly #body = h("div", "detail-body");
   readonly #viewer: LiveViewer;
   readonly #actions: WorkActions;
+  readonly #publication: PublicationReview;
   #show: Detail | undefined;
   #extra: { key: string; item?: Extra; message?: string } | undefined;
   #showSignal: AbortController | undefined;
@@ -221,8 +223,9 @@ export class WorkDetail {
   constructor(viewer: LiveViewer, actions: WorkActions) {
     this.#viewer = viewer;
     this.#actions = actions;
+    this.#publication = new PublicationReview(viewer);
     this.#body.tabIndex = -1;
-    this.root.append(this.#body, actions.root);
+    this.root.append(this.#body, this.#publication.root, actions.root);
     this.#state = viewer.state;
     this.root.tabIndex = -1;
     this.root.setAttribute("aria-label", "Work details");
@@ -264,11 +267,13 @@ export class WorkDetail {
       this.#request(id);
     this.#render();
     this.#actions.update(state, id ? state.view?.rows.get(id) : undefined);
+    this.#publication.update(state, route, id);
   }
 
   dispose(): void {
     this.#cancelReads();
     this.#actions.dispose();
+    this.#publication.dispose();
   }
 
   #cancelReads(): void {

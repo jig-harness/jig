@@ -42,11 +42,11 @@ const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
 const PROTECTED = ".github/workflows/build.yml";
 const DESKTOP = {
-  "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)",
+  "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/140",
   "Sec-CH-UA-Mobile": "?0",
 };
 const PHONE = {
-  "User-Agent": "Mozilla/5.0 (Linux; Android) Mobile",
+  "User-Agent": "Mozilla/5.0 (Linux; Android) Chrome/140 Mobile",
   "Sec-CH-UA-Mobile": "?1",
 };
 const mergeTerms = {

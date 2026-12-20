@@ -28,6 +28,7 @@ import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
 import { connectSources } from "./sources.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
+import { publicationActions } from "../viewer/publication-actions.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
 
 // Starting never creates a database, and it never adopts one that provisioning
@@ -174,6 +175,7 @@ async function serve(
     ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
     ...(intake?.forge ? { forge: intake.forge } : {}),
     random: randomBytes,
+    dashboardApprovalHosts: config.dashboardApprovalHosts,
     ...(sources?.github ? { repositoryOf } : {}),
     offeredTarget: authority.offeredTarget,
     merge: { repositories },
@@ -187,7 +189,16 @@ async function serve(
     now: clock.wallMs,
   };
   const feed = feedReads(views);
-  const viewReads = { ...workReadHandlers(views), ...feed.handlers };
+  const viewReads = {
+    ...workReadHandlers(views),
+    ...feed.handlers,
+    ...publicationActions({
+      ...views,
+      repositoryOf,
+      verifiedHosts: identityOptions.dashboardApprovalHosts,
+      generation: identityOptions.instance.generation,
+    }),
+  };
   using stop = termination(config.shutdownMs);
   const result = await startHub({
     ...server,

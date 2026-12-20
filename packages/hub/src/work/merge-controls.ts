@@ -64,16 +64,6 @@ function protectedPaths(files: MergeFileEvidence | undefined) {
   return { paths, digest: protectedPathsDigest(paths) };
 }
 
-/** Unknown devices receive the same controls as phones. Client hints are
- * advisory and cannot override a mobile user agent. */
-export function isMergeComputer(agent?: string, mobile?: string) {
-  if (!agent || (mobile !== undefined && mobile !== "?0")) return false;
-  return (
-    !/Mobile|Android|iPhone|iPad|iPod|Tablet/i.test(agent) &&
-    /Windows NT|Macintosh|X11; Linux|CrOS/i.test(agent)
-  );
-}
-
 type Controls = Pick<
   MergeControl,
   "button" | "whenReady" | "unavailable" | "waitsFor" | "protectedPaths"
