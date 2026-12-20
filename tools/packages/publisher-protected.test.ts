@@ -3,6 +3,8 @@
 // branch's policy protects; then it waits for the owner's approval.
 import { expect, test } from "bun:test";
 import { strict as assert } from "node:assert";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import {
@@ -81,6 +83,23 @@ async function publishesAtOnce(
 test("a change to no protected file is published without approval", async () => {
   await using host = publisherScratch();
   await publishesAtOnce(host, withPolicy(host, protecting("docs/**")));
+});
+
+test("a link named like a protected directory waits for approval", async () => {
+  await using host = publisherScratch();
+  const baseSha = host.remote.commit(POLICY, protecting(""));
+  host.remote.git("push", "--quiet", "origin", "main");
+  // `.github` as a link to a directory of workflows: no changed path is
+  // inside `.github/`, yet the link brings them there.
+  const top = host.remote.git("rev-parse", "--show-toplevel").trim();
+  mkdirSync(join(top, "ci", "workflows"), { recursive: true });
+  writeFileSync(join(top, "ci", "workflows", "run.yml"), "on: push\n");
+  symlinkSync("ci", join(top, ".github"));
+  host.remote.git("add", "--all");
+  const patch = host.remote.git("diff", "--cached", "--binary");
+  host.remote.git("reset", "--quiet", "--hard", baseSha);
+  host.remote.git("clean", "-dfq");
+  await waitsForApproval(host, host.request(host.propose(patch), { baseSha }));
 });
 
 test("the dashboard is not asked either when no protected file changed", async () => {

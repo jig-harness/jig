@@ -43,8 +43,12 @@ export function protectedPaths(
 ): string[] {
   const settings = configuredProtection(config);
   if (settings === undefined) return [...paths];
+  // A link or submodule at a path stands for the files under it: a link named
+  // `.github` brings the workflows of the directory it points to.
   return paths.filter((path) =>
-    [...alwaysProtected, ...settings].some((glob) => glob.match(path)),
+    [...alwaysProtected, ...settings].some(
+      (glob) => glob.match(path) || glob.match(`${path}/file`),
+    ),
   );
 }
 
