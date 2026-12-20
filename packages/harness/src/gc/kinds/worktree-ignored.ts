@@ -15,7 +15,7 @@ import {
   realpathSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, parse, relative, sep } from "node:path";
-import { detectPackageManager } from "../../../../../plugin/shared/detect/package-manager.ts";
+import { detectPackageManager } from "../../shared/detect/package-manager.ts";
 import {
   CACHEDIR_TAG,
   CACHEDIR_TAG_SIGNATURE,
@@ -27,7 +27,7 @@ import {
   ok,
   type Outcome,
 } from "../../../../../plugin/shared/outcome.ts";
-import { DEFAULT_REGENERABLE_PATHS } from "../../../../../plugin/shared/gc-regenerable-paths.ts";
+import { DEFAULT_REGENERABLE_PATHS } from "../../shared/gc-regenerable-paths.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 
 /**

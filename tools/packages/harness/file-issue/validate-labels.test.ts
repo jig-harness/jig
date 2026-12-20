@@ -8,7 +8,7 @@ import {
   lintTaxonomyText,
   type Taxonomy,
 } from "../../../../plugin/shared/taxonomy/taxonomy.ts";
-import { validateLabels } from "../../../../plugin/shared/taxonomy/validate.ts";
+import { validateLabels } from "../../../../packages/harness/src/shared/taxonomy/validate.ts";
 import {
   type Deps,
   main,

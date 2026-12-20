@@ -81,6 +81,20 @@ describe.skipIf(
     );
   });
 
+  test("an installed harness cannot import a plugin module", () => {
+    const dir = artifact(
+      undefined,
+      'await import("../plugin/shared/runtime.ts");',
+      {
+        ...MANIFEST,
+        name: "@jig/harness",
+      },
+    );
+    expect(
+      artifactProblems(dir, { expectedPackage: "@jig/harness" }).join("\n"),
+    ).toContain("imports ../plugin/shared/runtime.ts");
+  });
+
   test("a third-party import is rejected; a built-in is not", () => {
     const bad = artifact(
       undefined,

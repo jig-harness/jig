@@ -213,6 +213,7 @@ strict:
   - routing
   - routing.raise
   - verify
+  - workspace
 
 # Sections and fields whose `null` a skill refuses rather than reading it as
 # not set: a higher layer's `null` there would otherwise put a lower layer's
@@ -623,6 +624,21 @@ fields:
     read_by: [dispatch]
     repository_only: true
     since: 0.367.0
+
+  workspace.setup:
+    type: list
+    items: command
+    read_by: [dispatch]
+    repository_only: true
+    since: next
+  workspace.setup_timeout_minutes:
+    type: integer
+    min: 1
+    max: 60
+    default: 5
+    read_by: [dispatch]
+    repository_only: true
+    since: next
 
   gates.command:
     type: command

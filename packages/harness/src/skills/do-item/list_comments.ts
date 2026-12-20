@@ -1,5 +1,5 @@
 import { definedFields } from "../../../../../plugin/shared/defined-fields.ts";
-import { trackerCommentTrust } from "../../../../../plugin/shared/tracker/comment-author.ts";
+import { trackerCommentTrust } from "../../shared/tracker/comment-author.ts";
 /**
  * Fetch every comment on an issue through the consumer's tracker.
  *
@@ -29,7 +29,7 @@ import { trackerCommentTrust } from "../../../../../plugin/shared/tracker/commen
  */
 
 import { parseArgs } from "../../../../../plugin/shared/pickup/cli.ts";
-import { openTracker } from "../../../../../plugin/shared/tracker/index.ts";
+import { openTracker } from "../../shared/tracker/index.ts";
 import { issueKeysOrNull } from "../../../../../plugin/shared/tracker/keys.ts";
 import type {
   CommentFact,

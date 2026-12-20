@@ -8,7 +8,12 @@ import {
   readEnrollments,
   type StoredEnrollment,
 } from "./enrollment-records.ts";
-import { currentMergeWish, readMergeWish } from "./merge-wish-rows.ts";
+import {
+  currentMergeWish,
+  readMergeWish,
+  type StoredMergeWish,
+} from "./merge-wish-rows.ts";
+import { comparisonEnd } from "./pull-readiness.ts";
 import type { SourceItemView } from "./source-model.ts";
 import { workIdOf } from "./work-id.ts";
 import { workItemOperations, type WorkItem } from "./work-items.ts";
@@ -206,6 +211,7 @@ export function canSendWish(
     scope.epoch,
     db,
   );
+  if (liveMergeWish(db, record, item, scope).stage === "ended") return false;
   const check = readiness?.check && projectCheck(readiness.check, item, false);
   const controls = controlsFor(db, target, scope, readiness, check, false);
   return (
@@ -215,6 +221,23 @@ export function canSendWish(
     controls.button === "merge" &&
     controls.protectedPaths?.digest === record.protectedPathsDigest
   );
+}
+
+/** Read this inside the work decision before treating any instruction as live.
+ * Until the Hub recognises Jig's own pushes, any new head ends a switch too. */
+export function liveMergeWish(
+  db: Queries,
+  stored: StoredMergeWish,
+  item: SourceItemView,
+  { epoch, nowMs }: Pick<MergeDecisionScope, "epoch" | "nowMs">,
+) {
+  const wish = currentMergeWish(stored, epoch, nowMs);
+  if (!["waiting", "checking", "sending"].includes(wish.stage)) return wish;
+  const endReason = comparisonEnd(db, item, {
+    ...stored,
+    headSha: wish.headSha,
+  });
+  return endReason ? { ...wish, stage: "ended" as const, endReason } : wish;
 }
 
 export function describeMergePull(
@@ -235,7 +258,7 @@ export function describeMergePull(
   const readiness = scope.readiness?.(identity, nowMs, epoch, db);
   const check = readiness?.check && projectCheck(readiness.check, item, full);
   const stored = readMergeWish(db, pull.workId);
-  const wish = stored && currentMergeWish(stored, epoch, nowMs);
+  const wish = stored && liveMergeWish(db, stored, item, scope);
   const controls = controlsFor(db, target, scope, readiness, check, full);
   const active =
     wish &&

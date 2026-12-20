@@ -101,7 +101,7 @@ test("successive collections drain a large legacy registry in bounded pages", as
 
 async function runScale(base: string, store: string) {
   const index = import.meta.resolve(
-    "../../../../plugin/shared/fixture-registry-index.ts",
+    "../../../../packages/harness/src/shared/fixture-registry-index.ts",
   );
   const scratch = import.meta.resolve(
     "../../../../packages/harness/src/gc/kinds/scratch.ts",

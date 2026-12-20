@@ -12,7 +12,7 @@ import {
   appCredential,
   appTokenDir,
   appTokenSource,
-} from "../../../../plugin/shared/tracker/linear-app-token.ts";
+} from "../../../../packages/harness/src/shared/tracker/linear-app-token.ts";
 import { credentialKey } from "../../../../plugin/shared/outbound/budget.ts";
 import { recordCall } from "../../../../plugin/shared/outbound/ledger.ts";
 import { ok } from "../../../../plugin/shared/outcome.ts";

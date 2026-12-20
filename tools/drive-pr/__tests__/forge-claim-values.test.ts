@@ -16,7 +16,7 @@ import { TAKEOVER_PAYLOAD_FIELDS } from "../../../plugin/shared/records/forge-cl
 import {
   type ClaimDraft,
   claimBody,
-} from "../../../plugin/shared/records/forge-claims.ts";
+} from "../../../packages/harness/src/shared/records/forge-claims.ts";
 import { markerText } from "../../../plugin/shared/records/envelope.ts";
 import { RECORD_KINDS } from "../../../plugin/shared/records/registry.ts";
 import type { Shape } from "../../../plugin/shared/shapes.ts";

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { gitHub, conn } from "./github-fixtures.ts";
-import { linearTracker } from "../../tracker/linear.ts";
+import { linearTracker } from "../../../../packages/harness/src/shared/tracker/linear.ts";
 import { parseTrackerConfig } from "../../tracker/config.ts";
 import { footprintBody } from "../../footprint.ts";
 import { OutboundError } from "../../outbound/failure.ts";

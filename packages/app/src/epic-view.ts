@@ -6,6 +6,7 @@ import {
   link,
   notice,
   replaceWithFocus,
+  svg,
   timestamp,
   words,
 } from "./dom.ts";
@@ -19,7 +20,12 @@ import { initialQuery, type ListQuery, makeFacets } from "./facets.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { mergeStatus } from "./merge-evidence.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
-import { recentDays, visibleHosts, workflowStates } from "./query.ts";
+import {
+  recentDays,
+  visibleHosts,
+  visibleRepositories,
+  workflowStates,
+} from "./query.ts";
 import {
   pullFacts,
   recordId,
@@ -27,16 +33,6 @@ import {
   statusBadges,
 } from "./record-presentation.ts";
 import { relayHref } from "./routes.ts";
-
-function svg<K extends keyof SVGElementTagNameMap>(
-  tag: K,
-  attributes: Record<string, string | number>,
-): SVGElementTagNameMap[K] {
-  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [name, value] of Object.entries(attributes))
-    node.setAttribute(name, String(value));
-  return node;
-}
 
 function diagram(
   layers: readonly EpicIssue[][],
@@ -408,7 +404,7 @@ export class EpicView {
   #render(): void {
     const state = this.#state;
     const live = state.phase === "live";
-    this.#facets.update(visibleHosts(state), live);
+    this.#facets.update(visibleHosts(state), visibleRepositories(state), live);
     this.#updateEpicOptions();
     this.#load.hidden = !this.#page?.hasMore;
     this.#load.disabled = !live || !!this.#signal;

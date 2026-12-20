@@ -39,8 +39,8 @@ import {
   FIELD,
   invalid,
   type RepoArm,
-} from "../../../../../../plugin/shared/followup/repo-arm-parse.ts";
-import type { ArmPlan } from "../../../../../../plugin/shared/followup/arms.ts";
+} from "../../../shared/followup/repo-arm-parse.ts";
+import type { ArmPlan } from "../../../shared/followup/arms.ts";
 import type { ChangeAreas, Facts } from "./facts.ts";
 import { type RecordFailure, recordVerdict, type RunFile } from "./run.ts";
 

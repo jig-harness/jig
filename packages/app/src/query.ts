@@ -83,6 +83,21 @@ export const defaultSort: readonly WorkListSortSpec[] = [
   { field: "updatedAtMs", direction: "desc" },
 ];
 
+/** The orders a person picks by name. Any other is made under Filters. */
+export const namedOrders = [
+  ["Priority first", defaultSort],
+  ["Newest update", [{ field: "updatedAtMs", direction: "desc" }]],
+  ["Oldest update", [{ field: "updatedAtMs", direction: "asc" }]],
+] as const satisfies readonly [string, readonly WorkListSortSpec[]][];
+
+/** The repositories of the work this viewer can see now. */
+export function visibleRepositories(state: LiveState): string[] {
+  const rows = [...(state.view?.rows.values() ?? [])];
+  return [...new Set(rows.map(({ repoId }) => repoId))].sort((a, b) =>
+    a.localeCompare(b),
+  );
+}
+
 export function withTieBreak(
   sort: readonly WorkListSortSpec[],
 ): WorkListSortSpec[] {

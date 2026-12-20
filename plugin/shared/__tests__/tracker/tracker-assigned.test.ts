@@ -4,9 +4,12 @@
  * assignment, trusted only when that user can write to the team's issues.
  */
 import { describe, expect, it } from "bun:test";
-import { AssignerUnknown } from "../../tracker/assigner-unknown.ts";
+import { AssignerUnknown } from "../../../../packages/harness/src/shared/tracker/assigner-unknown.ts";
 import { parseTrackerConfig } from "../../tracker/config.ts";
-import { type LinearTransport, linearTracker } from "../../tracker/linear.ts";
+import {
+  type LinearTransport,
+  linearTracker,
+} from "../../../../packages/harness/src/shared/tracker/linear.ts";
 import { conn, gitHub, issueNode } from "./github-fixtures.ts";
 
 const SUB = { subIssues: conn([]) };

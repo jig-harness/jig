@@ -1,7 +1,7 @@
 /** Read-only operation, caller and repository totals from the machine's cost ledger, and each provider account's day against its cap. */
-import { displayUsageWindow } from "../../../../plugin/shared/machine-file/usage-display.ts";
-import { USAGE_WINDOWS } from "../../../../plugin/shared/outbound/opencode-go-usage.ts";
-import { readMachineFile } from "../../../../plugin/shared/machine-file/config.ts";
+import { displayUsageWindow } from "../shared/machine-file/usage-display.ts";
+import { USAGE_WINDOWS } from "../shared/outbound/opencode-go-usage.ts";
+import { readMachineFile } from "../shared/machine-file/config.ts";
 import { ExitError } from "../../../../plugin/shared/cli.ts";
 import {
   ledgerReport,
@@ -12,12 +12,12 @@ import {
 import {
   credentialLabel,
   NO_CREDENTIAL,
-} from "../../../../plugin/shared/outbound/missing-credential.ts";
+} from "../shared/outbound/missing-credential.ts";
 import { currentMs, isoFromMs } from "../../../../plugin/shared/time.ts";
 import {
   appTokenDir,
   cachedAppCredentials,
-} from "../../../../plugin/shared/tracker/linear-app-token.ts";
+} from "../shared/tracker/linear-app-token.ts";
 import type { BudgetArguments } from "./command.ts";
 import {
   type ProviderAccountSpend,

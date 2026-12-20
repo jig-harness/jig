@@ -11,7 +11,7 @@
  * subprocess, is alive without asking.
  */
 import { driveScript, scriptArgv } from "../scripts.ts";
-import { failureText } from "../../../../../../../plugin/shared/failure-text.ts";
+import { failureText } from "../../../../shared/failure-text.ts";
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
 import {
   helperTimeoutSeconds,

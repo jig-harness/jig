@@ -6,8 +6,8 @@ import {
   ledgerReport,
   withLedgerPath,
 } from "../../plugin/shared/outbound/ledger.ts";
-import { daySpend } from "../../plugin/shared/outbound/provider-budget.ts";
-import { capDay } from "../../plugin/shared/outbound/provider-money.ts";
+import { daySpend } from "../../packages/harness/src/shared/outbound/provider-budget.ts";
+import { capDay } from "../../packages/harness/src/shared/outbound/provider-money.ts";
 import { failed } from "../../plugin/shared/outcome.ts";
 import { currentMs } from "../../plugin/shared/time.ts";
 import { canonicalJson } from "./canonical.ts";

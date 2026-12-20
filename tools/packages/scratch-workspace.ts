@@ -104,9 +104,12 @@ function mirror(
 /** Borrows `lib/` and `plugin/`, copying the folders a package bundles; returns what is linked. */
 function linkShared(checkout: string, dest: string): string[] {
   const bundled = bundledSources(dest);
-  symlinkSync(join(checkout, "lib"), join(dest, "lib"), "dir");
+  mkdirSync(join(dest, "lib"));
   mkdirSync(join(dest, "plugin"));
-  return ["lib", ...mirror(checkout, dest, "plugin", bundled)];
+  return [
+    ...mirror(checkout, dest, "lib", bundled),
+    ...mirror(checkout, dest, "plugin", bundled),
+  ];
 }
 
 /** The registry packages the copy's workspace packages list as dependencies. */

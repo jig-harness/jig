@@ -15,7 +15,7 @@ import {
   issueKeyTeam,
   stackedPulls,
   stacking,
-} from "../detect.ts";
+} from "../../../packages/harness/src/shared/detect.ts";
 
 const dirs: string[] = [];
 afterAll(() => {

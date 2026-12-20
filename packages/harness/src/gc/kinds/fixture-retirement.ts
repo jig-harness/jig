@@ -1,6 +1,6 @@
 /** Registrations whose every root is gone, retired in bounded batches that name what they retired. */
 import { basename, join } from "node:path";
-import { fixtureCapacityFailure } from "../../../../../plugin/shared/fixture-health.ts";
+import { fixtureCapacityFailure } from "../../shared/fixture-health.ts";
 import { processTable } from "../../../../../plugin/shared/process-table.ts";
 import {
   cachedFixtureEnclosure,
@@ -11,7 +11,7 @@ import {
   retireFixtureRegistrations,
   type FixtureRegistryPage,
   type FixtureScope,
-} from "../../../../../plugin/shared/test-fixture-registry.ts";
+} from "../../shared/test-fixture-registry.ts";
 import type { KindFailure, Proof, Receipt, Resource } from "../types.ts";
 import { recordFixtureFailure } from "./fixture-scratch.ts";
 

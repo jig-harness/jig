@@ -44,7 +44,7 @@
  */
 import { scriptArgv } from "./scripts.ts";
 import { shellQuote } from "../../../../../../plugin/shared/cli.ts";
-import { sessionOverrides } from "../../../../../../plugin/shared/session-overrides.ts";
+import { sessionOverrides } from "../../../shared/session-overrides.ts";
 
 import { detectHarness } from "../../../../../../plugin/shared/harness.ts";
 import {
@@ -58,7 +58,7 @@ import { driveTs, drives } from "./driver/paths.ts";
 import type { HarnessName } from "../../../../../../plugin/shared/agent-harness/index.ts";
 import type { ArmDriveMode } from "../../../../../../plugin/shared/drive/overlay.ts";
 import { codexPermission, type PassArgs, permissionMode } from "./pass-args.ts";
-import { runTabEnv } from "../../../../../../plugin/shared/orca-tabs.ts";
+import { runTabEnv } from "../../../shared/orca-tabs.ts";
 import {
   DISPATCHED_FROM_VARIABLE,
   dispatchedFrom,

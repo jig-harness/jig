@@ -3,11 +3,11 @@ import {
   childWatermark,
   hasEpicWaiver,
   newestEpicVerdict,
-} from "../../../../plugin/shared/epic-closure.ts";
-import type { PermissionStore } from "../../../../plugin/shared/permission-cache.ts";
+} from "../../../../packages/harness/src/shared/epic-closure.ts";
+import type { PermissionStore } from "../../../../packages/harness/src/shared/permission-cache.ts";
 import { parseTrackerConfig } from "../../../../plugin/shared/tracker/config.ts";
-import { GitHubApiError } from "../../../../plugin/shared/tracker/github/transport.ts";
-import { linearTracker } from "../../../../plugin/shared/tracker/linear.ts";
+import { GitHubApiError } from "../../../../packages/harness/src/shared/tracker/github/transport.ts";
+import { linearTracker } from "../../../../packages/harness/src/shared/tracker/linear.ts";
 import { readSweepReply } from "../../../../packages/harness/src/skills/do-item/lib/epic-sweep-tracker.ts";
 import {
   conn,

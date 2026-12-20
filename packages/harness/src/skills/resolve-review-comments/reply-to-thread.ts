@@ -8,7 +8,7 @@ import {
   NO_OUTCOME_MARKER,
   PROVISIONAL_MARKER,
   PROVISIONAL_MARKER_PRODUCER_ENV,
-} from "../../../../../plugin/shared/reply-markers.ts";
+} from "../../shared/reply-markers.ts";
 /**
  * Reply IN-THREAD on a review thread, keyed off its GraphQL node id — the SAME
  * id that drives resolve-thread.ts (one id for both actions, per
@@ -41,8 +41,8 @@ import {
 } from "../../../../../plugin/shared/proc.ts";
 import { runSibling } from "../self.ts";
 import { traceGhRunner } from "../../../../../plugin/shared/trace.ts";
-import { realGhForAuthorizedCall } from "../../../../../plugin/shared/review-threads/gh.ts";
-import { assertThreadPrOpen } from "../../../../../plugin/shared/review-threads/thread-liveness.ts";
+import { realGhForAuthorizedCall } from "../../shared/review-threads/gh.ts";
+import { assertThreadPrOpen } from "../../shared/review-threads/thread-liveness.ts";
 
 /**
  * The reply POST's `gh`: the real binary by absolute path

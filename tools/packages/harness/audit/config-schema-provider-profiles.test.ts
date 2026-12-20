@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { credentialSettings } from "../../../../plugin/shared/machine-file/provider-account.ts";
+import { credentialSettings } from "../../../../packages/harness/src/shared/machine-file/provider-account.ts";
 import {
   checkConfig,
   loadSchema,

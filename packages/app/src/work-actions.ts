@@ -8,7 +8,7 @@ import { dispatchFault, type PersonalWrites } from "./personal-write.ts";
 import { SendPanel } from "./send-panel.ts";
 
 /** Whether dispatch belongs on this row at all: an issue nobody has started. */
-export function isDispatchable(row: ViewerRowUpdate): boolean {
+function isDispatchable(row: ViewerRowUpdate): boolean {
   return (
     row.issueKey !== undefined &&
     row.prNumber === undefined &&

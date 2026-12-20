@@ -52,7 +52,7 @@ import {
   catalogPathFromOverlay,
   areaOfLabel,
   parseAgentRouting,
-} from "../../../../../../plugin/shared/pickup/agent-routing.ts";
+} from "../../../shared/pickup/agent-routing.ts";
 import { doItemSection } from "../../../../../../plugin/shared/pickup/overlay.ts";
 import {
   facetsOf,

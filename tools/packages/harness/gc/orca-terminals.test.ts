@@ -18,7 +18,7 @@ import type { OrcaRunner } from "../../../../plugin/shared/orca.ts";
 import type {
   RunTab,
   RunTabDeps,
-} from "../../../../plugin/shared/orca-tabs.ts";
+} from "../../../../packages/harness/src/shared/orca-tabs.ts";
 import {
   type ProcessRow,
   processTable,

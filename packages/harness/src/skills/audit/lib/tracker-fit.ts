@@ -10,7 +10,7 @@
  * that names the store in force.
  */
 
-import { JIRA_TIMEOUT_MS } from "../../../../../../plugin/shared/tracker/jira/transport.ts";
+import { JIRA_TIMEOUT_MS } from "../../../shared/tracker/jira/transport.ts";
 import type { Tracker } from "../../../../../../plugin/shared/tracker/port.ts";
 import type { Finding } from "./schema.ts";
 

@@ -30,8 +30,8 @@ import { isoFromMs } from "../../../../../../plugin/shared/time.ts";
 import {
   type OutOfTreeSection,
   outOfTreeSteps,
-} from "../../../../../../plugin/shared/owed-steps.ts";
-import { branchPattern } from "../../../../../../plugin/shared/pickup/dispatch-section.ts";
+} from "../../../shared/owed-steps.ts";
+import { branchPattern } from "../../../shared/pickup/dispatch-section.ts";
 import {
   closingKeys,
   mentionedKeys,
@@ -40,7 +40,7 @@ import {
   referencedKeys,
   referencingKeys,
 } from "./work-links.ts";
-import { markdownVisibleTextLines } from "../../../../../../plugin/shared/owed-steps.ts";
+import { markdownVisibleTextLines } from "../../../shared/owed-steps.ts";
 import { trackerConfigFrom } from "../../../../../../plugin/shared/tracker/config.ts";
 import {
   type IssueKeys,
@@ -48,7 +48,7 @@ import {
   keyFromBranch,
 } from "../../../../../../plugin/shared/tracker/keys.ts";
 import { classifyLinks, type ItemLink } from "./links.ts";
-import type { ConfigOrigin } from "../../../../../../plugin/shared/followup/settings.ts";
+import type { ConfigOrigin } from "../../../shared/followup/settings.ts";
 import { type ScaffoldingHit, scanAddedLines } from "./scaffolding.ts";
 
 export type Mode = "post-merge" | "preview";

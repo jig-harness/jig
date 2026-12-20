@@ -51,9 +51,12 @@ import {
   supersedes,
   staleAdmissions,
   sweepLaunches,
-} from "../orca-guard.ts";
+} from "../../../packages/harness/src/shared/orca-guard.ts";
 
-const MODULE = resolve(import.meta.dir, "../orca-guard.ts");
+const MODULE = resolve(
+  import.meta.dir,
+  "../../../packages/harness/src/shared/orca-guard.ts",
+);
 const PATH = "/home/someone/orca/workspaces/app/topic";
 const REPO = "/home/someone/dev/app";
 const DAY_MS = 86_400_000;

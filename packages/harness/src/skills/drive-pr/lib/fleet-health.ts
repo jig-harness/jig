@@ -29,7 +29,7 @@ import type {
   StartedIssueActivity,
   WindowSpec,
 } from "../../../../../../plugin/shared/tracker/port.ts";
-import { epicChildCensus } from "../../../../../../plugin/shared/epic-closure.ts";
+import { epicChildCensus } from "../../../shared/epic-closure.ts";
 import {
   ANY_KEY_SOURCE,
   type IssueKeys,

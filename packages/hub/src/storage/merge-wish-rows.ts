@@ -7,6 +7,8 @@ export interface StoredMergeWish {
   readonly pullId: string;
   readonly repoId: string;
   readonly workId: string;
+  /** Every work item whose hold or stop ends the wish. */
+  readonly heldBy: readonly string[];
   readonly principalId: string;
   readonly grantRevision: number;
   readonly epoch: number;
@@ -64,7 +66,28 @@ export function writeMergeWish(db: Queries, record: StoredMergeWish) {
     ON CONFLICT(p,pull_id) DO UPDATE SET request_id=excluded.request_id,body=excluded.body`);
 }
 
-/** Read this inside the work decision before treating any instruction as live. */
+/** End the live wishes of held work in the hold's own decision. */
+export function endHeldWishes(
+  db: Queries,
+  target: string,
+  endReason: "hold" | "stop",
+) {
+  const rows = db.all<{ body: string }>(sql`SELECT body FROM merge_wish
+    WHERE p='work' AND json_extract(body,'$.wish.stage') IN ('waiting','checking','sending')
+      AND EXISTS (SELECT 1 FROM json_each(body,'$.heldBy') WHERE value=${target}
+        OR value IN (SELECT work_id FROM work_order WHERE p='work' AND target=${target}))`);
+  for (const row of rows) {
+    const stored = readMergeWishRow(row);
+    if (stored)
+      writeMergeWish(db, {
+        ...stored,
+        wish: { ...stored.wish, stage: "ended", endReason },
+      });
+  }
+}
+
+/** The stored wish under the epoch and its time limit. `liveMergeWish` also
+ * compares the pull request; a decision that acts on a wish needs that one. */
 export function currentMergeWish(
   stored: StoredMergeWish,
   epoch: number,

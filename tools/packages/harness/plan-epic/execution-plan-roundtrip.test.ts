@@ -11,7 +11,7 @@ import {
   readExecutionPlan,
   renderExecutionPlan,
   writeExecutionPlan,
-} from "../../../../plugin/shared/pickup/execution-plan.ts";
+} from "../../../../packages/harness/src/shared/pickup/execution-plan.ts";
 import {
   executionPlan,
   renderPlanBlock,

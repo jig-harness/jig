@@ -96,7 +96,7 @@ import {
   MIN_TIER,
   resolveStance,
   SEVERITY_UNKNOWN,
-} from "../../../../../plugin/shared/review-threads/ladder.ts";
+} from "../../shared/review-threads/ladder.ts";
 import {
   type RunResult,
   resolvePr,

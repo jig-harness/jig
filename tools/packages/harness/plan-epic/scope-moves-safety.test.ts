@@ -19,7 +19,7 @@ import {
 } from "../../../../packages/harness/src/skills/plan-epic/lib/placement.ts";
 import { checkPlan } from "../../../../packages/harness/src/skills/plan-epic/lib/plan.ts";
 import type { StartEvidence } from "../../../../packages/harness/src/skills/plan-epic/lib/start-evidence.ts";
-import { readExecutionPlan } from "../../../../plugin/shared/pickup/execution-plan.ts";
+import { readExecutionPlan } from "../../../../packages/harness/src/shared/pickup/execution-plan.ts";
 import { ctx, descriptionOf, now } from "./apply-fixtures.ts";
 import {
   followUps,

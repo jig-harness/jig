@@ -34,7 +34,7 @@ import {
   SECTION_START,
   withDeferredEntry,
   withFiledEntry,
-} from "../../../../plugin/shared/review-threads/deferred-section.ts";
+} from "../../../../packages/harness/src/shared/review-threads/deferred-section.ts";
 import type { PrBody } from "../../../../packages/harness/src/skills/resolve-review-comments/lib/pr-body.ts";
 import { fakeForge, PR_URL } from "./deferred-forge.ts";
 

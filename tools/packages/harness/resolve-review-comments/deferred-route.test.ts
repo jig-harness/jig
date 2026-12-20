@@ -14,7 +14,7 @@ import {
   deferredEntries,
   withDeferredEntry,
   withFiledEntry,
-} from "../../../../plugin/shared/review-threads/deferred-section.ts";
+} from "../../../../packages/harness/src/shared/review-threads/deferred-section.ts";
 import { PR_URL } from "./deferred-forge.ts";
 
 const THREAD = `${PR_URL}#discussion_r1001`;

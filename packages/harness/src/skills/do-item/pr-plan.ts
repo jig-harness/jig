@@ -53,7 +53,7 @@
  */
 
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
-import { parsePostMerge } from "../../../../../plugin/shared/pickup/post-merge.ts";
+import { parsePostMerge } from "../../shared/pickup/post-merge.ts";
 import { readFileSync } from "node:fs";
 import {
   consumerRoot,

@@ -20,10 +20,13 @@ import {
   tickClaim,
   tickMarker,
 } from "./followup-marker-fixtures.ts";
-import { claimBody } from "../records/forge-claims.ts";
-import { FOLLOWUP_CLAIM } from "../records/followup-claims.ts";
+import { claimBody } from "../../../packages/harness/src/shared/records/forge-claims.ts";
+import { FOLLOWUP_CLAIM } from "../../../packages/harness/src/shared/records/followup-claims.ts";
 
-const SHARED = join(import.meta.dir, "..", "records", "shared-forge.ts");
+const SHARED = join(
+  import.meta.dir,
+  "../../../packages/harness/src/shared/records/shared-forge.ts",
+);
 const WRITER = { host: "sha256:0123456789abcdef" };
 const POST = { pr: 999, writer: WRITER };
 const RECORD = "20261105T090000Z-aaaaaaaa";

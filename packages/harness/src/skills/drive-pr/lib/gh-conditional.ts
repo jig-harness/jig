@@ -1,12 +1,12 @@
 /** Conditional reads share one cache implementation and retain this caller's process transport. */
-import { createConditionalCache } from "../../../../../../plugin/shared/gh-conditional.ts";
+import { createConditionalCache } from "../../../shared/gh-conditional.ts";
 import * as proc from "../../../../../../plugin/shared/drive/proc.ts";
 import { git } from "../../../../../../plugin/shared/drive/proc.ts";
-export { withObservedEvaluation } from "../../../../../../plugin/shared/gh-conditional.ts";
+export { withObservedEvaluation } from "../../../shared/gh-conditional.ts";
 export type {
   ConditionalGet,
   PrLiveness,
-} from "../../../../../../plugin/shared/gh-conditional.ts";
+} from "../../../shared/gh-conditional.ts";
 export const {
   ghCacheDir,
   ghConditionalGet,

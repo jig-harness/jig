@@ -7,7 +7,7 @@ import { describe, expect, it } from "bun:test";
 import {
   CANONICAL_SEVERITIES,
   SEVERITY_UNKNOWN,
-} from "../../../../plugin/shared/review-threads/ladder.ts";
+} from "../../../../packages/harness/src/shared/review-threads/ladder.ts";
 import {
   priorityAfterSeverity,
   priorityReflectsSeverity,

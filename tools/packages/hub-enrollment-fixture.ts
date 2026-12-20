@@ -126,6 +126,8 @@ export async function openHub(
       NonNullable<Parameters<typeof createHubIdentity>[0]["merge"]>,
       "repositories"
     >;
+    /** The page's files, as the Hub loads them from the built app. */
+    readonly relay?: ReadonlyMap<string, Uint8Array>;
   } = {},
 ) {
   const { dashboardOrigin = ORIGIN } = options;
@@ -218,6 +220,7 @@ export async function openHub(
       authMode: "both",
       dashboardOrigin,
       signingKey,
+      ...(options.relay ? { relay: options.relay } : {}),
       authority: hub,
       auth: identity.auth,
       handlers: {

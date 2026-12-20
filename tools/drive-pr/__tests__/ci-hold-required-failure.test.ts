@@ -10,7 +10,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import type { CommitStatus } from "../../../plugin/shared/ci-status.ts";
+import type { CommitStatus } from "../../../packages/harness/src/shared/ci-status.ts";
 import {
   type CheckRunLite,
   requiredFailedOnHead,

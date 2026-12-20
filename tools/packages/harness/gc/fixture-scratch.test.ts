@@ -16,13 +16,13 @@ import {
   identityOf,
   reapOwnedIdentities,
 } from "../../../../lib/test-reap-children.ts";
-import { writeScratchOwner } from "../../../../plugin/shared/scratch-owner.ts";
+import { writeScratchOwner } from "../../../../packages/harness/src/shared/scratch-owner.ts";
 import { scratchKind } from "../../../../packages/harness/src/gc/kinds/scratch.ts";
 import { runCollection } from "../../../../packages/harness/src/gc/runner.ts";
 
 const registration = resolve(
   import.meta.dir,
-  "../../../../plugin/shared/test-fixture-registry.ts",
+  "../../../../packages/harness/src/shared/test-fixture-registry.ts",
 );
 function setup(opaque = false, outside = false) {
   const base = mkdtempSync(join(tmpdir(), "gc-fixture-"));
@@ -224,7 +224,7 @@ async function expectExitedLegacyOwnerUnverified(
       process.execPath,
       "-e",
       `
-        const { writeScratchOwner } = await import(${JSON.stringify(resolve(import.meta.dir, "../../../../plugin/shared/scratch-owner.ts"))});
+        const { writeScratchOwner } = await import(${JSON.stringify(resolve(import.meta.dir, "../../../../packages/harness/src/shared/scratch-owner.ts"))});
         writeScratchOwner(${JSON.stringify(ownerScope)});
       `,
     ],

@@ -41,8 +41,8 @@ import { fail, runMain } from "../../../../../plugin/shared/cli.ts";
 import { errnoCode } from "../../../../../plugin/shared/errors.ts";
 import { run } from "../../../../../plugin/shared/proc.ts";
 import { consumerRoot } from "../../../../../plugin/shared/consumer.ts";
-import { pluginVersion } from "../../../../../plugin/shared/plugin-version.ts";
-import { banner } from "../../../../../plugin/shared/changelog/banner.ts";
+import { pluginVersion } from "../../shared/plugin-version.ts";
+import { banner } from "../../shared/changelog/banner.ts";
 import {
   type ChangeNote,
   nextVersion,
@@ -51,7 +51,7 @@ import {
 import {
   applyCommonChangelog,
   credited,
-} from "../../../../../plugin/shared/changelog/common-changelog.ts";
+} from "../../shared/changelog/common-changelog.ts";
 import {
   loadResolved,
   type Placeholder,
@@ -59,11 +59,8 @@ import {
 } from "../../../../../plugin/shared/changelog/config.ts";
 import { recordUpdate } from "./consumer-actions-record.ts";
 import { releasedVersions } from "../../../../../plugin/shared/changelog/formats.ts";
-import {
-  creditOf,
-  originLinks,
-} from "../../../../../plugin/shared/changelog/history.ts";
-import { applyKeepAChangelog } from "../../../../../plugin/shared/changelog/keep-a-changelog.ts";
+import { creditOf, originLinks } from "../../shared/changelog/history.ts";
+import { applyKeepAChangelog } from "../../shared/changelog/keep-a-changelog.ts";
 import {
   currentVersionOf,
   gitEnv,

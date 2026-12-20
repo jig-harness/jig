@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import {
   processWorktreeRoot,
   decodeWorktreeOwner,
-} from "../process-worktree-owner.ts";
+} from "../../../packages/harness/src/shared/process-worktree-owner.ts";
 
 test("separate clones with the same directory name have separate runs roots", () => {
   expect(processWorktreeRoot(resolve("/one/app"), resolve("/jig"))).not.toBe(

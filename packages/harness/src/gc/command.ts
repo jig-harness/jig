@@ -4,10 +4,7 @@
  * the collector's runtime modules.
  */
 import { ExitError } from "../../../../plugin/shared/cli.ts";
-import {
-  pathValue,
-  USAGE_EXIT,
-} from "../../../../plugin/shared/command-line.ts";
+import { pathValue, USAGE_EXIT } from "../shared/command-line.ts";
 import {
   argument,
   choice,

@@ -28,6 +28,7 @@ Contents: [the file](#the-file) ·
 [`fleet_health`](#fleet_health) · [`verify`](#verify) ·
 [`reflection`](#reflection) · [`changelog`](#changelog) ·
 [`code_stats`](#code_stats) · [`followup`](#followup) · [`gc`](#gc) · [`dispatch`](#dispatch) ·
+[`workspace`](#workspace) ·
 [procedure skills](#procedure-skills) ·
 [environment variables](#environment-variables) ·
 [complete example](#complete-example)
@@ -2157,6 +2158,50 @@ checking that each role's brief profile can be read:
 | `roles.<role>` | mapping | none | `account` or `accounts` (one is required, each listed under `accounts[]`), and the optional `profile`, `model`, `effort`, `timeout`, `max_concurrency` and `max_turns` |
 | `model_families.<family>` | `{models, profile}` | none | The brief profile for each model listed |
 
+## `workspace`
+
+How the hosted Hub's dispatcher prepares the worktree of an agent, which has no
+network. Without this section it installs what a `bun.lock` or `bun.lockb` at
+the top of the repository names, without any script, and prepares nothing for
+another package manager. An unknown field in `workspace` is refused.
+
+| Field | Type | When absent | Read by | What it does |
+|-------|------|-------------|---------|--------------|
+| `workspace.setup` | list of shell commands | The install is derived from a Bun lockfile | dispatch | The commands that prepare the worktree, in order, from its top. The list replaces the derived install, and an empty list prepares nothing. The first command that fails ends the attempt before its agent starts |
+| `workspace.setup_timeout_minutes` | whole number from 1 to 60 | `5` | dispatch | How long all the commands may take together |
+
+```yaml
+workspace:
+  setup:
+    - pnpm install --frozen-lockfile --ignore-scripts
+    - pnpm run generate
+  setup_timeout_minutes: 10
+```
+
+- **The base commit decides.** Both fields are read from the base commit that
+  the work order names. An issue, an agent's work or a pull request's own branch
+  cannot change them, so a change counts once it is merged. The scripts and
+  manifests that a command reads are those of the worktree.
+- **The commands are isolated.** They find the system's programs, the worktree
+  and an empty home directory, which they share and which is gone afterwards.
+  They have no file, variable or sign-in of the host's user and no Git
+  repository. Like the agent, they can read the system's list of accounts.
+- **The network is the package registries.** The commands reach the public
+  registries of the package managers whose lockfiles the base commit holds, at
+  any depth: npm, pnpm, Yarn, Bun, uv, Poetry, Cargo and Go. The host's owner
+  allows any other one.
+- **A script runs when a command runs it.** `npm ci` runs the install scripts
+  of packages, and `npm ci --ignore-scripts` does not. `pnpm run generate` runs
+  what the worktree's own files say, which in a pull request's worktree an agent
+  may have written. Whatever runs can read the worktree and send it to a
+  registry that the commands reach.
+- **Leave tracked files as they are**, and write only into directories that Git
+  ignores and that the host accepts. The agent's harness refuses a worktree with
+  anything else in it.
+
+What the host must provide, and how it allows a registry, is in
+[the Hub's README](https://github.com/jig-harness/jig/blob/main/packages/hub/README.md#the-workspace-of-an-attempt).
+
 ## Priorities
 
 Files declaring priorities sit outside `.config/jig.yaml`: a
@@ -2377,6 +2422,11 @@ priorities:
     unallocated: {types: [bug], priority: high}
     hold_bug_other: true
     objective_bugs: true
+workspace:
+  setup:                                 # replaces the install derived from a Bun lockfile
+    - pnpm install --frozen-lockfile --ignore-scripts
+    - pnpm run generate
+  setup_timeout_minutes: 10              # for all commands together
 dispatch:
   identity: example-factory
   person: example-maintainer

@@ -25,13 +25,13 @@ import { TrackerRateLimited } from "../../../../plugin/shared/outbound/budget.ts
 import {
   ghTransport,
   httpTransport as githubHttp,
-} from "../../../../plugin/shared/tracker/github/transport.ts";
-import { jiraAuthorization } from "../../../../plugin/shared/tracker/jira/credential.ts";
-import { httpTransport as jiraHttp } from "../../../../plugin/shared/tracker/jira/transport.ts";
-import { httpTransport as linearHttp } from "../../../../plugin/shared/tracker/linear-transport.ts";
+} from "../../../../packages/harness/src/shared/tracker/github/transport.ts";
+import { jiraAuthorization } from "../../../../packages/harness/src/shared/tracker/jira/credential.ts";
+import { httpTransport as jiraHttp } from "../../../../packages/harness/src/shared/tracker/jira/transport.ts";
+import { httpTransport as linearHttp } from "../../../../packages/harness/src/shared/tracker/linear-transport.ts";
 import { isUnavailable } from "../../../../plugin/shared/tracker/unavailable.ts";
 import { EXIT_OF_CLASS } from "../../../../packages/harness/src/skills/do-item/tracker.ts";
-import { failureExit } from "../../../../plugin/shared/pickup/failure-exit.ts";
+import { failureExit } from "../../../../packages/harness/src/shared/pickup/failure-exit.ts";
 import type { RunResult } from "../../../../plugin/shared/drive/proc.ts";
 
 afterEach(() => {

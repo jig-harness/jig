@@ -3,7 +3,7 @@ import { appendFileSync } from "node:fs";
 import type { Tracker } from "../../../../../plugin/shared/tracker/port.ts";
 import { fakeForge } from "../deferred-forge.ts";
 import { persistedTracker } from "../persisted-tracker.ts";
-import * as adapters from "../../../../../plugin/shared/tracker/index.ts";
+import * as adapters from "../../../../../packages/harness/src/shared/tracker/index.ts";
 import * as prBody from "../../../../../packages/harness/src/skills/resolve-review-comments/lib/pr-body.ts";
 
 const capture = process.env.JIG_TEST_DEFERRAL_CAPTURE;
@@ -27,7 +27,7 @@ forge.write = async (pr, body) => {
   await bodyWrite(pr, body);
   await Bun.write(capture, body);
 };
-mock.module("../../../../../plugin/shared/tracker/index.ts", () => ({
+mock.module("../../../../../packages/harness/src/shared/tracker/index.ts", () => ({
   ...adapters,
   openTracker: () => tracker,
 }));

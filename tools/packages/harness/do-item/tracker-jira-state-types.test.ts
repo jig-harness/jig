@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { parseTrackerConfig } from "../../../../plugin/shared/tracker/config.ts";
-import { jiraModel } from "../../../../plugin/shared/tracker/jira/model.ts";
+import { jiraModel } from "../../../../packages/harness/src/shared/tracker/jira/model.ts";
 import {
   claimIssue,
   claimFromRefusal,
-} from "../../../../plugin/shared/pickup/claim.ts";
+} from "../../../../packages/harness/src/shared/pickup/claim.ts";
 import { reconcileParentStatus } from "../../../../packages/harness/src/skills/do-item/reconcile_parent_status.ts";
-import { DEFAULT_VOCABULARY } from "../../../../plugin/shared/pickup/epic-child.ts";
+import { DEFAULT_VOCABULARY } from "../../../../packages/harness/src/shared/pickup/epic-child.ts";
 import {
   issue,
   jira,

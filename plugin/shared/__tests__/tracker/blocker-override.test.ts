@@ -20,12 +20,12 @@ import {
   overrideStatement,
   postCommentChecked,
   recordOverride,
-} from "../../pickup/blocker-override.ts";
+} from "../../../../packages/harness/src/shared/pickup/blocker-override.ts";
 import {
   claimOptions,
   normalizeClaimOptions,
   resolveClaimOptions,
-} from "../../pickup/claim-options.ts";
+} from "../../../../packages/harness/src/shared/pickup/claim-options.ts";
 import { UsageError } from "../../pickup/cli.ts";
 import {
   type CommentFact,

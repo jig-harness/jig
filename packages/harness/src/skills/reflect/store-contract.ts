@@ -30,10 +30,7 @@
 import { MAX_BUFFER_BYTES, tsArgv } from "../../../../../plugin/shared/proc.ts";
 import { bunChildEnv } from "../../../../../plugin/shared/bun-child.ts";
 import { fail, runMain } from "../../../../../plugin/shared/cli.ts";
-import {
-  last,
-  parseArgs,
-} from "../../../../../plugin/shared/reflection/args.ts";
+import { last, parseArgs } from "../../shared/reflection/args.ts";
 import {
   type DecisionEvent,
   eventText,
@@ -42,10 +39,10 @@ import {
   KINDS,
   parseObject,
   type ReflectionEvent,
-} from "../../../../../plugin/shared/reflection/events.ts";
+} from "../../shared/reflection/events.ts";
 import { EXIT, runStore } from "./lib/store-client.ts";
 import { isMapping } from "../../../../../plugin/shared/config-layers.ts";
-import { splitWords } from "../../../../../plugin/shared/reflection/settings.ts";
+import { splitWords } from "../../shared/reflection/settings.ts";
 
 export interface CheckResult {
   name: string;

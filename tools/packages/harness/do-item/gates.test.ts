@@ -13,7 +13,7 @@ import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.
 import {
   parseGates,
   resolveGates,
-} from "../../../../plugin/shared/pickup/gates.ts";
+} from "../../../../packages/harness/src/shared/pickup/gates.ts";
 
 const SCRIPT = scriptArgs("do-item/determine_agent");
 

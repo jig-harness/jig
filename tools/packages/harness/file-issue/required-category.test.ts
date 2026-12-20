@@ -6,7 +6,7 @@ import {
 import {
   missingRequired,
   validateLabels,
-} from "../../../../plugin/shared/taxonomy/validate.ts";
+} from "../../../../packages/harness/src/shared/taxonomy/validate.ts";
 import { placementMayChangeInvalidity } from "../../../../packages/harness/src/skills/file-issue/validate-labels.ts";
 
 describe("a required category", () => {

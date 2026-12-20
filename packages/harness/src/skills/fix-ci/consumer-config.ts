@@ -19,7 +19,7 @@
  * Exit codes: 0 values printed; 2 configuration present but invalid.
  */
 
-import { ciRepairSettings } from "../../../../../plugin/shared/ci-status.ts";
+import { ciRepairSettings } from "../../shared/ci-status.ts";
 import { fail, runMain } from "../../../../../plugin/shared/cli.ts";
 import {
   configSource,
@@ -28,7 +28,7 @@ import {
   overlayPath,
   readConfig,
 } from "../../../../../plugin/shared/consumer.ts";
-import { detectPackageManager } from "../../../../../plugin/shared/detect.ts";
+import { detectPackageManager } from "../../shared/detect.ts";
 
 function section(
   overlay: Record<string, unknown>,

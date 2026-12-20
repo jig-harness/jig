@@ -9,7 +9,7 @@ import { spawnSync } from "../../../../plugin/shared/guarded-git-spawn.ts";
 import {
   stripBotBoilerplate,
   summarizeResolvedThread,
-} from "../../../../plugin/shared/review-threads/thread-compact.ts";
+} from "../../../../packages/harness/src/shared/review-threads/thread-compact.ts";
 
 describe("stripBotBoilerplate", () => {
   test("strips collapsible bot walkthrough and duplicated AI-agent prompt blocks", () => {
