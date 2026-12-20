@@ -401,6 +401,11 @@ describe.skipIf(
         hostAdmission(profileDir, { grantExpiresAtMs: ended }),
         "expired",
       ],
+      [
+        "shorter-than-the-run",
+        hostAdmission(profileDir, { grantExpiresAtMs: ended + 30_000 }),
+        "before the order's deadline",
+      ],
     ];
     for (const [name, admission, reason] of cases) {
       planAgy(agyDir, {
@@ -419,29 +424,6 @@ describe.skipIf(
       expect(readAgyLog(agyDir), name).toEqual([]);
     }
   });
-
-  test("checks the grant again at the launch, after the probes", async () => {
-    // The fixture's version probe ends after the grant does.
-    const expiresAt = Temporal.Now.instant().epochMilliseconds + 3_000;
-    planAgy(agyDir, {
-      files: reviewFiles(false),
-      stdout: SUCCESS_STDOUT,
-      versionUntilMs: expiresAt + 50,
-    });
-    const { reply } = await runReviewOnce("agy-grant-ends", {
-      [ANTIGRAVITY_ADMISSION_ENV]: hostAdmission(profileDir, {
-        grantExpiresAtMs: expiresAt,
-      }),
-    });
-    expect(reply?.payload).toMatchObject({
-      code: "authority-unverified",
-      reason: expect.stringContaining("expired"),
-    });
-    expect(readAgyLog(agyDir).map((entry) => entry.event)).toEqual([
-      "version",
-      "login-status",
-    ]);
-  }, 30_000);
 
   test("explains why workload waits when disabled or on an unsupported CLI version", async () => {
     const disabled = await runReviewOnce("agy-disabled", {

@@ -11,7 +11,6 @@ import {
   createAntigravitySettingsFile,
   redactOAuthText,
 } from "./antigravity.ts";
-import { admissionProblem } from "./antigravity-admission.ts";
 import { verifyCheckout } from "./checkout.ts";
 import { confirm } from "./confirm.ts";
 import { gitMetadataDigest } from "./git-metadata.ts";
@@ -23,7 +22,7 @@ import { type Order, readIncoming, replyBody } from "./protocol.ts";
 import { EXIT, exitCodeOf, type Refusal, refuse } from "./refusal.ts";
 import { now, type Checkpoint, yieldInput } from "./time.ts";
 import { TOOLS } from "./tools.ts";
-import { type VerifiedLaunch, verifyLaunch } from "./verify.ts";
+import { verifyLaunch } from "./verify.ts";
 import {
   type Broken,
   type Ending,
@@ -122,21 +121,6 @@ async function runWatchedAgent(
   }
 }
 
-/**
- * What changed since the checks, read in the turn that starts the agent: the
- * verified bytes, and for a named-seat tool the host's admission and grant.
- */
-function handoffProblem(
-  order: Order,
-  prepared: Prepared,
-  verified: VerifiedLaunch,
-  checkpoint: Checkpoint,
-): Ending | undefined {
-  const drift = verified.confirm(checkpoint);
-  if (drift !== undefined || prepared.tool.id !== "antigravity") return drift;
-  return admissionProblem(order, process.env, now());
-}
-
 /** Ensures a read-only tool left the checked-out worktree untouched. */
 async function verifyReadOnlyWorkspace(
   order: Order,
@@ -233,12 +217,7 @@ async function attemptOrder(
     return metadataBefore;
   // The handoff revalidates what the scan captured after the last yield and
   // starts the agent in the same turn, with no await in between.
-  const drift = handoffProblem(
-    order,
-    prepared.value,
-    verified.value,
-    checkpoint,
-  );
+  const drift = verified.value.confirm(checkpoint);
   if (drift !== undefined) return drift;
   const startedAtMs = now();
   const end = await runWatchedAgent(order, prepared.value, session);

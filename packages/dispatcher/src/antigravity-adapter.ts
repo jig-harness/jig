@@ -128,7 +128,7 @@ export interface AntigravityReadOnlySettings {
 /**
  * What the host hands the harness process of one attempt, as the JSON value of
  * `JIG_ANTIGRAVITY_ADMISSION`. The harness starts nothing on the seat for an
- * order this record does not name, or once the grant has ended.
+ * order this record does not name, or whose deadline the grant does not cover.
  */
 interface AntigravityAdmissionRecord {
   readonly schema: "jig-antigravity-admission/v1";
@@ -409,6 +409,11 @@ function checkSeatGrantTiming(
     return hold(
       "expired-grant",
       `seat grant for "${seat.opaqueSeatHandle}" expired before admission`,
+    );
+  if (seat.grantExpiresAtMs < request.deadlineAtMs)
+    return hold(
+      "expired-grant",
+      `seat grant for "${seat.opaqueSeatHandle}" ends before the attempt's deadline`,
     );
   return null;
 }

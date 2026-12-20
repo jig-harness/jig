@@ -2,8 +2,8 @@
 // dispatcher evaluates the repository and stage policy, the host and the
 // user's grant, and hands the result of its admission to the one harness
 // process it starts for that attempt. The harness starts nothing on the seat
-// unless that record names this order and the grant still runs, so enabling
-// the route alone admits no work.
+// unless that record names this order and the grant covers the order's whole
+// deadline, so enabling the route alone admits no work.
 import { ANTIGRAVITY_PROFILE_ENV } from "./antigravity.ts";
 import type { Order } from "./protocol.ts";
 import { type Refusal, refuse } from "./refusal.ts";
@@ -64,10 +64,16 @@ export function admissionProblem(
       "authority-unverified",
       `the host admission is for another ${other} than the order's`,
     );
-  return admission.grantExpiresAtMs > atMs
-    ? undefined
-    : refuse(
+  if (admission.grantExpiresAtMs <= atMs)
+    return refuse(
+      "authority-unverified",
+      "the named user's seat grant has expired; the workload waits for a new grant",
+    );
+  // The deadline ends the agent, so a run inside the grant cannot outlast it.
+  return admission.grantExpiresAtMs < execution.deadlineAtMs
+    ? refuse(
         "authority-unverified",
-        "the named user's seat grant has expired; the workload waits for a new grant",
-      );
+        "the named user's seat grant ends before the order's deadline",
+      )
+    : undefined;
 }

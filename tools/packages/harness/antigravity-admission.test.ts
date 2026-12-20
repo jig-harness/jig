@@ -55,7 +55,7 @@ const POLICY: AntigravityRoutePolicy = {
       billingRoute: "personal-seat",
       consentRecordedAtMs: NOW - 1_000,
       grantRevision: 4,
-      grantExpiresAtMs: NOW + 5_000,
+      grantExpiresAtMs: REQUEST.deadlineAtMs,
     },
   ],
 };
@@ -75,14 +75,18 @@ const HOST: HostContext = {
 };
 
 /** The fields of an order that the admission is bound to. */
-function orderOf(edit: Record<string, unknown> = {}, model = MODEL): Order {
+function orderOf(
+  edit: Record<string, unknown> = {},
+  model = MODEL,
+  deadlineAtMs = REQUEST.deadlineAtMs,
+): Order {
   return {
     kind: "review.respond",
     payload: {
       workId: "w7",
       attempt: 3,
       repo: "acme/app",
-      execution: { model },
+      execution: { model, deadlineAtMs },
       ...edit,
     },
   } as unknown as Order;
@@ -103,11 +107,29 @@ describe("the host admission a named-seat launch is bound to", () => {
   test("the dispatcher's admission is accepted for its own order while the grant runs", () => {
     const env = envOf(admitted());
     expect(admissionProblem(orderOf(), env, NOW)).toBeUndefined();
-    expect(admissionProblem(orderOf(), env, NOW + 4_999)).toBeUndefined();
-    expect(admissionProblem(orderOf(), env, NOW + 5_000)).toMatchObject({
+    const { deadlineAtMs } = REQUEST;
+    expect(admissionProblem(orderOf(), env, deadlineAtMs - 1)).toBeUndefined();
+    expect(admissionProblem(orderOf(), env, deadlineAtMs)).toMatchObject({
       code: "authority-unverified",
       reason: expect.stringContaining("expired"),
     });
+  });
+
+  test("neither side admits a run that could outlast the grant", () => {
+    const late = REQUEST.deadlineAtMs + 1;
+    expect(
+      admissionProblem(orderOf({}, MODEL, late), envOf(admitted()), NOW),
+    ).toMatchObject({
+      code: "authority-unverified",
+      reason: expect.stringContaining("before the order's deadline"),
+    });
+    expect(
+      admitAntigravityWorkload(
+        { ...REQUEST, deadlineAtMs: late },
+        POLICY,
+        HOST,
+      ),
+    ).toMatchObject({ decision: "hold", code: "expired-grant" });
   });
 
   test("it is refused for another work item, attempt, repository, stage, model or profile", () => {

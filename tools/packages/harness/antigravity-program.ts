@@ -23,8 +23,6 @@ export interface AgyFixturePlan {
   readonly version?: string;
   readonly versionExitCode?: number;
   readonly versionStays?: boolean;
-  /** The version probe answers only at this time. */
-  readonly versionUntilMs?: number;
   readonly signedIn?: boolean;
   readonly files?: Readonly<Record<string, string>>;
   readonly touchWorkspaceFile?: string;
@@ -52,13 +50,6 @@ function flagValue(flag: string): string | undefined {
 async function handleVersionProbe(plan: AgyFixturePlan): Promise<number> {
   log({ event: "version", args, env: { ...process.env } });
   if (plan.versionStays === true) await waitUntilSignalled("until signalled");
-  if (plan.versionUntilMs !== undefined)
-    await Bun.sleep(
-      Math.max(
-        0,
-        plan.versionUntilMs - Temporal.Now.instant().epochMilliseconds,
-      ),
-    );
   process.stdout.write(`${plan.version ?? "1.6.0"}\n`);
   return plan.versionExitCode ?? 0;
 }

@@ -198,8 +198,9 @@ One session carries one order:
    passes the dispatcher's admission of that one attempt in
    `JIG_ANTIGRAVITY_ADMISSION`. The harness compares it with the order's work
    item, attempt, repository, kind, model and profile, and checks that the
-   user's grant still runs, before it touches the profile and again at the
-   launch; without a matching admission nothing starts. The harness verifies
+   user's grant covers the order's deadline, before it runs the native client;
+   without a matching admission nothing starts. The dispatcher ends a running
+   attempt whose grant is revoked with `worker.cancel`. The harness verifies
    the checkout and its Git metadata after the run. Writes elsewhere in the
    file system and network access are denied by the native client's settings
    and must also be closed by the host's isolation, since the harness cannot
