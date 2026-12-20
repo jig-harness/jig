@@ -8,6 +8,7 @@
     ".": "./src/main.ts",
     "./server": "./src/server.ts",
     "./source-bindings": "./src/adapters/source-bindings/index.ts",
+    "./intake": "./src/intake/index.ts",
     "./storage": "./src/storage/index.ts",
     "./recovery-log": "./src/recovery-log/port.ts",
     "./recovery-log/postgres": "./src/recovery-log/postgres.ts"

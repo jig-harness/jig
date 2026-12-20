@@ -37,6 +37,7 @@ import { evidenceOperations, purgedThrough } from "./evidence.ts";
 import { grantStale } from "./replay.ts";
 import { propagateGrant, resumeGrants } from "./grant-propagation.ts";
 import { hostOperations } from "./host.ts";
+import { inventoryOperations } from "./inventory.ts";
 import {
   enrolledHostOperations,
   insertNonce,
@@ -60,6 +61,8 @@ import {
   recoverDatabase,
 } from "./recover.ts";
 import { settlementOperations } from "./settlement.ts";
+import { sourceItemOperations } from "./source-items.ts";
+import { sourceReadOperations } from "./source-reads.ts";
 import { sourceOperations } from "./source.ts";
 import { workOperations } from "./work.ts";
 
@@ -352,6 +355,12 @@ export async function recoverHubStorage(
     sourceOperations(read, mutate),
     hostOperations(mutate, now),
   );
+  const sources = Object.assign(
+    intake,
+    sourceReadOperations(read, mutate),
+    sourceItemOperations(read),
+    inventoryOperations(read, mutate),
+  );
   const decisions = Object.assign(
     work,
     claimOperations(writer.mutate, now),
@@ -382,7 +391,7 @@ export async function recoverHubStorage(
     ),
   );
   return success(
-    Object.assign(intake, Object.assign(decisions, effects), hosts, {
+    Object.assign(sources, Object.assign(decisions, effects), hosts, {
       addPartition: writer.addPartition,
       serving: writer.serving,
       partitionHead: (partition: string) => readHead(read, partition),

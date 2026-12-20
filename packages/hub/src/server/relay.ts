@@ -39,8 +39,20 @@ async function readiness(context: DispatchContext, peer: string | undefined) {
   return frame(
     ready ? 200 : 503,
     "text/plain",
-    Buffer.from(ready ? "ready" : "not ready"),
+    Buffer.from(ready ? `ready${holdNotice(context)}` : "not ready"),
   );
+}
+
+/** A quarantined Hub serves, so it stays ready; this says why it admits no
+ * work, and until when. */
+function holdNotice(context: DispatchContext): string {
+  const { active, endsAtMs } = context.quarantine();
+  if (!active) return "";
+  const until =
+    endsAtMs === null
+      ? "restored effects are settled or escalated"
+      : Temporal.Instant.fromEpochMilliseconds(endsAtMs).toString();
+  return `\nquarantine-active until ${until}`;
 }
 
 function viewerAsset(

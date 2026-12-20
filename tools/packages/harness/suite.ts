@@ -317,6 +317,8 @@ export function releaseWith(
 export interface InstalledWith {
   readonly tools?: readonly ToolId[];
   readonly forge?: string;
+  /** Further arguments of the install, as written. */
+  readonly extra?: readonly string[];
 }
 
 /** The arguments that install `release` with the suite's agent as each tool. */
@@ -326,6 +328,7 @@ export const installArgs = (
   {
     tools = ["codex"],
     forge = `${FORGE_HOST}=${suite.forge.apiBase}`,
+    extra = [],
   }: InstalledWith = {},
 ): string[] => [
   "install",
@@ -341,6 +344,7 @@ export const installArgs = (
   ]),
   "--forge",
   forge,
+  ...extra,
 ];
 
 /** A clean home, and what is installed in it. */

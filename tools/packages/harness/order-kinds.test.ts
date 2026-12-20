@@ -3,12 +3,15 @@
 // of the order and nothing the agent claimed; and what does not answer the
 // order is refused before anything is proposed.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
 import {
   agentLog,
   BASE,
+  conflictPlan,
   Dispatcher,
   handshake,
   HEAD,
@@ -337,5 +340,76 @@ describe.skipIf(
     expect(answer?.kind).toBe("worker.refused");
     expect(answer?.payload.code).toBe("internal-defect");
     expect(answer?.payload.reason).toContain(reason);
+  });
+
+  describe("with an installed dependency directory", () => {
+    let withDependencies: Home;
+    beforeAll(async () => {
+      const second = await installInto(
+        suite,
+        "with-dependencies",
+        suite.release,
+        { extra: ["--dependencies", "node_modules"] },
+      );
+      expectSpawnExit(second.ran, 0, "jig install --dependencies");
+      withDependencies = second;
+    }, 60_000);
+
+    const DEPENDENCY = "node_modules/left/index.js";
+
+    /** Runs a conflict order on a worktree that holds an ignored, populated dependency directory. */
+    const run = async (name: string, installed: Home) => {
+      planAgent(suite, { ...conflictPlan(), reads: [DEPENDENCY] });
+      const attempt = newAttempt(suite, name);
+      const workspace = join(attempt.root, "worktrees", "w7-a3");
+      mkdirSync(join(workspace, "node_modules", "left"), { recursive: true });
+      writeFileSync(join(workspace, DEPENDENCY), "module.exports = 1;\n");
+      mkdirSync(join(attempt.root, "git", "info"), { recursive: true });
+      writeFileSync(
+        join(attempt.root, "git", "info", "exclude"),
+        "node_modules/\n",
+      );
+      const session = new Dispatcher(suite, installed, attempt.root);
+      await session.send(handshake(installed, true));
+      expect((await session.next())?.kind).toBe("harness.handshake");
+      await session.send(
+        attempt.order({ snapshot: attempt.deliver("evidence.json") }),
+      );
+      const first = await session.next();
+      if (first?.kind !== "worker.evidence.refresh")
+        return { answer: first, ran: await session.ended() };
+      await session.send({
+        ...message("worker.evidence.updated", {
+          workId: "w7",
+          attempt: 3,
+          snapshot: attempt.deliver("refreshed.json"),
+        }),
+        replyTo: first.id,
+      });
+      return { answer: await session.next(), ran: await session.ended() };
+    };
+
+    test("starts the agent, which reads what was installed", async () => {
+      const { answer, ran } = await run("deps-accepted", withDependencies);
+      expectSpawnExit(ran, 0, "an order with installed dependencies");
+      expect(answer?.kind).toBe("conflict.proposed");
+      expect(
+        agentLog(suite).find((entry) => entry.event === "read"),
+      ).toMatchObject({
+        file: DEPENDENCY,
+        text: "module.exports = 1;\n",
+      });
+    });
+
+    test("is refused on an installation that names no dependency directory", async () => {
+      const { answer, ran } = await run("deps-unnamed", home);
+      expectSpawnExit(ran, 1, "an order with unnamed dependencies");
+      expect(answer).toMatchObject({
+        kind: "worker.refused",
+        payload: { code: "stale-revision" },
+      });
+      expect(String(answer?.payload.reason)).toContain("ignored by git");
+      expect(agentLog(suite)).toEqual([]);
+    });
   });
 });
