@@ -275,7 +275,11 @@ the order, waits until nothing of it runs, and gives the lease back.
 
 **This build claims nothing yet.** The installed Hub still needs its host feed,
 and the installed dispatcher still needs its launch ledger and publisher
-connected. The rest of this section describes the joined installation.
+connected. Enable managed runs only with a harness that isolates the agent's
+filesystem and network. Give the agent a credential-free home and allow
+network access only to its model endpoint. Keep the service user's forge and
+tracker credentials outside the agent's filesystem. The rest of this section
+describes the joined installation.
 
 This runs on Linux. Describe the host in a file, with every program by its
 absolute path:
@@ -305,8 +309,7 @@ The program path and the two digests are in the harness's installation record,
 names a clone that nobody else works in, whose `origin` is the repository on
 its forge. `state` names another directory than `~/.jig/dispatcher`, and must
 be the one the host was enrolled with. The dispatcher reads the issue using
-the service user's `gh` sign-in, which only needs read access. The harness
-filters the forge and tracker sign-in variables from the agent's environment.
+the service user's `gh` sign-in, which only needs read access.
 
 The dispatcher and everything it starts run in one systemd user unit:
 
