@@ -2,7 +2,7 @@
 // the hub says so: any other answer, or none for too long, stops it while the
 // lease still covers the cleanup. Once the worker has ended, its proposal may
 // wait for the hub as long as it takes.
-import type { HostClock } from "../enrollment/hub-client.ts";
+import type { HostClock } from "@jig/protocol/hub-client";
 import { type CancelReason, CLEANUP_MS } from "./harness.ts";
 import {
   type Grant,

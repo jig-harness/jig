@@ -6,8 +6,11 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { isHostScope } from "@jig/protocol/contract";
 import { measureProgram } from "@jig/protocol/package-digest";
-import { EnrollmentFailure, HubRefusal } from "./failure.ts";
-import { type HostClock, hubOrigin } from "./hub-client.ts";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "@jig/protocol/enrollment-failure";
+import { type HostClock, hubOrigin } from "@jig/protocol/hub-client";
 import { joinHub, type JoinRequest } from "./join.ts";
 import { hostLifecycle } from "./lifecycle.ts";
 import {

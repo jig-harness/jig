@@ -12,13 +12,16 @@ import {
   type WorkClaimRequest,
   type WorkGrantedReply,
 } from "@jig/protocol/contract";
-import { EnrollmentFailure, HubRefusal } from "../enrollment/failure.ts";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "@jig/protocol/enrollment-failure";
 import {
   createHubClient,
   type HostClock,
   randomId,
   type RequestLimits,
-} from "../enrollment/hub-client.ts";
+} from "@jig/protocol/hub-client";
 import { waitsItOut } from "../enrollment/join.ts";
 import { signer } from "../enrollment/lifecycle.ts";
 import type { EnrollmentState } from "../enrollment/state.ts";

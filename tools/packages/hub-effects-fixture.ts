@@ -34,11 +34,9 @@ import {
 import {
   createHubClient,
   type HostSigner,
-} from "../../packages/dispatcher/src/enrollment/hub-client.ts";
-import {
-  type Enrollment,
-  openEnrollmentState,
-} from "../../packages/dispatcher/src/enrollment/state.ts";
+} from "../../packages/protocol/src/hub-client.ts";
+import type { Enrollment } from "../../packages/protocol/src/enrollment-file.ts";
+import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
 import {
   assignment,
@@ -215,11 +213,7 @@ export function openLedger(
     join(directory, "guard", "handed-over"),
     { instanceId, hostId },
   );
-  const client = createHubClient(
-    enrollment,
-    { now, sleep: () => Promise.resolve() },
-    enrollment.recoveryEpoch,
-  );
+  const client = createHubClient(enrollment, { now }, enrollment.recoveryEpoch);
   const signer = signerOf(enrollment);
   const hub = hubEffects(client, () => signer);
   const ledger = effectLedger({
