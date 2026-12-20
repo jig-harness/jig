@@ -9,6 +9,7 @@ import {
 import { digestBytes } from "../../packages/hub/src/recovery-log/integrity.ts";
 import {
   recoverHubStorage,
+  rehearseRecovery,
   type ViewerWorkRecord,
 } from "../../packages/hub/src/storage/index.ts";
 import { initial } from "../design/hub-storage-recovery-fixture.ts";
@@ -183,6 +184,18 @@ test("recovery purges again what an older copy of the independent store brought 
       });
     };
     fx.hub()[Symbol.dispose]();
+    // A rehearsal succeeds and leaves the purge to the recovery.
+    const current = await fx.anchor.readCoordinator(initial.instanceId);
+    if (!current.ok) throw new Error(current.code);
+    expect(
+      await rehearseRecovery(fx.config, {
+        log: fx.anchor,
+        coordinator: fx.anchor,
+        expectedFence: current.value,
+        reason: "reconcile",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(evidenceOf(fx).includes(text)).toBe(true);
     expect(
       await reopen({
         ...fx.anchor,

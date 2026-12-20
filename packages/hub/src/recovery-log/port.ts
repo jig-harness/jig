@@ -129,11 +129,27 @@ export interface HostedRecoveryLog extends RecoveryLogPort {
     expected: RecoveryFence,
     marker: RecoveryPurgeMarker,
   ): Promise<RecoveryResult<void>>;
+  /** Records that the run of this fence starts to serve, or with how many
+   * commits to its database it stopped. */
+  recordRun(
+    expected: RecoveryFence,
+    stoppedCommits: number | null,
+  ): Promise<RecoveryResult<void>>;
+}
+
+/** The last run of the Hub, kept outside its database and its backups. */
+export interface RecordedRun {
+  readonly coordinatorFenceToken: number;
+  /** How often the run had committed to its database when it stopped. Null
+   * while it serves, and after a stop it could not record. */
+  readonly stoppedCommits: number | null;
 }
 
 /** Coordinator changes require credentials separate from the hub writer. */
 export interface RecoveryCoordinatorPort {
   readCoordinator(instanceId: string): Promise<RecoveryResult<RecoveryFence>>;
+  /** The run that last served, or undefined when none has. */
+  readRun(instanceId: string): Promise<RecoveryResult<RecordedRun | undefined>>;
   advanceFence(
     expected: RecoveryFence,
     reason: "reconcile" | "restore",
