@@ -167,6 +167,9 @@ test("Relay gets over a restart and a restored Hub, and never calls old rows cur
     [undefined, 0],
     ["restore", 1],
   ] as const) {
+    // Between two polls a quick restart goes unnoticed, so wait for a held one.
+    asked.length = 0;
+    await until(page, "a held poll", () => asked.includes("/feed/changes"));
     asked.length = 0;
     seen.length = 0;
     await page.restart(reason);
