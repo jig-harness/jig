@@ -275,8 +275,9 @@ export class WorkDetail {
     if (id && state.phase === "live" && (changed || connected))
       this.#request(id);
     this.#render();
-    this.#actions.update(state, id ? state.view?.rows.get(id) : undefined);
-    this.#publication.update(state, route, id);
+    const committed = id ? state.view?.rows.get(id) : undefined;
+    this.#actions.update(state, committed);
+    this.#publication.update(state, route, committed?.workId);
   }
 
   dispose(): void {
@@ -544,7 +545,9 @@ export class WorkDetail {
               row,
               state.view?.rows ?? new Map(),
               state.now,
-              !!state.view?.health.degradedSources.length,
+              !state.current ||
+                state.view?.listed !== undefined ||
+                !!state.view?.health.degradedSources.length,
             )
           : []),
       ].filter((part) => part !== undefined),
@@ -618,6 +621,8 @@ export class WorkDetail {
       state.dataVersion,
       state.scopeEpoch,
       state.phase,
+      state.current,
+      state.view?.listed !== undefined,
       this.#route,
       this.#pick,
       status,

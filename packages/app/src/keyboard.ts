@@ -1,6 +1,6 @@
 // Scope: the keys that work on the whole page: going to a page, finding, and
 // moving through the rows of a list. Moving never confirms or sends anything.
-import { h, words } from "./dom.ts";
+import { focusTarget, h, words } from "./dom.ts";
 import { relayHref } from "./routes.ts";
 import {
   type Destination,
@@ -75,6 +75,7 @@ export class Keyboard {
   readonly root = h("div", "go-to");
   readonly #page: KeyboardPage;
   readonly #letters: LetterKeys;
+  #beforeSearch: HTMLElement | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(page: KeyboardPage, letters: LetterKeys, signal: AbortSignal) {
@@ -144,14 +145,27 @@ export class Keyboard {
       this.#page.find();
       return;
     }
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== field)
+      this.#beforeSearch = active;
     field.focus();
     field.select();
   }
 
   #escape(event: KeyboardEvent): void {
-    if (event.target instanceof HTMLElement && event.target.matches("input"))
+    if (event.target instanceof HTMLElement && event.target.matches("input")) {
+      const prior = this.#beforeSearch;
+      this.#beforeSearch = undefined;
+      const back =
+        (prior?.isConnected && prior !== document.body ? prior : undefined) ??
+        focusTarget(prior?.dataset.focus, this.#page.grid) ??
+        this.#page.grid.querySelector<HTMLElement>(
+          ".record-title[aria-current]",
+        ) ??
+        this.#page.grid.querySelector<HTMLElement>(".results-panel");
       event.target.blur();
-    else if (this.#page.layout() === "detail")
+      back?.focus({ preventScroll: true });
+    } else if (this.#page.layout() === "detail")
       this.#page.grid.querySelector<HTMLElement>(".detail-back")?.click();
     else return;
     event.preventDefault();

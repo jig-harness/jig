@@ -475,6 +475,19 @@ test("what stands beside one the live view does not follow is unknown", () => {
   expect(partly.textContent).toContain("so there may be more.");
 });
 
+test("stale or list-only data leaves overlap unknown", async () => {
+  const { view, show, fixture, said } = await details(pull(1));
+  const live = fixture.state;
+  const overlap = () => said(".merge-after p:last-child")[0];
+  expect(overlap()).toContain("No other ready pull request");
+  show({ ...live, current: false });
+  expect(overlap()).toContain("Unknown");
+  if (!live.view) throw new Error("Missing live view");
+  show({ ...live, view: { ...live.view, listed: 51 } });
+  expect(overlap()).toContain("Unknown");
+  view.dispose();
+});
+
 test("a source that misses facts leaves no overlap unproven, not absent", () => {
   const impact = (rows: ViewerRowUpdate[], gaps: boolean) => {
     const root = h(

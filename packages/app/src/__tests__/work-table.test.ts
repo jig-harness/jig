@@ -1,6 +1,8 @@
 // Scope: how Work looks at one item: its line in the table, the bar that finds
 // it, the details beside it, and what both say where the Hub says nothing.
 import { expect, test } from "bun:test";
+import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
+import { createHash } from "node:crypto";
 import type { ViewerRowUpdate, WorkListRequest } from "@jig/protocol/contract";
 import { Frame, QuickLinks } from "../frame.ts";
 import type { LiveState } from "../live-viewer.ts";
@@ -281,6 +283,36 @@ test("passing over items quickly asks the Hub for the last one only", async () =
   await until(() => asked.includes("w3"));
   expect(asked).toEqual(["w1", "w3"]);
   view.dispose();
+});
+
+test("a removed row loses its approval controls immediately", async () => {
+  const { view, show, fixture } = await details(issue);
+  const preview = {
+    commit: "a".repeat(40),
+    title: "Work result",
+    body: "Ready for review",
+    files: ["README.md"],
+    protectedFiles: [],
+  };
+  fixture.viewer.publication = async () => ({
+    ...scope,
+    attempt: 1,
+    preview: {
+      ...preview,
+      digest: `sha256:${createHash("sha256").update(publicationPreviewBytes(preview)).digest("hex")}`,
+    },
+    canApprove: true,
+    canWithdraw: false,
+  });
+  const button = () => view.root.querySelector(".publication-review button");
+  show();
+  await until(() => button() !== null);
+  show(fixture.rows());
+  try {
+    expect(button()).toBeNull();
+  } finally {
+    view.dispose();
+  }
 });
 
 test("the details say what the Hub does not report, and stay as opened", async () => {

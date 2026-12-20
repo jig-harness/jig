@@ -1,5 +1,5 @@
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
-import { h, link, words } from "./dom.ts";
+import { focusTarget, h, link, words } from "./dom.ts";
 import { icon } from "./icons.ts";
 import type { LetterKeys } from "./keyboard.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
@@ -72,8 +72,12 @@ export class SearchPalette {
       this.#cancel();
       this.#input.value = "";
       this.#results.replaceChildren();
-      if (this.#prior)
-        (this.#prior.isConnected ? this.#prior : this.#openButton).focus();
+      const prior = this.#prior;
+      if (prior)
+        (prior.isConnected
+          ? prior
+          : (focusTarget(prior.dataset.focus) ?? this.#openButton)
+        ).focus({ preventScroll: true });
       this.#prior = undefined;
     });
     this.root.addEventListener("keydown", (event) => this.#keys(event));
@@ -83,7 +87,10 @@ export class SearchPalette {
   open(): void {
     if (this.root.open) return;
     const active = document.activeElement;
-    this.#prior = active instanceof HTMLElement ? active : this.#openButton;
+    this.#prior =
+      active instanceof HTMLElement && active !== document.body
+        ? active
+        : this.#openButton;
     this.root.showModal();
     this.#lookup();
     this.#input.focus();
@@ -170,11 +177,13 @@ export class SearchPalette {
   }
 
   #paint(results: readonly HTMLLIElement[]): void {
-    for (const item of results)
-      item.querySelector("a")?.addEventListener("click", () => {
-        this.#prior = undefined;
+    for (const item of results) {
+      const result = item.querySelector("a");
+      result?.addEventListener("click", () => {
+        if (result.hash !== location.hash) this.#prior = undefined;
         this.root.close();
       });
+    }
     this.#results.replaceChildren(...results);
   }
 
@@ -230,6 +239,16 @@ export class SearchPalette {
   }
 
   #keys(event: KeyboardEvent): void {
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
     const links = [...this.#results.querySelectorAll("a")];
     const first = links[0];
     if (!first) return;

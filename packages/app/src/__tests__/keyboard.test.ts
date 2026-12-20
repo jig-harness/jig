@@ -5,7 +5,7 @@ import { h, link } from "../dom.ts";
 import { Keyboard, LetterKeys, nextRow } from "../keyboard.ts";
 import type { LiveViewer } from "../live-viewer.ts";
 import { SearchPalette } from "../palette.ts";
-import { useDocument } from "./dom.ts";
+import { until, useDocument } from "./dom.ts";
 
 useDocument();
 
@@ -156,12 +156,13 @@ test("Escape ends the wait of g and leaves an open item alone", () => {
 });
 
 test("/ goes to the list's search, and Escape leaves it", () => {
-  const { press, find } = page();
+  const { press, find, at } = page();
+  press("j");
   press("/");
   expect(document.activeElement).toBe(find);
   expect(press("j")).toBe(false);
   press("Escape");
-  expect(document.activeElement).not.toBe(find);
+  expect(at()).toBe("#work/b");
 });
 
 test("letters can be switched off, and stay off", () => {
@@ -224,5 +225,44 @@ test("the search offers the pages, with their keys while letters work", () => {
   toggle.dispatchEvent(new Event("change"));
   expect(letters.on).toBe(false);
   expect(offered()).toEqual([["Merge", "#merge"]]);
+  palette.clear();
+});
+
+test("search restores a row replaced while the dialog is open", async () => {
+  const opener = link("Item", "#work/a");
+  opener.dataset.focus = "row-a";
+  document.body.append(opener);
+  opener.focus();
+  const palette = new SearchPalette(
+    { state: { phase: "live" } } as LiveViewer,
+    h("button"),
+    () => ["work"],
+    new LetterKeys(storage()),
+  );
+  document.body.append(palette.root);
+  palette.open();
+  const updated = opener.cloneNode(true) as HTMLElement;
+  opener.replaceWith(updated);
+  palette.root.close();
+  await until(() => document.activeElement === updated);
+});
+
+test("search stays open while Enter confirms IME text", () => {
+  const palette = new SearchPalette(
+    { state: { phase: "live" } } as LiveViewer,
+    h("button"),
+    () => ["work"],
+    new LetterKeys(storage()),
+  );
+  document.body.append(palette.root);
+  palette.open();
+  palette.root.querySelector("input")?.dispatchEvent(
+    new window.KeyboardEvent("keydown", {
+      key: "Enter",
+      isComposing: true,
+      bubbles: true,
+    }),
+  );
+  expect(palette.root.open).toBe(true);
   palette.clear();
 });
