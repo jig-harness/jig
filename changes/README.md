@@ -134,7 +134,7 @@ hints). After the merge, the release step writes the entry into
 CHANGELOG.md as it is and derives `plugin/consumer-actions.json`, the record
 the plugin ships, in which the action gets its id: the version, `#` and eight
 hexadecimal digits computed from the entry's text. The record's format is in
-the [changelog skill's scripts reference](../plugin/skills/changelog/scripts/README.md#the-consumer-actions-record),
+the [changelog skill's scripts reference](../plugin/skills/changelog/references/scripts.md#the-consumer-actions-record),
 and the [design](../design/consumer-actions.md) says how a consumer
 repository is checked against it.
 

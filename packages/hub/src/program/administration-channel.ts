@@ -6,9 +6,11 @@ import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { type HostScope, isHostScope } from "@jig/protocol/contract";
+import { NotShown } from "../effects/administration.ts";
 import type { Administration } from "../identity/index.ts";
 import { quarantineEnd } from "../server/quarantine.ts";
 import { RequestRefusal } from "../server/refusal.ts";
+import { effectCommands } from "./effect-commands.ts";
 import { type Input, InvalidCommand, text } from "./administration-input.ts";
 import { viewerCommands } from "./viewer-commands.ts";
 
@@ -37,6 +39,7 @@ function scopeIn(input: Input): HostScope {
 
 const commands: typeof viewerCommands = {
   ...viewerCommands,
+  ...effectCommands,
   joins: (operations) => operations.joins(),
   hosts: (operations) => operations.hosts(),
   approve: async (operations, input) => {
@@ -119,6 +122,8 @@ function refusal(error: unknown, onDefect: (cause: unknown) => void) {
     return { code: "invalid-request", reason: error.message };
   if (error instanceof AdmissionsHeld)
     return { code: "quarantine-active", reason: error.message };
+  if (error instanceof NotShown)
+    return { code: "reconciliation-proof-invalid", reason: error.message };
   if (
     error instanceof RequestRefusal &&
     error.failure.code !== "internal-defect"

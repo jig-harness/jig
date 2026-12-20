@@ -13,6 +13,7 @@ import {
   helperTimeoutSeconds,
   run,
 } from "../../../shared/drive/proc.ts";
+import { skillArgv } from "../../../shared/skill-program.ts";
 
 type Result = { code: number; stdout: string; stderr: string };
 type Runner = (argv: string[], stdin?: string) => Promise<Result>;
@@ -35,13 +36,7 @@ export async function collectFindings(
     fail(2, "enumeration takes [PR] [--bots-only]");
   const producer =
     kind === "threads"
-      ? [
-          process.execPath,
-          script(
-            "../../resolve-review-comments/scripts/list-unresolved-threads.ts",
-          ),
-          ...args,
-        ]
+      ? skillArgv("resolve-review-comments", "list-unresolved-threads", args)
       : [
           process.execPath,
           script("summary-findings.ts"),

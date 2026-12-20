@@ -62,7 +62,7 @@ import {
 
 const LABEL = "assert-post-allowed.ts";
 
-async function main(): Promise<number> {
+export async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   let pr = "";
   let what = LABEL;

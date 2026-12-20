@@ -1373,6 +1373,25 @@
             "forgeRecordId": {
               "$ref": "common.schema.json#/$defs/subjectId"
             },
+            "pullRequest": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["repo", "baseBranch", "headBranch", "headCommitSha"],
+              "properties": {
+                "repo": {
+                  "$ref": "common.schema.json#/$defs/repoSlug"
+                },
+                "baseBranch": {
+                  "$ref": "common.schema.json#/$defs/branchName"
+                },
+                "headBranch": {
+                  "$ref": "common.schema.json#/$defs/branchName"
+                },
+                "headCommitSha": {
+                  "$ref": "common.schema.json#/$defs/gitSha40"
+                }
+              }
+            },
             "observedAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             }

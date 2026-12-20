@@ -12,7 +12,7 @@ import {
   type SourceBindings,
 } from "@jig/hub/source-bindings";
 import { ok, type Outcome, type Refusal, refuse } from "../refusal.ts";
-import { fields } from "../shape.ts";
+import { fields, listOf, parseJson, text } from "../shape.ts";
 import { now } from "../time.ts";
 import {
   discoverRegistry,
@@ -99,6 +99,40 @@ export type Proof = Repository & {
   /** For each pull request of it the run is about, the repository its head was in. */
   readonly heads?: readonly string[];
 };
+
+/** What a local run gives the tool it starts: what was proven of each repository, by its ID. */
+export const LAUNCH_PROOF = "JIG_LOCAL_RUN_PROOF";
+
+/** What must stay the same of a repository while a run goes on: its owner, its name and who proved it. */
+const identityOf = ({ ownerId, owner, name, registry }: Proof): string =>
+  [ownerId, owner, name, registry].join(" ").toLowerCase();
+
+/** Keys pin both the repository ID and its canonical address. */
+export const proofEntries = (proof: Proof): [string, string][] => [
+  [String(proof.id), identityOf(proof)],
+  [`${proof.owner}/${proof.name}`.toLowerCase(), String(proof.id)],
+];
+
+export const writtenProof = (proof: readonly Proof[]): string =>
+  JSON.stringify(proof.flatMap(proofEntries));
+
+/** The identities a launch wrote, by repository ID; none when no run started this, undefined when they cannot be read. */
+export function launchProof(
+  written: string | undefined,
+): ReadonlyMap<string, string> | undefined {
+  if (!written) return new Map();
+  const read = parseJson(
+    written,
+    listOf((value, at) => {
+      const pair = listOf(text(/^\P{Cc}{1,512}$/u))(value, at);
+      return pair.ok && pair.value.length !== 2 ? { ok: false, at } : pair;
+    }),
+    LAUNCH_PROOF,
+  );
+  return read.ok
+    ? new Map(read.value.map(([id = "", identity = ""]) => [id, identity]))
+    : undefined;
+}
 
 /** One repository proven unmanaged, with what it was forked from; or the refusal. */
 async function proven(

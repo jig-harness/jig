@@ -23,7 +23,7 @@ import { resolveMarkerSha } from "./lib/status/reviewed-sha.ts";
 // 0 witnessed; 4 waiting for this head; 1 unreadable, or a review that will
 // not come (a paused or skipping reviewer, said on stderr); 2 invalid
 // invocation.
-async function main(): Promise<number> {
+export async function main(): Promise<number> {
   const [pr = "", head = ""] = process.argv.slice(2);
   if (!/^\d+$/.test(pr) || !/^[0-9a-f]{40}$/.test(head)) return 2;
   if (!reviewerExpected()) return 0;
