@@ -1,5 +1,5 @@
 import { closeSync, lstatSync, openSync, readSync } from "node:fs";
-import { extname, join } from "node:path";
+import { basename, join } from "node:path";
 
 /** What the artifact must not hold, relative to its `plugin/`. */
 export const RETIRED_PATHS = [
@@ -32,12 +32,18 @@ const SKILL_CODE_DIR = /^skills\/[^/]+\/(?:scripts|lib)(?:\/|$)/;
 const SKILL_ASSET =
   /\.(?:md|txt|json|ya?ml|toml|ini|csv|tsv|xml|svg|png|jpe?g|gif|webp|pdf)$/i;
 const SKILL_TEMPLATE = /^skills\/[^/]+\/templates\//;
+const EXTENSIONLESS_TEMPLATES = new Set([
+  "Containerfile",
+  "Dockerfile",
+  "Makefile",
+  "justfile",
+]);
 
-/** Templates may also have an extensionless name in the consumer repository. */
+/** A skill may carry data formats and named templates for consumer files. */
 function skillAsset(path: string): boolean {
   return (
     SKILL_ASSET.test(path) ||
-    (SKILL_TEMPLATE.test(path) && extname(path) === "")
+    (SKILL_TEMPLATE.test(path) && EXTENSIONLESS_TEMPLATES.has(basename(path)))
   );
 }
 
