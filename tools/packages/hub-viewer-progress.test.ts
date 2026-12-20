@@ -23,7 +23,7 @@ import {
   type TestHub,
 } from "./hub-enrollment-fixture.ts";
 import { asAlice, ask, browser, frame, terms } from "./hub-viewer-requests.ts";
-import { FORGE, keepPull } from "./hub-work-fixture.ts";
+import { FORGE, keepPull, storeWork } from "./hub-work-fixture.ts";
 import {
   claimedWork,
   LEASE,
@@ -179,18 +179,23 @@ test("a result waits for its owner, is published, and links the pull request to 
   expect(bob.row(PULL)).not.toHaveProperty("linkedIssues");
 });
 
-test("a pull request in a repository the host misnames is linked to nothing", async () => {
+test("a pull request of another repository is not taken for one of this", async () => {
   using scratch = enrollmentScratch();
-  const { hub, alice } = await running(scratch);
+  const { hub } = await running(scratch);
   await using _ = hub;
   using ledger = hostLedger(scratch);
   await keepPull(hub, scratch.clock.now(), undefined, { repository: WIDGETS });
-  const target = { ...pullRequest.target, repo: "sample/other" };
-  expect(
-    await ledger.perform(lease, { ...pullRequest, target }, seven),
-  ).toMatchObject({ state: "applied" });
-  expect(await alice.changed()).not.toHaveProperty("linkedPulls");
-  expect(alice.row(PULL)).not.toHaveProperty("linkedIssues");
+  await ledger.perform(lease, pullRequest, seven);
+  expect((await follow(hub, asAlice)).row()).toHaveProperty("linkedPulls");
+  // As if the host's scope held a second repository, with a number 7 too.
+  storeWork(hub, (db) => {
+    db.run(
+      "UPDATE effect SET target_body=json_set(target_body,'$.repo','sample/other')",
+    );
+  });
+  const after = await follow(hub, asAlice);
+  expect(after.row()).not.toHaveProperty("linkedPulls");
+  expect(after.row(PULL)).not.toHaveProperty("linkedIssues");
 });
 
 test("who may not see the host sees only a running attempt while a result waits", async () => {
