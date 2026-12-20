@@ -351,7 +351,26 @@ describe("a configuration", () => {
     });
   });
 
+  test("allows a repository further registries, on 443 unless it says", () => {
+    const { registries } = parseHostConfig({
+      ...config,
+      registries: { "acme/app": ["npm.acme.example", "pkg.example:65535"] },
+    });
+    expect(registries).toEqual({
+      "acme/app": ["npm.acme.example:443", "pkg.example:65535"],
+    });
+    expect(parseHostConfig(config).registries).toEqual({});
+  });
+
   test.each<[string, object]>([
+    ["registries for a repository it lacks", { registries: { "a/b": [] } }],
+    ["one registry", { registries: { "acme/app": "npm.example" } }],
+    [
+      "a registry's address",
+      { registries: { "acme/app": ["https://npm.example/"] } },
+    ],
+    ["no such port", { registries: { "acme/app": ["npm.example:65536"] } }],
+    ["every registry", { registries: { "acme/app": ["*.example"] } }],
     ["a program looked up on PATH", { gh: "gh" }],
     ["an unknown field", { slots: 2 }],
     ["a repository in another form", { repositories: { app: "/srv/app" } }],

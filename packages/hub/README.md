@@ -409,8 +409,8 @@ This runs on Linux with systemd. Set a host up in this order:
 1. Install `bwrap` (Debian and Ubuntu: `bubblewrap`), `git` and `gh`, and the
    [harness](../README.md#the-standalone-harness) with its tools. The harness
    runs the agent in an isolation without your files, your sign-ins and the
-   network, and refuses managed work without it. For a repository that uses
-   Bun, also do what [its dependencies](#dependencies-of-an-attempt) need.
+   network, and refuses managed work without it. Also provide what
+   [the workspaces](#the-workspace-of-an-attempt) of your repositories need.
 2. Sign `gh` in as the user who runs the dispatcher. It reads the issues and
    needs no write access. The agent never sees this sign-in.
 3. [Enroll the host](#enroll-a-host).
@@ -490,35 +490,63 @@ one the file names or does not verify for managed work, when the repository has
 no clone here or is not in the publisher's settings, or when the work is not a pickup or needs context bundles or
 connectors.
 
-### Dependencies of an attempt
+### The workspace of an attempt
 
-Each attempt works in a new worktree, and its agent has no network. When the
-commit has a `bun.lock` or `bun.lockb` at its top, the dispatcher therefore
-installs exactly what that file names before it starts the agent. Two things
-on the host are yours to set up, once:
+Each attempt works in a new worktree, and its agent has no network. So the
+dispatcher prepares the worktree before it starts the agent, as the repository
+says in `.config/jig.yaml` at the base commit that the order names:
 
-- **Bun in `/usr/local/bin` or `/usr/bin`**, as a file and not as a link into
-  your home. The agent sees the system's programs and nothing of a runtime
-  manager in your home, so the dispatcher installs with the same Bun that the
-  agent will run: `sudo install -m 755 "$(bun -p process.execPath)"
-  /usr/local/bin/bun`. Use the version the repository asks for.
-- **`--dependencies node_modules` when you install the harness.** Without it
-  the harness refuses a worktree with
-  [installed dependencies](../README.md#installed-dependencies).
+- **The repository lists its commands** in
+  [`workspace.setup`](../../plugin/CONFIGURATION.md#workspace). The dispatcher
+  runs them in order, in five minutes altogether unless the repository names
+  another limit.
+- **It lists none.** When the commit has a `bun.lock` or `bun.lockb` at its top,
+  the dispatcher installs exactly what that file names, without any script of
+  the repository or of a package. For another package manager it installs
+  nothing.
 
-The install may take five minutes. It runs in an isolation that holds the
-worktree and reaches `registry.npmjs.org` alone, without your files, your
-variables, your sign-ins and the rest of your network, and it runs no script of
-the repository or of a package. So a package from another registry, from Git or
-from a web address refuses the attempt, and a package that only works after its
-own install script is there without it. Nothing is kept for the next attempt,
-because another repository's lockfile could have put it there; the files go with
-the worktree when the attempt ends.
+Set this up on the host, once for the repositories it serves:
 
-When the install fails, the agent is not started: the journal says
-`not-started` with the reason, and the attempt is spent. The usual causes are a
-missing Bun, a lockfile that does not fit `package.json`, and a registry that
-does not answer. For another package manager nothing is installed yet.
+- **Every program that the commands start, in `/usr/local/bin` or `/usr/bin`**:
+  Bun for the derived install, or Node and `pnpm`, `uv`, Go, a compiler. Each is
+  a file and not a link into your home. The commands and the agent see the
+  system's programs and nothing of a runtime manager in your home. For Bun:
+  `sudo install -m 755 "$(bun -p process.execPath)" /usr/local/bin/bun`. A
+  program that needs files beside it, as Node's `npm` does, belongs below `/usr`
+  as a whole. Use the versions the repository asks for: the dispatcher installs
+  no programs.
+- **`--dependencies <name>` for each directory that the commands leave**, when
+  you install the harness, such as `--dependencies node_modules --dependencies
+  generated`. The harness refuses a worktree that holds anything else than its
+  commit and these [installed dependencies](../README.md#installed-dependencies).
+  `jig upgrade` keeps the names it finds, so a host whose repository starts to
+  leave another directory needs a new `jig install` with every name. Do that
+  before the change is merged: until then each attempt is refused and spent. A
+  host that works on Jig itself needs `node_modules` and `generated`.
+  Git must ignore the directory, and the commands must change no tracked file.
+- **Further registries, if a repository needs them.** The commands reach the
+  public registries of the package managers whose lockfiles the base commit
+  holds. Allow others in the host's configuration, as `host` or `host:port`:
+  `"registries": { "acme/app": ["npm.acme.example"] }`. The repository cannot
+  add one itself. There is no sign-in, so a registry that asks for one does not
+  work.
+
+The commands run in an isolation that holds the worktree, the system's programs
+and an empty home directory. They have none of your files, variables, sockets or
+sign-ins, and reach nothing of your network but the registries. Everything else,
+such as a package from Git or from a web address, is refused. They can read the
+system's list of accounts (`/etc/passwd`, `/etc/group`), as the agent can.
+Whatever runs, a package's install script or a script of the worktree itself,
+can read the worktree and send it to one of those registries. For private code,
+list only commands whose scripts you trust. Nothing is kept for the next
+attempt, because another repository's files could have put it there.
+
+When a command fails, the agent is not started and the attempt is spent. The
+journal says `not-started` with the command, its exit code and the last lines it
+printed. The usual causes are a program that this host lacks (`pnpm: not found
+on this host`), a lockfile that does not fit its manifest, a registry that is not
+allowed (`403`), and the time limit. When the harness refuses the prepared
+worktree, its reason names the file that may not be there.
 
 ## Publish what an attempt made
 
