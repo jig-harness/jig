@@ -125,6 +125,35 @@ describe("a report", () => {
     ]);
   });
 
+  test("after its source began counting again never lowers the evidence revision", async () => {
+    using scratch = enrollmentScratch();
+    await using hub = await openHub(scratch, "hub");
+    const connector = await enrollConnector(scratch, hub);
+    using rows = openRows(hub);
+    const at = async (sourceRevision: number, state = "open") =>
+      (
+        await connector.call("tracker.observed", {
+          observations: [issue("a", sourceRevision, state)],
+        })
+      ).payload;
+    const assigned = (evidenceRevision: number) => ({
+      acceptedCount: 1,
+      assignedEvidenceRevisions: [{ subjectId: "a", evidenceRevision }],
+    });
+    expect(await at(8)).toMatchObject(assigned(1));
+    expect(await at(9)).toMatchObject(assigned(2));
+    expect(await at(1, "closed")).toMatchObject({
+      acceptedCount: 0,
+      ignoredStaleCount: 1,
+    });
+    expect(await at(10)).toMatchObject(assigned(3));
+    expect(rows.observed()).toEqual([
+      ["a", 8],
+      ["a", 9],
+      ["a", 10],
+    ]);
+  });
+
   test("reaches the work partition", async () => {
     using scratch = enrollmentScratch();
     await using hub = await openHub(scratch, "hub");
