@@ -10,9 +10,9 @@ import {
   harnessesExit,
   prepareHarnesses,
   upgradeHarnesses,
-} from "../../plugin/runtime/harness.ts";
+} from "../../packages/harness/src/plugin-tools/harness.ts";
 import { parse } from "./setup.ts";
-import { isLocalSource } from "../../plugin/runtime/harness-source.ts";
+import { isLocalSource } from "../../packages/harness/src/plugin-tools/harness-source.ts";
 
 class BootstrapError extends Error {}
 

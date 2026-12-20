@@ -7,8 +7,8 @@ import {
   claudeUserInstall,
   directoryState,
   scopedInstalls,
-} from "../../../plugin/runtime/harness.ts";
-import { PLUGIN_ID, json } from "../../../plugin/runtime/harness-command.ts";
+} from "./plugin-tools/harness.ts";
+import { PLUGIN_ID, json } from "./plugin-tools/harness-command.ts";
 import type { DoctorCheck } from "./gc/last-run.ts";
 import { codexHookState } from "./codex-hook.ts";
 import { check, message } from "./doctor-tool.ts";
