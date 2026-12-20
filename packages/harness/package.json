@@ -13,6 +13,8 @@
   },
   "bundledSources": [
     "plugin/shared",
+    "plugin/skills/change-areas/scripts",
+    "plugin/skills/changelog/scripts",
     "plugin/skills/drive-pr/scripts"
   ],
   "scripts": {

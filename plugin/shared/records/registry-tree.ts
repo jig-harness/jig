@@ -32,7 +32,7 @@ export const TREE: RecordKind[] = [
   {
     name: "intent-chain",
     medium: "tree",
-    owner: "skills/do-item/scripts/intent-chain.ts",
+    owner: "packages/harness/src/skills/do-item/intent-chain.ts",
     at: ".context/intent-chain/<stem>.md, pickups/<hash>.json, pr.<PR>.md",
     markers: ["refocus-arm"],
     version: 0,

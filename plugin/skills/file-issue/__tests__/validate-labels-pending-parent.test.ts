@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import type { PendingParent } from "../../../shared/tracker/port.ts";
-import { JIG_TAXONOMY } from "../../do-item/__tests__/github-fixtures.ts";
-import { TYPES } from "../../do-item/__tests__/jira-facet-fixtures.ts";
+import { JIG_TAXONOMY } from "../../../shared/__tests__/tracker/github-fixtures.ts";
+import { TYPES } from "../../../shared/__tests__/tracker/jira-facet-fixtures.ts";
 import {
   jira,
   page,
   routes,
   writes,
-} from "../../do-item/__tests__/jira-fixtures.ts";
+} from "../../../shared/__tests__/tracker/jira-fixtures.ts";
 import { type Deps, main } from "../scripts/validate-labels.ts";
 
 const fixture = join(

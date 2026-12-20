@@ -141,7 +141,7 @@ line, and prints a JSON object from each key to `open`, `closed` or
 "the tracker has no such item", which is a different answer from "the tracker
 could not be reached"; the second is the provider failing, not a state. The
 [mappings](https://github.com/jig-harness/jig/blob/main/modules/M4-docs-governance/mappings.md#deferral-references) give one per tracker. Jig's
-own tracker interface has one: the `issue-states` command of `tracker.ts` in the
+own tracker interface has one: the `issue-states` command of `do-item tracker` in the
 [`do-item` skill](../../../do-item/README.md).
 
 **The decision** is made per deferral, not per citation. A deferral fails when

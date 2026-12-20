@@ -23,6 +23,7 @@ import {
   spawnSync,
 } from "../../plugin/shared/guarded-git-spawn.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { scriptArgs } from "../packages/harness/skill-script.ts";
 import { writeWorkingArtifact } from "./artifact.ts";
 import { checkArtifactStateIsolation } from "./artifact-state-check.ts";
 
@@ -744,7 +745,7 @@ areas:
   expectSpawnExit({ ...checked, exitCode: checked.status }, 0);
 });
 
-test("one change-area catalog reader serves the skills from the plugin copy", () => {
+test("one change-area catalog reader serves the harness scripts and the plugin copy", () => {
   const consumer = consumerRepo(
     "catalog",
     `issue_tracker:
@@ -768,23 +769,20 @@ drive:
       flags: [security]
 `,
   );
-  const cache = join(scratch, "cache", "skills");
   const inConsumer = { cwd: consumer, env, encoding: "utf8" } as const;
   const doItem = (script: string, input: string): unknown => {
     const run = spawnSync(
       process.execPath,
-      [join(cache, "do-item", "scripts", script), "-"],
+      [...scriptArgs(`do-item/${script}`), "-"],
       { ...inConsumer, input },
     );
     expectSpawnExit({ ...run, exitCode: run.status }, 0);
     return JSON.parse(run.stdout);
   };
   expect(
-    doItem("determine_agent.ts", '{"labels":["codearea:api"],"title":"x"}'),
+    doItem("determine_agent", '{"labels":["codearea:api"],"title":"x"}'),
   ).toMatchObject({ primary_agent: "Backend Agent" });
-  expect(
-    doItem("determine_type.ts", '{"type":"bug","labels":[]}'),
-  ).toMatchObject({
+  expect(doItem("determine_type", '{"type":"bug","labels":[]}')).toMatchObject({
     type: "bug",
   });
 

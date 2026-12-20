@@ -17,7 +17,7 @@ import {
   gitHub,
   issueNode,
   oneIssue,
-} from "../../do-item/__tests__/github-fixtures.ts";
+} from "../../../shared/__tests__/tracker/github-fixtures.ts";
 
 function must<T>(value: T | null | undefined): T {
   if (value == null) throw new JigError("test", "Missing fixture value");

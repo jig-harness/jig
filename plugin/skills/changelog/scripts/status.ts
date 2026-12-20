@@ -275,20 +275,23 @@ export function runStatus(
     : 0;
 }
 
-if (import.meta.main)
-  runMain("status", async () => {
-    try {
-      const { values } = parseArgs({
-        options: {
-          root: { type: "string" },
-          json: { type: "boolean", default: false },
-        },
-      });
-      return runStatus(
-        values.root ? resolve(values.root) : consumerRoot(),
-        values.json,
-      );
-    } catch (error) {
-      fail(2, error instanceof Error ? error.message : String(error));
-    }
-  });
+/** The command line: its exit code. */
+export async function main(argv: string[]): Promise<number> {
+  try {
+    const { values } = parseArgs({
+      args: argv,
+      options: {
+        root: { type: "string" },
+        json: { type: "boolean", default: false },
+      },
+    });
+    return await runStatus(
+      values.root ? resolve(values.root) : consumerRoot(),
+      values.json,
+    );
+  } catch (error) {
+    return fail(2, error instanceof Error ? error.message : String(error));
+  }
+}
+
+if (import.meta.main) runMain("status", () => main(process.argv.slice(2)));

@@ -6,7 +6,7 @@
  * batch with.
  */
 import { describe, expect, test } from "bun:test";
-import { JIG_TAXONOMY } from "../../do-item/__tests__/github-fixtures.ts";
+import { JIG_TAXONOMY } from "../../../shared/__tests__/tracker/github-fixtures.ts";
 import { parseCatalog } from "../../../shared/change-areas/change-areas-catalog.ts";
 import type { LabelFlag, Taxonomy } from "../../../shared/taxonomy/taxonomy.ts";
 import {

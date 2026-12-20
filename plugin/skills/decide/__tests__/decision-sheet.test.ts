@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Element, Window } from "happy-dom";
 import { gitIdentityEnv } from "../../../shared/drive/proc.ts";
-import { parseAttachRequest } from "../../do-item/scripts/lib/attachment-ops.ts";
+import { parseAttachRequest } from "../../../../packages/harness/src/skills/do-item/lib/attachment-ops.ts";
 import {
   checkFreshness,
   citedPaths,

@@ -467,9 +467,32 @@ checks cannot be turned off. GitHub Enterprise is not supported.
 **Proven again at launch.** Immediately before the tool starts, the whole proof
 is made again on fresh reads. The run refuses if anything differs: a
 repository's ID, owner or default branch, or the repository a fork was made
-from. This does not reach publication: the tools publish from their own
-scripts until their scripts move into the harness (#3717 to #3720), so what a
-tool writes to after it starts is not proven here.
+from.
+
+**The skills' scripts.** `jig skill [--cwd <directory>] <skill> <script>
+[arguments...]` runs one script of a skill inside the harness, in the current
+checkout. Each skill keeps the table of its scripts beside them
+(`harness/src/skills/<skill>/lib/table.ts`); today these are `do-item` and
+`followup`, with the two scripts of `change-areas` and `changelog` they start.
+The skill texts stay in the plugin and start every script through its
+launcher. A script that starts another one uses the same command
+(`plugin/shared/skill-program.ts`), never a path.
+
+**Proven again at publication.** What a script sends that changes something (a
+push, a `gh` or GitHub API write, a tracker write) goes through a
+[governed transport](../GLOSSARY.md#governed-transport), and the transport asks
+`harness/src/local/publication.ts` first. It takes the repositories the act
+names, those GitHub says its nodes are in and those of the checkout, and makes
+the whole proof above on fresh reads, for every act. A run that `jig run`
+started carries what was proven then, and each repository must still be that
+one. When anything is managed, changed or cannot be read, the script fails with
+`authority-unverified` and nothing is sent. Linear, Jira and project boards have
+no registry that speaks for them, so writes to them are always refused. A
+command the agent runs by itself, such as the `git push` and `gh pr create` a
+skill text gives, does not pass through a script and is not proven here.
+`tools/packages/harness/local-scripts-end-to-end.test.ts` runs the installed
+program against what the scripts did in v0.442.5, and shows each publishing
+step refused once the repository became managed.
 
 **Stopping.** A stop signal sent to the harness (`SIGINT`, `SIGTERM`, `SIGHUP`),
 or the deadline, ends the tool and everything that still carries the run's
@@ -799,8 +822,8 @@ owes `typecheck`, `build` and `install-test`, and an internal package owes
 entry lifts one. Each package may read only its own
 directory, those of the workspace packages it declares and the repository
 folders its `package.json` lists in `bundledSources` (`harness` bundles
-`plugin/shared` and `plugin/skills/drive-pr/scripts`, the one source of code
-the skills also load; a bundled source must exist, lie outside `packages/`
+`plugin/shared` and the scripts of `drive-pr`, `change-areas` and `changelog`,
+the one source of code the skills also load; a bundled source must exist, lie outside `packages/`
 and have a `globalDependencies` glob in `turbo.json`): a build or
 typecheck fails on any file it reads outside them (or on a git-ignored file
 the key does not hold, except an output of a package's `generate` task), and a

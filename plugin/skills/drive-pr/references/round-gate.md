@@ -75,7 +75,7 @@ Then:
   using the shared helper:
 
   ```bash
-  bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../do-item/scripts/resolve-role.ts" ci_repair "<runtime>" <stage>
+  bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item resolve-role ci_repair "<runtime>" <stage>
   ```
 
   Substitute `<stage>` only when the trusted pass context supplies one;

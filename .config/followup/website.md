@@ -5,7 +5,7 @@ repository's documents at build time and deploys every push to `main`
 (`design/website.md`), so most merges change it, and some change what it
 says without changing its pages. This arm runs on every merge. Paths are
 from the repository root; `range.base` and `range.head` are the merge facts'
-range (`followup.ts facts`).
+range (`followup followup facts`).
 
 Record one verdict for the arm with the follow-up's `record` command:
 `owed` with each item filed, `pending` while the deploy has not finished,
@@ -20,7 +20,7 @@ gh run list --workflow website.yml --commit <range.head> --json databaseId,statu
 
 - Not started or still running: read the newest such run first, as the
   skill says for a deploy that has not finished
-  (`bun <followup skill>/scripts/followup.ts deploy-run <databaseId>`).
+  (`jig skill followup followup deploy-run <databaseId>`).
   - `moving`: `pending`, with the run's link (in a dispatched pass, in
     `--arm` as well), until it ends.
   - `stuck`: the deploy queue is held and the run cannot start. Record the

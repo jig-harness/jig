@@ -61,7 +61,7 @@ describe("the checkout's remotes", () => {
       setting("url.https://github.com/.insteadOf", "gh:"),
       remote("short", "gh:acme/short"),
     );
-    expect(forgeRemotes(GIT, dir)).toEqual({
+    expect(forgeRemotes({ program: GIT, env: process.env }, dir)).toEqual({
       ok: true,
       value: [APP, on("app", "me"), on("short"), on("Upstream")],
     });
@@ -73,7 +73,7 @@ describe("the checkout's remotes", () => {
       setting("branch.topic.pushRemote", "https://github.com/acme/direct.git"),
       setting("remote.origin.gh-resolved", "acme/base"),
     );
-    expect(forgeRemotes(GIT, dir)).toEqual({
+    expect(forgeRemotes({ program: GIT, env: process.env }, dir)).toEqual({
       ok: true,
       value: [APP, on("direct"), on("base")],
     });
@@ -105,7 +105,9 @@ describe("the checkout's remotes", () => {
       ],
     ],
   ])("refuse with %s", (_, commands) => {
-    expect(forgeRemotes(GIT, checkout(...commands))).toMatchObject({
+    expect(
+      forgeRemotes({ program: GIT, env: process.env }, checkout(...commands)),
+    ).toMatchObject({
       ok: false,
       code: "authority-unverified",
     });

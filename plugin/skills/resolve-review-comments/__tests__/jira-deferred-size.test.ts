@@ -3,8 +3,8 @@ import {
   SCREEN,
   SITE,
   STORES,
-} from "../../do-item/__tests__/jira-facet-fixtures.ts";
-import { JIG_TAXONOMY } from "../../do-item/__tests__/github-fixtures.ts";
+} from "../../../shared/__tests__/tracker/jira-facet-fixtures.ts";
+import { JIG_TAXONOMY } from "../../../shared/__tests__/tracker/github-fixtures.ts";
 import {
   type Call,
   type Overlay,
@@ -13,7 +13,7 @@ import {
   page,
   routes,
   writes,
-} from "../../do-item/__tests__/jira-fixtures.ts";
+} from "../../../shared/__tests__/tracker/jira-fixtures.ts";
 import { checkedTracker } from "../../../shared/tracker/facets/complete.ts";
 import { fileDeferred } from "../scripts/file-deferred.ts";
 import { withDeferredEntry } from "../../../shared/review-threads/deferred-section.ts";

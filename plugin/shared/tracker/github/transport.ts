@@ -44,6 +44,10 @@ import {
   graphQLErrorsClass,
 } from "../../outbound/github.ts";
 import { guarded } from "../../outbound/hold.ts";
+import {
+  graphqlPublication,
+  publicationRefusal,
+} from "../../outbound/publication.ts";
 import { retryRead } from "../../outbound/retry.ts";
 import { credentialKey } from "../../outbound/budget.ts";
 import { admitPaced } from "../../outbound/forge-pacing.ts";
@@ -547,6 +551,27 @@ function receivedCutAnswer(
   return cutAnswer(named?.failure ?? status, bound);
 }
 
+/** `send`'s answer, or the refusal of a document that writes where that may not be done; then nothing is sent. */
+async function ifProven(
+  payload: { query: string; variables: Record<string, unknown> },
+  send: () => Promise<Posted>,
+): Promise<Posted> {
+  const publishes = graphqlPublication(payload.query, payload.variables, {
+    system: "github",
+    act: "GitHub GraphQL",
+    repositories: [],
+  });
+  const refusal =
+    publishes === null ? null : await publicationRefusal(publishes);
+  return refusal === null
+    ? send()
+    : {
+        answer: new GitHubApiError(refusal.reason, { code: "unauthorized" }),
+        headers: null,
+        text: "",
+      };
+}
+
 /** One HTTPS request's answer. */
 async function postOnce(
   fetchImpl: typeof fetch,
@@ -691,13 +716,15 @@ export function httpTransport(
             governedPost(
               governance,
               () =>
-                postOnce(
-                  fetchImpl,
-                  url,
-                  token,
-                  { query, variables },
-                  bound,
-                  observation,
+                ifProven({ query, variables }, () =>
+                  postOnce(
+                    fetchImpl,
+                    url,
+                    token,
+                    { query, variables },
+                    bound,
+                    observation,
+                  ),
                 ),
               bound,
               deadlineAt,

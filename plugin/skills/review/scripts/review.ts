@@ -663,7 +663,7 @@ async function reviewRole(state: Session, args: string[]): Promise<void> {
   process.stdout.write(
     await policy(
       state,
-      resolve(import.meta.dir, "../../do-item/scripts/resolve-role.ts"),
+      resolve(import.meta.dir, "../../../shared/pickup/resolve-role.ts"),
       args,
     ),
   );

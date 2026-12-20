@@ -38,10 +38,15 @@ export interface SkillSearch {
   platform?: NodeJS.Platform;
 }
 
-/** The search for `root`, from the environment and this plugin's own place. */
+/**
+ * The search for `root`, from the environment and this plugin's own place. A
+ * program that carries this module outside the plugin names the plugin's
+ * `skills/` itself.
+ */
 export function skillSearch(
   root: string,
   env: Record<string, string | undefined> = process.env,
+  pluginSkills: string = join(import.meta.dir, "..", "skills"),
 ): SkillSearch {
   const home = env.HOME ?? homedir();
   return {
@@ -49,7 +54,7 @@ export function skillSearch(
     claudeDir: env.CLAUDE_CONFIG_DIR || join(home, ".claude"),
     codexDir: env.CODEX_HOME || join(home, ".codex"),
     home,
-    pluginSkills: join(import.meta.dir, "..", "skills"),
+    pluginSkills,
   };
 }
 

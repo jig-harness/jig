@@ -14,7 +14,7 @@ import {
   JIG_TAXONOMY,
   oneIssue,
   repoLabels,
-} from "../../do-item/__tests__/github-fixtures.ts";
+} from "../../../shared/__tests__/tracker/github-fixtures.ts";
 import {
   facetInputs,
   parseTrackerConfig,

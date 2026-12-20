@@ -80,7 +80,7 @@ This skill writes each label by its default name; read it as the
 repository's label for that role. A list-valued role (`bug`, `batch_sizes`,
 `extractable_tails`) is a membership test against the repository's whole
 list, never against the default names, which a repository may replace
-entirely. `bun "<skill-dir>/scripts/tracker.ts" labels`
+entirely. `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker labels`
 prints the repository's labels, defaults filled in. A repository that does not
 use a label never triggers its rule.
 
@@ -99,14 +99,19 @@ form is the row of this table it belongs to, and on Jira its script form.
 
 | Operation | Script form | Native: Linear (MCP) | Native: GitHub Issues (`gh`) |
 |-----------|-------------|----------------------|------------------------------|
-| Get issue (labels, state, parent, children, sub-issue analysis) | `bun "<skill-dir>/scripts/get_issue.ts" "<KEY>"` | `mcp__linear__get_issue` (no children field) | `gh issue view` with its JSON fields `number`, `title`, `body`, `labels`, `state`, `stateReason`, `url` and, where the `gh` client offers it, `issueType` (no sub-issues field; `issueType.name` is the `nativeType`, `null` when the issue has none or the client lacks the field) |
-| List comments | `bun "<skill-dir>/scripts/list_comments.ts" "<KEY>"` | `mcp__linear__list_comments` | `gh issue view` with the JSON field `comments` |
-| List children | `bun "<skill-dir>/scripts/tracker.ts" children "<KEY>"` | `mcp__linear__list_issues` with a parent filter | `gh api` on the issue's `sub_issues` endpoint |
-| Transition state | `bun "<skill-dir>/scripts/tracker.ts" transition "<KEY>" <canonical-state>`, with `--post-merge` for the post-merge rule's moves | `mcp__linear__save_issue` with `state: <mapped name>` | The script form: a state is a label or a board option plus open or closed, which only the script maps |
-| Post comment | `bun "<skill-dir>/scripts/tracker.ts" comment "<KEY>" --body-file body.md` | `mcp__linear__save_comment` | `gh issue comment` with the body from a file |
-| Attach a file, replacing older ones of its name or title | `bun "<skill-dir>/scripts/tracker.ts" attach "<KEY>" --input attachment.json` (exit `3`: the tracker cannot hold the file, nothing written) | The script form | The script form: GitHub Issues has no file upload, and the script carries a text file in a marked comment or links a hosted copy |
-| List or fetch attachments | `bun "<skill-dir>/scripts/tracker.ts" attachments "<KEY>"`; `… fetch-attachment "<KEY>" <id> --out <file>` | The script form | The script form |
+| Get issue (labels, state, parent, children, sub-issue analysis) | `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item get_issue "<KEY>"` | `mcp__linear__get_issue` (no children field) | `gh issue view` with its JSON fields `number`, `title`, `body`, `labels`, `state`, `stateReason`, `url` and, where the `gh` client offers it, `issueType` (no sub-issues field; `issueType.name` is the `nativeType`, `null` when the issue has none or the client lacks the field) |
+| List comments | `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item list_comments "<KEY>"` | `mcp__linear__list_comments` | `gh issue view` with the JSON field `comments` |
+| List children | `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker children "<KEY>"` | `mcp__linear__list_issues` with a parent filter | `gh api` on the issue's `sub_issues` endpoint |
+| Transition state | `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker transition "<KEY>" <canonical-state>`, with `--post-merge` for the post-merge rule's moves | `mcp__linear__save_issue` with `state: <mapped name>` | The script form: a state is a label or a board option plus open or closed, which only the script maps |
+| Post comment | `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker comment "<KEY>" --body-file body.md` | `mcp__linear__save_comment` | `gh issue comment` with the body from a file |
+| Attach a file, replacing older ones of its name or title | `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker attach "<KEY>" --input attachment.json` (exit `3`: the tracker cannot hold the file, nothing written) | The script form | The script form: GitHub Issues has no file upload, and the script carries a text file in a marked comment or links a hosted copy |
+| List or fetch attachments | `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker attachments "<KEY>"`; `… fetch-attachment "<KEY>" <id> --out <file>` | The script form | The script form |
 | File a new issue | The consumer's `issue_tracker.file_command` | — | — |
+
+The harness refuses a write (`authority-unverified`) unless it can prove the
+target unmanaged. It can do that for GitHub Issues without a project board
+only: nothing ties a Linear team, a Jira project or a board to a registry yet,
+so there the script forms read and every write is refused.
 
 An issue key is `ENG-123` on Linear and Jira, where `issue_tracker.team`
 names the prefix, and `#123` on GitHub Issues, an issue of the configured repository;
@@ -118,7 +123,7 @@ on Linear, `issue-123` for `#123`.
 
 ## Tracker failure classes
 
-A `tracker.ts` operation that a failed call to the tracker stopped exits
+A `do-item tracker` operation that a failed call to the tracker stopped exits
 with the call's [failure class](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
 its reason on stderr after the class's name (`UNREACHABLE: …`); any other
 failure exits `1`, and `2`, `3` and `4` keep the meanings each operation

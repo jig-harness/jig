@@ -33,7 +33,7 @@ and 2) are built, of step 4 the known-families list, `routing.family_tiers`
 and the loader's checks, and of step 5 the forwarding in dispatched passes behind a declared
 `routing` section; the rest is not.
 It builds on the agent selection that exists
-(`plugin/skills/do-item/scripts/determine_agent.ts`) and on the
+(`packages/harness/src/skills/do-item/determine_agent.ts`) and on the
 [work type](../GLOSSARY.md) derivation of item 27
 ([work-types.md](work-types.md)), which it waits on. The standing decision
 is [ADR-0009](../docs/adr/ADR-0009-routes-are-derived-by-rules-as-data.md).
@@ -148,7 +148,7 @@ the tier from it as from any other.
 
 ### Derivation
 
-`plugin/skills/do-item/scripts/determine_route.ts` reads the issue JSON
+`packages/harness/src/skills/do-item/determine_route.ts` reads the issue JSON
 `get_issue.ts` returns, runs `determine_agent.ts` for the agent and
 `determine_type.ts` (item 27) for the type, and prints, before the
 implementer runs, the proposed route `{agent, tier, effort, model,

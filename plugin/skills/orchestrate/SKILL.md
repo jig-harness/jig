@@ -218,7 +218,7 @@ repository. Run the command in the foreground and allow up to six minutes
 per item for the tracker's creation window and requests.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" start "<KEY>" "<KEY>" --to "<identity>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker start "<KEY>" "<KEY>" --to "<identity>"
 ```
 
 Read each item's result. A refusal of one item leaves the other results

@@ -70,7 +70,7 @@ the JSON Schemas below publish the claim and result forms those records use.
 | Run | Meaning |
 | --- | --- |
 | `tick` | A dispatcher's tick took the follow-up: its marker names the launch record of the session the tick started and the host that started it, and that host writes the follow-up's outcome onto the marker once the launch record ends. |
-| `manual` | A person ran the follow-up, and its run posted the marker through the follow-up skill's marker command (`marker.ts claim`): the run writes its own outcome onto it (`marker.ts done`). |
+| `manual` | A person ran the follow-up, and its run posted the marker through the follow-up skill's marker command (`followup marker claim`): the run writes its own outcome onto it (`followup marker done`). |
 
 <!-- /protocol:generated -->
 
@@ -85,8 +85,8 @@ host writes the end.
 | --- | --- | --- |
 | `done` | `tick` | The follow-up's session recorded its result as done (`jig dispatch result` on `main`'s release): the follow-up is finished, and nothing starts it again. |
 | `failed` | `tick` | The follow-up's session ended without recording done, or its launch died and is not retried: a person acts, and the marker keeps holding the follow-up against every later one until a person marks it done or deletes it, or a dispatcher's recovery releases it once. |
-| `running` | `manual` | A person's run claimed the follow-up and has not finished its last act. It holds the follow-up against every later run; a run that failed leaves it so (`marker.ts failed`) until a person marks it done or deletes it. |
-| `done` | `manual` | A person's run finished its last act (`marker.ts done`): the follow-up is finished. |
+| `running` | `manual` | A person's run claimed the follow-up and has not finished its last act. It holds the follow-up against every later run; a run that failed leaves it so (`followup marker failed`) until a person marks it done or deletes it. |
+| `done` | `manual` | A person's run finished its last act (`followup marker done`): the follow-up is finished. |
 
 <!-- /protocol:generated -->
 
