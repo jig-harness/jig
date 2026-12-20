@@ -592,17 +592,38 @@ describe("an inventory", () => {
     const ids = Array.from({ length: 200 }, (_, id) => `i${id}`);
     // As many labels and links as a read may carry. The log escapes each
     // character of these labels twice.
-    await knowIssues(hub, ids, {
-      issueLabels: Array.from({ length: 64 }, (_, n) =>
-        `${n}`.padEnd(64, "\u0001"),
-      ),
-      blockedBy: Array.from({ length: 64 }, (_, n) => ({
-        trackerInstanceId: "tracker",
-        namespace: "team",
-        issueId: `blocker-${n}`,
-        issueKey: `TEAM-${n}`,
-      })),
-    });
+    await knowIssues(
+      hub,
+      ids,
+      {
+        issueLabels: Array.from({ length: 64 }, (_, n) =>
+          `${n}`.padEnd(64, "\u0001"),
+        ),
+        blockedBy: Array.from({ length: 64 }, (_, n) => ({
+          trackerInstanceId: "tracker",
+          namespace: "team",
+          issueId: `blocker-${n}`,
+          issueKey: `TEAM-${n}`,
+        })),
+        // A removal also rewrites the history kept of the item.
+        deliveryHistory: {
+          coverage: "complete",
+          events: Array.from({ length: 64 }, (_, n) => ({
+            eventKind: "scope" as const,
+            eventId: `scope-${n}`,
+            revision: 1,
+            occurredAtMs: 900,
+            criteriaDigest: `sha256:${"e".repeat(64)}`,
+            requiredPulls: Array.from({ length: 8 }, (_, pull) => ({
+              forgeId: "forge",
+              repo: "sample/widgets",
+              prNumber: pull + 1,
+            })),
+          })),
+        },
+      },
+      "repository",
+    );
     const scan = await connector.scan();
     logged.length = 0;
     expect(
@@ -645,7 +666,7 @@ describe("an inventory", () => {
       attest({ ...signed, pageChainDigest: `sha256:${"0".repeat(64)}` }),
       attest({ ...signed, baselineEvidenceRevision: 1 }),
       // Taken before the scan began, so it misses what the Hub learned since.
-      attest({ ...signed, generatedAtMs: scan.issuedAtMs - 30_001 }),
+      attest({ ...signed, generatedAtMs: scan.issuedAtMs - 1 }),
     ]) {
       expect(await submit(connector, { ...final, ...unproven })).toEqual(
         refusal("invalid-request"),

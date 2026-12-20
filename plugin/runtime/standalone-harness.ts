@@ -28,8 +28,7 @@
  * program runs, so its own installer is never the only check of itself. That
  * start has no handshake, because no record names the release yet.
  *
- * `launcher.ts` beside this file is another program: it runs the installed
- * plugin's own `jig` command and scheduled jobs.
+ * The installed `jig` command runs a private copy of this launcher.
  *
  *   bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
  *     <plugin>/runtime/standalone-harness.ts [--operation <operation,…>] \
@@ -40,6 +39,7 @@
  * The options before the file keep the working directory's `.env` and
  * `bunfig.toml` from running code in the launcher itself.
  */
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import {
   attempt,
@@ -54,6 +54,7 @@ import {
   DIGEST,
   type NamedHarness,
   OPERATION,
+  recordPath,
   type ReleaseFolder,
   verifyHarness,
   verifyRelease,
@@ -105,6 +106,7 @@ function bindSkillPlugin(
   args: readonly string[],
   root: string | undefined,
   env: NodeJS.ProcessEnv,
+  installedCommand: boolean,
 ): Outcome<undefined, "version-incompatible"> {
   if (args[0] !== "skill") return ok(undefined);
   if (root !== undefined) {
@@ -112,7 +114,7 @@ function bindSkillPlugin(
     return ok(undefined);
   }
   const skill = args[1] === "--cwd" ? args[3] : args[1];
-  return skill === "audit"
+  return skill === "audit" && !installedCommand
     ? failed(
         "version-incompatible",
         "install the harness for this plugin before running its audit",
@@ -142,7 +144,15 @@ export async function launch(
   }
   const harness = verifyHarness(named, required, place.env, place.cwd);
   if (!harness.ok) return harness;
-  const plugin = bindSkillPlugin(args, harness.value.pluginRoot, session.env);
+  const installedCommand =
+    dirname(dirname(dirname(import.meta.dir))) ===
+    join(dirname(recordPath(place.env)), "launcher");
+  const plugin = bindSkillPlugin(
+    args,
+    harness.value.pluginRoot,
+    session.env,
+    installedCommand,
+  );
   if (!plugin.ok) return plugin;
   const ready = await handshake(harness.value, session);
   return ready.ok ? invoke(harness.value, args, session) : ready;
@@ -225,7 +235,7 @@ export function parseLaunch(
   argv: readonly string[],
 ): Outcome<LaunchRequest, "invalid-request"> {
   const line = splitLine(argv);
-  if (line === null || line.args.length === 0)
+  if (line === null || (line.args.length === 0 && line.own.length > 0))
     return invalid(
       "the harness's own arguments go after --, its command first",
     );

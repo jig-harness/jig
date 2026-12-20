@@ -4,7 +4,7 @@ const SHELL_WORD = /(?:'[^']*'|\\.|[^\s'\\])+/g;
 
 /**
  * The words of a POSIX shell command line as `quote` in `scheduler.ts` and
- * `path-command.ts` writes them: single-quoted, a quote inside written
+ * the harness's `jig` command writes them: single-quoted, a quote inside written
  * `'\''`, separated by spaces. Null for a quote left open.
  */
 export function shellWords(text: string): string[] | null {

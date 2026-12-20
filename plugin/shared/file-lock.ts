@@ -17,8 +17,7 @@
  * gets `null`.
  *
  * The lock is local to the machine. The Orca card lock (`orca-card-lock.ts`),
- * the scheduled upgrade's claim (`runtime/scheduled-upgrade.ts`) and the
- * resident hub's single instance (`hub/process/instance.ts`) and a worker
+ * the resident hub's single instance (`hub/process/instance.ts`) and a worker
  * session key (`worker/session-reuse.ts`) take it.
  */
 import { createHash, randomUUID } from "node:crypto";

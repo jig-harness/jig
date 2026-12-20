@@ -139,8 +139,7 @@ areas:
   # gate set's test legs. Each lists the areas whose changes should also run
   # its own tests; a test that imports a changed file runs whether listed or
   # not (scripts/test-reach.ts). Top-level plugin code with no narrower area
-  # (such as `plugin/jig.ts`) is reached through `plugin` alone and falls
-  # back to the deepest profile.
+  # is reached through `plugin` alone and falls back to the deepest profile.
   gc:
     title: "Resource garbage collection (jig gc)"
     category: skill
@@ -300,7 +299,7 @@ areas:
       ownTests: "bun run test ./tools/packages/harness/work-batch/ ./plugin/shared/__tests__/"
 
   runtime:
-    title: "The jig command lifecycle runtime"
+    title: "The plugin launcher runtime"
     category: library
     paths: ["plugin/runtime/**"]
     workspace: []

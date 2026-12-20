@@ -17,7 +17,7 @@ import { GcError } from "./gc-error.ts";
  *
  * The `install` kind, which no creator's token admits, takes over a writer
  * whose recorded holder is judged dead (`exclusiveInstallLock`): an
- * install, a refresh or a scheduled upgrade killed while it held the lock
+ * install or an upgrade killed while it held the lock
  * would otherwise refuse every later one until a person removed the file.
  * The `scratch` kind takes over a writer only when its record proves its
  * holder gone (`WRITER_TAKEOVER_KINDS`). The takeover runs under a file lock
@@ -555,7 +555,7 @@ export async function exclusiveGcLock<T>(
 }
 
 /**
- * The lock installs, refreshes and the scheduled upgrade's opt-out take
+ * The lock installs and upgrades take
  * around the machine files and the scheduler: `exclusiveGcLock`'s `install`
  * kind, taking over a writer whose holder has exited.
  */

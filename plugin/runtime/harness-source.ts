@@ -42,19 +42,6 @@ export function describeSource(registered: Registered): string {
   return `the ref ${ref}`;
 }
 
-/**
- * Whether a registered source receives new releases: a Git address at a
- * channel or at `main`. A version tag or another ref is a pin, and a
- * directory is a folder someone maintains by hand.
- */
-export function followsReleases(registered: Registered): boolean {
-  const { ref } = splitSource(registered.location);
-  return (
-    registered.git &&
-    (followsMain(ref) || (CHANNELS as readonly string[]).includes(ref ?? ""))
-  );
-}
-
 /** Whether a registered ref follows `main`: none, or `main` named outright. */
 export function followsMain(ref: string | undefined): boolean {
   return ref === undefined || ref === "main" || ref === "refs/heads/main";

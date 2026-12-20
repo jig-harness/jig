@@ -24,6 +24,7 @@ import {
 } from "./connection.ts";
 import type { ConnectorRequest, ConnectorWriter } from "./connector-write.ts";
 import { readEnrollment } from "./enrollment-records.ts";
+import { keepRepository } from "./measurement/boundary.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import {
   appendEvent,
@@ -278,9 +279,10 @@ function loggedSize(stored: object): number {
 }
 
 /** What settling a row adds to the recovery entry. A mark logs the row before
- * and after. A removal logs it once with all that goes with it, and each link
- * again in the event that retracts it. The deletion marker and the notice to
- * work are left out: they take a few KiB for each row, whatever it holds. */
+ * and after. A removal logs it once with all that goes with it, each link again
+ * in the event that retracts it, and the history kept of the item before and
+ * after it is given the repository. The deletion marker and the notice to work
+ * are left out: they take a few KiB for each row, whatever it holds. */
 function settledSize(tx: Queries, stored: StoredRow, removes: boolean): number {
   if (!removes) return 2 * loggedSize(stored);
   const { p, item } = stored;
@@ -290,7 +292,10 @@ function settledSize(tx: Queries, stored: StoredRow, removes: boolean): number {
   const links = tx.all<object>(
     sql`SELECT * FROM item_edge WHERE p=${p} AND item=${item}`,
   );
-  return [stored, ...facets, ...links, ...links]
+  const history = tx.all<object>(
+    sql`SELECT * FROM observation WHERE p=${p} AND source='tracker-history' AND binding=${item}`,
+  );
+  return [stored, ...facets, ...links, ...links, ...history, ...history]
     .map(loggedSize)
     .reduce((total, size) => total + size, 0);
 }
@@ -475,6 +480,7 @@ function removeItem(
     sourceRevision,
     observedAtMs: verifiedAtMs,
   });
+  keepRepository(tx, partition, item);
   tx.run(sql`DELETE FROM item_facet WHERE p=${partition} AND item=${item}`);
   tx.run(sql`DELETE FROM source_item WHERE p=${partition} AND item=${item}`);
   appendEvent(tx, {

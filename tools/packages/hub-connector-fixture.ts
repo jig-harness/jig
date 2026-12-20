@@ -145,6 +145,7 @@ export async function knowIssues(
   hub: TestHub,
   ids: readonly string[],
   facts: Parameters<typeof issueRead>[0] = {},
+  repositoryId?: string,
 ) {
   await hub.hub.addPartition(TRACKER);
   for (const itemId of ids)
@@ -155,7 +156,7 @@ export async function knowIssues(
             partition: TRACKER,
             target: JSON.stringify(["team", itemId]),
           }),
-          [issueRead({ ...facts, itemId })],
+          [issueRead({ ...facts, itemId }, repositoryId)],
         ),
       ),
     ).toMatchObject({ ok: true, changed: true });

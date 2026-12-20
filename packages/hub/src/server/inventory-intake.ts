@@ -110,7 +110,9 @@ function bindPage(
 
 /** What a provider says about the whole scope, once its pinned key proves it.
  * A snapshot from before the scan began knows nothing of rows the Hub learned
- * in between, which the scan's baseline covers. */
+ * in between, which the scan's baseline covers. It signs the scan's own ID, so
+ * one that names an earlier time is old or its clock is behind: neither may
+ * remove a row. */
 function checkSnapshot(
   attestation: Attestation,
   { source, scan }: ReturnType<typeof bindPage>,
@@ -126,7 +128,7 @@ function checkSnapshot(
     signed.scanBoundaryId !== payload.scanBoundaryId ||
     signed.totalPages !== payload.pageSeq ||
     signed.generatedAtMs - nowMs > CLOCK_SKEW_MS ||
-    scan.issuedAtMs - signed.generatedAtMs > CLOCK_SKEW_MS ||
+    signed.generatedAtMs < scan.issuedAtMs ||
     !key ||
     !verify(
       null,

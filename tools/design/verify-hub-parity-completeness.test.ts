@@ -13,7 +13,7 @@ import {
 
 afterEach(removeParityCopies);
 
-/** A tree whose `jig` lists only these commands and has no skill, agent or hook; it carries a copy of the workflow catalog, and the parity folder is this repository's (`PARITY`). */
+/** A tree whose `jig` (its harness source) lists only these commands and has no skill, agent or hook; it carries a copy of the workflow catalog, and the parity folder is this repository's (`PARITY`). */
 function treeListing(
   commands: string[],
   failing: { root?: boolean; command?: string } = {},
@@ -25,9 +25,10 @@ function treeListing(
     join(root, "design", "hub-protocol", "catalog.md"),
   );
   mkdirSync(join(root, "plugin"));
+  mkdirSync(join(root, "packages", "harness", "src"), { recursive: true });
   const listed = commands.map((c) => `  ${c.padEnd(12)}A command.`).join("\n");
   writeFileSync(
-    join(root, "plugin", "jig.ts"),
+    join(root, "packages", "harness", "src", "main.ts"),
     `const [name, ...rest] = process.argv.slice(2);
 if (name === "--help") {
   if (${JSON.stringify(failing.root === true)}) process.exit(1);
@@ -49,14 +50,14 @@ describe("hub parity record completeness", () => {
   test("a tree whose top-level help fails fails closed despite a complete captured release", () => {
     const tree = treeListing(["gc", "budget", "upgrade"], { root: true });
     expect(verifyHubParity(tree, PARITY)).toContain(
-      "the plugin's jig --help would not print",
+      "this tree's jig --help would not print",
     );
   });
 
   test("a tree whose listed command's help fails fails closed despite a complete captured release", () => {
     const tree = treeListing(["gc", "budget", "upgrade"], { command: "gc" });
     expect(verifyHubParity(tree, PARITY)).toContain(
-      "the plugin's jig --help would not print",
+      "this tree's jig --help would not print",
     );
   });
 

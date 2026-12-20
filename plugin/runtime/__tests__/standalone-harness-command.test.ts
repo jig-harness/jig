@@ -66,6 +66,7 @@ describe("the command line", () => {
       ["a.b", "c.d", "e.f"],
       ["run", "--", "--harness"],
     ],
+    ["the wrapper with no arguments", ["--"], [], []],
     ["a line of harness arguments alone", ["--", "run"], [], ["run"]],
     [
       "a line whose separator Bun kept",

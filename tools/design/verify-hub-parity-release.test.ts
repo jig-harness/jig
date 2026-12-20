@@ -7,16 +7,29 @@ const { copyParity, editCase, treeListing, cleanup } = fixtures();
 
 afterEach(cleanup);
 
+/** The harness's own commands, which no captured release had: a tree that lost one fails. */
+const HARNESS_OWN = ["verify", "version", "stdio", "skill"];
+
 describe("hub parity release", () => {
   test("a tree that dropped the dispatch, hub, send, ask and worker commands still passes against the captured release", () => {
-    const tree = treeListing(["gc", "budget", "upgrade"]);
+    const tree = treeListing(["gc", "budget", "upgrade", ...HARNESS_OWN]);
     expect(verifyHubParity(tree, PARITY)).toEqual([]);
   });
 
   test("a tree workflow with no parity entry still fails when the tree dropped others", () => {
-    const tree = treeListing(["gc", "invented"]);
+    const tree = treeListing(["gc", "invented", ...HARNESS_OWN]);
     expect(verifyHubParity(tree, PARITY)).toEqual([
       "cli:invented is supported by the release but has no parity entry",
+    ]);
+  });
+
+  test("a tree that lost a command no captured release had fails", () => {
+    const tree = treeListing([
+      "gc",
+      ...HARNESS_OWN.filter((name) => name !== "verify"),
+    ]);
+    expect(verifyHubParity(tree, PARITY)).toEqual([
+      "cli:verify is not a workflow of the tree or a captured release",
     ]);
   });
 
