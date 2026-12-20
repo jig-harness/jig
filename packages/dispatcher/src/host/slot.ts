@@ -1,8 +1,11 @@
-// Scope: the host's one slot, as it is on disk. Each step is written before it
-// is taken, so whatever kills this process, the next one knows what may have
+// Scope: each attempt of the host, as it is on disk. Each step is written before
+// it is taken, so whatever kills this process, the next one knows what may have
 // happened. It never continues an attempt: it ends what is left of it and
 // gives the work back.
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import type { WorkOfferedEvent } from "@jig/protocol/contract";
+import { randomId } from "@jig/protocol/hub-client";
 import { readPrivate, removePrivate, writePrivate } from "../private-file.ts";
 import type { Claim, Grant, ReleaseReason } from "./hub.ts";
 import type { ProcessName } from "./process.ts";
@@ -44,7 +47,7 @@ function isHeld(value: unknown): value is Held {
   );
 }
 
-export function openSlot(path: string) {
+function openSlot(path: string) {
   return {
     read(): Held | undefined {
       const text = readPrivate(path);
@@ -62,3 +65,30 @@ export function openSlot(path: string) {
 }
 
 export type Slot = ReturnType<typeof openSlot>;
+
+/** One file for each attempt in `directory`. `earlier` is the only file of a
+ * dispatcher that held one attempt at a time, and may still hold it. */
+export function openSlots(directory: string, earlier: string) {
+  function files(): string[] {
+    try {
+      return readdirSync(directory)
+        .filter((name) => name.endsWith(".json"))
+        .sort()
+        .map((name) => join(directory, name));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+  }
+  return {
+    /** A place for a new attempt. Nothing is on disk until it is written. */
+    open: (): Slot => openSlot(join(directory, `${randomId()}.json`)),
+    /** The attempts that an earlier process held. */
+    held: (): Slot[] =>
+      [earlier, ...files()]
+        .map(openSlot)
+        .filter((slot) => slot.read() !== undefined),
+  };
+}
+
+export type Slots = ReturnType<typeof openSlots>;

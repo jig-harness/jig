@@ -35,6 +35,7 @@ import {
   readToken,
   SettingsProblem,
 } from "./settings.ts";
+import { takeTurns } from "../turns.ts";
 
 export type WorkResult = WorkResultRequest["payload"];
 
@@ -189,6 +190,7 @@ const OUTCOMES = {
 export function createPublisher(options: PublisherOptions) {
   const { instanceId, directory, settings, effects, now, sleep } = options;
   const publications = openPublications(directory);
+  const inTurn = takeTurns();
   const token = () => readToken(settings.tokenFile);
   const places = (repo: string) => ({
     git: gitRepository(
@@ -263,7 +265,8 @@ export function createPublisher(options: PublisherOptions) {
     const branch = attemptBranch(claim.workId, claim.attempt);
     if (branch === baseBranch)
       throw person("The attempt's branch is the default branch");
-    await git.prepare(baseBranch, baseSha);
+    // Two attempts may end at once, and they share this copy.
+    await inTurn(repo, () => git.prepare(baseBranch, baseSha));
     const preparedAtMs = now();
     const made = await git.commit({
       baseSha,

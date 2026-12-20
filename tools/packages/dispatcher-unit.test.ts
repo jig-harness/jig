@@ -19,7 +19,10 @@ import {
   EnrollmentFailure,
   HubRefusal,
 } from "../../packages/protocol/src/enrollment-failure.ts";
-import { parseHostConfig } from "../../packages/dispatcher/src/host/config.ts";
+import {
+  parseHostConfig,
+  type Runner,
+} from "../../packages/dispatcher/src/host/config.ts";
 import type { Grant, Renewal } from "../../packages/dispatcher/src/host/hub.ts";
 import { readIssue } from "../../packages/dispatcher/src/host/issue.ts";
 import { keepLease } from "../../packages/dispatcher/src/host/lease.ts";
@@ -31,6 +34,7 @@ import {
   ProgramFailed,
   StillRunning,
 } from "../../packages/dispatcher/src/host/process.ts";
+import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
 import {
   eventually,
@@ -41,6 +45,23 @@ import { isAlive } from "./harness/session.ts";
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "jig-unit-")));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+const RUNNER = {
+  name: "claude",
+  kind: "claude",
+  model: "m",
+  procedure: "do-item",
+  minutes: 60,
+  slots: 2,
+};
+
+const runnersWith = (...slots: number[]) =>
+  slots.map((count, index) => ({
+    ...RUNNER,
+    kind: "claude" as const,
+    name: "ab"[index] ?? "",
+    slots: count,
+  })) as [Runner, Runner];
 
 const script = (name: string, body: string) => {
   const file = join(scratch, name);
@@ -327,6 +348,42 @@ describe("an issue", () => {
   });
 });
 
+describe("the host's slots", () => {
+  const [first, second] = runnersWith(1, 2);
+
+  test("are taken in the configured order and never more than there are", () => {
+    const seats = openSeats(
+      { runners: [first, second], limit: 3 },
+      () => undefined,
+    );
+    const taken = [seats.take(), seats.take(), seats.take()];
+    expect(taken.map((seat) => seat?.runner.name)).toEqual(["a", "b", "b"]);
+    expect(seats.hasRoom()).toBe(false);
+    expect(seats.take()).toBeUndefined();
+    taken[0]?.leave();
+    expect(seats.take()?.runner.name).toBe("a");
+  });
+
+  test("are free once the agent ended, up to the limit of held attempts", () => {
+    let freed = 0;
+    const seats = openSeats({ runners: [first], limit: 2 }, () => {
+      freed += 1;
+    });
+    const waits = seats.take();
+    expect(seats.hasRoom()).toBe(false);
+    waits?.agentEnded();
+    waits?.agentEnded();
+    expect(freed).toBe(1);
+    seats.take()?.agentEnded();
+    expect(seats.hasRoom()).toBe(false);
+    waits?.leave();
+    waits?.leave();
+    expect(seats.hasRoom()).toBe(true);
+    seats.take();
+    expect(seats.hasRoom()).toBe(false);
+  });
+});
+
 describe("a configuration", () => {
   const digest = `sha256:${"a".repeat(64)}`;
   const config = {
@@ -344,11 +401,41 @@ describe("a configuration", () => {
   };
 
   test("is read as it is written", () => {
+    const { execution, ...others } = config;
     expect(parseHostConfig(config)).toMatchObject({
-      ...config,
+      ...others,
       attempts: "/srv/jig/attempts",
       pauseFile: "/srv/jig/hub.paused",
+      runners: [{ name: "claude", kind: "claude", slots: 1, ...execution }],
+      limit: 1,
     });
+  });
+
+  test("with runners holds as many attempts as they have slots, or its limit", () => {
+    const { execution, ...others } = config;
+    const runner = { kind: "claude", ...execution };
+    const runners = [
+      { ...runner, name: "first", slots: 2 },
+      { ...runner, name: "second", slots: 1, effort: "max" },
+    ];
+    expect(parseHostConfig({ ...others, runners })).toMatchObject({
+      runners,
+      limit: 3,
+    });
+    expect(parseHostConfig({ ...others, runners, limit: 5 }).limit).toBe(5);
+  });
+
+  test.each<[string, object]>([
+    ["no runner", { runners: [] }],
+    ["no slot", { runners: [{ ...RUNNER, slots: 0 }] }],
+    ["an unknown kind", { runners: [{ ...RUNNER, kind: "other" }] }],
+    ["the same name twice", { runners: [RUNNER, RUNNER] }],
+    ["a limit and no runners", { runners: undefined, limit: 2 }],
+    ["both forms", { execution: config.execution }],
+  ])("with %s in its runners is refused", (_name, edit) => {
+    const { execution: _, ...others } = config;
+    const file = { ...others, runners: [RUNNER], ...edit };
+    expect(() => parseHostConfig(file)).toThrow(EnrollmentFailure);
   });
 
   test("allows a repository further registries, on 443 unless it says", () => {

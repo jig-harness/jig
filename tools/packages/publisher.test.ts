@@ -124,6 +124,24 @@ test("an attempt becomes one branch and one draft pull request", async () => {
   expect(host.effects.handOvers).toEqual(["git.push", "forge.write"]);
 });
 
+test("results that arrive at the same moment share the repository's copy", async () => {
+  await using host = publisherScratch();
+  const proposal = host.propose(host.patch());
+  host.onWait((count) => {
+    if (count === 50) host.stop.abort();
+  });
+  const publisher = host.start();
+  const attempts = Array.from({ length: 12 }, (_, index) => index + 1);
+  await Promise.all(
+    attempts.map((attempt) =>
+      publisher.publish(host.request({ ...proposal, attempt }, { attempt })),
+    ),
+  );
+  expect(host.reports.map(({ outcome }) => outcome)).not.toContain("refused");
+  const waiting = openPublications(join(host.state, "publisher")).waiting();
+  expect(waiting).toHaveLength(attempts.length);
+});
+
 test("by default nothing is pushed until the owner approves exactly this", async () => {
   await using host = publisherScratch();
   const request = host.request(host.propose(host.patch()));

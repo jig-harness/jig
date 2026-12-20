@@ -1,7 +1,7 @@
 // Scope: the dispatcher's loop as the host tests run it: the real program with
 // the real ledger of effects, and a publisher that only writes down what it was
 // asked. `calls.jsonl` beside the configuration holds that.
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { hubEffects } from "../../packages/dispatcher/src/effects/hub.ts";
 import { openEffectJournal } from "../../packages/dispatcher/src/effects/journal.ts";
@@ -71,20 +71,29 @@ await follow(config, (hub, { now }) => {
   const ledger: LaunchLedger = {
     async perform(lease, effect, handOver) {
       note("perform", { lease, effect });
-      const { attempt } = lease;
+      const { workId, attempt, leaseId } = lease;
       const outcome = await effects.perform(lease, effect, async () => {
-        note("handed-over", { attempt });
-        // A fixture process outside the harness's namespace exercises the unit's cleanup.
+        note("handed-over", { workId, attempt });
+        const handed = await handOver();
+        // A process beside the harness, in the attempt's control group.
         if (existsSync(join(dirname(file), "unit-leftover"))) {
-          const left = Bun.spawn(["/bin/sleep", "120"], {
-            stdin: "ignore",
-            stdout: "ignore",
-            stderr: "inherit",
-          });
+          const [, unit] = readFileSync("/proc/self/cgroup", "utf8")
+            .trim()
+            .split("::");
+          const group = `/sys/fs/cgroup${unit}/attempt-${leaseId}`;
+          const left = Bun.spawn(
+            [
+              "/bin/sh",
+              "-c",
+              'echo $$ > "$0" && exec /bin/sleep 120',
+              `${group}/cgroup.procs`,
+            ],
+            { stdin: "ignore", stdout: "ignore", stderr: "inherit" },
+          );
           left.unref();
           note("unit-leftover", { pid: left.pid });
         }
-        return await handOver();
+        return handed;
       });
       note("performed", { attempt, ...outcome });
       return outcome;
@@ -100,7 +109,8 @@ await follow(config, (hub, { now }) => {
   return {
     ledger,
     async finish({ answer, offer, grant }) {
-      note("finish", { answer, repo: offer.repo, attempt: grant.attempt });
+      const { workId, attempt } = grant;
+      note("finish", { answer, repo: offer.repo, workId, attempt });
     },
   };
 });

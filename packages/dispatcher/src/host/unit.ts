@@ -32,7 +32,9 @@ After=network-online.target
 Environment=${IN_UNIT}=1
 EnvironmentFile=-${bare(signInFile)}
 ExecStart=${command.map(quoted).join(" ")}
-# The dispatcher is asked to end and ends its agent in order. Everything that
+# Each agent gets a control group of its own below this one.
+Delegate=yes
+# The dispatcher is asked to end and ends its agents in order. Everything that
 # is left in the unit after it, or after the time below, is killed.
 KillMode=mixed
 TimeoutStopSec=60

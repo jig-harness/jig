@@ -18,9 +18,9 @@ import type { HostPorts } from "./attempt.ts";
 import { type HostConfig, readHostConfig } from "./config.ts";
 import { hostHub } from "./hub.ts";
 import { runHost } from "./loop.ts";
-import { holdAlone, isInUnit, StillRunning } from "./process.ts";
+import { holdAlone, isInUnit, openGroup, StillRunning } from "./process.ts";
 import { hostEffects } from "./publication.ts";
-import { openSlot } from "./slot.ts";
+import { openSlots } from "./slot.ts";
 import { hostUnit, REPLACED } from "./unit.ts";
 
 const COMMANDS = ["run", "pause", "resume", "unit"] as const;
@@ -65,6 +65,8 @@ export async function follow(
   const state = openEnrollmentState(config.state, config.instance);
   const digest = measureProgram(import.meta.dir);
   using _alone = holdAlone(join(config.state, `${config.instance}.lock`));
+  // Found out now and not by the first attempt, which it would spend.
+  await openGroup("check")?.clear(clock);
   const hub = hostHub(state, clock);
   const shutdown = new AbortController();
   for (const signal of ["SIGTERM", "SIGINT"] as const)
@@ -75,7 +77,10 @@ export async function follow(
       signIn,
       config,
       hub,
-      slot: openSlot(join(config.state, `${config.instance}.attempt.json`)),
+      slots: openSlots(
+        join(config.state, `${config.instance}.attempts`),
+        join(config.state, `${config.instance}.attempt.json`),
+      ),
       async takeOver() {
         const host = hostLifecycle(state, digest, clock);
         hub.speakAs((await host.restart()).incarnation);

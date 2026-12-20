@@ -394,15 +394,16 @@ feed events other than `work.offered`, and `host.ack` and `host.resync`.
 
 ## Run work on a host
 
-An enrolled host's dispatcher follows the Hub's feed and carries out one offer
-at a time. It claims the offer, makes a worktree of the repository at the
+An enrolled host's dispatcher follows the Hub's feed and carries out as many
+offers at once as [its configuration allows](#several-agents-at-once), one
+unless it says more. It claims an offer while a slot is free, makes a worktree of the repository at the
 offered commit, freezes the issue in a snapshot, starts the installed
 [harness](../README.md#the-standalone-harness) on one order, and renews the
 lease each minute while the order runs. When the Hub says stop, when the lease
 cannot be renewed in time, or when the dispatcher is asked to end, it cancels
 the order, waits until nothing of it runs, and gives the lease back. What the
 agent proposed then goes through [the publisher](#publish-what-an-attempt-made)
-to one draft pull request, and the host takes the next offer.
+to one draft pull request.
 
 This runs on Linux with systemd. Set a host up in this order:
 
@@ -452,6 +453,9 @@ The program path and the two digests are in the harness's installation record,
 names a clone that nobody else works in, whose `origin` is the repository on
 its forge. `state` must be the directory the host was enrolled with.
 
+`execution` stands for one agent at a time. Name `runners` instead to run
+[several](#several-agents-at-once).
+
 The dispatcher and everything it starts run in one systemd user unit:
 
 ```sh
@@ -469,15 +473,22 @@ systemctl --user enable --now jig-dispatcher
 | `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal: `journalctl --user -u jig-dispatcher`. |
 
 The unit is the last guard against an agent that cannot be stopped. `systemctl
---user stop` asks the dispatcher to end its attempt in order, and after that,
+--user stop` asks the dispatcher to end its attempts in order, and after that,
 or after a minute, systemd kills every process that is left in the unit,
 whatever group or session it moved to. The same happens when the dispatcher is
 killed or stops because it could not account for a process, and only then does
 systemd start it again. Without that guard `run` refuses to start.
 
+Within the unit each attempt has a control group of its own, the kernel's list of
+its processes, which the line
+`Delegate=yes` allows. When the harness has ended, the dispatcher kills what is
+left in that group and in no other. So a harness that crashes ends its own
+attempt and the other agents work on. Print and install the unit again after an
+upgrade from a version that ran one attempt at a time.
+
 Each step is on disk before it is taken, so a new dispatcher knows what the
-last one may have done. It never continues an attempt: it ends what is left
-and gives the lease back. The attempt is spent. This also
+last one may have done. It never continues an attempt: it ends what is left of
+each and gives the leases back. Those attempts are spent. This also
 ends a proposal that waits for approval, so restart the dispatcher when
 `proposals` prints nothing and the journal shows no `waiting` after the last
 `released`. What an agent proposed is never deleted before it is published: the
@@ -489,6 +500,47 @@ A host refuses an offer, and logs why, when the installed harness is not the
 one the file names or does not verify for managed work, when the repository has
 no clone here or is not in the publisher's settings, or when the work is not a pickup or needs context bundles or
 connectors.
+
+### Several agents at once
+
+Replace `execution` with a list of runners. A runner is one way to start an
+agent, with a number of slots:
+
+```json
+"runners": [
+  {
+    "name": "claude",
+    "kind": "claude",
+    "model": "<model>",
+    "effort": "high",
+    "procedure": "do-item",
+    "minutes": 120,
+    "slots": 3
+  }
+],
+"limit": 8
+```
+
+| Field | What it says |
+| --- | --- |
+| `name` | What the journal calls the runner. |
+| `kind` | The agent's program: `claude`. |
+| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. |
+| `slots` | How many agents of this runner may run at once. |
+| `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
+
+A new attempt takes the first runner in the list that has a free slot. Offers
+beyond the slots stay open at the Hub, and the host looks at them again as soon
+as a slot is free.
+
+An agent keeps its slot until nothing of it runs any more. An attempt whose
+proposal [waits for your approval](#publish-what-an-attempt-made) therefore
+keeps no slot, but it counts toward `limit`. Set `limit` above the sum of the
+slots, or a few waiting proposals keep the host from starting new work.
+
+Two attempts may change the same files. Each works in a worktree of its own at
+its own base commit, and their pull requests can conflict. Every agent needs
+memory, disk and processor time of its own, so raise the slots step by step.
 
 ### The workspace of an attempt
 
@@ -592,7 +644,8 @@ the new code, so look at the changed files first:
 | `approve <id>` | Approves exactly that commit and text. |
 
 Both take the dispatcher's directory as `--state` when it is not the default.
-While an attempt waits, the host keeps its lease and takes no other offer:
+While an attempt waits, the host keeps its lease, and the attempt counts toward
+[the host's limit](#several-agents-at-once):
 
 | It waits for | Until |
 | --- | --- |

@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import type { Offer } from "../../packages/dispatcher/src/host/slot.ts";
+import type { Held, Offer } from "../../packages/dispatcher/src/host/slot.ts";
 import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
 import type { HubHandler } from "../../packages/hub/src/server/types.ts";
 import { measureProgram } from "../../packages/protocol/src/package-digest.ts";
@@ -29,7 +29,7 @@ import {
   openHost,
   openHub,
 } from "./hub-enrollment-fixture.ts";
-import { OFFER, workOffers } from "./hub-offer-fixture.ts";
+import { OFFER, workIdOf, workOffers } from "./hub-offer-fixture.ts";
 
 const REPO = "acme/app";
 const ITEM = 12;
@@ -152,7 +152,9 @@ export function unitProperties(): string[] {
   return unit
     .slice(unit.indexOf("[Service]"), unit.indexOf("[Install]"))
     .split("\n")
-    .filter((line) => /^(Environment|KillMode|Timeout|Restart)/.test(line));
+    .filter((line) =>
+      /^(Environment|Delegate|KillMode|Timeout|Restart)/.test(line),
+    );
 }
 
 /** Poll until `read` finds something. */
@@ -183,45 +185,56 @@ export async function openExecutionHost(
   await buildProgram(program);
   const baseSha = createClone(at("clone"), files);
 
-  const target = {
+  const targetOf = (item: number) => ({
     targetKind: "pickup" as const,
-    itemId: String(ITEM),
+    itemId: String(item),
     baseSha,
-  };
+  });
+  const targets = new Map<string, ReturnType<typeof targetOf>>();
   const feed = scriptedFeed();
   const hostPackage = measureProgram(program);
   const hub = await openHub(scratch, "hub", {
     hostPackage,
-    offeredTarget: () => target,
+    offeredTarget: (offerId) => targets.get(offerId),
     feed: feed.handler,
   });
   const host = openHost(scratch, hub, "host", hostPackage);
   await host.join();
   const offerWork = await workOffers(hub, scratch);
 
-  const issueFile = at("issue.json");
   const issue = {
-    number: ITEM,
     state: "open",
     title: "Add it",
     body: "Why.",
     repository_url: `https://api.${FORGE_HOST}/repos/${REPO}`,
     labels: [{ name: "small" }],
   };
-  const setIssue = (edit: object = {}) =>
-    writeFileSync(issueFile, JSON.stringify({ ...issue, ...edit }));
+  const setIssue = (edit: object = {}, number = ITEM) =>
+    writeFileSync(
+      at(`issue-${number}.json`),
+      JSON.stringify({ number, ...issue, ...edit }),
+    );
   setIssue();
   const gh = at("gh");
   writeFileSync(
     gh,
-    `#!/bin/sh\necho "$*" >> '${at("gh.log")}'\nexec /bin/cat '${issueFile}'\n`,
+    `#!/bin/sh\necho "$*" >> '${at("gh.log")}'\nfor last; do :; done\nexec /bin/cat "${scratch.directory}/issue-\${last##*/}.json"\n`,
   );
   chmodSync(gh, 0o755);
 
   const state = at("host");
   const configFile = at("host.json");
   const { harness, manifest } = home.record();
-  function configure(edit: { manifestDigest?: string } = {}) {
+  function configure(
+    edit: { manifestDigest?: string } = {},
+    runners?: { runners: readonly object[]; limit?: number },
+  ) {
+    const execution = {
+      model: "claude-sonnet-5-5",
+      effort: "high",
+      procedure: "do-item",
+      minutes: 5,
+    };
     const config = {
       instance: "hub",
       state,
@@ -232,12 +245,16 @@ export async function openExecutionHost(
         ...edit,
       },
       repositories: { [REPO]: at("clone") },
-      execution: {
-        model: "claude-sonnet-5-5",
-        effort: "high",
-        procedure: "do-item",
-        minutes: 5,
-      },
+      ...(runners
+        ? {
+            ...runners,
+            runners: runners.runners.map((each) => ({
+              kind: "claude",
+              ...execution,
+              ...each,
+            })),
+          }
+        : { execution }),
       git: suite.git,
       gh,
     };
@@ -325,7 +342,15 @@ export async function openExecutionHost(
     feed,
     clock: scratch.clock,
     path: at,
+    /** Where a dispatcher of one attempt at a time kept it. */
     slotFile: join(state, "hub.attempt.json"),
+    /** The attempts on disk. */
+    slots: (): Held[] =>
+      existsSync(join(state, "hub.attempts"))
+        ? readdirSync(join(state, "hub.attempts")).map((name) =>
+            JSON.parse(readFileSync(join(state, "hub.attempts", name), "utf8")),
+          )
+        : [],
     pauseFile: join(state, "hub.paused"),
     /** An event that asks nothing of the host but to look again. */
     branchMoved: () => ({
@@ -346,12 +371,17 @@ export async function openExecutionHost(
       ),
     ],
     /** Offer the work in storage and on the feed. */
-    async offer(edit: { offerId?: string; evaluation?: number } = {}) {
+    async offer(
+      edit: { item?: number; offerId?: string; evaluation?: number } = {},
+    ) {
       await offerWork(host, edit);
-      const { offerId = OFFER, evaluation = 1 } = edit;
+      const { item = ITEM, offerId = OFFER, evaluation = 1 } = edit;
+      const target = targetOf(item);
+      targets.set(offerId, target);
+      if (item !== ITEM) setIssue({}, item);
       const offer: Omit<Offer, "streamSeq"> = {
         offerId,
-        workId: "work",
+        workId: workIdOf(item),
         repo: REPO,
         actionKind: "pickup",
         target,

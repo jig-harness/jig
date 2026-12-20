@@ -15,8 +15,10 @@ import type { Issue } from "./issue.ts";
 import { ProgramFailed, runTool } from "./process.ts";
 import { readSetup } from "./setup.ts";
 import type { Offer } from "./slot.ts";
+import { takeTurns } from "../turns.ts";
 
 const GIT_MS = 300_000;
+const inTurn = takeTurns();
 export const WORKSPACE = "workspace";
 export const OUTPUT = "output";
 
@@ -42,11 +44,15 @@ export function attemptWorkspace(
   registries: readonly string[],
 ) {
   // A hook of the repository would run as this host, outside every boundary.
+  // Several attempts share the clone, and git may not prune the worktrees of
+  // one while it adds another's.
   const inClone = (args: readonly string[], signal: AbortSignal) =>
-    runTool(git, ["-C", clone, "-c", "core.hooksPath=/dev/null", ...args], {
-      signal,
-      timeoutMs: GIT_MS,
-    });
+    inTurn(clone, () =>
+      runTool(git, ["-C", clone, "-c", "core.hooksPath=/dev/null", ...args], {
+        signal,
+        timeoutMs: GIT_MS,
+      }),
+    );
 
   /** Have a commit in the clone, from its origin if it must be. */
   async function have(sha: string, signal: AbortSignal) {

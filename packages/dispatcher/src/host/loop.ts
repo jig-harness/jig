@@ -1,12 +1,13 @@
 // Scope: the host's loop. It first settles what an earlier process left, then
-// follows the feed and carries out one offer at a time. The feed is followed
-// while an attempt runs, because that is how a stop arrives at once.
+// follows the feed and takes offers while a slot is free. The feed is followed
+// while attempts run, because that is how a stop arrives at once.
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
-import { type HostPorts, hostAttempts } from "./attempt.ts";
+import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
 import { CLEANUP_MS } from "./harness.ts";
 import { isDisowned, mayAnswerLater } from "./hub.ts";
 import { pause } from "./lease.ts";
 import { endLeftover } from "./process.ts";
+import { openSeats } from "./seats.ts";
 import type { Held, Offer } from "./slot.ts";
 
 const RETRY_MS = 5_000;
@@ -31,10 +32,13 @@ export async function runHost(
   ports: LoopPorts,
   shutdown: AbortSignal,
 ): Promise<boolean> {
-  const { hub, slot, clock, log, config } = ports;
+  const { hub, slots, clock, log, config } = ports;
   const stopped = new AbortController();
   const ending = AbortSignal.any([shutdown, stopped.signal]);
-  const attempts = hostAttempts(ports, ending);
+  /** Ends the held poll when more can be taken. */
+  let poll = new AbortController();
+  const seats = openSeats(config, () => poll.abort());
+  const attempts = hostAttempts(ports, seats, ending);
 
   async function patiently(ask: () => Promise<unknown>) {
     for (;;)
@@ -48,78 +52,116 @@ export async function runHost(
       }
   }
 
-  /** End the attempt an earlier process held. It is never continued. */
+  /** End the attempts an earlier process held. None is ever continued. */
   async function recover() {
-    const found = slot.read();
+    const left = slots.held();
     // Only the process that claimed can learn what a lost answer said, so ask
     // before this one takes its place.
-    if (found?.phase === "claiming")
-      await attempts.askClaim(found.offer, found.claim);
+    for (const slot of left) {
+      const found = slot.read();
+      if (found?.phase === "claiming")
+        await attempts.askClaim(slot, found.offer, found.claim);
+    }
     await patiently(ports.takeOver);
-    const held = slot.read();
-    if (held?.phase === "launched" && held.process)
-      await endLeftover(held.process, CLEANUP_MS, clock);
+    await Promise.all(
+      left.map(async (slot) => {
+        const held = slot.read();
+        if (held?.phase === "launched" && held.process)
+          await endLeftover(held.process, CLEANUP_MS, clock);
+      }),
+    );
     await ports.ledger?.recover();
-    if (!held || held.phase === "claiming") return;
-    const { workId, attempt } = held.grant;
-    log("recovered", { workId, attempt, phase: held.phase });
-    await attempts.release(held.offer, held.grant, reasonOf(held));
+    for (const slot of left) {
+      const held = slot.read();
+      if (!held || held.phase === "claiming") continue;
+      const { workId, attempt } = held.grant;
+      log("recovered", { workId, attempt, phase: held.phase });
+      await attempts.release(slot, held.offer, held.grant, reasonOf(held));
+    }
   }
 
-  let current: Promise<void> | undefined;
-  const nothing = () => undefined;
-  let renewNow: () => void = nothing;
+  const open = new Set<Taken>();
+  let taking: Promise<void> | undefined;
   let failure: { readonly error: unknown } | undefined;
-  /** Ends the held poll when the slot is free again. */
-  let poll = new AbortController();
   const considered = new Set<string>();
+  /** Offers passed while nothing could be taken. They may still be open. */
+  let hasMissed = false;
+  const canTake = () => !taking && seats.hasRoom() && !config.isPaused();
 
-  async function takeOne(offers: readonly Offer[]) {
+  /** What this host cannot account for ends every attempt of it. */
+  function fail(error: unknown) {
+    failure ??= { error };
+    stopped.abort();
+  }
+
+  async function keepTrack(taken: Taken) {
+    open.add(taken);
+    try {
+      await taken.ended;
+    } catch (error) {
+      fail(error);
+    } finally {
+      open.delete(taken);
+    }
+  }
+
+  async function takeFrom(offers: readonly Offer[]) {
     try {
       for (const offer of offers) {
+        if (ending.aborted) break;
+        if (!seats.hasRoom() || config.isPaused()) {
+          hasMissed = true;
+          break;
+        }
         considered.add(offer.offerId);
-        const taken = await attempts.take(offer, (renew) => {
-          renewNow = renew;
-        });
-        if (taken || ending.aborted) break;
+        const taken = await attempts.take(offer);
+        if (taken) void keepTrack(taken);
       }
     } catch (error) {
-      failure ??= { error };
-      stopped.abort();
+      fail(error);
     } finally {
-      renewNow = nothing;
-      current = undefined;
+      taking = undefined;
       poll.abort();
     }
   }
 
   function receive(events: Feed["events"]) {
-    if (events.some(({ kind }) => kind !== "work.offered")) renewNow();
+    if (events.some(({ kind }) => kind !== "work.offered"))
+      for (const { renewNow } of open) renewNow();
     const fresh = events.flatMap((event) =>
       event.kind === "work.offered" && !considered.has(event.payload.offerId)
         ? [event.payload]
         : [],
     );
-    if (fresh.length > 0 && !current && !config.isPaused())
-      current = takeOne(fresh);
+    if (fresh.length === 0) return;
+    if (canTake()) taking = takeFrom(fresh);
+    else hasMissed = true;
   }
 
   let nextRecovery = clock.now() + RECOVER_MS;
-  async function recoverIfIdle() {
-    if (current || clock.now() < nextRecovery) return;
-    await ports.ledger?.recover();
-    nextRecovery = clock.now() + RECOVER_MS;
+  let recovering: Promise<void> | undefined;
+  /** Look for the end of every open effect now and then. The feed goes on
+   * meanwhile, because a destination may take long to answer. */
+  function recoverNowAndThen() {
+    const { ledger } = ports;
+    if (!ledger || recovering || clock.now() < nextRecovery) return;
+    recovering = ledger
+      .recover()
+      .then(() => undefined, fail)
+      .finally(() => {
+        nextRecovery = clock.now() + RECOVER_MS;
+        recovering = undefined;
+      });
   }
 
   async function follow() {
     let cursor: string | null = null;
-    let wasFree = false;
     while (!ending.aborted) {
-      const isFree = !current && !config.isPaused();
-      // Offers that passed while the host took none may still be open.
-      if (isFree && !wasFree) cursor = null;
-      await recoverIfIdle();
-      wasFree = isFree;
+      recoverNowAndThen();
+      if (hasMissed && canTake()) {
+        hasMissed = false;
+        cursor = null;
+      }
       poll = new AbortController();
       const signal = AbortSignal.any([ending, poll.signal]);
       try {
@@ -139,14 +181,16 @@ export async function runHost(
 
   try {
     await recover();
-    log("following", { paused: config.isPaused() });
+    log("following", { paused: config.isPaused(), limit: config.limit });
     await follow();
   } catch (error) {
     if (ending.aborted && mayAnswerLater(error)) return true;
     failure ??= { error };
   } finally {
     stopped.abort();
-    await current;
+    await taking;
+    await Promise.allSettled([...open].map(({ ended }) => ended));
+    await recovering;
   }
   if (!failure) return true;
   if (isDisowned(failure.error)) {

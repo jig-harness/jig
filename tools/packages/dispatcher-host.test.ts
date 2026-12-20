@@ -142,7 +142,7 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       expect(launchesOf(world)).toEqual([[1, "settled"]]);
       expect(terminalOf(world)).toEqual(["released:completed"]);
       expect(world.leftovers()).toEqual([]);
-      expect(existsSync(world.slotFile)).toBe(false);
+      expect(world.slots()).toEqual([]);
     },
     SLOW,
   );
@@ -194,7 +194,7 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       await agentEvent(suite, "staying");
       first.child.kill("SIGKILL");
       await first.child.exited;
-      expect(existsSync(world.slotFile)).toBe(true);
+      expect(world.slots()).toHaveLength(1);
       const second = world.start();
       expect(await second.event("recovered")).toMatchObject({
         workId: "work",
@@ -408,7 +408,7 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
   );
 
   test.skipIf(!hasUserManager)(
-    "the unit ends a process outside the harness before recovering the work",
+    "a process that the agent leaves behind is ended before the attempt goes on",
     async () => {
       planAgent(suite, { ...PICKUP, leaves: "an unmarked process" });
       await using world = await openExecutionHost(suite, "unit");
@@ -420,15 +420,12 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       const { pid } = await eventually("a process in the unit", () =>
         world.calls().find(({ call }) => call === "unit-leftover"),
       );
-      expect(await unit.event("recovered")).toMatchObject({
-        attempt: 1,
-        phase: "launched",
-      });
+      await unit.event("ended");
       expect(isAlive(pid)).toBe(false);
       expect(isSleeping(sleep)).toBe(false);
       await unit.event("released");
-      expect(world.calls().map(({ call }) => call)).not.toContain("exited");
-      expect(terminalOf(world)).toEqual(["released:host-shutdown"]);
+      expect(launchesOf(world)).toEqual([[1, "settled"]]);
+      expect(terminalOf(world)).toEqual(["released:completed"]);
     },
     SLOW,
   );
