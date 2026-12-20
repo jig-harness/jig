@@ -45,7 +45,7 @@ import {
 } from "../intake/index.ts";
 import type { HubAuth, HubHandlers } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
-import type { IssueSource } from "./dispatch.ts";
+import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
 import {
   configuredSubjects,
@@ -341,6 +341,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
             scope,
             refresher,
             reader: githubReader,
+            pickupLabel: github.pickupLabel,
           },
         }
       : {}),

@@ -56,7 +56,7 @@ export {
   createLinearReader,
   type LinearReaderOptions,
 } from "./linear-reader.ts";
-export { issueTarget } from "./targets.ts";
+export { issueTarget, parseTarget } from "./targets.ts";
 export {
   createSourceRefresher,
   type RefreshOptions,
