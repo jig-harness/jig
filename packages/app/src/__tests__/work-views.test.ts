@@ -287,3 +287,67 @@ test("Merge offers only its selectable readiness lanes", () => {
     merge.dispose();
   }
 });
+
+test("a plain list shows where each item is and asks for nothing more", () => {
+  const { viewer, state, starts } = setup();
+  const running: ViewerRowUpdate = {
+    workId: "issue:1",
+    repoId: "example/app",
+    issueKey: "12",
+    title: "Started issue",
+    state: "running",
+    workflowState: "backlogged",
+    reason: "Attempt 1 is running.",
+    evidenceRevision: 1,
+    updatedAtMs: NOW,
+  };
+  const draft: ViewerRowUpdate = {
+    workId: "pull:1",
+    repoId: "example/app",
+    prNumber: 13,
+    title: "Draft result",
+    state: "waiting",
+    isDraft: true,
+    evidenceRevision: 1,
+    updatedAtMs: NOW,
+  };
+  const stopped: ViewerRowUpdate = {
+    ...running,
+    workId: "issue:2",
+    state: "stopped",
+    blockerKinds: ["stopped"],
+  };
+  const { view } = state;
+  if (!view) throw new Error("Missing test snapshot");
+  const list = new WorkList(viewer, "work", () => undefined);
+  starts.length = 0;
+  list.update(
+    {
+      ...state,
+      dataVersion: 2,
+      view: {
+        ...view,
+        listed: 3,
+        rows: new Map(
+          [running, draft, stopped].map((row) => [row.workId, row]),
+        ),
+      },
+    },
+    undefined,
+  );
+  expect(starts).toHaveLength(0);
+  const rows = [...list.root.querySelectorAll(".work-row")];
+  expect(
+    rows.map((row) =>
+      [...row.querySelectorAll(".tag")].map((tag) => tag.textContent),
+    ),
+  ).toEqual([
+    ["Backlogged", "Running"],
+    ["Waiting"],
+    ["Backlogged", "Stopped"],
+  ]);
+  expect(rows[0]?.textContent).toContain("Attempt 1 is running.");
+  expect(rows[1]?.textContent).toContain("Draft");
+  expect(list.root.textContent).not.toMatch(/Dispatch|Host unavailable/);
+  expect(list.root.querySelector("form")?.hidden).toBe(true);
+});

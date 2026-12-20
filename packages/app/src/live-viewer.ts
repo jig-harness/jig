@@ -75,6 +75,15 @@ const lostCursor = new Set([
 ]);
 // Health carries no rows, so a longer health snapshot is a fault in the reply.
 const healthPages = 20;
+/** How often the plain list is read again where the Hub serves no feed. */
+const LIST_MS = 5_000;
+const noInbox: CommittedView["inbox"] = new Map();
+const noHealth: CommittedView["health"] = {
+  quarantineActive: false,
+  activeHosts: 0,
+  degradedSources: [],
+  escalatedEffects: 0,
+};
 
 function hasHealth(capabilities: readonly string[]): boolean {
   return capabilities.some(
@@ -507,9 +516,18 @@ export class LiveViewer {
   async #consume(signal: AbortSignal, onCommit: () => void): Promise<void> {
     const authority = await this.#hello(signal);
     const capabilities = authority.capabilities;
-    if (!this.#view) {
-      const snapshot = await this.#snapshot(authority, signal);
+    if (!this.#view || this.#view.listed !== undefined) {
+      const snapshot = await this.#snapshot(authority, signal).catch(
+        (error: unknown) => {
+          // Without a route for it, the Hub answers as for any unknown path.
+          if (error instanceof ViewerError && error.code === "not-found")
+            return undefined;
+          throw error;
+        },
+      );
       signal.throwIfAborted();
+      if (!snapshot)
+        return await this.#followList(capabilities, signal, onCommit);
       this.#healthSeq = snapshot.streamSeq;
       this.#commit(snapshot, "catching-up");
     }
@@ -528,6 +546,47 @@ export class LiveViewer {
       if (caughtUp && !dataChanged && this.#clock.mark() - started < 250) {
         await pause(250, signal);
       }
+    }
+  }
+
+  /** A Hub that serves no feed yet still lists its newest work. */
+  async #followList(
+    capabilities: readonly string[],
+    signal: AbortSignal,
+    onCommit: () => void,
+  ): Promise<void> {
+    let seen = "";
+    while (!signal.aborted) {
+      this.#assertRetryReady();
+      const sent = this.#clock.mark();
+      const reply = await this.#protocol.read(
+        "work.list",
+        { limit: 50 },
+        capabilities,
+        signal,
+      );
+      signal.throwIfAborted();
+      this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);
+      const { items, page } = reply.payload;
+      const next = JSON.stringify(items);
+      const rows =
+        next === seen && this.#view
+          ? this.#view.rows
+          : new Map(items.map((row) => [row.workId, row]));
+      seen = next;
+      this.#commit(
+        {
+          cursor: "",
+          streamSeq: page.watermarkRevision,
+          rows,
+          inbox: noInbox,
+          health: noHealth,
+          listed: page.totalEstimate ?? items.length,
+        },
+        "live",
+      );
+      onCommit();
+      await pause(LIST_MS, signal);
     }
   }
 
