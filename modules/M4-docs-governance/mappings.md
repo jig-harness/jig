@@ -124,7 +124,7 @@ docs-governance:
       list=$(mktemp)
       git diff -z --name-only --diff-filter=A "$BASE"...HEAD -- 'docs/*.md' > "$list"
       export NEW_DOCS="$(tr '\0' '\n' < "$list")"
-      if git diff --quiet "$BASE"...HEAD -- docs/.frontmatter-schema.yaml $VENDORED; then
+      if git diff --quiet "$BASE"...HEAD -- docs/.frontmatter-schema.yaml "$M4" "$SHARED" $VENDORED; then
         git diff -z --name-only --diff-filter=ACMR "$BASE"...HEAD -- 'docs/*.md' > "$list"
         mapfile -d '' files < "$list"
         [ ${#files[@]} -eq 0 ] || bun "$M4/frontmatter-check/frontmatter-check.ts" "${files[@]}"

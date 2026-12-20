@@ -1,8 +1,8 @@
 // Scope: the audit's criteria, profiles and configuration schema, held as text:
 // the standalone harness runs where the plugin's files are not on disk. Each is
 // named by its path in the plugin, which is the one place it is edited.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { INVOKING_PLUGIN } from "../../../../../../plugin/shared/invoking-plugin.ts";
 import { attempt } from "../../../../../../plugin/shared/outcome.ts";
 import { incompatible, type Refusal } from "../../../refusal.ts";
@@ -106,6 +106,20 @@ export function auditDataProblem(): Refusal | undefined {
   if (!process.env[INVOKING_PLUGIN]) return undefined;
   const plugin = installedPlugin();
   if (!plugin.ok) return plugin;
+  const criteria = attempt("missing", "criteria", () =>
+    readdirSync(join(plugin.value, "skills/audit/criteria")).filter((name) =>
+      /^M\d+.*\.yaml$/.test(name),
+    ),
+  );
+  const embedded = new Set(CRITERIA.map(({ file }) => basename(file)));
+  if (
+    !criteria.ok ||
+    criteria.value.length !== embedded.size ||
+    criteria.value.some((name) => !embedded.has(name))
+  )
+    return incompatible(
+      "audit criteria files differ; install the harness built for this plugin",
+    );
   for (const { file, text } of [...CRITERIA, CONFIG_SCHEMA, PROFILES]) {
     const current = attempt("missing", file, () =>
       readFileSync(join(plugin.value, file), "utf8"),

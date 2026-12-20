@@ -825,6 +825,24 @@ ci: {repair_skill: "jig:nope"}
     }
   });
 
+  test("rejects a criteria file absent from the harness build", async () => {
+    const m = machine(CONFIG);
+    const extra = join(suite.pluginRoot, "skills/audit/criteria/M99-new.yaml");
+    writeFileSync(extra, "{}\n");
+    try {
+      const ran = await launchedRun(m, [
+        "audit",
+        "config-fit",
+        "--offline",
+        "--json",
+      ]);
+      expectSpawnExit(ran, 4, "incompatible criteria inventory");
+      expect(ran.stderr).toContain("criteria files differ");
+    } finally {
+      rmSync(extra);
+    }
+  });
+
   test("shipped launchers isolate Bun startup from the consumer checkout", () => {
     const paths = SKILLS.flatMap((skill) =>
       globSync("**/*.md", { cwd: join(ROOT, "plugin", "skills", skill) }).map(
