@@ -277,6 +277,7 @@ test("no reply is signed once a copy replaced the database", async () => {
     ok: false,
     code: "unavailable",
   });
+  expect(await serving.ready()).toBe(false);
 });
 
 test("a backup is a separate file that replaces nothing", () => {

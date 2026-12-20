@@ -185,9 +185,10 @@ import of any module not on a short
 allow-list of built-ins (`node:fs`, `node:path`, `node:crypto` and a few more;
 `bun`, `node:net`, `node:dgram`, `undici`, `ws` and the rest are refused, as is
 `node:process`, whose import would hand out a loader under another name; code
-reads the `process` global; `EXTRA_MODULES` names the one exception with its
-reason: `@jig/harness` may import `node:child_process`, because it starts the
-agent tools), a
+reads the `process` global; `EXTRA_MODULES` names the exceptions with their
+reasons: `@jig/harness` may import `node:child_process`, because it starts the
+agent tools, and `@jig/hub` may import `node:net`, because it holds its
+listening sockets from before the recovery fence moves), a
 load by a computed name (`import()` or `require()` of a variable, `createRequire`,
 `getBuiltinModule`; a member of those names counts when read from the global
 object, `process`, `Bun`, `import.meta`, `require` or a module object

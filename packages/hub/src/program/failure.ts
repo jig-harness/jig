@@ -10,7 +10,8 @@ type Code =
   | "recovery-unavailable"
   | "restore-required"
   | "stale-database-log"
-  | "backup-exists";
+  | "backup-exists"
+  | "insecure-secret-file";
 
 const restoreHint =
   "this database came from a backup or cannot be told from one. Stop the Hub, then run: main.js restore <configuration>";

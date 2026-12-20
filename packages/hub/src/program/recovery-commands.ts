@@ -43,7 +43,7 @@ async function restore(config: Config) {
   });
   await using restored = await connectRecovery(
     config.recoveryUrl,
-    config.recoveryOperatorUrl,
+    config.readOperatorUrl,
     storage,
     createSystemClock(),
     (kind) => console.error(JSON.stringify({ event: "hub.recovery", kind })),

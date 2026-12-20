@@ -164,7 +164,7 @@ export async function recoverAuthority(
  * this returns, the writer connection with the returned authority. */
 export async function connectRecovery(
   url: string,
-  operatorUrl: string,
+  readOperatorUrl: () => string,
   storage: ListenerStorageConfig,
   clock: HubClock,
   report: (kind: "deadline" | "database-error") => void,
@@ -179,7 +179,7 @@ export async function connectRecovery(
   );
   try {
     const coordinator = checked("recovery-unavailable", () =>
-      openPostgresRecoveryCoordinator(operatorUrl, options),
+      openPostgresRecoveryCoordinator(readOperatorUrl(), options),
     );
     await using _closeCoordinator = {
       [Symbol.asyncDispose]: () => coordinator.close(),

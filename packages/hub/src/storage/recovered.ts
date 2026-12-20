@@ -233,8 +233,8 @@ function coordinatorWriter(
         sqlite.run("BEGIN IMMEDIATE");
         if (!ownsPosition()) return failure("stale-fence");
         const frame = await options.log.withCurrentFence(fence, () => {
-          if (paused || disposed || !file.unchanged())
-            return failure("unavailable");
+          if (!file.unchanged()) pause("database file replaced");
+          if (paused || disposed) return failure("unavailable");
           if (
             host &&
             !hostGrantMatches(db, "work", {
@@ -252,6 +252,20 @@ function coordinatorWriter(
         return failure("unavailable");
       }
     });
+  }
+
+  /** Whether this writer can still decide: it was not paused or disposed, its
+   * file was not replaced, and the independent log still holds its fence. A fence another start moved
+   * pauses it, so the next decision is refused without a trial. */
+  async function ready(): Promise<boolean> {
+    if (paused || disposed) return false;
+    if (!file.unchanged()) {
+      pause("database file replaced");
+      return false;
+    }
+    const held = await options.log.withCurrentFence(fence, () => true);
+    if (!held.ok && held.code === "stale-fence") pause(held.code);
+    return held.ok && !paused && !disposed;
   }
 
   function purge(
@@ -298,6 +312,7 @@ function coordinatorWriter(
     purge,
     addPartition,
     serving: () => !paused && !disposed,
+    ready,
     [Symbol.dispose]() {
       if (disposed) return;
       disposed = true;
@@ -356,6 +371,7 @@ export async function recoverHubStorage(
       partitionHead: (partition: string) => readHead(read, partition),
       fence,
       sign: writer.sign,
+      ready: writer.ready,
       [Symbol.dispose]: writer[Symbol.dispose],
     }),
   );

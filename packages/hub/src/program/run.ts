@@ -9,7 +9,7 @@ import { isProvisioned, provision } from "../storage/program.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
-import { holdPorts } from "./ports.ts";
+import { reserveListeners } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
 
@@ -70,21 +70,21 @@ async function serve(
   const relay = checked("relay-incompatible", () =>
     loadRelay(config.relayPath, config.expectedRelayDigest),
   );
-  // A second Hub on this machine is refused here, while the first one serves.
-  await using ports = await holdPorts(server.listeners);
+  // Refuse before the anchor's fence moves, which would stop a running hub.
+  await using reserved = await reserveListeners(server.listeners);
   await using anchor = await connectRecovery(
     config.recoveryUrl,
-    config.recoveryOperatorUrl,
+    config.readOperatorUrl,
     storage,
     clock,
     (kind) =>
       logger.log({ level: "error", event: "hub.recovery", fields: { kind } }),
   );
   using stop = termination(config.shutdownMs);
-  await ports.disposeAsync();
   const result = await startHub({
     ...server,
     relay,
+    reservations: reserved.servers,
     signingKey: config.signingKey,
     now: clock.wallMs,
     onDefect: ({ phase, listener, traceId }) =>
@@ -128,11 +128,16 @@ export async function run(command: "start" | "provision", args: string[]) {
   try {
     const [file] = args;
     if (!file || args.length !== 1) throw new Refusal("invalid-configuration");
-    const config = checked("invalid-configuration", () => readConfig(file));
     if (command === "provision") {
-      checked("storage-unavailable", () => provision(config.storage));
+      const { storage } = checked("invalid-configuration", () =>
+        readConfig(file, "provision"),
+      );
+      checked("storage-unavailable", () => provision(storage));
       return;
     }
+    const config = checked("invalid-configuration", () =>
+      readConfig(file, "start"),
+    );
     const clock = createSystemClock();
     const logger = createBoundedLogger({
       clock,

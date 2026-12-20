@@ -1,31 +1,60 @@
-import { once } from "node:events";
-import { createServer } from "node:http";
-import type { HubAddress } from "../server/types.ts";
+import { createServer, type Server } from "node:net";
+import type { HubAddress, HubListener } from "../server/types.ts";
 import { Refusal } from "./failure.ts";
 
-/** Hold every listener address until the Hub is about to bind it. An address
- * in use refuses the start here, before it can take the fence of the Hub that
- * serves there, and no second start can take an address during recovery. */
-export async function holdPorts(
-  listeners: Readonly<Record<string, HubAddress>>,
-) {
-  await using held = new AsyncDisposableStack();
-  for (const [listener, { hostname, port }] of Object.entries(listeners)) {
-    const server = createServer();
+function closeServer(server: Server) {
+  return new Promise<void>((resolve) => {
     try {
-      server.listen({ host: hostname, port });
-      await once(server, "listening");
-    } catch (cause) {
-      throw new Refusal(
-        "listener-bind-failed",
-        cause,
-        `Could not bind the ${listener} listener`,
-      );
+      server.close(() => resolve());
+    } catch {
+      resolve();
     }
-    held.defer(async () => {
-      server.close();
-      await once(server, "close");
-    });
+  });
+}
+
+/** Listening sockets held for the whole start. Starting moves the recovery
+ * fence, which stops a running hub, so a start that cannot listen must refuse
+ * before it, and no other process may take a port between the check and the
+ * hub's own listeners. They refuse connections until the hub takes them over. */
+export interface Reservations {
+  readonly servers: Readonly<Partial<Record<HubListener, Server>>>;
+  [Symbol.asyncDispose](): Promise<void>;
+}
+
+export async function reserveListeners(
+  listeners: Readonly<Partial<Record<HubListener, HubAddress>>>,
+): Promise<Reservations> {
+  const servers: Partial<Record<HubListener, Server>> = {};
+  const release = async () => {
+    await Promise.all(Object.values(servers).map(closeServer));
+  };
+  try {
+    for (const [name, address] of Object.entries(listeners) as [
+      HubListener,
+      HubAddress,
+    ][]) {
+      const server = createServer();
+      server.maxConnections = 0;
+      servers[name] = server;
+      try {
+        await new Promise<void>((resolve, reject) => {
+          server.once("error", reject);
+          server.listen(
+            { host: address.hostname, port: address.port },
+            resolve,
+          );
+        });
+      } catch (cause) {
+        throw new Refusal(
+          "listener-bind-failed",
+          cause,
+          `Could not bind the ${name} listener`,
+        );
+      }
+    }
+  } catch (error) {
+    await release();
+    throw error;
   }
-  return held.move();
+  return { servers, [Symbol.asyncDispose]: release };
 }
