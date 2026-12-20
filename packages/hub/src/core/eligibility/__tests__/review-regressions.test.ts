@@ -95,11 +95,15 @@ describe("review regressions", () => {
         pickup("b", { footprint: fp(["y.ts"]) }),
       ],
     };
-    const ids = affectedWorkIds(state, {
-      kind: "lease-changed",
-      repo: "acme/app",
-      workId: "acme/app#gone",
-    });
+    const ids = affectedWorkIds(
+      state,
+      {
+        kind: "lease-changed",
+        repo: "acme/app",
+        workId: "acme/app#gone",
+      },
+      state,
+    );
     expect(ids).toEqual(["acme/app#a", "acme/app#b", "acme/app#gone"]);
   });
 
@@ -108,14 +112,18 @@ describe("review regressions", () => {
       repos: [repo(), repo({ repo: "other/repo" })],
       items: [pickup("a"), pickup("z", { repo: "other/repo" })],
     };
-    expect(affectedWorkIds(state, { kind: "host-changed" })).toEqual([
+    expect(affectedWorkIds(state, { kind: "host-changed" }, state)).toEqual([
       "acme/app#a",
       "other/repo#z",
     ]);
     expect(
-      affectedWorkIds(state, { kind: "policy-changed", repo: "acme/app" }),
+      affectedWorkIds(
+        state,
+        { kind: "policy-changed", repo: "acme/app" },
+        state,
+      ),
     ).toEqual(["acme/app#a"]);
-    expect(affectedWorkIds(state, { kind: "policy-changed" })).toEqual([
+    expect(affectedWorkIds(state, { kind: "policy-changed" }, state)).toEqual([
       "acme/app#a",
       "other/repo#z",
     ]);
@@ -244,11 +252,15 @@ describe("review regressions", () => {
       items: [pickup("new", { stableId: "drive-1" }), pickup("other")],
     };
     expect(
-      affectedWorkIds(state, {
-        kind: "control-changed",
-        repo: "acme/app",
-        targetId: "drive-1",
-      }),
+      affectedWorkIds(
+        state,
+        {
+          kind: "control-changed",
+          repo: "acme/app",
+          targetId: "drive-1",
+        },
+        state,
+      ),
     ).toEqual(["acme/app#new", "acme/app#other"]);
   });
 
@@ -262,11 +274,15 @@ describe("review regressions", () => {
       ],
     };
     expect(
-      affectedWorkIds(state, {
-        kind: "control-changed",
-        repo: "acme/app",
-        targetId: "drive-2",
-      }),
+      affectedWorkIds(
+        state,
+        {
+          kind: "control-changed",
+          repo: "acme/app",
+          targetId: "drive-2",
+        },
+        state,
+      ),
     ).toEqual(["acme/app#far", "acme/app#lead", "acme/app#member"]);
   });
 
@@ -292,12 +308,14 @@ describe("review regressions", () => {
       affectedWorkIds(
         { repos, items },
         { kind: "control-changed", repo: "acme/app", targetId: "d" },
+        { repos, items },
       ),
     ).toEqual(want);
     expect(
       affectedWorkIds(
         { repos, items },
         { kind: "control-changed", repo: "acme/app" },
+        { repos, items },
       ),
     ).toEqual(want);
     expect(
@@ -308,6 +326,11 @@ describe("review regressions", () => {
           limits: { maxOffers: 1 },
         },
         { kind: "control-changed", repo: "acme/app" },
+        {
+          repos: [...repos, repo({ repo: "far/away" })],
+          items: [...items, pickup("f", { repo: "far/away" })],
+          limits: { maxOffers: 1 },
+        },
       ),
     ).toContain("far/away#f");
   });
@@ -338,7 +361,7 @@ describe("review regressions", () => {
         defaultBranch: true,
       },
     ]) {
-      expect(affectedWorkIds(state, event)).toEqual(want);
+      expect(affectedWorkIds(state, event, state)).toEqual(want);
     }
   });
 
@@ -360,7 +383,7 @@ describe("review regressions", () => {
       repo: "acme/app",
       targetId: "drive-3",
     };
-    expect(affectedWorkIds({ repos, items }, event)).toEqual([
+    expect(affectedWorkIds({ repos, items }, event, { repos, items })).toEqual([
       "acme/app#p",
       "zeta/other#rival",
       "zeta/other#unrelated",
@@ -370,6 +393,27 @@ describe("review regressions", () => {
       items: [...items, pickup("f", { repo: "far/away" })],
       limits: { maxOffers: 1 },
     };
-    expect(affectedWorkIds(capped, event)).toContain("far/away#f");
+    expect(affectedWorkIds(capped, event, capped)).toContain("far/away#f");
+  });
+
+  test("a CI change that names no work refreshes its repository", () => {
+    const state = { repos: [repo()], items: [pickup("a")] };
+    expect(
+      affectedWorkIds(
+        state,
+        { kind: "ci-changed", repo: "acme/app", defaultBranch: false },
+        state,
+      ),
+    ).toEqual(["acme/app#a"]);
+  });
+
+  test("a moved head withdraws readiness despite another missing listing fact", () => {
+    const verdict = evaluatePrReadiness({
+      nowMs: NOW,
+      pr: { number: 7, isDraft: false, headSha: "b".repeat(40) },
+      kept: { headSha: SHA, atMs: NOW, grantedHeadSha: SHA },
+    });
+    expect(verdict.verdict).toBe("not-ready");
+    expect(verdict.why).toContain("head moved");
   });
 });

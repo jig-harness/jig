@@ -500,29 +500,45 @@ describe("pure eligibility evaluator edge cases", () => {
     };
 
     expect(
-      affectedWorkIds(state, { kind: "deadline-reached", nowMs: NOW + 4_000 }),
+      affectedWorkIds(
+        state,
+        { kind: "deadline-reached", nowMs: NOW + 4_000 },
+        state,
+      ),
     ).toEqual([]);
     // Expiring `a1` also refreshes its cross-repository exclusive-target
     // competitor, which waited with no independent deadline.
     expect(
-      affectedWorkIds(state, { kind: "deadline-reached", nowMs: NOW + 5_000 }),
+      affectedWorkIds(
+        state,
+        { kind: "deadline-reached", nowMs: NOW + 5_000 },
+        state,
+      ),
     ).toEqual(["acme/a#a1", "acme/a#a2", "acme/b#shared-target"]);
 
     expect(
-      affectedWorkIds(state, {
-        kind: "lease-changed",
-        repo: "acme/a",
-        workId: "acme/a#a1",
-      }),
+      affectedWorkIds(
+        state,
+        {
+          kind: "lease-changed",
+          repo: "acme/a",
+          workId: "acme/a#a1",
+        },
+        state,
+      ),
     ).toContain("acme/b#shared-target");
 
     expect(
-      affectedWorkIds(state, {
-        kind: "pr-changed",
-        repo: "acme/a",
-        workId: "acme/a#pr-99",
-        prNumber: 99,
-      }),
+      affectedWorkIds(
+        state,
+        {
+          kind: "pr-changed",
+          repo: "acme/a",
+          workId: "acme/a#pr-99",
+          prNumber: 99,
+        },
+        state,
+      ),
     ).toContain("acme/a#a2");
 
     // Incomplete footprints and fileRate === 0 refresh the repository's pickups.
@@ -566,6 +582,33 @@ describe("pure eligibility evaluator edge cases", () => {
           areas: [],
         },
       },
+      {
+        repos: [
+          repo("acme/plain", { overlap: { fileRate: 0, maxPerFile: 3 } }),
+        ],
+        items: [
+          pickup("inc", {
+            repo: "acme/plain",
+            footprint: {
+              known: true,
+              incomplete: true,
+              files: ["src/hot.ts"],
+              dirs: [],
+              areas: [],
+            },
+          }),
+          pickup("unrelated", {
+            repo: "acme/plain",
+            footprint: {
+              known: true,
+              incomplete: true,
+              files: ["src/cold.ts"],
+              dirs: [],
+              areas: [],
+            },
+          }),
+        ],
+      },
     );
     expect(plainAffected).toContain("acme/plain#inc");
     expect(plainAffected).toContain("acme/plain#unrelated");
@@ -589,19 +632,27 @@ describe("pure eligibility evaluator edge cases", () => {
       },
     };
     expect(
-      affectedWorkIds(badGlobState, {
-        kind: "pr-changed",
-        repo: "acme/bad",
-        workId: "acme/bad#pr-1",
-        prNumber: 1,
-        footprint: { known: true, files: ["db/b.sql"], dirs: [], areas: [] },
-      }),
+      affectedWorkIds(
+        badGlobState,
+        {
+          kind: "pr-changed",
+          repo: "acme/bad",
+          workId: "acme/bad#pr-1",
+          prNumber: 1,
+          footprint: { known: true, files: ["db/b.sql"], dirs: [], areas: [] },
+        },
+        badGlobState,
+      ),
     ).toContain("acme/bad#b1");
     expect(
-      affectedWorkIds(badGlobState, {
-        kind: "deadline-reached",
-        nowMs: NOW + 1_000,
-      }),
+      affectedWorkIds(
+        badGlobState,
+        {
+          kind: "deadline-reached",
+          nowMs: NOW + 1_000,
+        },
+        badGlobState,
+      ),
     ).toContain("acme/bad#b1");
   });
 

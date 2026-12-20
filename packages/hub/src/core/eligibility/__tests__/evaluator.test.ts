@@ -354,12 +354,16 @@ describe("pure eligibility evaluator", () => {
       ],
     };
 
-    const affected = affectedWorkIds(state, {
-      kind: "tracker-changed",
-      repo: "acme/a",
-      workId: "acme/a#1",
-      itemId: "1",
-    });
+    const affected = affectedWorkIds(
+      state,
+      {
+        kind: "tracker-changed",
+        repo: "acme/a",
+        workId: "acme/a#1",
+        itemId: "1",
+      },
+      state,
+    );
     // Refreshes the whole of acme/a; the unlinked acme/b stays untouched.
     expect(affected).toEqual(["acme/a#1", "acme/a#2", "acme/a#3", "acme/a#4"]);
 
@@ -400,13 +404,22 @@ describe("pure eligibility evaluator", () => {
       ],
     };
     expect(
-      affectedWorkIds(prState, {
-        kind: "pr-changed",
-        repo: "acme/a",
-        workId: "acme/a#pr-9",
-        prNumber: 9,
-        footprint: { known: true, files: ["src/hot.ts"], dirs: [], areas: [] },
-      }),
+      affectedWorkIds(
+        prState,
+        {
+          kind: "pr-changed",
+          repo: "acme/a",
+          workId: "acme/a#pr-9",
+          prNumber: 9,
+          footprint: {
+            known: true,
+            files: ["src/hot.ts"],
+            dirs: [],
+            areas: [],
+          },
+        },
+        prState,
+      ),
     ).toEqual(["acme/a#p1", "acme/a#p2", "acme/a#pr-9"]);
 
     // Deadline-reached refreshes the repositories of work that is due.
@@ -425,7 +438,11 @@ describe("pure eligibility evaluator", () => {
       ],
     };
     expect(
-      affectedWorkIds(deadlineState, { kind: "deadline-reached", nowMs: NOW }),
+      affectedWorkIds(
+        deadlineState,
+        { kind: "deadline-reached", nowMs: NOW },
+        deadlineState,
+      ),
     ).toEqual(["acme/a#due", "acme/a#future"]);
   });
 

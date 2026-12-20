@@ -178,10 +178,10 @@ function listingCheck(
       why: `${pr.unresolvedThreads} review thread(s) are unresolved`,
     };
   }
-  const missing = missingListingFact(pr);
-  if (missing !== null) return { status: "unknown", why: missing };
   const moved = headMovedReason(pr, kept);
   if (moved !== null) return { status: "withdrawn", why: moved };
+  const missing = missingListingFact(pr);
+  if (missing !== null) return { status: "unknown", why: missing };
   return { status: "clear", why: "" };
 }
 

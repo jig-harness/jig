@@ -242,8 +242,6 @@ interface ChangeSeed {
   readonly workIds: readonly string[];
 }
 
-const NOTHING_CHANGED: ChangeSeed = { repos: [], workIds: [] };
-
 function everything(state: RefreshState): ChangeSeed {
   return {
     repos: state.repos.map((r) => r.repo),
@@ -266,10 +264,8 @@ function repoSeed(state: RefreshState, repo: string | undefined): ChangeSeed {
     : { repos: [repo], workIds: [] };
 }
 
-function workSeed(repo: string, workId: string | undefined): ChangeSeed {
-  return workId === undefined
-    ? NOTHING_CHANGED
-    : { repos: [repo], workIds: [workId] };
+function workSeed(repo: string, workId: string): ChangeSeed {
+  return { repos: [repo], workIds: [workId] };
 }
 
 function seedOf(state: RefreshState, event: SourceChangeEvent): ChangeSeed {
@@ -279,7 +275,7 @@ function seedOf(state: RefreshState, event: SourceChangeEvent): ChangeSeed {
     case "lease-changed":
       return workSeed(event.repo, event.workId);
     case "ci-changed":
-      return event.defaultBranch
+      return event.defaultBranch || event.workId === undefined
         ? repoSeed(state, event.repo)
         : workSeed(event.repo, event.workId);
     case "control-changed":
@@ -308,16 +304,16 @@ function couplesAllRepos(state: RefreshState): boolean {
   );
 }
 
-/** Exclusive-target keys each work item competes for, by `workId`. */
-function competingKeys(state: RefreshState): Map<string, string[]> {
-  const keys = new Map<string, string[]>(
-    state.items.map((item) => [
-      item.workId,
-      defaultExclusiveTargets(item).map(exclusiveTargetKey),
-    ]),
-  );
+/** Exclusive-target keys each work item competes for in any of the states. */
+function competingKeys(states: readonly RefreshState[]): Map<string, string[]> {
+  const keys = new Map<string, string[]>();
+  for (const item of states.flatMap((s) => s.items)) {
+    const list = keys.get(item.workId) ?? [];
+    list.push(...defaultExclusiveTargets(item).map(exclusiveTargetKey));
+    keys.set(item.workId, list);
+  }
   // An attempt or reserved effect can hold targets beyond its item's own.
-  for (const held of state.heldTargets ?? []) {
+  for (const held of states.flatMap((s) => s.heldTargets ?? [])) {
     keys.get(held.holderWorkId)?.push(exclusiveTargetKey(held.target));
   }
   return keys;
@@ -325,19 +321,20 @@ function competingKeys(state: RefreshState): Map<string, string[]> {
 
 /** The seeded repositories and every repository chained to them by a target. */
 function linkedRepos(
-  state: RefreshState,
+  states: readonly RefreshState[],
+  items: readonly WorkItemState[],
   seeded: readonly string[],
 ): Set<string> {
-  const keys = competingKeys(state);
+  const keys = competingKeys(states);
   const keysOf = (item: WorkItemState) => keys.get(item.workId) ?? [];
   const repos = new Set(seeded);
   const reached = new Set<string>();
   let size: number;
   do {
     size = repos.size;
-    const inside = state.items.filter((item) => repos.has(item.repo));
+    const inside = items.filter((item) => repos.has(item.repo));
     for (const key of inside.flatMap(keysOf)) reached.add(key);
-    for (const item of state.items) {
+    for (const item of items) {
       if (keysOf(item).some((key) => reached.has(key))) repos.add(item.repo);
     }
   } while (repos.size > size);
@@ -350,16 +347,23 @@ function linkedRepos(
  * across repositories through exclusive targets, and a displaced offer can
  * displace another in turn. So add each seeded repository's whole work, then
  * every repository holding a competitor for a target already reached, until
- * nothing changes. This can reach all work of every repository; refreshing
- * more than needed is safe, a stale offer is not.
+ * nothing changes. Links, work and coupling count from both sides of the
+ * event, since a removed item or released target is only visible before it.
+ * This can reach all work of every repository; refreshing more than needed is
+ * safe, a stale offer is not.
  */
-function expandToCompetitors(state: RefreshState, seed: ChangeSeed): string[] {
-  const affected = new Set<string>(seed.workIds);
-  if (seed.repos.length === 0) return [...affected];
-  const repos = couplesAllRepos(state)
+function expandToCompetitors(
+  states: readonly RefreshState[],
+  seeds: readonly ChangeSeed[],
+): string[] {
+  const affected = new Set<string>(seeds.flatMap((seed) => seed.workIds));
+  const seeded = seeds.flatMap((seed) => seed.repos);
+  if (seeded.length === 0) return [...affected];
+  const items = states.flatMap((s) => s.items);
+  const repos = states.some(couplesAllRepos)
     ? undefined
-    : linkedRepos(state, seed.repos);
-  for (const item of state.items) {
+    : linkedRepos(states, items, seeded);
+  for (const item of items) {
     if (repos === undefined || repos.has(item.repo)) affected.add(item.workId);
   }
   return [...affected];
@@ -367,12 +371,18 @@ function expandToCompetitors(state: RefreshState, seed: ChangeSeed): string[] {
 
 /**
  * The sorted `workId`s to re-evaluate after one source, control or deadline
- * event: a superset of the work whose offer the event can change.
+ * event: a superset of the work whose offer the event can change. `previous` is
+ * the state the last evaluation saw, `state` the one after the event.
  */
 export function affectedWorkIds(
   state: RefreshState,
   event: SourceChangeEvent,
+  previous: RefreshState,
 ): string[] {
-  const ids = expandToCompetitors(state, seedOf(state, event));
+  const states = [previous, state];
+  const ids = expandToCompetitors(
+    states,
+    states.map((s) => seedOf(s, event)),
+  );
   return ids.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }

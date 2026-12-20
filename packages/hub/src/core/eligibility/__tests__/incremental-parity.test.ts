@@ -53,6 +53,16 @@ function footprint(r: Random): Footprint {
   return { known: true, files: [file], dirs: [], areas: [] };
 }
 
+/** A target any repository can list, linking their work. */
+function assignment(r: Random) {
+  return {
+    kind: "tracker-assignment" as const,
+    sourceInstanceId: "x",
+    workspaceId: "x",
+    itemId: r.pick(["k1", "k2", "k3"]),
+  };
+}
+
 function buildRepo(r: Random, repo: string, mode: Mode): Repo {
   return {
     repo,
@@ -70,7 +80,7 @@ function buildRepo(r: Random, repo: string, mode: Mode): Repo {
             enabled: true,
             maxItems: 3,
             pointBudget: 6,
-            sizePoints: { S: 1 },
+            sizePoints: { s: 1 },
           },
         }
       : {}),
@@ -109,14 +119,7 @@ function buildItem(r: Random, repo: string, i: number, count: number): Item {
     // Shared across repositories, so competitors chain from one to the next.
     ...(pickup && r.chance(0.3)
       ? {
-          exclusiveTargets: [
-            {
-              kind: "tracker-assignment" as const,
-              sourceInstanceId: "x",
-              workspaceId: "x",
-              itemId: r.pick(["k1", "k2", "k3"]),
-            },
-          ],
+          exclusiveTargets: [assignment(r)],
         }
       : {}),
   };
@@ -182,7 +185,7 @@ function step(s: State, r: Random): SourceChangeEvent {
   const lease = { kind: "lease-changed", repo, workId } as const;
   const tracker = { kind: "tracker-changed", repo, workId, itemId } as const;
   const control = { kind: "control-changed", repo } as const;
-  switch (r.int(14)) {
+  switch (r.int(17)) {
     case 0:
       item.state = r.pick(["ready", "waiting", "done"] as const);
       return tracker;
@@ -273,6 +276,23 @@ function step(s: State, r: Random): SourceChangeEvent {
             ];
       return lease;
     }
+    case 13:
+      // The tracker moved the item to another target: the old link is gone.
+      item.exclusiveTargets = r.chance(0.5) ? [] : [assignment(r)];
+      return tracker;
+    case 14:
+      if (s.items.length > 1) s.items = s.items.filter((x) => x !== item);
+      return tracker;
+    case 15: {
+      // A reserved effect holds or releases a target its item does not list.
+      const held = s.heldTargets ?? [];
+      const others = held.filter((h) => h.holderWorkId !== workId);
+      s.heldTargets =
+        others.length < held.length
+          ? others
+          : [...others, { target: assignment(r), holderWorkId: workId }];
+      return lease;
+    }
     default:
       s.nowMs += 50_000;
       return { kind: "deadline-reached", nowMs: s.nowMs };
@@ -297,10 +317,11 @@ function replay(seed: number, mode: Mode): string | undefined {
   let cache = view(s);
   const events: SourceChangeEvent[] = [];
   for (let i = 0; i < STEPS; i++) {
+    const previous = structuredClone(s);
     const event = step(s, r);
     events.push(event);
     const full = view(s);
-    const affected = new Set(affectedWorkIds(s, event));
+    const affected = new Set(affectedWorkIds(s, event, previous));
     for (const [id, offer] of full) {
       if (!affected.has(id) && cache.get(id) !== offer) {
         return `${mode}, seed ${seed}: ${id} cached ${cache.get(id)}, full ${offer}, events ${JSON.stringify(events)}`;

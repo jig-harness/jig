@@ -296,12 +296,16 @@ function replayWithEvaluator(scenario: ParityCase) {
           carriedHolds.delete(workId);
         }
         // Verify targeted refresh identifies the changed item.
-        const touched = affectedWorkIds(buildInput(nowMs), {
-          kind: "tracker-changed",
-          repo: event.target,
-          workId,
-          itemId: event.item,
-        });
+        const touched = affectedWorkIds(
+          buildInput(nowMs),
+          {
+            kind: "tracker-changed",
+            repo: event.target,
+            workId,
+            itemId: event.item,
+          },
+          buildInput(nowMs),
+        );
         expect(touched).toContain(workId);
         break;
       }
