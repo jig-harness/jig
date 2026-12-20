@@ -22,6 +22,8 @@ interface StatedEvents {
   readonly rows: ReturnType<typeof sql>;
   /** A JSON array of `[entity, revision]`. */
   readonly stated: string;
+  /** A JSON array of `[event_id, revision]`, as confirmed reads keep them. */
+  readonly confirmed: string;
 }
 
 /** Leaves out the retained rows a trusted read said nothing of, though it
@@ -37,13 +39,24 @@ export function statedHistory(input: HistoryInput): StatedEvents {
       ? [input.observation.namespace ?? null, input.observation.itemId]
       : [input.observation.prNumber];
   const prefix = canonicalJson(subject).slice(0, -1);
+  const events = historyOf(input)?.events ?? [];
+  const target =
+    input.kind === "tracker"
+      ? canonicalJson(subject)
+      : canonicalJson(["pull", input.observation.prNumber]);
   return {
     family:
       input.kind === "tracker" ? "connector-history" : "connector-approval",
     rows: sql`e.entity>=${`${prefix},`} AND e.entity<${`${prefix}-`}`,
     stated: canonicalJson(
-      (historyOf(input)?.events ?? []).map(({ eventId, revision }) => [
+      events.map(({ eventId, revision }) => [
         canonicalJson([...subject, eventId]),
+        revision,
+      ]),
+    ),
+    confirmed: canonicalJson(
+      events.map(({ eventId, revision }) => [
+        canonicalJson([target, eventId]),
         revision,
       ]),
     ),
@@ -61,6 +74,7 @@ export function statedMerge(target: string, input: HistoryInput): StatedEvents {
         ? [[canonicalJson([target, landed.eventId]), landed.revision]]
         : [],
     ),
+    confirmed: "[]",
   };
 }
 
@@ -177,8 +191,8 @@ function settleDisputes(
     settle(tx, recorded, "merge", statedMerge(target, input));
 }
 
-/** Open or settle what a trusted read shows of its target, and say whether the
- * history is still disputed. A read that contradicts an event kept from an
+/** Open or settle what a trusted read shows of its target, and say whether
+ * either dispute stays open. A read that contradicts an event kept from an
  * earlier one opens a dispute itself, so that a later read which cannot answer
  * for the whole history does not pass for agreement. */
 export function reconcileDisputes(
@@ -192,5 +206,5 @@ export function reconcileDisputes(
   restate(tx, partition, statedMerge(target, input));
   if (contradicted) openDispute(tx, recorded, "history");
   settleDisputes(tx, recorded, input, contradicted);
-  return isOpen(tx, partition, disputeEntity(input.kind, target, "history"));
+  return isDisputed(tx, partition, input.kind, target);
 }

@@ -351,6 +351,147 @@ test("two merges of one pull stay disputed until the source names one", () => {
   expect(disputes(f)).toEqual([...unmerged, [MERGE, "open"]]);
 });
 
+test("a merge dispute keeps a trusted read's approval unknown until settled", () => {
+  const landed = (eventId: string) => ({
+    eventId,
+    revision: 1,
+    occurredAtMs: 900,
+    beforeSha: pullFacts.baseSha,
+    afterSha: pullFacts.headSha,
+  });
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const merged = (eventId: string, sourceRevision: number) =>
+    pullHint({ state: "merged", landed: landed(eventId) }, sourceRevision);
+  reported(store, merged("first", 1));
+  reported(store, merged("second", 2));
+  expect(disputes(f)).toEqual([[MERGE, "open"]]);
+  // A complete read that leaves the merge unstated settles nothing.
+  readNow(store, pull, [
+    pullRead({ state: "merged", approvalEvidence: approvedBy(["one"]) }),
+  ]);
+  expect(disputes(f)).toEqual([[MERGE, "open"]]);
+  expect(item(store, pull)).toMatchObject({
+    historyCoverage: "unknown",
+    approval: { coverage: "unknown", expiresAtMs: null },
+  });
+  expect(emitted(store, 2_000)).toEqual(stale);
+  readNow(store, pull, [
+    pullRead({
+      state: "merged",
+      landed: landed("second"),
+      approvalEvidence: approvedBy(["one"]),
+    }),
+  ]);
+  expect(disputes(f)).toEqual([
+    [MERGE, "open"],
+    [MERGE, "settled"],
+  ]);
+  expect(item(store, pull)).toMatchObject({
+    historyCoverage: "complete",
+    approval: { decision: "approved", coverage: "complete" },
+  });
+  expect(emitted(store, 2_000).ok).toBe(true);
+});
+
+test("a complete report cannot omit an event only a trusted read confirmed", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  readNow(store, pull, [
+    pullRead({ approvalEvidence: approvedBy(["one", "two"]) }),
+  ]);
+  reported(store, approvalHint(["one"], 2));
+  expect(disputes(f)).toEqual([[HISTORY, "open"]]);
+  // Sending the omitted event again does not settle the dispute.
+  reported(store, approvalHint(["one", "two"], 3));
+  expect(disputes(f)).toEqual([[HISTORY, "open"]]);
+  // A whole read that leaves the confirmed event out still confirms nothing.
+  readNow(store, pull, [pullRead({ approvalEvidence: approvedBy(["one"]) })]);
+  expect(item(store, pull)).toMatchObject({
+    historyCoverage: "unknown",
+    approval: { coverage: "unknown", expiresAtMs: null },
+  });
+  expect(emitted(store, 2_000)).toEqual(stale);
+  readNow(store, pull, [
+    pullRead({ approvalEvidence: approvedBy(["one", "two"]) }),
+  ]);
+  expect(disputes(f)).toEqual([
+    [HISTORY, "open"],
+    [HISTORY, "settled"],
+  ]);
+  expect(item(store, pull)).toMatchObject({
+    historyCoverage: "complete",
+    approval: { decision: "approved", coverage: "complete" },
+  });
+  expect(emitted(store, 2_000).ok).toBe(true);
+});
+
+test("a report that regresses a read's confirmed event revision is disputed", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const revised = (revision: number) => ({
+    ...approvedBy(["one"]),
+    events: approvedBy(["one"]).events.map((event) => ({
+      ...event,
+      revision,
+    })),
+  });
+  readNow(store, pull, [pullRead({ approvalEvidence: revised(2) })]);
+  reported(store, approvalHint(["one"], 2));
+  expect(disputes(f)).toEqual([[HISTORY, "open"]]);
+});
+
+test("a complete issue report cannot omit an event only a trusted read confirmed", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const workflow = {
+    eventKind: "workflow" as const,
+    eventId: "started",
+    revision: 1,
+    occurredAtMs: 800,
+    state: "Todo" as const,
+  };
+  const scope = (eventId: string) => ({
+    eventKind: "scope" as const,
+    eventId,
+    revision: 1,
+    occurredAtMs: 900,
+    criteriaDigest: REQUIREMENTS,
+    requiredPulls: [],
+  });
+  const history = (
+    events: readonly (typeof workflow | ReturnType<typeof scope>)[],
+  ) => ({ coverage: "complete" as const, events: [...events] });
+  readNow(store, issue, [
+    issueRead({
+      deliveryHistory: history([workflow, scope("one"), scope("two")]),
+    }),
+  ]);
+  reported(
+    store,
+    issueHint({ deliveryHistory: history([workflow, scope("one")]) }, 2),
+  );
+  expect(disputes(f).map(([, status]: readonly unknown[]) => status)).toEqual([
+    "open",
+  ]);
+  expect(
+    report(
+      store,
+      issueHint({ deliveryHistory: history([scope("one"), scope("two")]) }, 3),
+    ),
+  ).toMatchObject({ ok: false });
+  readNow(store, issue, [
+    issueRead({ deliveryHistory: history([workflow, scope("one")]) }),
+  ]);
+  expect(item(store, issue).historyCoverage).toBe("unknown");
+  readNow(store, issue, [
+    issueRead({
+      deliveryHistory: history([workflow, scope("one"), scope("two")]),
+    }),
+  ]);
+  expect(item(store, issue).historyCoverage).toBe("complete");
+});
+
 test("a review claimed again after the source left it out counts again", () => {
   using f = fixture();
   using store = openHubStorage(f.config);

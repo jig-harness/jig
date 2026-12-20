@@ -20,16 +20,18 @@ import type { SourceObservation } from "./source.ts";
 
 type HistoryCheck = "consistent" | "missing-transition" | "disputed";
 
-/** Compare a report with the retained events the source has not since failed
- * to bear out. */
+/** Compare a report with the retained events: connector claims the source has
+ * not since failed to bear out, and events confirmed by trusted reads. */
 function compareHistory(
   tx: Queries,
   p: string,
+  target: string,
   input: HistoryInput,
 ): HistoryCheck {
   const history = historyOf(input);
   if (!history) return "consistent";
-  const { family, rows, stated } = statedHistory(input);
+  const { family, rows, stated, confirmed } = statedHistory(input);
+  const source = `${input.kind}-history`;
   if (history.coverage === "complete") {
     const omitted = first<{ workflow: bigint }>(
       tx,
@@ -39,8 +41,18 @@ function compareHistory(
   AND e.entity NOT IN (SELECT json_extract(value,'$[0]') FROM json_each(${stated}))
   AND ${borneOut} HAVING COUNT(*)>0`,
     );
-    if (omitted)
-      return omitted.workflow === 1n ? "missing-transition" : "disputed";
+    const confirmedOmitted = first<{ workflow: bigint }>(
+      tx,
+      sql`
+  SELECT MAX(CASE WHEN json_extract(o.details,'$.event.eventKind')='workflow' THEN 1 ELSE 0 END) AS workflow
+  FROM observation AS o WHERE o.p=${p} AND o.binding=${target} AND o.source=${source}
+  AND o.event_id NOT IN (SELECT json_extract(value,'$[0]') FROM json_each(${confirmed}))
+  HAVING COUNT(*)>0`,
+    );
+    if (omitted || confirmedOmitted)
+      return omitted?.workflow === 1n || confirmedOmitted?.workflow === 1n
+        ? "missing-transition"
+        : "disputed";
   }
   const regression = first(
     tx,
@@ -50,7 +62,17 @@ function compareHistory(
  WHERE e.p=${p} AND e.family=${family} AND e.entity=json_extract(item.value,'$[0]')
  AND e.revision>json_extract(item.value,'$[1]') AND ${borneOut}) LIMIT 1`,
   );
-  return regression ? "disputed" : "consistent";
+  if (regression) return "disputed";
+  const confirmedRegression = first(
+    tx,
+    sql`
+ SELECT 1 FROM json_each(${confirmed}) AS item
+ WHERE EXISTS (SELECT 1 FROM observation AS o
+ WHERE o.p=${p} AND o.binding=${target} AND o.source=${source}
+ AND o.event_id=json_extract(item.value,'$[0]')
+ AND json_extract(o.details,'$.event.revision')>json_extract(item.value,'$[1]') LIMIT 1)`,
+  );
+  return confirmedRegression ? "disputed" : "consistent";
 }
 
 // A pull has one merge. Keep distinct claims for reconciliation, but never
@@ -110,7 +132,7 @@ export function checkHistory(
   if (input.kind === "ci")
     return { effective: input, record: (_newest: boolean) => undefined };
   const merge = mergeClaim(tx, partition, target, input);
-  const check = compareHistory(tx, partition, input);
+  const check = compareHistory(tx, partition, target, input);
   const disputed = merge?.disputed || check === "disputed";
   const effective: SourceObservation =
     disputed || isDisputed(tx, partition, input.kind, target)
