@@ -57,21 +57,30 @@ async function readListing(f: {
     ["remote", "add", "origin", "https://github.com/o/r.git"],
   ])
     expectSpawnExit(Bun.spawnSync(["git", ...args], { cwd: dir }), 0, "git");
+  // A shell script, not a Bun program: it starts at almost no cost, so a busy
+  // machine cannot spend the listing's bound before one page is read.
+  const delay = (f.delayMs / 1000).toFixed(3);
   writeFakeProgram(
     join(dir, "gh"),
-    `#!/usr/bin/env bun
-    const route = process.argv.slice(2).find((a) => a.includes("check-runs"));
-    if (route === undefined) {
-      console.log(JSON.stringify({ login: "someone", id: 1 }));
-      process.exit(0);
-    }
-    const page = Number(new URL(route, "https://api.github.com/").searchParams.get("page") ?? "1");
-    if (page === ${f.hangAt ?? -1}) await Bun.sleep(30_000);
-    await Bun.sleep(${f.delayMs});
-    const next = page < ${f.pages} ? 'Link: <${API}?per_page=100&page=' + (page + 1) + '>; rel="next"\\n' : "";
-    const runs = [{ id: page, name: "check-" + page, status: "completed", conclusion: "success" }];
-    process.stdout.write("HTTP/2.0 200 OK\\n" + next + "\\n" + JSON.stringify({ total_count: ${f.pages}, check_runs: runs }));
-    `,
+    `#!/bin/sh
+route=""
+for arg in "$@"; do
+  case "$arg" in *check-runs*) route="$arg" ;; esac
+done
+if [ -z "$route" ]; then
+  echo '{"login":"someone","id":1}'
+  exit 0
+fi
+page=$(printf '%s' "$route" | sed -n 's/.*[?&]page=\\([0-9][0-9]*\\).*/\\1/p')
+page=\${page:-1}
+if [ "$page" = "${f.hangAt ?? -1}" ]; then exec sleep 30; fi
+sleep ${delay}
+echo "HTTP/2.0 200 OK"
+if [ "$page" -lt ${f.pages} ]; then
+  echo "Link: <${API}?per_page=100&page=$((page + 1))>; rel=\\"next\\""
+fi
+printf '\\n{"total_count":${f.pages},"check_runs":[{"id":%s,"name":"check-%s","status":"completed","conclusion":"success"}]}' "$page" "$page"
+`,
   );
   const source = join(dir, "read.ts");
   writeFileSync(

@@ -130,12 +130,16 @@ export function declare(forge: Forge, mode: "managed" | "unmanaged"): void {
   forge.answers.set(RECORD_PATH, fileAnswer(modeRecord(mode)));
 }
 
-/** A program that runs the suite's agent with `dir` as its place for the plan and the log. */
+/**
+ * A program that runs the suite's agent with `dir` as its place for the plan
+ * and the log. It writes its process id down before anything else, so that an
+ * agent stopped before its own program logged a line is still found.
+ */
 function writeAgent(dir: string): string {
   const program = join(dir, "agent");
   writeFileSync(
     program,
-    `#!/bin/sh\nexec '${process.execPath}' --no-env-file --config=/dev/null '${AGENT_PROGRAM}' '${dir}' "$@"\n`,
+    `#!/bin/sh\necho "$$" >> '${join(dir, "pids")}'\nexec '${process.execPath}' --no-env-file --config=/dev/null '${AGENT_PROGRAM}' '${dir}' "$@"\n`,
   );
   chmodSync(program, 0o755);
   return program;
