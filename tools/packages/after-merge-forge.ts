@@ -111,7 +111,8 @@ export function openTracker(forge: Forge, repo: string) {
   return Object.assign(state, {
     open: (number: number) => open(number, "Sample issue", "Say more."),
     merge(number: number, how: "merge" | "squash") {
-      const sha = forge.merge(pullOf(number)?.head ?? "", how);
+      const pull = pullOf(number);
+      const sha = forge.merge(pull?.head ?? "", how, pull?.base);
       ends.set(number, { state: "MERGED", sha, at: now() });
       return sha;
     },
@@ -131,6 +132,7 @@ export function openTracker(forge: Forge, repo: string) {
         isDraft: true,
         headRefOid: forge.head(pull.head),
         baseRefOid: forge.baseSha,
+        baseRefName: pull.base,
         mergeable: "UNKNOWN",
         mergeCommit: end?.state === "MERGED" ? { oid: end.sha } : null,
       };

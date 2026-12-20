@@ -120,6 +120,15 @@ export function githubApi(api: string, repo: string, token: () => string) {
 export function githubForge(api: string, repo: string, token: () => string) {
   const { ask, readable } = githubApi(api, repo, token);
 
+  function matches(shown: ShownPull, branch: string, baseBranch: string) {
+    const { pullRequest } = shown;
+    return (
+      pullRequest.headBranch === branch &&
+      pullRequest.baseBranch === baseBranch &&
+      pullRequest.repo === repo
+    );
+  }
+
   async function find({ branch, baseBranch }: PullRequest) {
     const query = new URLSearchParams({
       state: "all",
@@ -131,11 +140,7 @@ export function githubForge(api: string, repo: string, token: () => string) {
     if (!Array.isArray(pulls)) throw new Unanswered("GitHub sent no list");
     return pulls
       .map(shownPull)
-      .find(
-        (shown) =>
-          shown?.pullRequest.headBranch === branch &&
-          shown.pullRequest.repo === repo,
-      );
+      .find((shown) => shown && matches(shown, branch, baseBranch));
   }
 
   return {
@@ -151,6 +156,20 @@ export function githubForge(api: string, repo: string, token: () => string) {
           `GitHub answers for another repository than ${repo}`,
         );
       return branch;
+    },
+
+    /** Recheck a repair's pull before preparing any writes. */
+    async requireBase(prNumber: number, branch: string, baseBranch: string) {
+      const shown = shownPull(readable(await ask(`/pulls/${prNumber}`)));
+      if (
+        !shown ||
+        shown.number !== prNumber ||
+        !matches(shown, branch, baseBranch)
+      )
+        throw new PublicationProblem(
+          "person",
+          "The pull request no longer uses the recorded base and head branches",
+        );
     },
 
     /** The pull request of this branch, whatever its state. */
@@ -170,7 +189,8 @@ export function githubForge(api: string, repo: string, token: () => string) {
         maintainer_can_modify: false,
       });
       const shown = status === 201 ? shownPull(body) : undefined;
-      if (shown) return { kind: "open", shown };
+      if (shown && matches(shown, pull.branch, pull.baseBranch))
+        return { kind: "open", shown };
       if (status >= 400 && status < 500 && status !== 408)
         return { kind: "refused", status };
       throw new Unanswered(`GitHub answered ${status} to the pull request`);

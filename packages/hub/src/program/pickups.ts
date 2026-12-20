@@ -4,7 +4,7 @@
 // others waits. Nothing else starts an evaluation.
 import type { HubClock } from "../core/clock.ts";
 import { evaluateEligibility } from "../core/eligibility/index.ts";
-import type { GithubRepository } from "../intake/index.ts";
+import type { GithubRepository, ManagedBase } from "../intake/index.ts";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import type { PickupWork, RecoveredHubStorage } from "../storage/index.ts";
 import {
@@ -114,14 +114,20 @@ export function createPickups(options: PickupOptions) {
   }
 
   async function readBases(wanted: ReadonlySet<string>, signal: AbortSignal) {
-    const bases = new Map<GithubRepository, string>();
+    const bases = new Map<GithubRepository, ManagedBase | string>();
     for (const repository of repositories) {
       if (!wanted.has(repoName(repository))) continue;
       const base = await source.reader.base(
         repository,
         AbortSignal.any([signal, AbortSignal.timeout(READ_MS)]),
       );
-      if (base.ok) bases.set(repository, base.value);
+      bases.set(
+        repository,
+        base.ok
+          ? base.value
+          : (base.failure.cause ??
+              "The Hub could not read the managed base branch."),
+      );
     }
     return bases;
   }
@@ -137,17 +143,20 @@ export function createPickups(options: PickupOptions) {
     const issues = new Map(work.issues.map((issue) => [issue.workId, issue]));
     const offered: string[] = [];
     const waiting = [...result.waiting];
+    const baseRefusals = new Map<string, string>();
     let failed = false;
     for (const offer of result.offers) {
       const { workId, target } = offer;
       const issue = issues.get(workId);
       if (!host || !issue || target.targetKind !== "pickup") continue;
-      if (target.baseSha === UNREAD_BASE) {
+      const { repository, number, ...own } = names.resolve(issue.item.item);
+      const base = answers.bases.get(repository);
+      if (typeof base !== "object" || target.baseSha === UNREAD_BASE) {
         waiting.push(withoutBase(offer));
+        if (typeof base === "string") baseRefusals.set(workId, base);
         failed = true;
         continue;
       }
-      const { repository, number, ...own } = names.resolve(issue.item.item);
       const wait = result.nextWaits[workId];
       const { ok } = await inTurn(() =>
         storage.offerWork({
@@ -156,7 +165,7 @@ export function createPickups(options: PickupOptions) {
             watermark: issue.watermark,
             repo: repoName(repository),
             number,
-            baseSha: target.baseSha,
+            ...base,
           }),
           evaluated: {
             generation: issue.evaluation,
@@ -170,7 +179,14 @@ export function createPickups(options: PickupOptions) {
     const kept = waiting.flatMap((item) => {
       const issue = issues.get(item.workId);
       return issue
-        ? [keptPickup(issue, item, result.nextWaits[item.workId])]
+        ? [
+            keptPickup(
+              issue,
+              item,
+              result.nextWaits[item.workId],
+              baseRefusals.get(item.workId),
+            ),
+          ]
         : [];
     });
     const stored = await storage.keepPickups(kept, offered);

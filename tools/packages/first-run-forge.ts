@@ -124,6 +124,15 @@ export function openForge(root: string, repo: string, token: string) {
       path.slice(`/repos/${repo}`.length),
     );
     if (told) return told;
+    const number =
+      path.startsWith(`/repos/${repo}/pulls/`) &&
+      Number(path.split("/").at(-1));
+    if (number) {
+      const pull = state.pulls.find((pull) => pull.number === number);
+      return pull
+        ? Response.json(shown(pull))
+        : Response.json({}, { status: 404 });
+    }
     if (path !== `/repos/${repo}/pulls`)
       return Response.json({}, { status: 404 });
     if (request.method === "GET") {
@@ -183,6 +192,14 @@ export function openForge(root: string, repo: string, token: string) {
       git(own, "checkout", "--quiet", "--", "README.md");
       return patch;
     },
+    fork(branch: string, text: string) {
+      const own = at("main");
+      writeFileSync(join(own, "README.md"), text);
+      git(own, "add", "README.md");
+      git(own, "commit", "--quiet", "-m", "integration base");
+      git(own, "push", "--quiet", "origin", `HEAD:refs/heads/${branch}`);
+      return git(own, "rev-parse", "HEAD");
+    },
     /** Somebody else's commit on a branch. Nobody is told of it. */
     commit(branch: string, text: string, path = "NOTES.md") {
       const own = at(branch);
@@ -194,8 +211,8 @@ export function openForge(root: string, repo: string, token: string) {
       return git(own, "rev-parse", "HEAD");
     },
     /** A person merges a branch, as GitHub's two buttons do. */
-    merge(branch: string, how: "merge" | "squash") {
-      const own = at("main");
+    merge(branch: string, how: "merge" | "squash", base = "main") {
+      const own = at(base);
       const from = `origin/${branch}`;
       if (how === "merge")
         git(own, "merge", "--quiet", "--no-ff", "-m", `Merge ${branch}`, from);
@@ -203,7 +220,7 @@ export function openForge(root: string, repo: string, token: string) {
         git(own, "merge", "--quiet", "--squash", from);
         git(own, "commit", "--quiet", "-m", `All of ${branch}`);
       }
-      git(own, "push", "--quiet", "origin", "HEAD:refs/heads/main");
+      git(own, "push", "--quiet", "origin", `HEAD:refs/heads/${base}`);
       return git(own, "rev-parse", "HEAD");
     },
     /** And takes a squashed one back. */
