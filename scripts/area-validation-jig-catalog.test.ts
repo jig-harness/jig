@@ -55,7 +55,7 @@ test.each([
     expect(plan.areas).not.toContain("website");
     expect(plan.areas).not.toContain("tools-procedures");
     // Every test leg is narrowed to the packages' own test directories and
-    // tools/design's contract check, plus the test files the walk reaches (a
+    // the contract and model checks in tools/, plus the test files the walk reaches (a
     // test spelling the file's full path).
     const reached = testReach([file], tracked, cachedReader).tests.map(
       (test) => `./${test}`,
@@ -67,7 +67,7 @@ test.each([
         if (path?.endsWith("/") === false) expect(reached).toContain(path);
         else
           expect(path).toMatch(
-            /^\.\/(?:packages|tools\/packages|tools\/design)\//,
+            /^\.\/(?:packages|tools\/packages|tools\/design|tools\/formal)\//,
           );
       }
   },

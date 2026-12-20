@@ -59,6 +59,12 @@ here reaches every repository at once.
   `JIG_UPGRADE_SCHEDULED`) must keep their meaning—read
   [CONTRIBUTING.md § Plugin runtime and launcher contract](../CONTRIBUTING.md#plugin-runtime-and-launcher-contract)
   before changing `runtime/`, `jig.ts` or `gc/`.
+- **The standalone harness**, a separately installed `jig`, starts only through
+  `runtime/standalone-harness.ts`, which refuses (exit 4) what it cannot
+  verify. It imports only `node:` and small `shared/` modules and never
+  searches `PATH`, uses a shell or downloads
+  ([formats](RECORDS.md#the-standalone-harness-installation)). `launcher.ts` is
+  the other launcher.
 - **Failures are values; a throw is a defect**
   ([ADR-0012](../docs/adr/ADR-0012-failures-as-values.md)). Domain code
   returns an `Outcome` (`shared/outcome.ts`) with a stable `code` and a
