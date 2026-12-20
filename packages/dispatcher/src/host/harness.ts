@@ -7,7 +7,10 @@ import {
   type CiProposedReply,
   type CiRepairOrder,
   isCiProposedReply,
+  type FollowupExecuteOrder,
+  type FollowupProposedReply,
   isErrorEnvelope,
+  isFollowupProposedReply,
   isHarnessHandshakeReply,
   isPickupProposedReply,
   isReviewProposedReply,
@@ -42,10 +45,17 @@ export interface HarnessRelease {
 
 /** The orders this host gives. */
 export type Order = Pick<
-  PickupExecuteOrder | ReviewRespondOrder | CiRepairOrder,
+  | PickupExecuteOrder
+  | ReviewRespondOrder
+  | CiRepairOrder
+  | FollowupExecuteOrder,
   "kind" | "payload"
 >;
-export type Workflow = "pickup" | "review.respond" | "ci.repair";
+export type Workflow =
+  | "pickup"
+  | "review.respond"
+  | "ci.repair"
+  | "followup.execute";
 type Attempted = Pick<Order["payload"], "workId" | "attempt">;
 export type CancelReason = WorkerCancelNotice["payload"]["reason"];
 export type Delivery = Order["payload"]["snapshot"];
@@ -53,6 +63,7 @@ export type Proposal = (
   | PickupProposedReply
   | ReviewProposedReply
   | CiProposedReply
+  | FollowupProposedReply
 )["payload"];
 
 /** What came of an order. */
@@ -154,7 +165,8 @@ export async function startHarness(
   const isProposal = (frame: unknown, { kind }: Order) =>
     (kind === "pickup.execute" && isPickupProposedReply(frame)) ||
     (kind === "review.respond" && isReviewProposedReply(frame)) ||
-    (kind === "ci.repair" && isCiProposedReply(frame));
+    (kind === "ci.repair" && isCiProposedReply(frame)) ||
+    (kind === "followup.execute" && isFollowupProposedReply(frame));
 
   /** Answer the harness's question for what the snapshot says now. */
   async function refreshed(

@@ -229,7 +229,8 @@ function recordRequest(
   tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments,disposition)
     VALUES ('work',${requestId},${workId},${action},${request.principalId},${request.requestRevision},${body},NULL)`);
   tx.run(
-    sql`UPDATE offer SET status='invalidated' WHERE p='work' AND work_id=${workId} AND status='pending'`,
+    sql`UPDATE offer SET status='invalidated' WHERE p='work' AND status='pending'
+      AND (work_id=${workId} OR json_extract(payload,'$.followup.issue')=${workId})`,
   );
   tx.run(sql`UPDATE work_order SET evaluation=evaluation+1,next_due=${nowMs}
     WHERE p='work' AND work_id=${workId}`);
