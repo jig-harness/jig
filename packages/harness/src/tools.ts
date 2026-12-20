@@ -10,6 +10,7 @@ import {
   antigravityUsage,
   isAntigravityOrchestrator,
 } from "./antigravity.ts";
+import { MODEL_PORT } from "./model-gateway.ts";
 import { type Parsed, parseJson, whole, type Fields, fields } from "./shape.ts";
 
 /** What one model used, as the tool reported it. */
@@ -49,8 +50,10 @@ interface SkillLaunch {
 type Managed =
   | {
       readonly on: "isolation";
-      /** The variables of `account` that sign the tool in; one of them is needed. */
+      /** The variables of `account` that sign the tool in, one of them needed; none when the harness adds the sign-in outside. */
       readonly signIn: readonly string[];
+      /** Programs the tool starts and cannot work without, in its program's own directory. */
+      readonly helpers?: readonly string[];
       /** Settings every run gets as variables. */
       readonly settings: Readonly<Record<string, string>>;
     }
@@ -76,6 +79,8 @@ interface Tool {
     dirs: readonly string[],
     env: Readonly<Record<string, string | undefined>>,
   ) => readonly string[];
+  /** The status the model's service refused the run with, where the tool's output says one. */
+  readonly refusedWith?: (stdout: string) => number | undefined;
   /** The tokens used, read from the tool's output; undefined when it says none. */
   readonly usage: (
     stdout: string,
@@ -154,6 +159,9 @@ function claudeFiles(
   ];
 }
 
+/** The model as Codex is told of it: the address inside the isolation, which asks for no sign-in. */
+const CODEX_PROVIDER = `model_providers.jig={name="jig",base_url="http://127.0.0.1:${MODEL_PORT}",wire_api="responses"}`;
+
 const TABLE = {
   "claude-code": {
     provider: "anthropic",
@@ -215,6 +223,12 @@ const TABLE = {
         join(dir, ".claude", "settings.local.json"),
       ]),
     ],
+    refusedWith: (stdout) =>
+      lastLine(stdout, (line) =>
+        line.type === "result"
+          ? held(tokens(line.api_error_status, "status"))
+          : undefined,
+      ),
     usage: (stdout, model) =>
       lastLine(stdout, (line) => {
         if (line.type !== "result") return undefined;
@@ -233,16 +247,16 @@ const TABLE = {
   codex: {
     provider: "openai",
     models: /^(?:gpt-|o[0-9]|codex-)[a-z0-9.-]{0,64}$/,
-    account: [
-      "CODEX_HOME",
-      "CODEX_API_KEY",
-      "OPENAI_API_KEY",
-      "OPENAI_BASE_URL",
-    ],
+    // Nothing: the harness adds the sign-in outside (codex-gateway.ts). A
+    // ChatGPT account opens more than its model, so the agent never has it.
+    account: [],
     managed: {
-      on: "nothing",
-      reason:
-        "there is no supported installation binding for it in this release; managed Codex follows after hub-1.0",
+      on: "isolation",
+      signIn: [],
+      // Codex starts its commands through the first, and without it ends as
+      // if all went well.
+      helpers: ["codex-code-mode-host", "codex-exec-server"],
+      settings: {},
     },
     // No `skill`: Codex takes no plugin folder for one run, so it could
     // follow another installed copy of the skill, or none.
@@ -250,14 +264,25 @@ const TABLE = {
     // checkout's own configuration only when the host's says it is trusted,
     // so without the host's the checkout's does not apply either. An MCP
     // table given with `-c` would be added to theirs and remove nothing.
+    // The checkout's instructions and skills are left out too: of a pull
+    // request's head they are not the repository owner's word, and the prompt
+    // says which to read. Codex's own sandbox needs a namespace inside the isolation, which
+    // allows none, so the isolation is the boundary and that sandbox is off.
     order: (launch) => [
       "exec",
       "--json",
       "--ephemeral",
       "--ignore-user-config",
       "--ignore-rules",
-      "--sandbox",
-      "workspace-write",
+      // A release that no longer knows one of the settings below must not run
+      // without it.
+      "--strict-config",
+      "--dangerously-bypass-approvals-and-sandbox",
+      ...["--disable", "apps", "--disable", "plugins"],
+      ...["-c", "project_doc_max_bytes=0"],
+      ...["-c", "skills.include_instructions=false"],
+      ...["-c", 'web_search="disabled"'],
+      ...["-c", 'model_provider="jig"', "-c", CODEX_PROVIDER],
       "--cd",
       launch.workspace,
       "--add-dir",

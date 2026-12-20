@@ -80,6 +80,7 @@ LICENSE
 ISC
 # vendor/product names
 PyYAML
+ChatGPT
 MySQL
 MariaDB
 FastAPI

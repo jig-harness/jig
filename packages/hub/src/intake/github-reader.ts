@@ -21,10 +21,12 @@ import {
   ISSUE_QUERY,
   ISSUES_QUERY,
   OPEN_ISSUES_QUERY,
+  OPEN_PULLS_QUERY,
   PULL_QUERY,
   PULL_COMPARISON_QUERY,
   PULL_READINESS_QUERY,
   PULLS_QUERY,
+  REPAIR_ISSUES_QUERY,
 } from "./github-queries.ts";
 import {
   againstBaseTip,
@@ -504,12 +506,26 @@ const LISTS = {
   issues: { operation: "JigIssues", query: ISSUES_QUERY, field: "issues" },
 } as const;
 
+const OPEN_LISTS = {
+  pulls: {
+    operation: "JigOpenPulls",
+    query: OPEN_PULLS_QUERY,
+    field: "pullRequests",
+  },
+  issues: {
+    operation: "JigRepairIssues",
+    query: REPAIR_ISSUES_QUERY,
+    field: "issues",
+  },
+} as const;
+
 async function listItems(
   { pages, repository }: Session,
   kind: InventoryScope["kind"],
   cursor: string | null,
+  openOnly = false,
 ): Promise<ReadOutcome<InventoryAnswer>> {
-  const { operation, query, field } = LISTS[kind];
+  const { operation, query, field } = (openOnly ? OPEN_LISTS : LISTS)[kind];
   const variables = { ...address(repository), cursor };
   const answer = await pages.page({ operation, query, variables });
   if (!answer.ok) return answer;
@@ -722,10 +738,15 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
         : unread("outside-scope");
     },
     base: (repository, signal) => readBase(open(repository, signal)),
-    async list(partition, scope, cursor, signal) {
+    async list(partition, scope, cursor, signal, openOnly) {
       const repository = repositoryOf(partition, scopeNamespace(scope));
       return repository
-        ? await listItems(open(repository, signal), scope.kind, cursor)
+        ? await listItems(
+            open(repository, signal),
+            scope.kind,
+            cursor,
+            openOnly,
+          )
         : unread("outside-scope");
     },
   };

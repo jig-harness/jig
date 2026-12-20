@@ -163,6 +163,17 @@ function verifyCommand(args: readonly string[]): number {
   return EXIT.done;
 }
 
+async function limitsCommand(args: readonly string[]): Promise<number> {
+  const [tool, ...rest] = args;
+  if (tool === undefined || rest.length > 0)
+    return refused(refuse("invalid-request", "usage: jig limits <tool>"));
+  const installed = readInstalled(place());
+  if (!installed.ok) return refused(installed);
+  const { limitsLine } = await import("./limits-command.ts");
+  print(await limitsLine(tool, installed.value, process.env));
+  return EXIT.done;
+}
+
 /** The bindings the harness holds, for the checks that drive an installed program through a file of steps. */
 function stepsCommand(args: readonly string[]): number {
   const [file] = args;
@@ -232,6 +243,8 @@ const COMMANDS: Readonly<
   stdio: () => stdio(place()),
   // Internal: the first program inside a managed agent's isolation.
   [ISOLATED_COMMAND]: runIsolated,
+  // For the dispatcher: whether a tool's account can take work now.
+  limits: limitsCommand,
   hub: async (args) => {
     const { runHub } = await import("./hub/main.ts");
     return runHub(args);

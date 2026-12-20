@@ -4,13 +4,7 @@
 // harness outside connects it to the model's own host and port or refuses it.
 // The harness sees which host is asked for and never what is said to it.
 import { once } from "node:events";
-import {
-  type AddressInfo,
-  connect,
-  createServer,
-  type Server,
-  type Socket,
-} from "node:net";
+import { connect, createServer, type Server, type Socket } from "node:net";
 import type { Environment } from "./agent-env.ts";
 import { errorName, ok, type Outcome, refuse } from "./refusal.ts";
 
@@ -27,6 +21,8 @@ const CONNECT_MS = 30_000;
 /** How many connections an agent has at once; a further one is closed. */
 const MOST_CLIENTS = 64;
 const HEAD_END = "\r\n\r\n";
+/** Where the agent reaches its model inside: the loopback interface there is the isolation's own, so the port is free. */
+export const MODEL_PORT = 8377;
 
 const answer = (status: string): string => `HTTP/1.1 ${status}${HEAD_END}`;
 
@@ -134,15 +130,15 @@ export async function openGateway(
   return ok(close);
 }
 
-/** Inside the isolation: passes loopback connections on to the socket file until it is ended. */
+/** Inside the isolation: passes connections to the loopback `port` on to the socket file until it is ended. */
 export async function forwardTo(
   path: string,
+  port: number,
 ): Promise<{ readonly proxy: string; end(): void }> {
   const server = createServer((client) => join(client, connect(path)));
   const end = closing(server);
-  server.listen(0, "127.0.0.1");
+  server.listen(port, "127.0.0.1");
   await once(server, "listening");
-  const { port } = server.address() as AddressInfo;
   return { proxy: `http://127.0.0.1:${port}`, end };
 }
 

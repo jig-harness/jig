@@ -14,10 +14,12 @@ import {
   statSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import type { AgentEnd } from "./agent.ts";
 import { AGENT_HOME, type Environment, isolatedEnv } from "./agent-env.ts";
 import type { CheckedOut } from "./checkout.ts";
+import { codexUrlOf, openCodexGateway } from "./codex-gateway.ts";
+import { type CodexLook, lookAtCodex } from "./codex-sign-in.ts";
 import { writeGitView } from "./git-view.ts";
 import { ISOLATED_COMMAND } from "./isolated-agent.ts";
 import {
@@ -36,9 +38,10 @@ import {
 } from "./isolation-check.ts";
 import { modelHostOf, openGateway } from "./model-gateway.ts";
 import type { Prepared } from "./prepare.ts";
-import type { InstallationRecord } from "./record.ts";
+import type { InstallationRecord, InstalledTool } from "./record.ts";
 import {
   errorName,
+  limitReached,
   ok,
   type Outcome,
   type Refusal,
@@ -90,6 +93,7 @@ const PRIVATE_ON_HOST = [
 ];
 const PRIVATE_NAMED = [
   "CLAUDE_CONFIG_DIR",
+  "CODEX_HOME",
   "GH_CONFIG_DIR",
   "JIG_HOME",
   "SSH_AUTH_SOCK",
@@ -103,12 +107,16 @@ interface Shown extends Place {
 
 /** An isolation that is built and not yet entered. */
 export interface Isolation {
-  /** The program and arguments that start `program` inside it. */
+  /** The program and arguments that start `program` inside it, after the merge
+   * of a commit into the checkout was started there if one is named. */
   enter(
     program: string,
     args: readonly string[],
+    merge?: string,
   ): { readonly program: string; readonly args: readonly string[] };
   readonly env: Readonly<Record<string, string>>;
+  /** Why the model's service turned the agent away when it was last asked, where the harness hears it. */
+  refusal(): Refusal | undefined;
   /** Closes the way to the model. The directory it was built in is the attempt's to remove. */
   end(): void;
 }
@@ -159,6 +167,10 @@ function systemTops(): { links: string[]; shown: Shown[] } {
   };
 }
 
+/** The programs beside the tool's own that it cannot work without. */
+const helpersOf = ({ id, program }: InstalledTool): string[] =>
+  (isolatedTool(id)?.helpers ?? []).map((name) => join(dirname(program), name));
+
 /** Where everything of the attempt is found inside, each at the path it has outside. */
 function shownFor(
   prepared: Prepared,
@@ -186,6 +198,7 @@ function shownFor(
     readOnly(GATEWAY, join(scratch, "model.sock")),
     readOnly(OBJECTS, join(binding.commonDir, "objects")),
     readOnly(tool.program),
+    ...helpersOf(tool).map((at) => readOnly(at)),
     readOnly(tool.pluginRoot),
     readOnly(snapshotPath),
     { at: workspace, access: "writable", from: workspace },
@@ -308,7 +321,7 @@ function entered(
   record: InstallationRecord,
   env: Environment,
   scratch: string,
-  end: () => void,
+  way: Way,
 ): Isolation {
   const { tool, workspace } = prepared;
   const { links, shown: tops } = systemTops();
@@ -339,16 +352,62 @@ function entered(
   };
   return {
     env: isolatedEnv(env, tool.id),
-    enter: (program, args) => ({
+    enter: (program, args, merge) => ({
       program: BUBBLEWRAP,
       args: [
         ...bubblewrapArgs(links, shown, workspace),
         ...["--", HARNESS, ISOLATED_COMMAND],
-        JSON.stringify({ expected, program, args }),
+        JSON.stringify({ expected, program, args, merge }),
       ],
     }),
-    end,
+    refusal: () => way.refusal?.(),
+    end: way.close,
   };
+}
+
+/** The open way from an isolated agent to its model. */
+interface Way {
+  close(): void;
+  refusal?(): Refusal | undefined;
+}
+type OpenWay = (socket: string) => Promise<Outcome<Way>>;
+
+/** What a look at the Codex sign-in refuses an order with. */
+function unusable(look: Exclude<CodexLook, { state: "ok" }>): Refusal {
+  switch (look.state) {
+    case "rate-limited":
+      return limitReached(look.state, look.reason, look.resetsAtMs);
+    case "credential-revoked":
+      return refuse(look.state, look.reason);
+    case "unknown":
+      return unavailable(look.reason);
+  }
+}
+
+/** How the tool's agent will reach its model, with a sign-in that lasts until the deadline, or why it cannot. */
+async function wayFor(
+  tool: InstalledTool,
+  from: Environment,
+  deadlineAtMs: number,
+): Promise<Outcome<OpenWay>> {
+  if (tool.id === "codex") {
+    const url = codexUrlOf(from);
+    if (!url.ok) return url;
+    const look = await lookAtCodex(tool.program, from, deadlineAtMs);
+    return look.state === "ok"
+      ? ok((socket) => openCodexGateway(socket, url.value, look.access))
+      : unusable(look);
+  }
+  if (signInsOf(tool.id, from).length === 0)
+    return unavailable(
+      `${tool.id} has no sign-in: set one of ${isolatedTool(tool.id)?.signIn.join(", ")} in the harness's environment`,
+    );
+  const model = modelHostOf(from);
+  if (!model.ok) return model;
+  return ok(async (socket) => {
+    const close = await openGateway(socket, model.value);
+    return close.ok ? ok({ close: close.value }) : close;
+  });
 }
 
 /**
@@ -363,17 +422,17 @@ export async function isolate(
   record: InstallationRecord,
   from: Environment,
   scratch: string,
+  deadlineAtMs: number,
 ): Promise<Outcome<Isolation>> {
   const { tool, workspace } = prepared;
   const problem = bubblewrapProblem();
   if (problem !== undefined)
     return unavailable(`${tool.id} cannot be isolated: ${problem}`);
-  if (signInsOf(tool.id, from).length === 0)
-    return unavailable(
-      `${tool.id} has no sign-in: set one of ${isolatedTool(tool.id)?.signIn.join(", ")} in the harness's environment`,
-    );
-  const model = modelHostOf(from);
-  if (!model.ok) return model;
+  const missing = helpersOf(tool).find((path) => !existsSync(path));
+  if (missing !== undefined)
+    return unavailable(`${tool.id} needs ${missing}, which is not there`);
+  const open = await wayFor(tool, from, deadlineAtMs);
+  if (!open.ok) return open;
   let close: (() => void) | undefined;
   try {
     mkdirSync(scratch, { mode: 0o700 });
@@ -384,13 +443,19 @@ export async function isolate(
       join(scratch, "git"),
       OBJECTS,
     );
-    const gateway = view.ok
-      ? await openGateway(join(scratch, "model.sock"), model.value)
-      : view;
-    if (!gateway.ok) return gateway;
-    close = gateway.value;
+    const way = view.ok ? await open.value(join(scratch, "model.sock")) : view;
+    if (!way.ok) return way;
+    close = way.value.close;
     return ok(
-      entered(prepared, snapshotPath, binding, record, from, scratch, close),
+      entered(
+        prepared,
+        snapshotPath,
+        binding,
+        record,
+        from,
+        scratch,
+        way.value,
+      ),
     );
   } catch (error) {
     close?.();
