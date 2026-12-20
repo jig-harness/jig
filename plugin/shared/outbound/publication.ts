@@ -13,6 +13,7 @@
  * Portable: no `node:` or `bun:` import, because the hub's forge transport
  * loads it.
  */
+import { isAbsolute, join } from "node:path";
 import { failed, type Failure } from "../outcome.ts";
 import { apiRoute } from "./gh-route.ts";
 import { writesOrStreams } from "./graphql-document.ts";
@@ -231,6 +232,49 @@ function ghGraphql(
   );
 }
 
+/** The repositories the addresses in `args` are of: an address in place of a number names its own. */
+const addressed = (args: readonly string[]): string[] =>
+  args.flatMap(
+    (arg) =>
+      /^https?:\/\/([^/]+\/[^/]+\/[^/]+)\/(?:pull|issues)\//.exec(arg)?.[1] ??
+      [],
+  );
+
+/** What a `gh` subcommand publishes, or `null` for one that only reads. */
+function ghSubcommand(
+  [command, sub]: readonly [string, string],
+  args: readonly string[],
+  repositories: readonly string[],
+): Publication | null {
+  if (READS.has(`${command} ${sub}`) || READS.has(`${command} *`)) return null;
+  const named = /^[a-z-]+$/.test(sub) ? `${command} ${sub}` : command;
+  return {
+    system: "github",
+    act: `gh ${named}`,
+    repositories: [...repositories, ...addressed(args)],
+    nodes: [],
+  };
+}
+
+/** What a `gh api` run publishes, or `null` for one that only reads. */
+function ghApi(
+  args: readonly string[],
+  stdin: string | undefined,
+  repositories: readonly string[],
+): Publication | null {
+  const route = apiRoute(args);
+  if (route === "graphql") return ghGraphql(args, stdin, repositories);
+  // gh sends a POST when fields or a body are given without a method.
+  const sends =
+    fieldsOf(args).length > 0 || flagValue(args, ["--input"]) !== undefined;
+  const method = (
+    flagValue(args, ["-X", "--method"]) ?? (sends ? "POST" : "GET")
+  ).toUpperCase();
+  return ["GET", "HEAD"].includes(method)
+    ? null
+    : restPublication(method, route, repositories, "gh api");
+}
+
 /** What a `gh` run with `args` publishes, or `null` when it only reads. */
 function ghPublication(
   args: readonly string[],
@@ -242,37 +286,12 @@ function ghPublication(
       !arg.startsWith("-") && !["-R", "--repo"].includes(args[at - 1] ?? ""),
   );
   if (command === "" || args.includes("--help")) return null;
-  const named = [flagValue(args, ["-R", "--repo"]), env.GH_REPO].find(Boolean);
-  const repositories = named === undefined ? [] : [named];
-  if (args[0] !== "api")
-    return READS.has(`${command} ${sub}`) || READS.has(`${command} *`)
-      ? null
-      : {
-          system: "github",
-          act: `gh ${command}${/^[a-z-]+$/.test(sub) ? ` ${sub}` : ""}`,
-          repositories: [
-            ...repositories,
-            // An address in place of a number names its own repository.
-            ...args.flatMap(
-              (arg) =>
-                /^https?:\/\/([^/]+\/[^/]+\/[^/]+)\/(?:pull|issues)\//.exec(
-                  arg,
-                )?.[1] ?? [],
-            ),
-          ],
-          nodes: [],
-        };
-  const route = apiRoute(args);
-  if (route === "graphql") return ghGraphql(args, stdin, repositories);
-  const method = (
-    flagValue(args, ["-X", "--method"]) ??
-    (fieldsOf(args).length > 0 || flagValue(args, ["--input"]) !== undefined
-      ? "POST"
-      : "GET")
-  ).toUpperCase();
-  return method === "GET" || method === "HEAD"
-    ? null
-    : restPublication(method, route, repositories, "gh api");
+  const repositories = [flagValue(args, ["-R", "--repo"]), env.GH_REPO]
+    .flatMap((named) => named || [])
+    .slice(0, 1);
+  return args[0] === "api"
+    ? ghApi(args, stdin, repositories)
+    : ghSubcommand([command, sub], args, repositories);
 }
 
 /** What a REST write to `route` publishes. */
@@ -312,44 +331,59 @@ const PUSH_VALUED = new Set([
   "-o",
   "--push-option",
   "--receive-pack",
+  "--repo",
   "--exec",
 ]);
 
+/** A setting of one run that can name another address for a remote. */
+const MOVES_REMOTES = /^(?:remote|url|branch)\./i;
+
+/** What git's own options before its subcommand say: where the subcommand is, the directory, and whether they move its remotes. */
+function gitOptions(args: readonly string[]): {
+  readonly end: number;
+  readonly cwd: string | undefined;
+  readonly moved: boolean;
+} {
+  let end = 0;
+  let cwd: string | undefined;
+  let moved = false;
+  while (args[end]?.startsWith("-")) {
+    const option = args[end] ?? "";
+    const value = args[end + 1] ?? "";
+    if (option === "-C")
+      cwd = join(isAbsolute(value) ? "" : (cwd ?? ""), value);
+    moved ||=
+      /^--(?:git-dir|work-tree|namespace)/.test(option) ||
+      (option === "-c" && MOVES_REMOTES.test(value));
+    end += GIT_VALUED.has(option) ? 2 : 1;
+  }
+  return { end, cwd, moved };
+}
+
+/** The remote or address a push with `args` names: its first argument that is no option, else `--repo`. */
+function pushDestination(args: readonly string[]): string | undefined {
+  const first = args.findIndex(
+    (arg, at) =>
+      arg === "--" ||
+      (!arg.startsWith("-") && !PUSH_VALUED.has(args[at - 1] ?? "")),
+  );
+  return first === -1
+    ? flagValue(args, ["--repo"])
+    : args[args[first] === "--" ? first + 1 : first];
+}
+
 /** What a `git` run with `args` publishes: a push, and nothing else. */
 function gitPublication(args: readonly string[]): Publication | null {
-  let at = 0;
-  const directories: string[] = [];
-  let moved = false;
-  for (; at < args.length && args[at]?.startsWith("-"); at += 1) {
-    const option = args[at] ?? "";
-    if (option === "-C") directories.push(args[at + 1] ?? "");
-    if (/^--(?:git-dir|work-tree|namespace)/.test(option)) moved = true;
-    // A setting given for this run can name another address for a remote.
-    if (option === "-c" && /^(?:remote|url|branch)\./i.test(args[at + 1] ?? ""))
-      moved = true;
-    if (GIT_VALUED.has(option)) at += 1;
-  }
-  if (!["push", "send-pack"].includes(args[at] ?? "")) return null;
-  const rest = args.slice(at + 1);
-  let destination = flagValue(
-    rest.filter((arg) => arg.startsWith("--repo")),
-    ["--repo"],
-  );
-  for (let i = 0; i < rest.length; i += 1) {
-    const arg = rest[i] ?? "";
-    if (PUSH_VALUED.has(arg)) i += 1;
-    else if (arg === "--" || !arg.startsWith("-")) {
-      destination = arg === "--" ? rest[i + 1] : arg;
-      break;
-    }
-  }
+  const { end, cwd, moved } = gitOptions(args);
+  if (!["push", "send-pack"].includes(args[end] ?? "")) return null;
+  const destination = pushDestination(args.slice(end + 1));
   return {
     system: "git",
     act: "git push",
     repositories: [],
     nodes: [],
     ...(destination === undefined ? {} : { destination }),
-    ...(directories.length === 0 ? {} : { cwd: directories.join("/") }),
+    ...(cwd === undefined ? {} : { cwd }),
     ...(moved
       ? { unreadable: "its own options say where its remotes are" }
       : {}),
