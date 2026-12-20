@@ -247,6 +247,7 @@ test("a read that cannot vouch for the whole history settles nothing", () => {
   const open = [[HISTORY, "open"]];
   for (const approvalEvidence of [
     undefined,
+    { ...approvedBy(["one"]), coverage: "complete" } as const,
     { ...approvedBy(["one"]), coverage: "partial" } as const,
     { ...approvedBy(["one"]), coverage: "unknown" } as const,
   ]) {
@@ -567,6 +568,13 @@ test("an issue's disputed history is settled the same way", () => {
   reported(store, issueHint({ deliveryHistory: history(["one", "two"]) }, 1));
   reported(store, issueHint({ deliveryHistory: history(["one"]) }, 2));
   expect(item(store, issue).historyCoverage).toBe("unknown");
+  readNow(store, issue, [issueRead({ deliveryHistory: history(["one"]) })], {
+    coverage: "partial",
+  });
+  expect(item(store, issue).historyCoverage).toBe("unknown");
+  expect(disputes(f).map(([, status]: readonly unknown[]) => status)).toEqual([
+    "open",
+  ]);
   readNow(store, issue, [issueRead({ deliveryHistory: history(["one"]) })]);
   expect(item(store, issue).historyCoverage).toBe("complete");
   reported(store, issueHint({ deliveryHistory: history(["one"]) }, 3));

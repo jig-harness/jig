@@ -171,9 +171,10 @@ function settle(
     appendDispute(tx, recorded, about, "trusted-read");
 }
 
-/** Settle what a trusted read answers for. A history needs the whole of it,
- * without a contradiction of its own; a merge needs the merge itself, or a
- * whole read of a pull that has none. */
+/** Settle what a trusted read answers for. A history needs a whole read of
+ * the target and the whole of its history, without a contradiction of its
+ * own; a merge needs the merge itself, or a whole read of a pull that has
+ * none. */
 function settleDisputes(
   tx: Queries,
   recorded: RecordedObservation,
@@ -181,12 +182,12 @@ function settleDisputes(
   contradicted: boolean,
 ) {
   const { target } = recorded;
-  if (historyOf(input)?.coverage === "complete" && !contradicted)
+  const whole = input.coverage === "complete";
+  if (whole && historyOf(input)?.coverage === "complete" && !contradicted)
     settle(tx, recorded, "history", statedHistory(input));
   if (input.kind !== "forge") return;
   const { landed, state } = input.observation;
-  const unmerged =
-    input.coverage === "complete" && state !== undefined && state !== "merged";
+  const unmerged = whole && state !== undefined && state !== "merged";
   if (landed || unmerged)
     settle(tx, recorded, "merge", statedMerge(target, input));
 }
