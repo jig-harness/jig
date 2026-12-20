@@ -74,12 +74,14 @@ test("replaying a lost claim after its lease expires frees the issue", async () 
   await w.offer(w.host);
   expect(await w.claim()).toMatchObject({ status: 200 });
   scratch.advance(5 * MINUTE);
-  for (let replay = 0; replay < 2; replay += 1) {
-    expect(await w.claim()).toMatchObject({
-      status: 409,
-      payload: { code: "attempt-closed" },
-    });
-  }
+  expect(await w.claim()).toMatchObject({
+    status: 409,
+    payload: { code: "lease-expired" },
+  });
+  expect(await w.claim()).toMatchObject({
+    status: 409,
+    payload: { code: "attempt-closed" },
+  });
   await w.offer(w.host, { offerId: hex("c"), evaluation: 2 });
   expect(
     await w.claim({

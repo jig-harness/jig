@@ -178,7 +178,7 @@ export function claimOperations(mutate: RecoveryMutation, now: () => number) {
       );
       // Reply with the refusal only after the closure is durable.
       if (!decision.ok) return decision;
-      if (decision.value === null) return conflict("attempt-closed");
+      if (decision.value === null) return conflict("lease-expired");
       return { ...decision, value: decision.value };
     },
   };
