@@ -175,11 +175,14 @@ test("letters can be switched off, and stay off", () => {
   expect(new LetterKeys(storage(kept)).on).toBe(false);
   // A browser that keeps nothing still does as it is told for now.
   const blocked = new LetterKeys({
-    getItem: () => null,
+    getItem: () => {
+      throw new Error("Blocked");
+    },
     setItem: () => {
       throw new Error("Blocked");
     },
   });
+  expect(blocked.on).toBe(true);
   blocked.on = false;
   expect(blocked.on).toBe(false);
 });

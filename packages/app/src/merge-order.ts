@@ -19,10 +19,11 @@ export interface Candidate {
 function answers(pull: ViewerRowUpdate, issue: ViewerRowUpdate): boolean {
   const { issueKey, issueRef, repoId } = issue;
   if (issue.prNumber !== undefined || issueKey === undefined) return false;
-  const linked = pull.linkedIssues?.filter(
-    (link) => link.issueKey === issueKey,
-  );
-  if (issueRef && linked?.length)
+  const linked = [
+    ...(pull.linkedIssues ?? []),
+    ...(pull.issueRef ? [pull.issueRef] : []),
+  ];
+  if (issueRef && linked.length)
     return linked.some(
       (link) =>
         link.trackerInstanceId === issueRef.trackerInstanceId &&
@@ -30,7 +31,9 @@ function answers(pull: ViewerRowUpdate, issue: ViewerRowUpdate): boolean {
         link.issueId === issueRef.issueId,
     );
   return (
-    repoId === pull.repoId && (!!linked?.length || pull.issueKey === issueKey)
+    repoId === pull.repoId &&
+    (pull.issueKey === issueKey ||
+      linked.some((link) => link.issueKey === issueKey))
   );
 }
 

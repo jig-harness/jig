@@ -540,7 +540,12 @@ export class WorkDetail {
         sizeOf(row),
         elsewhere(row, this.#route, status, state),
         ...(ready
-          ? mergeImpact(row, state.view?.rows ?? new Map(), state.now)
+          ? mergeImpact(
+              row,
+              state.view?.rows ?? new Map(),
+              state.now,
+              !!state.view?.health.degradedSources.length,
+            )
           : []),
       ].filter((part) => part !== undefined),
     );

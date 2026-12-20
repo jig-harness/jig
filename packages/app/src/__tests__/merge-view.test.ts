@@ -161,6 +161,13 @@ test("an issue ranks only the pull requests that answer it", () => {
   expect(
     candidate(pull(1, { linkedIssues: [moved] }), "ready", all).priority,
   ).toBeUndefined();
+  // Nor does the pull request's own key, while it names another issue by ID.
+  const another = { ...moved, issueKey: "40" };
+  const ranked = (facts: Partial<ViewerRowUpdate>) =>
+    candidate(pull(1, { issueKey: "12", ...facts }), "ready", all).priority;
+  expect(ranked({ linkedIssues: [another] })).toBeUndefined();
+  expect(ranked({ issueRef: moved })).toBeUndefined();
+  expect(ranked({})).toBe(1);
 });
 
 test("what is ready is suggested in order, and the rest is tracked below", async () => {
@@ -444,7 +451,12 @@ test("what stands beside one the live view does not follow is unknown", () => {
   const impact = h(
     "div",
     "",
-    ...mergeImpact(pull(1), new Map([["w2", pull(2, {}, "release")]]), NOW),
+    ...mergeImpact(
+      pull(1),
+      new Map([["w2", pull(2, {}, "release")]]),
+      NOW,
+      false,
+    ),
   );
   expect(
     [...impact.querySelectorAll(".merge-map b")].map(
@@ -458,7 +470,39 @@ test("what stands beside one the live view does not follow is unknown", () => {
   const partly = h(
     "div",
     "",
-    ...mergeImpact(pull(1), new Map([["w2", pull(2)]]), NOW),
+    ...mergeImpact(pull(1), new Map([["w2", pull(2)]]), NOW, false),
   );
   expect(partly.textContent).toContain("so there may be more.");
+});
+
+test("a source that misses facts leaves no overlap unproven, not absent", () => {
+  const impact = (rows: ViewerRowUpdate[], gaps: boolean) => {
+    const root = h(
+      "div",
+      "",
+      ...mergeImpact(
+        pull(1),
+        new Map([pull(1), ...rows].map((row) => [row.workId, row])),
+        NOW,
+        gaps,
+      ),
+    );
+    return [
+      [...root.querySelectorAll(".merge-map b")].map(
+        (node) => node.textContent,
+      ),
+      root.querySelector(".merge-after p:last-child")?.textContent,
+    ];
+  };
+  expect(impact([], false)).toEqual([
+    ["?", "0", "0"],
+    "No other ready pull request here merges into main.",
+  ]);
+  expect(impact([], true)).toEqual([
+    ["?", "?", "?"],
+    "Unknown. Source coverage is partial.",
+  ]);
+  const [counts, text] = impact([pull(2)], true);
+  expect(counts).toEqual(["?", "1", "?"]);
+  expect(text).toContain("Source coverage is partial, so there may be more.");
 });

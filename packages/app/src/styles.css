@@ -965,9 +965,10 @@ a.host-report:hover { color: var(--accent); text-decoration: none; }
   .desktop-command { display: none; }
 }
 
-/* A touch screen has no keys to name. */
+/* A touch screen has no keys to name. One may still have a keyboard attached,
+   so the switch for its letters stays. */
 @media (pointer: coarse) and (hover: none) {
-  .palette-keys, .palette kbd { display: none; }
+  .palette-keys > span, .palette kbd { display: none; }
 }
 
 @media (forced-colors: active) {

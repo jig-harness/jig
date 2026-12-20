@@ -20,7 +20,12 @@ export class LetterKeys {
 
   constructor(storage: Pick<Storage, "getItem" | "setItem">) {
     this.#storage = storage;
-    this.#on = storage.getItem(LETTERS) !== "off";
+    this.#on = true;
+    try {
+      this.#on = storage.getItem(LETTERS) !== "off";
+    } catch {
+      // A browser that blocks its storage has kept no choice.
+    }
   }
 
   get on(): boolean {
