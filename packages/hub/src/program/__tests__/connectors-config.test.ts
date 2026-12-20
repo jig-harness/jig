@@ -1,0 +1,186 @@
+import { describe, expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
+import { connectorGrants } from "../../identity/connector-grant.ts";
+import type { StoredEnrollment } from "../../storage/enrollment-records.ts";
+import { readConnectors, snapshotKeyOf } from "../connectors-config.ts";
+
+const known = [
+  {
+    sourceInstanceId: "github.com",
+    repositoryId: "1",
+    name: "sample/widgets",
+    formerNames: [],
+  },
+];
+const gadgets = {
+  sourceInstanceId: "forge",
+  repositoryId: "2",
+  name: "sample/gadgets",
+  formerNames: ["sample/old-gadgets"],
+};
+const key = generateKeyPairSync("ed25519").publicKey;
+const snapshotKey = {
+  providerId: "provider",
+  sourceInstanceId: "tracker",
+  publicKey: key.export({ format: "jwk" }).x,
+};
+
+describe("the connectors of a configuration", () => {
+  test("add to the repositories the Hub reads itself", () => {
+    expect(readConnectors(undefined, known)).toEqual({
+      repositories: known,
+      snapshotKeys: [],
+    });
+    const config = readConnectors(
+      {
+        repositories: [
+          gadgets,
+          { sourceInstanceId: "forge", repositoryId: "3", name: "sample/new" },
+        ],
+        snapshotKeys: [snapshotKey],
+      },
+      known,
+    );
+    expect(config.repositories).toEqual([
+      ...known,
+      gadgets,
+      {
+        sourceInstanceId: "forge",
+        repositoryId: "3",
+        name: "sample/new",
+        formerNames: [],
+      },
+    ]);
+    const find = snapshotKeyOf(config);
+    expect(find("provider", "tracker")?.equals(key)).toBe(true);
+    expect(find("provider", "forge")).toBeUndefined();
+    expect(find("other", "tracker")).toBeUndefined();
+  });
+
+  test.each([
+    ["an unknown field", { unexpected: true }],
+    ["no object", []],
+    ["a name without its owner", { repositories: [{ ...gadgets, name: "x" }] }],
+    ["a deeper name", { repositories: [{ ...gadgets, name: "a/b/c" }] }],
+    [
+      "a former name that is none",
+      { repositories: [{ ...gadgets, formerNames: ["old"] }] },
+    ],
+    ["one repository twice", { repositories: [gadgets, gadgets] }],
+    [
+      "one ID under two names",
+      { repositories: [gadgets, { ...gadgets, name: "sample/more" }] },
+    ],
+    [
+      "a name that another repository had",
+      {
+        repositories: [
+          gadgets,
+          { ...gadgets, repositoryId: "3", name: "sample/old-gadgets" },
+        ],
+      },
+    ],
+    [
+      "another ID for a repository the Hub reads",
+      { repositories: [{ ...known[0], repositoryId: "9" }] },
+    ],
+    ["two keys of one provider", { snapshotKeys: [snapshotKey, snapshotKey] }],
+    [
+      "a key of another form",
+      { snapshotKeys: [{ ...snapshotKey, publicKey: "short" }] },
+    ],
+  ])("are refused with %s", (_, value) => {
+    expect(() => readConnectors(value, known)).toThrow();
+  });
+});
+
+describe("the grant of a connector", () => {
+  const binding = (scope: string) => ({
+    sourceInstanceId: "forge",
+    scope,
+    factFamilies: ["forge" as const],
+  });
+  const enrollment = {
+    hostId: "host",
+    role: "integration",
+    status: "active",
+    grantRevision: 4,
+    grantExpiresAtMs: 1_000,
+    scope: {
+      repositories: [],
+      queues: [],
+      sourceBindings: [
+        binding("sample/gadgets"),
+        binding("sample/old-gadgets"),
+        binding("sample/unknown"),
+      ],
+    },
+  } as unknown as StoredEnrollment;
+  const open = (change: {
+    enrollment?: object;
+    credential?: object;
+    live?: boolean;
+  }) => {
+    const stored = { ...enrollment, ...change.enrollment } as StoredEnrollment;
+    const { read, active } = connectorGrants(
+      {
+        enrollments: () => [stored],
+        findCredential: () =>
+          ({
+            live: change.live ?? true,
+            enrollment: stored,
+            incarnation: "boot",
+            credential: {
+              revokedAtMs: null,
+              expiresAtMs: 900,
+              ...change.credential,
+            },
+          }) as never,
+      },
+      [gadgets],
+    );
+    return {
+      active,
+      read: (incarnation = "boot") =>
+        read({
+          kind: "host",
+          audience: "integration",
+          credentialId: "credential",
+          incarnation,
+          instanceId: "hub",
+          recoveryEpoch: 1,
+        } as Parameters<typeof read>[0]),
+    };
+  };
+
+  test("pins each configured repository under its present name only", () => {
+    const { read, active } = open({});
+    expect(read()).toEqual({
+      hostId: "host",
+      revision: 4,
+      expiresAtMs: 900,
+      sourceBindings: [
+        {
+          ...binding("sample/gadgets"),
+          repositoryId: "2",
+          aliases: ["sample/old-gadgets"],
+        },
+        binding("sample/old-gadgets"),
+        binding("sample/unknown"),
+      ],
+    });
+    expect(active()).toMatchObject([{ hostId: "host", expiresAtMs: 1_000 }]);
+  });
+
+  test("ends with the credential, the enrollment and the process", () => {
+    expect(open({}).read("earlier-boot")).toBeUndefined();
+    for (const change of [
+      { live: false },
+      { credential: { revokedAtMs: 1 } },
+      { enrollment: { role: "dispatcher" } },
+    ])
+      expect(open(change).read()).toBeUndefined();
+    for (const ended of [{ status: "revoked" }, { role: "dispatcher" }])
+      expect(open({ enrollment: ended }).active()).toEqual([]);
+  });
+});

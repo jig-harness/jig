@@ -12,17 +12,23 @@ in the built artifact. Call it for each assigned scope on the installation's
 polling schedule. Supply these options for each call.
 
 - `target` with the Hub instance, integration credential ID, source instance,
-  canonical scope and fact family that own the checkpoint.
+  canonical scope and fact family that own the checkpoint. Use the host ID that
+  joining printed as the credential ID: it stays the same when the key is
+  replaced, and a checkpoint of another ID is refused.
 - `checkpointPath` in a private directory on the reader's machine. Give each
   target and source mode its own checkpoint and schedule one poll at a time
   per checkpoint. Keep the file across process restarts.
 - `source` with a read-only page reader and the maximum cost of one attempted
   read in the source's cost unit. The reader uses the source's governed
   transport and honors the supplied item limit and cancellation signal.
-- `send` with the governed Hub transport. It takes the generated method,
-  path and body and an abort signal. It authenticates replies before
-  returning their envelope body. The send adapter supplies fresh request
-  authentication when the poller resends a saved batch.
+- `send` with the transport that `createHubTransport({ enrollmentFile })`
+  returns. `enrollmentFile` is the private file that
+  [joining the Hub](../hub/README.md#private-connectors) with
+  `--role integration` left on this machine:
+  `~/.jig/dispatcher/<instance>.json`. Every request is signed anew with the
+  key in it, also when the poller resends a saved batch, and no reply counts
+  unless the Hub's pinned key signed it. The file is read for each request, so
+  a replaced key or a restarted host needs no restart of the poller.
 - `limits` with the page count, items per page, minimum interval between source
   reads, elapsed time and source spend allowed in one call. The poller
   charges the declared read ceiling for every attempted read. The checkpoint

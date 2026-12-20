@@ -260,7 +260,8 @@ still denies and records calls to bind a socket.
 | `hub-server-data.ts`, `hub-server-fixture.ts`, `hub-server-inbox.ts`, `hub-server-install.ts`, `hub-server-wire.ts` | Test support: installed Hub process, its messages, wire requests and fixtures. |
 | `hub-intake-fixture.ts`, `hub-read-fixture.ts` | Test support: a running Hub that takes webhooks over real storage, and a scripted source for its readers. |
 | `hub-enrollment-fixture.ts`, `hub-enrollment-programs.ts` | Test support: whole Hubs with the real host client, and the installed programs that enroll a host. |
-| `hub-source-intake-fixture.ts`, `integration-restart-fixture.ts` | Test support: a Hub with signed source intake; a poller process to interrupt and restart. |
+| `hub-source-intake-fixture.ts`, `hub-connector-fixture.ts` | Test support: a Hub with signed source intake and a scripted grant; a connector enrolled on a whole Hub. |
+| `integration-restart-fixture.ts`, `integration-hub-fixture.ts` | Test support: a poller process to interrupt and restart, against a simulated and a running Hub. |
 
 The tests that build copy the workspace to a temporary directory and never
 write to the checkout.
@@ -290,11 +291,13 @@ JIG_RECOVERY_POSTGRES_STANDBY_TEST_URL=postgres://postgres@127.0.0.1:5433/jig_re
 `hub-program.test.ts` provisions and restarts the installed Hub on PostgreSQL.
 `hub-sources-program.test.ts` sends it signed and forged deliveries, and a
 module loaded before the program (`hub-sources-preload.ts`) answers for GitHub
-and Linear on loopback. The Hub's adapter refuses to start without a connected synchronous standby, so
-both tests need a primary and a standby (a second server that confirms each
+and Linear on loopback. `hub-connector-program.test.ts` enrolls a private
+connector, sends its reports beside such deliveries and narrows its grant while
+one commits. The Hub's adapter refuses to start without a connected synchronous
+standby, so all three tests need a primary and a standby (a second server that confirms each
 write before it counts as committed), not one server. They skip when
 `JIG_HUB_POSTGRES_TEST_URL` is unset. The `packages` job in CI starts the pair
-and runs both, and fails if the URL is empty.
+and runs them, and fails if the URL is empty.
 
 `start-hub-postgres.sh` starts the pair in Docker with fresh in-memory data and
 prints the owner URL on stdout. It exits 1, with the container logs on stderr,
@@ -305,7 +308,8 @@ for no password and is reachable from this machine only. Locally:
 JIG_HUB_POSTGRES_TEST_URL=$(tools/packages/start-hub-postgres.sh) &&
   export JIG_HUB_POSTGRES_TEST_URL &&
   bun run test --parallel=1 ./tools/packages/hub-program.test.ts \
-    ./tools/packages/hub-sources-program.test.ts
+    ./tools/packages/hub-sources-program.test.ts \
+    ./tools/packages/hub-connector-program.test.ts
 ```
 
 Each test clears and provisions the one database, so they cannot run side by

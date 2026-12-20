@@ -983,7 +983,8 @@ make, use the entry's term instead.
 - <a id="inventory-scan"></a>**Inventory scan** — a complete enumeration of
   one source scope, such as a repository's pull requests, that finds items
   the hosted hub still lists and the source no longer has. A scan only names
-  candidates: the hub deletes one after a direct read confirms it is gone.
+  candidates: the hub deletes one after a direct read confirms it is gone, or
+  when the source has signed a snapshot of the whole scope without it.
   See [inventory and scoped reads](design/hub-storage/README.md#inventory-and-scoped-reads).
 - <a id="contract-input-set"></a>**Contract input set** — the versioned
   list of reconciled documents, schemas, examples, storage files and

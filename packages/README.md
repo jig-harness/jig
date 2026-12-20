@@ -718,24 +718,16 @@ The [private reporting poller](integration/README.md) runs where the sources
 are reachable. Its checkpoint can contain source data. Keep it private and
 give one process at a time access to it.
 
-On the Hub, `createSourceIntakeHandlers` supplies the tracker, forge and
-continuous integration handlers for `startHub`. The caller supplies the
-active grant lookup. The handlers check the whole batch and repeat the
-permission check inside the storage transaction. Reports remain unverified
-and cannot authorize work.
+The started Hub takes its reports beside the signed webhooks. An administrator
+[enrolls the connector](hub/README.md#private-connectors) and grants it the
+sources it may report. Reports remain unverified and cannot authorize work.
 
-The handlers hold each credential to the
+The Hub holds each credential to the
 [intake quota](../design/hub-protocol/catalog-identity-and-sources.md#intake-quota)
-whatever the listener's optional `rateLimit` hook does. Create them once for
-each Hub, since each set counts on its own. Storage bounds the pages of
-incomplete approval histories for each credential and releases them under the
+whatever the listener's optional `rateLimit` hook does. Its storage bounds the
+pages of incomplete approval histories for each credential, and releases them
+under the
 [approval replay rules](../design/hub-protocol/ordering-and-recovery.md#approval-replay).
-
-This package interface still needs production enrollment, program startup
-wiring, shared reader coordination, inventory storage and replay of the
-original keyed reply. The restart test uses a simulated Hub for that reply.
-Intake on recovered storage also needs a bound on the pages one batch
-releases, because the recovery log records every released row.
 
 ## The hub's portable core and adapters
 

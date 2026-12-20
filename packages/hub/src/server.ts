@@ -40,13 +40,19 @@ import type {
 import { readHeaders } from "./server/wire.ts";
 
 export type { Failure, Outcome } from "./server/outcome.ts";
+export type {
+  IntegrationIdentity,
+  IntegrationIntakeGrant,
+  IntegrationSourceBinding,
+} from "./server/connector-grant.ts";
 export {
   createSourceIntakeHandlers,
-  type IntegrationIdentity,
-  type IntegrationIntakeGrant,
-  type IntegrationSourceBinding,
   type SourceIntakeOptions,
 } from "./server/intake.ts";
+export {
+  createInventoryIntakeHandlers,
+  type InventoryIntakeOptions,
+} from "./server/inventory-intake.ts";
 export { HUB_SCHEMA_VERSION } from "./storage/version.ts";
 export type {
   HostCredential,

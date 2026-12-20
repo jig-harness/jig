@@ -17,17 +17,21 @@ import { join } from "node:path";
 import type {
   HostClock,
   HubPin,
-} from "../../packages/dispatcher/src/enrollment/hub-client.ts";
+} from "../../packages/protocol/src/hub-client.ts";
 import {
   joinHub,
   type JoinRequest,
 } from "../../packages/dispatcher/src/enrollment/join.ts";
 import { hostLifecycle } from "../../packages/dispatcher/src/enrollment/lifecycle.ts";
-import {
-  type Enrollment,
-  openEnrollmentState,
-} from "../../packages/dispatcher/src/enrollment/state.ts";
+import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
+import type { Enrollment } from "../../packages/protocol/src/enrollment-file.ts";
+import { createSystemClock } from "../../packages/hub/src/adapters/system-clock.ts";
 import { createHubIdentity } from "../../packages/hub/src/identity/index.ts";
+import type { IntakeDefect } from "../../packages/hub/src/intake/index.ts";
+import {
+  type ConnectorIntakeOptions,
+  connectConnectors,
+} from "../../packages/hub/src/program/connectors.ts";
 import {
   EMPTY_RECOVERY_CHECKPOINT,
   type HostedRecoveryLog,
@@ -98,6 +102,10 @@ export async function openHub(
     readonly signingKey?: KeyObject;
     readonly hostPackage?: string;
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
+    /** What the configuration says about connectors, and the Hub's readers. */
+    readonly connectors?: Partial<
+      Pick<ConnectorIntakeOptions, "config" | "sources">
+    >;
   } = {},
 ) {
   const config = {
@@ -139,6 +147,15 @@ export async function openHub(
       frontSecret: FRONT_SECRET,
       random,
     });
+    const defects: IntakeDefect[] = [];
+    const connectors = connectConnectors({
+      config: { repositories: [], snapshotKeys: [] },
+      sources: undefined,
+      ...options.connectors,
+      storage: hub,
+      clock: { ...createSystemClock(), wallMs: scratch.clock.now },
+      onDefect: (defect) => defects.push(defect),
+    });
     const head = EMPTY_RECOVERY_CHECKPOINT;
     const started = await startHub({
       instanceId,
@@ -167,19 +184,25 @@ export async function openHub(
       signingKey,
       authority: hub,
       auth: identity.auth,
-      handlers: identity.handlers,
+      handlers: {
+        ...identity.handlers,
+        host: { ...identity.handlers.host, ...connectors.handlers },
+      },
       onDefect: ({ cause }) => {
         console.error(cause);
       },
       now: scratch.clock.now,
     });
     assert(started.ok, JSON.stringify(started));
-    return { hub, identity, server: started.value };
+    const notices = connectors.start();
+    return { hub, identity, server: started.value, notices, defects };
   }
 
   let running = await start();
   async function stop() {
     await running.server.stop(0);
+    await running.notices[Symbol.asyncDispose]();
+    assert.deepEqual(running.defects, []);
     running.hub[Symbol.dispose]();
   }
   return {

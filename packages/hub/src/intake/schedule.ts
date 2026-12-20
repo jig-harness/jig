@@ -7,7 +7,11 @@ import type { HubClock } from "../core/clock.ts";
 import type { ConfiguredSource, ScanTarget } from "./bound-scope.ts";
 import { faultKind, type OnDefect } from "./defect.ts";
 import { notifyWork, type WorkNotice } from "./drain.ts";
-import type { ScanRequest, ScanResult } from "./inventory-scan.ts";
+import type {
+  EnumeratedScan,
+  ScanRequest,
+  ScanResult,
+} from "./inventory-scan.ts";
 import type { SourceRefresher } from "./refresh.ts";
 import type { SourceScope } from "./scope.ts";
 import { subjectPartition } from "./targets.ts";
@@ -17,15 +21,20 @@ export interface ScheduleOptions extends WorkNotice {
   readonly sources: readonly ConfiguredSource[];
   readonly scope: SourceScope;
   readonly refresher: SourceRefresher;
-  readonly scanner: { scan(request: ScanRequest): Promise<ScanResult> };
+  readonly scanner: {
+    scan(request: ScanRequest): Promise<ScanResult>;
+    confirmMissing(scan: EnumeratedScan): Promise<void>;
+  };
   /** Let each held dependency try its recovery check, if that is due. */
   readonly recover: (signal: AbortSignal) => Promise<void>;
   readonly onDefect: OnDefect;
 }
 
 export interface SourceSchedule extends AsyncDisposable {
-  /** A delivery was recorded: read what is stale soon. */
+  /** A delivery or a report was recorded: read what is stale soon. */
   wake(): void;
+  /** A connector listed a whole scope: ask about the rows it missed. */
+  confirmMissing(scan: EnumeratedScan): void;
 }
 
 /** Deliveries for one item within this time lead to one more read of it. */
@@ -209,13 +218,21 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   }
 
   const running = run();
+  const confirming = new Set<Promise<void>>();
   return {
+    confirmMissing(scan) {
+      if (signal.aborted) return;
+      const confirmed = step(scan.partition, () =>
+        scanner.confirmMissing({ ...scan, signal }),
+      ).finally(() => confirming.delete(confirmed));
+      confirming.add(confirmed);
+    },
     wake() {
       for (const alarm of alarms.values()) alarm.wake();
     },
     async [Symbol.asyncDispose]() {
       stopping.abort();
-      await running;
+      await Promise.all([running, ...confirming]);
     },
   };
 }

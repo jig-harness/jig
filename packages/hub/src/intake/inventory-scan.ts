@@ -1,6 +1,7 @@
 // Scope: the Hub-run inventory scan (OP-SRC-08, Mode A). It enumerates one
 // scope page by page through governed reads. Only a whole enumeration may
-// nominate rows, and only a direct read of each one may remove it.
+// nominate rows, and only a direct read of each one may remove it. The rows a
+// connector's scan missed are asked about the same way.
 import { randomBytes } from "node:crypto";
 import type {
   CapturedTarget,
@@ -68,6 +69,15 @@ export type ScanResult =
 interface Enumerated {
   readonly scanBoundaryId: string;
   readonly pages: number;
+  /** The grant a connector's boundary was issued under. The Hub's own scan acts
+   * under the authority each direct read proves. */
+  readonly grantRevision?: number;
+}
+
+/** A connector listed the whole scope. The Hub has yet to ask about the rows
+ * it missed. */
+export interface EnumeratedScan extends ScanRequest, Enumerated {
+  readonly grantRevision: number;
 }
 
 /** A scan that stopped before its end. */
@@ -175,7 +185,7 @@ export function createInventoryScanner(options: InventoryScanOptions) {
   async function confirm(
     request: ScanRequest,
     reader: SourceReader,
-    scanBoundaryId: string,
+    { scanBoundaryId, grantRevision }: Enumerated,
     { item, target }: InventoryCandidate,
   ): Promise<boolean | Stopped> {
     const { partition, signal } = request;
@@ -187,7 +197,7 @@ export function createInventoryScanner(options: InventoryScanOptions) {
       partition,
       item,
       scanBoundaryId,
-      grantRevision: answer.value.authorityGeneration,
+      grantRevision: grantRevision ?? answer.value.authorityGeneration,
       captured,
       verifiedAtMs: nowMs(),
       nowMs: nowMs(),
@@ -202,8 +212,9 @@ export function createInventoryScanner(options: InventoryScanOptions) {
   async function removeConfirmed(
     request: ScanRequest,
     reader: SourceReader,
-    { scanBoundaryId, pages }: Enumerated,
+    enumerated: Enumerated,
   ): Promise<ScanResult> {
+    const { scanBoundaryId, pages } = enumerated;
     const deleted: string[] = [];
     const kept: string[] = [];
     let after: string | undefined;
@@ -217,7 +228,7 @@ export function createInventoryScanner(options: InventoryScanOptions) {
       for (const candidate of candidates) {
         if (request.signal?.aborted)
           return { ...(await interrupted(request, "cancelled")), deleted };
-        const gone = await confirm(request, reader, scanBoundaryId, candidate);
+        const gone = await confirm(request, reader, enumerated, candidate);
         if (typeof gone !== "boolean") return { ...gone, deleted };
         (gone ? deleted : kept).push(candidate.item);
       }
@@ -227,29 +238,34 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     }
   }
 
+  /** The reader of one scope, while its registry binds the scope here. */
+  async function servedBy(request: ScanRequest) {
+    const { partition, scope } = request;
+    const namespace = scopeNamespace(scope);
+    const reader = options.readers.find((candidate) =>
+      candidate.subjectOf(partition, namespace),
+    );
+    const subject = reader?.subjectOf(partition, namespace);
+    if (!reader || !subject) return "outside-scope";
+    const served = await options.scope.check(subject);
+    if (served.kind !== "served")
+      return served.kind === "outside" ? "outside-scope" : "scope-unverified";
+    return { reader, authorityGeneration: served.authorityGeneration };
+  }
+
   return {
     /** Scan one scope once. The boundary is new and is never reused. */
     async scan(request: ScanRequest): Promise<ScanResult> {
       const { partition, scope } = request;
-      const namespace = scopeNamespace(scope);
-      const reader = options.readers.find((candidate) =>
-        candidate.subjectOf(partition, namespace),
-      );
-      const subject = reader?.subjectOf(partition, namespace);
-      if (!reader || !subject)
-        return await interrupted(request, "outside-scope");
-      const served = await options.scope.check(subject);
-      if (served.kind !== "served")
-        return await interrupted(
-          request,
-          served.kind === "outside" ? "outside-scope" : "scope-unverified",
-        );
+      const served = await servedBy(request);
+      if (typeof served === "string") return await interrupted(request, served);
+      const { reader, authorityGeneration } = served;
       const scanBoundaryId = randomBytes(16).toString("hex");
       const started = await storage.startInventoryScan({
         partition,
         scope,
         scanBoundaryId,
-        grantRevision: served.authorityGeneration,
+        grantRevision: authorityGeneration,
         nowMs: nowMs(),
       });
       if (!started.ok) return await ended(request, started.code);
@@ -259,6 +275,15 @@ export function createInventoryScanner(options: InventoryScanOptions) {
       const result = await removeConfirmed(request, reader, enumerated);
       await notifyWork(options, partition);
       return result;
+    },
+
+    /** Ask the source about every row a connector's complete scan missed. A
+     * source this Hub cannot read answers nothing, so its rows stay marked. */
+    async confirmMissing(scan: EnumeratedScan): Promise<void> {
+      const served = await servedBy(scan);
+      if (typeof served === "string") return;
+      await removeConfirmed(scan, served.reader, scan);
+      await notifyWork(options, scan.partition);
     },
   };
 }

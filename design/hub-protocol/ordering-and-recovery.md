@@ -317,9 +317,17 @@ Release the pages of a snapshot when:
 
 Release each page that the Hub received more than 24 hours before a later batch
 that it records for the partition, whatever the age of its snapshot's other
-pages. Release it before retaining that batch's pages, so that a leftover page
-cannot refuse its history's reports for longer than that. An incomplete
-snapshot delivered over a longer time needs a fresh copy of its released pages.
+pages. Before retaining a page, release the abandoned pages of its own history
+first, so that a leftover page cannot refuse its history's reports for longer
+than that. An incomplete snapshot delivered over a longer time needs a fresh
+copy of its released pages.
+
+One batch releases at most 16 MiB of pages, counted as the recovery log records
+them and oldest first. Later batches release the rest. The log keeps every
+released page in the entry of its batch, and an entry past the log's limit
+would pause the Hub. A complete snapshot that its batch may not release whole
+stays retained. It is recorded when one of its pages arrives again in a newer
+report, or is abandoned like any other.
 
 Of a snapshot only partly older than the superseding observation, release the
 older pages and keep the newer ones, which a fresh copy of the others can

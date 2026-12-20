@@ -186,10 +186,11 @@ export const EVENT_FAMILIES = {
     name: "inventory-scan",
     entity: "Scan boundary ID, in the source partition",
     binding: "The canonical scope",
-    body: "The scope, grant, baseline and lifetime of one scan boundary, and when its enumeration closed",
+    body: "The scope, grant, connector, baseline and lifetime of one scan boundary, and when its enumeration closed",
     bodyFields: [
       "scope",
       "grantRevision",
+      "issuedTo",
       "baselineEvidenceRevision",
       "issuedAtMs",
       "expiresAtMs",
@@ -212,7 +213,7 @@ export const EVENT_FAMILIES = {
     name: "inventory-deletion",
     entity: "Item, in its source partition",
     binding: "The scan boundary ID",
-    body: "The marker of a row a scan missed and a direct read found absent",
+    body: "The marker of a row a scan missed and a direct read or a signed snapshot proved absent",
     bodyFields: [
       "scanBoundaryId",
       "grantRevision",

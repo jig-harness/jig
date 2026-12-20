@@ -382,6 +382,10 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
       "hub-sources-program.test.ts",
       "take signed deliveries on the installed Hub, read their items and hold what it cannot read",
     ],
+    [
+      "hub-connector-program.test.ts",
+      "take an enrolled connector's reports on the installed Hub, and nothing its grant does not cover",
+    ],
   ] as const) {
     expect(script).toContain(`./tools/packages/${file}`);
     expect(script).toContain(`"${name}"`);

@@ -240,6 +240,8 @@ export interface InventoryScan {
   readonly scope: InventoryScope;
   readonly scanBoundaryId: string;
   readonly grantRevision: number;
+  /** The connector's host that may fill it. Null for the Hub's own scan. */
+  readonly issuedTo: string | null;
   /** Every item decided before the scan started has a lower evidence revision. */
   readonly baselineEvidenceRevision: number;
   readonly issuedAtMs: number;
@@ -263,6 +265,23 @@ export interface InventoryPage {
    * issue, or the decimal number of a pull. */
   readonly presentIds: readonly string[];
   readonly nowMs: number;
+}
+
+export interface ConnectorScanStart extends Omit<InventoryScanStart, "nowMs"> {
+  /** The source and scope as the grant names them, for the reply. */
+  readonly source: {
+    readonly sourceInstanceId: string;
+    readonly scope: string;
+  };
+}
+
+export interface ConnectorInventoryPage extends Omit<InventoryPage, "nowMs"> {
+  /** What the provider signed about the whole enumeration. The caller has
+   * verified the signature, so the rows it leaves out are gone. */
+  readonly snapshot?: {
+    readonly baselineEvidenceRevision: number;
+    readonly pageChainDigest: string;
+  };
 }
 
 /** A row a complete scan did not see. Only a direct read can confirm it. */

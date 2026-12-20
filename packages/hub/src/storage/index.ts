@@ -11,7 +11,6 @@ import { inventoryOperations } from "./inventory.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { sourceReadOperations } from "./source-reads.ts";
 import { sourceOperations } from "./source.ts";
-import { sourceBatchOperations } from "./source-batch.ts";
 import { workOperations } from "./work.ts";
 
 export {
@@ -53,7 +52,6 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...sourceReadOperations(db, mutate),
     ...sourceItemOperations(db),
     ...inventoryOperations(db, mutate),
-    ...sourceBatchOperations(mutate),
     ...hostOperations(mutate),
     ...workOperations(db, mutate),
     startupSnapshot: () => startupSnapshot(sqlite),
@@ -66,6 +64,10 @@ export type HubStorage = ReturnType<typeof openHubStorage>;
 
 export type { HubRecoveryOptions } from "./recover.ts";
 export { recoverHubStorage, type RecoveredHubStorage } from "./recovered.ts";
+export type {
+  ConnectorOutcome,
+  ConnectorRequest,
+} from "./connector-write.ts";
 export type { KeyedWorkClaim, WorkClaimReceipt } from "./claim.ts";
 export type {
   AdmissionReceipt,

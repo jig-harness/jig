@@ -111,6 +111,7 @@ test("a complete scan deletes only the rows a direct read confirmed absent", () 
     scope: start.scope,
     scanBoundaryId: "boundary",
     grantRevision: 3,
+    issuedTo: null,
     baselineEvidenceRevision: 6,
     issuedAtMs: start.nowMs,
     expiresAtMs,

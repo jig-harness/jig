@@ -37,6 +37,7 @@ import {
   createSourceRefresher,
   createWebhookHandlers,
   createWebhookVerifier,
+  type EnumeratedScan,
   type IntakeDefect,
   type SourceSchedule,
   startSourceSchedule,
@@ -65,6 +66,9 @@ export interface SourceIntakeOptions {
 export interface SourceIntake {
   readonly webhook: NonNullable<HubAuth["webhook"]>;
   readonly handlers: NonNullable<HubHandlers["webhooks"]>;
+  /** A connector reported a source: read soon what that left stale. */
+  wake(): void;
+  confirmMissing(scan: EnumeratedScan): void;
   /** Start reading. The listeners must be open, so nothing runs for a Hub
    * that could not start. */
   start(): AsyncDisposable;
@@ -307,6 +311,8 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         return reply;
       },
     },
+    wake: () => schedule?.wake(),
+    confirmMissing: (scan) => schedule?.confirmMissing(scan),
     start() {
       schedule = startSourceSchedule({
         ...notice,

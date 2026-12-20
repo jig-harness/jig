@@ -4,12 +4,10 @@ import type {
   ApprovalReviewEvent,
   ForgeObservation,
 } from "../../packages/protocol/src/contract/entry.ts";
-import {
-  type HubStorage,
-  openHubStorage,
-} from "../../packages/hub/src/storage/index.ts";
 import { approvalHistorySnapshotDigest } from "./hub-approval-evidence.ts";
-import { fixture } from "./hub-storage-fixture.ts";
+import { submit } from "./hub-connector-fixture.ts";
+import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
+import { open, recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 
 const MEBIBYTE = 1024 * 1024;
 const DAY_MS = 86_400_000;
@@ -76,17 +74,18 @@ function report(
   };
 }
 
-/** The digest of the two-page history of pull `prNumber`. */
-function historyDigest(prNumber = 1): string {
+function digestOf(prNumber: number, pages: Events[]): string {
   const digest = approvalHistorySnapshotDigest(
     { forgeId: "forge", repoId: "repository", pullId: String(prNumber) },
-    [[approval], [dismissal]].map((events) => ({
-      ...report(1, events).approvalEvidence,
-    })),
+    pages.map((events) => ({ ...report(1, events).approvalEvidence })),
   );
   if (!digest) throw new TypeError("no digest");
   return digest;
 }
+
+/** The digest of the two-page history of pull `prNumber`. */
+const historyDigest = (prNumber = 1) =>
+  digestOf(prNumber, [[approval], [dismissal]]);
 
 const fakeDigest = (n: number) => `sha256:${String(n).padStart(64, "0")}`;
 
@@ -117,22 +116,35 @@ const fullPage: Events = Array.from({ length: 64 }, (_, n) => ({
   reviewerId: wide("reader"),
 }));
 
-function withStore(
+async function withStore(
   run: (hub: {
     save: (
       observations: ForgeObservation[],
       credentialId?: string,
       recordedAtMs?: number,
-    ) => ReturnType<HubStorage["recordConnectorBatch"]>;
+    ) => ReturnType<typeof submit>;
     retained: () => { pages: number; bytes: number };
     events: () => unknown[][];
-  }) => void,
+    /** The bytes the last batch added to the recovery log. */
+    logged: () => number;
+  }) => Promise<void>,
 ) {
-  using f = fixture();
-  using store = openHubStorage(f.config);
-  run({
-    save: (observations, credentialId = "reader", recordedAtMs = NOW_MS) =>
-      store.recordConnectorBatch(
+  using f = recoveryFixture();
+  let now = NOW_MS;
+  let logged = 0;
+  const log: HostedRecoveryLog = {
+    ...f.anchor,
+    append(entry) {
+      logged = entry.payload.byteLength;
+      return f.anchor.append(entry);
+    },
+  };
+  using store = await open(f, { log, now: () => now });
+  await run({
+    save: (observations, credentialId = "reader", recordedAtMs = NOW_MS) => {
+      now = recordedAtMs;
+      return submit(
+        store,
         observations.map((observation) => ({
           kind: "forge",
           repositoryId: "repository",
@@ -140,9 +152,9 @@ function withStore(
           coverage: "partial",
           observation,
         })),
-        () => undefined,
-        { credentialId, recordedAtMs },
-      ),
+        credentialId,
+      );
+    },
     retained: () => {
       const row = f.db
         .query<{ pages: number; bytes: number }, []>(
@@ -158,13 +170,14 @@ function withStore(
           "SELECT occurred_ms FROM event_record WHERE family='connector-approval' ORDER BY occurred_ms",
         )
         .values(),
+    logged: () => logged,
   });
 }
 
-test("one credential's incomplete snapshots of a pull stop growing in rows and bytes", () => {
-  withStore(({ save, retained, events }) => {
+test("one credential's incomplete snapshots of a pull stop growing in rows and bytes", async () => {
+  await withStore(async ({ save, retained, events }) => {
     // A later report without pages makes every snapshot below stale.
-    expect(save([report(100, [])]).ok).toBe(true);
+    expect(await save([report(100, [])])).toMatchObject({ ok: true });
     let digest = 0;
     const send = (count: number, body: Events) => {
       const recordedAtMs = NOW_MS + digest;
@@ -181,25 +194,25 @@ test("one credential's incomplete snapshots of a pull stop growing in rows and b
       );
     };
     for (let batch = 0; batch < 24; batch++)
-      expect(send(50, [])).toMatchObject({
+      expect(await send(50, [])).toMatchObject({
         ok: true,
         payload: { acceptedCount: 0, ignoredStaleCount: 50 },
       });
     expect(retained().pages).toBe(1024);
 
     for (let batch = 0; batch < 12; batch++)
-      expect(send(20, fullPage).ok).toBe(true);
+      expect(await send(20, fullPage)).toMatchObject({ ok: true });
     const full = retained();
     expect(full.bytes).toBeGreaterThan(7 * MEBIBYTE);
     expect(full.bytes).toBeLessThanOrEqual(8 * MEBIBYTE);
     for (let batch = 0; batch < 4; batch++)
-      expect(send(20, fullPage).ok).toBe(true);
+      expect(await send(20, fullPage)).toMatchObject({ ok: true });
     expect(retained().pages).toBeLessThanOrEqual(1024);
     expect(retained().bytes).toBeLessThanOrEqual(8 * MEBIBYTE);
 
     // Another credential still completes a history of the same pull.
     for (const page of historyPages(200))
-      expect(save([page], "other")).toMatchObject({
+      expect(await save([page], "other")).toMatchObject({
         ok: true,
         payload: { acceptedCount: 1 },
       });
@@ -207,13 +220,13 @@ test("one credential's incomplete snapshots of a pull stop growing in rows and b
   });
 }, 60_000);
 
-test("one credential's pages across pulls stay within the partition bound", () => {
-  withStore(({ save, retained, events }) => {
+test("one credential's pages across pulls stay within the partition bound", async () => {
+  await withStore(async ({ save, retained, events }) => {
     const [first, last] = historyPages(1, { prNumber: 999 });
-    expect(save([first], "other").ok).toBe(true);
+    expect(await save([first], "other")).toMatchObject({ ok: true });
     for (let batch = 0; batch < 100; batch++)
       expect(
-        save(
+        await save(
           Array.from({ length: 50 }, (_, n) => {
             const prNumber = batch * 50 + n + 1_000;
             return report(
@@ -225,13 +238,13 @@ test("one credential's pages across pulls stay within the partition bound", () =
           }),
           "reader",
           NOW_MS + batch,
-        ).ok,
-      ).toBe(true);
+        ),
+      ).toMatchObject({ ok: true });
     // The other credential's page is counted apart and was not displaced.
     expect(retained().pages).toBe(4096 + 1);
     for (let batch = 0; batch < 45; batch++)
       expect(
-        save(
+        await save(
           Array.from({ length: 20 }, (_, n) => {
             const prNumber = batch * 20 + n + 10_000;
             return report(
@@ -243,22 +256,24 @@ test("one credential's pages across pulls stay within the partition bound", () =
           }),
           "reader",
           NOW_MS + 1_000 + batch,
-        ).ok,
-      ).toBe(true);
+        ),
+      ).toMatchObject({ ok: true });
     expect(retained().bytes).toBeGreaterThan(31 * MEBIBYTE);
     expect(retained().bytes).toBeLessThanOrEqual(32 * MEBIBYTE + 1024);
-    expect(save([last], "other").ok).toBe(true);
+    expect(await save([last], "other")).toMatchObject({ ok: true });
     expect(events()).toEqual([[10], [12]]);
   });
 }, 60_000);
 
-test("past the bound the least recently received snapshots are dropped", () => {
-  withStore(({ save, retained, events }) => {
+test("past the bound the least recently received snapshots are dropped", async () => {
+  await withStore(async ({ save, retained, events }) => {
     const [first, last] = historyPages(2_000);
-    expect(save([first], "reader", NOW_MS + 5).ok).toBe(true);
+    expect(await save([first], "reader", NOW_MS + 5)).toMatchObject({
+      ok: true,
+    });
     for (let batch = 0; batch < 30; batch++)
       expect(
-        save(
+        await save(
           Array.from({ length: 50 }, (_, n) =>
             report(1, [], {
               digest: fakeDigest(batch * 50 + n + 1),
@@ -266,10 +281,10 @@ test("past the bound the least recently received snapshots are dropped", () => {
               totalPages: 2,
             }),
           ),
-        ).ok,
-      ).toBe(true);
+        ),
+      ).toMatchObject({ ok: true });
     expect(retained().pages).toBe(1024);
-    expect(save([last]).ok).toBe(true);
+    expect(await save([last])).toMatchObject({ ok: true });
     expect(events()).toEqual([[10], [12]]);
   });
 }, 60_000);
@@ -279,12 +294,13 @@ test.each([
   ["base", { baseSha: "d".repeat(40) }],
 ] as const)(
   "an unchanged paged history is accepted at a new %s commit",
-  (_name, moved) => {
-    withStore(({ save, retained, events }) => {
-      for (const page of historyPages(11)) expect(save([page]).ok).toBe(true);
+  async (_name, moved) => {
+    await withStore(async ({ save, retained, events }) => {
+      for (const page of historyPages(11))
+        expect(await save([page])).toMatchObject({ ok: true });
       expect(events()).toEqual([[10], [12]]);
       for (const page of historyPages(13, moved))
-        expect(save([page])).toMatchObject({
+        expect(await save([page])).toMatchObject({
           ok: true,
           payload: { acceptedCount: 1, ignoredStaleCount: 0 },
         });
@@ -294,78 +310,168 @@ test.each([
   },
 );
 
-test("a push between two pages of one history does not block it", () => {
-  withStore(({ save, retained, events }) => {
+test("a push between two pages of one history does not block it", async () => {
+  await withStore(async ({ save, retained, events }) => {
     const [first] = historyPages(11);
     const moved = historyPages(12, { headSha: "c".repeat(40) });
-    for (const page of [first, ...moved]) expect(save([page]).ok).toBe(true);
+    for (const page of [first, ...moved])
+      expect(await save([page])).toMatchObject({ ok: true });
     expect(events()).toEqual([[10], [12]]);
     expect(retained().pages).toBe(0);
   });
 });
 
-test("a credential cannot spoil the pages another credential reports", () => {
-  withStore(({ save, events }) => {
+test("a credential cannot spoil the pages another credential reports", async () => {
+  await withStore(async ({ save, events }) => {
     const [first, last] = historyPages(11);
     const spoiled = report(
       1,
       [{ ...approval, actorId: "other", reviewerId: "other" }],
       { digest: historyDigest(), page: 0, totalPages: 2 },
     );
-    expect(save([report(5, [])]).ok).toBe(true);
-    expect(save([spoiled], "other").ok).toBe(true);
-    expect(save([first]).ok).toBe(true);
-    expect(save([last]).ok).toBe(true);
+    expect(await save([report(5, [])])).toMatchObject({ ok: true });
+    expect(await save([spoiled], "other")).toMatchObject({ ok: true });
+    expect(await save([first])).toMatchObject({ ok: true });
+    expect(await save([last])).toMatchObject({ ok: true });
     expect(events()).toEqual([[10], [12]]);
   });
 });
 
-test("a newer report of another history releases the superseded pages", () => {
-  withStore(({ save, retained, events }) => {
+test("a newer report of another history releases the superseded pages", async () => {
+  await withStore(async ({ save, retained, events }) => {
     const [first, last] = historyPages(11);
-    expect(save([first]).ok).toBe(true);
+    expect(await save([first])).toMatchObject({ ok: true });
     const [other] = historyPages(11, { prNumber: 12 });
-    expect(save([other], "other").ok).toBe(true);
+    expect(await save([other], "other")).toMatchObject({ ok: true });
     expect(retained().pages).toBe(2);
-    expect(save([report(20, [])], "other").ok).toBe(true);
+    expect(await save([report(20, [])], "other")).toMatchObject({ ok: true });
     // Pull 12 shares the decimal prefix of pull 1 and keeps its page.
     expect(retained().pages).toBe(1);
 
     // Both pages arrive after the report that superseded them.
-    expect(save([first, last])).toMatchObject({
+    expect(await save([first, last])).toMatchObject({
       ok: true,
       payload: { ignoredStaleCount: 2 },
     });
     expect(events()).toEqual([]);
     expect(retained().pages).toBe(1);
 
-    for (const page of historyPages(21)) expect(save([page]).ok).toBe(true);
+    for (const page of historyPages(21))
+      expect(await save([page])).toMatchObject({ ok: true });
     expect(events()).toEqual([[10], [12]]);
     expect(retained().pages).toBe(1);
   });
 });
 
-test("an abandoned page is released a day after the Hub received it", () => {
-  withStore(({ save, retained }) => {
+test("an abandoned page is released a day after the Hub received it", async () => {
+  await withStore(async ({ save, retained }) => {
     const [first] = historyPages(11);
-    expect(save([first]).ok).toBe(true);
+    expect(await save([first])).toMatchObject({ ok: true });
     const later = (recordedAtMs: number) =>
       save(
         [report(recordedAtMs, [], undefined, { prNumber: 2 })],
         "other",
         recordedAtMs,
       );
-    expect(later(NOW_MS + DAY_MS).ok).toBe(true);
+    expect(await later(NOW_MS + DAY_MS)).toMatchObject({ ok: true });
     expect(retained().pages).toBe(1);
-    expect(later(NOW_MS + DAY_MS + 1).ok).toBe(true);
+    expect(await later(NOW_MS + DAY_MS + 1)).toMatchObject({ ok: true });
     expect(retained().pages).toBe(0);
   });
 });
 
-test("a page delivered long after its observation is not abandoned", () => {
-  withStore(({ save, events }) => {
+test("one batch releases a bounded part of many abandoned pages", async () => {
+  await withStore(async ({ save, retained, events, logged }) => {
+    // Every credential stays within its own bound of 32 MiB.
+    for (const credentialId of ["first", "second"])
+      for (let batch = 0; batch < 24; batch++)
+        expect(
+          await save(
+            Array.from({ length: 20 }, (_, n) => {
+              const prNumber = batch * 20 + n + 1_000;
+              return report(
+                1,
+                fullPage,
+                { digest: fakeDigest(prNumber), page: 0, totalPages: 2 },
+                { prNumber },
+              );
+            }),
+            credentialId,
+          ),
+        ).toMatchObject({ ok: true });
+    const before = retained();
+    expect(before.bytes).toBeGreaterThan(40 * MEBIBYTE);
+
+    // The batches that clean up still record what they bring.
+    const pages = historyPages(11);
+    const left: number[] = [];
+    for (let batch = 0; retained().pages > 0 && batch < 20; batch++) {
+      const page = pages[batch] ?? report(100 + batch, []);
+      expect(await save([page], "reader", NOW_MS + DAY_MS + 1)).toMatchObject({
+        ok: true,
+        payload: { acceptedCount: 1 },
+      });
+      expect(logged()).toBeLessThan(17 * MEBIBYTE);
+      left.push(retained().pages);
+    }
+    expect(left.length).toBeGreaterThan(2);
+    expect(left).toEqual(left.toSorted((a, b) => b - a));
+    expect(left.at(-1)).toBe(0);
+    expect(events()).toEqual([[10], [12]]);
+  });
+}, 60_000);
+
+test("a batch leaves a complete history that it may not release in its place", async () => {
+  await withStore(async ({ save, retained, events, logged }) => {
+    // Each history fits the bound of its pull; a batch may release two.
+    const histories = [1, 2, 3].map((prNumber) => {
+      const pages = Array.from({ length: 120 }, (_, page) =>
+        fullPage.map((event) => ({
+          ...event,
+          eventId: wide(`${event.eventId.slice(0, 9)}-${page}`),
+          reviewId: wide(`${event.reviewId.slice(0, 9)}-${page}`),
+        })),
+      );
+      const digest = digestOf(prNumber, pages);
+      return pages.map((events, page) =>
+        report(
+          1 + page,
+          events,
+          { digest, page, totalPages: pages.length },
+          { prNumber },
+        ),
+      );
+    });
+    for (const pages of histories)
+      for (let start = 0; start < 119; start += 20)
+        expect(
+          await save(pages.slice(start, Math.min(start + 20, 119))),
+        ).toMatchObject({ ok: true });
+    const last = histories.flatMap((pages) => pages.slice(-1));
+    expect(await save(last)).toMatchObject({
+      ok: true,
+      payload: { acceptedCount: 3 },
+    });
+    expect(logged()).toBeLessThan(48 * MEBIBYTE);
+    const left = retained().pages;
+    expect(left % 120).toBe(0);
+    expect(left).toBeGreaterThan(0);
+    expect(events().length).toBe((360 - left) * 64);
+
+    // Its last page arriving again, read later, completes it.
+    expect(
+      await save(last.map((page) => ({ ...page, sourceRevision: 200 }))),
+    ).toMatchObject({ ok: true });
+    expect(events().length).toBe(360 * 64);
+  });
+}, 60_000);
+
+test("a page delivered long after its observation is not abandoned", async () => {
+  await withStore(async ({ save, events }) => {
     for (const page of historyPages(11))
-      expect(save([page], "reader", NOW_MS + 5 * DAY_MS).ok).toBe(true);
+      expect(await save([page], "reader", NOW_MS + 5 * DAY_MS)).toMatchObject({
+        ok: true,
+      });
     expect(events()).toEqual([[10], [12]]);
   });
 });
@@ -375,12 +481,12 @@ test.each([
   ["content", [[approval, dismissal], []]],
 ])(
   "a leftover page refuses another split of its history for a day, by %s",
-  (_name, pages) => {
-    withStore(({ save, events }) => {
+  async (_name, pages) => {
+    await withStore(async ({ save, events }) => {
       const [first, last] = historyPages(11);
       // A lost acknowledgement makes the connector send the final page again.
       for (const page of [first, last, last])
-        expect(save([page]).ok).toBe(true);
+        expect(await save([page])).toMatchObject({ ok: true });
       const split = pages.map((body, page) =>
         report(20 + page, body, {
           digest: historyDigest(),
@@ -388,11 +494,11 @@ test.each([
           totalPages: pages.length,
         }),
       );
-      expect(save(split, "reader", NOW_MS + DAY_MS)).toMatchObject({
+      expect(await save(split, "reader", NOW_MS + DAY_MS)).toMatchObject({
         ok: false,
         code: "invalid-input",
       });
-      expect(save(split, "reader", NOW_MS + DAY_MS + 1)).toMatchObject({
+      expect(await save(split, "reader", NOW_MS + DAY_MS + 1)).toMatchObject({
         ok: true,
         payload: { acceptedCount: pages.length },
       });
@@ -401,8 +507,8 @@ test.each([
   },
 );
 
-test("pages of another split do not keep a leftover page past its day", () => {
-  withStore(({ save, events }) => {
+test("pages of another split do not keep a leftover page past its day", async () => {
+  await withStore(async ({ save, events }) => {
     const HOUR_MS = 3_600_000;
     const split = (revision: number, pages: Events[]) =>
       pages.map((body, page) =>
@@ -414,39 +520,49 @@ test("pages of another split do not keep a leftover page past its day", () => {
       );
     const original = split(11, [[approval], [dismissal], []]);
     for (const page of [...original, ...original.slice(1, 2)])
-      expect(save([page]).ok).toBe(true);
+      expect(await save([page])).toMatchObject({ ok: true });
     // Each report sends its pages apart, so its first page is recorded alone.
-    const complete = [6, 12, 18, 24, 30].map((hours) =>
-      split(20 + hours, [[approval, dismissal], [], []])
-        .map((page) => save([page], "reader", NOW_MS + hours * HOUR_MS).ok)
-        .every(Boolean),
-    );
+    const complete: boolean[] = [];
+    for (const hours of [6, 12, 18, 24, 30]) {
+      const outcomes: boolean[] = [];
+      for (const page of split(20 + hours, [[approval, dismissal], [], []]))
+        outcomes.push(
+          (await save([page], "reader", NOW_MS + hours * HOUR_MS)).ok,
+        );
+      complete.push(outcomes.every(Boolean));
+    }
     expect(complete).toEqual([false, false, false, false, true]);
     expect(events()).toEqual([[10], [12]]);
   });
 });
 
-test("a history completed by its earliest observed page keeps later events", () => {
-  withStore(({ save, events }) => {
+test("a history completed by its earliest observed page keeps later events", async () => {
+  await withStore(async ({ save, events }) => {
     const [first, last] = historyPages(11);
-    expect(save([{ ...last, observedAtMs: 12 }]).ok).toBe(true);
-    expect(save([{ ...first, observedAtMs: 11, sourceRevision: 13 }]).ok).toBe(
-      true,
-    );
+    expect(await save([{ ...last, observedAtMs: 12 }])).toMatchObject({
+      ok: true,
+    });
+    expect(
+      await save([{ ...first, observedAtMs: 11, sourceRevision: 13 }]),
+    ).toMatchObject({ ok: true });
     expect(events()).toEqual([[10], [12]]);
   });
 });
 
-test("pages newer than the superseding report wait for a fresh copy of the others", () => {
-  withStore(({ save, retained, events }) => {
+test("pages newer than the superseding report wait for a fresh copy of the others", async () => {
+  await withStore(async ({ save, retained, events }) => {
     const [stale] = historyPages(11);
-    expect(save([report(20, [])]).ok).toBe(true);
+    expect(await save([report(20, [])])).toMatchObject({ ok: true });
     const [, last] = historyPages(20);
-    expect(save([{ ...last, sourceRevision: 25 }]).ok).toBe(true);
-    expect(save([stale]).ok).toBe(true);
+    expect(await save([{ ...last, sourceRevision: 25 }])).toMatchObject({
+      ok: true,
+    });
+    expect(await save([stale])).toMatchObject({ ok: true });
     expect(events()).toEqual([]);
     expect(retained().pages).toBe(1);
-    expect(save([{ ...stale, sourceRevision: 26 }]).ok).toBe(true);
+    expect(await save([{ ...stale, sourceRevision: 26 }])).toMatchObject({
+      ok: true,
+    });
     expect(events()).toEqual([[10], [12]]);
     expect(retained().pages).toBe(0);
   });
