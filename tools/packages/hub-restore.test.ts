@@ -286,17 +286,23 @@ test("a start refused by its log leaves a crashed database able to start", async
   using hub = installation();
   hub.start("decide", "kill");
   const before = hub.coordinator();
+  const causes: unknown[] = [];
   {
     using port = openLocalRecoveryAnchor(hubFiles(hub.dir).anchor);
     await expect(
       recoverAuthority(
-        { log: { ...port, ...unreachable }, coordinator: port },
+        {
+          log: { ...port, ...unreachable },
+          coordinator: port,
+          onFailure: (cause) => causes.push(cause),
+        },
         hub.storage,
         createSystemClock(),
         "reconcile",
       ),
     ).rejects.toThrow("recovery-unavailable");
   }
+  expect(causes).toMatchObject([{ code: "unavailable" }]);
   expect(hub.coordinator()).toEqual(before);
   expect(hub.start()).toMatchObject({ epoch: 0, decisions: 1 });
 });

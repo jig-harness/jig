@@ -19,6 +19,7 @@ import {
   rehearseRecovery,
 } from "../storage/index.ts";
 import { sameDatabase } from "../storage/origin.ts";
+import { diagnose } from "../storage/recover.ts";
 import { Refusal, checked, primary } from "./failure.ts";
 
 type Reason = HubRecoveryOptions["reason"];
@@ -26,6 +27,8 @@ type Reason = HubRecoveryOptions["reason"];
 export interface RecoveryPorts {
   readonly log: HostedRecoveryLog;
   readonly coordinator: RecoveryCoordinatorPort;
+  /** Receives the cause of a refusal or pause, also one from the rehearsal. */
+  readonly onFailure?: HubRecoveryOptions["onFailure"];
 }
 
 function verified<T>(
@@ -88,17 +91,22 @@ async function startupEvidence(
  * database that is ahead of, behind or different from the anchor never reaches
  * the listeners. */
 export async function recoverAuthority(
-  { log, coordinator }: RecoveryPorts,
+  { log, coordinator, onFailure }: RecoveryPorts,
   storage: ListenerStorageConfig,
   clock: HubClock,
   reason: Reason,
 ) {
+  /** Recovery has not started, so no recovery callback reports this one. */
+  const reported = <T>(result: RecoveryResult<T>) => {
+    if (!result.ok) diagnose(onFailure, result.code);
+    return verified(result);
+  };
   const { databasePath, instance } = storage;
-  const expectedFence = verified(
+  const expectedFence = reported(
     await coordinator.readCoordinator(instance.instanceId),
   );
   if (reason === "reconcile") {
-    const recorded = verified(await coordinator.readRun(instance.instanceId));
+    const recorded = reported(await coordinator.readRun(instance.instanceId));
     if (
       !checked("storage-unavailable", () =>
         sameDatabase(databasePath, recorded),
@@ -112,12 +120,13 @@ export async function recoverAuthority(
     expectedFence,
     reason,
     now: clock.wallMs,
+    ...(onFailure ? { onFailure } : {}),
   };
   verified(await rehearseRecovery(storage, options));
   const authority = verified(await recoverHubStorage(storage, options));
   try {
     // Nothing is decided in this run before the log knows of it.
-    verified(await log.recordRun(authority.fence, null));
+    reported(await log.recordRun(authority.fence, null));
     return {
       authority,
       ...(await startupEvidence(log, authority, storage)),
