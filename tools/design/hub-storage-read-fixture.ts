@@ -158,7 +158,7 @@ export function approvedBy(reviews: readonly string[]) {
 
 /** The projected item, which the test expects to exist. */
 export function item(
-  store: HubStorage,
+  store: Pick<HubStorage, "sourceItem">,
   { partition, target }: typeof pull,
 ): SourceItemView {
   const view = store.sourceItem(partition, target);

@@ -33,34 +33,39 @@ function roleOverlay(role: string): Record<string, unknown> {
   );
 }
 
-try {
-  const [role, runtime, stage, ...extra] = process.argv.slice(2);
-  if (
-    role === undefined ||
-    runtime === undefined ||
-    extra.length > 0 ||
-    (role === "work_batch" && stage !== undefined)
-  )
-    throw new RoutingError(
-      "Usage: resolve-role.ts <role|work_batch> <runtime> [stage]",
+export async function main(): Promise<number> {
+  try {
+    const [role, runtime, stage, ...extra] = process.argv.slice(2);
+    if (
+      role === undefined ||
+      runtime === undefined ||
+      extra.length > 0 ||
+      (role === "work_batch" && stage !== undefined)
+    )
+      throw new RoutingError(
+        "Usage: resolve-role.ts <role|work_batch> <runtime> [stage]",
+      );
+    runtimeKey(runtime, "runtime");
+    const overlay = roleOverlay(role);
+    const cell =
+      role === "work_batch"
+        ? workBatchModelCell(overlay, runtime)
+        : subagentModelCell(
+            overlay,
+            runtime,
+            oneOf(role, SUBAGENT_ROLES, "role"),
+            stage === undefined ? undefined : oneOf(stage, STAGES, "stage"),
+          );
+    console.log(
+      JSON.stringify({
+        model: cell === undefined ? null : runtimeModel(runtime, cell.model),
+      }),
     );
-  runtimeKey(runtime, "runtime");
-  const overlay = roleOverlay(role);
-  const cell =
-    role === "work_batch"
-      ? workBatchModelCell(overlay, runtime)
-      : subagentModelCell(
-          overlay,
-          runtime,
-          oneOf(role, SUBAGENT_ROLES, "role"),
-          stage === undefined ? undefined : oneOf(stage, STAGES, "stage"),
-        );
-  console.log(
-    JSON.stringify({
-      model: cell === undefined ? null : runtimeModel(runtime, cell.model),
-    }),
-  );
-} catch (error) {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exitCode = 1;
+    return 0;
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    return 1;
+  }
 }
+
+if (import.meta.main) process.exitCode = await main();

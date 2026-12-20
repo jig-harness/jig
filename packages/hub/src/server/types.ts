@@ -204,6 +204,13 @@ export interface HubRequest extends HubRateLimitRequest {
 export interface HubReply {
   readonly status: number;
   readonly message: unknown;
+  /** The grant a host's reply rests on. The reply is signed only while it
+   * holds. */
+  readonly grant?: {
+    readonly hostId: string;
+    readonly boot: string;
+    readonly grantRevision: number;
+  };
   /** Tell the browser to drop its session cookie. */
   readonly clearSession?: true;
 }
@@ -216,6 +223,7 @@ export type HubHandlers = Partial<
 /** Capacities for authenticated execution lanes, and the busy retry delay. */
 export interface HubLanes {
   readonly normal?: number;
+  readonly viewer?: number;
   readonly renew?: number;
   readonly ack?: number;
   readonly effect?: number;

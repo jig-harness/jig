@@ -7,23 +7,16 @@ import {
   type PollDiagnostic,
   type PollOptions,
 } from "../main.ts";
-import { body, fixture, read, target, tracker } from "./poller-fixture.ts";
+import {
+  body,
+  fixture,
+  read,
+  refusal,
+  target,
+  tracker,
+} from "./poller-fixture.ts";
 
 describe("a refused batch", () => {
-  function refusal(
-    name: string,
-    replyTo: string | undefined,
-    code: string,
-  ): string {
-    return body(name, {
-      kind: "error",
-      v: 1,
-      id: "refusal",
-      ...(replyTo === undefined ? {} : { replyTo }),
-      payload: { code, reason: "private reason" },
-    });
-  }
-
   test("is dropped once when the hub refuses it for good, and the run goes on", async () => {
     await fixture(async (options) => {
       const sent: string[] = [];
@@ -69,7 +62,7 @@ describe("a refused batch", () => {
       });
       const stored = JSON.parse(await readFile(options.checkpointPath, "utf8"));
       expect(stored).toMatchObject({
-        gapInProgress: true,
+        gaps: [{ reason: "missing-page", from: null, to: "page-2" }],
         lastRefusal: { code: "stale-revision", cursor: null },
       });
       expect(stored.pending).toBeUndefined();

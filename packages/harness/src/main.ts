@@ -3,7 +3,7 @@
 // hosted hub's worker protocol with a dispatcher or a plugin; `jig hub`
 // reads and controls managed work through the private viewer origin
 // (harness/README.md); `jig run` starts a skill on unmanaged work without a
-// hub; `install`, `verify` and `version` are a person's.
+// hub and `jig skill` runs one script of a skill; `install`, `verify` and `version` are a person's.
 // With no argument it reports which protocol it was built against, and
 // `jig protocol-steps` lets the build's checks drive the bindings it holds
 // (packages/README.md).
@@ -35,11 +35,12 @@ import {
   refuse,
 } from "./refusal.ts";
 import type { HostCommand } from "./host-commands.ts";
+import { ISOLATED_COMMAND, runIsolated } from "./isolated-agent.ts";
 import { stdio } from "./session.ts";
 import { outliveReaders } from "./stdout.ts";
 
 const USAGE =
-  "usage: jig stdio | run ... | hub <command> ... | gc [options] | budget [options] | install | verify [--managed] | version";
+  "usage: jig stdio | run ... | skill <skill> <script> ... | hub <command> ... | gc [options] | budget [options] | install | verify [--managed] | version";
 
 /** A variable this process was given that changes the program that runs. */
 const alteringName = (): string | undefined =>
@@ -138,6 +139,8 @@ const COMMANDS: Readonly<
   Record<string, (args: readonly string[]) => number | Promise<number>>
 > = {
   stdio: () => stdio(place()),
+  // Internal: the first program inside a managed agent's isolation.
+  [ISOLATED_COMMAND]: runIsolated,
   hub: async (args) => {
     const { runHub } = await import("./hub/main.ts");
     return runHub(args);
@@ -145,6 +148,11 @@ const COMMANDS: Readonly<
   run: async (args) => {
     const { runLocal } = await import("./local/run.ts");
     return runLocal(args, place());
+  },
+  // A script of a skill, for the skill texts and for the scripts themselves.
+  skill: async (args) => {
+    const { runSkill } = await import("./skills/command.ts");
+    return runSkill(args, place);
   },
   // Internal: drive-pr's state reaper, which `jig gc` runs as a child of the harness itself.
   "reap-state": (args) => runHostCommand("reap-state", args),

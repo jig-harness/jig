@@ -14,7 +14,7 @@ import { recordCall } from "../../../../plugin/shared/outbound/ledger.ts";
 import { type Environment, personEnv } from "../agent-env.ts";
 import type { InstallationRecord } from "../record.ts";
 import { errorName } from "../refusal.ts";
-import { parseJson } from "../shape.ts";
+import { fields, parseJson } from "../shape.ts";
 
 /** The one forge a local run is admitted on, and the one address its API has. */
 export const GITHUB = "github.com";
@@ -36,6 +36,41 @@ export interface GitHub {
   /** Whether the credential is an App installation's, which answers for itself. */
   readonly isInstallation: boolean;
   get(path: string, deadlineAt: number): Promise<Answer>;
+  /** The repository, `owner/name`, each GraphQL node is in, or why one cannot be told. */
+  homesOf(
+    nodes: readonly string[],
+    deadlineAt: number,
+  ): Promise<
+    | { readonly ok: true; readonly value: readonly string[] }
+    | { readonly ok: false; readonly reason: string }
+  >;
+}
+
+const HOMES = `query JigNodeHomes($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    __typename
+    ... on Repository { nameWithOwner }
+    ... on RepositoryNode { repository { nameWithOwner } }
+    ... on PullRequestReviewThread { repository { nameWithOwner } }
+    ... on Label { repository { nameWithOwner } }
+    ... on Milestone { repository { nameWithOwner } }
+  }
+}`;
+/** The most nodes one read may name. */
+const MOST_NODES = 100;
+/** What a write may name that is in no repository. */
+const ACCOUNTS = new Set(["User", "Bot", "Mannequin", "Organization", "Team"]);
+
+/** The repository a node of the answer is in, null for an account, undefined when it cannot be told. */
+function homeOf(node: unknown): string | null | undefined {
+  const read = fields(node, "node");
+  if (!read.ok) return undefined;
+  const { __typename: type, nameWithOwner, repository } = read.value;
+  if (typeof type === "string" && ACCOUNTS.has(type)) return null;
+  if (typeof nameWithOwner === "string") return nameWithOwner;
+  const home = fields(repository, "repository");
+  const name = home.ok ? home.value.nameWithOwner : undefined;
+  return typeof name === "string" ? name : undefined;
 }
 
 /** What the transport reaches outside itself; a test gives its own. */
@@ -74,6 +109,32 @@ export function githubAs(
   return {
     api,
     isInstallation: token.startsWith("ghs_"),
+    homesOf: async (nodes, deadlineAt) => {
+      const ids = [...new Set(nodes)];
+      if (ids.length > MOST_NODES)
+        return { ok: false, reason: "it names too many things to look up" };
+      const called = await api.graphql({
+        query: HOMES,
+        variables: { ids },
+        signal,
+        deadlineAt,
+      });
+      if (!called.ok)
+        return {
+          ok: false,
+          reason: `${called.failure.code}: ${called.failure.reason.replace(/\p{Cc}+/gu, " ")}`,
+        };
+      const read = fields(called.value, "data");
+      const found = read.ok ? read.value.nodes : undefined;
+      const homes = Array.isArray(found) ? found.map(homeOf) : [];
+      return homes.length === ids.length && !homes.includes(undefined)
+        ? { ok: true, value: homes.filter((home) => typeof home === "string") }
+        : {
+            ok: false,
+            reason:
+              "GitHub does not show which repository everything it names is in",
+          };
+    },
     get: async (path, deadlineAt) => {
       const called = await api.rest({ path, signal, deadlineAt });
       if (!called.ok)

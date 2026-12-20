@@ -10,9 +10,9 @@ trackers, and deploy systems. Replace `<placeholders>` with your repo's values.
 The resolver turns changed files into a set of affected areas; CI uses that
 set to decide which jobs run. The commands below are the plugin's
 [`change-areas` skill](../../plugin/skills/change-areas/README.md)
-(`<skill-dir>` is its directory: in the installed plugin, or in a pinned
-Jig checkout where CI has no plugin; a repository with a
-[composer](../../GLOSSARY.md) runs that instead). The idioms:
+commands, run by the [standalone harness](../../plugin/README.md#the-standalone-harness)
+installed as `jig`; a repository with a
+[composer](../../GLOSSARY.md) runs that instead. The idioms:
 
 | Approach | How | When |
 |----------|-----|------|
@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@<full-commit-sha> # v4
         with: { fetch-depth: 0 }   # resolver needs the base..HEAD diff
       - id: r                    # appends <area>= and <area>-seed= lines to $GITHUB_OUTPUT
-        run: bun <skill-dir>/scripts/resolve.ts --format gha
+        run: jig skill change-areas resolve --format gha
   build-web:
     needs: resolve
     if: needs.resolve.outputs.web-app == 'true'
@@ -50,7 +50,7 @@ coverage check (`uncoveredFiles`) so there is no unmatched file to miss.
 
 ```yaml
 # Static: a generated dorny/paths-filter config (committed, freshness-gated).
-# Regenerate with `bun <skill-dir>/scripts/resolve.ts --format dorny
+# Regenerate with `jig skill change-areas resolve --format dorny
 # --output .github/change-area-filters.yml`; a drift check (see M2) fails when
 # it is stale.
 - uses: dorny/paths-filter@<full-commit-sha> # v3
@@ -113,7 +113,7 @@ projects to the local hook layer, not CI job selection:
 
 | Hook manager | Wire it |
 |--------------|---------|
-| lefthook / husky / pre-commit | in the pre-push hook, pipe the changed files separated by null bytes (`git diff -z --name-only`) to `bun <skill-dir>/scripts/resolve.ts --files - -z --format json` under `set -o pipefail`, so a path git would quote keeps its name, and run its `validation.verificationChecks`. A changed file matching no area, and a seeded area with no `validation.profile`, both select the deepest profile (the fail-closed default the catalog defines — see [§ Agent gate depth](reference/catalog/README.md#agent-gate-depth-validation)); an empty list selects no checks, because it means nothing changed, so a git command that fails must fail the hook rather than hand the resolver an empty list. Where the repository's composer computes a remote-machine requirement (`validation.testbox.required`, from the seeds' closure), fail closed to that machine when it is set; skip the cross-worktree mutex ([M12](../M12-parallel-agent-ergonomics/)'s [`with-resource-lock.ts`](../M12-parallel-agent-ergonomics/reference/resource-lock/with-resource-lock.ts)) only when the plan selects no heavy profile **and** requires no remote machine — profile depth alone is seed-only and can't see a dependent reached only through the closure |
+| lefthook / husky / pre-commit | in the pre-push hook, pipe the changed files separated by null bytes (`git diff -z --name-only`) to `jig skill change-areas resolve --files - -z --format json` under `set -o pipefail`, so a path git would quote keeps its name, and run its `validation.verificationChecks`. A changed file matching no area, and a seeded area with no `validation.profile`, both select the deepest profile (the fail-closed default the catalog defines — see [§ Agent gate depth](reference/catalog/README.md#agent-gate-depth-validation)); an empty list selects no checks, because it means nothing changed, so a git command that fails must fail the hook rather than hand the resolver an empty list. Where the repository's composer computes a remote-machine requirement (`validation.testbox.required`, from the seeds' closure), fail closed to that machine when it is set; skip the cross-worktree mutex ([M12](../M12-parallel-agent-ergonomics/)'s [`with-resource-lock.ts`](../M12-parallel-agent-ergonomics/reference/resource-lock/with-resource-lock.ts)) only when the plan selects no heavy profile **and** requires no remote machine — profile depth alone is seed-only and can't see a dependent reached only through the closure |
 | CI | re-run the deepest profile's full gate set regardless of what the local hook skipped — CI stays the authority ([M1](../M1-gates-enforcement-ladder/)) |
 
 ## Regex-mirror guard (optional optimization)
@@ -123,7 +123,7 @@ The runnable regex→catalog check ([`reference/regex-mirror/`](reference/regex-
 needs only Bun and runs in any CI. The catalog→regex direction needs the
 resolver's closure, which the `change-areas` skill's library exports — build
 it there and wire it into the same job that runs the catalog check
-(`bun <skill-dir>/scripts/check.ts`).
+(`jig skill change-areas check`).
 
 ## Anchor corroboration recipe
 

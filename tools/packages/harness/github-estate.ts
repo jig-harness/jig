@@ -53,6 +53,8 @@ export class Estate {
   readonly absent = new Set<number>();
   /** The head repository of each pull request of `APP`, `APP` itself unless set: its slug, or null for a deleted fork. */
   readonly heads = new Map<number, string | null>();
+  /** The nodes GitHub shows a writer who asks where what it names is. */
+  nodes: unknown[] = [];
   /** What a repository was forked from, by its name. */
   readonly parents = new Map<string, string>();
   readonly #ownerType: "Organization" | "User";
@@ -97,11 +99,31 @@ export class Estate {
     return made;
   }
 
+  /** An issue or a pull request of acme/app, which says where its head is. */
+  #numbered(route: string): Response | undefined {
+    const [, kind, digits] =
+      /^repos\/acme\/app\/(pulls|issues)\/(\d+)$/.exec(route) ?? [];
+    if (digits === undefined) return undefined;
+    const number = Number(digits);
+    if (this.absent.has(number)) return json(404, NOT_FOUND);
+    if (kind === "issues") return json(200, { number });
+    const head = this.heads.has(number) ? this.heads.get(number) : "acme/app";
+    const [login = "", name = ""] = (head ?? "").split("/");
+    return json(200, {
+      head: { repo: head === null ? null : { name, owner: { login } } },
+    });
+  }
+
   #answer(
     request: FakeRequest,
     serve: () => Response,
   ): Response | Promise<Response> {
     const { route, method } = request;
+    if (
+      route === "graphql" &&
+      JSON.stringify(request.body).includes("JigNodeHomes")
+    )
+      return json(200, { data: { nodes: this.nodes } });
     if (method !== "GET") return serve();
     if (route.endsWith("/properties/values")) return json(200, this.properties);
     if (
@@ -112,17 +134,8 @@ export class Estate {
         value_type: "string",
         values_editable_by: this.editableBy,
       });
-    const numbered = /^repos\/acme\/app\/(pulls|issues)\/(\d+)$/.exec(route);
-    if (numbered !== null) {
-      const number = Number(numbered[2]);
-      if (this.absent.has(number)) return json(404, NOT_FOUND);
-      if (numbered[1] === "issues") return json(200, { number });
-      const head = this.heads.has(number) ? this.heads.get(number) : "acme/app";
-      const [login = "", name = ""] = (head ?? "").split("/");
-      return json(200, {
-        head: { repo: head === null ? null : { name, owner: { login } } },
-      });
-    }
+    const numbered = this.#numbered(route);
+    if (numbered !== undefined) return numbered;
     if (route === "user")
       return json(200, this.account, { "x-oauth-scopes": this.scopes });
     const parent = this.parents.get(route.replace(/^repos\//, ""));

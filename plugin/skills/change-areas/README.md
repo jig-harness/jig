@@ -21,15 +21,15 @@ or the file `--catalog <path>` names.
 
 ```bash
 # The complete workspace change, including untracked files:
-bun "<skill-dir>/scripts/resolve.ts" --worktree --base origin/main
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill change-areas resolve --worktree --base origin/main
 
 # From git, for a CI event:
-bun "<skill-dir>/scripts/resolve.ts" --base main                 # pull request: origin/main...HEAD
-bun "<skill-dir>/scripts/resolve.ts" --event push --before <sha>  # every commit the push carried
-bun "<skill-dir>/scripts/resolve.ts" --event workflow_dispatch --since origin/last-green
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill change-areas resolve --base main                 # pull request: origin/main...HEAD
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill change-areas resolve --event push --before <sha>  # every commit the push carried
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill change-areas resolve --event workflow_dispatch --since origin/last-green
 
 # Check the catalog:
-bun "<skill-dir>/scripts/check.ts"
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill change-areas check
 ```
 
 An empty list means nothing changed and owes no checks, so a hook must not
@@ -181,8 +181,8 @@ script that calls the library with its values, its
 
 ```ts
 import { runMain } from "<skill-dir>/../../shared/cli.ts";
-import { runCli } from "<skill-dir>/scripts/lib/cli.ts";
-import { defaultValidation, hasUnmatchedFile } from "<skill-dir>/scripts/lib/emit.ts";
+import { runCli } from "<skill-dir>/../../shared/change-areas/cli.ts";
+import { defaultValidation, hasUnmatchedFile } from "<skill-dir>/../../shared/change-areas/emit.ts";
 
 runMain("change-areas", () =>
   runCli(process.argv.slice(2), {
@@ -203,15 +203,15 @@ runMain("change-areas", () =>
   the default plan; `defaults.since` is the dispatched run's since-ref when
   `--since` is not given; `reviewTable` supplies the comment, preamble,
   footer and catalog name around the table.
-- `lib/emit.ts` exports the plan's building blocks (`orderedUnion`,
+- `shared/change-areas/emit.ts` exports the plan's building blocks (`orderedUnion`,
   `shellQuote`, `hasUnmatchedFile`, `selectedProfiles`, `foldGenerated`,
   `foldOwnTests`, `defaultValidation`), and `shared/change-areas/resolve.ts` the resolver
   (`seedGlobs`, `matchSeedAreas`, `applyImpliedClosure`, `resolveAreas`,
   `transitiveImpliedBy`, `changedFilesFromGit`), so a composer rebuilds its
   own policy in its own order.
 - `runCheck(argv, { catalogPath, fields, checks, invariants })` in
-  `lib/cli.ts` runs the check with the composer's fields and its own
-  invariants; `lib/check.ts` exports
+  `shared/change-areas/cli.ts` runs the check with the composer's fields and its own
+  invariants; `shared/change-areas/check.ts` exports
   `checkCatalog(catalog, { root, trackedFiles }, invariants?)` and
   `uncoveredFiles(files, catalog)` for a policy that every file belongs to an
   area.
@@ -220,14 +220,14 @@ runMain("change-areas", () =>
   stands in for it. The names, in the order they are reported, are `graph`
   (the `impliedBy` graph), `output-names` (colliding GitHub output names),
   `workspace` (a workspace is a directory one area's paths cover) and
-  `generated` (generated outputs and sources); `INVARIANTS` in `lib/check.ts`
+  `generated` (generated outputs and sources); `INVARIANTS` in `shared/change-areas/check.ts`
   lists them. A repository that deliberately splits one workspace into two
   areas replaces `workspace` with a check against the union of both areas'
   paths. A name that is none of these is refused (`runCheck` exits 2), so a
   typo cannot exempt nothing.
 
 Jig's own
-[`scripts/change-areas.ts`](https://github.com/jig-harness/jig/blob/main/scripts/change-areas.ts)
+[`change-areas.ts`](https://github.com/jig-harness/jig/blob/main/scripts/change-areas.ts)
 builds on the library rather than calling `runCli`: it keeps its own command
 line and outputs, and reads its catalog through the library's schema,
 resolver and checks, with `reviewRisk` as its field.

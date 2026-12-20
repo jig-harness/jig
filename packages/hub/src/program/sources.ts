@@ -28,12 +28,14 @@ import {
   runProbe,
 } from "../core/governed-call.ts";
 import { createSourceBindings } from "../core/source-bindings/service.ts";
+import type { ForgeReader } from "../effects/forge-reading.ts";
 import {
   configuredSource,
   createBindingScope,
   createBoundScope,
   createGithubReader,
   createInventoryScanner,
+  createIssueLister,
   createLinearReader,
   createSourceRefresher,
   createWebhookHandlers,
@@ -44,6 +46,7 @@ import {
 } from "../intake/index.ts";
 import type { HubAuth, HubHandlers } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
+import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
 import {
   configuredSubjects,
@@ -66,6 +69,10 @@ export interface SourceIntakeOptions {
 export interface SourceIntake {
   readonly webhook: NonNullable<HubAuth["webhook"]>;
   readonly handlers: NonNullable<HubHandlers["webhooks"]>;
+  /** What a command needs to read one GitHub issue now. */
+  readonly issues?: IssueSource;
+  /** Reads a repository, when a GitHub source is configured. */
+  readonly forge?: ForgeReader;
   /** Start reading. The listeners must be open, so nothing runs for a Hub
    * that could not start. */
   start(): AsyncDisposable;
@@ -233,16 +240,15 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     };
   };
   const { github, linear } = config;
+  const githubReader =
+    github &&
+    createGithubReader({
+      ...source("github", github.tokenFile),
+      forgeId: GITHUB_FORGE,
+      repositories: github.repositories,
+    });
   const readers = [
-    ...(github === undefined
-      ? []
-      : [
-          createGithubReader({
-            ...source("github", github.tokenFile),
-            forgeId: GITHUB_FORGE,
-            repositories: github.repositories,
-          }),
-        ]),
+    ...(githubReader === undefined ? [] : [githubReader]),
     ...(linear === undefined
       ? []
       : [
@@ -269,6 +275,15 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     scope,
     refresher,
   });
+
+  const lister =
+    githubReader &&
+    createIssueLister({
+      ...notice,
+      forgeId: GITHUB_FORGE,
+      reader: githubReader,
+      refresher,
+    });
 
   /** A held dependency is asked one cheap question once its wait is over. */
   async function recover(signal: AbortSignal): Promise<void> {
@@ -301,6 +316,16 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   });
   return {
     webhook: createWebhookVerifier({ secrets, nowMs }),
+    ...(github === undefined
+      ? {}
+      : {
+          forge: createRegistryApi({
+            ...http,
+            governed,
+            key: KEYS.github,
+            token: () => readToken(github.tokenFile),
+          }).api,
+        }),
     handlers: {
       async github(request) {
         const reply = await intake.github(request);
@@ -313,6 +338,18 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         return reply;
       },
     },
+    ...(github && githubReader
+      ? {
+          issues: {
+            forgeId: GITHUB_FORGE,
+            repositories: github.repositories,
+            scope,
+            refresher,
+            reader: githubReader,
+            pickupLabel: github.pickupLabel,
+          },
+        }
+      : {}),
     start() {
       schedule = startSourceSchedule({
         ...notice,
@@ -321,6 +358,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         scope,
         refresher,
         scanner,
+        ...(lister ? { lister } : {}),
         recover,
       });
       const started = schedule;

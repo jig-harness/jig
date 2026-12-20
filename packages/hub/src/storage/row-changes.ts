@@ -22,6 +22,7 @@ const tables = [
   "invalidation",
   "work_input",
   "observation",
+  "token_line",
   "source_item",
   "item_edge",
   "item_facet",
@@ -41,6 +42,16 @@ interface RowChange {
   readonly table_name: string;
   readonly before_row: string | null;
   readonly after_row: string | null;
+}
+
+/** A stored row by column name. */
+export type StoredCells = Readonly<Record<string, Cell>>;
+
+/** One row a decision wrote, as it was before and after. */
+export interface RowWrite {
+  readonly table: string;
+  readonly before: StoredCells | null;
+  readonly after: StoredCells | null;
 }
 
 interface Column {
@@ -153,20 +164,38 @@ export function recoveryRows(sqlite: Database) {
       invalidChange();
   }
 
+  function decodeAll(payload: Uint8Array): readonly RowChange[] {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(payload);
+    const changes = parseStoredJson(text);
+    if (
+      !Array.isArray(changes) ||
+      !changes.length ||
+      canonicalJson(changes) !== text ||
+      !changes.every(isRowChange)
+    )
+      invalidChange();
+    return changes;
+  }
+
   return {
     apply(partition: string, payload: Uint8Array) {
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(payload);
-      const changes = parseStoredJson(text);
-      if (
-        !Array.isArray(changes) ||
-        !changes.length ||
-        canonicalJson(changes) !== text
-      )
-        invalidChange();
-      for (const change of changes) {
-        if (!isRowChange(change)) invalidChange();
-        apply(partition, change);
-      }
+      for (const change of decodeAll(payload)) apply(partition, change);
+    },
+    /** The rows an entry of this partition writes. */
+    writes(partition: string, payload: Uint8Array): readonly RowWrite[] {
+      return decodeAll(payload).map((change) => {
+        const { columns, before, after } = decode(partition, change);
+        const named = (cells: Cell[] | null) =>
+          cells &&
+          Object.fromEntries(
+            columns.map(({ name }, at) => [name, cells[at] ?? null]),
+          );
+        return {
+          table: change.table_name,
+          before: named(before),
+          after: named(after),
+        };
+      });
     },
     capture() {
       sqlite.exec(

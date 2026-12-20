@@ -118,6 +118,23 @@ function copyRoot(): string {
   return dir;
 }
 
+/** A preload that answers for the import scan of the shipped files. */
+function withoutImportScan(): string {
+  const dir = mkdtempSync(join(tmpdir(), "jig-hub-controllers-"));
+  temps.push(dir);
+  const path = join(dir, "preload.ts");
+  const scan = join(ROOT, "tools/design/hub-controllers/isolation.ts");
+  writeFileSync(
+    path,
+    `import { mock } from "bun:test";
+mock.module(${JSON.stringify(scan)}, () => ({
+  isolationIssues: () => ({ files: 0, issues: [] }),
+}));
+`,
+  );
+  return path;
+}
+
 /** The map's lines, changed by `edit`, in a copy of the tree. */
 function changedMap(edit: (lines: string[]) => string[]): string {
   const dir = copyRoot();
@@ -784,17 +801,24 @@ describe("the check", () => {
     ]);
   });
 
-  test("exits 0 on the tree, 1 on a broken copy and 2 on a usage error", () => {
-    const run = (...args: string[]) =>
-      Bun.spawnSync(["bun", SCRIPT, ...args], {
-        cwd: ROOT,
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-    const ok = run();
+  const run = (flags: string[], ...args: string[]) =>
+    Bun.spawnSync(["bun", ...flags, SCRIPT, ...args], {
+      cwd: ROOT,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+  test("exits 0 on the tree", () => {
+    const ok = run([]);
     expectSpawnExit(ok, 0);
     expect(ok.stdout.toString()).toContain("hub controllers: OK");
+  });
+
+  test("exits 1 on a broken copy", () => {
     const broken = run(
+      // The import scan reads this checkout whatever `--root` says, so the
+      // run on the tree covers it.
+      ["--preload", withoutImportScan()],
       "--root",
       changedMap((lines) =>
         lines.filter((l) => !l.startsWith(rowStart("OP-HOST-04"))),
@@ -805,6 +829,9 @@ describe("the check", () => {
       "OP-HOST-04: missing from the map (omission)",
     );
     expect(broken.stderr.toString()).toContain("first failure after");
-    expectSpawnExit(run("--bogus"), 2);
+  });
+
+  test("exits 2 on a usage error", () => {
+    expectSpawnExit(run([], "--bogus"), 2);
   });
 });

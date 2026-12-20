@@ -25,8 +25,8 @@ export function checkArtifactStateIsolation(
   writeFileSync(
     script,
     `import { join } from 'node:path';
-    import { stateRoot } from './cache/skills/drive-pr/scripts/lib/state/store.ts';
-    import { dbPathFor, driveDb } from './cache/skills/drive-pr/scripts/lib/state/db.ts';
+    import { stateRoot } from './plugin/skills/drive-pr/scripts/lib/state/store.ts';
+    import { dbPathFor, driveDb } from './plugin/skills/drive-pr/scripts/lib/state/db.ts';
     const expected = ${JSON.stringify(path)};
     const clone = join(stateRoot(), 'artifact-clone');
     if (dbPathFor(clone) !== expected) { console.error('artifact default state escaped the scratch home'); process.exit(9); }

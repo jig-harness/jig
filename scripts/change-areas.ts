@@ -33,7 +33,7 @@ import {
   graphProblems,
   uncoveredFiles as sharedUncovered,
   workspaceProblems,
-} from "../plugin/skills/change-areas/scripts/lib/check.ts";
+} from "../plugin/shared/change-areas/check.ts";
 import {
   applyImpliedClosure,
   defaultGitRunner,

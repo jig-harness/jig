@@ -18,7 +18,7 @@ import {
   linearDelivery,
   pullEvent,
 } from "./hub-intake-fixture.ts";
-import { linearIssue, pullData } from "./hub-read-fixture.ts";
+import { issueData, linearIssue, pullData } from "./hub-read-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import {
   attested,
@@ -42,7 +42,7 @@ export const SECRETS = {
   github: ["example-forge-secret-new", "example-forge-secret-old"],
   linear: ["example-tracker-secret-new", "example-tracker-secret-old"],
 } as const;
-const TOKENS = {
+export const TOKENS = {
   registry: "reader",
   github: "example-forge-token",
   linear: "example-tracker-token",
@@ -71,6 +71,17 @@ export const pullDelivery = (
   githubDelivery(pullEvent({ repository: repository(REPO_ID), ...overrides }), {
     secret,
   });
+
+/** A signed event about an issue of the bound repository. */
+export const issueDelivery = (updatedAt = "2026-12-16T10:00:00Z") =>
+  githubDelivery(
+    {
+      action: "edited",
+      issue: { number: 12, updated_at: updatedAt },
+      repository: repository(REPO_ID),
+    },
+    { secret: SECRETS.github[0], deliveryId: `delivery-issue-${updatedAt}` },
+  );
 
 /** The same event of a repository this Hub does not read. */
 export const foreignDelivery = () =>
@@ -162,12 +173,32 @@ const repositoryAnswer = (fields: object) => ({
   },
 });
 
+interface SourceState {
+  down: boolean;
+  /** What the issue is at its source now, where that is not the sample. */
+  issue: Record<string, unknown>;
+}
+
 /** What each source query answers while a source works. */
-const ANSWERS: Readonly<Record<string, () => object>> = {
+const ANSWERS: Readonly<
+  Record<string, (state: SourceState, variables: { number?: number }) => object>
+> = {
   JigPull: () => repositoryAnswer({ pullRequest: pullData() }),
   JigPulls: () =>
     repositoryAnswer({
       pullRequests: { nodes: [{ number: 7 }], pageInfo: noMore },
+    }),
+  JigIssue: ({ issue }) => repositoryAnswer({ issue: issueData(issue) }),
+  JigBase: () =>
+    repositoryAnswer({
+      defaultBranchRef: { target: { oid: pullData().baseRefOid } },
+    }),
+  JigOpenIssues: ({ issue }) =>
+    repositoryAnswer({
+      issues: {
+        nodes: [issueData(issue)],
+        pageInfo: noMore,
+      },
     }),
   JigIssues: () =>
     repositoryAnswer({ issues: { nodes: [], pageInfo: noMore } }),
@@ -236,7 +267,8 @@ export async function openSources(instanceId: string) {
   const registry = githubRegistry();
   await bind(registry, instanceId);
   const asked: string[] = [];
-  const state = { down: false };
+  const state: SourceState = { down: false, issue: {} };
+  const answers = { ...ANSWERS };
 
   async function answer(request: Request): Promise<Response> {
     const { pathname, search } = new URL(request.url);
@@ -256,10 +288,13 @@ export async function openSources(instanceId: string) {
       );
     if (token !== `Bearer ${TOKENS[source]}`)
       return Response.json({ message: "Bad credentials" }, { status: 401 });
+    if (request.method === "GET") return Response.json({});
     const operation = /^query (\w+)/.exec(JSON.parse(body).query)?.[1] ?? "";
     asked.push(operation);
     if (state.down) return new Response("unavailable", { status: 503 });
-    return Response.json(ANSWERS[operation]?.() ?? { data: null });
+    return Response.json(
+      answers[operation]?.(state, JSON.parse(body).variables) ?? { data: null },
+    );
   }
 
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: answer });
@@ -270,6 +305,16 @@ export async function openSources(instanceId: string) {
     /** The source queries so far, by operation name. */
     asked,
     state,
+    /** The issues that are open at GitHub from now on. */
+    open(issues: readonly Parameters<typeof issueData>[0][]) {
+      const all = issues.map(issueData);
+      answers.JigOpenIssues = () =>
+        repositoryAnswer({ issues: { nodes: all, pageInfo: noMore } });
+      answers.JigIssue = (_state, { number }) =>
+        repositoryAnswer({
+          issue: all.find((issue) => issue.number === number) ?? null,
+        });
+    },
     start: {
       preload: PRELOAD,
       env: { JIG_TEST_SOURCES_URL: server.url.href },

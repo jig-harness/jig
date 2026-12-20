@@ -1,10 +1,11 @@
 // Flags a command-line flag written as a string literal that is not
 // lowercase words joined by hyphens (`--expected-revision`, with an optional
 // `=value`). A literal is a flag when it opens with two hyphens and a letter,
-// so a bare `--` and a rule of dashes are not flags; a flag built from parts
-// is not followed.
+// and no space follows before its end or its `=`, so a bare `--`, a rule of
+// dashes and a message that starts with a flag's name are not flags; a flag
+// built from parts is not followed.
 JsStringLiteralExpression() as $flag where {
-  $flag <: r"[\"']--[A-Za-z].*",
+  $flag <: r"[\"']--[A-Za-z][^\s=]*(?:=.*)?[\"']",
   $flag <: not r"^[\"']--[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:=.*)?[\"']$",
   register_diagnostic(
     span = $flag,

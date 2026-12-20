@@ -16,8 +16,9 @@ export interface InProcessScriptOptions extends InProcessCliOptions {
   scriptPath?: string;
 }
 
+/** Runs the script in this process, or `scriptPath` as its own when that names another file than `defaultPath`. */
 export async function runScriptInProcess(
-  defaultPath: string,
+  defaultPath: string | null,
   load: () => Promise<(argv: readonly string[]) => Promise<number>>,
   args: string[],
   opts: InProcessScriptOptions = {},

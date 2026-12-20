@@ -30,7 +30,7 @@ import {
   foldGenerated,
   type ResolutionContext,
   type ValidationPlan,
-} from "../plugin/skills/change-areas/scripts/lib/emit.ts";
+} from "../plugin/shared/change-areas/emit.ts";
 import {
   applyImpliedClosure,
   matchSeedAreas,

@@ -31,10 +31,8 @@ useDrivePrSuite();
 
 const CURRENT_ROUND = join(
   import.meta.dir,
-  "..",
-  "..",
-  "resolve-review-comments",
-  "scripts",
+  "../../../..",
+  "packages/harness/src/skills/resolve-review-comments",
   "current-round.ts",
 );
 

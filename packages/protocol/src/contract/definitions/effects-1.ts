@@ -623,6 +623,17 @@ export const effectsPart1 = {
       {
         kind: Type.Literal("forge-write-applied"),
         forgeRecordId: Type.Ref("common.schema.json#/$defs/subjectId"),
+        pullRequest: Type.Optional(
+          Type.Object(
+            {
+              repo: Type.Ref("common.schema.json#/$defs/repoSlug"),
+              baseBranch: Type.Ref("common.schema.json#/$defs/branchName"),
+              headBranch: Type.Ref("common.schema.json#/$defs/branchName"),
+              headCommitSha: Type.Ref("common.schema.json#/$defs/gitSha40"),
+            },
+            { additionalProperties: false },
+          ),
+        ),
         observedAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
       },
       { additionalProperties: false },

@@ -250,6 +250,11 @@ jobs:
       - name: Allow Chrome's user-namespace sandbox
         if: matrix.part == 'tests'
         run: bash .github/scripts/allow-chrome-userns.sh
+      # The standalone harness starts a managed agent under bubblewrap, and
+      # its tests start real ones.
+      - name: Allow isolated agents
+        if: matrix.part == 'tests'
+        run: bash .github/scripts/allow-bubblewrap-userns.sh
       # The checks leg audits what each generated-file check it runs reads
       # (scripts/trace-reads.ts), and a tests leg runs that audit's live test;
       # both need strace.
@@ -265,6 +270,9 @@ jobs:
           # The live read-audit test fails here when strace is missing
           # instead of being skipped.
           JIG_REQUIRE_STRACE: "1"
+          # The tests that start an isolated agent fail here when none can be
+          # isolated, instead of being skipped.
+          JIG_REQUIRE_CONFINEMENT: "1"
           JIG_GATES_TEST_SHARD: ${{ matrix.shard }}
           JIG_GATES_TEST_PATHS: ${{ matrix.paths }}
           # The drive-pr-suite, procedures-suite and website steps run the
@@ -391,26 +399,12 @@ jobs:
         run: bun install --frozen-lockfile --ignore-scripts
       # The confined checks of tools/procedures/ run under bubblewrap, in a
       # scope the user's service manager bounds, and their tests start real
-      # ones. Bubblewrap's executable gets one profile that allows user
-      # namespaces, Ubuntu's own where the image ships it. The runner's user
-      # has no login session, so lingering keeps a service manager running.
+      # ones. The runner's user has no login session, so lingering keeps a
+      # service manager running.
       - name: Allow confined checks
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends bubblewrap
-          profile=/etc/apparmor.d/bwrap-userns-restrict
-          if [ ! -e "$profile" ]; then
-            profile=/etc/apparmor.d/jig-bwrap
-            sudo tee "$profile" > /dev/null <<'EOF'
-          abi <abi/4.0>,
-          include <tunables/global>
-          profile jig-bwrap /usr/bin/bwrap flags=(unconfined) {
-            userns,
-          }
-          EOF
-          fi
-          sudo apparmor_parser -r "$profile"
+          bash .github/scripts/allow-bubblewrap-userns.sh
           uid=$(id -u)
           sudo loginctl enable-linger "$(id -un)"
           sudo systemctl start "user@$uid.service"
@@ -632,14 +626,16 @@ jobs:
           # An empty URL would skip the walkthrough and pass.
           : "${JIG_HUB_POSTGRES_TEST_URL:?the PostgreSQL setup step gave no URL}"
           set -o pipefail
-          # Both files provision this one database, so one runs after the other.
-          bun run test --parallel=1 ./tools/packages/hub-program.test.ts ./tools/packages/hub-sources-program.test.ts 2>&1 | tee "$RUNNER_TEMP/hub-program.out"
+          # The files provision this one database, so one runs after the other.
+          bun run test --parallel=1 ./tools/packages/hub-program.test.ts ./tools/packages/hub-sources-program.test.ts ./tools/packages/hub-dispatch-program.test.ts 2>&1 | tee "$RUNNER_TEMP/hub-program.out"
           # The other cases need no database and would pass if one of these
           # were skipped or renamed away.
           for walk in \
             "open Relay, try login and work, stop during a held request and restart" \
-            "take signed deliveries on the installed Hub, read their items and hold what it cannot read"; do
-            grep -q "^(pass) $walk \[" "$RUNNER_TEMP/hub-program.out" \
+            "take signed deliveries on the installed Hub, read their items and hold what it cannot read" \
+            "read the bound repository's work with the installed client and no host" \
+            "offer one issue to the enrolled host on the installed Hub, also after a restart"; do
+            grep -qE "^\(pass\) $walk \[[0-9.]+ms\]$" "$RUNNER_TEMP/hub-program.out" \
               || { echo "::error::this PostgreSQL walkthrough did not run and pass: $walk"; exit 1; }
           done
       # Its own step, so a failed walkthrough does not skip it. These cases run

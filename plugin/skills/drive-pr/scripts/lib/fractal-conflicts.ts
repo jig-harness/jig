@@ -30,9 +30,9 @@ import {
   gitIdentityEnv,
   run,
   type RunOptions,
-  tsArgv,
 } from "../../../../shared/drive/proc.ts";
 import { isoFromMs, parseMs } from "../../../../shared/time.ts";
+import { skillArgv } from "../../../../shared/skill-program.ts";
 
 export type ConflictObservation = "conflicted" | "observed-clean" | "unknown";
 export interface ConflictCoverage {
@@ -269,11 +269,9 @@ export function realConflictDeps(
     async evidence(samples, cohort) {
       const since = replaySince(samples, cohort);
       const result = await run(
-        tsArgv(
-          join(
-            import.meta.dir,
-            "../../../resolve-conflicts/scripts/history.ts",
-          ),
+        skillArgv(
+          "resolve-conflicts",
+          "history",
           since === null ? ["--all", "--json"] : ["--since", since, "--json"],
         ),
         { cwd: root, timeoutSec: 600 },

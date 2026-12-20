@@ -48,7 +48,11 @@ function identityProblem(
   revision: number,
 ): Refusal | undefined {
   const { workId, repo, authorityGeneration } = order.payload;
-  if (found.workId !== workId || found.repo !== repo)
+  const isOtherItem =
+    order.kind === "pickup.execute" &&
+    found.tracker !== undefined &&
+    found.tracker.itemId !== order.payload.itemId;
+  if (found.workId !== workId || found.repo !== repo || isOtherItem)
     return refuse("invalid-request", "the snapshot is about other work");
   if (found.evidenceRevision !== revision)
     return stale("is at another evidence revision than the order");
@@ -70,6 +74,10 @@ function pullProblem(
   found: WorkerSnapshotFile,
   order: Order,
 ): Refusal | undefined {
+  // A pickup starts from an item, before there is a pull request. Its base is
+  // held to the checkout (checkout.ts).
+  if (order.kind === "pickup.execute" && found.pr === undefined)
+    return undefined;
   const named: Readonly<Record<string, unknown>> = { ...order.payload };
   const seen: Readonly<Record<string, unknown>> = { ...found.pr };
   const other = PULL_FACTS.find(

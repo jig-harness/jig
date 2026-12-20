@@ -6,11 +6,25 @@ export interface Workflow {
   readonly skill: string;
   /** The fewest arguments it makes sense with. */
   readonly least: number;
-  /** What the arguments name: one existing pull request, or an item with free text beside it. */
-  readonly target: "pull" | "item";
-  /** The options it takes, which hold no value. */
+  /**
+   * What the arguments name: one existing pull request, an item with free text
+   * beside it, or work in the checkout itself, described in the skill's own
+   * words, files, branches and options.
+   */
+  readonly target: "pull" | "item" | "checkout";
+  /** How the skill is told its pull request: by its address, or by its number in the checkout's repository. */
+  readonly pullAs?: "address" | "number";
+  /** The options it takes, which hold no value; a checkout's workflow reads its own. */
   readonly flags: readonly string[];
 }
+
+/** A skill that works on what the checkout holds and may be told nothing more. */
+const inCheckout = (skill: string) => ({
+  skill,
+  least: 0,
+  target: "checkout" as const,
+  flags: [] as readonly string[],
+});
 
 export const WORKFLOWS = {
   "do-item": {
@@ -35,6 +49,20 @@ export const WORKFLOWS = {
     target: "pull",
     flags: [] as readonly string[],
   },
+  "resolve-review-comments": {
+    skill: "jig:resolve-review-comments",
+    least: 0,
+    target: "pull",
+    pullAs: "number",
+    flags: ["--bots-only", "--dry-run"] as readonly string[],
+  },
+  "resolve-conflicts": inCheckout("jig:resolve-conflicts"),
+  review: inCheckout("jig:review"),
+  "fix-ci": inCheckout("jig:fix-ci"),
+  "change-areas": inCheckout("jig:change-areas"),
+  changelog: inCheckout("jig:changelog"),
+  reflect: inCheckout("jig:reflect"),
+  "review-reflections": inCheckout("jig:review-reflections"),
 } satisfies Readonly<Record<string, Workflow>>;
 
 export type WorkflowName = keyof typeof WORKFLOWS;

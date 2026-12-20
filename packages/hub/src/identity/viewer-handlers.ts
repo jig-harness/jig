@@ -29,7 +29,7 @@ const TOKEN_OPERATIONS = [
   "viewer.token.revoke",
 ] as const;
 
-function sessionOf({ principal }: HubRequest): ViewerSession {
+export function sessionOf({ principal }: HubRequest): ViewerSession {
   const session = "session" in principal ? principal.session : undefined;
   if (!session) throw new RequestRefusal("unauthorized");
   return session;
@@ -51,7 +51,7 @@ function tokenActor({ access, authenticatedAtMs }: ViewerSession): TokenActor {
 export function viewerHandlers(
   context: IdentityContext,
   { tokens }: ViewerSessions,
-): Pick<HubHandlers, "feed" | "auth"> {
+): Required<Pick<HubHandlers, "feed" | "auth">> {
   const { hub, instance, now } = context;
 
   const serveHello: HubHandler = (request) => {

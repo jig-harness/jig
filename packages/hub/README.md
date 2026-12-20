@@ -57,7 +57,7 @@ With `"authMode": "front"` or `"both"`, also name a `frontSecretFile`: at least
 32 printable characters that only the trusted front knows. The front sends them
 as `X-Jig-Front-Secret`, with the identity it verified as `X-Jig-Viewer`, and
 drops both headers from what a browser sent. In `front` mode leave out the
-`auth` listener.
+`auth` listener. The [Tailscale front](../front/README.md) is one such front.
 
 Create the database's parent directory with write access for the service
 account. Provision the local database once, then start the foreground process.
@@ -186,8 +186,8 @@ nothing in the log.
 2. Try signing in with `GET /auth/login` on the auth listener. Expect
    `not-found`: sign-in through an identity provider comes after the cutover.
 3. Request an item with `POST /feed/work/show` on the same dashboard
-   origin as Relay. An anonymous request returns `unauthorized`. #3554 supplies
-   the work item for an authorized viewer.
+   origin as Relay. An anonymous request returns `unauthorized`. To read a
+   stored item, let a viewer in and [follow the work](#follow-the-work).
 4. Send SIGTERM or press Ctrl+C. The Hub withdraws readiness, stops
    accepting requests and drains pending work within `shutdownMs` before
    closing storage and flushing the log.
@@ -263,6 +263,222 @@ held the prior grant has applied the new one. If the command fails with
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
 
+## Offer an issue to the host
+
+An administrator offers one GitHub issue to the enrolled host:
+
+```sh
+bun main.js dispatch hub.json example-owner/sample#12
+```
+
+The Hub reads the issue from GitHub at that moment, stores one offer, and
+prints its work ID, its offer ID and the host. The host finds the offer in its
+feed. A refusal stores no offer and names the reason:
+
+| Refusal | Why |
+| --- | --- |
+| `quarantine-active` | The Hub is in its first six minutes, or recovers from a restore. |
+| `not-bound`, `binding-unverified` | The configuration does not name the repository, its source binding gives it to another Hub, or the binding could not be verified now. |
+| `no-host`, `several-hosts`, `outside-scope` | Not exactly one host is enrolled, or its grant does not name the repository. |
+| `grant-unavailable` | The host has not connected with its current grant. |
+| `not-found`, `closed`, `held`, `work-held` | The issue does not exist or is not open, has the label `jig:hold`, or was held or stopped in the Hub. |
+| `already-offered`, `already-claimed` | A host can still claim an earlier offer, or works on the issue. |
+| `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget. |
+| `source-unread`, `stale-evidence` | GitHub gave no usable answer, or the issue changed during each of three reads. |
+
+`host.feed` returns the host's open offers after the position in its cursor,
+oldest first, and waits up to 30 seconds for one. An offer keeps its position
+when the Hub restarts. It leaves the feed once it is claimed, held or stopped,
+after ten minutes, or when the host starts a new process or gets another grant.
+A new delivery or failed read suspends the offer until the issue is read again.
+The feed waits at a suspended offer until it can serve it, the Hub replaces it,
+or it expires.
+A complete read with unchanged facts preserves the offer and the evidence of a
+running attempt. Each issue starts with one attempt. Replacing an unclaimed
+offer preserves that budget.
+
+The claim of an offer holds the issue and one new branch in its repository,
+`jig/issue-<number>-<attempt>`. The Hub reserves a push or a pull request of the
+attempt only for that branch and that repository.
+
+A cursor belongs to one host of one Hub. After a changed grant or a restored
+Hub, the reply sets `reset` and the feed starts again from the first open
+offer. The host follows the new cursor until a batch is empty, and has then seen
+every offer it can still claim. The protocol's subsequent `host.resync`
+operation is still pending.
+
+### Offers without the command
+
+With `pickupLabel` in the [GitHub source](#configuring-the-sources), the
+Hub offers issues by itself. Put the label on an open issue to let the Hub start
+it. Anyone who can label an issue of the repository can start an agent on it.
+
+The Hub evaluates all labelled issues after each of its decisions, such as a
+webhook, a read of an issue, a claim or a hold, and when a stored deadline
+passes. No timer picks work. The
+[evaluator](src/core/eligibility/index.ts) offers an issue to the one enrolled
+host unless one of these holds it:
+
+- the label `jig:hold`, or a hold or stop recorded in the Hub;
+- an issue that blocks it on GitHub and is still open. A blocking issue in a
+  repository the Hub does not read counts as open;
+- a delivery the Hub has not read yet, or more labels or blocking issues than
+  one read shows;
+- an open offer, a running attempt, or an attempt that already ended. The Hub
+  starts an issue once;
+- the recovery quarantine, a binding that is not verified, or a host that is not
+  connected, is not the only one, or has no grant for the repository.
+
+The Hub stores each offer with its generation, and for each issue that waits,
+the reasons. An answer about an earlier generation records nothing. Both
+outlive a restart. An offer that nobody claims is replaced after ten minutes
+by a new one on the newest commit. When a blocking issue opens again, the Hub
+withdraws its own open offer; the offer of a `dispatch` command stays.
+
+The [offer suite](../../tools/packages/hub-offers.test.ts) covers dispatch refusals
+and each way an offer ends, and the
+[pickup suite](../../tools/packages/hub-pickups.test.ts) the offers without the
+command. The
+[installed walkthrough](../../tools/packages/hub-dispatch-program.test.ts)
+enrolls a host and offers it an issue both ways through the installed programs.
+The test sends signed feed and claim requests after restarting the Hub.
+
+Not yet there: a choice between several hosts, fair turns between repositories,
+overlap with open pull requests, batches of small issues, red-base holds,
+feed events other than `work.offered`, and `host.ack` and `host.resync`.
+
+## Run work on a host
+
+An enrolled host's dispatcher follows the Hub's feed and carries out one offer
+at a time. It claims the offer, makes a worktree of the repository at the
+offered commit, freezes the issue in a snapshot, starts the installed
+[harness](../README.md#the-standalone-harness) on one order, and renews the
+lease each minute while the order runs. When the Hub says stop, when the lease
+cannot be renewed in time, or when the dispatcher is asked to end, it cancels
+the order, waits until nothing of it runs, and gives the lease back.
+
+The installed dispatcher still needs its launch ledger and publisher
+connected. Enable managed runs only with a harness that isolates the agent's
+filesystem and network. Give the agent a credential-free home and allow
+network access only to its model endpoint. Keep the service user's forge and
+tracker credentials outside the agent's filesystem. The rest of this section
+describes the joined installation.
+
+This runs on Linux. Describe the host in a file, with every program by its
+absolute path:
+
+```json
+{
+  "instance": "hub",
+  "harness": {
+    "program": "<harness.path of the installation record>",
+    "manifestDigest": "sha256:<the installed release's manifest>",
+    "packageDigest": "sha256:<the installed harness program>"
+  },
+  "repositories": { "acme/app": "/srv/jig/clones/app" },
+  "execution": {
+    "model": "<model>",
+    "effort": "high",
+    "procedure": "do-item",
+    "minutes": 120
+  },
+  "git": "/usr/bin/git",
+  "gh": "/usr/bin/gh"
+}
+```
+
+The program path and the two digests are in the harness's installation record,
+`~/.jig/harness/installation.json`. Each repository
+names a clone that nobody else works in, whose `origin` is the repository on
+its forge. `state` names another directory than `~/.jig/dispatcher`, and must
+be the one the host was enrolled with. The dispatcher reads the issue using
+the service user's `gh` sign-in, which only needs read access.
+
+The dispatcher and everything it starts run in one systemd user unit:
+
+```sh
+bun --no-env-file --no-install main.js unit --config host.json \
+  > ~/.config/systemd/user/jig-dispatcher.service
+systemctl --user daemon-reload
+systemctl --user enable --now jig-dispatcher
+```
+
+| On the host, with `--config <file>` | What it does |
+| --- | --- |
+| `unit` | Prints the unit. |
+| `pause` | Claims nothing more, also after a restart. An attempt that runs goes on. |
+| `resume` | Claims again. |
+| `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal. |
+
+The unit is the last guard against an agent that cannot be stopped. `systemctl
+--user stop` asks the dispatcher to end its attempt in order, and after that,
+or after a minute, systemd kills every process that is left in the unit,
+whatever group or session it moved to. The same happens when the dispatcher is
+killed or stops because it could not account for a process, and only then does
+systemd start it again. Without that guard `run` refuses to start.
+
+Each step is on disk before it is taken, so a new dispatcher knows what the
+last one may have done. It never continues an attempt: it ends what is left,
+gives the lease back, and the Hub decides on a new attempt. A dispatcher that
+the Hub fenced, because `restart` was run or another machine took its identity,
+ends with exit code 3 and is not started again by itself.
+
+A host refuses an offer, and logs why, when the installed harness is not the
+one the file names or does not verify for managed work, when the repository has
+no clone here, or when the work is not a pickup or needs context bundles or
+connectors.
+
+## Publish what an attempt made
+
+An agent must not be able to push, or to choose where its work goes. So an
+attempt ends with two files, a patch and the text of a pull request, and a
+separate part of the dispatcher, the publisher, does the rest with a credential
+the agent never sees. It checks both files against what the harness measured,
+makes the patch one commit on the commit the attempt started from, pushes it as
+the new branch `jig/issue-<number>-<attempt>` and opens one draft pull request
+to the default branch. The host names the branch; the name the agent proposes
+is not used.
+
+The publisher never pushes to another repository, to the default branch or to
+a branch that exists, and it never forces a push. Each of its two steps is
+recorded before it starts. After a crash it looks for a step that may have
+happened, and does not repeat one. If it cannot find it, a person decides.
+
+The publisher awaits integration into the installed dispatcher. Its settings are one private file (`chmod 600`),
+`publisher.json` in the dispatcher's directory:
+
+```json
+{
+  "repositories": ["acme/app"],
+  "tokenFile": "/home/builder/.jig/forge-token",
+  "committer": { "name": "Builder", "email": "builder@example.com" }
+}
+```
+
+`tokenFile` is a private file that holds one GitHub token. Give the token write
+access to the contents and pull requests of these repositories and nothing
+else. `server`, such as `https://github.example.com`, names a GitHub Enterprise
+server.
+
+Unless the settings say `"approval": false`, the publisher waits for the
+owner of the host before each push. A push can start the repository's CI with
+the new code, so look at the changed files first:
+
+| On the host | What it does |
+| --- | --- |
+| `proposals` | Lists what waits: repository, branches, title, text, changed files, and a command that shows the commit. |
+| `approve <id>` | Approves exactly that commit and text. |
+
+The host reports the proposal, the tokens used and the end of the attempt to
+the Hub with `work.result`. The Hub gives a repeated report the answer it gave
+first. It keeps the report of an attempt that is already over, but that report
+changes nothing about the work. An attempt that a person must look at ends as
+`refused` and holds its work until someone releases it.
+
+A comment on the issue while the attempt runs does not stop it. A change to the
+facts the Hub keeps about the issue, such as its state, labels or assignee,
+does.
+
 ## Let a viewer in
 
 A person, a command line or a service sees nothing until an administrator
@@ -317,6 +533,101 @@ they were issued for. To end a token for good, revoke it.
 A revoked viewer stays out at once. A change it had prepared is refused where
 it would be recorded, also when the viewer has been allowed again since: the
 new grant has a higher revision.
+
+### Follow the work
+
+A viewer with `work.read` follows the issues and pull requests of its
+repositories before any host has joined. With the installed
+[harness](../harness/README.md) and a `human-cli` token:
+
+```sh
+jig hub work list --repo acme/app
+jig hub work show issue:github.com:1001:12
+```
+
+`work.list` gives one page of the open work and of everything with an open
+attempt, newest change first: 50 rows, or `--limit` up to 200. `hasMore` and
+`totalEstimate` say what the page leaves out. The only filter is the
+repository. The Hub refuses another filter, an order or a page cursor rather
+than ignore it.
+
+| Work ID | Names |
+| --- | --- |
+| `issue:<tracker>:<namespace>:<item ID>` | An issue. On GitHub the namespace is the repository's stable ID and the item ID the issue number. |
+| `pull:<forge>:<repository ID>:<number>` | A pull request. |
+
+| `state` | The work |
+| --- | --- |
+| `queued` | Has a pending offer that has not expired. The Hub still checks the host and the evidence when the offer is claimed. |
+| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`. |
+| `checking` | Has an attempt without a result whose lease has ended. |
+| `waiting` | Is on hold, has no open offer, or waits after its last attempt. |
+| `blocked` | Has no attempts left. |
+| `stopped` | Was stopped, also while an attempt is still open. |
+| `merged`, `closed` | Ended at its source. |
+
+`reason` says why in a sentence or two. The host of an attempt, when its lease
+ends and how it ended show only to a viewer whose scope has
+`"fleetScope": "all"` and the capability `health.read` or `fleet.read`, and only
+while the host is enrolled.
+A fact the source never stated is left out of the row. A history that was not
+delivered in full says so: in `approvalHistory.coverage` for a pull request
+whose approval is known, and in the `reason` of `work.show` otherwise.
+
+#### The feed of Work and Merge
+
+`viewer.snapshot` gives the open work of the viewer's repositories as rows, and
+`viewer.changes` what changed since. Relay's Work and Merge views, `jig hub
+snapshot` and `jig hub watch` read the same two operations:
+
+```sh
+jig hub watch --repo acme/app --jsonl
+```
+
+Work and Merge are one set of rows, read at one moment. So when a base branch
+moves, the pull request loses its readiness in both views in the same batch,
+and the issue that links to it changes with it. A snapshot of `merge` alone has
+only open pull requests, without those in a confirmed conflict with their base
+branch. Those stay in `work`.
+
+An open pull request that is not stopped and has no open attempt has one of
+these states. `blockerKinds` and `reason` say what is in the way, a hold too:
+
+| `state` | The pull request |
+| --- | --- |
+| `ready-to-merge` | Has a readiness that has not ended. |
+| `checking` | Has no current readiness. `mergeReadiness` is `checking` too. |
+| `blocked` | Is a draft or in conflict with its base branch, or has a failed check or an unresolved review thread. |
+
+No part of the Hub records a readiness yet. Until one does, such a pull request
+is `checking` or `blocked`.
+
+`viewer.changes` waits up to `waitMs` for a change the viewer may see. The
+cursor of a reply names the place to go on from. It serves one viewer, one
+kind of credential, one grant and one query. A changed grant, or a change of the
+hosts it shows, ends it with `reset` and the reason `grant-narrowed`. A restored
+Hub, or a cursor more than 20,000 decisions old, ends it with `cursor-expired`.
+The reader then takes a new snapshot. A viewer who loses `work.read` gets
+`403 outside-scope` instead. A change outside the viewer's repositories is not
+told and does not end the wait.
+
+| Limit | Value |
+| --- | --- |
+| Rows of one snapshot | 2,000, in pages of 50, or `limit` up to 200. The Hub answers `hub-busy` rather than cut the list. |
+| Pages of one snapshot | Kept for 5 minutes, for the newest four snapshots of each viewer. An item that leaves one of the repositories a snapshot covers ends it. |
+| Parts of one batch | 200 changes each, kept for one minute, for the newest four batches of each viewer. A lost part gives `hub-busy`, and the reader starts again from its cursor. |
+| Changes since a cursor | 2,000 that the viewer may see. More end the cursor with `cursor-expired`. |
+| Waiting polls | 8 for each viewer and 96 in all. |
+
+`inbox` is always empty, and `health` does not name degraded sources yet.
+
+#### Which items a viewer sees
+
+The Hub shows items of the repositories in its `sources.github`
+configuration. An item of another repository, one bound to none and one that
+does not exist all give the same `not-found`. An item has a work ID, and is
+shown, only if each part has nothing but letters, digits, `.`, `_` and `-` and
+the whole ID has at most 128 characters.
 
 ## Starting the server
 
@@ -466,6 +777,10 @@ the Hub reads only the other.
   hour of its clock. Verifying the bindings has its own budget of 4,500. A
   restart starts the hour again. After a jump of the clock the next hour starts
   only when its time can be trusted.
+- **`pickupLabel`** is optional and stands in `github`. An open issue with this
+  label is [offered without a command](#offers-without-the-command). It is
+  compared exactly, has at most 64 characters, and cannot be `jig:hold`.
+  Without it only `dispatch` makes offers.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 
@@ -571,6 +886,12 @@ and every scan has its own turn, so a busy source holds up no other.
 - **Scans.** It starts a scan of each repository and team every hour. One that
   did not finish starts again after five minutes, or when the hold that stopped
   it ends.
+- **Listings.** Every five minutes it lists the open issues of each GitHub
+  repository, up to ten pages of 100 with the newest change first. It then reads
+  the ones the Hub never read, the ones that changed since it did, and the ones
+  the Hub holds as open but the source no longer lists, at most 100 in a pass.
+  A lost issue delivery is repaired this way. An issue that did not change is
+  not read again, because that would end an offer that rests on it.
 
 A source is first read once its registry has been asked about it. Four sources
 are asked about at a time, so one slow registry does not hold up the others.
@@ -592,14 +913,17 @@ refusal.
 
 - The breaker and the budget live in memory, so a restart forgets an open hold
   and the requests of the hour.
-- Nothing asks for an item the Hub has never read, such as the open pull
-  requests of a newly bound repository, nor for a pull request whose approval
-  has expired. Each waits for its next delivery.
+- Nothing lists the open pull requests of a repository or the issues of a
+  Linear team for a read, so one the Hub has never read waits for its next
+  delivery. So does a pull request whose approval has expired.
 - The queries have run against scripted answers only, never against GitHub or
   Linear themselves.
-- A lost delivery is not repaired by itself. Nothing asks GitHub to send a
-  failed delivery again, nothing compares the Hub with its sources every hour,
-  and a scan does not queue the items it lists for a read.
+- A lost delivery of a pull request or a Linear issue is not repaired by itself.
+  Nothing asks for a failed delivery again, and a scan does not queue the items
+  it lists for a read.
+- A listing holds the 1,000 open issues that changed last. In a repository with
+  more, an older issue stays unknown until it changes, and one that was closed
+  without a delivery stays open in the Hub.
 - More than 100 checks on a commit, or one check of an unknown state, hide the
   commit's whole CI state. The Hub records no part of such a set and reads it
   again every hour.
@@ -698,12 +1022,12 @@ reopening never closes admissions again. A backup written under a faster clock
 moves the deadline past its latest outstanding effect or reservation, so
 admissions wait for that time.
 
-Only the host that consumed an effect can settle or escalate it, and only
-while its grant is enabled and unexpired. A restored effect of a host whose
+Only the host that consumed an effect can settle or escalate it over the
+network, and only while its grant is enabled and unexpired. A restored effect of a host whose
 grant was revoked or has expired therefore holds admissions until a newer
 enabled grant is applied and that host settles or escalates it. A restored
-effect of a host that never returns holds them until an administrator can
-resolve it, which this package does not yet offer. Until admissions reopen,
+effect that its host never escalated, because the host never returned, cannot
+be resolved by an administrator yet and goes on holding them. Until admissions reopen,
 the Hub also refuses every other host operation that does not settle, release
 or report, including credential refresh and a leave. Do not edit the
 database to release an effect.
@@ -774,7 +1098,8 @@ retained hash chain. The host's current incarnation may settle or escalate an
 effect that an earlier one consumed. After a valid proof is overtaken, the reply includes the
 live tip and the host may re-sign once with a fresh request key. Use
 `escalateEffect` when the proof exceeds the chain limit. An escalated effect
-retains its settlement lock.
+retains its settlement lock until its host proves the exact outcome or
+`resolveEffect` records the owner's decision.
 
 `recordEffectEvidence` stores sensitive bytes in the independent anchor.
 SQLite and the replay log retain a digest and the minimum settlement records.
@@ -814,6 +1139,83 @@ Hub at each write of an addition and restores older backups. The
 replies and crashes with the recorded Lean and Quint cases at every step. The
 [Quint replay](../../tools/formal/hub-storage-quint-replay.test.ts) exercises
 access and recovery using generated counterexamples.
+
+## Effects of an attempt
+
+A launch, a push and the opening of a pull request are effects: steps outside
+the Hub that must never happen twice. The host listener answers these operations
+for them:
+
+| Operation | What it does |
+| --- | --- |
+| `effect.reserve` | Holds the effect's targets for the attempt, under its lease and grant. |
+| `effect.consume` | Spends the reservation once. The grant and the lease are checked again in the same transaction. |
+| `effect.reconcile` | Records what the host can prove: the effect happened, was refused, or never started. |
+| `effect.abandon` | Gives back a reservation that was never consumed. |
+| `effect.escalate` | Says that the host cannot prove the outcome. The targets stay held until it can, or until the owner decides. |
+| `effect.status` | Returns the state of one of the host's own effects. |
+
+An effect with a proven outcome frees its targets, so one attempt can launch,
+push and then open its pull request. A reservation that expires unconsumed
+frees them too. The Hub refuses every other kind of effect for now. Each
+attempt gets one launch and one opened pull request, and the same applied
+effect is never reserved again. A pull request needs a settled push of its
+branch. Its proof names the repository, both branches and the head commit, and
+the Hub compares them with the reservation and that push. An attempt pushes to, and opens a pull request
+from, only a branch that it claimed. The Hub does not yet store the repository
+of claimed work. It checks the repository against the host's enrolled scope
+only, so the host must check the claimed repository itself.
+
+On the host, `effectLedger` in `packages/dispatcher/src/effects/ledger.ts` runs
+an effect. It writes a spent marker to a journal on disk before it hands the
+effect over. After a crash it reports each effect as applied, not started or
+uncertain, and it never repeats an uncertain one. It looks for an uncertain
+effect again at each `recover` and each repeated `perform`. A commit or a pull
+request that it then finds settles the effect, also after the escalation. One
+process holds the journal at a time, so everything on a host that performs
+effects shares one ledger. An effect that fails three times in an attempt waits
+for a person.
+
+A launch whose dispatcher stopped before it saw the worker exit stays held
+until the host's machine has restarted. Nothing less proves that the worker is
+gone, because a worker can leave the service and the process group it was
+started in. After the restart the dispatcher settles the launch by itself, and
+the issue goes on in a new attempt. The Hub accepts a runtime fence only if the
+name of the runtime handle contains the launch's invocation id.
+
+### Decide an effect that nothing settles
+
+When the network or the host failed before a write, nothing at the destination
+proves that the write can no longer arrive. The effect then waits for the
+owner, who decides it on the server:
+
+```sh
+bun --no-env-file --no-install main.js resolve-effect hub.json
+bun --no-env-file --no-install main.js resolve-effect hub.json <id>
+```
+
+The first command lists the effects that wait, and the second shows one: the
+repository, the branch, the commit and the host. Look at the destination, then
+record what you verified of a push or a pull request in one of two ways:
+
+| Options after `<id>` | When |
+| --- | --- |
+| `--applied <result> --checked <text>` | The write happened. The result is the reserved commit of a push, or the number of a pull request. The Hub reads the branch or the pull request on GitHub, shows it, and refuses the result when it is not the one that was reserved. |
+| `--not-applied --checked <text> --sender <text> --destination <text>` | The write did not happen and no longer can. Say what you looked at, why nothing can still send it, and why it can no longer arrive. |
+
+The command never makes the effect. It frees the targets. After `--not-applied`
+the same attempt may make the identical write again and no other one of its
+kind, and an attempt that has ended no longer holds its issue. The Hub keeps a
+digest of your words in its database and the words in the independent evidence
+store.
+
+`--applied` needs the `github` source of this Hub, whose token must be able to
+read the repository. When someone has moved the branch since, put it back on
+the reserved commit and run the command again.
+
+The command refuses a launch, because the server cannot see the processes of a
+host. Restart the host's machine instead. Until it has restarted, the launch
+keeps its issue held.
 
 ## PostgreSQL setup
 

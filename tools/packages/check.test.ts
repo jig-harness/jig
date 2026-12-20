@@ -156,7 +156,7 @@ describe.skipIf(
       const run = check(ws, "--base", "main", "--all");
       expectSpawnExit(run, 0, "check");
       expect(run.text).toContain("running everything (--all was given)");
-      expect(run.text).toContain("18 required task(s) complete and current");
+      expect(run.text).toContain("21 required task(s) complete and current");
     },
     SLOW,
   );
@@ -301,7 +301,7 @@ describe.skipIf(
       expectSpawnExit(ci, 0, "CI");
       expect(ci.text).toContain("HEAD is the merge base");
       expect(ci.text).toContain("running everything");
-      expect(ci.text).toContain("18 required task(s) complete and current");
+      expect(ci.text).toContain("21 required task(s) complete and current");
       const local = checkIn(ws, "", "--base", "main");
       expectSpawnExit(local, 0, "local");
       expect(local.text).not.toContain("HEAD is the merge base");

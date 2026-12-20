@@ -28,6 +28,7 @@ export function enrollmentPrograms(
   env: Record<string, string>,
   preload: readonly string[],
   hub: { instanceId: string; hubUrl: string; hubKeyFingerprint: string },
+  repository = "sample/widgets",
 ) {
   const command = (program: string, args: string[]) => [
     process.execPath,
@@ -79,7 +80,7 @@ export function enrollmentPrograms(
   const writeScope = () =>
     writeFileSync(
       join(cwd, "scope.json"),
-      JSON.stringify({ repositories: ["sample/widgets"], queues: ["default"] }),
+      JSON.stringify({ repositories: [repository], queues: ["default"] }),
     );
 
   const writeViewer = () =>

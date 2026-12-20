@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { GhApi } from "../../../../plugin/skills/changelog/scripts/github-rules.ts";
+import type { GhApi } from "../../../../packages/harness/src/skills/changelog/github-rules.ts";
 import { githubIssues } from "./github-issues.ts";
 import { reconcilePreconditions } from "./reconcile.ts";
 
