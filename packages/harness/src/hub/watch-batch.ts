@@ -18,6 +18,8 @@ export type CompleteBatch =
   | {
       kind: "complete";
       records: BatchRecord[];
+      /** Whether this is a new revision. A record omits the inbox and health changes. */
+      changed: boolean;
       cursor: string;
       expiresAt: number;
     }
@@ -80,6 +82,16 @@ function isReset(value: Batch): boolean {
   return value.reset === true || value.scopeInvalidation !== undefined;
 }
 
+function hasChanges(value: Batch): boolean {
+  return (
+    value.updates.length > 0 ||
+    value.removals.length > 0 ||
+    (value.inboxUpdates?.length ?? 0) > 0 ||
+    (value.inboxRemovals?.length ?? 0) > 0 ||
+    value.healthDelta !== undefined
+  );
+}
+
 function isSingleBatch({ batchId, batchPart, batchTotal }: Batch): boolean {
   return (
     (batchId === undefined &&
@@ -99,7 +111,7 @@ function matchesPart(
     part.batchId === start.batchId &&
     part.batchPart === index &&
     part.batchTotal === total &&
-    part.streamSeq === start.streamSeq &&
+    part.streamSeq === start.streamSeq + index - 1 &&
     part.grantRevision === start.grantRevision &&
     part.scopeDigest === start.scopeDigest &&
     (part.cursor !== null) === (index === total)
@@ -131,7 +143,13 @@ async function assembleSplit(
     records.push(record);
     expiresAt = Math.min(expiresAt, result.expiresAt);
     if (part.cursor !== null)
-      return { kind: "complete", records, cursor: part.cursor, expiresAt };
+      return {
+        kind: "complete",
+        records,
+        changed: true,
+        cursor: part.cursor,
+        expiresAt,
+      };
   }
   return badBatch();
 }
@@ -151,6 +169,7 @@ export async function completeBatch(
       ? {
           kind: "complete",
           records: [toRecord(start.reply)],
+          changed: hasChanges(first),
           cursor: first.cursor,
           expiresAt: start.expiresAt,
         }

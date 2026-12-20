@@ -328,8 +328,10 @@ transaction before returning `202`/`200`:
   identity and the exact external `target` needed for post-crash verification.
 - **Viewer feed and CLI watch (`OP-VIEW-03`, `OP-VIEW-06`):** Apply all
   `updates` and `removals` (or all parts `1..N` of a split batch) atomically
-  before saving `cursor`. `jig hub watch --cursor-file` flushes stdout before
-  atomically renaming the cursor file.
+  before saving `cursor`. The parts carry consecutive `streamSeq` values, and
+  the final part's is the committed one (rule in `OP-VIEW-03`).
+  `jig hub watch --cursor-file` flushes stdout before atomically renaming the
+  cursor file.
 
 ## Attempt and effect state machines
 

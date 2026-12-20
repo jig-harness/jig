@@ -2,6 +2,10 @@
 // this release offers, time left, places of its own, evidence that is still
 // what the dispatcher froze, and an installed tool that runs its model.
 // The checks that depend on bytes on disk at launch belong to verify.ts.
+import { join } from "node:path";
+import { agentEnv } from "./agent-env.ts";
+import { checkAntigravityPolicy, probeAntigravityCli } from "./antigravity.ts";
+import { admissionProblem } from "./antigravity-admission.ts";
 import type { Inbox } from "./inbox.ts";
 import { type Installed, programProblem } from "./installed.ts";
 import { operationProblem } from "./manifest.ts";
@@ -62,6 +66,44 @@ function scaffoldingProblem(order: Order): Refusal | undefined {
     : undefined;
 }
 
+/** Fast policy precheck for tool-specific constraints before scanning the git worktree. */
+function toolPolicyPrecheck(
+  order: Order,
+  tool: InstalledTool,
+  workspace: string,
+  outputDir: string,
+  snapshotPath: string,
+): Refusal | undefined {
+  if (tool.id !== "antigravity") return undefined;
+  return (
+    checkAntigravityPolicy({
+      orderKind: order.kind,
+      workspace,
+      outputDir,
+      snapshotPath,
+      pluginRoot: tool.pluginRoot,
+      env: process.env,
+    }) ?? admissionProblem(order, process.env, now())
+  );
+}
+
+/** Async tool-specific CLI probes honoring deadlines and pending cancellations. */
+async function toolProbePrecheck(
+  order: Order,
+  tool: InstalledTool,
+  session: Session,
+  checkpoint?: Checkpoint,
+): Promise<Refusal | Ending | undefined> {
+  if (tool.id !== "antigravity") return undefined;
+  return probeAntigravityCli({
+    program: tool.program,
+    probeEnv: agentEnv(process.env, "antigravity"),
+    deadlineAtMs: order.payload.execution.deadlineAtMs,
+    checkpoint,
+    inbox: session.inbox,
+  });
+}
+
 export async function prepare(
   order: Order,
   session: Session,
@@ -99,15 +141,32 @@ export async function prepare(
       "the output directory",
     );
     if (!outputDir.ok) return outputDir;
+    const snapshotPath = join(root, delivery.snapshotRef);
     const places = [workspace.value, outputDir.value];
     if (
       overlaps(workspace.value, outputDir.value) ||
-      places.some((dir) => overlaps(dir, `${root}/${delivery.snapshotRef}`))
+      places.some((dir) => overlaps(dir, snapshotPath))
     )
       return refuse(
         "invalid-request",
         "the workspace, the output directory and the snapshot are not apart",
       );
+    const policyProblem = toolPolicyPrecheck(
+      order,
+      tool.value,
+      workspace.value,
+      outputDir.value,
+      snapshotPath,
+    );
+    if (policyProblem !== undefined) return policyProblem;
+    checkPoint(checkpoint);
+    const probeProblem = await toolProbePrecheck(
+      order,
+      tool.value,
+      session,
+      checkpoint,
+    );
+    if (probeProblem !== undefined) return probeProblem;
     checkPoint(checkpoint);
     return ok({
       workspace: workspace.value,
