@@ -91,7 +91,7 @@ test("an attempt becomes one branch and one draft pull request", async () => {
         branch: BRANCH,
         expectedHeadSha: null,
         expectedNewHeadSha: host.remote.show("rev-parse", BRANCH),
-        patchDigest: proposal.patchDigest,
+        patchDigest: digestOf(host.patch()),
         bindingAuthorityGeneration: 1,
       },
     },
@@ -633,9 +633,9 @@ test("the token goes to the remote alone, and to no address it redirects to", as
     },
     () => TOKEN,
   );
-  await expect(repository.prepare("main", host.remote.baseSha)).rejects.toThrow(
-    "could not be fetched",
-  );
+  await expect(
+    repository.prepare("main", host.remote.baseSha, false),
+  ).rejects.toThrow("could not be fetched");
   const basic = Buffer.from(`x-access-token:${TOKEN}`).toString("base64");
   expect(seen).toEqual([`remote Basic ${basic}`]);
 });
@@ -648,6 +648,7 @@ test("the owner's settings are read whole or not at all", async () => {
     committer: { name: "Jig", email: "jig@example.test" },
   };
   expect(parseSettings(JSON.stringify(good))).toEqual({
+    resolveThreads: [],
     ...good,
     approval: true,
     forge: { api: "https://api.github.com", git: "https://github.com" },

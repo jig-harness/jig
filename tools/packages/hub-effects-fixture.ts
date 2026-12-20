@@ -50,6 +50,8 @@ import {
   enrollmentScratch,
   openHost,
   openHub,
+  request,
+  scope,
   type TestHub,
 } from "./hub-enrollment-fixture.ts";
 
@@ -327,7 +329,8 @@ export async function attemptOnHub({
   realTime = false,
   recovery,
   repositories,
-}: { realTime?: boolean } & Pick<
+  workId,
+}: { realTime?: boolean; workId?: string } & Pick<
   NonNullable<Parameters<typeof openHub>[2]>,
   "recovery" | "repositories"
 > = {}) {
@@ -345,8 +348,16 @@ export async function attemptOnHub({
     },
   });
   const host = openHost(scratch, hub);
-  const enrollment = await host.join();
-  const lease = await claimed(hub, enrollment, scratch.clock.now());
+  const enrollment = await host.join(
+    repositories && {
+      ...request,
+      scope: {
+        ...scope,
+        repositories: repositories.map(({ repoId }) => repoId),
+      },
+    },
+  );
+  const lease = await claimed(hub, enrollment, scratch.clock.now(), workId);
   recordProposal(hub, lease);
   const directory = join(scratch.directory, "host");
   return {

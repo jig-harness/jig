@@ -1,0 +1,12 @@
+### Added
+
+- A pull request that the installed dispatcher opened gets bounded repair
+  rounds. Once its required checks and its reviewer have finished, the Hub
+  offers one round for the unresolved threads and the failed checks of that
+  head. The host runs the isolated agent on the existing branch, waits for
+  `approve <id>`, pushes one commit and replies to the threads. The push is
+  refused when the branch moved. After five rounds, or two in a row that changed
+  nothing, a person takes over. Work shows the round's number and why the next
+  one waits. A round resolves threads only in the repositories that
+  `resolveThreads` in `publisher.json` names. The existing plugin remains the
+  production dispatcher.

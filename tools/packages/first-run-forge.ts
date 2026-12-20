@@ -80,6 +80,15 @@ export function openForge(root: string, repo: string, token: string) {
   git(clone, "commit", "--quiet", "-m", "base");
   git(clone, "push", "--quiet", "origin", "main");
 
+  /** A checkout of a branch that belongs to neither the host nor the agent. */
+  const person = join(root, "person");
+  git(root, "clone", "--quiet", bare, person);
+  function at(branch: string) {
+    git(person, "fetch", "--quiet", "origin");
+    git(person, "checkout", "--quiet", "--detach", `origin/${branch}`);
+    return person;
+  }
+
   const state = {
     pulls: [] as Pull[],
     /** How many pushes arrived. */
@@ -90,6 +99,8 @@ export function openForge(root: string, repo: string, token: string) {
     refusesToken: false,
     afterPush: (() => undefined) as Hook,
     afterPull: (() => undefined) as Hook,
+    /** What answers about the review of a pull request. */
+    graphql: undefined as ((request: Request) => Promise<Response>) | undefined,
   };
   const shown = (pull: Pull) => ({
     number: pull.number,
@@ -135,6 +146,8 @@ export function openForge(root: string, repo: string, token: string) {
         return Response.json({}, { status: 401 });
       if (pathname.startsWith("/api/v3/"))
         return await rest(request, pathname.slice("/api/v3".length), search);
+      if (pathname === "/api/graphql" && state.graphql)
+        return await state.graphql(request);
       const isPush = pathname.endsWith("/git-receive-pack");
       if (isPush && state.losesPush) {
         state.losesPush = false;
@@ -153,15 +166,30 @@ export function openForge(root: string, repo: string, token: string) {
     server: `http://127.0.0.1:${server.port}`,
     clone,
     baseSha: git(clone, "rev-parse", "HEAD"),
-    /** A patch of the agent's, against the base commit. */
-    patchOf(text: string) {
-      writeFileSync(join(clone, "README.md"), text);
-      const patch = `${git(clone, "diff")}\n`;
-      git(clone, "checkout", "--quiet", "--", "README.md");
+    /** A patch of the agent's, against a branch. */
+    patchOf(text: string, branch = "main") {
+      const own = at(branch);
+      writeFileSync(join(own, "README.md"), text);
+      const patch = `${git(own, "diff")}\n`;
+      git(own, "checkout", "--quiet", "--", "README.md");
       return patch;
     },
-    /** Name the clone's origin as the host's checkout does. */
-    originIs: (url: string) => git(clone, "remote", "set-url", "origin", url),
+    /** Somebody else's commit on a branch. Nobody is told of it. */
+    commit(branch: string, text: string) {
+      const own = at(branch);
+      writeFileSync(join(own, "NOTES.md"), text);
+      git(own, "add", "NOTES.md");
+      git(own, "commit", "--quiet", "-m", "A person's change");
+      git(own, "push", "--quiet", "origin", `HEAD:refs/heads/${branch}`);
+      return git(own, "rev-parse", "HEAD");
+    },
+    /** Name the clone's origin as the host's checkout does. Git on this
+     * machine finds it on this disk. */
+    originIs(url: string) {
+      git(clone, "remote", "set-url", "origin", url);
+      git(clone, "config", `url.${bare}.insteadOf`, url);
+    },
+    head: (branch: string) => git(bare, "rev-parse", branch),
     branches: () =>
       git(bare, "for-each-ref", "--format=%(refname:short)", "refs/heads")
         .split("\n")

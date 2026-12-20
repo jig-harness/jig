@@ -33,7 +33,7 @@ const pullQuery = (
       labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
       reviewRequests(first: 64) { nodes { requestedReviewer { ${REVIEWER} } } pageInfo { hasNextPage } }
       closingIssuesReferences(first: 64) { nodes { number repository { databaseId } } pageInfo { hasNextPage } }
-      reviewThreads(first: 100, after: $threads) { totalCount nodes { id isResolved } pageInfo { hasNextPage endCursor } }
+      reviewThreads(first: 100, after: $threads) { totalCount nodes { id isResolved comments { totalCount } } pageInfo { hasNextPage endCursor } }
       timelineItems(first: 100, after: $history, itemTypes: [PULL_REQUEST_REVIEW, REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT, REVIEW_DISMISSED_EVENT]) {
         nodes {
           __typename
@@ -58,6 +58,7 @@ export const PULL_READINESS_QUERY = pullQuery(
       nodes { body updatedAt author { __typename login } }
       pageInfo { hasNextPage }
     }
+    latestOpinionatedReviews(first: 100) { nodes { id state body commit { oid } } pageInfo { hasNextPage } }
     baseRef { target { oid } }
     headRef { target { oid ... on Commit {
       statusCheckRollup {

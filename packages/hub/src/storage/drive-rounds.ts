@@ -1,0 +1,218 @@
+// Scope: what the database knows of the repair rounds of one pull request that
+// the Hub's own work opened. A round is an attempt on the pull request itself,
+// so its attempt number is the number of the round.
+import type { ReviewPoint } from "../core/pull-readiness.ts";
+import {
+  type DriveRound,
+  nextRound,
+  repairedItself,
+  type RoundDecision,
+} from "../drives/round.ts";
+import { sql } from "drizzle-orm/sql";
+import { first, type Queries } from "./connection.ts";
+import { blockingControls } from "./controls-in-force.ts";
+import {
+  madeEffect,
+  openedPullEffect,
+  openedPullNumber,
+} from "./publication.ts";
+import { pullJudgment, readinessFacts } from "./pull-readiness.ts";
+import { canonicalJson, parseStoredJson } from "./records.ts";
+import { sourceItemOperations } from "./source-items.ts";
+import { sourceItemOf } from "./work-id.ts";
+
+/** An effect that may still act, or whose end only a person can say. */
+const UNSETTLED = sql.raw(
+  "status IN ('possibly-started','running','possibly-sent','escalated')",
+);
+
+interface EarlierRound {
+  readonly attempt: number;
+  readonly round: DriveRound;
+}
+
+function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
+  return db
+    .all<{ attempt_no: bigint; round: string }>(
+      sql`SELECT r.attempt_no,json_extract(o.payload,'$.round') AS round FROM attempt_recovery AS r
+        JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
+        WHERE r.p='work' AND r.work_id=${workId} AND json_extract(o.payload,'$.round') IS NOT NULL
+        ORDER BY r.attempt_no`,
+    )
+    .map(({ attempt_no, round }) => ({
+      attempt: Number(attempt_no),
+      round: parseStoredJson(round) as DriveRound,
+    }));
+}
+
+/** The points that a reply was made to. A reply is a comment of its own, so a
+ * thread says something new only once it has more than that one. */
+function answeredPoints(
+  db: Queries,
+  workId: string,
+): ReadonlyMap<string, number> {
+  return new Map(
+    db
+      .all<{ id: string; revision: bigint }>(
+        sql`SELECT json_extract(target_body,'$.threadId') AS id,
+          max(json_extract(target_body,'$.threadRevision')) AS revision
+          FROM effect WHERE p='work' AND work_id=${workId} AND effect_kind='forge.write'
+          AND json_extract(target_body,'$.action')='reply-thread' AND ${madeEffect} GROUP BY 1`,
+      )
+      .map(({ id, revision }) => [id, Number(revision) + 1]),
+  );
+}
+
+/** The work whose effect opened this pull request, and the branch it used. */
+function openings(db: Queries, workId: string) {
+  const [, forge, repository, number] = workId.split(":");
+  return db.all<{ work_id: string; repo: string; branch: string }>(
+    sql`SELECT DISTINCT e.work_id,lower(json_extract(e.target_body,'$.repo')) AS repo,
+        json_extract(e.target_body,'$.headBranch') AS branch FROM effect AS e
+      WHERE ${openedPullEffect} AND ${openedPullNumber}=${number}
+        AND e.work_id LIKE ${`issue:${forge}:${repository}:%`}`,
+  );
+}
+
+function isHeld(db: Queries, works: readonly string[], nowMs: number) {
+  return works.some((workId) => {
+    const order = first<{ target: string }>(
+      db,
+      sql`SELECT target FROM work_order WHERE p='work' AND work_id=${workId}`,
+    );
+    const target = order?.target ?? workId;
+    return blockingControls(db, workId, target, nowMs).length > 0;
+  });
+}
+
+/** Whether an effect of this pull request came after the last read of it. What
+ * was read may then be what the effect changed: a round on it would start from
+ * a head that Jig itself moved, or one that a push was just refused for. */
+function changedSince(
+  db: Queries,
+  workId: string,
+  readAtMs: number,
+  headSha: string,
+): boolean {
+  return !!first(
+    db,
+    sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND (consumed_ms>=${readAtMs}
+      OR (effect_kind='git.push' AND json_extract(target_body,'$.expectedHeadSha')=${headSha}
+        AND ${madeEffect})) LIMIT 1`,
+  );
+}
+
+/** Where the rounds of a pull request stand, or undefined when it is not one
+ * that this Hub's work opened. */
+export function roundState(db: Queries, workId: string, nowMs: number) {
+  const ref = sourceItemOf(workId);
+  if (!ref || !workId.startsWith("pull:")) return undefined;
+  const [opening, ...others] = openings(db, workId);
+  const item = sourceItemOperations(db).sourceItem(ref.partition, ref.item);
+  const { prNumber, headSha, baseSha } = item ?? {};
+  if (!opening || others.length || !item || !prNumber || !headSha || !baseSha)
+    return undefined;
+  const { repo, branch } = opening;
+  const works = [workId, opening.work_id];
+  const among = sql`p='work' AND work_id IN (SELECT value FROM json_each(${JSON.stringify(works)}))`;
+  const judgment = pullJudgment(db, item, nowMs);
+  const readAtMs = judgment?.checkedAtMs ?? 0;
+  const readiness = changedSince(db, workId, readAtMs, headSha)
+    ? undefined
+    : readinessFacts(db, item, nowMs);
+  const rounds = earlierRounds(db, workId);
+  const decision = nextRound({
+    pull: { repo, prNumber, branch, headSha, baseSha },
+    isOpen: item.state === "open",
+    isDraft: item.isDraft === true,
+    held:
+      isHeld(db, works, nowMs) || (judgment?.reasons.includes("hold") ?? false),
+    working: !!first(
+      db,
+      sql`SELECT 1 FROM attempt WHERE ${among} AND terminal IS NULL`,
+    ),
+    unsettled: !!first(
+      db,
+      sql`SELECT 1 FROM effect WHERE ${among} AND ${UNSETTLED}`,
+    ),
+    ...(readiness ? { readiness } : {}),
+    answered: answeredPoints(db, workId),
+    rounds: rounds.map(({ round }) => round.headSha),
+  });
+  return { ref, rounds: rounds.length, decision };
+}
+
+export interface RoundView {
+  /** How many rounds were started. */
+  readonly rounds: number;
+  readonly decision: RoundDecision;
+}
+
+/** Whether an offered round is still exactly the next one. */
+export function roundStands(
+  db: Queries,
+  workId: string,
+  round: DriveRound,
+  nowMs: number,
+): boolean {
+  const decision = roundState(db, workId, nowMs)?.decision;
+  return (
+    decision?.kind === "round" &&
+    canonicalJson(decision.round) === canonicalJson(round)
+  );
+}
+
+/**
+ * Whether a round that has started may go on. It needs no fresh read: the push
+ * itself is refused when the branch moved. It ends once a read shows a head
+ * that is neither the round's nor its own push, a closed pull request, or that
+ * the checks it repairs passed without it. New threads wait for the next round.
+ */
+export function roundRuns(
+  db: Queries,
+  {
+    workId,
+    attempt,
+    round,
+  }: {
+    readonly workId: string;
+    readonly attempt: number;
+    readonly round: DriveRound;
+  },
+): boolean {
+  const ref = sourceItemOf(workId);
+  const item =
+    ref && sourceItemOperations(db).sourceItem(ref.partition, ref.item);
+  if (item?.state !== "open") return false;
+  if (item.headSha !== round.headSha)
+    return !!first(
+      db,
+      sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+        AND effect_kind='git.push' AND invocation IS NOT NULL
+        AND json_extract(target_body,'$.expectedNewHeadSha')=${item.headSha}`,
+    );
+  const readiness = readinessFacts(db, item, 0, true);
+  return !readiness || !repairedItself(round, readiness);
+}
+
+export interface RunningRound {
+  readonly round: DriveRound;
+  readonly evidenceRevision: number;
+}
+
+/** The round that an attempt carries out, if it is one. */
+export function roundOfAttempt(
+  db: Queries,
+  workId: string,
+  attempt: number,
+): DriveRound | undefined {
+  return earlierRounds(db, workId).find((one) => one.attempt === attempt)
+    ?.round;
+}
+
+export const assigned = (
+  { points }: DriveRound,
+  id: string | undefined,
+  revision: number | undefined,
+): ReviewPoint | undefined =>
+  points.find((point) => point.id === id && point.revision === revision);

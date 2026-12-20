@@ -33,6 +33,8 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { assigned, roundOfAttempt } from "./drive-rounds.ts";
+import { madeEffect } from "./publication.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
   canonicalJson,
@@ -172,11 +174,7 @@ function hexIdentity(value: string) {
 function targetMatchesKind(kind: EffectKind, target: EffectTarget): boolean {
   switch (kind) {
     case "launch":
-      return (
-        isLaunchTarget(target) &&
-        target.workflow !== "owner.duty" &&
-        target.workflow !== "review.respond"
-      );
+      return isLaunchTarget(target) && target.workflow !== "owner.duty";
     case "git.push":
       return isGitPushTarget(target);
     case "forge.write":
@@ -293,6 +291,9 @@ function checkAdmissionTarget(
       current.proposal === null)
   )
     return conflict("proposal-mismatch");
+  // What is said about a proposal rests on the one the Hub has recorded.
+  if (threadWrite(target) && current.proposal === null)
+    return conflict("proposal-mismatch");
   return undefined;
 }
 
@@ -388,24 +389,66 @@ function withinOffer(
   return !offered || offered.repo === target.repo.toLowerCase();
 }
 
+const threadWrite = (target: EffectTarget) =>
+  "action" in target &&
+  (target.action === "reply-thread" || target.action === "resolve-thread")
+    ? target
+    : undefined;
+
+/** A round moves its branch from the head it is bound to, and writes only to
+ * the threads it was given. No other attempt writes to a thread or launches a
+ * review: the round's own list is the complete one this Hub has read. */
+function withinRound(
+  tx: Queries,
+  { workId, attempt, target, effectKind }: EffectReservation,
+): boolean {
+  const round = roundOfAttempt(tx, workId, attempt);
+  if ("workflow" in target)
+    return round
+      ? target.workflow === round.task
+      : target.workflow !== "review.respond";
+  const thread = threadWrite(target);
+  if (!round) return !thread;
+  if (effectKind === "git.push" && "expectedHeadSha" in target)
+    return target.expectedHeadSha === round.headSha;
+  if (
+    thread?.prNumber !== round.prNumber ||
+    !assigned(round, thread.threadId, thread.threadRevision)
+  )
+    return false;
+  return (
+    thread.action === "reply-thread" ||
+    !!first(
+      tx,
+      sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+        AND json_extract(target_body,'$.action')='reply-thread'
+        AND json_extract(target_body,'$.threadId')=${thread.threadId} AND ${madeEffect}`,
+    )
+  );
+}
+
 export const opensPullRequest = (
   target: EffectTarget,
 ): target is Extract<EffectTarget, { action: "pr-open" }> =>
   "action" in target && target.action === "pr-open";
 
-/** One attempt launches once and opens one pull request, whatever their
- * content, and never repeats the very effect it already made. One still under
+/** One attempt launches once, opens one pull request and replies once to a
+ * thread, whatever their content, and never repeats the very effect it already made. One still under
  * way counts, whichever targets it holds. A runtime fence proves the worker
  * can no longer run, so a later launch needs a new attempt. A write that the
  * owner found was never made may be asked for again. */
 function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
   const { workId, attempt, effectKind, effectDigest, target } = request;
+  const thread = threadWrite(target);
   const single =
     effectKind === "launch"
       ? sql`effect_kind='launch'`
       : opensPullRequest(target)
         ? sql`json_extract(target_body,'$.action')='pr-open'`
-        : sql`0`;
+        : thread
+          ? sql`json_extract(target_body,'$.action')=${thread.action}
+              AND json_extract(target_body,'$.threadId')=${thread.threadId}`
+          : sql`0`;
   return !!first(
     tx,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
@@ -416,20 +459,18 @@ function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
   );
 }
 
-/** An effect that its proof or its owner says was made. */
-export const madeEffect = sql`(status='confirmed-applied' OR (status='operator-resolved'
-  AND json_extract(evidence,'$.operatorDecision.decision')='applied'))`;
-
 /** What the owner found never made may be asked for again exactly as it was
  * approved. Until it is made, the attempt may ask for no other of its kind, so
  * a mistaken owner cannot let the host make something different. */
 function replacesAnother(tx: Queries, request: EffectReservation): boolean {
   const { workId, attempt, effectKind, effectDigest, target } = request;
   const action = "action" in target ? target.action : null;
+  const thread = threadWrite(target)?.threadId ?? null;
   return !!first(
     tx,
     sql`SELECT 1 FROM effect AS missing WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
       AND effect_kind=${effectKind} AND json_extract(target_body,'$.action') IS ${action}
+      AND json_extract(target_body,'$.threadId') IS ${thread}
       AND status='operator-resolved' AND json_extract(evidence,'$.operatorDecision.decision')='absent'
       AND digest<>${effectDigest} AND NOT EXISTS (
         SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
@@ -539,7 +580,11 @@ export function effectOperations(
           );
           if (expiresAtMs <= nowMs) return conflict("lease-lost");
           const claimed = claimedTargets(tx, workId, attempt, nowMs);
-          if (!withinClaim(claimed, target) || !withinOffer(tx, request))
+          if (
+            !withinClaim(claimed, target) ||
+            !withinOffer(tx, request) ||
+            !withinRound(tx, request)
+          )
             return conflict("effect-forbidden");
           const targets = asked ?? claimed;
           if (
