@@ -1,7 +1,7 @@
 // Scope: the dispatcher's loop as the host tests run it: the real program with
 // the real ledger of effects, and a publisher that only writes down what it was
 // asked. `calls.jsonl` beside the configuration holds that.
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { hubEffects } from "../../packages/dispatcher/src/effects/hub.ts";
 import { openEffectJournal } from "../../packages/dispatcher/src/effects/journal.ts";
@@ -72,6 +72,16 @@ await follow(config, (hub, { now }) => {
       const { attempt } = lease;
       const outcome = await effects.perform(lease, effect, async () => {
         note("handed-over", { attempt });
+        // A fixture process outside the harness's namespace exercises the unit's cleanup.
+        if (existsSync(join(dirname(file), "unit-leftover"))) {
+          const left = Bun.spawn(["/bin/sleep", "120"], {
+            stdin: "ignore",
+            stdout: "ignore",
+            stderr: "inherit",
+          });
+          left.unref();
+          note("unit-leftover", { pid: left.pid });
+        }
         return await handOver();
       });
       note("performed", { attempt, ...outcome });

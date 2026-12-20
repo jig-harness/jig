@@ -12,19 +12,21 @@ import {
   test,
 } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
 import {
   digestOfText,
   eventually,
   hasUserManager,
   openExecutionHost,
 } from "./dispatcher-host-fixture.ts";
+import { skipsIsolation } from "./harness/isolated-host.ts";
 import {
   agentEvent,
   agentLog,
-  agentPids,
   isAlive,
+  isolatedProcesses,
+  isSleeping,
   planAgent,
+  signalIsolatedAgent,
   USAGE_LINE,
 } from "./harness/session.ts";
 import { startSuite, type Suite } from "./harness/suite.ts";
@@ -52,15 +54,12 @@ const PICKUP = {
 };
 const STAYS = { ...PICKUP, stays: "until signalled" };
 
-describe.skipIf(
-  skipsOnWindows(
-    "process-lifecycle",
-    "the dispatcher reads processes from /proc and the agent is a shell script",
-  ),
-)("the dispatcher's loop", () => {
+const noIsolation = skipsIsolation("dispatcher host");
+
+describe.skipIf(noIsolation)("the dispatcher's loop", () => {
   let suite: Suite;
   beforeAll(async () => {
-    suite = await startSuite();
+    suite = await startSuite({ managed: true });
   }, SLOW);
   afterAll(() => suite?.stop());
   beforeEach(() => planAgent(suite, PICKUP));
@@ -69,7 +68,9 @@ describe.skipIf(
     world: Awaited<ReturnType<typeof openExecutionHost>>,
     attempt = 1,
   ) => {
-    using db = new Database(world.hub.config.databasePath, { readonly: true });
+    using db = new Database(world.hub.config.databasePath, {
+      readonly: true,
+    });
     return db
       .query("SELECT terminal FROM attempt WHERE attempt_no=?")
       .values(attempt)
@@ -78,7 +79,9 @@ describe.skipIf(
 
   /** What the Hub holds of each attempt's launch. */
   const launchesOf = (world: Awaited<ReturnType<typeof openExecutionHost>>) => {
-    using db = new Database(world.hub.config.databasePath, { readonly: true });
+    using db = new Database(world.hub.config.databasePath, {
+      readonly: true,
+    });
     return db
       .query("SELECT attempt_no,status FROM effect ORDER BY attempt_no")
       .values();
@@ -111,7 +114,7 @@ describe.skipIf(
           effectKind: "launch",
           target: {
             workflow: "pickup",
-            model: "gpt-6-codex",
+            model: "claude-sonnet-5-5",
             workspaceDigest: digestOfText(
               `{"baseSha":"${baseSha}","dirtyTrackedFileHashes":[],"headSha":"${baseSha}","repo":"acme/app"}`,
             ),
@@ -152,7 +155,7 @@ describe.skipIf(
       const loop = world.start();
       await loop.event("following");
       await world.offer();
-      const { child } = await agentEvent(suite, "staying");
+      const { sleep } = await agentEvent(suite, "staying");
       await world.hub.hub.recordWorkControl({
         requestId: "control",
         target: "work",
@@ -172,7 +175,8 @@ describe.skipIf(
         reason: "work-stopped",
       });
       await loop.event("released");
-      expect([...agentPids(suite), child].filter(isAlive)).toEqual([]);
+      expect(isolatedProcesses(suite)).toEqual([]);
+      expect(isSleeping(sleep)).toBe(false);
       expect(terminalOf(world)).toEqual(["released:stopped"]);
       expect(world.calls().map(({ call }) => call)).not.toContain("finish");
     },
@@ -198,7 +202,7 @@ describe.skipIf(
         phase: "launched",
       });
       await second.event("following");
-      expect(agentPids(suite).filter(isAlive)).toEqual([]);
+      expect(isolatedProcesses(suite)).toEqual([]);
       expect(terminalOf(world)).toEqual(["released:host-shutdown"]);
       expect(world.leftovers()).toEqual([]);
       // The work itself goes on, as a new attempt.
@@ -233,14 +237,16 @@ describe.skipIf(
       await agentEvent(suite, "staying");
       const port = Number(new URL(world.hub.pin.hubUrl).port);
       await world.hub.restart(port, "reconcile", async () => {
-        for (const pid of agentPids(suite)) process.kill(pid, "SIGTERM");
+        signalIsolatedAgent(suite);
         await eventually("the saved proposal", () =>
           world.calls().find(({ call }) => call === "finish"),
         );
       });
       await loop.event("released");
       expect(launchesOf(world)).toEqual([[1, "settled"]]);
-      expect(agentPids(suite)).toHaveLength(1);
+      expect(
+        agentLog(suite).filter(({ event }) => event === "started"),
+      ).toHaveLength(1);
       expect(
         world.calls().filter(({ call }) => call === "finish"),
       ).toMatchObject([{ answer: { kind: "proposed" } }]);
@@ -274,10 +280,12 @@ describe.skipIf(
         JSON.stringify({ phase: "claiming", offer, claim }),
       );
       const loop = world.start();
-      expect(await loop.event("recovered")).toMatchObject({ phase: "granted" });
+      expect(await loop.event("recovered")).toMatchObject({
+        phase: "granted",
+      });
       await loop.event("following");
       expect(terminalOf(world)).toEqual(["released:refused-before-launch"]);
-      expect(agentPids(suite)).toEqual([]);
+      expect(isolatedProcesses(suite)).toEqual([]);
     },
     SLOW,
   );
@@ -328,7 +336,7 @@ describe.skipIf(
       await agentEvent(suite, "staying");
       loop.child.kill("SIGTERM");
       await loop.ended(0);
-      expect(agentPids(suite).filter(isAlive)).toEqual([]);
+      expect(isolatedProcesses(suite)).toEqual([]);
       expect(terminalOf(world)).toEqual(["released:host-shutdown"]);
     },
     SLOW,
@@ -349,30 +357,37 @@ describe.skipIf(
       await world.host.restart();
       world.feed.push("repo.default-branch-moved", world.branchMoved());
       await first.ended(3);
-      expect(agentPids(suite).filter(isAlive)).toEqual([]);
+      expect(isolatedProcesses(suite)).toEqual([]);
       expect(terminalOf(world)).toEqual([null]);
       const next = world.start();
       await next.event("released");
       expect(terminalOf(world)).not.toEqual([null]);
-      expect(agentPids(suite)).toHaveLength(1);
+      expect(
+        agentLog(suite).filter(({ event }) => event === "started"),
+      ).toHaveLength(1);
     },
     SLOW,
   );
 
   test.skipIf(!hasUserManager)(
-    "a process the harness cannot find ends with the unit before the work goes on",
+    "the unit ends a process outside the harness before recovering the work",
     async () => {
       planAgent(suite, { ...PICKUP, leaves: "an unmarked process" });
       await using world = await openExecutionHost(suite, "unit");
+      writeFileSync(world.path("unit-leftover"), "");
       const unit = world.startUnit();
       await unit.event("following");
       await world.offer();
-      const { pid } = await agentEvent(suite, "left");
+      const { sleep } = await agentEvent(suite, "left");
+      const { pid } = await eventually("a process in the unit", () =>
+        world.calls().find(({ call }) => call === "unit-leftover"),
+      );
       expect(await unit.event("recovered")).toMatchObject({
         attempt: 1,
         phase: "launched",
       });
       expect(isAlive(pid)).toBe(false);
+      expect(isSleeping(sleep)).toBe(false);
       await unit.event("released");
       expect(world.calls().map(({ call }) => call)).not.toContain("exited");
       expect(terminalOf(world)).toEqual(["released:host-shutdown"]);
@@ -390,10 +405,12 @@ describe.skipIf(
       await world.offer();
       await agentEvent(suite, "staying");
       world.setIssue({ body: "Something else." });
-      for (const pid of agentPids(suite)) process.kill(pid, "SIGTERM");
+      signalIsolatedAgent(suite);
       await loop.event("released");
       expect(world.calls().find(({ call }) => call === "finish")).toMatchObject(
-        { answer: { kind: "refused", code: "stale-revision" } },
+        {
+          answer: { kind: "refused", code: "stale-revision" },
+        },
       );
     },
     SLOW,

@@ -384,7 +384,17 @@ describe.skipIf(
         join(repository, "a.txt"),
         join(repository, "node_modules/a.js"),
       );
-      expect(await reasonOf()).toContain("node_modules/a.js");
+      expect(await reasonOf()).toContain("shares the file a.txt");
+    });
+
+    test("with a tracked file hard-linked to a place outside", async () => {
+      const other = join(outside, "a.txt");
+      linkSync(join(repository, "a.txt"), other);
+      try {
+        expect(await reasonOf()).toContain("shares the file a.txt");
+      } finally {
+        unlinkSync(other);
+      }
     });
 
     test("with a FIFO", async () => {

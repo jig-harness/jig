@@ -224,7 +224,7 @@ export async function openExecutionHost(suite: Suite, name: string) {
       },
       repositories: { [REPO]: at("clone") },
       execution: {
-        model: "gpt-6-codex",
+        model: "claude-sonnet-5-5",
         effort: "high",
         procedure: "do-item",
         minutes: 5,
@@ -261,7 +261,9 @@ export async function openExecutionHost(suite: Suite, name: string) {
       "--user",
       "--quiet",
       `--unit=${unit}`,
-      `--setenv=HOME=${home.home}`,
+      ...Object.entries(homeEnv(suite, home.home)).map(
+        ([name, value]) => `--setenv=${name}=${value}`,
+      ),
       ...[
         ...unitProperties(),
         `StandardOutput=append:${output}`,

@@ -48,7 +48,11 @@ function identityProblem(
   revision: number,
 ): Refusal | undefined {
   const { workId, repo, authorityGeneration } = order.payload;
-  if (found.workId !== workId || found.repo !== repo)
+  const isOtherItem =
+    order.kind === "pickup.execute" &&
+    found.tracker !== undefined &&
+    found.tracker.itemId !== order.payload.itemId;
+  if (found.workId !== workId || found.repo !== repo || isOtherItem)
     return refuse("invalid-request", "the snapshot is about other work");
   if (found.evidenceRevision !== revision)
     return stale("is at another evidence revision than the order");
