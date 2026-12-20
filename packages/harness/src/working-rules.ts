@@ -69,7 +69,7 @@ const PRECEDENCE =
 const TESTS =
   "Cover a change of behaviour with a test in the repository's own style. Run it once without your change and see it fail for the right reason; a test you only expect to fail proves nothing. When a test makes no sense for the change, say why.";
 const CHECKS =
-  "Run the repository's own checks on what you changed. Find them in its instructions, else in its configuration (package scripts, a task file, the CI workflow). Take the fast or targeted form, not the whole suite: the one command for quick checks when there is one, tried before you call it impossible here, else formatter, linter, types and the repository's own rules; and the test files of what you touched. Regenerate derived files with their command. Fix what your change broke. A check that fails without your change too is named and left alone.";
+  "Run the repository's own checks on what you changed. Find them in its instructions, else in its configuration (package scripts, a task file, the CI workflow). Take the fast or targeted form, not the whole suite: the one command for quick checks when there is one, tried before you call it impossible here, else formatter, linter, types and the repository's own rules; and the test files of what you touched. Regenerate derived files with their command. A failure is your change's until you saw the same check fail without it: fix the first kind, and name the second and leave it alone.";
 const REVIEW =
   "Read your whole diff once as a strict reviewer would: every criterion of the task met, nothing that was not asked for, no leftover. When a criterion is not met, look for another way first; name it as unmet only when none fits.";
 const HONEST =
