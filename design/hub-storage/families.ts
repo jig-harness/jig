@@ -138,6 +138,26 @@ export const EVENT_FAMILIES = {
     writers: ["OP-SRC-05", "OP-SRC-06", "OP-SRC-07"],
     readers: [],
   },
+  "connector-dispute": {
+    name: "connector-dispute",
+    entity:
+      "Source target, or the target's merge, in the target's source partition",
+    binding: "The target",
+    body: "Whether what was reported or read of the target still disagrees about its history, and the trusted read that settled it",
+    bodyFields: ["status", "settledBy", "sourceRevision", "evidenceRevision"],
+    writers: ["OP-SRC-03", "OP-SRC-04", "OP-SRC-05", "OP-SRC-06"],
+    readers: ["OP-SRC-03", "OP-SRC-04", "OP-SRC-05", "OP-SRC-06"],
+  },
+  "connector-unconfirmed": {
+    name: "connector-unconfirmed",
+    entity:
+      "Connector event, in the target's source partition, with the event's own revision",
+    binding: "The target",
+    body: "The source revision of the trusted read that did not bear the event out",
+    bodyFields: ["sourceRevision"],
+    writers: ["OP-SRC-03", "OP-SRC-04", "OP-SRC-05", "OP-SRC-06"],
+    readers: ["OP-SRC-05", "OP-SRC-06"],
+  },
   "trusted-confirmation": {
     name: "trusted-confirmation",
     entity: "Source target, in its source partition",

@@ -4,6 +4,7 @@
 import type { ForgeObservation } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import type { Queries } from "./connection.ts";
+import { reconcileDisputes } from "./connector-disputes.ts";
 import { canonicalJson } from "./records.ts";
 import { decidingRevision, latestEvent } from "./source-events.ts";
 import {
@@ -15,6 +16,7 @@ import {
   type FactFamily,
   forgeFacts,
   type FactSource,
+  HISTORY_FAMILY,
   type ItemFacet,
   presenceOf,
   REPOSITORY_FAMILY,
@@ -27,14 +29,18 @@ import { replaceAssertions } from "./source-links.ts";
 import type {
   FamilyRevision,
   SourceItemRef,
+  SourceTarget,
   SourceTrust,
 } from "./source-model.ts";
 import type { RecordedObservation } from "./source.ts";
 import { emptyRow, type ItemRow, readRow, writeRow } from "./source-row.ts";
 
-/** The binding a fence-bound trusted read carries; null leaves an issue unbound. */
+/** What a fence-bound trusted read carries beside its answers. */
 interface ReadBinding {
+  /** Null leaves an issue unbound. */
   readonly repositoryId: string | null;
+  /** When the first thing the read rests on expires. */
+  readonly evidenceExpiresAtMs?: number;
 }
 
 interface Decided {
@@ -210,10 +216,13 @@ function mergePull(
   );
   const current = sameComparison(row.columns, o);
   if (current && !same) forgetFamily(row, APPROVAL_FAMILY, APPROVAL_COLUMNS);
-  // An unconfirmed claim about another comparison retires the cached judgment
-  // and leaves the confirmed facts alone.
-  if (!current) retireJudgment(row.columns);
   const approval = families.find(({ family }) => family === APPROVAL_FAMILY);
+  // An unconfirmed claim about another comparison retires the cached judgment
+  // and leaves the confirmed facts alone. So does a confirmed read that says
+  // nothing of a live approval: what it left out may no longer hold.
+  const silent = next.trust === "trusted" && !approval;
+  if (!current || (silent && row.columns.approval_expires !== null))
+    retireJudgment(row.columns);
   return approval && current && mergeFamily(row, approval, next)
     ? [...merged, approval]
     : merged;
@@ -327,10 +336,14 @@ function mergeObservation(
   const { input } = recorded;
   const { trust, coverage } = input;
   const next: Decided = { trust, revision: input.observation.sourceRevision };
+  const disputed = reconcileDisputes(tx, recorded, foldHistory(tx, recorded));
   const source: FactSource = {
     trust,
     coverage,
-    disputed: foldHistory(tx, recorded),
+    disputed,
+    ...(binding?.evidenceExpiresAtMs === undefined
+      ? {}
+      : { evidenceExpiresAtMs: binding.evidenceExpiresAtMs }),
   };
   if (input.kind === "tracker") {
     if (binding) bindRepository(row, next, binding);
@@ -454,6 +467,25 @@ export function projectObservation(
     case "ci":
       projectChecks(tx, partition, input.observation.headSha);
   }
+}
+
+/** Withhold a disputed history and retire its expiry. Keep the facts and
+ * the revision of the read or report that supplied them. */
+export function projectDisputedHistory(
+  tx: Queries,
+  { partition, target }: SourceTarget,
+) {
+  const row = readRow(tx, partition, target);
+  if (!row) return;
+  const family = row.kind === "pull" ? APPROVAL_FAMILY : HISTORY_FAMILY;
+  const prior = row.families[family];
+  if (!prior) return;
+  row.families[family] = { ...prior, coverage: "unknown" };
+  if (row.kind === "pull") {
+    row.columns.approval_coverage = "unknown";
+    retireJudgment(row.columns);
+  }
+  writeRow(tx, row, decidingRevision(tx, partition));
 }
 
 /** A signed change ends what was judged from it until the reread: a pull's own

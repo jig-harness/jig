@@ -50,6 +50,7 @@ import {
 import { joinOperations } from "./joins.ts";
 import { measurementOperations } from "./measurement/index.ts";
 import { purgedThrough } from "./purged.ts";
+import { leaseOperations } from "./lease.ts";
 import {
   hostGrantMatches,
   type CheckedHost,
@@ -453,6 +454,7 @@ export async function recoverHubStorage(
     Object.assign(
       claimOperations(writer.mutate, now),
       resultOperations(writer.mutate, now),
+      leaseOperations(writer.mutate, now),
     ),
     controlOperations(writer.mutate, read, writer.serving, now, (failure) =>
       diagnose(options.onFailure, failure, appliedEntry(read, "work")),

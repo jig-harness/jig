@@ -70,6 +70,20 @@ export function read(wire: Wire, name: string) {
   return result.message;
 }
 
+export function refusal(
+  name: string,
+  replyTo: string | undefined,
+  code: string,
+): string {
+  return body(name, {
+    kind: "error",
+    v: 1,
+    id: "refusal",
+    ...(replyTo === undefined ? {} : { replyTo }),
+    payload: { code, reason: "private reason" },
+  });
+}
+
 export async function fixture(use: (options: PollOptions) => Promise<void>) {
   const dir = await mkdtemp(join(tmpdir(), "jig-integration-"));
   const checkpointPath = join(dir, "checkpoint.json");

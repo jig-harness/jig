@@ -3,7 +3,7 @@
 // Each is kept once per revision, and silence about one never drops it.
 import type { ApprovalEvidence, DeliveryHistory } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
-import { HubStorageError, type Queries } from "./connection.ts";
+import { first, HubStorageError, type Queries } from "./connection.ts";
 import { keepFact, trimmedEventsOf } from "./measurement/facts.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import type { SourceTarget } from "./source-model.ts";
@@ -12,7 +12,7 @@ import type { RecordedObservation, SourceObservation } from "./source.ts";
 type HistoryEvent = (ApprovalEvidence | DeliveryHistory)["events"][number];
 type Fields = Readonly<Record<string, unknown>>;
 
-function historyOf(input: SourceObservation) {
+export function historyOf(input: SourceObservation) {
   switch (input.kind) {
     case "tracker":
       return input.observation.deliveryHistory;
@@ -92,6 +92,25 @@ function contradicts(kept: HistoryEvent, event: HistoryEvent): boolean {
       (name) =>
         canonicalJson(was[name] ?? null) !== canonicalJson(is[name] ?? null),
     );
+}
+
+/** Compare a report with what trusted reads kept using the same rules as
+ * a correction from a trusted read. */
+export function contradictsConfirmedHistory(
+  tx: Queries,
+  { partition, target }: SourceTarget,
+  source: string,
+  events: readonly HistoryEvent[],
+): boolean {
+  return events.some((event) => {
+    const row = first<{ details: string }>(
+      tx,
+      sql`SELECT details FROM observation WHERE p=${partition}
+        AND source=${source} AND event_id=${canonicalJson([target, event.eventId])}
+        ORDER BY revision DESC LIMIT 1`,
+    );
+    return row !== undefined && contradicts(decodeKeptEvent(row.details), event);
+  });
 }
 
 function keepEvent(
