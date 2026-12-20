@@ -269,8 +269,7 @@ export function createPublisher(options: PublisherOptions) {
     };
     if (!settings.approval) return publication.prepare(content);
     const config = await git.publicationPolicy(); // of the fetched base
-    const paths = made.files.map(({ path }) => path);
-    const protectedFiles = protectedPaths(paths, config);
+    const protectedFiles = protectedPaths(made.files, config);
     const guarded = { ...content, protectedFiles };
     if (!settings.dashboardApproval || protectedFiles.length === 0)
       return publication.prepare(guarded);

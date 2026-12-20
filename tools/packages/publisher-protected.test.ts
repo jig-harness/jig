@@ -85,16 +85,20 @@ test("a change to no protected file is published without approval", async () => 
   await publishesAtOnce(host, withPolicy(host, protecting("docs/**")));
 });
 
-test("a link named like a protected directory waits for approval", async () => {
+test.each([
+  [".github", ""],
+  ["secure", '"secure/workflows/**"'],
+  ["tools", ""],
+])("a link at %s waits for approval", async (link, paths) => {
   await using host = publisherScratch();
-  const baseSha = host.remote.commit(POLICY, protecting(""));
+  const baseSha = host.remote.commit(POLICY, protecting(paths));
   host.remote.git("push", "--quiet", "origin", "main");
-  // `.github` as a link to a directory of workflows: no changed path is
-  // inside `.github/`, yet the link brings them there.
+  // A link to a directory of workflows: no changed path is inside a
+  // protected directory, yet the link may bring its files there.
   const top = host.remote.git("rev-parse", "--show-toplevel").trim();
   mkdirSync(join(top, "ci", "workflows"), { recursive: true });
   writeFileSync(join(top, "ci", "workflows", "run.yml"), "on: push\n");
-  symlinkSync("ci", join(top, ".github"));
+  symlinkSync("ci", join(top, link));
   host.remote.git("add", "--all");
   const patch = host.remote.git("diff", "--cached", "--binary");
   host.remote.git("reset", "--quiet", "--hard", baseSha);

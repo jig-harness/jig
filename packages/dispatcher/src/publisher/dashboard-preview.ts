@@ -1,7 +1,7 @@
 import type { PublicationPreview } from "@jig/protocol/contract";
 import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
 import { digestOf } from "./proposal.ts";
-import type { gitRepository } from "./git.ts";
+import type { ChangedFile, gitRepository } from "./git.ts";
 import { PublicationProblem, Unanswered } from "./problem.ts";
 import type { Prepared } from "./publications.ts";
 
@@ -36,20 +36,22 @@ function configuredProtection(text: string | undefined) {
 
 /** The paths that a person must approve before they are published. Without a
  * readable policy on the base branch every path is one: an unknown policy can
- * never make a file less protected. */
+ * never make a file less protected. A link or submodule can bring any files to
+ * its path, so it is always one. */
 export function protectedPaths(
-  paths: readonly string[],
+  files: readonly Pick<ChangedFile, "path" | "link">[],
   config: string | undefined,
 ): string[] {
   const settings = configuredProtection(config);
-  if (settings === undefined) return [...paths];
-  // A link or submodule at a path stands for the files under it: a link named
-  // `.github` brings the workflows of the directory it points to.
-  return paths.filter((path) =>
-    [...alwaysProtected, ...settings].some(
-      (glob) => glob.match(path) || glob.match(`${path}/file`),
-    ),
-  );
+  const globs = [...alwaysProtected, ...(settings ?? [])];
+  return files
+    .filter(
+      ({ path, link }) =>
+        settings === undefined ||
+        link ||
+        globs.some((glob) => glob.match(path)),
+    )
+    .map(({ path }) => path);
 }
 
 /** Why a pickup prepared with no protected file may not be pushed unasked:
@@ -61,8 +63,7 @@ export async function unguardedRefusal(
 ): Promise<string | undefined> {
   try {
     await git.prepare(baseBranch, baseSha);
-    const paths = files.map(({ path }) => path);
-    if (protectedPaths(paths, await git.publicationPolicy()).length === 0)
+    if (protectedPaths(files, await git.publicationPolicy()).length === 0)
       return undefined;
   } catch (error) {
     if (!(error instanceof PublicationProblem || error instanceof Unanswered))
@@ -100,7 +101,7 @@ export function previewOf(
     paths.some((path) => path.length > 512 || /[\p{C}\uFFFD]/u.test(path))
   )
     return undefined;
-  const protectedFiles = protectedPaths(paths, config);
+  const protectedFiles = protectedPaths(files, config).sort();
   const material = {
     commit,
     title,
