@@ -99,6 +99,59 @@ describe("a refused batch", () => {
     });
   });
 
+  test("drops one invalid page, then holds the next until the hub accepts again", async () => {
+    await fixture(async (options) => {
+      const sent: string[] = [];
+      const bad = new Set(["item-1", "item-2", "item-4"]);
+      const run: PollOptions = {
+        ...options,
+        source: {
+          kind: "observations",
+          readCost: 1,
+          async readPage({ cursor }) {
+            const page = Number(cursor ?? 1);
+            return {
+              kind: "tracker.observed",
+              observations: [tracker(`item-${page}`)],
+              nextCursor: String(page + 1),
+              done: page === 4,
+            };
+          },
+        },
+        async send(wire, signal) {
+          const request = read(
+            wire,
+            "tracker.observed",
+          ) as TrackerObservedRequest;
+          const item = request.payload.observations[0]?.itemId ?? "";
+          sent.push(item);
+          if (bad.has(item))
+            return refusal(request.kind, request.id, "invalid-request");
+          return options.send(wire, signal);
+        },
+      };
+      // A skewed clock or an older Hub refuses every page: only one is lost.
+      expect(await poll(run)).toMatchObject({
+        status: "invalid-request",
+        refused: 1,
+        pages: 1,
+      });
+      expect(await poll(run)).toMatchObject({
+        status: "invalid-request",
+        refused: 0,
+      });
+      expect(sent).toEqual(["item-1", "item-2", "item-2"]);
+
+      bad.delete("item-2");
+      // An acknowledgement in between lets the next invalid page be dropped.
+      expect(await poll(run)).toMatchObject({
+        status: "incomplete",
+        refused: 1,
+      });
+      expect(sent.slice(3)).toEqual(["item-2", "item-3", "item-4"]);
+    });
+  });
+
   test("does not advance the acknowledgement time when its only page is dropped", async () => {
     await fixture(async (options) => {
       const outcome = await poll({

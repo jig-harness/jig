@@ -353,12 +353,17 @@ async function pollPages(
   // so its page is dropped and recorded as a gap. A scan cannot skip a page, so
   // an inventory request abandons the scan and the next run starts a new one.
   // Any other refusal concerns the transport, credential, grant or Hub and
-  // keeps the request pending: dropping it would lose every page.
+  // keeps the request pending: dropping it would lose every page. The Hub also
+  // answers `invalid-request` for a skewed clock, version skew or a wrong
+  // route, so a second such page waits until the Hub has accepted a batch.
   function dropRefused(
     pending: Pending,
     error: unknown,
   ): PollResult | undefined {
     if (!(error instanceof BatchRefused)) throw error;
+    const inventory = pending.request.kind.startsWith("intake.inventory.");
+    const ambiguous = !inventory && error.code === "invalid-request";
+    if (ambiguous && state.unconfirmedDrop) throw error;
     const failure = reportFailure(error, onDiagnostic);
     const refusal: Refusal = {
       code: error.code,
@@ -366,7 +371,7 @@ async function pollPages(
       cursor: state.cursor,
     };
     refusalFailure = failure;
-    if (pending.request.kind.startsWith("intake.inventory.")) {
+    if (inventory) {
       save({
         ...withoutScan(state),
         incomplete: true,
@@ -378,6 +383,7 @@ async function pollPages(
     }
     const next: Checkpoint = { ...state, cursor: pending.nextCursor };
     delete next.pending;
+    if (ambiguous) next.unconfirmedDrop = true;
     return progress(next, pending.done, true, refusal);
   }
 
@@ -417,6 +423,7 @@ async function pollPages(
       lastAcknowledgedAtMs: wallMs(),
     };
     delete next.pending;
+    delete next.unconfirmedDrop;
     if (request.kind === "intake.inventory.submit") {
       const { scan } = state;
       if (!scan) throw new PollStopped("invalid-checkpoint");

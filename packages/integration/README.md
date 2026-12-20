@@ -52,7 +52,15 @@ Resending a batch cannot help once the Hub has read it and answered
 `invalid-request`, `stale-revision` or `key-reused` for that request. The
 poller reports the refusal to `onDiagnostic`, drops the page, records a gap and
 goes on with the next page in the same run. The gap stays until a repair or
-full rescan. The result gives `refused` (the batches dropped in this run) and
+full rescan.
+
+The Hub also answers `invalid-request` when the cause is not the page itself: a
+clock ahead of the Hub's, a newer poller than the Hub, or a wrong route. So
+after dropping a page for `invalid-request`, the poller keeps the next one so
+refused pending until the Hub has accepted a batch. Such a cause then costs one
+page, not the whole source. Two invalid pages in a row also wait there.
+
+The result gives `refused` (the batches dropped in this run) and
 `lastRefusal` with the code and time of the latest one. The checkpoint also
 keeps the cursor that page was read from, for the latest refusal only. When the
 run stops on nothing else, `pollFailureOf` returns the reason.

@@ -56,6 +56,8 @@ export interface Checkpoint {
   lastCompletedAtMs?: number;
   lastGapAtMs?: number;
   lastRefusal?: Refusal;
+  /** An `invalid-request` page was dropped since the last acknowledgement. */
+  unconfirmedDrop?: boolean;
   scan?: Scan;
   pending?: Pending;
 }
@@ -152,6 +154,7 @@ function validCheckpoint(value: unknown, target: string): value is Checkpoint {
       value.lastGapAtMs,
     ].every(timestamp) &&
     validRefusal(value.lastRefusal) &&
+    [undefined, true].includes(value.unconfirmedDrop as true | undefined) &&
     validScan(value.scan) &&
     validPending(value.pending)
   );
