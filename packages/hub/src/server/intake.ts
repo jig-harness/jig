@@ -354,7 +354,7 @@ export function createSourceIntakeHandlers(
     const outcome = storage.recordConnectorBatch(
       batch.observations,
       checkGrant,
-      identity.credentialId,
+      { credentialId: identity.credentialId, recordedAtMs },
     );
     if (!outcome.ok) refuseStorageOutcome(outcome);
     const reply: IntakeAcceptedReply = {

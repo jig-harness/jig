@@ -289,8 +289,8 @@ most:
 | One pull request | 1,024 | 8 MiB |
 | One source partition | 4,096 | 32 MiB |
 
-Past a bound, keep the most recently observed snapshots that fit and drop the
-others whole. Dropping is chosen over refusing the batch because a refused
+Past a bound, keep the snapshots that received a page most recently and fit,
+and drop the others whole. Dropping is chosen over refusing the batch because a refused
 page would stop the connector's other reports. A dropped snapshot, or one
 larger than the bound, never yields an assembled history until all its pages
 arrive again within the bound. The observations that carried its pages stand
@@ -303,9 +303,14 @@ Release the pages of a snapshot when:
   snapshot supersedes it. A page that arrives after that observation is
   held within the same bounds, and is released when its snapshot turns out
   to be complete but superseded; or
-- it is abandoned: its latest page was observed more than 24 hours before the
-  newest observation of a batch in the partition. A page that conflicts with an
-  abandoned snapshot starts the snapshot again and is not rejected.
+- it is abandoned: the Hub recorded its latest page more than 24 hours before
+  a later batch that it records for the partition. Release it before retaining
+  that batch's pages, so that a leftover page cannot refuse its history's
+  reports for longer than that.
+
+Of a snapshot only partly older than the superseding observation, release the
+older pages and keep the newer ones, which a fresh copy of the others can
+still complete.
 
 Fence each trusted read against newer observations and grant changes.
 A delayed response cannot replace a newer decision. Keep unconfirmed

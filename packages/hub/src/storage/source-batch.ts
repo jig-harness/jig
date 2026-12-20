@@ -4,8 +4,10 @@ import { sql } from "drizzle-orm/sql";
 import { recordConnectorApprovals } from "./connector-approvals.ts";
 import { recordConnectorTrackerHistory } from "./connector-history.ts";
 import {
+  type BatchReporter,
   boundApprovalPages,
   recordApprovalSlice,
+  releaseAbandonedPages,
   releaseSupersededPages,
 } from "./connector-snapshots.ts";
 import {
@@ -16,6 +18,7 @@ import {
   type Mutate,
   type Queries,
   refuse,
+  safeInteger,
   storedInteger,
   unchanged,
 } from "./connection.ts";
@@ -57,7 +60,7 @@ function subjectId(source: SourceObservation): string {
 
 function retainApprovalPage(
   tx: Queries,
-  credentialId: string,
+  reporter: BatchReporter,
   { partition, input }: BatchMember,
 ): boolean {
   return (
@@ -66,7 +69,7 @@ function retainApprovalPage(
     recordApprovalSlice(
       tx,
       partition,
-      credentialId,
+      reporter,
       input.observation,
       input.repositoryId,
     )
@@ -114,7 +117,7 @@ function readRevision(
 function applyObservations(
   tx: Queries,
   partition: string,
-  credentialId: string,
+  reporter: BatchReporter,
   members: readonly BatchMember[],
   assignments: EvidenceAssignments,
 ) {
@@ -123,9 +126,10 @@ function applyObservations(
       throw new HubStorageError("invalid-input", "mixed source partitions");
     return decide(tx);
   });
+  releaseAbandonedPages(tx, partition, reporter.recordedAtMs);
   let retainedPage = false;
   for (const member of members) {
-    if (retainApprovalPage(tx, credentialId, member)) retainedPage = true;
+    if (retainApprovalPage(tx, reporter, member)) retainedPage = true;
     const history = checkHistory(tx, partition, member.target, member.input);
     const decision = source.recordSourceObservation(history.effective);
     if (!decision.ok) return decision;
@@ -137,11 +141,7 @@ function applyObservations(
     if (member.input.kind === "forge")
       releaseSupersededPages(tx, partition, member.input.observation);
   }
-  boundApprovalPages(
-    tx,
-    partition,
-    Math.max(...members.map(({ input }) => input.observation.observedAtMs)),
-  );
+  boundApprovalPages(tx, partition);
   return retainedPage || assignments.length > 0 ? changed : unchanged;
 }
 
@@ -159,17 +159,15 @@ function invalidInput(cause?: unknown): InvalidInputFailure {
 
 export function sourceBatchOperations(mutate: Mutate) {
   return {
-    /**
-     * Commit connector observations and all their invalidations together. The
-     * pages of an incomplete approval history count against `credentialId`.
-     */
+    /** Commit connector observations and all their invalidations together. */
     recordConnectorBatch(
       observations: readonly SourceObservation[],
       checkGrant: () => void,
-      credentialId: string,
+      reporter: BatchReporter,
     ) {
       try {
-        identifier(credentialId);
+        identifier(reporter.credentialId);
+        safeInteger(reporter.recordedAtMs, "batch receipt time");
         const members = observations.map(batchMember);
         const partition = members[0]?.partition;
         if (
@@ -195,7 +193,7 @@ export function sourceBatchOperations(mutate: Mutate) {
           const decision = applyObservations(
             tx,
             partition,
-            credentialId,
+            reporter,
             members,
             assignedEvidenceRevisions,
           );

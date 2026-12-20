@@ -19,10 +19,17 @@ import { canonicalJson, parseStoredJson } from "./records.ts";
 
 const MEBIBYTE = 1024 * 1024;
 
+/** Who reports a batch, and when the Hub received it. */
+export interface BatchReporter {
+  /** Incomplete approval histories count against this credential. */
+  readonly credentialId: string;
+  readonly recordedAtMs: number;
+}
+
 /** What one credential may hold of histories the Hub cannot use yet. */
 const PULL_BOUND = { pages: 1024, bytes: 8 * MEBIBYTE };
 const PARTITION_BOUND = { pages: 4096, bytes: 32 * MEBIBYTE };
-/** A snapshot whose last page is this much older than a report is abandoned. */
+/** A snapshot that received no page for this long is abandoned. */
 const ABANDONED_AFTER_MS = 86_400_000;
 
 function invalid(): never {
@@ -44,6 +51,7 @@ function readPage(body: string) {
   const stored = parseStoredJson(body) as {
     evidence?: unknown;
     sourceRevision?: unknown;
+    observedAtMs?: unknown;
   } | null;
   const page = stored?.evidence;
   if (!isApprovalEvidence(page) || !page.historySnapshot)
@@ -54,6 +62,7 @@ function readPage(body: string) {
   return {
     evidence: page,
     sourceRevision: storedInteger(stored?.sourceRevision, "slice revision", 1),
+    observedAtMs: storedInteger(stored?.observedAtMs, "slice timestamp"),
   };
 }
 
@@ -126,11 +135,14 @@ function assemble(
     AND json_extract(body,'$.sourceRevision')<${fence}`);
     return;
   }
-  const pages = tx.all<{ body: string; occurred_ms: bigint }>(sql`
-  SELECT body,occurred_ms FROM event_record
+  const pages = tx
+    .all<{ body: string }>(
+      sql`SELECT body FROM event_record
   WHERE p=${partition} AND family='connector-slice' AND entity=${entity}
-  ORDER BY revision LIMIT 1024`);
-  const events = pages.flatMap(({ body }) => readPage(body).evidence.events);
+  ORDER BY revision LIMIT 1024`,
+    )
+    .map(({ body }) => readPage(body));
+  const events = pages.flatMap(({ evidence: { events } }) => events);
   const source = {
     forgeId: observation.sourceInstanceId,
     repoId: repositoryId,
@@ -143,11 +155,7 @@ function assemble(
     releaseSnapshot(tx, partition, entity);
     return;
   }
-  const observedAtMs = Math.max(
-    ...pages.map((page) =>
-      storedInteger(page.occurred_ms, "snapshot timestamp"),
-    ),
-  );
+  const observedAtMs = Math.max(...pages.map((page) => page.observedAtMs));
   if (
     !recordConnectorApprovals(tx, partition, {
       ...observation,
@@ -182,11 +190,21 @@ export function releaseSupersededPages(
   AND json_extract(entity,'$[1]')<>${current}`);
 }
 
-function abandoned(lastPageMs: bigint, observedAtMs: number) {
-  return (
-    storedInteger(lastPageMs, "snapshot timestamp") <
-    observedAtMs - ABANDONED_AFTER_MS
-  );
+/**
+ * Release every snapshot abandoned by `recordedAtMs`. Run this before retaining
+ * a batch's pages: a leftover page could otherwise refuse each later report of
+ * its history. Ages count from the Hub's receipt of a page, since a connector
+ * may deliver a page long after it observed it.
+ */
+export function releaseAbandonedPages(
+  tx: Queries,
+  partition: string,
+  recordedAtMs: number,
+) {
+  tx.run(sql`DELETE FROM event_record
+  WHERE p=${partition} AND family='connector-slice' AND entity IN (
+    SELECT entity FROM event_record WHERE p=${partition} AND family='connector-slice'
+    GROUP BY entity HAVING MAX(occurred_ms)<${recordedAtMs - ABANDONED_AFTER_MS})`);
 }
 
 function fits(
@@ -204,28 +222,23 @@ function fits(
 }
 
 /**
- * Keep each credential's most recently observed snapshots that fit its bounds
- * and release the others, with every snapshot abandoned before `observedAtMs`.
+ * Keep each credential's most recently received snapshots that fit its bounds
+ * and release the others.
  */
-export function boundApprovalPages(
-  tx: Queries,
-  partition: string,
-  observedAtMs: number,
-) {
+export function boundApprovalPages(tx: Queries, partition: string) {
   const snapshots = tx.all<{
     entity: string;
     pull: bigint;
     credential: string;
     pages: bigint;
     bytes: bigint;
-    observed: bigint;
   }>(sql`
   SELECT entity,json_extract(entity,'$[0]') AS pull,json_extract(entity,'$[2]') AS credential,
-    COUNT(*) AS pages,SUM(octet_length(body)) AS bytes,MAX(occurred_ms) AS observed
+    COUNT(*) AS pages,SUM(octet_length(body)) AS bytes
   FROM event_record WHERE p=${partition} AND family='connector-slice'
-  GROUP BY entity ORDER BY observed DESC,entity`);
+  GROUP BY entity ORDER BY MAX(occurred_ms) DESC,entity`);
   const used = new Map<string, { pages: number; bytes: number }>();
-  for (const { entity, pull, credential, observed, ...stored } of snapshots) {
+  for (const { entity, pull, credential, ...stored } of snapshots) {
     const size = {
       pages: storedInteger(stored.pages, "retained approval pages", 1),
       bytes: storedInteger(stored.bytes, "retained approval bytes", 1),
@@ -234,7 +247,7 @@ export function boundApprovalPages(
     const pullKey = canonicalJson([credential, Number(pull)]);
     const inPartition = fits(used, partitionKey, size, PARTITION_BOUND);
     const inPull = fits(used, pullKey, size, PULL_BOUND);
-    if (inPartition && inPull && !abandoned(observed, observedAtMs)) {
+    if (inPartition && inPull) {
       used.set(partitionKey, inPartition);
       used.set(pullKey, inPull);
     } else {
@@ -250,36 +263,27 @@ function retainedPages(
   page: number,
   binding: string,
   evidence: ApprovalEvidence,
-  { sourceRevision, observedAtMs }: ForgeObservation,
+  sourceRevision: number,
 ) {
   const existing = first<{
     binding: string;
     duplicate: string | null;
     pages: bigint;
-    observed: bigint;
   }>(
     tx,
     sql`
-   SELECT binding,MAX(CASE WHEN revision=${page + 1} THEN body END) AS duplicate,
-     COUNT(*) AS pages,MAX(occurred_ms) AS observed
+   SELECT binding,MAX(CASE WHEN revision=${page + 1} THEN body END) AS duplicate,COUNT(*) AS pages
    FROM event_record WHERE p=${partition} AND family='connector-slice' AND entity=${entity}
    GROUP BY binding`,
   );
-  if (!existing) return 0;
-  const previous =
-    existing.duplicate === null ? undefined : readPage(existing.duplicate);
-  if (
-    existing.binding !== binding ||
-    (previous && canonicalJson(previous.evidence) !== canonicalJson(evidence))
-  ) {
-    // An abandoned page must not refuse this history's reports for good.
-    if (!abandoned(existing.observed, observedAtMs)) invalid();
-    releaseSnapshot(tx, partition, entity);
-    return 0;
+  if (existing && existing.binding !== binding) invalid();
+  if (existing?.duplicate) {
+    const previous = readPage(existing.duplicate);
+    if (canonicalJson(previous.evidence) !== canonicalJson(evidence)) invalid();
+    if (previous.sourceRevision >= sourceRevision) return undefined;
+    return Number(existing.pages) - 1;
   }
-  if (!previous) return Number(existing.pages);
-  if (previous.sourceRevision >= sourceRevision) return undefined;
-  return Number(existing.pages) - 1;
+  return Number(existing?.pages ?? 0);
 }
 
 // Save untrusted slices before applying the outer revision fence. Only the
@@ -290,7 +294,7 @@ function retainedPages(
 export function recordApprovalSlice(
   tx: Queries,
   partition: string,
-  credentialId: string,
+  { credentialId, recordedAtMs }: BatchReporter,
   observation: ForgeObservation,
   repositoryId: string,
 ): boolean {
@@ -309,8 +313,8 @@ export function recordApprovalSlice(
     credentialId,
   ]);
   const binding = canonicalJson([totalPages, comparison(evidence)]);
-  const { sourceRevision } = observation;
-  const body = canonicalJson({ evidence, sourceRevision });
+  const { sourceRevision, observedAtMs } = observation;
+  const body = canonicalJson({ evidence, sourceRevision, observedAtMs });
   const retained = retainedPages(
     tx,
     partition,
@@ -318,11 +322,11 @@ export function recordApprovalSlice(
     page,
     binding,
     evidence,
-    observation,
+    sourceRevision,
   );
   if (retained === undefined) return false;
   tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
- VALUES (${partition},'connector-slice',${entity},${page + 1},${binding},${observation.observedAtMs},${body})
+ VALUES (${partition},'connector-slice',${entity},${page + 1},${binding},${recordedAtMs},${body})
  ON CONFLICT(p,family,entity,revision) DO UPDATE SET body=excluded.body,occurred_ms=excluded.occurred_ms`);
   if (retained + 1 === totalPages)
     assemble(tx, partition, entity, observation, repositoryId, evidence);
