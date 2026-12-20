@@ -10,11 +10,18 @@ import {
   readFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import type { PickupProposedReply } from "@jig/protocol/contract";
-import { isPrDraft } from "@jig/protocol/worker-files";
+import type {
+  FollowupProposedReply,
+  PickupProposedReply,
+} from "@jig/protocol/contract";
+import {
+  isFollowupVerdict,
+  isPrDraft,
+  isTrackerUpdate,
+} from "@jig/protocol/worker-files";
 import { PublicationProblem } from "./problem.ts";
 
-export type Proposal = PickupProposedReply["payload"];
+export type Proposal = (PickupProposedReply | FollowupProposedReply)["payload"];
 
 /** What the hub granted, as this host recorded it. */
 export interface PublicationClaim {
@@ -27,6 +34,9 @@ export interface PublicationClaim {
   readonly repo: string;
   /** The commit the attempt started from. */
   readonly baseSha: string;
+  /** The merged pull request that a follow-up settles. `baseSha` is then its
+   * merge commit. Absent for work that opens its own pull request. */
+  readonly followup?: { readonly prNumber: number };
 }
 
 export const digestOf = (bytes: string | Uint8Array) =>
@@ -61,13 +71,36 @@ function readMeasured(
   }
 }
 
-function only(proposal: Proposal, kind: "patch" | "pr-draft") {
+function atMostOne(
+  proposal: Proposal,
+  kind: "patch" | "pr-draft" | "followup-verdict" | "tracker-update",
+) {
   const [found, ...more] = proposal.artifacts.filter(
     (artifact) => artifact.kind === kind,
   );
-  if (!found || more.length > 0)
-    throw unusable(`The proposal does not have exactly one ${kind} file`);
+  if (more.length > 0)
+    throw unusable(`The proposal has more than one ${kind} file`);
   return found;
+}
+
+function contentOf(directory: string, artifact: Proposal["artifacts"][number]) {
+  const text = readMeasured(directory, artifact);
+  try {
+    return JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(text),
+    ) as unknown;
+  } catch {
+    throw unusable(`The ${artifact.kind} file is not JSON`);
+  }
+}
+
+function requireOwn(claim: PublicationClaim, proposal: Proposal) {
+  if (
+    proposal.workId !== claim.workId ||
+    proposal.attempt !== claim.attempt ||
+    proposal.evidenceRevision !== claim.evidenceRevision
+  )
+    throw unusable("The proposal belongs to another attempt");
 }
 
 /** The patch and the text of the pull request, if they belong to this claim. */
@@ -76,24 +109,39 @@ export function readProposal(
   proposal: Proposal,
   directory: string,
 ) {
-  if (
-    proposal.workId !== claim.workId ||
-    proposal.attempt !== claim.attempt ||
-    proposal.evidenceRevision !== claim.evidenceRevision
-  )
-    throw unusable("The proposal belongs to another attempt");
-  const patchFile = only(proposal, "patch");
-  if (patchFile.digest !== proposal.patchDigest)
+  requireOwn(claim, proposal);
+  const file = atMostOne(proposal, "patch");
+  const text = atMostOne(proposal, "pr-draft");
+  if (!file || !text || !("patchDigest" in proposal))
+    throw unusable("The proposal lacks its patch or the pull request's text");
+  if (file.digest !== proposal.patchDigest)
     throw unusable("The proposal names another patch");
-  const patch = readMeasured(directory, patchFile);
-  const text = readMeasured(directory, only(proposal, "pr-draft"));
-  let draft: unknown;
-  try {
-    draft = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(text));
-  } catch {
-    throw unusable("The text of the pull request is not JSON");
-  }
+  const patch = readMeasured(directory, file);
+  const draft = contentOf(directory, text);
   if (!isPrDraft(draft) || /\p{Cc}/u.test(draft.title) || !draft.title.trim())
     throw unusable("The text of the pull request has no usable title or body");
-  return { patch, title: draft.title.trim(), body: draft.body };
+  return {
+    patch,
+    patchDigest: proposal.patchDigest,
+    title: draft.title.trim(),
+    body: draft.body,
+  };
+}
+
+/** What the agent found of the merge, and what it asks to write about it. */
+export function readFollowup(
+  claim: PublicationClaim,
+  proposal: Proposal,
+  directory: string,
+) {
+  requireOwn(claim, proposal);
+  const file = atMostOne(proposal, "followup-verdict");
+  const verdict = file && contentOf(directory, file);
+  if (!isFollowupVerdict(verdict) || verdict.mergeSha !== claim.baseSha)
+    throw unusable("The proposal has no verdict on this merge");
+  const asked = atMostOne(proposal, "tracker-update");
+  const content = asked && contentOf(directory, asked);
+  if (content !== undefined && !isTrackerUpdate(content))
+    throw unusable("The tracker writes of the proposal cannot be read");
+  return { summary: verdict.summary, updates: content?.updates ?? [] };
 }

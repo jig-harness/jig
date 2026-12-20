@@ -2,7 +2,7 @@
 // and its request are recorded by the same recovered writer.
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, refuse, storedInteger } from "./connection.ts";
-import { madeEffect } from "./effects.ts";
+import { madeEffect } from "./publication.ts";
 import { canonicalJson, repoPartition } from "./records.ts";
 import { readUpToDate } from "./source-reads.ts";
 import { sourceItemOf } from "./work-id.ts";
@@ -112,6 +112,9 @@ export function grantRetrySlot(tx: Queries, workId: string) {
   );
   if (!attempt) return refuse("retry-no-attempt");
   if (attempt.terminal === null) return refuse("already-claimed");
+  // A merge is followed up once.
+  if (workId.startsWith("pull:") && attempt.terminal === "completed")
+    return refuse("already-published");
   const source = sourceIssue(tx, workId);
   if (source?.closed) return refuse("retry-issue-closed");
   if (source?.held) return refuse("work-held");

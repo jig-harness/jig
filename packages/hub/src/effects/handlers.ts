@@ -158,8 +158,10 @@ export function effectHandlers(
         return true;
       case "forge.write":
         return payload.target.action === "pr-open";
-      // Nothing yet checks which item or pull request the attempt may change.
+      // The storage knows which issue a follow-up may change, and how.
       case "tracker.write":
+        return true;
+      // Nothing yet checks which pull request the attempt may merge.
       case "pr.merge":
         return false;
     }

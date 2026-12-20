@@ -11,6 +11,39 @@ const SHORT_CODE = /^[a-z][a-z0-9:-]{0,63}$/;
 /** The program of the dispatcher, as its host runs it. */
 const DISPATCHER = "bun --no-env-file --no-install main.js";
 
+/** What a person calls the newest attempt: on a merged pull request it is the
+ * follow-up. */
+const nameOf = ({ settled, item, attempt }: WorkItem) =>
+  item.kind === "pull" && settled?.followup
+    ? `follow-up attempt ${attempt?.number}`
+    : `attempt ${attempt?.number}`;
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+const FOLLOWUPS: Record<
+  NonNullable<NonNullable<WorkItem["settled"]>["followup"]>,
+  string
+> = {
+  due: "Its follow-up is next.",
+  working: "Its follow-up is under way.",
+  unsettled:
+    "Its follow-up waits until it is known how an earlier write ended.",
+  held: "Its follow-up waits until the hold or stop is released.",
+  person: "Its follow-up failed too often, so a person takes over or retries.",
+  done: "Its follow-up is done.",
+};
+
+/** How the pull request of this work ended, and where its follow-up stands. */
+export function settledText({ settled }: WorkItem): string[] {
+  if (!settled) return [];
+  const { prNumber, settlement, followup } = settled;
+  if (settlement.outcome !== "merged")
+    return [`Pull request #${prNumber} was closed without a merge.`];
+  return [
+    `Pull request #${prNumber} was merged as ${settlement.mergeSha.slice(0, 12)}.`,
+    ...(followup ? [FOLLOWUPS[followup]] : []),
+  ];
+}
+
 export const time = (atMs: number) =>
   Temporal.Instant.fromEpochMilliseconds(atMs).toString();
 
@@ -53,6 +86,7 @@ function idleState(
   if (readiness) return readiness === "ready" ? "ready-to-merge" : readiness;
   if (controls.includes("hold")) return "waiting";
   if (work.offeredUntilMs !== undefined) return "queued";
+  if (work.settled?.settlement.outcome === "merged") return "waiting";
   if (hostVisible && isPublished(work)) return "waiting";
   return order?.remaining === 0 ? "blocked" : "waiting";
 }
@@ -78,15 +112,16 @@ function resultText(work: WorkItem): string[] {
   const { attempt } = work;
   if (!attempt?.publication) return [];
   const { number, publication } = attempt;
+  const name = nameOf(work);
   if (publication.state === "opened")
     return [
       `Attempt ${number} opened draft pull request #${publication.pullNumber}.`,
     ];
   if (work.controls.length) return [];
   if (publication.state === "publishing")
-    return [`The host is publishing the result of attempt ${number}.`];
+    return [`The host is publishing the result of ${name}.`];
   return [
-    `Attempt ${number} waits for the owner's approval.`,
+    `${capital(name)} waits for the owner's approval.`,
     `In its host's dispatcher folder, \`proposals\` shows it and this publishes it: \`${DISPATCHER} approve ${publication.approvalId} --state <dir>\`.`,
     // The Hub does not know the directory, and other viewers must not see it.
     "<dir>: its `state`, or ~/.jig/dispatcher.",
@@ -95,15 +130,14 @@ function resultText(work: WorkItem): string[] {
 
 function endText(
   work: WorkItem,
-  number: number,
   terminal: string,
   hostVisible: boolean,
 ): string[] {
   if (hostVisible && isPublished(work)) return resultText(work);
   return [
     hostVisible && SHORT_CODE.test(terminal)
-      ? `Attempt ${number} ended: ${terminal}.`
-      : `Attempt ${number} ended.`,
+      ? `${capital(nameOf(work))} ended: ${terminal}.`
+      : `${capital(nameOf(work))} ended.`,
   ];
 }
 
@@ -115,20 +149,21 @@ export function attemptText(
 ): string[] {
   const { attempt } = work;
   if (!attempt) return [];
-  const { number, terminal, leaseExpiresAtMs, publication } = attempt;
-  if (terminal !== null) return endText(work, number, terminal, hostVisible);
+  const { terminal, leaseExpiresAtMs, publication } = attempt;
+  const name = nameOf(work);
+  if (terminal !== null) return endText(work, terminal, hostVisible);
   const lease = hostVisible ? ` at ${time(leaseExpiresAtMs)}` : "";
   if (!isLiveAttempt(work, nowMs))
     return [
       hostVisible && publication
-        ? `The lease of attempt ${number} ended${lease} before its result was published.`
-        : `Attempt ${number} has no result, and its lease ended${lease}.`,
+        ? `The lease of ${name} ended${lease} before its result was published.`
+        : `${capital(name)} has no result, and its lease ended${lease}.`,
     ];
   const result = hostVisible ? resultText(work) : [];
   if (result.length) return result;
   return [
     hostVisible
-      ? `Attempt ${number} is running; its lease ends${lease}.`
-      : `Attempt ${number} is running.`,
+      ? `${capital(name)} is running; its lease ends${lease}.`
+      : `${capital(name)} is running.`,
   ];
 }

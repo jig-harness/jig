@@ -325,6 +325,45 @@ export async function openSources(instanceId: string) {
     /** The source queries so far, by operation name. */
     asked,
     state,
+    /** What GitHub says of each pull request, beside the sample's fields. Only
+     * the open ones are listed. */
+    showPulls(
+      read: (number: number) => Record<string, unknown> | undefined,
+      open: () => readonly number[],
+    ) {
+      answers.JigPullReadiness = (_state, { number = 0 }) => {
+        const found = read(number);
+        return repositoryAnswer({
+          policy: null,
+          pullRequest: found ? pullData({ number, ...found }) : null,
+        });
+      };
+      answers.JigPulls = () =>
+        repositoryAnswer({
+          pullRequests: {
+            nodes: open().map((number) => ({ number })),
+            pageInfo: noMore,
+          },
+        });
+    },
+    /** What GitHub says of one pull request, beside the sample's fields. */
+    showPull(read: () => Parameters<typeof pullData>[0] & { number: number }) {
+      const policy = {
+        __typename: "Blob",
+        oid: "c".repeat(40),
+        text: "ci:\n  required_checks: [gates]\n",
+        isTruncated: false,
+      };
+      answers.JigPullReadiness = () =>
+        repositoryAnswer({ policy, pullRequest: pullData(read()) });
+      answers.JigPulls = () =>
+        repositoryAnswer({
+          pullRequests: {
+            nodes: [{ number: read().number }],
+            pageInfo: noMore,
+          },
+        });
+    },
     /** The issues that are open at GitHub from now on. */
     open(issues: readonly Parameters<typeof issueData>[0][]) {
       const all = issues.map(issueData);

@@ -16,7 +16,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
-import { madeEffect } from "./effects.ts";
+import { madeEffect } from "./publication.ts";
 import {
   canonicalJson,
   type CheckedHost,
@@ -38,6 +38,7 @@ import {
   nextAttempt,
   offerBody,
   offeredEventRow,
+  offerStands,
   targetKey,
   type WorkOffer,
 } from "./work.ts";
@@ -89,6 +90,7 @@ export interface OfferPosition extends Omit<CheckedHost, "nowMs"> {
 const AUDIENCE = "dispatcher";
 
 export interface PendingOffer {
+  readonly work_id: string;
   readonly host_id: string;
   readonly boot: string;
   readonly grant_rev: bigint;
@@ -109,10 +111,22 @@ export function claimable(
   };
   return (
     hostGrantMatches(tx, "work", host) &&
-    decodeOffer(offer.payload).inputs.every((input) =>
-      offerEvidenceMatches(tx, input, true),
-    )
+    offerStands(tx, offer.work_id, decodeOffer(offer.payload), nowMs)
   );
+}
+
+/** Whether a pending offer is shown to its host now. Later offers may pass one
+ * that can never be claimed, because its pull request was merged. They wait
+ * behind one that can still resume, but not behind a withheld follow-up. */
+function standingOf(
+  tx: Queries,
+  offer: PendingOffer,
+  nowMs: number,
+): "ready" | "passed" | "waits" {
+  const publication = retrySlotObstacle(tx, offer.work_id);
+  if (publication?.merged) return "passed";
+  if (!publication && claimable(tx, offer, nowMs)) return "ready";
+  return decodeOffer(offer.payload).followup ? "passed" : "waits";
 }
 
 /** Why this work cannot be offered now, whatever its source says. */
@@ -171,7 +185,7 @@ function obstacle(
   )
     return refuse("attempts-exhausted");
   const pending = tx.all<PendingOffer>(
-    sql`SELECT host_id,boot,grant_rev,payload FROM offer
+    sql`SELECT work_id,host_id,boot,grant_rev,payload FROM offer
       WHERE p='work' AND work_id=${workId} AND status='pending' AND expires_ms>${nowMs}`,
   );
   return pending.some((offer) => claimable(tx, offer, nowMs))
@@ -181,9 +195,9 @@ function obstacle(
 
 /** The generation of this offer. The evaluator's answer holds only for the
  * generation it looked at. Every offer starts another one. */
-function nextEvaluation(
+export function nextEvaluation(
   tx: Queries,
-  { workId, evaluated }: OfferTerms,
+  { workId, evaluated }: Pick<OfferTerms, "workId" | "evaluated">,
 ): number | undefined {
   const work = first<{ evaluation: bigint }>(
     tx,
@@ -197,9 +211,9 @@ function nextEvaluation(
 
 /** Give the offer the next position of the work partition, the one sequence
  * every host's feed follows. */
-function announce(
+export function announce(
   tx: Queries,
-  { hostId }: OfferTerms,
+  { hostId }: Pick<OfferTerms, "hostId">,
   event: Omit<OfferedWork, "streamSeq">,
 ) {
   tx.run(sql`INSERT INTO stream_delta (p,audience,stream_seq,part,revision,binding,delta)
@@ -329,7 +343,6 @@ export function offerOperations(
           const size = limit - ready.length;
           const pending = read.all<
             PendingOffer & {
-              work_id: string;
               stream_seq: bigint;
               delta: string;
             }
@@ -342,16 +355,14 @@ export function offerOperations(
                 AND s.stream_seq>${after} ORDER BY s.stream_seq LIMIT ${size}`,
           );
           for (const offer of pending) {
-            const publication = retrySlotObstacle(read, offer.work_id);
             after = storedInteger(
               offer.stream_seq,
               "stream_delta.stream_seq",
               1,
             );
-            // A merged pull request can never reopen. Later offers may pass
-            // this position, but must wait behind one that can still resume.
-            if (publication?.merged) continue;
-            if (publication || !claimable(read, offer, nowMs)) return ready;
+            const standing = standingOf(read, offer, nowMs);
+            if (standing === "passed") continue;
+            if (standing === "waits") return ready;
             ready.push(decodeEvent(offer.delta, offer.stream_seq));
           }
           if (pending.length < size) break;

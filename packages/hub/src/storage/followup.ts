@@ -1,0 +1,194 @@
+// Scope: the one follow-up that a merge of a pull request of this Hub is owed:
+// whether it is due, whether an offered or a running one still stands, and what
+// its attempt may change. All of it is decided again from the stored facts.
+import type { EffectTarget } from "@jig/protocol/contract";
+import { sql } from "drizzle-orm/sql";
+import { first, type Queries } from "./connection.ts";
+import { blockingControls } from "./controls-in-force.ts";
+import { openedPulls } from "./publication.ts";
+import { settlementOf } from "./pull-settlement.ts";
+import { canonicalJson, parseStoredJson } from "./records.ts";
+import { hasRetrySlot, HOLD_LABEL } from "./retry.ts";
+import { sourceItemOf } from "./work-id.ts";
+
+/** Follow-ups of one merge that the Hub offers by itself. A person may ask for
+ * another one. */
+const FOLLOWUP_TRIES = 3;
+/** What a follow-up settles: a comment on the issue and its end, and an issue
+ * for everything the change left for later. */
+export const FOLLOWUP_ARMS = ["tracker", "deferrals"] as const;
+
+/** The merge that a follow-up is bound to. */
+export interface Followup {
+  readonly mergeSha: string;
+  readonly prNumber: number;
+  /** The work whose attempt opened the pull request. */
+  readonly issue: string;
+}
+
+export type FollowupState =
+  | { readonly kind: "due"; readonly followup: Followup; readonly repo: string }
+  /** `person` says that the Hub tried often enough. */
+  | {
+      readonly kind: "working" | "unsettled" | "held" | "person" | "done";
+    };
+
+/** The holds and stops on the issue that a follow-up settles. They keep it from
+ * acting as much as its own do. */
+export function issueControls(
+  tx: Queries,
+  { issue }: Followup,
+  nowMs?: number,
+): readonly ("hold" | "stop")[] {
+  const ref = sourceItemOf(issue);
+  const target = ref ? canonicalJson([ref.partition, ref.item]) : issue;
+  return blockingControls(tx, issue, target, nowMs);
+}
+
+const isHeldAtSource = (tx: Queries, { issue }: Followup) => {
+  const ref = sourceItemOf(issue);
+  return (
+    !!ref &&
+    !!first(
+      tx,
+      sql`SELECT 1 FROM item_facet WHERE p=${ref.partition} AND item=${ref.item}
+        AND facet='issue-label' AND value_text=${HOLD_LABEL}`,
+    )
+  );
+};
+
+/** The merge that an attempt was claimed for, or undefined when it does other
+ * work. */
+export function followupOfAttempt(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+): Followup | undefined {
+  const found = first<{ followup: string | null }>(
+    tx,
+    sql`SELECT json_extract(o.payload,'$.followup') AS followup FROM attempt_recovery AS r
+      JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
+      WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt}`,
+  )?.followup;
+  return found ? (parseStoredJson(found) as Followup) : undefined;
+}
+
+/** How every follow-up of this pull request ended, oldest first, and whether
+ * any attempt on it is still open. */
+function attemptsOn(tx: Queries, workId: string) {
+  const rows = tx.all<{ terminal: string | null; isFollowup: bigint }>(
+    sql`SELECT a.terminal,json_extract(o.payload,'$.followup') IS NOT NULL AS isFollowup
+      FROM attempt AS a
+      JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
+      JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
+      WHERE a.p='work' AND a.work_id=${workId} ORDER BY a.attempt_no`,
+  );
+  return {
+    isOpen: rows.some(({ terminal }) => terminal === null),
+    ends: rows
+      .filter(({ isFollowup }) => isFollowup === 1n)
+      .map(({ terminal }) => terminal),
+  };
+}
+
+/** Where the follow-up of a pull request stands. Undefined until a read found
+ * it merged, and for one that no attempt opened. */
+export function followupState(
+  tx: Queries,
+  workId: string,
+  nowMs: number,
+): FollowupState | undefined {
+  const ref = workId.startsWith("pull:") ? sourceItemOf(workId) : undefined;
+  const settled = ref && settlementOf(tx, ref);
+  const [opened] = ref ? openedPulls(tx, ref) : [];
+  if (settled?.outcome !== "merged" || !ref || !opened) return undefined;
+  const followup: Followup = {
+    mergeSha: settled.mergeSha,
+    prNumber: Number(workId.split(":").at(-1)),
+    issue: opened.workId,
+  };
+  const { isOpen, ends } = attemptsOn(tx, workId);
+  if (isOpen) return { kind: "working" };
+  if (ends.includes("completed")) return { kind: "done" };
+  const unsettled = first(
+    tx,
+    sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
+      AND status IN ('possibly-started','running','possibly-sent','escalated') LIMIT 1`,
+  );
+  if (unsettled) return { kind: "unsettled" };
+  const target = canonicalJson([ref.partition, ref.item]);
+  if (
+    blockingControls(tx, workId, target, nowMs).length ||
+    issueControls(tx, followup, nowMs).length ||
+    isHeldAtSource(tx, followup)
+  )
+    return { kind: "held" };
+  if (ends.length >= FOLLOWUP_TRIES && !hasRetrySlot(tx, workId))
+    return { kind: "person" };
+  return { kind: "due", followup, repo: opened.repoId.toLowerCase() };
+}
+
+/** Whether an offered follow-up can still be claimed. */
+export function followupStands(
+  tx: Queries,
+  workId: string,
+  { mergeSha }: Followup,
+  nowMs: number,
+): boolean {
+  const state = followupState(tx, workId, nowMs);
+  return state?.kind === "due" && state.followup.mergeSha === mergeSha;
+}
+
+/** An issue as a tracker write names it: the forge and the issue's number. */
+function issueTargetOf({ issue }: Followup) {
+  const [, sourceInstanceId, , itemId] = issue.split(":");
+  return { sourceInstanceId, itemId };
+}
+
+/** The one thing a tracker write does. An issue is filed once for its title. */
+function writeName(target: EffectTarget): string | undefined {
+  if (!("sourceInstanceId" in target)) return undefined;
+  return target.action === "create-followup"
+    ? target.titleDigest
+    : target.action;
+}
+
+export const isTrackerWrite = (target: EffectTarget): boolean =>
+  writeName(target) !== undefined;
+
+/** Matches the effects that do the same thing to the tracker. */
+export const sameTrackerWrite = (target: EffectTarget) =>
+  sql`coalesce(json_extract(target_body,'$.titleDigest'),json_extract(target_body,'$.action'))=${writeName(target) ?? null}`;
+
+/** A follow-up launches nothing but a follow-up, pushes nothing, and writes to
+ * the tracker only what is listed here, on the issue whose change was merged.
+ * Any other attempt writes nothing to a tracker. */
+export function withinFollowup(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  target: EffectTarget,
+): boolean {
+  const followup = followupOfAttempt(tx, workId, attempt);
+  if ("workflow" in target)
+    return (target.workflow === "followup.execute") === !!followup;
+  if (!("sourceInstanceId" in target)) return !followup;
+  if (!followup) return false;
+  const issue = issueTargetOf(followup);
+  if (
+    target.sourceInstanceId !== issue.sourceInstanceId ||
+    target.itemId !== issue.itemId
+  )
+    return false;
+  switch (target.action) {
+    case "comment":
+      return true;
+    case "state-transition":
+      return target.targetState === "closed";
+    case "create-followup":
+      return !target.assignee && !target.labels?.length;
+    case "assign":
+    case "label-set":
+      return false;
+  }
+}

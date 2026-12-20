@@ -643,7 +643,7 @@ jobs:
           : "${JIG_HUB_POSTGRES_TEST_URL:?the PostgreSQL setup step gave no URL}"
           set -o pipefail
           # The files provision this one database, so one runs after the other.
-          bun run test --parallel=1 ./tools/packages/hub-program.test.ts ./tools/packages/hub-sources-program.test.ts ./tools/packages/hub-dispatch-program.test.ts ./tools/packages/first-run.test.ts ./tools/packages/hub-merge-readiness.test.ts 2>&1 | tee "$RUNNER_TEMP/hub-program.out"
+          bun run test --parallel=1 ./tools/packages/hub-program.test.ts ./tools/packages/hub-sources-program.test.ts ./tools/packages/hub-dispatch-program.test.ts ./tools/packages/first-run.test.ts ./tools/packages/after-merge.test.ts ./tools/packages/hub-merge-readiness.test.ts 2>&1 | tee "$RUNNER_TEMP/hub-program.out"
           # The other cases need no database and would pass if one of these
           # were skipped or renamed away.
           for walk in \
@@ -653,6 +653,9 @@ jobs:
             "offer one issue to the enrolled host on the installed Hub, also after a restart" \
             "take an issue from dispatch to one draft pull request, and then the next issue" \
             "do nothing twice when the Hub, the dispatcher or the harness is killed" \
+            "settle a merge once and follow it up, also when nobody told the Hub" \
+            "write nothing twice when the host dies, and nothing after a stop or a revert" \
+            "leave the issue of a pull request closed without a merge to a person" \
             "readiness follows the tip of the base branch" \
             "a check that is not required withholds nothing" \
             "a head moving between pages retires the earlier readiness" \

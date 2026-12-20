@@ -11,6 +11,7 @@ import { decidedNow } from "./records.ts";
 import { APPROVAL_FAMILY } from "./source-facts.ts";
 import { readRow } from "./source-row.ts";
 import { openedPullEffect, openedPullNumber } from "./publication.ts";
+import { settlePull, unsettledMerge } from "./pull-settlement.ts";
 import { appendEvent, decidingRevision, latestEvent } from "./source-events.ts";
 import { pullItem } from "./source-facts.ts";
 import type {
@@ -68,6 +69,8 @@ export function recordPullReadiness(
   });
   db.run(sql`UPDATE source_item SET readiness_expires=${current ? expiresAtMs : null}
     WHERE p=${partition} AND item=${target}`);
+  const ref = { partition, item: target };
+  settlePull(db, ref, pull.state, pullReadiness, observedAtMs);
 }
 
 function recordedVerdict(
@@ -143,7 +146,7 @@ export function pullReadinessOperations(db: Queries) {
           AND gap.entity=json_array('pull',CAST(o.number AS INTEGER)) AND gap.family='coverage-gap'
           AND gap.revision=(SELECT MAX(g.revision) FROM event_record AS g
             WHERE g.p=gap.p AND g.entity=gap.entity AND g.family=gap.family)
-        WHERE (i.source_state IS NULL OR i.source_state='open' OR
+        WHERE (i.source_state IS NULL OR i.source_state='open' OR (${unsettledMerge(partition)}) OR
           (i.source_state='closed' AND
             (SELECT MAX(occurred_ms) FROM event_record WHERE p=i.p AND entity=i.item AND family=${FAMILY})
             <=${nowMs - 3_600_000}))

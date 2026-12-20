@@ -91,7 +91,7 @@ test("an attempt becomes one branch and one draft pull request", async () => {
         branch: BRANCH,
         expectedHeadSha: null,
         expectedNewHeadSha: host.remote.show("rev-parse", BRANCH),
-        patchDigest: proposal.patchDigest,
+        patchDigest: digestOf(host.patch()),
         bindingAuthorityGeneration: 1,
       },
     },
@@ -112,7 +112,7 @@ test("an attempt becomes one branch and one draft pull request", async () => {
     {
       resultKind: "proposal",
       outcome: "proposed",
-      patchDigest: proposal.patchDigest,
+      patchDigest: digestOf(host.patch()),
       usage: proposal.usage,
     },
     { resultKind: "terminal", outcome: "completed" },
@@ -700,6 +700,6 @@ test("the hub records the proposal and the end that the publisher reports", asyn
   expect(await started.publish(request)).toEqual(published);
   using db = new Database(hub.config.databasePath, { readonly: true });
   expect(db.query("SELECT terminal, patch_digest FROM attempt").all()).toEqual([
-    { terminal: "completed", patch_digest: request.proposal.patchDigest },
+    { terminal: "completed", patch_digest: digestOf(host.patch()) },
   ]);
 });

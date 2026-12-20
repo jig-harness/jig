@@ -401,6 +401,18 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
       "do nothing twice when the Hub, the dispatcher or the harness is killed",
     ],
     [
+      "after-merge.test.ts",
+      "settle a merge once and follow it up, also when nobody told the Hub",
+    ],
+    [
+      "after-merge.test.ts",
+      "write nothing twice when the host dies, and nothing after a stop or a revert",
+    ],
+    [
+      "after-merge.test.ts",
+      "leave the issue of a pull request closed without a merge to a person",
+    ],
+    [
       "hub-merge-readiness.test.ts",
       "a Hub restart keeps the comparison and original readiness expiry",
     ],

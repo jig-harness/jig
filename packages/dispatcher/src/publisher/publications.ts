@@ -19,6 +19,34 @@ import { PublicationProblem } from "./problem.ts";
 import { digestOf, type PublicationClaim } from "./proposal.ts";
 import type { PublisherSettings } from "./settings.ts";
 
+/** One write of a follow-up, as it will be made. */
+export type TrackerWrite =
+  | {
+      readonly action: "create-followup";
+      readonly title: string;
+      readonly body: string;
+      /** Hidden in the body. It finds the write again after a crash. */
+      readonly mark: string;
+    }
+  | {
+      readonly action: "comment";
+      readonly body: string;
+      readonly mark: string;
+    }
+  | { readonly action: "state-transition"; readonly state: "closed" };
+
+/** What the follow-up of a merge writes instead of opening a pull request. */
+export interface PreparedFollowup {
+  readonly prNumber: number;
+  /** The number of the issue whose change was merged. */
+  readonly issue: string;
+  readonly mergedAtMs: number;
+  /** In this order. Closing the issue is the last. */
+  readonly writes: readonly TrackerWrite[];
+  /** What the agent or the merge asks for and this host does not do. */
+  readonly leftOut: readonly string[];
+}
+
 export interface Prepared {
   readonly version: 1;
   /** Names the content below. An approval is given to this name. */
@@ -31,10 +59,12 @@ export interface Prepared {
   readonly baseSha: string;
   readonly branch: string;
   readonly commit: string;
-  readonly patchDigest: string;
+  /** Absent when there is no patch. The commit is then the one it starts from. */
+  readonly patchDigest?: string;
   readonly title: string;
   readonly body: string;
   readonly files: readonly ChangedFile[];
+  readonly followup?: PreparedFollowup;
   readonly preparedAtMs: number;
 }
 
@@ -78,6 +108,7 @@ const contentId = (content: Omit<Prepared, "id" | "version">) =>
     content.patchDigest,
     content.title,
     content.body,
+    ...(content.followup ? [content.followup] : []),
   ]);
 
 const has = <K extends string>(

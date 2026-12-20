@@ -33,6 +33,12 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import {
+  isTrackerWrite,
+  sameTrackerWrite,
+  withinFollowup,
+} from "./followup.ts";
+import { madeEffect } from "./publication.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
   canonicalJson,
@@ -309,6 +315,9 @@ function checkAdmissionTarget(
       current.proposal === null)
   )
     return conflict("proposal-mismatch");
+  // What is written about a change rests on the proposal the Hub has recorded.
+  if (effect.effect_kind === "tracker.write" && current.proposal === null)
+    return conflict("proposal-mismatch");
   return undefined;
 }
 
@@ -409,11 +418,12 @@ export const opensPullRequest = (
 ): target is Extract<EffectTarget, { action: "pr-open" }> =>
   "action" in target && target.action === "pr-open";
 
-/** One attempt launches once and opens one pull request, whatever their
- * content, and never repeats the very effect it already made. One still under
- * way counts, whichever targets it holds. A runtime fence proves the worker
- * can no longer run, so a later launch needs a new attempt. A write that the
- * owner found was never made may be asked for again. */
+/** One attempt launches once, opens one pull request, comments once on its
+ * issue and closes it once, whatever their content, and never repeats the very
+ * effect it already made. One still under way counts, whichever targets it
+ * holds. A runtime fence proves the worker can no longer run, so a later launch
+ * needs a new attempt. A write that the owner found was never made may be asked
+ * for again. */
 function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
   const { workId, attempt, effectKind, effectDigest, target } = request;
   const single =
@@ -421,7 +431,9 @@ function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
       ? sql`effect_kind='launch'`
       : opensPullRequest(target)
         ? sql`json_extract(target_body,'$.action')='pr-open'`
-        : sql`0`;
+        : isTrackerWrite(target)
+          ? sql`(effect_kind='tracker.write' AND ${sameTrackerWrite(target)})`
+          : sql`0`;
   return !!first(
     tx,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
@@ -431,10 +443,6 @@ function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
       AND (digest=${effectDigest} OR ${single}) LIMIT 1`,
   );
 }
-
-/** An effect that its proof or its owner says was made. */
-export const madeEffect = sql`(status='confirmed-applied' OR (status='operator-resolved'
-  AND json_extract(evidence,'$.operatorDecision.decision')='applied'))`;
 
 /** What the owner found never made may be asked for again exactly as it was
  * approved. Until it is made, the attempt may ask for no other of its kind, so
@@ -446,6 +454,7 @@ function replacesAnother(tx: Queries, request: EffectReservation): boolean {
     tx,
     sql`SELECT 1 FROM effect AS missing WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
       AND effect_kind=${effectKind} AND json_extract(target_body,'$.action') IS ${action}
+      AND ${isTrackerWrite(target) ? sameTrackerWrite(target) : sql`1`}
       AND status='operator-resolved' AND json_extract(evidence,'$.operatorDecision.decision')='absent'
       AND digest<>${effectDigest} AND NOT EXISTS (
         SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
@@ -555,7 +564,11 @@ export function effectOperations(
           );
           if (expiresAtMs <= nowMs) return conflict("lease-lost");
           const claimed = claimedTargets(tx, workId, attempt, nowMs);
-          if (!withinClaim(claimed, target) || !withinOffer(tx, request))
+          if (
+            !withinClaim(claimed, target) ||
+            !withinOffer(tx, request) ||
+            !withinFollowup(tx, workId, attempt, target)
+          )
             return conflict("effect-forbidden");
           const targets = asked ?? claimed;
           if (

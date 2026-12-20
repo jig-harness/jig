@@ -31,6 +31,10 @@ export const openedPullNumber = sql`CASE e.status
 export const openedPullEffect = sql`e.p='work' AND e.effect_kind='forge.write'
   AND json_extract(e.target_body,'$.action')='pr-open' AND ${openedPullNumber} IS NOT NULL`;
 
+/** An effect that its proof or its owner says was made. */
+export const madeEffect = sql`(status='confirmed-applied' OR (status='operator-resolved'
+  AND json_extract(evidence,'$.operatorDecision.decision')='applied'))`;
+
 const pullNumber = (recordId: string | null) =>
   recordId && /^[1-9]\d{0,14}$/.test(recordId) ? Number(recordId) : undefined;
 
@@ -50,11 +54,11 @@ export function publicationOf(
   if (number !== undefined) return { state: "opened", pullNumber: number };
   if (proposal === null) return undefined;
   const { approvalId } = parseStoredJson(proposal) as { approvalId?: unknown };
-  // The host asks for the push only once its owner has approved.
+  // The host asks for its first write only once its owner has approved.
   const asked = first(
     db,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
-      AND attempt_no=${attempt} AND effect_kind='git.push' LIMIT 1`,
+      AND attempt_no=${attempt} AND effect_kind<>'launch' LIMIT 1`,
   );
   return !asked && typeof approvalId === "string" && APPROVAL.test(approvalId)
     ? { state: "waiting", approvalId }

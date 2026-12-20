@@ -45,7 +45,31 @@ export type PublishEffect =
         readonly bodyDigest: string;
         readonly bindingAuthorityGeneration: number;
       };
+    }
+  | {
+      readonly effectKind: "tracker.write";
+      readonly target: TrackerTarget;
     };
+
+/** One thing that a follow-up writes to the issue of its merge. */
+export type TrackerTarget = {
+  /** The forge and the number of the issue, as the hub names them. */
+  readonly sourceInstanceId: string;
+  readonly itemId: string;
+  readonly bindingAuthorityGeneration: number;
+} & (
+  | {
+      readonly action: "create-followup";
+      readonly titleDigest: string;
+      readonly bodyDigest: string;
+    }
+  | { readonly action: "comment"; readonly bodyDigest: string }
+  | {
+      readonly action: "state-transition";
+      readonly targetState: "closed";
+      readonly bodyDigest: string;
+    }
+);
 
 export type HandedOver =
   | { readonly applied: AppliedProof }
