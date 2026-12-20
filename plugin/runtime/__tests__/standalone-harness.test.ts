@@ -646,8 +646,14 @@ printf "%$((${bytes} - \${#reply} - 1))s\\n" ''`;
     expect(await launch(RUN, home.place)).toMatchObject({ ok: true });
   });
 
+  test("sends the entire handshake input without waiting for a reply", async () => {
+    const home = install({ reply: `IFS= read -r extra && exit 3\n${READY}` });
+    expect(await launch(RUN, home.place)).toEqual({ ok: true, value: 7 });
+    expect(home.starts).toEqual(["stdio", "run"]);
+  });
+
   test.each([
-    ["does not answer", "read -r never"],
+    ["does not answer", "exec /bin/sleep 600"],
     ["answers and does not end", `${READY}\nexec /bin/sleep 600`],
   ])("with a harness that %s ends at the limit", async (_what, reply) => {
     const home = install({ reply });
