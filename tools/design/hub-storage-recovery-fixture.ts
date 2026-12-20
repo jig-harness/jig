@@ -127,6 +127,19 @@ export const target = {
   bindingAuthorityGeneration: 1,
 } as const;
 
+/** An effect that one attempt may have under way beside its launch. */
+export const otherEffect = {
+  effectKind: "tracker.write",
+  target: {
+    sourceInstanceId: assignment.sourceInstanceId,
+    itemId: assignment.itemId,
+    action: "assign",
+    assignee: null,
+    bodyDigest: target.workspaceDigest,
+    bindingAuthorityGeneration: 1,
+  },
+} as const;
+
 export async function reserveLaunch(
   hub: storage.RecoveredHubStorage,
   lifetimeMs?: number,

@@ -12,6 +12,7 @@ import {
 } from "../../packages/dispatcher/src/effects/hub.ts";
 import {
   type EffectJournal,
+  type EffectTry,
   openEffectJournal,
 } from "../../packages/dispatcher/src/effects/journal.ts";
 import {
@@ -124,7 +125,7 @@ export function destination(directory: string) {
 
 export interface LedgerParts {
   readonly wrap?: (hub: EffectHub) => EffectHub;
-  readonly observe?: (slot: string) => Observation;
+  readonly observe?: (effect: EffectTry) => Observation;
 }
 
 /** The ledger of the host whose enrollment lies in `directory`. */
@@ -158,7 +159,7 @@ export function openLedger(
       key: signer.key,
     }),
     now,
-    observe: async ({ slot }) => observe(slot),
+    observe: async (effect) => observe(effect),
   });
   return {
     ...ledger,

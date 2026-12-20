@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
-import { accepted, unchanged } from "./hub-storage-fixture.ts";
+import { accepted, branch, unchanged } from "./hub-storage-fixture.ts";
 import {
   chainLink,
   consumeLink,
@@ -261,4 +261,73 @@ test("a reservation that expired unconsumed holds its target no longer", async (
     }),
   ).toMatchObject(accepted);
   expect(hub.effectStatus(reservationId)?.state).toBe("abandoned");
+});
+
+test("a fence settles only the launch whose runtime handle it names", async () => {
+  using f = recoveryFixture();
+  using hub = await open(f);
+  const consume = await reserveLaunch(hub);
+  expect(await hub.consumeEffect(consume)).toMatchObject(accepted);
+  const fence = (handle: string) =>
+    ({
+      resolution: "confirmed-absent",
+      absenceEvidence: {
+        kind: "runtime-fence",
+        previousIncarnation: consume.boot,
+        currentIncarnation: consume.boot,
+        workerRunId: "run",
+        runtimeHandleId: `cgroup:${handle}`,
+        fenceKind: "cgroup-exited",
+        observedProcesses: 0,
+        terminalExitObservedAtMs: 201,
+        checkedAtMs: 202,
+      },
+    }) as const;
+  expect(
+    await hub.settleEffect(keyed(consume, "f0"), fence(second.invocation)),
+  ).toEqual(unproven);
+  expect(hub.effectStatus(reservationId)?.exclusivityHeld).toBe(true);
+  expect(
+    await hub.settleEffect(keyed(consume, "f1"), fence(consume.invocationId)),
+  ).toEqual({ ...accepted, state: "confirmed-absent" });
+});
+
+test("an attempt has one launch under way, whichever targets it holds", async () => {
+  using f = recoveryFixture();
+  using hub = await open(f);
+  const consume = await reserveLaunch(hub);
+  // As if the first launch had asked for its other target alone.
+  const branchHeldBy = (reservation: string | null) =>
+    f.db.run(
+      "UPDATE exclusive_target SET reservation=? WHERE resource_kind='branch'",
+      [reservation],
+    );
+  const asked = {
+    effectKind: "launch",
+    workId: consume.workId,
+    attempt: consume.attempt,
+    target: {
+      workflow: "pickup",
+      model: "other",
+      workspaceDigest: push.patchDigest,
+      bindingAuthorityGeneration: 1,
+    },
+  } as const;
+  const another = {
+    ...asked,
+    reservationId: second.reservation,
+    effectDigest: effectDigest(asked),
+    evidenceDeadlineAtMs: 890,
+    exclusiveTargets: [branch],
+  };
+  branchHeldBy(null);
+  expect(
+    await hub.reserveEffect({ ...keyed(consume, "r1"), ...another }),
+  ).toMatchObject({ code: "effect-forbidden" });
+  branchHeldBy(reservationId);
+  expect(await hub.consumeEffect(consume)).toMatchObject(accepted);
+  branchHeldBy(null);
+  expect(
+    await hub.reserveEffect({ ...keyed(consume, "r2"), ...another }),
+  ).toMatchObject({ code: "effect-forbidden" });
 });

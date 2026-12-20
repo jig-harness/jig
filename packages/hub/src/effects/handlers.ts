@@ -142,15 +142,27 @@ export function effectHandlers(
     const repository = targetRepository(target);
     if (repository !== undefined && !repositories.includes(repository))
       throw new RequestRefusal("outside-scope");
-    return !(
+    if (
       payload.ownerLeaseId !== undefined ||
       payload.ownerGeneration !== undefined ||
-      "reviewAssignment" in target ||
-      ("action" in target && target.action === "rerun-checks") ||
-      ("workflow" in target &&
-        (target.workflow === "owner.duty" ||
-          target.workflow === "review.respond"))
-    );
+      "reviewAssignment" in target
+    )
+      return false;
+    switch (payload.effectKind) {
+      case "launch":
+        return (
+          payload.target.workflow !== "owner.duty" &&
+          payload.target.workflow !== "review.respond"
+        );
+      case "git.push":
+        return true;
+      case "forge.write":
+        return payload.target.action === "pr-open";
+      // Nothing yet checks which item or pull request the attempt may change.
+      case "tracker.write":
+      case "pr.merge":
+        return false;
+    }
   }
 
   const tip = (hostId: string, boot: string) => {

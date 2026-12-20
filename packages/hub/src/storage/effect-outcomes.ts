@@ -131,9 +131,12 @@ function provenState(
         : undefined;
     case "confirmed-absent":
       // The other destinations need a fence this Hub verified, and it has none.
+      // The handle's name ties the fence to this launch and to no other.
       return effect.status === "possibly-started" &&
         reported.absenceEvidence.kind === "runtime-fence" &&
-        reported.absenceEvidence.previousIncarnation === effect.boot
+        reported.absenceEvidence.previousIncarnation === effect.boot &&
+        effect.invocation &&
+        reported.absenceEvidence.runtimeHandleId.includes(effect.invocation)
         ? "confirmed-absent"
         : undefined;
   }

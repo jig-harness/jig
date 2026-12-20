@@ -53,7 +53,9 @@ export type HandedOver =
   | { readonly refused: RefusalProof };
 
 /** What the destination shows of an effect that may have happened. Say nothing
- * unless it proves something: a branch that has not moved proves nothing. */
+ * unless it proves something: a branch that has not moved proves nothing. The
+ * hub takes a fence only if its runtime handle is named after the launch's
+ * invocation. */
 export type Observation =
   | { readonly applied: AppliedProof }
   | { readonly fenced: RuntimeFence }
@@ -110,6 +112,12 @@ const PASSING = new Set([
   "deadline-passed",
   "never-reserved",
 ]);
+
+/** Whether this is the exit of the very worker that the launch started. */
+const endsRun = (effect: EffectTry, proof: AppliedProof): boolean =>
+  proof.kind === "launch-exited" &&
+  effect.started?.kind === "launch-started" &&
+  proof.workerRunId === effect.started.workerRunId;
 
 /** An attempt does each of these once. */
 const slotOf = ({ effectKind, target }: Effect): string =>
@@ -190,7 +198,7 @@ export function effectLedger(options: LedgerOptions) {
       reason: damaged ? "local-journal-corrupt" : "crash-after-handoff",
       observedStateSummary: damaged
         ? "The host's journal does not hold what the hub has recorded of it."
-        : "The effect was handed over, and its destination does not show the outcome.",
+        : "The effect was handed over, and nothing proves its outcome.",
       escalatedAtMs: now(),
     });
     return journal.reported(effect);
@@ -348,9 +356,7 @@ export function effectLedger(options: LedgerOptions) {
       }
       case "running": {
         const seen = await options.observe(effect);
-        return seen &&
-          "applied" in seen &&
-          seen.applied.kind === "launch-exited"
+        return seen && "applied" in seen && endsRun(effect, seen.applied)
           ? applied(effect, seen.applied)
           : effect;
       }
@@ -366,7 +372,16 @@ export function effectLedger(options: LedgerOptions) {
       latest = await resolve(effect);
       return await report(latest);
     } catch (error) {
-      hubCode(error);
+      const code = hubCode(error);
+      // The hub does not take this proof, now or later, so a person decides.
+      if (
+        code === "reconciliation-proof-invalid" &&
+        latest.proof &&
+        latest.step !== "uncertain"
+      )
+        return close(
+          journal.move(latest, "uncertain", { code: "proof-refused" }),
+        );
       return latest;
     }
   }
@@ -509,6 +524,8 @@ export function effectLedger(options: LedgerOptions) {
         const last = journal.tries(workId, attempt, "launch").at(-1);
         if (last?.step !== "running")
           throw new EffectJournalError("out-of-order", "No launch runs");
+        if (!endsRun(last, proof))
+          throw new EffectJournalError("out-of-order", "Another worker runs");
         return outcome(await close(applied(last, proof)));
       }),
 

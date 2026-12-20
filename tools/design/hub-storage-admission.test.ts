@@ -23,6 +23,7 @@ import {
   key,
   type Link,
   open,
+  otherEffect,
   recoveryFixture,
   reservationId,
   reserveLaunch,
@@ -40,10 +41,9 @@ async function reserveSecond(
   prior: Link,
 ) {
   const effect = {
-    effectKind: "launch",
+    ...otherEffect,
     workId: consume.workId,
     attempt: consume.attempt,
-    target,
   } as const;
   expect(
     await hub.reserveEffect({

@@ -19,10 +19,10 @@ import {
   invocationId,
   journal,
   offerToRunner,
+  otherEffect,
   recoveryFixture,
   reservationId,
   reserveLaunch,
-  target,
 } from "./hub-storage-recovery-fixture.ts";
 import { join } from "node:path";
 
@@ -205,10 +205,9 @@ test("checks burn proof links and signatures and permits one re-sign against the
   const secondId = "c".repeat(32);
   const secondInvocation = "d".repeat(32);
   const effect = {
-    effectKind: "launch",
+    ...otherEffect,
     workId: first.workId,
     attempt: first.attempt,
-    target,
   } as const;
   expect(
     await hub.reserveEffect({
@@ -346,7 +345,7 @@ test("checks burn proof links and signatures and permits one re-sign against the
       .all(),
   ).toEqual([
     { reservation: reservationId, status: "confirmed-absent" },
-    { reservation: secondId, status: "possibly-started" },
+    { reservation: secondId, status: "possibly-sent" },
   ]);
   expect(f.db.query("SELECT seq FROM burn_anchor ORDER BY seq").all()).toEqual(
     [0, 1, 2, 3].map((seq) => ({ seq })),

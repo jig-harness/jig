@@ -379,9 +379,10 @@ const opensPullRequest = (target: EffectTarget) =>
   "action" in target && target.action === "pr-open";
 
 /** One attempt launches once and opens one pull request, whatever their
- * content, and never repeats the very effect it already made. An effect known
- * not to have happened may be asked for again. */
-function alreadyDone(tx: Queries, request: EffectReservation): boolean {
+ * content, and never repeats the very effect it already made. One still under
+ * way counts, whichever targets it holds. An effect known not to have happened
+ * may be asked for again. */
+function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
   const { workId, attempt, effectKind, effectDigest, target } = request;
   const single =
     effectKind === "launch"
@@ -392,7 +393,7 @@ function alreadyDone(tx: Queries, request: EffectReservation): boolean {
   return !!first(
     tx,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
-      AND status IN ('running','settled','confirmed-applied','operator-resolved')
+      AND status NOT IN ('abandoned','definite-refusal','confirmed-absent')
       AND (digest=${effectDigest} OR ${single}) LIMIT 1`,
   );
 }
@@ -483,7 +484,6 @@ export function effectOperations(
             evidenceDeadlineAtMs,
           );
           if (expiresAtMs <= nowMs) return conflict("lease-lost");
-          if (alreadyDone(tx, request)) return conflict("effect-forbidden");
           const claimed = claimedTargets(tx, workId, attempt, nowMs);
           if (!withinClaim(claimed, target))
             return conflict("effect-forbidden");
@@ -505,6 +505,7 @@ export function effectOperations(
             )
           )
             return conflict("exclusive-target-conflict");
+          if (alreadyAsked(tx, request)) return conflict("effect-forbidden");
           tx.run(sql`INSERT INTO effect(p,reservation,work_id,attempt_no,effect_kind,target_body,digest,expires_ms,status,evidence)
           VALUES ('work',${reservationId},${workId},${attempt},${effectKind},${body},${effectDigest},${expiresAtMs},'reserved','{}')`);
           tx.run(sql`INSERT INTO effect_recovery (p,reservation,evidence_rev,evidence_deadline_ms)

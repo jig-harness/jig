@@ -27,6 +27,7 @@ import {
   type ReadRecoveryTail,
   type RecoveryCoordinatorPort,
   type RecoveryEvidence,
+  type RecordedRun,
   type RecoveryFence,
   type RecoveryPurgeMarker,
   type RecoveryResult,
@@ -289,6 +290,37 @@ export function openLocalRecoveryAnchor(
     },
     async advanceFence(expected, reason) {
       return inStore(() => advanceFence.immediate(expected, reason));
+    },
+    async readRun(instanceId) {
+      return inStore(() =>
+        success(
+          db
+            .query<RecordedRun, [string]>(
+              "SELECT coordinator_fence_token AS coordinatorFenceToken,stopped_commits AS stoppedCommits FROM recovery_run WHERE instance_id=?",
+            )
+            .get(instanceId) ?? undefined,
+        ),
+      );
+    },
+    async recordRun(expected, stoppedCommits) {
+      return inStore(() =>
+        db
+          .transaction(() => {
+            const active = checkFence(expected);
+            if (!active.ok) return active;
+            db.run(
+              `INSERT INTO recovery_run VALUES (?, ?, ?)
+          ON CONFLICT(instance_id) DO UPDATE SET coordinator_fence_token=excluded.coordinator_fence_token,stopped_commits=excluded.stopped_commits`,
+              [
+                expected.instanceId,
+                expected.coordinatorFenceToken,
+                stoppedCommits,
+              ],
+            );
+            return success(undefined);
+          })
+          .immediate(),
+      );
     },
     async withCurrentFence(expected, emit) {
       return inStore(() =>

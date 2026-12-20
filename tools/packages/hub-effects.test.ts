@@ -12,6 +12,7 @@ import {
   launched,
   opened,
   openLedger,
+  PATCH,
   pullRequest,
   push,
   pushed,
@@ -52,6 +53,12 @@ test("one attempt launches, pushes and opens its pull request, each once", async
     state: "not-started",
     code: "exclusivity-held",
   });
+  await expect(
+    ledger.exited(lease.workId, lease.attempt, {
+      ...exited,
+      workerRunId: "another",
+    }),
+  ).rejects.toEqual(refusal("out-of-order"));
   expect(await ledger.exited(lease.workId, lease.attempt, exited)).toEqual(
     applied(exited),
   );
@@ -148,7 +155,9 @@ test("a launch whose dispatcher was killed is found running, and its exit settle
   }
   let ended = false;
   using ledger = on.open({
-    observe: () => (ended ? { applied: exited } : undefined),
+    observe: () => ({
+      applied: ended ? exited : { ...exited, workerRunId: "another" },
+    }),
   });
   expect(await ledger.recover()).toMatchObject([
     { outcome: { state: "running" } },
@@ -160,32 +169,38 @@ test("a launch whose dispatcher was killed is found running, and its exit settle
   expect(await ledger.recover()).toEqual([]);
 });
 
-test("a launch that may have started is settled by a fence around its processes", async () => {
-  await using on = await attemptOnHub();
-  const { incarnation } = on.enrollment;
-  using ledger = on.open({
-    observe: () => ({
-      fenced: {
-        kind: "runtime-fence",
-        previousIncarnation: incarnation,
-        currentIncarnation: incarnation,
-        workerRunId: "run-1",
-        runtimeHandleId: "unit-1",
-        fenceKind: "cgroup-exited",
-        observedProcesses: 0,
-        terminalExitObservedAtMs: 1,
-        checkedAtMs: 2,
-      },
-    }),
+for (const own of [true, false])
+  test(`a launch that may have started is ${own ? "settled by a fence around its processes" : "uncertain when the fence stands around another's"}`, async () => {
+    await using on = await attemptOnHub();
+    const { incarnation } = on.enrollment;
+    using ledger = on.open({
+      observe: ({ invocationId }) => ({
+        fenced: {
+          kind: "runtime-fence",
+          previousIncarnation: incarnation,
+          currentIncarnation: incarnation,
+          workerRunId: "run-1",
+          runtimeHandleId: `cgroup:${own ? invocationId : "f".repeat(32)}`,
+          fenceKind: "cgroup-exited",
+          observedProcesses: 0,
+          terminalExitObservedAtMs: 1,
+          checkedAtMs: 2,
+        },
+      }),
+    });
+    const failed = await ledger.perform(on.lease, launch, () =>
+      Promise.reject(new Error("no answer from the worker")),
+    );
+    expect(failed).toMatchObject({
+      state: own ? "absent" : "uncertain",
+      reported: true,
+    });
+    expect(
+      await ledger.perform(on.lease, launch, async () => ({
+        applied: launched,
+      })),
+    ).toMatchObject({ state: own ? "running" : "uncertain" });
   });
-  const failed = await ledger.perform(on.lease, launch, () =>
-    Promise.reject(new Error("no answer from the worker")),
-  );
-  expect(failed).toMatchObject({ state: "absent", reported: true });
-  expect(
-    await ledger.perform(on.lease, launch, async () => ({ applied: launched })),
-  ).toMatchObject({ state: "running" });
-});
 
 test("an effect that keeps failing waits for a person, also after a restart", async () => {
   await using on = await attemptOnHub();
@@ -214,6 +229,20 @@ test("an effect that keeps failing waits for a person, also after a restart", as
       tries: MAX_TRIES,
     });
   expect(tries).toBe(MAX_TRIES);
+});
+
+test("a proof that the Hub does not take is reported as uncertain", async () => {
+  await using on = await attemptOnHub();
+  using ledger = on.open();
+  const elsewhere = { ...pushed, observedCommitSha: "6".repeat(40) };
+  expect(
+    await ledger.perform(on.lease, push, async () => ({ applied: elsewhere })),
+  ).toEqual({ state: "uncertain", code: "proof-refused", reported: true });
+  const [{ reservationId } = assert.fail()] = ledger.history("work-1", 1);
+  expect(on.hub.hub.effectStatus(reservationId ?? "")).toMatchObject({
+    state: "escalated",
+    exclusivityHeld: true,
+  });
 });
 
 test("a Hub that cannot be reached uses up no try", async () => {
@@ -253,6 +282,46 @@ test("the Hub refuses what an attempt may not do", async () => {
   expect(await request({ branch: "main" })).toMatchObject({
     code: "effect-forbidden",
   });
+  const bodyDigest = PATCH;
+  const bindingAuthorityGeneration = 1;
+  const { repo } = push.target;
+  for (const effect of [
+    {
+      effectKind: "tracker.write",
+      target: {
+        sourceInstanceId: "any-tracker",
+        itemId: "any-item",
+        action: "assign",
+        assignee: null,
+        bodyDigest,
+        bindingAuthorityGeneration,
+      },
+    },
+    {
+      effectKind: "forge.write",
+      target: {
+        action: "comment",
+        repo,
+        prNumber: 1,
+        bodyDigest,
+        bindingAuthorityGeneration,
+      },
+    },
+    {
+      effectKind: "pr.merge",
+      target: {
+        repo,
+        prNumber: 1,
+        expectedHeadSha: "1".repeat(40),
+        baseSha: "2".repeat(40),
+        mergeMethod: "squash",
+        bindingAuthorityGeneration,
+      },
+    },
+  ] as const)
+    expect(
+      await ledger.perform(lease, effect, () => assert.fail()),
+    ).toMatchObject({ state: "not-started", code: "effect-forbidden" });
 });
 
 test("another host neither sees nor settles an effect", async () => {
@@ -309,6 +378,10 @@ test("one process holds the journal, and an older copy of it swears to nothing",
   // This copy knows of the consume and not of the hand-over after it.
   copyFileSync(copy, path);
   using ledger = on.open();
+  // Counting on from here would make the copy look whole again.
+  await expect(
+    ledger.perform(on.lease, pullRequest, () => assert.fail()),
+  ).rejects.toEqual(refusal("damaged"));
   expect(await ledger.recover()).toMatchObject([
     {
       outcome: {

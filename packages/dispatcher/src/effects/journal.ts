@@ -244,6 +244,19 @@ export function openEffectJournal(
     guard.write(0);
   }
 
+  const intact = () =>
+    (guard.read() ?? Number.POSITIVE_INFINITY) <= handedOver();
+
+  /** A journal that lost a hand-over makes no new effect. Counting on from it
+   * would also lower the guard, and so hide the loss. */
+  function checkIntact() {
+    if (!intact())
+      throw new EffectJournalError(
+        "damaged",
+        "The effect journal holds fewer hand-overs than this host counted",
+      );
+  }
+
   function links(incarnation: string, after = 0): JournalChainEntry[] {
     return db
       .query<{ body: string }, [string, number]>(
@@ -368,6 +381,7 @@ export function openEffectJournal(
       incarnation: string,
       request: EffectReserveRequest["payload"],
     ): EffectTry {
+      checkIntact();
       const { lastInsertRowid } = db
         .query(
           "INSERT INTO effect_try(work_id,attempt,slot,incarnation,request,step) VALUES (?,?,?,?,?,'reserving')",
@@ -411,6 +425,7 @@ export function openEffectJournal(
     /** The spent marker. Once this returns, the effect may have happened, and
      * nothing in this file can ever hand it over again. */
     spend(effect: EffectTry, atMs: number): EffectTry {
+      checkIntact();
       const spent = atomically(() => {
         const next = move(effect, "handed-over");
         const { reservationId, invocationId } = started(next);
@@ -442,7 +457,7 @@ export function openEffectJournal(
       });
     },
     /** Whether the journal still holds every hand-over this host counted. */
-    intact: () => (guard.read() ?? Number.POSITIVE_INFINITY) <= handedOver(),
+    intact,
     [Symbol.dispose]: () => db.close(),
   };
 }

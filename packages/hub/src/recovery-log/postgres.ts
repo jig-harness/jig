@@ -580,6 +580,27 @@ export function openPostgresRecoveryLog(
         return result === "ok" ? success(undefined) : refusal(result);
       });
     },
+    async recordRun(input, stoppedCommits) {
+      const expected = { ...input };
+      if (
+        !validFence(expected) ||
+        (stoppedCommits !== null &&
+          (!Number.isSafeInteger(stoppedCommits) || stoppedCommits < 0))
+      )
+        return failure("invalid-input");
+      return bounded(async (deadline, db) => {
+        const result = await write(db, deadline, async (query) => {
+          const [row] = await query<{ result: string }[]>`
+            SELECT public.recovery_record_run(
+              ${expected.instanceId}, ${expected.coordinatorFenceToken}::bigint, ${expected.recoveryEpoch}::bigint,
+              ${stoppedCommits}::bigint
+            ) AS result
+          `;
+          return row?.result;
+        });
+        return result === "ok" ? success(undefined) : refusal(result);
+      });
+    },
     async withCurrentFence(input, emit) {
       const expected = { ...input };
       if (!validFence(expected)) return failure("invalid-input");
@@ -663,6 +684,25 @@ export function openPostgresRecoveryCoordinator(
       return bounded(async (_deadline, db) => {
         if (!validText(instanceId)) return failure("invalid-input");
         return coordinator(db, instanceId);
+      });
+    },
+    async readRun(instanceId) {
+      return bounded(async (_deadline, db) => {
+        if (!validText(instanceId)) return failure("invalid-input");
+        const active = await coordinator(db, instanceId);
+        if (!active.ok) return active;
+        const [row] = await db<
+          { coordinator_fence_token: bigint; stopped_commits: bigint | null }[]
+        >`
+          SELECT coordinator_fence_token, stopped_commits FROM public.recovery_run WHERE instance_id = ${instanceId}
+        `;
+        return success(
+          row && {
+            coordinatorFenceToken: Number(row.coordinator_fence_token),
+            stoppedCommits:
+              row.stopped_commits === null ? null : Number(row.stopped_commits),
+          },
+        );
       });
     },
     async advanceFence(input, reason) {
