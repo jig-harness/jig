@@ -119,8 +119,10 @@ export const STAGE_MODELS: readonly ModelEntry[] = [
     check: "bun run build",
     source: [
       ...BUILD_ROOTS.map((root) => `${root}/**`),
-      // The replay gate bundles the storage, which imports these bindings.
+      // The replay gate bundles the storage, which imports these bindings and
+      // the name of an attempt's branch.
       "packages/protocol/src/bindings/**",
+      "packages/protocol/src/attempt-branch.ts",
     ],
     outputs: [],
     code: BUILD_ROOTS.map((root) => `${root}/**/*.ts`),
