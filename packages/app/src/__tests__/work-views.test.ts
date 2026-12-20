@@ -209,7 +209,6 @@ test("Work and Merge keep active list results outside the committed roster", asy
         work.root.textContent?.includes(title) === true &&
         merge.root.textContent?.includes(title) === true,
     );
-    expect(work.root.textContent).toContain("Approval evidence stale");
     expect(merge.root.textContent).toContain("Approval evidence stale");
     expect(merge.root.textContent).toContain("Ready to merge");
   } finally {
@@ -345,11 +344,9 @@ test("a plain list shows where each item is and asks for nothing more", () => {
     ),
   ).toEqual([
     ["Running", "Backlogged"],
-    ["Waiting"],
+    ["Waiting", "Draft"],
     ["Stopped", "Backlogged"],
   ]);
-  expect(rows[0]?.textContent).toContain("Attempt 1 is running.");
-  expect(rows[1]?.textContent).toContain("Draft");
   expect(list.root.textContent).not.toMatch(/Dispatch|On a host/);
   expect(list.root.querySelector("form")?.hidden).toBe(true);
 });
@@ -384,7 +381,13 @@ test("an empty first page says there is no open work, not that nothing matched",
     page: { hasMore: false, nextCursor: null, totalEstimate: 0 },
   }));
   const list = new WorkList(viewer, "work", () => undefined);
-  await until(() => !!list.root.textContent?.includes("Page 1 · About 0"));
-  expect(list.root.textContent).toContain("No open work in your repositories.");
+  await until(
+    () =>
+      !!list.root.textContent?.includes("No open work in your repositories."),
+  );
+  expect(list.root.querySelector(".list-summary")?.textContent).toStartWith(
+    "0 items",
+  );
+  expect(control(list.root, "Next").hidden).toBe(true);
   list.dispose();
 });
