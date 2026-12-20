@@ -8,6 +8,7 @@ import { writeFileSync } from "node:fs";
 import { isRecord } from "../../plugin/shared/guards.ts";
 import { eventually, hasUserManager } from "./dispatcher-host-fixture.ts";
 import { type FirstRun, openFirstRun, REPO } from "./first-run-fixture.ts";
+import type { Try } from "./harness/agent-program.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
 import {
   agentEvent,
@@ -51,6 +52,7 @@ function plan(
   artifacts: Readonly<Record<string, string>>,
   fields: Json,
   stays: boolean,
+  tries: readonly Try[] = [],
 ) {
   const names: Record<string, string> = {
     patch: "a.patch",
@@ -59,9 +61,12 @@ function plan(
   };
   const kinds = Object.keys(artifacts);
   planAgent(suite, {
+    tries,
     files: {
       ...Object.fromEntries(
-        kinds.map((kind) => [names[kind], artifacts[kind]]),
+        kinds
+          .filter((kind) => artifacts[kind])
+          .map((kind) => [names[kind], artifacts[kind]]),
       ),
       "jig-result.json": JSON.stringify({
         schema: "jig-worker-result/v1",
@@ -82,6 +87,24 @@ function plan(
 /** A round that repairs the checks with this text. */
 const planRepair = ({ forge }: FirstRun, text: string, stays = false) =>
   plan({ patch: forge.patchOf(text, BRANCH) }, { checksPassed: true }, stays);
+
+/** A round that resolves a conflict in the README with this text, in the merge
+ * that the harness started for it. `first` runs before that. */
+const planResolution = (text: string, { first = "", stays = false } = {}) =>
+  plan({ patch: "" }, { checksPassed: true }, stays, [
+    {
+      run: [
+        ...["/bin/sh", "-ec"],
+        `${first}
+git rev-parse --verify --quiet MERGE_HEAD >/dev/null
+grep -q '^<<<<<<< ' README.md
+printf '%s\\n' "$1" > README.md
+git add README.md
+git diff --cached --binary HEAD -- > ../output/a.patch`,
+        ...["resolve", text],
+      ],
+    },
+  ]);
 
 /** A round that answers one thread, with or without a change. */
 const planAnswer = (
@@ -142,8 +165,9 @@ async function withPull(
     const review = openReview({
       number: 41,
       repo: REPO,
-      base: forge.baseSha,
+      base: () => forge.head("main"),
       head: () => forge.head(BRANCH),
+      conflicts: () => forge.conflicts(BRANCH),
     });
     forge.graphql = review.graphql;
     const row = async () => {
@@ -404,6 +428,158 @@ test.skipIf(isSkipped)(
         });
       },
       { approval: false, resolveThreads: [REPO] },
+    );
+  },
+  SLOW,
+);
+
+/** The parents of the newest commit of the pull request. */
+const parents = ({ forge }: FirstRun) =>
+  forge.show("--no-patch", "--format=%P", BRANCH).split(" ");
+
+test.skipIf(isSkipped)(
+  "resolve a conflict with the base in one merge commit, and never an outdated one",
+  async () => {
+    await withPull(async (world, serve) => {
+      const { forge } = world;
+      await serve(async () => {
+        const first = forge.head(BRANCH);
+        forge.commit("main", "Something else.\n");
+        const older = forge.commit("main", "The other sample.\n", "README.md");
+
+        // The base moves while the round works, so its result is worth nothing.
+        planResolution("The sample, outdated.", { stays: true });
+        await world.tell();
+        await agentEvent(suite, "staying");
+        const [snapshot = "{}"] = world.snapshots();
+        expect(JSON.parse(snapshot).pr).toEqual({
+          prNumber: 41,
+          branch: BRANCH,
+          headSha: first,
+          baseSha: older,
+          mergeableState: "dirty",
+        });
+        await world.says("Resolving a conflict: round 1 of 5 is running");
+        const base = forge.commit("main", "And more.\n", "MORE.md");
+        // The next round merges the older commit instead of the one it was
+        // given, which would lose what came after it.
+        planResolution("The sample, half merged.", {
+          first: `git merge --abort; git -c user.name=A -c user.email=a@a merge --no-commit ${older} || true`,
+        });
+        await world.tell();
+        await world.event("released", PULL);
+        expect(world.proposals()).toEqual([]);
+        expect(await world.event("finished", PULL)).toMatchObject({
+          state: "failed",
+          reason:
+            "The resolution undoes what the base branch changed in MORE.md",
+        });
+        await world.event("released", PULL, 2);
+        expect(forge.head(BRANCH)).toBe(first);
+
+        // The third does it right, and the owner sees what it changed.
+        planResolution("The other sample, and more.");
+        await world.tell();
+        const waiting = await world.waiting(PULL, "approval");
+        expect(waiting).toMatchObject({
+          title: "Merge main into #41 (round 3)",
+          body: "Did it.",
+          files: [{ change: "M", path: "README.md", merge: "conflict" }],
+        });
+        world.approve(waiting);
+        await world.event("released", PULL, 3);
+        expect(parents(world)).toEqual([first, base]);
+        expect(forge.show(`${BRANCH}:README.md`)).toBe(
+          "The other sample, and more.",
+        );
+        expect(forge.show(`${BRANCH}:MORE.md`)).toBe("And more.");
+        expect(forge.conflicts(BRANCH)).toBe(false);
+        expect(forge.pushes).toBe(2);
+
+        // A person pushes while the fourth waits for its approval.
+        forge.commit("main", "A third sample.\n", "README.md");
+        planResolution("The sample, outrun.");
+        await world.tell();
+        const outrun = await world.waiting(PULL, "approval");
+        const theirs = forge.commit(BRANCH, "By a person.\n", "THEIRS.md");
+        world.approve(outrun);
+        await world.event("released", PULL, 4);
+        expect(forge.head(BRANCH)).toBe(theirs);
+
+        // The owner stops the fifth, and there is no sixth.
+        planResolution("The sample, stopped.", { stays: true });
+        await world.tell();
+        await agentEvent(suite, "staying");
+        await world.control("stop", PULL);
+        await world.event("released", PULL, 5);
+        expect(forge.head(BRANCH)).toBe(theirs);
+        expect(world.attempts(PULL)).toHaveLength(5);
+        await world.control("release", PULL);
+        await world.tell();
+        await world.says("used its 5 repair rounds");
+        expect(forge.pushes).toBe(2);
+      });
+    });
+  },
+  SLOW,
+);
+
+test.skipIf(isSkipped)(
+  "resolve a conflict once when the Hub or the dispatcher is killed",
+  async () => {
+    await withPull(
+      async (world, serve) => {
+        const { forge } = world;
+        const kill = () => process.kill(world.mainPid(), "SIGKILL");
+        let second = "";
+        await serve(
+          async () => {
+            const first = forge.head(BRANCH);
+            // The host dies before its push, and the next round does the work.
+            const base = forge.commit("main", "Two samples.\n", "README.md");
+            planResolution("The sample, unsent.", { stays: true });
+            await world.tell();
+            await agentEvent(suite, "staying");
+            kill();
+            await world.event("released", PULL);
+            expect(forge.pushes).toBe(1);
+
+            // It dies when the push has arrived and nobody knows.
+            planResolution("Two samples, and more.");
+            forge.afterPush = () => void kill();
+            await world.tell();
+            await world.event("released", PULL, 2);
+            forge.afterPush = () => undefined;
+            expect(parents(world)).toEqual([first, base]);
+            expect(forge.pushes).toBe(2);
+            expect(world.effects(PULL)).toEqual([
+              "1 launch settled",
+              "2 launch settled",
+              "2 git.push confirmed-applied",
+            ]);
+
+            // The Hub dies while the next round works.
+            second = forge.head(BRANCH);
+            forge.commit("main", "Three samples.\n", "README.md");
+            planResolution("Three samples, and more.", { stays: true });
+            await world.tell();
+            await agentEvent(suite, "staying");
+          },
+          { crash: true },
+        );
+        signalIsolatedAgent(suite);
+        await world.event("ended", PULL, 2);
+        await serve(async () => {
+          await world.event("released", PULL, 3);
+          expect(started()).toBe(1);
+          expect(world.attempts(PULL).at(-1)).toBe("completed");
+          expect(world.attempts(PULL)).toHaveLength(3);
+          expect(parents(world)).toEqual([second, forge.head("main")]);
+          expect(forge.pushes).toBe(3);
+          expect(forge.pulls).toHaveLength(1);
+        });
+      },
+      { approval: false },
     );
   },
   SLOW,

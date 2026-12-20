@@ -15,7 +15,7 @@ import type {
 } from "./effects.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import { githubForge, type ShownPull } from "./forge.ts";
-import { gitRepository, MOVED as BRANCH_MOVED } from "./git.ts";
+import { BASE_MOVED, gitRepository, MOVED as BRANCH_MOVED } from "./git.ts";
 import { PublicationProblem, Unanswered } from "./problem.ts";
 import {
   digestOf,
@@ -266,8 +266,11 @@ export function createPublisher(options: PublisherOptions) {
   const roundTitle = (
     { attempt, round }: PublicationClaim,
     isReview: boolean,
+    baseBranch: string,
   ) =>
-    `${isReview ? "Answer the review" : "Repair the failed checks"} of #${round?.prNumber} (round ${attempt})`;
+    round?.merges
+      ? `Merge ${baseBranch} into #${round.prNumber} (round ${attempt})`
+      : `${isReview ? "Answer the review" : "Repair the failed checks"} of #${round?.prNumber} (round ${attempt})`;
 
   /** The replies of a round as they will be posted. */
   function repliesOf(
@@ -290,7 +293,7 @@ export function createPublisher(options: PublisherOptions) {
 
   async function prepareRound(
     { claim, proposal, files }: PublishRequest,
-    { prNumber, branch }: NonNullable<PublicationClaim["round"]>,
+    { prNumber, branch, merges }: NonNullable<PublicationClaim["round"]>,
     publication: Publication,
   ): Promise<Prepared> {
     const { repo, baseSha, workId, attempt } = claim;
@@ -300,12 +303,14 @@ export function createPublisher(options: PublisherOptions) {
     const baseBranch = await forge.defaultBranch();
     if (branch === baseBranch)
       throw person("The round's branch is the default branch");
-    await git.prepare(branch, baseSha, true);
+    if (merges) await git.prepare(baseBranch, merges, BASE_MOVED);
+    await git.prepare(branch, baseSha, BRANCH_MOVED);
     const preparedAtMs = now();
-    const title = roundTitle(claim, "threadOutcomes" in proposal);
+    const title = roundTitle(claim, "threadOutcomes" in proposal, baseBranch);
+    const merge = merges ? { merges } : {};
     const seconds = Math.floor(preparedAtMs / 1_000);
     const made = patch
-      ? await git.commit({ baseSha, patch, title, seconds })
+      ? await git.commit({ baseSha, patch, title, seconds, ...merge })
       : { sha: baseSha, files: [] };
     return publication.prepare({
       workId,
@@ -318,9 +323,9 @@ export function createPublisher(options: PublisherOptions) {
       commit: made.sha,
       ...(proposal.patchDigest ? { patchDigest: proposal.patchDigest } : {}),
       title,
-      body: "",
+      body: merges ? proposal.summary : "",
       files: made.files,
-      round: { prNumber, replies: repliesOf(claim, replies) },
+      round: { prNumber, replies: repliesOf(claim, replies), ...merge },
       preparedAtMs,
     });
   }
@@ -340,7 +345,7 @@ export function createPublisher(options: PublisherOptions) {
     const branch = attemptBranch(claim.workId, claim.attempt);
     if (branch === baseBranch)
       throw person("The attempt's branch is the default branch");
-    await git.prepare(baseBranch, baseSha, false);
+    await git.prepare(baseBranch, baseSha);
     const preparedAtMs = now();
     const made = await git.commit({
       baseSha,
@@ -483,11 +488,39 @@ export function createPublisher(options: PublisherOptions) {
     throw person("The issue changed while the attempt worked on it");
   }
 
+  /** Refuse the push of a conflict round unless it is one merge of exactly the
+   * two commits that the round was offered for. */
+  async function requireMerge({ repo, commit, baseSha, round }: Prepared) {
+    if (!round?.merges) return;
+    const parents = await places(repo).git.parents(commit);
+    if (parents.join() !== [baseSha, round.merges].join())
+      throw new PublicationProblem(
+        "failed",
+        "The commit does not merge the base branch into the pull request",
+      );
+  }
+
+  /** Whether the push is there already. Before it is sent, a conflict round
+   * ends here once the base moved on from the commit it merges. */
+  async function pushedOrDue(prepared: Prepared) {
+    const proof = await pushed(prepared);
+    const { repo, baseBranch, round } = prepared;
+    if (
+      !proof &&
+      round?.merges &&
+      (await places(repo).git.head(baseBranch)) !== round.merges
+    )
+      throw new PublicationProblem("failed", BASE_MOVED);
+    return proof;
+  }
+
   async function push(work: Work, prepared: Prepared, patchDigest: string) {
     const { request } = work;
     const { repo, branch, commit, baseSha, round } = prepared;
     const { git } = places(repo);
     const from = round ? baseSha : null;
+    let isSent = false;
+    await requireMerge(prepared);
     await carryOut(
       work,
       {
@@ -502,8 +535,9 @@ export function createPublisher(options: PublisherOptions) {
         },
       },
       `Pushing ${branch}`,
-      () => pushed(prepared),
+      () => (isSent ? pushed(prepared) : pushedOrDue(prepared)),
       async () => {
+        isSent = true;
         const result = await git.push(branch, from, commit);
         // Git sends a push again when the connection ends before the answer.
         // The second one is refused, because the first moved the branch.

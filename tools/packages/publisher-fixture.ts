@@ -371,6 +371,36 @@ export function publisherScratch() {
     claim,
     settings,
     propose,
+    /** A pull request whose README conflicts with the one on `main`, where
+     * another file came in beside it. */
+    conflict() {
+      const { git, commit, baseSha } = remote;
+      git("checkout", "--quiet", "-b", BRANCH);
+      const head = commit("README.md", "two\n");
+      git("checkout", "--quiet", "main");
+      commit("NOTES.md", "new\n");
+      const base = commit("README.md", "three\n");
+      git("push", "--quiet", "origin", "main", BRANCH);
+      return {
+        head,
+        base,
+        /** The round's result with these files, as a patch of the branch. */
+        resolved(files: Readonly<Record<string, string>>) {
+          git("checkout", "--quiet", "--detach", head);
+          for (const [path, text] of Object.entries(files))
+            writeFileSync(join(root, "clone", path), text);
+          git("add", "--all");
+          const patch = git("diff", "--cached", "--binary", head);
+          git("reset", "--quiet", "--hard", baseSha);
+          git("checkout", "--quiet", "main");
+          return patch;
+        },
+        claim: {
+          baseSha: head,
+          round: { prNumber: 41, branch: BRANCH, merges: base },
+        },
+      };
+    },
     /** The attempt changed `README.md` from one line to another. */
     patch: () => {
       writeFileSync(join(root, "clone", "README.md"), "two\n");

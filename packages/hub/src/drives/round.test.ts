@@ -80,6 +80,16 @@ const open: RoundFacts = {
   rounds: [],
 };
 const points = [{ id: "thread-1", revision: 2 }];
+/** Earlier rounds, each at its head and base. */
+const rounds = (
+  ...bound: readonly (readonly [headSha: string, baseSha?: string])[]
+) =>
+  bound.map(([headSha, baseSha]) => ({
+    task: baseSha ? ("conflict.resolve" as const) : ("ci.repair" as const),
+    headSha,
+    baseSha: baseSha ?? other,
+  }));
+const conflicting = readiness([], { mergeable: "CONFLICTING", points });
 
 const cases: [string, Partial<RoundFacts>, object][] = [
   [
@@ -175,20 +185,82 @@ const cases: [string, Partial<RoundFacts>, object][] = [
   ],
   [
     "the fifth round may start",
-    { rounds: ["1", "2", "3", "4"] },
+    { rounds: rounds(["1"], ["2"], ["3"], ["4"]) },
     { kind: "round" },
   ],
   [
     "the sixth may not",
-    { rounds: ["1", "2", "3", "4", "5"] },
+    { rounds: rounds(["1"], ["2"], ["3"], ["4"], ["5"]) },
     { kind: "person", reason: "round-limit" },
   ],
   [
     "two rounds in a row at this head were enough",
-    { rounds: [other, head, head] },
+    { rounds: rounds([other], [head], [head]) },
     { kind: "person", reason: "no-progress" },
   ],
-  ["one was not", { rounds: [head, other, head] }, { kind: "round" }],
+  [
+    "one was not",
+    { rounds: rounds([head], [other], [head]) },
+    { kind: "round" },
+  ],
+  [
+    "a conflict comes before the review and waits for no check",
+    { readiness: conflicting },
+    {
+      kind: "round",
+      round: {
+        task: "conflict.resolve",
+        headSha: head,
+        baseSha: other,
+        points: [],
+        checks: [],
+      },
+    },
+  ],
+  [
+    "a conflict that the forge has not confirmed asks for nothing",
+    { readiness: readiness([check("passed")], { mergeable: "UNKNOWN" }) },
+    { kind: "none" },
+  ],
+  [
+    "a conflict waits for the work that runs",
+    { readiness: conflicting, working: true },
+    { kind: "wait", reason: "working" },
+  ],
+  [
+    "and for an effect whose end nobody knows",
+    { readiness: conflicting, unsettled: true },
+    { kind: "wait", reason: "unsettled" },
+  ],
+  [
+    "a held pull request keeps its conflict",
+    { readiness: conflicting, held: true },
+    { kind: "none" },
+  ],
+  [
+    "two conflict rounds in a row at these two commits were enough",
+    { readiness: conflicting, rounds: rounds([head, other], [head, other]) },
+    { kind: "person", reason: "no-progress" },
+  ],
+  [
+    "one that the base overtook does not count as idle",
+    { readiness: conflicting, rounds: rounds([head, "1"], [head, other]) },
+    { kind: "round" },
+  ],
+  [
+    "but a base that keeps moving ends at the same limit",
+    {
+      readiness: conflicting,
+      rounds: rounds(
+        [head, "1"],
+        [head, "2"],
+        [head, "3"],
+        [head, "4"],
+        [head, "5"],
+      ),
+    },
+    { kind: "person", reason: "round-limit" },
+  ],
 ];
 
 for (const [name, facts, expected] of cases)
@@ -212,4 +284,15 @@ test("a repair is over once each of its checks passed by itself", () => {
       readiness([check("passed")]),
     ),
   ).toBe(false);
+});
+
+test("a conflict is over once the forge can merge the same commits", () => {
+  const decision = nextRound({ ...open, readiness: conflicting });
+  if (decision.kind !== "round") throw new TypeError("no round");
+  const { round } = decision;
+  expect(repairedItself(round, conflicting)).toBe(false);
+  expect(repairedItself(round, readiness([], { mergeable: "UNKNOWN" }))).toBe(
+    false,
+  );
+  expect(repairedItself(round, readiness([]))).toBe(true);
 });

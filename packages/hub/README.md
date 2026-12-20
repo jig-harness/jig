@@ -613,8 +613,9 @@ does.
 ## Repair the pull request
 
 Review comments and failed checks on a pull request that an attempt opened get
-a repair round: one more attempt, on the pull request itself. The Hub offers it
-to the host as soon as both are true:
+a repair round: one more attempt, on the pull request itself. So does
+[a conflict with the base branch](#resolve-a-conflict-with-the-base-branch). The
+Hub offers a round for comments and checks as soon as both are true:
 
 - An unresolved review thread, a change request or a required check that failed
   asks for it at the current head.
@@ -664,8 +665,42 @@ A thread that somebody wrote to meanwhile stays open. When a reply is refused,
 the attempt ends as `failed` and keeps what the agent proposed, as above.
 
 The host carries out rounds only for a branch that the publisher named, and the
-Hub offers them only while exactly one host is enrolled. It does not repair a
-conflict with the base branch.
+Hub offers them only while exactly one host is enrolled.
+
+### Resolve a conflict with the base branch
+
+Once GitHub says that the pull request conflicts with its base branch, the next
+round resolves that conflict and nothing else. It comes before review comments
+and waits for no check, because GitHub runs none on a pull request it cannot
+merge. While GitHub is still working out whether there is a conflict, the Hub
+offers no such round. It belongs to exactly the two commits that conflict.
+
+The harness starts the merge inside the agent's isolation and leaves the
+conflicts to the agent. The agent keeps what both sides intended, regenerates
+generated files with the repository's own command, and runs the checks that can
+run there. It reports what it is unsure of, and proposes nothing when a conflict
+needs a person's decision.
+
+The publisher makes the commit itself, as one merge of the base commit into the
+head of the pull request. It merges the same two commits again and compares. It
+publishes nothing when:
+
+- a conflict marker is left that neither side had;
+- a file without a conflict is back to what the pull request had, which would
+  undo work that is already on the base branch;
+- the branch or the base branch moved since. The Hub then reads the pull request
+  again. If the new base conflicts too, that is a new round, and if it does not,
+  none is needed.
+
+`proposals` shows what differs from Git's own merge. `merge` is `conflict` for a
+file that Git left in conflict, `outside` for any other file that the agent
+changed, and the change `=` means that Git's version was kept. `body` is what
+the agent says of its work. With approval off, nobody is shown this before the
+push.
+
+Conflict rounds count toward the limit of five, so a busy base branch cannot
+start agents without end. A round that a newer base overtook does not count
+toward the two in a row that left the head as it was.
 
 ## Let a viewer in
 

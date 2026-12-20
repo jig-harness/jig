@@ -144,15 +144,18 @@ export function roundState(db: Queries, workId: string, nowMs: number) {
     ),
     ...(readiness ? { readiness } : {}),
     answered: answeredPoints(db, workId),
-    rounds: rounds.map(({ round }) => round.headSha),
+    rounds: rounds.map(({ round }) => round),
   });
-  return { ref, rounds: rounds.length, decision };
+  const task = rounds.at(-1)?.round.task;
+  return { ref, rounds: rounds.length, decision, ...(task ? { task } : {}) };
 }
 
 export interface RoundView {
   /** How many rounds were started. */
   readonly rounds: number;
   readonly decision: RoundDecision;
+  /** What the newest of them does. */
+  readonly task?: DriveRound["task"];
 }
 
 /** Whether an offered round is still exactly the next one. */
@@ -172,9 +175,9 @@ export function roundStands(
 /**
  * Whether a round that has started may go on. It needs no fresh read: the push
  * itself is refused when the branch moved. It ends once a read shows a head
- * that is neither the round's nor its own push, a closed pull request, or that
- * the checks it repairs passed without it. New threads wait for the next round.
- */
+ * that is neither the round's nor its own push, a closed pull request, that
+ * the checks it repairs passed without it, or that the base moved on from the
+ * one it merges. New threads wait for the next round. */
 export function roundRuns(
   db: Queries,
   {
@@ -191,12 +194,16 @@ export function roundRuns(
   const item =
     ref && sourceItemOperations(db).sourceItem(ref.partition, ref.item);
   if (item?.state !== "open") return false;
-  if (item.headSha !== round.headSha)
+  const hasMoved =
+    item.headSha !== round.headSha ||
+    (round.task === "conflict.resolve" && item.baseSha !== round.baseSha);
+  // A push that is on its way runs to its end, whatever the base does.
+  if (hasMoved)
     return !!first(
       db,
       sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
         AND effect_kind='git.push' AND invocation IS NOT NULL
-        AND json_extract(target_body,'$.expectedNewHeadSha')=${item.headSha}`,
+        AND ${item.headSha} IN (${round.headSha},json_extract(target_body,'$.expectedNewHeadSha'))`,
     );
   const readiness = readinessFacts(db, item, 0, true);
   return !readiness || !repairedItself(round, readiness);

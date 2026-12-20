@@ -30,6 +30,16 @@ const FORMATS: Readonly<Record<string, string>> = {
     'JSON, { "updates": [{ "action": "assign" | "state-transition" | "label-set" | "comment" | "create-followup", ... }] }',
 };
 
+/** How a started merge is finished. */
+const MERGE_RULES = [
+  "The merge of the order's baseSha into its headSha is started in your checkout, and Git left its conflicts in the files. Finish it there. Don't abort it, start it again, rebase, or take one side whole where both changed something.",
+  "Keep what both sides intended. Read what each side changed since their common ancestor, and why, before you resolve a conflict. Change a file that Git merged by itself only when the merged result needs it.",
+  "Regenerate a generated file with the repository's own command instead of merging it by hand. If the command cannot run here, say so.",
+  "Run the checks of what both sides touch, as far as they run here.",
+  "The patch is the whole merge result against headSha, so it also holds what the base brought in. Leave no conflict marker and nothing unmerged in the index.",
+  "Name in the summary each file you changed that had no conflict, and everything you are not sure of. If a conflict needs a decision that neither side answers, hand over no patch: refuse with outside-scope, and name the file and the question.",
+];
+
 const bullets = (lines: readonly string[]): string =>
   lines.map((line) => `- ${line}`).join("\n");
 
@@ -87,6 +97,9 @@ ${bullets([
       ]
     : []),
   "Do not push, and do not open, change or comment on a pull request or an issue. You hold no credential for it, and another program publishes what you propose after checking it.",
+  ...(order.kind === "conflict.resolve" && places.isIsolated === true
+    ? MERGE_RULES
+    : []),
   ...(order.kind === "review.respond"
     ? [
         "When the evidence also lists failedChecks, repair them in the same patch. Reply to every thread you settle, and say in the reply what you changed or why you changed nothing.",

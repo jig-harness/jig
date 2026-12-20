@@ -12,6 +12,7 @@ import {
 import { join } from "node:path";
 import type {
   CiProposedReply,
+  ConflictProposedReply,
   PickupProposedReply,
   ReviewProposedReply,
 } from "@jig/protocol/contract";
@@ -20,6 +21,7 @@ import { PublicationProblem } from "./problem.ts";
 
 export type Proposal = (
   | PickupProposedReply
+  | ConflictProposedReply
   | ReviewProposedReply
   | CiProposedReply
 )["payload"];
@@ -28,6 +30,8 @@ export type Proposal = (
 export interface RoundClaim {
   readonly prNumber: number;
   readonly branch: string;
+  /** The commit of the base branch that a conflict round merges into it. */
+  readonly merges?: string;
 }
 
 /** What the hub granted, as this host recorded it. */

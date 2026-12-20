@@ -655,6 +655,8 @@ jobs:
             "do nothing twice when the Hub, the dispatcher or the harness is killed" \
             "answer a review and repair the checks, one bounded round after the other" \
             "repair a pull request once when the Hub or the dispatcher is killed" \
+            "resolve a conflict with the base in one merge commit, and never an outdated one" \
+            "resolve a conflict once when the Hub or the dispatcher is killed" \
             "readiness follows the tip of the base branch" \
             "a check that is not required withholds nothing" \
             "a head moving between pages retires the earlier readiness" \

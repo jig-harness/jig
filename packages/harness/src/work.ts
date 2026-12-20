@@ -82,7 +82,11 @@ function launch(
     timeoutSeconds: remainingSec,
   });
   return startAgent({
-    ...(isolation?.enter(tool.program, args) ?? {
+    ...(isolation?.enter(
+      tool.program,
+      args,
+      order.kind === "conflict.resolve" ? order.payload.baseSha : undefined,
+    ) ?? {
       program: tool.program,
       args,
     }),

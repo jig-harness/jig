@@ -33,6 +33,8 @@ export interface PreparedReply {
 export interface PreparedRound {
   readonly prNumber: number;
   readonly replies: readonly PreparedReply[];
+  /** The second parent that the commit must have. */
+  readonly merges?: string;
 }
 
 export interface Prepared {
@@ -50,7 +52,10 @@ export interface Prepared {
   /** Absent when a round only replies. The commit is then the old head. */
   readonly patchDigest?: string;
   readonly title: string;
+  /** The text of the pull request. Of a conflict round it is what the agent
+   * says of its work, for whoever approves it. */
   readonly body: string;
+  /** Of a conflict round: what differs from Git's own merge. */
   readonly files: readonly ChangedFile[];
   readonly round?: PreparedRound;
   readonly preparedAtMs: number;

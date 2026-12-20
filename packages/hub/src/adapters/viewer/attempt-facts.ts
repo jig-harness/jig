@@ -13,10 +13,15 @@ const SHORT_CODE = /^[a-z][a-z0-9:-]{0,63}$/;
 const DISPATCHER = "bun --no-env-file --no-install main.js";
 
 /** What a person calls the newest attempt: on a pull request it is a round. */
-const nameOf = ({ item, attempt }: WorkItem) =>
-  item.kind === "pull"
-    ? `repair round ${attempt?.number}`
-    : `attempt ${attempt?.number}`;
+const nameOf = (work: WorkItem) => {
+  const { item, attempt } = work;
+  if (item.kind !== "pull") return `attempt ${attempt?.number}`;
+  return resolvesConflict(work)
+    ? `round ${attempt?.number} (resolving a conflict)`
+    : `repair round ${attempt?.number}`;
+};
+const resolvesConflict = ({ repair }: WorkItem) =>
+  repair?.task === "conflict.resolve";
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 const ROUND_WAITS: Record<
@@ -165,7 +170,7 @@ export function attemptText(
   if (result.length) return result;
   const running =
     work.item.kind === "pull"
-      ? `Repairing: round ${number} of ${MAX_ROUNDS} is running`
+      ? `${resolvesConflict(work) ? "Resolving a conflict" : "Repairing"}: round ${number} of ${MAX_ROUNDS} is running`
       : `Attempt ${number} is running`;
   return [hostVisible ? `${running}; its lease ends${lease}.` : `${running}.`];
 }

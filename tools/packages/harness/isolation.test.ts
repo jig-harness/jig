@@ -537,6 +537,43 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     },
   );
 
+  test("starts the merge that a conflict order asks for, in its own copy only", async () => {
+    const { main, linked } = repository("merge");
+    writeFileSync(join(main, "a.txt"), "theirs\n");
+    writeFileSync(join(main, "b.txt"), "theirs\n");
+    git(main, ["add", "."]);
+    git(main, ["commit", "-q", "-m", "theirs"]);
+    writeFileSync(join(linked, "a.txt"), "ours\n");
+    git(linked, ["commit", "-q", "-a", "-m", "ours"]);
+    const [theirs, ours] = [main, linked].map((at) =>
+      git(at, ["rev-parse", "HEAD"]),
+    );
+    const merging = async (commit: string | undefined) => {
+      const { isolation, env } = await built(linked);
+      try {
+        const script =
+          "git rev-parse HEAD MERGE_HEAD; cat a.txt; git status --porcelain";
+        return await run(
+          isolation.enter("/bin/sh", ["-c", script], commit),
+          env,
+        );
+      } finally {
+        isolation.end();
+      }
+    };
+    const missing = await merging("f".repeat(40));
+    expectSpawnExit(missing, 1, "a merge of a commit that is not there");
+    expect(missing.stderr).toContain("did not start: ");
+    expect(missing.stdout).toBe("");
+    const ran = await merging(theirs);
+    expectSpawnExit(ran, 0, "the started merge");
+    expect(ran.stdout).toBe(
+      `${ours}\n${theirs}\n<<<<<<< HEAD\nours\n||||||| ${git(main, ["merge-base", "main", "jig/one"]).slice(0, 7)}\none\n=======\ntheirs\n>>>>>>> ${theirs}\nUU a.txt\nA  b.txt\n`,
+    );
+    const gitDir = git(linked, ["rev-parse", "--absolute-git-dir"]);
+    expect(existsSync(join(gitDir, "MERGE_HEAD"))).toBe(false);
+  });
+
   test("is not built from a repository file that leads elsewhere", async () => {
     const { main, linked } = repository("leads-elsewhere");
     symlinkSync(join(main, ".git/config"), join(main, ".git/shallow"));

@@ -174,7 +174,13 @@ export function workItemOperations(db: Queries, now: () => number) {
       changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
       ...(judgment ? { pullJudgment: judgment } : {}),
       ...(repair
-        ? { repair: { rounds: repair.rounds, decision: repair.decision } }
+        ? {
+            repair: {
+              rounds: repair.rounds,
+              decision: repair.decision,
+              ...(repair.task ? { task: repair.task } : {}),
+            },
+          }
         : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),

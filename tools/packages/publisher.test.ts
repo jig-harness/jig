@@ -399,6 +399,142 @@ test("a round whose reply is refused has not done its work", async () => {
   expect(host.effects.handOvers).toEqual(["forge.write"]);
 });
 
+const BOTH = { "README.md": "two and three\n", "NOTES.md": "new\n" };
+
+test("a conflict round pushes one merge of both commits, and shows what it changed", async () => {
+  await using host = publisherScratch();
+  const { head, base, resolved, claim } = host.conflict();
+  const patch = resolved({ ...BOTH, "NOTES.md": "newer\n" });
+  let shown: { id: string; inspect: string } | undefined;
+  host.onWait(() => {
+    expect(host.remote.show("rev-parse", BRANCH)).toBe(head);
+    const listed = host.cli("proposals");
+    shown = JSON.parse(listed.stdout);
+    expect(shown).toMatchObject({
+      title: "Merge main into #41 (round 1)",
+      body: "Changed one line",
+      files: [
+        { change: "M", path: "NOTES.md", merge: "outside" },
+        { change: "M", path: "README.md", merge: "conflict" },
+      ],
+    });
+    assert(shown);
+    // What Git would have done by itself is not what a person has to look at.
+    const { stdout } = Bun.spawnSync(["sh", "-c", shown.inspect]);
+    expect(stdout.toString()).toContain("+newer");
+    expect(stdout.toString()).toContain("+two and three");
+    expectSpawnExit(host.cli("approve", shown.id), 0);
+  });
+  expect(
+    await host.start().publish(host.request(host.propose(patch), claim)),
+  ).toEqual(published);
+  expect(host.remote.show("show", "-s", "--format=%P", BRANCH)).toBe(
+    `${head} ${base}`,
+  );
+  expect(host.remote.show("show", `${BRANCH}:README.md`)).toBe("two and three");
+  expect(host.effects.handOvers).toEqual(["git.push"]);
+});
+
+const MARKED = "<<<<<<< HEAD\ntwo\n=======\nthree\n>>>>>>> main\n";
+test.each([
+  [{ ...BOTH, "README.md": MARKED }, "A conflict marker is left in README.md"],
+  [
+    { "README.md": "two and three\n" },
+    "The resolution undoes what the base branch changed in NOTES.md",
+  ],
+])("a resolution %j is not published", async (files, reason) => {
+  await using host = publisherScratch();
+  const { head, resolved, claim } = host.conflict();
+  const proposal = host.propose(resolved(files));
+  expect(
+    await host.start(trusting).publish(host.request(proposal, claim)),
+  ).toEqual({ state: "failed", reason });
+  expect(host.remote.show("rev-parse", BRANCH)).toBe(head);
+  expect(host.effects.handOvers).toEqual([]);
+});
+
+test("a marker that a side has on purpose is no conflict left", async () => {
+  await using host = publisherScratch();
+  host.remote.commit("SAMPLE.md", MARKED);
+  const { resolved, claim } = host.conflict();
+  const patch = resolved({ ...BOTH, "SAMPLE.md": MARKED });
+  expect(
+    await host
+      .start(trusting)
+      .publish(host.request(host.propose(patch), claim)),
+  ).toEqual(published);
+});
+
+test.each([
+  [
+    "the base moves",
+    (host: PublisherScratch) => {
+      host.remote.commit("LATER.md", "later\n");
+      host.remote.git("push", "--quiet", "origin", "main");
+    },
+    "The base branch moved while the round resolved its conflict",
+  ],
+  [
+    "the branch moves",
+    ({ remote }: PublisherScratch) => {
+      remote.git("checkout", "--quiet", BRANCH);
+      remote.commit("THEIRS.md", "theirs\n");
+      remote.git("push", "--quiet", "origin", BRANCH);
+    },
+    "The pull request's branch moved while the round worked on it",
+  ],
+  [
+    "its commit has another second parent",
+    ({ state, remote }: PublisherScratch) => {
+      const [found] = openPublications(join(state, "publisher")).waiting();
+      const copy = new Bun.Glob("publisher/repositories/*").scanSync({
+        cwd: state,
+        onlyFiles: false,
+      });
+      for (const directory of copy)
+        expectSpawnExit(
+          Bun.spawnSync([
+            ...["git", `--git-dir=${join(state, directory)}`, "replace"],
+            ...["--graft", found?.prepared.commit ?? ""],
+            ...[found?.prepared.baseSha ?? "", remote.baseSha],
+          ]),
+          0,
+        );
+    },
+    "The commit does not merge the base branch into the pull request",
+  ],
+])("an approved merge is not pushed once %s", async (_name, change, reason) => {
+  await using host = publisherScratch();
+  const { resolved, claim } = host.conflict();
+  const proposal = host.propose(resolved(BOTH));
+  let before = "";
+  host.onWait((count) => {
+    if (count > 1) return;
+    change(host);
+    before = host.remote.show("rev-parse", BRANCH);
+    const { id } = JSON.parse(host.cli("proposals").stdout);
+    expectSpawnExit(host.cli("approve", id), 0);
+  });
+  expect(await host.start().publish(host.request(proposal, claim))).toEqual({
+    state: "failed",
+    reason,
+  });
+  expect(host.remote.show("rev-parse", BRANCH)).toBe(before);
+});
+
+test("a merge that arrived is not sent again, also when the base moved since", async () => {
+  await using host = publisherScratch();
+  const { resolved, claim } = host.conflict();
+  const request = host.request(host.propose(resolved(BOTH)), claim);
+  host.effects.killAfter = "git.push";
+  await expect(host.start(trusting).publish(request)).rejects.toThrow(Killed);
+  host.remote.commit("LATER.md", "later\n");
+  host.remote.git("push", "--quiet", "origin", "main");
+  host.effects.killAfter = undefined;
+  expect(await host.start(trusting).publish(request)).toEqual(published);
+  expect(host.effects.handOvers).toEqual(["git.push"]);
+});
+
 test("a push that git sent twice, because its answer was lost, counts once", async () => {
   await using host = publisherScratch();
   host.receivesTwice();
@@ -669,9 +805,9 @@ test("the token goes to the remote alone, and to no address it redirects to", as
     },
     () => TOKEN,
   );
-  await expect(
-    repository.prepare("main", host.remote.baseSha, false),
-  ).rejects.toThrow("could not be fetched");
+  await expect(repository.prepare("main", host.remote.baseSha)).rejects.toThrow(
+    "could not be fetched",
+  );
   const basic = Buffer.from(`x-access-token:${TOKEN}`).toString("base64");
   expect(seen).toEqual([`remote Basic ${basic}`]);
 });

@@ -16,6 +16,11 @@ const BASE = "refs/jig/base";
 /** Why a round publishes nothing once somebody else pushed. */
 export const MOVED =
   "The pull request's branch moved while the round worked on it";
+/** And once there is another commit to merge. */
+export const BASE_MOVED =
+  "The base branch moved while the round resolved its conflict";
+/** The lines by which Git marks a conflict in a file. */
+const MARKER = "^(<{7}|[|]{7}|={7}|>{7})([[:space:]]|$)";
 const SHA = /^[0-9a-f]{40}$/;
 
 interface Ended {
@@ -29,11 +34,16 @@ export interface CommitInput {
   readonly title: string;
   /** Fixed for a publication, so a repeated build is the same commit. */
   readonly seconds: number;
+  /** The commit that the new one merges, as its second parent. */
+  readonly merges?: string;
 }
 
 export interface ChangedFile {
   readonly change: string;
   readonly path: string;
+  /** Of a merge: whether Git left a conflict in the file, or merged it by
+   * itself and the agent changed the outcome. */
+  readonly merge?: "conflict" | "outside";
 }
 
 export type Pushed =
@@ -114,13 +124,109 @@ export function gitRepository(
     );
   }
 
+  /** How two trees differ, by file. */
+  async function changes(from: string, to: string): Promise<ChangedFile[]> {
+    const listed = await done([
+      "diff-tree",
+      "-r",
+      "-z",
+      "--no-renames",
+      "--name-status",
+      from,
+      to,
+    ]);
+    const fields = listed.split("\0").filter(Boolean);
+    const files: ChangedFile[] = [];
+    for (let at = 0; at + 1 < fields.length; at += 2)
+      files.push({ change: fields[at] ?? "", path: fields[at + 1] ?? "" });
+    return files;
+  }
+
+  /** The conflict markers in the files of a tree, each with its path. */
+  async function markers(tree: string): Promise<readonly string[]> {
+    const { code, stdout } = await git([
+      ...["grep", "-I", "-z", "--full-name", "-E", "-e", MARKER, tree],
+    ]);
+    if (code > 1)
+      throw new PublicationProblem(
+        "person",
+        "This host's git could not look for conflict markers",
+      );
+    return stdout
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => line.slice(tree.length + 1));
+  }
+
+  /**
+   * What a resolution changes beside Git's own merge of the two commits, which
+   * this host makes again. Refuses one that still has conflict markers, or
+   * that puts a file without a conflict back to what the branch had: that
+   * would undo work that is on the base already.
+   */
+  async function resolution(
+    head: string,
+    base: string,
+    tree: string,
+  ): Promise<ChangedFile[]> {
+    const merged = await git([
+      `--attr-source=${head}`,
+      ...["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z"],
+      ...[head, base],
+    ]);
+    const [own, ...paths] = merged.stdout.split("\0").filter(Boolean);
+    if (merged.code > 1 || !own || !SHA.test(own))
+      throw new PublicationProblem(
+        "person",
+        "This host's git could not merge the base branch itself",
+      );
+    const before = new Set([
+      ...(await markers(head)),
+      ...(await markers(base)),
+    ]);
+    const left = (await markers(tree)).find((line) => !before.has(line));
+    if (left !== undefined)
+      throw new PublicationProblem(
+        "failed",
+        `A conflict marker is left in ${left.split("\0")[0]}`,
+      );
+    const conflicts = new Set(paths);
+    const changed = await changes(own, tree);
+    const sinceHead = new Set(
+      (await changes(head, tree)).map(({ path }) => path),
+    );
+    const undone = changed.find(
+      ({ path }) => !conflicts.has(path) && !sinceHead.has(path),
+    );
+    if (undone)
+      throw new PublicationProblem(
+        "failed",
+        `The resolution undoes what the base branch changed in ${undone.path}`,
+      );
+    const isChanged = new Set(changed.map(({ path }) => path));
+    return [
+      // Git's own version of a file in conflict was kept, such as one that
+      // only one side deleted.
+      ...paths
+        .filter((path) => !isChanged.has(path))
+        .map((path) => ({ change: "=", path, merge: "conflict" as const })),
+      ...changed.map((file) => ({
+        ...file,
+        merge: conflicts.has(file.path)
+          ? ("conflict" as const)
+          : ("outside" as const),
+      })),
+    ];
+  }
+
   return {
     /** Fetch the branch the attempt started from, and refuse a commit that it
-     * does not contain or, for a round, that it has moved on from. */
+     * does not contain. A round names why it ends when the branch is not at
+     * exactly this commit any more. */
     async prepare(
       baseBranch: string,
       baseSha: string,
-      isRound: boolean,
+      moved?: string,
     ): Promise<void> {
       mkdirSync(directory, { recursive: true, mode: 0o700 });
       await done(["init", "--quiet", "--bare", directory]);
@@ -140,9 +246,9 @@ export function gitRepository(
       ]);
       if (fetched.code !== 0)
         throw new Unanswered("The base branch could not be fetched");
-      if (isRound) {
+      if (moved !== undefined) {
         if ((await done(["rev-parse", BASE])) !== baseSha)
-          throw new PublicationProblem("failed", MOVED);
+          throw new PublicationProblem("failed", moved);
         return;
       }
       const within = await git(["merge-base", "--is-ancestor", baseSha, BASE]);
@@ -155,7 +261,7 @@ export function gitRepository(
 
     /** Make the patch one commit on the base. Its index is its own, so no
      * working tree is ever written. */
-    async commit({ baseSha, patch, title, seconds }: CommitInput) {
+    async commit({ baseSha, patch, title, seconds, merges }: CommitInput) {
       const scratch = mkdtempSync(join(directory, "commit-"));
       try {
         const file = join(scratch, "patch");
@@ -172,24 +278,18 @@ export function gitRepository(
             "The patch does not apply to the commit the attempt started from",
           );
         const tree = await done(["write-tree"], index);
-        const listed = await done([
-          "diff-tree",
-          "-r",
-          "-z",
-          "--no-renames",
-          "--name-status",
-          baseSha,
-          tree,
-        ]);
-        const fields = listed.split("\0").filter(Boolean);
-        const files: ChangedFile[] = [];
-        for (let at = 0; at + 1 < fields.length; at += 2)
-          files.push({ change: fields[at] ?? "", path: fields[at + 1] ?? "" });
-        if (files.length === 0)
+        const files = merges
+          ? await resolution(baseSha, merges, tree)
+          : await changes(baseSha, tree);
+        if (files.length === 0 && !merges)
           throw new PublicationProblem("failed", "The patch changes nothing");
         const date = `@${seconds} +0000`;
         const sha = await done(
-          ["commit-tree", tree, "-p", baseSha, "-m", title],
+          [
+            ...["commit-tree", tree, "-p", baseSha],
+            ...(merges ? ["-p", merges] : []),
+            ...["-m", title],
+          ],
           {
             GIT_AUTHOR_NAME: name,
             GIT_AUTHOR_EMAIL: email,
@@ -203,6 +303,12 @@ export function gitRepository(
       } finally {
         rmSync(scratch, { recursive: true, force: true });
       }
+    },
+
+    /** The parents of a commit of this copy, in their order. */
+    async parents(sha: string): Promise<readonly string[]> {
+      const line = await done(["rev-list", "--parents", "-n", "1", sha]);
+      return line.split(" ").slice(1);
     },
 
     /** The commit a remote branch is at, or undefined when there is none. */

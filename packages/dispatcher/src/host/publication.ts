@@ -33,12 +33,16 @@ function claimOf({ offer, grant }: Finished) {
   };
   if (target.targetKind === "pickup")
     return { ...claim, baseSha: target.baseSha };
-  const round = roundOf(offer)?.target;
+  const { kind, target: pull } = roundOf(offer) ?? {};
   return (
-    round && {
+    pull && {
       ...claim,
-      baseSha: round.headSha,
-      round: { prNumber: round.prNumber, branch: round.branch },
+      baseSha: pull.headSha,
+      round: {
+        prNumber: pull.prNumber,
+        branch: pull.branch,
+        ...(kind === "conflict.resolve" ? { merges: pull.baseSha } : {}),
+      },
     }
   );
 }
