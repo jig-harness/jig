@@ -4,12 +4,15 @@
 // limit that ends an order is told apart from work that failed.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
+  readFileSync,
   renameSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { request } from "node:http";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
@@ -381,6 +384,15 @@ describe.skipIf(skipsIsolation("codex"))("a managed Codex", () => {
       state: "credential-revoked",
     });
     expect(await limits("claude-code")).toMatchObject({ state: "unknown" });
+    const asInstalled = readFileSync(program());
+    try {
+      appendFileSync(program(), "changed");
+      const changed = await limits("codex");
+      expect(changed).toMatchObject({ state: "unknown" });
+      expect(changed.reason).toContain("changed after the install");
+    } finally {
+      writeFileSync(program(), asInstalled);
+    }
   });
 
   test("has a way to its model and to nothing else", async () => {
@@ -390,11 +402,22 @@ describe.skipIf(skipsIsolation("codex"))("a managed Codex", () => {
     if (!url.ok) throw new Error(url.reason);
     const way = await openCodexGateway(socket, url.value, access);
     if (!way.ok) throw new Error(way.reason);
+    // Not with fetch, which would tidy a path up before it sends it.
     const ask = (path: string, method: string) =>
-      fetch(`http://model${path}`, {
-        ...{ method, unix: socket },
-        headers: { "session-id": "s", "x-forwarded-host": "elsewhere" },
-      });
+      new Promise<{ readonly status: number | undefined }>(
+        (resolve, reject) => {
+          const headers = {
+            "session-id": "s",
+            "x-forwarded-host": "elsewhere",
+          };
+          request({ socketPath: socket, path, method, headers }, (answer) => {
+            answer.resume();
+            answer.once("end", () => resolve({ status: answer.statusCode }));
+          })
+            .once("error", reject)
+            .end();
+        },
+      );
     try {
       suite.model.asked.length = 0;
       for (const [path, method] of [

@@ -2,7 +2,7 @@
 // for a runner, so that no attempt is spent on an account that cannot answer.
 // One JSON line, exit 0 whatever the state; it starts no agent.
 import { lookAtCodex } from "./codex-sign-in.ts";
-import { type Installed, programProblem } from "./installed.ts";
+import { type Installed, toolSetDrift } from "./installed.ts";
 import { errorName } from "./refusal.ts";
 
 const SCHEMA = "jig-runner-limits/v1";
@@ -23,7 +23,8 @@ async function limitsOf(
   const tool = installed.record.tools.find((one) => one.id === id);
   if (tool === undefined)
     return { state: "unknown", reason: "codex is not installed here" };
-  const drift = programProblem(tool.program, tool.id);
+  // Only the program the install pinned may open the sign-in.
+  const drift = toolSetDrift(installed.manifest, tool);
   if (drift !== undefined) return { state: "unknown", reason: drift.reason };
   try {
     const look = await lookAtCodex(tool.program, env);
