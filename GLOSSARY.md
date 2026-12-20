@@ -3998,7 +3998,15 @@ make, use the entry's term instead.
 - **Chat bridge** — the one process that turns a person's click or command
   in a team's chat into one request to a station. It runs inside the *hub* or
   on a host that is not enrolled, connects out to the chat tool and listens
-  on no socket ([design/chat.md](design/chat.md)).
+  on no socket ([design/chat.md](design/chat.md)). The Hub's Slack bridge
+  uses [Socket Mode](#socket-mode) and looks up the caller's [chat-link](#chat-link).
+- <a id="socket-mode"></a>**Socket Mode** — the Slack connection mode in
+  which an app uses `apps.connections.open` to open an outbound WebSocket
+  and receive events and interactive actions without a listening endpoint.
+- <a id="chat-link"></a>**Chat-link** — a record in the Hub's
+  `event_record` directory family that links a Slack workspace user to a
+  verified forge login and a Hub principal. It records when the link
+  started and when it was revoked, if applicable.
 - **Device grant** — how a host enrolls in a *hub*: the host prints a short
   code, a person who administers the hub approves it, and the host receives a
   credential of its own, bound to the repositories and queues that person
