@@ -34,9 +34,14 @@ import {
 
 const root = join(import.meta.dirname, "..", "..");
 const SLOW = 240_000;
-const CONSUMERS = ["harness", "hub", "app", "dispatcher", "integration"].map(
-  (n) => `@jig/${n}`,
-);
+const CONSUMERS = [
+  "harness",
+  "hub",
+  "app",
+  "dispatcher",
+  "front",
+  "integration",
+].map((n) => `@jig/${n}`);
 
 let scratch: string;
 let first: string;
@@ -106,7 +111,7 @@ describe.skipIf(
       expect(hits("build")).toEqual(
         [...CONSUMERS].sort().map((n) => `${n}#build`),
       );
-      expect(hits("typecheck").length).toBe(6);
+      expect(hits("typecheck").length).toBe(7);
       expect(artifactBytes(first)).toEqual(clean);
       expect(await reconcileDisk(first)).toEqual([]);
       // A second directory has its own cache: every cacheable task runs.

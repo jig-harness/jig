@@ -38,6 +38,7 @@ export class WorkActions {
     const offered =
       row !== undefined &&
       subject !== undefined &&
+      state.view?.listed === undefined &&
       (isDispatchable(row) || this.#writes.outcome(subject) !== undefined);
     this.#dispatch.update(
       offered
