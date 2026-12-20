@@ -2820,13 +2820,20 @@ make, use the entry's term instead.
   `Added`, `Removed` and `Fixed`, and every entry one line with a reference
   to the change and its authors (which a project with one contributor may
   leave out).
-- **Ruleset** — GitHub's set of rules for a branch or tag (a pull request
+- <a id="ruleset"></a>**Ruleset** — GitHub's set of rules for a branch or tag (a pull request
   required, checks that must pass, no force pushes), with a list of
   *bypass actors*: the people, teams or apps allowed past the rules. The
   older branch protection grants its exceptions one rule at a time (who may
   push, who may skip the required pull request); a ruleset's bypass actor
   passes every rule in that ruleset, so rules an actor must not pass go in a
   ruleset that does not name it.
+- <a id="ruleset-attestation"></a>**Ruleset attestation** — an operator's
+  recorded statement that nobody may bypass a GitHub *ruleset*: the ruleset's
+  number and the time of its last edit, written down after reading its bypass
+  list with a credential that may edit it. GitHub hides that list from every
+  other credential, so a reader of a [source binding](#source-binding)
+  registry relies on the attestation instead. It stops counting once the
+  ruleset shows a later edit. See [the GitHub registry](packages/hub/src/core/source-bindings/README.md#who-may-bypass-the-ruleset).
 - **GitHub App** — an identity an organization creates for automation, with
   only the permissions it is given and on only the repositories it is
   installed on. A workflow mints a token for it that lasts an hour, so no
@@ -3010,7 +3017,7 @@ make, use the entry's term instead.
   [plugin/EXTENDING.md](plugin/EXTENDING.md#issue-tracker) lists what
   still assumes Linear. Adapters for Linear, GitHub
   Issues and Jira are built.
-- **Governed transport** — the one module through which Jig's code calls
+- <a id="governed-transport"></a>**Governed transport** — the one module through which Jig's code calls
   one outside system: a *forge*, an issue tracker, a reflection store. It
   reuses an answer it holds before it sends, asks the machine's *budget
   record*, bounds what one call can cost (a deadline, a page size on every
@@ -3149,6 +3156,42 @@ make, use the entry's term instead.
   skills' harness-neutral wording is planned. Not the *session
   runtime*, which says where a session runs and not which program runs in
   it.
+
+<a id="standalone-harness"></a>
+
+- **Standalone harness** — the `jig` program installed once on a machine,
+  apart from the *plugin* and with its own releases, to carry out work orders
+  for the *dispatcher* and, in later releases, the local work of the skills.
+  It needs no *marketplace*, dispatcher or hub. The plugin's launcher starts
+  it only after checking it against the *installation record*. No release is
+  published yet. Not the *agent harness*, which runs the model
+  ([how it is found and checked](plugin/README.md#the-standalone-harness)).
+
+<a id="release-manifest"></a>
+
+- **Release manifest** — the signed file that says what one tested release
+  consists of: the *digest* of the *standalone harness* for each platform, the
+  operations it offers, and the one *plugin* version each agent tool was tested
+  with. The signature proves who released it and that nothing in it changed
+  since. Unrelated to a *workspace manifest* or a plugin's own manifest
+  ([its form](plugin/RECORDS.md#the-standalone-harness-installation)).
+
+<a id="installation-record"></a>
+
+- **Installation record** — the file the *standalone harness*'s installer
+  leaves in the user's own folder after checking a *release manifest*'s
+  signature. It says where the harness, the manifest, the agent tools and Git
+  are, and which *digests* the harness and the manifest must have. A start
+  that does not match it is refused
+  ([its form](plugin/RECORDS.md#the-standalone-harness-installation)).
+
+<a id="spki-der"></a>
+
+- **SPKI DER (SubjectPublicKeyInfo in the Distinguished Encoding Rules)** —
+  the standard binary form of a public key: its algorithm, then the key. The
+  *installation record* keeps the release key in it, written as base64. A PEM
+  file (`-----BEGIN PUBLIC KEY-----`) holds the same bytes between its first
+  and last lines.
 - **Spend cap** — the amount of money per day against which the
   *dispatcher* admits a *provider account*'s launches, with an optional
   ceiling for one run. A launch the day's remaining amount does not cover
@@ -3217,7 +3260,9 @@ make, use the entry's term instead.
   runs. Jig's assigns the issue to whoever opened it, saves the whole
   issue to a file the agent reads, chooses the repository from the issue's
   label and opens a workspace for the agent through a *workspace provider*.
-  It left with the `hub-1.0` cutover and lives on `main`.
+  It left with the `hub-1.0` cutover and lives on `main`. Not the
+  plugin's launchers, which start the `jig` command with its scheduled jobs
+  and the *standalone harness*.
 - **Workspace runtime** — the app or terminal tool that creates an agent's
   workspace, usually a git *worktree*, and runs the agent session in it.
   Jig's practices name none; its tooling targets Herdr first and also
@@ -3796,7 +3841,7 @@ make, use the entry's term instead.
   deprovisioning from an enterprise directory.
 - **Ed25519** — a public-key signature system. The hub signs its replies with
   its private key and hosts pin and verify its public-key fingerprint at
-  enrollment.
+  enrollment. A *release manifest* is signed with such a key too.
 - **Server-sent events** — a one-way stream of messages from a server to a
   client over one held web request. The hub may offer it as one transport for
   the *change feed*.
@@ -3825,6 +3870,19 @@ make, use the entry's term instead.
   directory have separate partitions. The [hosted proposal](design/hub-data.md#storage-and-retention)
   keeps all coordinated work for one instance in a shared work partition.
   Each operation runs in one partition, even if several share a database.
+- <a id="copied-snapshot-rows"></a>**Copied snapshot rows** — one way a
+  *hub* keeps a published snapshot stable: when a snapshot is published, the
+  read model joins the relational tables scope-first and copies each
+  authorized row body into `query_row`, and later pages read only that table.
+  The [storage design](design/hub-storage/README.md#choosing-a-snapshot-representation)
+  keeps it as the default over [pinned immutable versions](#pinned-immutable-versions).
+- <a id="pinned-immutable-versions"></a>**Pinned immutable versions** — the
+  other way: a snapshot stores the sort key, the row's identifier and its
+  version, and
+  a change writes a version row (typed sort keys and the body, version = work
+  sequence) that stays until the last snapshot pointing at it expires. The
+  [storage design](design/hub-storage/README.md#choosing-a-snapshot-representation)
+  compares it with [copied snapshot rows](#copied-snapshot-rows).
 - **In-flight read** — the row that lets one unit of the *hub*'s work at a
   time read a target (a pull request, an issue) through from its source: a
   unit takes it before reading, with a deadline 30 seconds away, and

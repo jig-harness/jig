@@ -92,12 +92,35 @@ export const ALLOWED_MODULES = new Set([
   "zlib",
 ]);
 
+/** What one package may import besides the modules allowed to every one, and why. */
+interface ExtraModules {
+  readonly modules: readonly string[];
+  readonly reason: string;
+}
+
+/** The packages that may import more, by the name in their artifact's manifest. */
+export const EXTRA_MODULES: ReadonlyMap<string, ExtraModules> = new Map([
+  [
+    "@jig/harness",
+    {
+      modules: ["child_process"],
+      reason:
+        "the local harness starts the agent tools, git and gh that its installation record names by absolute path",
+    },
+  ],
+]);
+
 /** The module without a `node:` prefix. */
 const moduleName = (specifier: string): string =>
   specifier.startsWith("node:") ? specifier.slice(5) : specifier;
 
-const isAllowed = (specifier: string): boolean =>
-  ALLOWED_MODULES.has(moduleName(specifier));
+/** The modules the package of this name may import. */
+const modulesFor = (name: string | undefined): ReadonlySet<string> =>
+  new Set([
+    ...ALLOWED_MODULES,
+    ...((name === undefined ? undefined : EXTRA_MODULES.get(name))?.modules ??
+      []),
+  ]);
 
 type AstNode = { type: string; [key: string]: unknown };
 
@@ -396,16 +419,16 @@ function builtinCall(callee: AstNode): boolean {
 function callProblem(
   file: string,
   node: AstNode,
-  allowed: string,
+  allowed: ReadonlySet<string>,
 ): string | undefined {
   if (node.type !== "CallExpression" || !isNode(node.callee)) return undefined;
   const args = Array.isArray(node.arguments) ? node.arguments : [];
   if (isLoader(node.callee)) {
     const spec = literalValue(args[0]);
     if (spec === undefined) return computedMessage(file);
-    return isAllowed(spec)
+    return allowed.has(moduleName(spec))
       ? undefined
-      : `${file} requires ${spec}; only these built-in modules may be loaded: ${allowed}`;
+      : `${file} requires ${spec}; only these built-in modules may be loaded: ${[...allowed].join(", ")}`;
   }
   return builtinCall(node.callee) ? computedMessage(file) : undefined;
 }
@@ -415,34 +438,41 @@ function memberProblem(file: string, node: AstNode): string | undefined {
   return isLoaderMember(node) ? computedMessage(file) : undefined;
 }
 
-function hubServerImport(node: AstNode): boolean {
-  if (node.type !== "ImportDeclaration" || !Array.isArray(node.specifiers))
-    return false;
-  const [specifier] = node.specifiers;
+function hubImports(specifier: string): string[] | undefined {
+  if (moduleName(specifier) === "http") return ["createServer"];
+  if (specifier === "bun:sqlite") return ["Database", "SQLiteError"];
+  return undefined;
+}
+
+function namedImportsOnly(node: AstNode, names: string[]): boolean {
   return (
-    node.specifiers.length === 1 &&
-    isNode(specifier) &&
-    specifier.type === "ImportSpecifier" &&
-    isNode(specifier.imported) &&
-    specifier.imported.name === "createServer"
+    node.type === "ImportDeclaration" &&
+    Array.isArray(node.specifiers) &&
+    node.specifiers.length > 0 &&
+    node.specifiers.every(
+      (specifier) =>
+        isNode(specifier) &&
+        specifier.type === "ImportSpecifier" &&
+        isNode(specifier.imported) &&
+        typeof specifier.imported.name === "string" &&
+        names.includes(specifier.imported.name),
+    )
   );
 }
 
 function problemAt(
   file: string,
   node: AstNode,
-  allowed: string,
+  allowed: ReadonlySet<string>,
   allowHubServer: boolean,
 ): string | undefined {
   const specifier = literalValue(node.source);
-  if (
-    allowHubServer &&
-    specifier !== undefined &&
-    moduleName(specifier) === "http"
-  ) {
-    return hubServerImport(node)
+  const names =
+    allowHubServer && specifier !== undefined && hubImports(specifier);
+  if (names) {
+    return namedImportsOnly(node, names)
       ? undefined
-      : `${file} may only import the named createServer from node:http`;
+      : `${file} may only import the named ${names.join(", ")} from ${specifier}`;
   }
   if (node.type === "VariableDeclarator") {
     const { id, init } = node;
@@ -470,6 +500,7 @@ function staticProblems(
   file: string,
   text: string,
   sourceType: "module" | "commonjs" | undefined,
+  allowed: ReadonlySet<string>,
   allowHubServer: boolean,
 ): string[] {
   const parsed = parseSync(file, text, { range: true, sourceType });
@@ -477,7 +508,6 @@ function staticProblems(
     return [
       `${file} cannot be parsed: ${parsed.errors.map((e) => e.message).join("; ")}`,
     ];
-  const allowed = [...ALLOWED_MODULES].join(", ");
   const problems = new Set<string>();
   renameDeclaredNames(parsed.program, parsed.program.sourceType === "module");
   walkAst(parsed.program, (node, parent) => {
@@ -575,10 +605,13 @@ function fileProblems(
   if (file === "package.json") return [...problems, ...manifest.problems];
   if (!/\.(c|m)?js$/.test(file)) return problems;
   const sourceType = file.endsWith(".js") ? manifest.sourceType : undefined;
+  const allowed = modulesFor(manifest.name);
   const allowHubServer =
     options.expectedPackage === "@jig/hub" && manifest.name === "@jig/hub";
-  problems.push(...importProblems(file, text, allowHubServer));
-  problems.push(...staticProblems(file, text, sourceType, allowHubServer));
+  problems.push(...importProblems(file, text, allowed, allowHubServer));
+  problems.push(
+    ...staticProblems(file, text, sourceType, allowed, allowHubServer),
+  );
   return problems;
 }
 
@@ -612,6 +645,7 @@ function checkManifest(text: string): {
 function importProblems(
   file: string,
   text: string,
+  allowed: ReadonlySet<string>,
   allowHubServer: boolean,
 ): string[] {
   const problems: string[] = [];
@@ -619,11 +653,11 @@ function importProblems(
     text.replace(/^#!.*/, ""),
   )) {
     if (
-      !isAllowed(entry.path) &&
-      !(allowHubServer && moduleName(entry.path) === "http")
+      !allowed.has(moduleName(entry.path)) &&
+      !(allowHubServer && hubImports(entry.path))
     )
       problems.push(
-        `${file} imports ${entry.path}; only these built-in modules may be imported: ${[...ALLOWED_MODULES].join(", ")}`,
+        `${file} imports ${entry.path}; only these built-in modules may be imported: ${[...allowed].join(", ")}`,
       );
     if (BUILD_TOOLS.test(entry.path))
       problems.push(`${file} imports the build or proof tool ${entry.path}`);
@@ -734,7 +768,9 @@ export function installAndRun(
   options: ArtifactOptions & {
     timeoutMs?: number;
     file?: string;
-    /** Text written beside the install, outside it, and passed to the program as its one argument. */
+    /** Arguments the program gets before the input's path. */
+    args?: readonly string[];
+    /** Text written beside the install, outside it, whose path is the program's last argument. */
     input?: string;
   } = {},
 ): InstallResult {
@@ -770,6 +806,7 @@ export function installAndRun(
         "--preload",
         DENY_PRELOAD,
         join(prefix, options.file ?? "main.js"),
+        ...(options.args ?? []),
         ...(options.input === undefined ? [] : [input]),
       ],
       {

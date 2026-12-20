@@ -40,11 +40,14 @@ type Fields = Record<string, unknown>;
 
 const DIGEST = /^[0-9a-f]{64}$/;
 
+/** Whether `value` is a lowercase 64-character hex SHA-256 digest. */
+export const isDigest = (value: unknown): value is string =>
+  typeof value === "string" && DIGEST.test(value);
+
 /** Whether `value` is a safe integer >= 0: a generation, a time or a count. */
 export const isCount = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 0;
-const isDigestOrNull: Check = (value) =>
-  value === null || (typeof value === "string" && DIGEST.test(value));
+const isDigestOrNull: Check = (value) => value === null || isDigest(value);
 
 const DRAINED_FIELDS: Record<string, Check> = {
   authorizedBy: (value) => idProblem(value) === null,
@@ -69,7 +72,7 @@ const ORG_DEFAULT_FIELDS: Record<string, Check> = {
 };
 
 /** `value`'s fields when it is a JSON object, or null. */
-function objectFields(value: unknown): Fields | null {
+export function objectFields(value: unknown): Fields | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Fields)
     : null;
@@ -87,7 +90,7 @@ function invalidField(
 }
 
 /** Why `fields` does not hold exactly the `required` fields (plus any `optional` ones) with valid values. */
-function fieldsProblem(
+export function fieldsProblem(
   fields: Fields,
   required: Record<string, Check>,
   optional: Record<string, Check> = {},
@@ -144,9 +147,28 @@ function parseCanonical<T>(
       };
 }
 
-export function serializeModeRecord(record: ModeRecord): string {
+/** Why `value` is not a valid `ModeRecord` object, or null when it is. */
+export function modeRecordObjectProblem(value: unknown): string | null {
+  const fields = objectFields(value);
+  if (fields === null) return "is not a JSON object";
+  return (
+    fieldsProblem(fields, RECORD_FIELDS, {
+      drainedRemoval: isDrainedRemoval,
+    }) ?? modeProblem(fields)
+  );
+}
+
+/** Why `value` is not a valid `OrgDefault` object, or null when it is. */
+export function orgDefaultObjectProblem(value: unknown): string | null {
+  const fields = objectFields(value);
+  if (fields === null) return "is not a JSON object";
+  return fieldsProblem(fields, ORG_DEFAULT_FIELDS);
+}
+
+/** `record` as an object with canonical key order (for serialization and embedding in checkpoints). */
+export function canonicalModeRecord(record: ModeRecord): ModeRecord {
   const removal = record.drainedRemoval;
-  return `${JSON.stringify({
+  return {
     schemaVersion: record.schemaVersion,
     mode: record.mode,
     pinnedInstanceId: record.pinnedInstanceId,
@@ -161,26 +183,32 @@ export function serializeModeRecord(record: ModeRecord): string {
             drainedAtMs: removal.drainedAtMs,
           },
         }),
-  })}\n`;
+  };
 }
 
-export function serializeOrgDefault(value: OrgDefault): string {
-  return `${JSON.stringify({
+/** `value` as an object with canonical key order. */
+export function canonicalOrgDefault(value: OrgDefault): OrgDefault {
+  return {
     schemaVersion: value.schemaVersion,
     mode: value.mode,
     neverEnrolled: value.neverEnrolled,
     updatedAtMs: value.updatedAtMs,
     priorDigest: value.priorDigest,
-  })}\n`;
+  };
+}
+
+export function serializeModeRecord(record: ModeRecord): string {
+  return `${JSON.stringify(canonicalModeRecord(record))}\n`;
+}
+
+export function serializeOrgDefault(value: OrgDefault): string {
+  return `${JSON.stringify(canonicalOrgDefault(value))}\n`;
 }
 
 export function parseModeRecord(text: string): Parsed<ModeRecord> {
   return parseCanonical(
     text,
-    (fields) =>
-      fieldsProblem(fields, RECORD_FIELDS, {
-        drainedRemoval: isDrainedRemoval,
-      }) ?? modeProblem(fields),
+    (fields) => modeRecordObjectProblem(fields),
     serializeModeRecord,
   );
 }
@@ -188,7 +216,7 @@ export function parseModeRecord(text: string): Parsed<ModeRecord> {
 export function parseOrgDefault(text: string): Parsed<OrgDefault> {
   return parseCanonical(
     text,
-    (fields) => fieldsProblem(fields, ORG_DEFAULT_FIELDS),
+    (fields) => orgDefaultObjectProblem(fields),
     serializeOrgDefault,
   );
 }

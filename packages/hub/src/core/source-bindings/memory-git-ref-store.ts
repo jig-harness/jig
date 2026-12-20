@@ -58,6 +58,31 @@ export class MemoryGitRefStore implements GitRefStore {
     return this.#commit(commitOid).files.get(path) ?? null;
   }
 
+  async listFiles(commitOid: string): Promise<string[]> {
+    this.#read();
+    return [...this.#commit(commitOid).files.keys()].sort((a, b) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    );
+  }
+
+  async isAncestor(
+    ancestorOid: string,
+    descendantOid: string,
+  ): Promise<boolean> {
+    this.#read();
+    const seen = new Set<string>();
+    let current: string | undefined = descendantOid;
+    while (current !== undefined) {
+      if (seen.has(current)) return false;
+      seen.add(current);
+      const commit = this.#commit(current);
+      if (current === ancestorOid) return true;
+      if (commit.parents.length > 1) return false;
+      current = commit.parents[0];
+    }
+    return false;
+  }
+
   async writeCommit(input: CommitInput): Promise<string> {
     const parents = input.parent === null ? [] : [input.parent];
     const base =

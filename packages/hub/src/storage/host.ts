@@ -11,7 +11,7 @@ import {
   HubStorageError,
   type Mutate,
   refuse,
-  safeInteger,
+  storedInteger,
   unchanged,
 } from "./connection.ts";
 import {
@@ -43,7 +43,7 @@ function recordHostObservation<Result>(
       ORDER BY revision DESC LIMIT 1`,
     );
     if (prior) {
-      const previous = safeInteger(
+      const previous = storedInteger(
         prior.revision,
         "host observation revision",
         1,

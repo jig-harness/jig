@@ -1,3 +1,4 @@
+import { startupSnapshot } from "./program.ts";
 import {
   connect,
   gatedWriter,
@@ -12,6 +13,7 @@ import { workOperations } from "./work.ts";
 export {
   type Decision,
   HubStorageError,
+  type HubStorageErrorCode,
   type ListenerStorageConfig,
   type StorageRefusal,
 } from "./connection.ts";
@@ -44,6 +46,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...sourceOperations(db, mutate),
     ...hostOperations(mutate),
     ...workOperations(db, mutate),
+    startupSnapshot: () => startupSnapshot(sqlite),
     partitionHead: (partition: string) => readHead(db, partition),
     [Symbol.dispose]: () => sqlite.close(),
   };
