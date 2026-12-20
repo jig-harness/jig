@@ -334,14 +334,17 @@ describe.skipIf(
     );
   });
 
-  test("jig gc install --yes schedules the installed harness and nothing of the plugin", async () => {
-    const m = machine("install");
-    const bin = join(m.root, "bin");
-    mkdirSync(bin);
-    const calls = join(m.root, "calls.log");
-    writeFileSync(
-      join(bin, "systemctl"),
-      `#!/bin/sh
+  // macOS schedules with launchd, which this fixture does not stub.
+  test.skipIf(process.platform !== "linux")(
+    "jig gc install --yes schedules the installed harness and nothing of the plugin",
+    async () => {
+      const m = machine("install");
+      const bin = join(m.root, "bin");
+      mkdirSync(bin);
+      const calls = join(m.root, "calls.log");
+      writeFileSync(
+        join(bin, "systemctl"),
+        `#!/bin/sh
 echo "$@" >> '${calls}'
 marker='${join(m.root, "enabled")}'
 case "$2" in
@@ -353,42 +356,43 @@ case "$2" in
 esac
 exit 0
 `,
-    );
-    chmodSync(join(bin, "systemctl"), 0o755);
-    // The installed set holds the record the install above wrote.
-    const env = {
-      ...m.env,
-      HOME: installed.home,
-      JIG_HOME: join(installed.home, ".jig"),
-      PATH: `${bin}:/usr/local/bin:/usr/bin:/bin`,
-    };
-    const result = await runProgram(
-      program,
-      ["gc", "install", "--yes", "--repo", m.repo],
-      {
-        cwd: m.repo,
-        env,
-      },
-    );
-    expectSpawnExit(
-      {
-        exitCode: result.exitCode,
-        stdout: result.stdout,
-        stderr: result.stderr,
-      },
-      0,
-    );
-    const units = join(installed.home, ".config", "systemd", "user");
-    const service = readFileSync(join(units, "jig-gc.service"), "utf8");
-    expect(service).toContain(`ExecStart="${program}" "gc" "--scheduled"`);
-    expect(service).not.toContain(suite.pluginRoot);
-    expect(service).not.toContain("launcher");
-    expect(service).not.toContain(ROOT);
-    expect(readdirSync(units).sort()).toEqual([
-      "jig-gc.service",
-      "jig-gc.timer",
-    ]);
-  });
+      );
+      chmodSync(join(bin, "systemctl"), 0o755);
+      // The installed set holds the record the install above wrote.
+      const env = {
+        ...m.env,
+        HOME: installed.home,
+        JIG_HOME: join(installed.home, ".jig"),
+        PATH: `${bin}:/usr/local/bin:/usr/bin:/bin`,
+      };
+      const result = await runProgram(
+        program,
+        ["gc", "install", "--yes", "--repo", m.repo],
+        {
+          cwd: m.repo,
+          env,
+        },
+      );
+      expectSpawnExit(
+        {
+          exitCode: result.exitCode,
+          stdout: result.stdout,
+          stderr: result.stderr,
+        },
+        0,
+      );
+      const units = join(installed.home, ".config", "systemd", "user");
+      const service = readFileSync(join(units, "jig-gc.service"), "utf8");
+      expect(service).toContain(`ExecStart="${program}" "gc" "--scheduled"`);
+      expect(service).not.toContain(suite.pluginRoot);
+      expect(service).not.toContain("launcher");
+      expect(service).not.toContain(ROOT);
+      expect(readdirSync(units).sort()).toEqual([
+        "jig-gc.service",
+        "jig-gc.timer",
+      ]);
+    },
+  );
 });
 
 /** A ledger with calls in two hours, at the place the command reads. */

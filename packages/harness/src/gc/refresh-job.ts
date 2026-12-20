@@ -44,10 +44,14 @@ const message = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
 /**
- * `null` when there is no job or it already runs `program`; otherwise the
+ * `null` when there is no job, it already runs `program` or `program` is no
+ * longer the installed harness (checked under the lock); otherwise the
  * note for standard error: the job could not be rewritten, and what to run.
  */
-export async function refreshGcJob(program: string): Promise<string | null> {
+export async function refreshGcJob(
+  program: string,
+  stillCurrent: () => boolean,
+): Promise<string | null> {
   const again = `run ${program} gc install --yes to write it again`;
   try {
     const scheduler = detectScheduler();
@@ -55,6 +59,8 @@ export async function refreshGcJob(program: string): Promise<string | null> {
     if (!scheduler.ok || (scheduler.value === "cron" && !Bun.which("crontab")))
       return null;
     return await exclusiveInstallLock(async () => {
+      // An install that a newer one replaced while this waited leaves the job to it.
+      if (!stillCurrent()) return null;
       const spec = gcJobSpec();
       const read = await snapshotScheduler(scheduler.value, spec);
       if (!read.ok)

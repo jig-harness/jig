@@ -46,13 +46,17 @@ else { console.error("crontab: the scheduler is read-only"); process.exit(1); }
 }
 
 /** `refreshGcJob(program)` in a child process with the machine's environment; its answer. */
-function refresh(f: ReturnType<typeof setup>, program: string): string | null {
+function refresh(
+  f: ReturnType<typeof setup>,
+  program: string,
+  current = "() => true",
+): string | null {
   const result = Bun.spawnSync(
     [
       process.execPath,
       "--no-env-file",
       "-e",
-      `const { refreshGcJob } = await import(${JSON.stringify(refreshModule)}); console.log(JSON.stringify(await refreshGcJob(${JSON.stringify(program)})));`,
+      `const { refreshGcJob } = await import(${JSON.stringify(refreshModule)}); console.log(JSON.stringify(await refreshGcJob(${JSON.stringify(program)}, ${current})));`,
     ],
     { cwd: f.repo, env: f.env, stdout: "pipe", stderr: "pipe", timeout: 30000 },
   );
@@ -67,7 +71,11 @@ test("the collection deadline is the lock wait plus two hours", () => {
   expect(collectionDeadlineMs({})).toBe(hours(3));
   expect(collectionDeadlineMs({ LOCK_TIMEOUT: "0" })).toBe(hours(2));
   expect(collectionDeadlineMs({ LOCK_TIMEOUT: "60" })).toBe(hours(2) + 60_000);
-  for (const bad of ["soon", "-5", "1.5", "", "9".repeat(400)])
+  // The lock's own longest wait is a week; a larger one overflows the timer.
+  expect(collectionDeadlineMs({ LOCK_TIMEOUT: "604800" })).toBe(
+    hours(2) + 604_800_000,
+  );
+  for (const bad of ["soon", "-5", "1.5", "", "604801", "9".repeat(400)])
     expect(collectionDeadlineMs({ LOCK_TIMEOUT: bad })).toBe(hours(3));
 });
 
@@ -141,6 +149,24 @@ onLinux(
     expect(after).toBe(before.split(program).join(next));
     expect(after).toMatch(/LOCK_TIMEOUT=60\b/);
     expect(after).toContain("--scheduled");
+  },
+);
+
+onLinux(
+  "an install that a newer one has replaced leaves the job to the newer one",
+  () => {
+    const { f, store } = cronMachine();
+    const { program, result } = runInstall(f, [
+      "install",
+      "--repo",
+      f.repo,
+      "--yes",
+    ]);
+    expectSpawnExit(result, 0);
+    const before = readFileSync(store, "utf8");
+    expect(refresh(f, join(f.root, "older-harness"), "() => false")).toBeNull();
+    expect(readFileSync(store, "utf8")).toBe(before);
+    expect(before).toContain(program);
   },
 );
 
