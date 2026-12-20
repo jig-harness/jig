@@ -434,6 +434,8 @@ export interface ModelEntry {
 export interface CheckInputs {
   check: string;
   /** Globs matched against slash-separated repository paths. */
+  /** Literal directory roots declared by generated-tree markers. */
+  outputDirectories?: string[];
   globs: string[];
   /** Exact paths: outputs and the code files themselves. */
   paths: Set<string>;
@@ -465,10 +467,10 @@ export function checkInputs(
   const check = (entries[0] as ModelEntry).check;
   const globs = entries.flatMap((entry) => entry.source.map(normal));
   const paths = new Set(entries.flatMap((entry) => entry.outputs.map(normal)));
-  for (const path of paths) {
+  const outputDirectories = [...paths].flatMap((path) => {
     const directory = generatedTreeDirectory(path);
-    if (directory !== undefined) globs.push(`${directory}/**`);
-  }
+    return directory === undefined ? [] : [directory];
+  });
   const listed = new Set<string>([""]);
   try {
     const named = commandPaths(tree, check);
@@ -498,9 +500,22 @@ export function checkInputs(
     }
   } catch (error) {
     if (!(error instanceof Unresolvable)) throw error;
-    return { check, globs, paths, listed, unbounded: error.message };
+    return {
+      check,
+      globs,
+      paths,
+      listed,
+      outputDirectories,
+      unbounded: error.message,
+    };
   }
-  return { check, globs: [...new Set(globs)], paths, listed };
+  return {
+    check,
+    globs: [...new Set(globs)],
+    paths,
+    listed,
+    outputDirectories,
+  };
 }
 
 /** The files and directories a command names; throws on one reached through a link. */
@@ -554,12 +569,21 @@ function glob(pattern: string): Bun.Glob {
   return compiled;
 }
 
+export function inOutputTree(inputs: CheckInputs, path: string): boolean {
+  return (
+    inputs.outputDirectories?.some(
+      (directory) => path === directory || path.startsWith(`${directory}/`),
+    ) ?? false
+  );
+}
+
 /** Whether `path` is one of the inputs (the global inputs included). */
 export function isInput(inputs: CheckInputs, path: string): boolean {
   const p = normal(path);
   return (
     inputs.unbounded !== undefined ||
     inputs.paths.has(p) ||
+    inOutputTree(inputs, p) ||
     inputs.globs.some((pattern) => glob(pattern).match(p)) ||
     isGlobalInput(p)
   );

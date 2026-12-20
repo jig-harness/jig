@@ -417,11 +417,11 @@ test("a generated-tree marker makes every nested output a check input", () => {
     {
       check: "fixture-command",
       source: [],
-      outputs: ["out/.generated-tree"],
+      outputs: ["out[1]/.generated-tree"],
     },
   ]);
-  expect(isInput(inputs, "out/nested/new.txt")).toBe(true);
-  expect(isInput(inputs, "out-other/new.txt")).toBe(false);
+  expect(isInput(inputs, "out[1]/nested/new.txt")).toBe(true);
+  expect(isInput(inputs, "out1/nested/new.txt")).toBe(false);
 });
 
 const strace = Bun.which("strace");
