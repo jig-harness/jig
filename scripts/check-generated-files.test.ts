@@ -20,8 +20,8 @@ function run(cwd: string) {
   };
 }
 
-// The generated-file gate checks the repository's full inventory. This test
-// exercises the CLI with one generator and a check that detects stale output.
+// Full gate runs check the repository inventory. Scoped runs select entries
+// by their inputs. This test exercises the CLI with one real generator.
 test("reports a fresh generated file and rejects stale output", () => {
   const temp = mkdtempSync(join(tmpdir(), "jig-generated-files-"));
   try {
@@ -55,18 +55,23 @@ if (process.argv.includes("--check")) {
     writeFileSync(join(temp, "out.txt"), "generated text\n");
     const fresh = run(temp);
     expectSpawnExit(fresh, 0);
-    expect(fresh.stdout).toContain("generated-files: OK —");
+    expect(fresh.stdout).toContain(
+      "generated-files: OK — 1 check(s) passed for 1 declared output(s) in 1 entry",
+    );
 
     writeFileSync(join(temp, "source.txt"), "updated text\n");
     const stale = run(temp);
     expectSpawnExit(stale, 1);
     expect(stale.stderr).toContain("stale:");
     expect(stale.stderr).toContain("out.txt");
-    expect(stale.stderr).toContain("bun generate.ts");
+    expect(stale.stderr).toContain(
+      "fix: run `bun generate.ts` and commit the result",
+    );
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
-});
+  // Two CLI invocations and their check processes took up to 6.21 s under load.
+}, 10_000);
 
 test("a root without the catalog, or with one declaring nothing, could not be checked", () => {
   const temp = mkdtempSync(join(tmpdir(), "jig-generated-files-"));
