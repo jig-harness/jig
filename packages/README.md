@@ -66,7 +66,8 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   directory outside the checkout and runs it with no inherited environment and
   with the network, name lookups, shells, workers and child processes denied.
   Only two bundles may import `node:child_process` at all: the harness starts
-  the agent tools, and the dispatcher starts the harness
+  the agent tools, and the dispatcher starts the harness, git, gh and an
+  attempt's package manager
   ([how the check allows it](../tools/packages/README.md#the-install-test)).
 - Relay sends a person's answer or assignment from the browser straight to
   GitHub ([ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)).

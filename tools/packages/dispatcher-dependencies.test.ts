@@ -48,7 +48,7 @@ describe.skipIf(skipsIsolation("dependencies"))("an attempt's worktree", () => {
       ],
       { cwd: scratch },
     );
-    expect(certificate.exitCode).toBe(0);
+    expectSpawnExit(certificate, 0, "openssl req");
     const manifest = {
       name: "left",
       version: "1.0.0",
