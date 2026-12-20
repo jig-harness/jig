@@ -1,0 +1,216 @@
+// Scope: waiting on the Hub and handing the publisher's effects to the ledger.
+import type {
+  EffectOutcome,
+  PublishEffect,
+  PublisherEffects,
+} from "./effects.ts";
+import { PublicationProblem, Unanswered } from "./problem.ts";
+import type { Publication, Waiting } from "./publications.ts";
+import type { ResumeRequest } from "./publish.ts";
+import { SettingsProblem } from "./settings.ts";
+
+/** A new delivery about the issue is read within seconds. Longer than this,
+ * its facts have changed, and a person decides. */
+const STALE_TRIES = 24;
+/** The hub's answers that say only: not now. */
+const PASSING = new Set([
+  "hub-unreachable",
+  "unverified-reply",
+  "hub-busy",
+  "rate-limited",
+  "recovery-paused",
+  "quarantine-active",
+  "deadline-passed",
+  // The host renews the lease of a proposal after any outage, or stops it.
+  "lease-expired",
+]);
+/** The ledger's own words for a try that the hub never admitted. */
+const UNHEARD = new Set([
+  "never-reserved",
+  "never-consumed",
+  "never-handed-over",
+]);
+/** The evidence or the grant moved. It may settle as it was. */
+const MOVED = new Set(["stale-revision", "stale-generation", "grant-stale"]);
+/** The attempt is no longer this host's to publish. */
+export const OVER = new Set([
+  "lease-lost",
+  "attempt-closed",
+  "incarnation-fenced",
+  "work-stopped",
+]);
+
+class Obstructed extends Error {}
+
+export class Interrupted extends Error {
+  override name = "Interrupted";
+}
+
+export class Stopped extends Error {
+  override name = "Stopped";
+}
+
+export class ApprovalEnded extends Error {
+  override name = "ApprovalEnded";
+}
+
+export const codeOf = (error: unknown) =>
+  error instanceof Error && "code" in error ? String(error.code) : "";
+
+export type Cause = Omit<Waiting, "sinceMs">;
+
+/** What a call that failed without changing anything waits for. */
+export function causeOf(error: unknown): Cause | undefined {
+  if (error instanceof Unanswered || error instanceof SettingsProblem)
+    return { for: "forge", reason: error.message };
+  const code = codeOf(error);
+  return PASSING.has(code) ? { for: "hub", reason: code } : undefined;
+}
+
+const HELD: Record<"hold" | "hub", Cause> = {
+  hold: { for: "release", reason: "The work is held" },
+  hub: { for: "hub", reason: "The hub has not renewed the lease" },
+};
+
+export const person = (reason: string) =>
+  new PublicationProblem("person", reason);
+
+/** What an effect waits for that the hub did not admit. */
+function waitsToStart(
+  effect: PublishEffect,
+  { code, reported }: { readonly code: string; readonly reported: boolean },
+  what: string,
+): Cause {
+  if (
+    code === "proposal-mismatch" &&
+    reported &&
+    effect.effectKind === "git.push" &&
+    effect.target.publicationDecisionId
+  )
+    throw new ApprovalEnded();
+  if (OVER.has(code)) throw new Stopped(code);
+  if (MOVED.has(code)) return { for: "evidence", reason: code };
+  if (PASSING.has(code)) return { for: "hub", reason: code };
+  // The hub refused nothing. The ledger allows a new try once it has heard of
+  // this one, and counts those that cost one.
+  if (!reported || UNHEARD.has(code))
+    return { for: "hub", reason: `${what}: the hub has not answered` };
+  throw person(`The hub does not admit it: ${what} (${code})`);
+}
+
+/** What an effect that is not done waits for before it is asked for again.
+ * Throws when it has ended and did not happen. */
+function waitsOn(
+  effect: PublishEffect,
+  outcome: EffectOutcome,
+  what: string,
+): Cause {
+  switch (outcome.state) {
+    case "applied":
+    case "running":
+      return { for: "hub", reason: `${what}: the hub has yet to record it` };
+    case "refused": {
+      const { reason } = outcome.proof as { reason?: string };
+      throw person(`${what} was refused: ${reason ?? "no reason given"}`);
+    }
+    case "uncertain":
+      // Only the destination or the owner can say. After "not applied" the
+      // ledger hands the same effect over once more.
+      return {
+        for: "decision",
+        reason: `${what} may have happened, and nothing shows that it did`,
+      };
+    case "absent":
+    case "waiting-for-person":
+      throw person(`${what} did not succeed`);
+    case "not-started":
+      return waitsToStart(effect, outcome, what);
+  }
+}
+
+/** One publication on its way. */
+export interface Work {
+  readonly request: ResumeRequest;
+  readonly effects: PublisherEffects;
+  readonly publication: Publication;
+  readonly pause: {
+    readonly wait: (cause: Cause, pace: "steady" | "growing") => Promise<void>;
+    readonly goOn: () => void;
+    readonly answered: <T>(ask: () => Promise<T>) => Promise<T>;
+  };
+}
+
+/** Wait until no hold and no unrenewed lease is in the way. Says whether one
+ * was. */
+export async function unobstructed({
+  request,
+  pause,
+}: Pick<Work, "request" | "pause">): Promise<boolean> {
+  let waited = false;
+  for (
+    let obstacle = request.obstacle();
+    obstacle;
+    obstacle = request.obstacle()
+  ) {
+    waited = true;
+    await pause.wait(HELD[obstacle], "steady");
+  }
+  if (waited) pause.goOn();
+  return waited;
+}
+
+async function handOff(
+  { request, pause, effects }: Work,
+  effect: PublishEffect,
+  write: Parameters<PublisherEffects["perform"]>[2],
+  check?: () => Promise<void>,
+) {
+  const { signal } = request;
+  const before = async () => {
+    if (check) await check();
+    if (signal.aborted) throw new Interrupted();
+    if (request.obstacle()) throw new Obstructed();
+  };
+  return await pause
+    .answered(() => effects.perform(request.lease(), effect, write, before))
+    .catch((error: unknown) => {
+      if (error instanceof Obstructed) return undefined;
+      throw error;
+    });
+}
+
+/** Do one effect to its recorded end, or say why it cannot be done. `look`
+ * reads the destination first: a hand-over that only fails to reach it would
+ * leave an outcome that nobody knows. */
+export async function carryOut(
+  work: Work,
+  effect: PublishEffect,
+  what: string,
+  look: () => Promise<unknown>,
+  handOver: Parameters<PublisherEffects["perform"]>[2],
+  check?: () => Promise<void>,
+): Promise<object> {
+  const { request, pause } = work;
+  const { signal } = request;
+  for (let moved = 0; moved < STALE_TRIES; ) {
+    if (await unobstructed(work)) moved = 0;
+    await pause.answered(look);
+    const outcome = await handOff(work, effect, handOver, check);
+    if (!outcome) continue;
+    if (signal.aborted) throw new Interrupted();
+    if (outcome.state === "applied" && outcome.reported) {
+      pause.goOn();
+      return outcome.proof;
+    }
+    const cause = waitsOn(effect, outcome, what);
+    const isMoved = cause.for === "evidence";
+    if (isMoved) {
+      moved += 1;
+      request.recheck();
+    }
+    await pause.wait(cause, isMoved ? "steady" : "growing");
+  }
+  if (request.claim.round)
+    throw new PublicationProblem("failed", "The pull request keeps changing");
+  throw person("The issue changed while the attempt worked on it");
+}

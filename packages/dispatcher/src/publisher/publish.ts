@@ -14,7 +14,6 @@ import { publicationRefusals } from "@jig/protocol/publication-preview";
 import type {
   AppliedProof,
   AttemptLease,
-  EffectOutcome,
   PublishEffect,
   PublisherEffects,
   ThreadTarget,
@@ -54,11 +53,7 @@ import {
   type TrackerWrite,
   type Waiting,
 } from "./publications.ts";
-import {
-  type PublisherSettings,
-  readToken,
-  SettingsProblem,
-} from "./settings.ts";
+import { type PublisherSettings, readToken } from "./settings.ts";
 import {
   githubThreads,
   requireOwnBranch,
@@ -66,6 +61,19 @@ import {
   type Written,
 } from "./threads.ts";
 import { pushEffect, savedApproval } from "./recovery.ts";
+import {
+  ApprovalEnded,
+  type Cause,
+  carryOut,
+  causeOf,
+  codeOf,
+  Interrupted,
+  OVER,
+  person,
+  Stopped,
+  unobstructed,
+  type Work,
+} from "./work.ts";
 import { githubTracker } from "./tracker.ts";
 
 export type WorkResult = WorkResultRequest["payload"];
@@ -100,7 +108,6 @@ export interface ResumeRequest {
 }
 
 export interface PublishRequest extends ResumeRequest {
-  readonly claim: PublicationClaim;
   readonly proposal: Proposal;
   /** Where the harness left the files the proposal names. */
   readonly files: string;
@@ -109,45 +116,8 @@ export interface PublishRequest extends ResumeRequest {
 const RETRY_MS = 5_000;
 /** The longest pause between two tries of something that does not answer. */
 const LONGEST_MS = 300_000;
-/** A new delivery about the issue is read within seconds. Longer than this,
- * its facts have changed, and a person decides. */
-const STALE_TRIES = 24;
 /** How often to look for an effect whose answer was lost. */
 const LOOKS = 5;
-
-/** The hub's answers that say only: not now. */
-const PASSING = new Set([
-  "hub-unreachable",
-  "unverified-reply",
-  "hub-busy",
-  "rate-limited",
-  "recovery-paused",
-  "quarantine-active",
-  "deadline-passed",
-  // The host renews the lease of a proposal after any outage, or stops it.
-  "lease-expired",
-]);
-/** The ledger's own words for a try that the hub never admitted. */
-const UNHEARD = new Set([
-  "never-reserved",
-  "never-consumed",
-  "never-handed-over",
-]);
-/** The evidence or the grant moved. It may settle as it was. */
-const MOVED = new Set(["stale-revision", "stale-generation", "grant-stale"]);
-/** The attempt is no longer this host's to publish. */
-const OVER = new Set([
-  "lease-lost",
-  "attempt-closed",
-  "incarnation-fenced",
-  "work-stopped",
-]);
-
-class Obstructed extends Error {}
-
-class Interrupted extends Error {
-  override name = "Interrupted";
-}
 
 /** What an attempt did to the pull request that its result names. */
 function didWhat({ attempt, round, followup }: PublicationClaim): string {
@@ -157,91 +127,10 @@ function didWhat({ attempt, round, followup }: PublicationClaim): string {
     : "Opened the draft pull request";
 }
 
-class Stopped extends Error {
-  override name = "Stopped";
-}
-
 class Reverted extends Error {
   override name = "Reverted";
   constructor() {
     super("The merge was reverted, so the issue stays open");
-  }
-}
-
-class ApprovalEnded extends Error {
-  override name = "ApprovalEnded";
-}
-
-const codeOf = (error: unknown) =>
-  error instanceof Error && "code" in error ? String(error.code) : "";
-
-type Cause = Omit<Waiting, "sinceMs">;
-
-/** What a call that failed without changing anything waits for. */
-function causeOf(error: unknown): Cause | undefined {
-  if (error instanceof Unanswered || error instanceof SettingsProblem)
-    return { for: "forge", reason: error.message };
-  const code = codeOf(error);
-  return PASSING.has(code) ? { for: "hub", reason: code } : undefined;
-}
-
-const HELD: Record<"hold" | "hub", Cause> = {
-  hold: { for: "release", reason: "The work is held" },
-  hub: { for: "hub", reason: "The hub has not renewed the lease" },
-};
-
-const person = (reason: string) => new PublicationProblem("person", reason);
-
-/** What an effect waits for that the hub did not admit. */
-function waitsToStart(
-  effect: PublishEffect,
-  { code, reported }: { readonly code: string; readonly reported: boolean },
-  what: string,
-): Cause {
-  if (
-    code === "proposal-mismatch" &&
-    reported &&
-    effect.effectKind === "git.push" &&
-    effect.target.publicationDecisionId
-  )
-    throw new ApprovalEnded();
-  if (OVER.has(code)) throw new Stopped(code);
-  if (MOVED.has(code)) return { for: "evidence", reason: code };
-  if (PASSING.has(code)) return { for: "hub", reason: code };
-  // The hub refused nothing. The ledger allows a new try once it has heard of
-  // this one, and counts those that cost one.
-  if (!reported || UNHEARD.has(code))
-    return { for: "hub", reason: `${what}: the hub has not answered` };
-  throw person(`The hub does not admit it: ${what} (${code})`);
-}
-
-/** What an effect that is not done waits for before it is asked for again.
- * Throws when it has ended and did not happen. */
-function waitsOn(
-  effect: PublishEffect,
-  outcome: EffectOutcome,
-  what: string,
-): Cause {
-  switch (outcome.state) {
-    case "applied":
-    case "running":
-      return { for: "hub", reason: `${what}: the hub has yet to record it` };
-    case "refused": {
-      const { reason } = outcome.proof as { reason?: string };
-      throw person(`${what} was refused: ${reason ?? "no reason given"}`);
-    }
-    case "uncertain":
-      // Only the destination or the owner can say. After "not applied" the
-      // ledger hands the same effect over once more.
-      return {
-        for: "decision",
-        reason: `${what} may have happened, and nothing shows that it did`,
-      };
-    case "absent":
-    case "waiting-for-person":
-      throw person(`${what} did not succeed`);
-    case "not-started":
-      return waitsToStart(effect, outcome, what);
   }
 }
 
@@ -526,81 +415,6 @@ export function createPublisher(options: PublisherOptions) {
       if (looks === LOOKS) return undefined;
       await sleep(RETRY_MS);
     }
-  }
-
-  /** Wait until no hold and no unrenewed lease is in the way. Says whether one
-   * was. */
-  async function unobstructed({
-    request,
-    pause,
-  }: Pick<Work, "request" | "pause">): Promise<boolean> {
-    let waited = false;
-    for (
-      let obstacle = request.obstacle();
-      obstacle;
-      obstacle = request.obstacle()
-    ) {
-      waited = true;
-      await pause.wait(HELD[obstacle], "steady");
-    }
-    if (waited) pause.goOn();
-    return waited;
-  }
-
-  async function handOff(
-    { request, pause }: Work,
-    effect: PublishEffect,
-    write: Parameters<PublisherEffects["perform"]>[2],
-    check?: () => Promise<void>,
-  ) {
-    const { signal } = request;
-    const before = async () => {
-      if (check) await check();
-      if (signal.aborted) throw new Interrupted();
-      if (request.obstacle()) throw new Obstructed();
-    };
-    return await pause
-      .answered(() => effects.perform(request.lease(), effect, write, before))
-      .catch((error: unknown) => {
-        if (error instanceof Obstructed) return undefined;
-        throw error;
-      });
-  }
-
-  /** Do one effect to its recorded end, or say why it cannot be done. `look`
-   * reads the destination first: a hand-over that only fails to reach it would
-   * leave an outcome that nobody knows. */
-  async function carryOut(
-    work: Work,
-    effect: PublishEffect,
-    what: string,
-    look: () => Promise<unknown>,
-    handOver: Parameters<PublisherEffects["perform"]>[2],
-    check?: () => Promise<void>,
-  ): Promise<object> {
-    const { request, pause } = work;
-    const { signal } = request;
-    for (let moved = 0; moved < STALE_TRIES; ) {
-      if (await unobstructed(work)) moved = 0;
-      await pause.answered(look);
-      const outcome = await handOff(work, effect, handOver, check);
-      if (!outcome) continue;
-      if (signal.aborted) throw new Interrupted();
-      if (outcome.state === "applied" && outcome.reported) {
-        pause.goOn();
-        return outcome.proof;
-      }
-      const cause = waitsOn(effect, outcome, what);
-      const isMoved = cause.for === "evidence";
-      if (isMoved) {
-        moved += 1;
-        request.recheck();
-      }
-      await pause.wait(cause, isMoved ? "steady" : "growing");
-    }
-    if (request.claim.round)
-      throw new PublicationProblem("failed", "The pull request keeps changing");
-    throw person("The issue changed while the attempt worked on it");
   }
 
   async function checkRoundBase(
@@ -1125,7 +939,7 @@ export function createPublisher(options: PublisherOptions) {
             prepared.branch !== attemptBranch(claim.workId, claim.attempt)
           )
             throw person(publicationRefusals["destination-changed"]);
-          const work = { request, publication, pause };
+          const work = { request, publication, pause, effects };
           await pause.answered(() => approvedHead(claim, prepared));
           for (;;) {
             const push = savedApproval(claim, publication, history())?.push;
@@ -1166,7 +980,7 @@ export function createPublisher(options: PublisherOptions) {
      */
     publish: (request: PublishRequest) =>
       finish(request, (publication, pause) =>
-        carry({ request, publication, pause }, request),
+        carry({ request, publication, pause, effects }, request),
       ),
 
     canResume(
@@ -1257,17 +1071,6 @@ export function createPublisher(options: PublisherOptions) {
       });
       return proof && { applied: proof };
     },
-  };
-}
-
-/** One publication on its way. */
-interface Work {
-  readonly request: ResumeRequest;
-  readonly publication: Publication;
-  readonly pause: {
-    readonly wait: (cause: Cause, pace: "steady" | "growing") => Promise<void>;
-    readonly goOn: () => void;
-    readonly answered: <T>(ask: () => Promise<T>) => Promise<T>;
   };
 }
 
