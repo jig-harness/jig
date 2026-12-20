@@ -49,7 +49,7 @@ fields it reads (the label roles, the repository, type and context labels,
 `do_item.agents.codearea_areas`, `drive.change_areas_catalog`) are in the
 plugin's [configuration reference](../../CONFIGURATION.md#work_batch). To
 read one value yourself, run
-`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config <field>`.
+`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config <field>`.
 
 The dispatcher starts a batch on the model `routing.stages.work_batch` sets.
 To start an interactive session on the same one, resolve it for the runtime:
@@ -153,7 +153,7 @@ member keys out so the dispatcher shows one question for the batch.
 Never choose for them.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill work-batch candidates "<anchor>" [--budget N] [--limit N] [--claimed "KEY,KEY"] [--fixed "KEY,KEY" [--missing-priority POLICY]] [--format json]
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill work-batch candidates "<anchor>" [--budget N] [--limit N] [--claimed "KEY,KEY"] [--fixed "KEY,KEY" [--missing-priority POLICY]] [--format json]
 ```
 
 `<anchor>` is one of:
@@ -531,7 +531,7 @@ batches, a planning view marking issues batchable) ask the script instead of
 keeping their own copy of the rules:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file issues.json -- bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill work-batch candidates --eligibility [--claimed "KEY,KEY"] [--catalog <path>]
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file issues.json -- bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill work-batch candidates --eligibility [--claimed "KEY,KEY"] [--catalog <path>]
 ```
 
 It reads no tracker. **Input**: a JSON array of issues in the tracker
@@ -622,8 +622,8 @@ know and treats an unknown `reason.kind` as not eligible. The proposal's
 
 | Script | Purpose | Exit codes |
 |--------|---------|------------|
-| `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill work-batch candidates "<anchor>"` | Resolve the anchor, read its pool through the tracker interface, print the proposal (`--format table` or `json`) | `0` printed (possibly empty); `2` usage or an anchor that cannot be batched, with the reason and what to do instead; `1` configuration, catalog or tracker error |
-| `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill work-batch candidates --eligibility` | Verdicts for issues on stdin, no tracker read | `0` printed; `2` usage or unreadable input; `1` configuration or catalog error |
+| `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill work-batch candidates "<anchor>"` | Resolve the anchor, read its pool through the tracker interface, print the proposal (`--format table` or `json`) | `0` printed (possibly empty); `2` usage or an anchor that cannot be batched, with the reason and what to do instead; `1` configuration, catalog or tracker error |
+| `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill work-batch candidates --eligibility` | Verdicts for issues on stdin, no tracker read | `0` printed; `2` usage or unreadable input; `1` configuration or catalog error |
 
 ## In the delivery loop
 

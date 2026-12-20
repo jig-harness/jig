@@ -61,10 +61,10 @@ or parse the code.
 ## Commands
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill code-stats code-stats                    # terminal summary
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill code-stats code-stats --json             # aggregates as JSON
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill code-stats code-stats --html [out.html]  # interactive report
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill code-stats code-stats --explain <path> [--json]
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill code-stats code-stats                    # terminal summary
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill code-stats code-stats --json             # aggregates as JSON
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill code-stats code-stats --html [out.html]  # interactive report
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill code-stats code-stats --explain <path> [--json]
 ```
 
 `--top N` sets how many modules the terminal summary lists (15).

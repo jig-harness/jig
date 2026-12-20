@@ -99,7 +99,7 @@ explainer's research.
    citation rules are in
    [`references/explainer-sheet.md`](references/explainer-sheet.md).
 3. **Validate:**
-   `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill explain explainer-sheet validate <source.json>`.
+   `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill explain explainer-sheet validate <source.json>`.
 4. **Figures (optional).** A figure is a diagram drawn by
    [Archify](https://github.com/tt-a1i/archify), an open-source tool that
    draws architecture diagrams from typed JSON sources; it is the one diagram
@@ -109,7 +109,7 @@ explainer's research.
    (`explain.figure_build_command`, with the diagram's stem as the last
    argument). A repository without one writes explainers without figures.
 5. **Render for posting:**
-   `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill explain explainer-sheet render <source.json> --require-fresh`.
+   `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill explain explainer-sheet render <source.json> --require-fresh`.
 6. **Read the sheet** in a browser. For a sheet that many people will read,
    have a second reader review it before posting.
 7. **Post** the sheet to the issue it serves, with the markdown as the

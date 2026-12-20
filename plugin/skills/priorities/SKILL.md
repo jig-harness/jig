@@ -49,9 +49,9 @@ nobody to answer, stop and state the question rather than pick.
 ## Check what is there
 
 ```sh
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill priorities priorities validate [--file <path>]
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill priorities priorities validate --local [--file <path>]
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill priorities priorities weights [--file <path>]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill priorities priorities validate [--file <path>]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill priorities priorities validate --local [--file <path>]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill priorities priorities weights [--file <path>]
 ```
 
 `validate` exits 0 for a valid record, 1 with every problem named (an
@@ -91,7 +91,7 @@ When a signal suggests several small issues could go in one pull request,
 ask `work-batch`'s own rules, never a copy of them:
 
 ```sh
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill priorities priorities batchable --issues issues.json
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill priorities priorities batchable --issues issues.json
 ```
 
 It passes the issues in `issues.json` (a JSON array in pool form, as

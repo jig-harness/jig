@@ -68,10 +68,10 @@ here-string piped in, after `$OutputEncoding = [Text.UTF8Encoding]::new()` so
 the text arrives as UTF-8):
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill orchestrate notebook open "<topic>"
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill orchestrate notebook state "<topic>"
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill orchestrate notebook journal "<topic>"
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill orchestrate notebook list
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill orchestrate notebook open "<topic>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill orchestrate notebook state "<topic>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill orchestrate notebook journal "<topic>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill orchestrate notebook list
 ```
 
 A `skill …` command runs in the
@@ -164,7 +164,7 @@ started. Read the identity through the shared configuration reader; never
 invent an identity or start command:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config dispatch.identity --json
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config dispatch.identity --json
 ```
 
 `${CLAUDE_SKILL_DIR}` means the directory holding this file. Claude Code

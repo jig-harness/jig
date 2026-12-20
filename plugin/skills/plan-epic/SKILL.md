@@ -139,8 +139,8 @@ as a file name: `ENG-12`, or `issue-12` for `#12`. The commands below write
 ### 1. Snapshot and lint
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic snapshot "ENG-12" --out ".context/plan-epic/ENG-12/snapshot.json"
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic lint --snapshot ".context/plan-epic/ENG-12/snapshot.json"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic snapshot "ENG-12" --out ".context/plan-epic/ENG-12/snapshot.json"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic lint --snapshot ".context/plan-epic/ENG-12/snapshot.json"
 ```
 
 `snapshot` reads the epic, every child and each child's relations in both
@@ -168,7 +168,7 @@ Start from the skeleton, which keeps every live blocker and recovers the last
 rendered plan's intent, lanes, edge reasons, batches and notes:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic init-plan --snapshot ".context/plan-epic/ENG-12/snapshot.json" --out ".context/plan-epic/ENG-12/plan.json"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic init-plan --snapshot ".context/plan-epic/ENG-12/snapshot.json" --out ".context/plan-epic/ENG-12/plan.json"
 ```
 
 It writes the skeleton to `plan.json`; edit that file. When the last render was
@@ -205,7 +205,7 @@ into `plan.json` and when `init-plan` must not run over them. Then edit
   Membership alone wires nothing: serialize a pair inside a lane with a
   `conflict` edge only when it truly must not run concurrently.
 - **Batches.** Run
-  `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill work-batch candidates "<EPIC>" --format json`
+  `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill work-batch candidates "<EPIC>" --format json`
   and record the coherent groups it proposes; `/jig:work-batch`'s solo-only
   exclusions stay authoritative. They are advisory: it recomputes its proposal
   at pickup.
@@ -243,7 +243,7 @@ into `plan.json` and when `init-plan` must not run over them. Then edit
 ### 4. Propose
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic propose --snapshot ".context/plan-epic/ENG-12/snapshot.json" --plan ".context/plan-epic/ENG-12/plan.json"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic propose --snapshot ".context/plan-epic/ENG-12/snapshot.json" --plan ".context/plan-epic/ENG-12/plan.json"
 ```
 
 It refuses a plan that does not fit the snapshot (an unlaned child, a cycle, an
@@ -265,8 +265,8 @@ lane with no edge or not) and the scope candidates, in text and with
 ### 5. Apply: mechanical now, the rest on one approval
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic apply "ENG-12" --plan ".context/plan-epic/ENG-12/plan.json"
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic apply "ENG-12" --plan ".context/plan-epic/ENG-12/plan.json" --approve <digest>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic apply "ENG-12" --plan ".context/plan-epic/ENG-12/plan.json"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic apply "ENG-12" --plan ".context/plan-epic/ENG-12/plan.json" --approve <digest>
 ```
 
 The first writes the automatic rows only; the second runs after the person
@@ -339,7 +339,7 @@ apply on their own are applied, and the rest is one parked decision that names
 the digest, with the options "approve as shown" and "amend".
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic decision --snapshot ".context/plan-epic/ENG-12/snapshot.json" --plan ".context/plan-epic/ENG-12/plan.json" --out ".context/plan-epic/ENG-12/decision.json"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic decision --snapshot ".context/plan-epic/ENG-12/snapshot.json" --plan ".context/plan-epic/ENG-12/plan.json" --out ".context/plan-epic/ENG-12/decision.json"
 ```
 
 It writes the `parked-decision/v1` record (class `human-decision`; `--attempt 2`
@@ -367,7 +367,7 @@ planner never closes such a child.
 ## Sweep
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic sweep --maxPlanAgeDays 30 --format json
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill plan-epic plan-epic sweep --maxPlanAgeDays 30 --format json
 ```
 
 `sweep` ranks every open epic of the repository's tracker scope by plan health,

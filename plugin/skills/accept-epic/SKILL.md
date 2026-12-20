@@ -66,7 +66,7 @@ instruction.
 ### Step 1: Snapshot the epic
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill accept-epic accept-epic snapshot --epic "<KEY>" --out .context/scratch/accept-epic-snapshot.json
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill accept-epic accept-epic snapshot --epic "<KEY>" --out .context/scratch/accept-epic-snapshot.json
 ```
 
 The snapshot (`epic-acceptance-snapshot/v1`) holds the epic, the census
@@ -143,7 +143,7 @@ report: the script adds its own and refuses a report that carries one.
 ### Step 6: Post the verdict
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill accept-epic accept-epic post --epic "<KEY>" --verdict <VERDICT> --report .context/scratch/accept-epic-report.md --snapshot .context/scratch/accept-epic-snapshot.json
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill accept-epic accept-epic post --epic "<KEY>" --verdict <VERDICT> --report .context/scratch/accept-epic-report.md --snapshot .context/scratch/accept-epic-snapshot.json
 ```
 
 The script reads the epic again and posts only when the description, the

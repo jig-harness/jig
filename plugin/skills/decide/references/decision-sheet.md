@@ -43,7 +43,7 @@ applies the rule, so do not judge it by eye. `<skill-dir>` is the directory of
 the `decide` skill (`${CLAUDE_SKILL_DIR}` in `SKILL.md`):
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide decision-sheet trigger --facets technical,product --options 4
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide decision-sheet trigger --facets technical,product --options 4
 # {"sheet":true,"reasons":["2 stakeholder facets","a call with 4 options"]}
 ```
 
@@ -169,7 +169,7 @@ pick for a ruled call.
 To turn a sheet's call into a drive's JSON park, select the call by its id:
 
 ```bash
-bun "<skill-dir>/../../shared/command.ts" --stdout-file .context/scratch/park.json -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide decision-sheet park .context/decide/<stem>/decision.json --call a
+bun "<skill-dir>/../../shared/command.ts" --stdout-file .context/scratch/park.json -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide decision-sheet park .context/decide/<stem>/decision.json --call a
 ```
 
 The command writes a checked `parked-decision/v1` document. It uses the call's
@@ -182,8 +182,8 @@ same class. The `parkFromSheet(source, callId, context)` API also accepts
 explicit steps, already-done text and a sheet URL in its optional context.
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide decision-sheet render .context/decide/<stem>/decision.json --require-fresh
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide ste-lint .context/decide/<stem>/<stem>-comment.md .context/decide/<stem>/<stem>-elaboration.md
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide decision-sheet render .context/decide/<stem>/decision.json --require-fresh
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide ste-lint .context/decide/<stem>/<stem>-comment.md .context/decide/<stem>/<stem>-elaboration.md
 ```
 
 `render` takes `--template compact|document` and defaults to `document`.
@@ -280,7 +280,7 @@ and pass it whole: its `attachment` fields name the sheet's path, file name,
 media type, size, title and subtitle, and `replace: true`.
 
 1. Render with the summary saved:
-   `bun "<skill-dir>/../../shared/command.ts" --stdout-file .context/decide/<stem>/summary.json -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide decision-sheet render .context/decide/<stem>/decision.json --require-fresh`
+   `bun "<skill-dir>/../../shared/command.ts" --stdout-file .context/decide/<stem>/summary.json -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide decision-sheet render .context/decide/<stem>/decision.json --require-fresh`
    (with `--template` as above).
 2. Attach it:
    `bun "<skill-dir>/../do-item/scripts/tracker.ts" attach "<KEY>" --input .context/decide/<stem>/summary.json`.
@@ -342,9 +342,9 @@ the canonical outcome. Then make the sheet show the ruling:
    `.context/decide/<stem>/<stem>-decision-sheet.html`, with the `template`
    command below, and go on to step 3. Otherwise create `.context/decide/<stem>/`
    with the file-writing tool first, then save the extracted source:
-   `bun "<skill-dir>/../../shared/command.ts" --stdout-file .context/decide/<stem>/decision.json -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide decision-sheet extract current.html`.
+   `bun "<skill-dir>/../../shared/command.ts" --stdout-file .context/decide/<stem>/decision.json -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide decision-sheet extract current.html`.
    Then read the layout of the posted sheet:
-   `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide decision-sheet template current.html`.
+   `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide decision-sheet template current.html`.
    It prints `compact` or `document`.
 3. Add `ruling` to the call that was decided:
    `{ "option": "<id>", "recordUrl": "<link to the human-decided comment>", "ruledAt": "YYYY-MM-DD" }`.

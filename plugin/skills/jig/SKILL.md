@@ -120,7 +120,7 @@ filing is publishing: a person confirms every report before it is filed.
 2. **Look for it** among Jig's issues, open and closed:
 
    ```sh
-   bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill jig report-bug search "<skill> <words of the symptom>"
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill jig report-bug search "<skill> <words of the symptom>"
    ```
 
    When an issue already describes it, say so and offer to add the new
@@ -135,7 +135,7 @@ filing is publishing: a person confirms every report before it is filed.
 4. **Draft it**, one line, each value in quotes:
 
    ```sh
-   bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill jig report-bug draft --skill "<name>" --symptom "<what went wrong, one line>" --what "<file from step 1>" --expected "<what should have happened>" --channel "<stable, latest, tag, main or local>" --out "<draft file>"
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill jig report-bug draft --skill "<name>" --symptom "<what went wrong, one line>" --what "<file from step 1>" --expected "<what should have happened>" --channel "<stable, latest, tag, main or local>" --out "<draft file>"
    ```
 
    Add `--last-working "<version>"` when it worked before, and
@@ -160,7 +160,7 @@ filing is publishing: a person confirms every report before it is filed.
 7. **File it** once the person agrees:
 
    ```sh
-   bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill jig report-bug file "<draft file>"
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill jig report-bug file "<draft file>"
    ```
 
    It prints the new issue's address; report it. The issue is created with

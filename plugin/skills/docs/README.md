@@ -14,8 +14,8 @@ finished) and lists the documents the project should have and lacks.
 ## The pass
 
 ```sh
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill docs docs            # text, findings grouped by file
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill docs docs --json     # the same report, schema docs-report/v1
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill docs docs            # text, findings grouped by file
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill docs docs --json     # the same report, schema docs-report/v1
 ```
 
 Run it from the repository's root. It runs, in order:

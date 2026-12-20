@@ -611,7 +611,8 @@ the checkout's own. After `jig run` each must also be the repository that was
 proven when the run started. When that cannot be shown, the act is refused as
 `authority-unverified` and is not sent. What the script published before stays,
 and the script reports it. A write to Linear or Jira is always refused, because
-nothing yet ties their namespaces to a registry.
+nothing yet ties their namespaces to a registry. A write to a GitHub Projects
+board is also refused until the board has its own authority proof.
 
 Jig's own checks and workflows run the same source files with Bun, in a
 checkout, with no harness installed. There is no proof in that form; it is how

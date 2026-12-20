@@ -825,6 +825,20 @@ ci: {repair_skill: "jig:nope"}
     }
   });
 
+  test("shipped launchers isolate Bun startup from the consumer checkout", () => {
+    const paths = SKILLS.flatMap((skill) =>
+      globSync("**/*.md", { cwd: join(ROOT, "plugin", "skills", skill) }).map(
+        (file) => join(skill, file),
+      ),
+    );
+    const missingOptions = paths.filter((path) =>
+      /\bbun\s+"[^"\n]+\/runtime\/standalone-harness\.ts"/u.test(
+        readFileSync(join(ROOT, "plugin/skills", path), "utf8"),
+      ),
+    );
+    expect(missingOptions).toEqual([]);
+  });
+
   test("the plugin holds no script of these skills", () => {
     const shipped = git(ROOT, ["ls-files", "-z", "--", "plugin/skills"])
       .split("\0")

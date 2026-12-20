@@ -54,7 +54,7 @@ installed or not verified, and nothing ran: report it, with the remedy it names.
 ## 1. Plan the review
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill red-team red-team plan <document>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill red-team red-team plan <document>
 ```
 
 It reads the document's kind from its frontmatter `type:` (`prd`,
@@ -106,7 +106,7 @@ persona's findings. Use the first of these the harness offers:
    type; elsewhere, the harness's own subagent tool). When each is done:
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill red-team red-team collect <folder> <id> --context subagent
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill red-team red-team collect <folder> <id> --context subagent
    ```
 
    A subagent that could not write files ends its reply with the findings
@@ -117,7 +117,7 @@ persona's findings. Use the first of these the harness offers:
    and collects:
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill red-team red-team fresh <folder> -- claude -p
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill red-team red-team fresh <folder> -- claude -p
    ```
 
    Put the harness's own command after `--` (`codex exec` for Codex). The
@@ -147,7 +147,7 @@ and repeat the review.
 ## 3. Write the report
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill red-team red-team report <folder>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill red-team red-team report <folder>
 ```
 
 It writes `report.md` in the folder and prints its path; exit 1 names the

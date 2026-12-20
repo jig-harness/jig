@@ -7,8 +7,8 @@ rules it checks, and how to use it, live in one place:
 [`human-call-elaboration.md` § Writing rules](../../../../../../plugin/skills/decide/references/human-call-elaboration.md#writing-rules-for-text-that-asks-a-human-to-decide).
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide ste-lint draft.md
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide ste-lint draft.md --json
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide ste-lint draft.md
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide ste-lint draft.md --json
 ```
 
 Flags: `--json` prints the report as JSON, `--baseline N` passes the run

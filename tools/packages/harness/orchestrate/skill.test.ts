@@ -173,12 +173,17 @@ describe("orchestrate's contract", () => {
     expect(text).toContain("The topic alone points at the record");
   });
 
+  const launch =
+    'bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- ';
+  const script = (line: string) =>
+    line.startsWith(launch) ? line.slice(launch.length) : "";
+
   test("every notebook command printed by the skill runs with its real CLI", () => {
     const blocks = [...skill.matchAll(/```bash\n([\s\S]*?)```/g)];
     const lines = (blocks[0]?.[1] ?? "").trim().split("\n");
     const form =
-      /^bun "\$\{CLAUDE_SKILL_DIR\}\/\.\.\/\.\.\/runtime\/standalone-harness\.ts" -- (skill orchestrate notebook) (open|state|journal|list)( "<topic>")?$/;
-    expect(lines.map((l) => form.exec(l)?.[2])).toEqual([
+      /^(skill orchestrate notebook) (open|state|journal|list)( "<topic>")?$/;
+    expect(lines.map((l) => form.exec(script(l))?.[2])).toEqual([
       "open",
       "state",
       "journal",
@@ -189,7 +194,7 @@ describe("orchestrate's contract", () => {
       "\n",
     );
     for (const line of lines) {
-      const match = form.exec(line);
+      const match = form.exec(script(line));
       const args = match?.[3] === undefined ? [] : ["skill test"];
       const result = Bun.spawnSync(
         [
@@ -217,10 +222,9 @@ describe("orchestrate's contract", () => {
     expect(blocks).toHaveLength(3);
     for (const [, block] of blocks.slice(1, 2)) {
       const line = (block ?? "").trim();
-      const match =
-        /^bun "\$\{CLAUDE_SKILL_DIR\}\/\.\.\/\.\.\/runtime\/standalone-harness\.ts" -- skill (\S+) (\S+) dispatch\.identity --json$/.exec(
-          line,
-        );
+      const match = /^skill (\S+) (\S+) dispatch\.identity --json$/.exec(
+        script(line),
+      );
       expect(match, line).not.toBeNull();
       const result = Bun.spawnSync(
         [

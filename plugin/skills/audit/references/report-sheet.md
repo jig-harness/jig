@@ -227,9 +227,9 @@ recommendations, each saying why it is not for now.
 Run from the repository under audit:
 
 ```bash
-bun "<skill-dir>/../../shared/command.ts" --stdout-file <scratch>/fit.json --stdout-exit-code 1 -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill audit config-fit --json
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill audit report validate <scratch>/jig-audit.json --record <scratch>/jig-audit.next.yaml --fit <scratch>/fit.json [--profile <id> [--conditions M3,M12]]
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill audit report render <scratch>/jig-audit.json --record <scratch>/jig-audit.next.yaml --fit <scratch>/fit.json [--profile <id> [--conditions M3,M12]] [--prior .config/jig-audit.yaml [--history <record>]…] [--out <dir>]
+bun "<skill-dir>/../../shared/command.ts" --stdout-file <scratch>/fit.json --stdout-exit-code 1 -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill audit config-fit --json
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill audit report validate <scratch>/jig-audit.json --record <scratch>/jig-audit.next.yaml --fit <scratch>/fit.json [--profile <id> [--conditions M3,M12]]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill audit report render <scratch>/jig-audit.json --record <scratch>/jig-audit.next.yaml --fit <scratch>/fit.json [--profile <id> [--conditions M3,M12]] [--prior .config/jig-audit.yaml [--history <record>]…] [--out <dir>]
 ```
 
 Run inside a git repository, both commands refuse (exit 2) a record whose

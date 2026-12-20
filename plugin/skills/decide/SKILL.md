@@ -124,7 +124,7 @@ settled policy being re-litigated.
 ## Phase 1 — Resolve against precedent
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill decide resolve-precedent "<the dilemma, in words>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill decide resolve-precedent "<the dilemma, in words>"
 # --json for a machine-readable report, --top N for more candidates
 ```
 
@@ -359,7 +359,7 @@ when a human asks. Below that, the text is enough and no sheet is made. The
 sheet has two layouts: `document` (the default, one page set as a report) and
 `compact` (a drawing sheet, one page per call). Use `document` unless the
 author asks for `compact`.
-`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill decide decision-sheet trigger`
+`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill decide decision-sheet trigger`
 applies the rule. Above the threshold, phase 4 does not wait for a human to
 ask for the trade-offs: it writes the decision source, renders the sheet and
 its short comment from it, attaches the sheet to the issue and posts the
@@ -401,7 +401,7 @@ record, an elaboration, an `hitl` issue body — follows the
 Run its advisory linter on the draft before you post it:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill decide ste-lint draft.md
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill decide ste-lint draft.md
 # Add --json for machine-readable output.
 ```
 

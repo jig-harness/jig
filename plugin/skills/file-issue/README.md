@@ -152,7 +152,7 @@ label shows in the tracker, recorded so it does not drift), and no unknown
 key (at the top level or in any entry) or repeated key.
 
 ```bash
-bun --no-env-file --config=<plugin>/runtime/bunfig.toml <plugin>/runtime/standalone-harness.ts -- skill file-issue check-label-taxonomy [label-taxonomy.yaml]
+bun --no-env-file --config="<plugin>/runtime/bunfig.toml" "<plugin>/runtime/standalone-harness.ts" -- skill file-issue check-label-taxonomy [label-taxonomy.yaml]
 ```
 
 Without a path it reads `TAXONOMY`, else `issue_tracker.taxonomy`, else
@@ -166,9 +166,9 @@ taxonomy; it is cheap enough to run always.
 taxonomy, before the issue is written:
 
 ```bash
-bun --no-env-file --config=<plugin>/runtime/bunfig.toml <plugin>/runtime/standalone-harness.ts -- skill file-issue validate-labels [--taxonomy <path>] [--json] [--check-tracker] <label>...
-bun --no-env-file --config=<plugin>/runtime/bunfig.toml <plugin>/runtime/standalone-harness.ts -- skill file-issue validate-labels bug small app
-bun --no-env-file --config=<plugin>/runtime/bunfig.toml <plugin>/runtime/standalone-harness.ts -- skill file-issue validate-labels --native-type Epic <label>...
+bun --no-env-file --config="<plugin>/runtime/bunfig.toml" "<plugin>/runtime/standalone-harness.ts" -- skill file-issue validate-labels [--taxonomy <path>] [--json] [--check-tracker] <label>...
+bun --no-env-file --config="<plugin>/runtime/bunfig.toml" "<plugin>/runtime/standalone-harness.ts" -- skill file-issue validate-labels bug small app
+bun --no-env-file --config="<plugin>/runtime/bunfig.toml" "<plugin>/runtime/standalone-harness.ts" -- skill file-issue validate-labels --native-type Epic <label>...
 ```
 
 It rejects (exit `3`) an empty label or one with whitespace around its
@@ -245,8 +245,8 @@ report such an issue the next time they read it; the sweep catches the
 ones no pool reads.
 
 ```bash
-bun --no-env-file --config=<plugin>/runtime/bunfig.toml <plugin>/runtime/standalone-harness.ts -- skill file-issue check-fields check          # report only
-bun --no-env-file --config=<plugin>/runtime/bunfig.toml <plugin>/runtime/standalone-harness.ts -- skill file-issue check-fields check --yes    # and move them to triage
+bun --no-env-file --config="<plugin>/runtime/bunfig.toml" "<plugin>/runtime/standalone-harness.ts" -- skill file-issue check-fields check          # report only
+bun --no-env-file --config="<plugin>/runtime/bunfig.toml" "<plugin>/runtime/standalone-harness.ts" -- skill file-issue check-fields check --yes    # and move them to triage
 ```
 
 It reads every open issue outside triage through the tracker interface, so
@@ -308,8 +308,8 @@ The sweep is weekly, and asks only about facets. An issue can also be
 checked by itself, as it is opened:
 
 ```bash
-bun --no-env-file --config=<plugin>/runtime/bunfig.toml <plugin>/runtime/standalone-harness.ts -- skill file-issue check-fields check --issue "<KEY>"                      # report only
-bun --no-env-file --config=<plugin>/runtime/bunfig.toml <plugin>/runtime/standalone-harness.ts -- skill file-issue check-fields check --issue "<KEY>" --settle 120 --yes   # and move it to triage
+bun --no-env-file --config="<plugin>/runtime/bunfig.toml" "<plugin>/runtime/standalone-harness.ts" -- skill file-issue check-fields check --issue "<KEY>"                      # report only
+bun --no-env-file --config="<plugin>/runtime/bunfig.toml" "<plugin>/runtime/standalone-harness.ts" -- skill file-issue check-fields check --issue "<KEY>" --settle 120 --yes   # and move it to triage
 ```
 
 It reads that one issue and asks whether it has each facet the sweep asks

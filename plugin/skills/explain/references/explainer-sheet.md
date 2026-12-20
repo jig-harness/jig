@@ -130,7 +130,7 @@ sheet. Link the full viewer page in `related` where it adds value.
 ## Render and check
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill explain explainer-sheet render .context/explain/<id>/explainer.json --require-fresh
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill explain explainer-sheet render .context/explain/<id>/explainer.json --require-fresh
 ```
 
 It writes `<id>-explainer.html` and `<id>.md` to `.context/explain/<id>/`, or
@@ -150,7 +150,7 @@ Attach the sheet to the issue it serves through the tracker scripts of
 `/jig:do-item`, the same way as a decision sheet
 ([`decision-sheet.md`](../../decide/references/decision-sheet.md#post-the-sheet)):
 render with the summary saved
-(`bun "<skill-dir>/../../shared/command.ts" --stdout-file .context/explain/<id>/summary.json -- bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill explain explainer-sheet render .context/explain/<id>/explainer.json --require-fresh`),
+(`bun "<skill-dir>/../../shared/command.ts" --stdout-file .context/explain/<id>/summary.json -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill explain explainer-sheet render .context/explain/<id>/explainer.json --require-fresh`),
 then pass it whole:
 
 ```bash

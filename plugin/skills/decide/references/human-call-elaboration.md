@@ -99,7 +99,7 @@ wrap can split one sentence over several lines. The linter still measures it
 as one sentence.
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide ste-lint draft.md
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill decide ste-lint draft.md
 # Add --json for machine-readable output.
 ```
 

@@ -44,7 +44,7 @@ installed or not verified, and nothing ran: report it, with the remedy it names.
 ## 1. Run the pass
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill docs docs --json
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill docs docs --json
 ```
 
 It detects everything it needs and reads the `docs` section of the
@@ -103,7 +103,7 @@ Work in this order, and tell the user what you changed and what you left:
    mean" hint when it fits; never add a value to the schema to make an error
    go away unless the user asks.
 3. **Index drift**: regenerate, never edit by hand:
-   `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill docs regenerate`. It reads the
+   `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill docs regenerate`. It reads the
    report's `root` from the configuration itself, so never type the root
    into the command. Stage `INDEX.md` and `.orphans.md` together.
 4. **`last_updated` not advanced**: set it to today's date in Coordinated
