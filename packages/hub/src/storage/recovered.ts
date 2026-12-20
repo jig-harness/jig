@@ -75,6 +75,7 @@ import { offerOperations } from "./offers.ts";
 import { roundOfferOperations } from "./round-offers.ts";
 import { pickupOperations } from "./pickups.ts";
 import { operatorOperations } from "./operator-resolution.ts";
+import { publicationDecisionOperations } from "./publication-decisions.ts";
 import { resultOperations } from "./result.ts";
 import { settlementOperations } from "./settlement.ts";
 import { sourceBatchOperations } from "./source-batch.ts";
@@ -543,20 +544,23 @@ export async function recoverHubStorage(
     Object.assign(
       connectors,
       Object.assign(decisions, effects, measured),
-      hosts,
-      {
-        addPartition: writer.addPartition,
-        serving: writer.serving,
-        partitionHead: (partition: string) => readHead(read, partition),
-        /** The committed quarantine state at the storage clock. */
-        quarantine: () => readQuery(() => quarantineState(read, now())),
-        fence,
-        sign: writer.sign,
-        ready: writer.ready,
-        stop: writer.stop,
-        anchorHeads,
-        [Symbol.dispose]: writer[Symbol.dispose],
-      },
+      Object.assign(
+        hosts,
+        publicationDecisionOperations(writer.mutate, read, now),
+        {
+          addPartition: writer.addPartition,
+          serving: writer.serving,
+          partitionHead: (partition: string) => readHead(read, partition),
+          /** The committed quarantine state at the storage clock. */
+          quarantine: () => readQuery(() => quarantineState(read, now())),
+          fence,
+          sign: writer.sign,
+          ready: writer.ready,
+          stop: writer.stop,
+          anchorHeads,
+          [Symbol.dispose]: writer[Symbol.dispose],
+        },
+      ),
     ),
   );
 }

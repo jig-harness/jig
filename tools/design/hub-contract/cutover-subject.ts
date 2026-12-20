@@ -323,6 +323,43 @@ function requestChange(ctx: Context, verb: "stop" | "release"): Observation {
   return { ...recorded(ctx, request), effects: [log(`work-${verb}`, workId)] };
 }
 
+function publicationViewer(ctx: Context): boolean {
+  return (
+    ctx.scoped(["browser"], ctx.caller.via) &&
+    ctx.caller.principalKind === "human"
+  );
+}
+
+function publicationDecide(ctx: Context): Observation {
+  if (!publicationViewer(ctx)) return ctx.refuse(403, "outside-scope");
+  const work = ctx.row("work", ctx.p.workId);
+  if (!ctx.scoped(ctx.viewer.operate, work.repo))
+    return ctx.refuse(404, "not-found");
+  const preview = record(work.preview);
+  if (work.attempt !== ctx.p.attempt || preview.digest !== ctx.p.digest)
+    return ctx.refuse(409, "stale-revision");
+  const request = {
+    requestId: `decision-${String(ctx.p.idempotencyKey)}`,
+    requestRevision: 1,
+    recordedAtMs: ctx.now,
+  };
+  return recorded(ctx, request);
+}
+
+function publicationShow(ctx: Context): Observation {
+  if (!publicationViewer(ctx)) return ctx.refuse(403, "outside-scope");
+  const work = ctx.row("work", ctx.p.workId);
+  if (!ctx.scoped(ctx.viewer.read, work.repo))
+    return ctx.refuse(404, "not-found");
+  return ctx.reply("work.publication.status", {
+    ...ctx.grant(ctx.viewer),
+    preview: work.preview,
+    attempt: work.attempt,
+    canApprove: true,
+    canWithdraw: false,
+  });
+}
+
 function workList(ctx: Context): Observation {
   const hostIds = record(ctx.p.filter).hostIds;
   const selected = (row: Row) =>
@@ -447,6 +484,8 @@ const routes: Record<string, Decision> = {
   "POST /feed/requests/release": (ctx) => requestChange(ctx, "release"),
   "POST /feed/work/list": workList,
   "POST /feed/work/show": workShow,
+  "POST /feed/work/publication/decide": publicationDecide,
+  "POST /feed/work/publication/show": publicationShow,
 };
 
 export function cutoverHandlers(

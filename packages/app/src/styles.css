@@ -820,3 +820,8 @@ a.host-report:hover { color: var(--accent); text-decoration: none; }
   .relay-nav a[aria-current], .app-tool[aria-current] { outline: 1px solid Highlight; }
   .tag { border-color: CanvasText; }
 }
+
+.publication-review, .publication-result { display: grid; min-width: 0; gap: 10px; overflow-wrap: anywhere; }
+.publication-review:empty { display: none; }
+.publication-review code { unicode-bidi: isolate; }
+.publication-text { white-space: pre-wrap; }
