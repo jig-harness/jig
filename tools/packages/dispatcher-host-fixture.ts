@@ -235,7 +235,7 @@ export async function openExecutionHost(
     const stand = join(import.meta.dir, "codex-harness-program.ts");
     writeFileSync(
       at("harness"),
-      `#!/bin/sh\n[ -n "$CODEX_HOME" ] && exec '${process.execPath}' --no-env-file '${stand}' '${scratch.directory}' "$@"\nexec '${harness.path}' "$@"\n`,
+      `#!/bin/sh\n[ "$CODEX_HOME" = '${at("codex-home")}' ] && exec '${process.execPath}' --no-env-file '${stand}' '${scratch.directory}' "$@"\nexec '${harness.path}' "$@"\n`,
     );
     chmodSync(at("harness"), 0o755);
   }

@@ -31,7 +31,7 @@ export interface Runner {
   readonly minutes: number;
   readonly slots: number;
   /** Where its sign-in is: a private file for Claude Code, and a directory for
-   * Codex. Without one, Claude Code gets the sign-in of the unit. */
+   * Codex. Without one, either gets the sign-in that the unit names. */
   readonly signIn?: string;
 }
 
@@ -177,8 +177,6 @@ function readRunner(value: unknown): Runner {
   const execution = readExecution(runner);
   if (!KINDS[kind].test(execution.model))
     throw invalid(`${execution.model} is not a model of ${kind}`);
-  if (kind === "codex" && runner.signIn === undefined)
-    throw invalid('A codex runner names its "signIn" directory');
   return {
     name: text(
       runner,
@@ -193,14 +191,16 @@ function readRunner(value: unknown): Runner {
   };
 }
 
-/** The runners and the limit. `execution` alone is one Claude slot. */
+/** The runners and the limit. `execution` alone is one slot, on Codex for a
+ * model of Codex and else on Claude Code. */
 function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
   const { execution, runners: listed, limit } = config;
   if (listed === undefined) {
     if (limit !== undefined) throw invalid('"limit" belongs to "runners"');
     const only = readExecution(fields(execution, "execution", EXECUTION));
+    const kind = KINDS.codex.test(only.model) ? "codex" : "claude";
     return {
-      runners: [{ name: "claude", kind: "claude", slots: 1, ...only }],
+      runners: [{ name: kind, kind, slots: 1, ...only }],
       limit: 1,
     };
   }

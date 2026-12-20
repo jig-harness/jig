@@ -555,6 +555,18 @@ describe("a configuration", () => {
     });
   });
 
+  test("names Codex for a model of Codex, with the sign-in that the unit names", () => {
+    const { execution, ...others } = config;
+    const codex = { ...execution, model: "gpt-6.2-sol" };
+    expect(parseHostConfig({ ...others, execution: codex })).toMatchObject({
+      runners: [{ name: "codex", kind: "codex", slots: 1, ...codex }],
+      limit: 1,
+    });
+    expect(
+      parseHostConfig({ ...others, execution: codex }).runners[0],
+    ).not.toHaveProperty("signIn");
+  });
+
   test("with runners holds as many attempts as they have slots, or its limit", () => {
     const { execution, ...others } = config;
     const runner = { ...RUNNER, minutes: execution.minutes };
@@ -584,10 +596,6 @@ describe("a configuration", () => {
     [
       "a model of another kind",
       { runners: [{ ...RUNNER, model: "gpt-6.2-sol" }] },
-    ],
-    [
-      "codex and no sign-in",
-      { runners: [{ ...RUNNER, kind: "codex", model: "gpt-6.2-sol" }] },
     ],
     ["the same name twice", { runners: [RUNNER, RUNNER] }],
     ["a limit and no runners", { runners: undefined, limit: 2 }],

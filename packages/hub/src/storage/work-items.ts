@@ -250,7 +250,13 @@ export function workItemOperations(db: Queries, now: () => number) {
       ...(baseChanged ? { baseChanged: true as const } : {}),
       ...(settled ? { settled } : {}),
       ...(repair
-        ? { repair: { rounds: repair.rounds, decision: repair.decision } }
+        ? {
+            repair: {
+              rounds: repair.rounds,
+              decision: repair.decision,
+              ...(repair.newest ? { newest: repair.newest } : {}),
+            },
+          }
         : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),

@@ -17,6 +17,8 @@ const LONGEST_MS = 31 * 86_400_000;
 const LOOK_MS = 20_000;
 /** The name of Claude Code's sign-in in a file of environment variables. */
 export const CLAUDE_SIGN_IN = "CLAUDE_CODE_OAUTH_TOKEN";
+/** And the directory of Codex's. */
+const CODEX_HOME = "CODEX_HOME";
 
 type Env = Readonly<Record<string, string>>;
 
@@ -36,8 +38,12 @@ const WHY: Readonly<Record<string, Skip["why"]>> = {
   unauthorized: "sign-in",
 };
 
-const signInFile = ({ kind, signIn }: Runner) =>
-  signIn && (kind === "codex" ? join(signIn, "auth.json") : signIn);
+/** Codex without a sign-in of its own uses the one the unit names. */
+function signInFile({ kind, signIn }: Runner): string | undefined {
+  if (kind !== "codex") return signIn;
+  const home = signIn ?? process.env[CODEX_HOME];
+  return home && join(home, "auth.json");
+}
 
 /** Changes whenever the owner, or the harness, renews the sign-in. */
 function stampOf(runner: Runner): string {
@@ -148,8 +154,8 @@ export function openRunners(options: RunnersOptions) {
 
   function envOf(runner: Runner): Env | undefined {
     const { kind, signIn } = runner;
+    if (kind === "codex") return signIn ? { [CODEX_HOME]: signIn } : {};
     if (!signIn) return unitSignIn;
-    if (kind === "codex") return { CODEX_HOME: signIn };
     try {
       return claudeSignIn(signIn);
     } catch (error) {
