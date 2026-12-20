@@ -24,7 +24,7 @@ const NUMBERED = new RegExp(
 );
 /** `owner/repo` as a whole argument or an option's value, with `@`, `#` or one of its pages and more behind it. */
 const ALONE = new RegExp(
-  String.raw`^(?:--?[\w-]+=)?(${SEGMENT})/(${SEGMENT})(?:(?:[#@]|/(?:pull|pulls|issues)/).*)?$`,
+  String.raw`^(?:--?[\w-]+=)?(${SEGMENT})/(${SEGMENT})(?:/|(?:[#@]|/(?:pulls?|issues|tree|blob|commit|compare|actions)/).*)?$`,
   "u",
 );
 
@@ -79,7 +79,7 @@ function addressesIn(text: string): { found: string[]; rest: string } {
 
 /** `owner/repo` in what is left of an argument once its addresses are out. */
 function shortNames(text: string): { owner: string; name: string }[] {
-  const alone = ALONE.exec(text);
+  const alone = ALONE.exec(text.trim());
   return (alone === null ? [...text.matchAll(NUMBERED)] : [alone])
     .map(([, owner = "", name = ""]) => ({ owner, name: bare(name) }))
     .filter(({ owner, name }) => isName(owner) && isName(name));

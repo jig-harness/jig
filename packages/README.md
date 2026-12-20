@@ -278,18 +278,19 @@ beforehand is proven not to be managed by a hub:
   a clone, that clone's remotes and configuration;
 - for a fork among them, the repository it was made from.
 
-What could lead the run elsewhere after the proof is taken away or refused:
+What could lead the run elsewhere than was proven refuses it:
 
-- `GH_REPO`, `GH_HOST`, `JIG_GITHUB_API_URL` and `JIG_GITHUB_GRAPHQL_URL` are
-  left out of the environment of git, gh and the agent;
-- a Claude Code settings file (the person's, the checkout's or its local one)
-  whose `env` sets one of those, or any `GIT_*` or `JIG_*` variable, refuses
-  the run: the tool would set it after the proof. Set it in the environment
-  instead, where the proof reads it too;
-- git settings included on some branches only (`includeIf "onbranch:…"`)
-  refuse it;
-- what the checkout names is read again after the proof, and a difference
-  refuses it.
+- `GH_REPO`, `GH_HOST`, `JIG_GITHUB_API_URL` or `JIG_GITHUB_GRAPHQL_URL` in the
+  environment;
+- a Claude Code settings file whose `env` sets one of those, any other `GIT_*`,
+  `JIG_*` or `DRIVE_PR_*` variable, or `HOME`, `USERPROFILE` or
+  `XDG_CONFIG_HOME`, because the tool would set it after the proof. The files
+  read are the person's `settings.json` and `.claude.json`, and
+  `settings.json` and `settings.local.json` of the checkout, of the main
+  checkout a worktree is linked to and of a mapped clone. A `GIT_*` or `JIG_*`
+  variable belongs in the environment instead, where the proof reads it too;
+- git settings included on some branches only (`includeIf "onbranch:…"`);
+- a checkout that names something else after the proof than before it.
 
 **Where the registry is.** The owner's
 [registry](hub/src/core/source-bindings/README.md) says who manages a

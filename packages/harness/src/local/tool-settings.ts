@@ -12,7 +12,9 @@ import {
 } from "../refusal.ts";
 import { type Fields, fields, parseJson } from "../shape.ts";
 
-const LEADS_ELSEWHERE = /^(?:GH_(?:REPO|HOST)|GIT_.*|JIG_.*)$/i;
+/** What names a repository, an API or a tree, and what says where git and Jig keep their own settings. */
+const LEADS_ELSEWHERE =
+  /^(?:GH_(?:REPO|HOST)|(?:GIT|JIG|DRIVE_PR)_.*|HOME|USERPROFILE|XDG_CONFIG_HOME)$/i;
 
 const unverified = (problem: string): Refusal =>
   refuse("authority-unverified", problem);

@@ -7,7 +7,12 @@
 // standard input and reads one JSON answer.
 import childProcess from "node:child_process";
 import { isAbsolute } from "node:path";
-import { type Environment, MANAGED_MARK, personEnv } from "../agent-env.ts";
+import {
+  type Environment,
+  MANAGED_MARK,
+  personEnv,
+  redirectingName,
+} from "../agent-env.ts";
 import { FRAME_BYTES } from "../frames.ts";
 import { Inbox, STOPS } from "../inbox.ts";
 import {
@@ -164,6 +169,12 @@ async function targetsProblem(
   installed: Installed,
   place: Place,
 ): Promise<Refusal | undefined> {
+  const redirecting = redirectingName(process.env);
+  if (redirecting !== undefined)
+    return refuse(
+      "authority-unverified",
+      `${redirecting} is set, which sends the work somewhere else than this checkout says; start the run without it`,
+    );
   const env = personEnv(process.env);
   const seen = () =>
     runTargets({
@@ -323,7 +334,13 @@ async function untilStopped<T>(work: Promise<Outcome<T>>): Promise<Outcome<T>> {
   const onStop = (): void => resolve(CANCELLED);
   for (const stop of STOPS) process.on(stop, onStop);
   try {
-    return await Promise.race([work, stopped]);
+    const first = await Promise.race([work, stopped]);
+    if (!first.ok) return first;
+    // A signal that came while git was waited for is only heard a turn later.
+    const heard = new Promise<typeof first>((settle) =>
+      setImmediate(() => settle(first)),
+    );
+    return await Promise.race([stopped, heard]);
   } finally {
     for (const stop of STOPS) process.off(stop, onStop);
   }

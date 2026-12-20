@@ -12,7 +12,13 @@ import {
   readConfiguration,
 } from "./configured.ts";
 import { GITHUB } from "./github.ts";
-import { distinct, forgeRemotes, hostsOf, type Remote } from "./remotes.ts";
+import {
+  distinct,
+  forgeRemotes,
+  hostsOf,
+  type Remote,
+  workingTrees,
+} from "./remotes.ts";
 import { argumentTargets } from "./targets.ts";
 import { settingsProblem } from "./tool-settings.ts";
 
@@ -75,9 +81,13 @@ export function runTargets({
   if (!named.ok) return named;
   const clones = clonesOf(named.value, root, env);
   if (!clones.ok) return clones;
-  const problem = settingsProblem(
-    settings?.([cwd, root, ...clones.value], env) ?? [],
-  );
+  const trees: string[] = [];
+  for (const at of [cwd, root, ...clones.value]) {
+    const found = workingTrees(git, at);
+    if (!found.ok) return found;
+    trees.push(at, ...found.value);
+  }
+  const problem = settingsProblem(settings?.([...new Set(trees)], env) ?? []);
   if (problem !== undefined) return problem;
   const targets = [...own.value, ...named.value];
   // What names a place for the checkout does not follow the work into a clone.

@@ -2,6 +2,7 @@
 // resolves them: the fetch and the push addresses of every remote, the remotes
 // a branch names by address, and the repository gh was told to use instead.
 import childProcess from "node:child_process";
+import { dirname } from "node:path";
 import { personEnv } from "../agent-env.ts";
 import { errorName, ok, type Outcome, refuse } from "../refusal.ts";
 
@@ -211,6 +212,22 @@ export const distinct = (remotes: readonly Remote[]): Remote[] => [
     ]),
   ).values(),
 ];
+
+/** The top of the working tree `cwd` is in, and of the main one it is linked to. */
+export function workingTrees(
+  program: string,
+  cwd: string,
+): Outcome<readonly string[]> {
+  const found = git(program, cwd, [
+    "rev-parse",
+    "--path-format=absolute",
+    "--show-toplevel",
+    "--git-common-dir",
+  ]);
+  if (!found.ok) return found;
+  const [top = cwd, common = cwd] = lines(found.value);
+  return ok([top, dirname(common)]);
+}
 
 /** Every repository the checkout reads from or publishes to; one that is on no forge refuses. */
 export function forgeRemotes(

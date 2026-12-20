@@ -234,14 +234,37 @@ describe("a whole run", () => {
     expect(asked(dir)).toEqual({ ok: true, value: [APP] });
   });
 
+  test("refuses for the main checkout's local settings in a linked worktree", () => {
+    const main = app();
+    git(main, [
+      ...["-c", "user.name=t", "-c", "user.email=t@example.com"],
+      ...["commit", "-q", "--allow-empty", "-m", "first"],
+    ]);
+    const linked = `${main}-linked`;
+    git(main, ["worktree", "add", "-q", linked]);
+    expect(asked(linked)).toEqual({ ok: true, value: [APP] });
+    write(
+      main,
+      ".claude/settings.local.json",
+      JSON.stringify({ env: { GIT_CONFIG_COUNT: "1" } }),
+    );
+    expect(asked(linked)).toMatchObject({
+      ok: false,
+      code: "authority-unverified",
+    });
+  });
+
   test.each([
     ".claude/settings.json",
     ".claude/settings.local.json",
     "home/.claude/settings.json",
+    "home/.claude.json",
   ])("refuses when %s can lead the tool elsewhere", (file) => {
     for (const name of [
       "GH_REPO",
       "GIT_CONFIG_COUNT",
+      "XDG_CONFIG_HOME",
+      "DRIVE_PR_WORKTREE",
       "JIG__ISSUE_TRACKER__GITHUB__REPOSITORY",
     ]) {
       const dir = app();

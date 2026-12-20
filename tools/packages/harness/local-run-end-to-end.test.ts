@@ -269,26 +269,26 @@ describe.skipIf(
       expect(estate.fake.requests).toEqual([]);
     });
 
-    test("does not let a variable send gh elsewhere or load code", async () => {
+    test.each([
+      ["GH_REPO", "other/managed"],
+      ["GH_HOST", "other.example"],
+      ["JIG_GITHUB_API_URL", "https://other.example/api/v3"],
+      ["JIG_GITHUB_GRAPHQL_URL", "https://other.example/api/graphql"],
+    ])("does not start with %s, which leads elsewhere", async (name, value) => {
+      expectRefused(
+        await jig(["run", "do-item", "fix it"], { env: { [name]: value } }),
+        1,
+        `jig: authority-unverified: ${name} is set`,
+      );
+      expect(github.asked).toEqual([]);
+    });
+
+    test("does not hand on a variable that loads code", async () => {
       const ran = await jig(["run", "do-item", "fix it"], {
-        env: {
-          GH_REPO: "other/managed",
-          GH_HOST: "other.example",
-          JIG_GITHUB_API_URL: "https://other.example/api/v3",
-          JIG_GITHUB_GRAPHQL_URL: "https://other.example/api/graphql",
-          BUN_INSTALL: "/opt/bun",
-        },
+        env: { BUN_INSTALL: "/opt/bun" },
       });
       expectSpawnExit(ran, 0, "jig run do-item");
-      const given = agentLog(suite)[0]?.env;
-      for (const name of [
-        "GH_REPO",
-        "GH_HOST",
-        "JIG_GITHUB_API_URL",
-        "JIG_GITHUB_GRAPHQL_URL",
-        "BUN_INSTALL",
-      ])
-        expect(given).not.toHaveProperty(name);
+      expect(agentLog(suite)[0]?.env).not.toHaveProperty("BUN_INSTALL");
     });
 
     test("gives its credential to nobody who cannot prove to be GitHub", async () => {

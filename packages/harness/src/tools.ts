@@ -44,7 +44,7 @@ interface Tool {
   readonly order: (launch: OrderLaunch) => readonly string[];
   /** A person's own run of a skill from the plugin at `pluginRoot`; absent when the tool cannot be held to that plugin. */
   readonly skill?: (launch: SkillLaunch) => readonly string[];
-  /** The settings files that can give a skill's run variables of their own, for work in `dirs`. */
+  /** The settings files that can give a skill's run variables of their own, for work in `dirs`, which hold each linked worktree's main one too. */
   readonly settings?: (
     dirs: readonly string[],
     env: Readonly<Record<string, string | undefined>>,
@@ -158,6 +158,7 @@ const TABLE = {
         env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude"),
         "settings.json",
       ),
+      join(env.CLAUDE_CONFIG_DIR || env.HOME || homedir(), ".claude.json"),
       ...dirs.flatMap((dir) => [
         join(dir, ".claude", "settings.json"),
         join(dir, ".claude", "settings.local.json"),
