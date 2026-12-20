@@ -23,6 +23,7 @@ import {
   publicationStarted,
   proposalRecord,
 } from "./publication-record.ts";
+import { currentRoundComparison, roundInputs } from "./publication-round.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { canonicalJson, decidedNow, parseStoredJson } from "./records.ts";
 import {
@@ -91,6 +92,12 @@ function currentProposal(tx: Queries, input: DecisionInput) {
     return conflict("stale-revision");
   if (publicationStarted(tx, workId, attempt))
     return conflict("already-consumed");
+  if (
+    action === "approve" &&
+    preview.round &&
+    !currentRoundComparison(tx, workId, preview.round)
+  )
+    return conflict("stale-revision");
   if (
     action === "approve" &&
     !isolationVerified(tx, held.host_id, verifiedHosts)
@@ -228,6 +235,27 @@ function decisionStatus(
   return { actor, recordedAtMs, expiresAtMs, state } as const;
 }
 
+function mayShowPreview(waiting: boolean, verified: boolean, live: boolean) {
+  return waiting && (verified || live);
+}
+
+function roundStatus(
+  read: Queries,
+  workId: string,
+  attempt: number,
+  proposal: NonNullable<ReturnType<typeof proposalRecord>>,
+  started: boolean,
+) {
+  const round = proposal.publicationPreview?.round;
+  if (!round) return {};
+  return {
+    roundInputs: roundInputs(read, workId, attempt) ?? [],
+    roundMoved:
+      proposal.roundComparisonMoved === true ||
+      (!started && !currentRoundComparison(read, workId, round)),
+  };
+}
+
 export function publicationDecisionOperations(
   mutate: RecoveryMutation,
   read: Queries,
@@ -276,6 +304,13 @@ export function publicationDecisionOperations(
           approvalGrantCurrent(read, decision, nowMs);
         const open = held.terminal === null;
         const started = publicationStarted(read, workId, attempt);
+        const comparison = roundStatus(
+          read,
+          workId,
+          attempt,
+          proposal,
+          started,
+        );
         const waiting =
           open && !started && Number(held.generation) === generation;
         const verified =
@@ -285,9 +320,13 @@ export function publicationDecisionOperations(
           started || (open && live),
         );
         return {
-          ...(waiting && (verified || live) ? { preview, attempt } : {}),
+          ...(mayShowPreview(waiting, verified, live)
+            ? { preview, attempt }
+            : {}),
+          ...comparison,
           canApprove:
             verified &&
+            !comparison.roundMoved &&
             !live &&
             !blockingControls(read, workId, held.target, nowMs).length,
           canWithdraw: waiting && live,

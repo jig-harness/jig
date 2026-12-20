@@ -117,6 +117,11 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-VIEW-19` | `work.publication.decide` | `new` | `cutover` | `keyed-replay` | App → Hub | `POST /feed/work/publication/decide` (`feed`/`auth`) |
 | `OP-VIEW-20` | `work.publication.show` | `new` | `cutover` | `read-idempotent` | App → Hub | `POST /feed/work/publication/show` (`feed`/`auth`) |
 
+Repair-round publication binds the prepared patch and replies to the round's
+pull request, head and base. The viewer sees the round's assigned threads or
+failed checks. The Hub checks the decision before admitting each push or
+thread write. Withdrawal ends at the first consumption.
+
 ### Boundary 4: Hub and dispatcher
 
 | ID | Kind / Verb | Disposition | Scope | Idempotency | Direction | Transport / Route |

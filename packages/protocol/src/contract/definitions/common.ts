@@ -16,7 +16,6 @@ export const common: ContractDocument = {
         title: Type.String({ minLength: 1, maxLength: 256 }),
         body: Type.String({ maxLength: 8192 }),
         files: Type.Array(Type.String({ minLength: 1, maxLength: 512 }), {
-          minItems: 1,
           maxItems: 50,
           uniqueItems: true,
         }),
@@ -28,6 +27,30 @@ export const common: ContractDocument = {
           },
         ),
         diff: Type.Optional(Type.String({ maxLength: 24576 })),
+        round: Type.Optional(
+          Type.Object(
+            {
+              prNumber: Type.Integer({ minimum: 1, maximum: 99999999 }),
+              headSha: Type.Ref("#/$defs/gitSha40"),
+              baseSha: Type.Ref("#/$defs/gitSha40"),
+              baseBranch: Type.Ref("#/$defs/branchName"),
+              patchDigest: Type.Optional(Type.Ref("#/$defs/sha256Digest")),
+              replies: Type.Array(
+                Type.Object(
+                  {
+                    threadId: Type.Ref("#/$defs/subjectId"),
+                    threadRevision: Type.Ref("#/$defs/posSeq"),
+                    body: Type.String({ minLength: 1, maxLength: 8192 }),
+                    resolve: Type.Boolean(),
+                  },
+                  { additionalProperties: false },
+                ),
+                { maxItems: 50 },
+              ),
+            },
+            { additionalProperties: false },
+          ),
+        ),
       },
       { additionalProperties: false },
     ),

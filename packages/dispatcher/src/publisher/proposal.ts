@@ -28,6 +28,7 @@ export type Proposal = (
 export interface RoundClaim {
   readonly prNumber: number;
   readonly branch: string;
+  readonly comparisonBaseSha?: string;
 }
 
 /** What the hub granted, as this host recorded it. */

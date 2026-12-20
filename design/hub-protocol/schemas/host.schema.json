@@ -2755,7 +2755,6 @@
     },
     "workResultTerminalPayload": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "idempotencyKey",
         "workId",
@@ -2780,11 +2779,16 @@
           "$ref": "common.schema.json#/$defs/hex128"
         },
         "resultKind": {
+          "type": "string",
           "const": "terminal"
         },
         "outcome": {
-          "type": "string",
-          "enum": ["completed", "refused", "failed", "aborted"]
+          "enum": ["completed", "refused", "failed", "aborted"],
+          "type": "string"
+        },
+        "roundComparisonMoved": {
+          "type": "boolean",
+          "const": true
         },
         "evidenceRevision": {
           "$ref": "common.schema.json#/$defs/posSeq"
@@ -2794,10 +2798,10 @@
         },
         "artifactDigests": {
           "type": "array",
-          "maxItems": 32,
           "items": {
             "$ref": "#/$defs/workResultArtifactDigest"
-          }
+          },
+          "maxItems": 32
         },
         "runEvidence": {
           "$ref": "#/$defs/runEvidence"
@@ -2813,10 +2817,10 @@
         },
         "learningSignals": {
           "type": "array",
-          "maxItems": 20,
           "items": {
             "$ref": "common.schema.json#/$defs/learningSignal"
-          }
+          },
+          "maxItems": 20
         },
         "summary": {
           "type": "string",
@@ -2826,7 +2830,8 @@
         "completedAtMs": {
           "$ref": "common.schema.json#/$defs/epochMs"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "workResultRequest": {
       "type": "object",

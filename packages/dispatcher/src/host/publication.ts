@@ -42,7 +42,11 @@ function claimOf({ offer, grant }: Finished) {
     round && {
       ...claim,
       baseSha: round.headSha,
-      round: { prNumber: round.prNumber, branch: round.branch },
+      round: {
+        prNumber: round.prNumber,
+        branch: round.branch,
+        comparisonBaseSha: round.baseSha,
+      },
     }
   );
 }
@@ -68,7 +72,9 @@ export function hostEffects(
   const settings = readSettings(config.publisherFile);
   readToken(settings.tokenFile);
   if (settings.dashboardApproval) hub.enablePublicationEvents();
-  let decision: WorkPublicationApprovedEvent | undefined;
+  const decisions = new Map<string, WorkPublicationApprovedEvent>();
+  const keyOf = ({ workId, attempt }: { workId: string; attempt: number }) =>
+    JSON.stringify([workId, attempt]);
   const ledger = effectLedger({
     journal: openEffectJournal(
       join(state, `${instanceId}.effects.sqlite`),
@@ -116,11 +122,7 @@ export function hostEffects(
       },
     },
     report: hubResults(hub.client, hub.self),
-    dashboardDecision: ({ workId, attempt }) =>
-      decision?.payload.workId === workId &&
-      decision.payload.attempt === attempt
-        ? decision
-        : undefined,
+    dashboardDecision: (prepared) => decisions.get(keyOf(prepared)),
     now,
     sleep: (ms, signal = new AbortController().signal) => pause(ms, signal),
     waits: ({ workId, attempt }, cause) =>
@@ -134,14 +136,10 @@ export function hostEffects(
         ? undefined
         : "The publisher's settings do not name the repository",
     publicationApproved: (event) => {
-      decision = event;
+      decisions.set(keyOf(event.payload), event);
     },
     over: ({ workId, attempt }) => {
-      if (
-        decision?.payload.workId === workId &&
-        decision.payload.attempt === attempt
-      )
-        decision = undefined;
+      decisions.delete(keyOf({ workId, attempt }));
       publisher.over({ workId, attempt });
     },
     async finish(finished) {

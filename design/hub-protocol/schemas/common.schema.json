@@ -1019,7 +1019,6 @@
             "minLength": 1,
             "maxLength": 512
           },
-          "minItems": 1,
           "maxItems": 50,
           "uniqueItems": true
         },
@@ -1036,6 +1035,61 @@
         "diff": {
           "type": "string",
           "maxLength": 24576
+        },
+        "round": {
+          "type": "object",
+          "required": [
+            "prNumber",
+            "headSha",
+            "baseSha",
+            "baseBranch",
+            "replies"
+          ],
+          "properties": {
+            "prNumber": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 99999999
+            },
+            "headSha": {
+              "$ref": "#/$defs/gitSha40"
+            },
+            "baseSha": {
+              "$ref": "#/$defs/gitSha40"
+            },
+            "baseBranch": {
+              "$ref": "#/$defs/branchName"
+            },
+            "patchDigest": {
+              "$ref": "#/$defs/sha256Digest"
+            },
+            "replies": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["threadId", "threadRevision", "body", "resolve"],
+                "properties": {
+                  "threadId": {
+                    "$ref": "#/$defs/subjectId"
+                  },
+                  "threadRevision": {
+                    "$ref": "#/$defs/posSeq"
+                  },
+                  "body": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  },
+                  "resolve": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "maxItems": 50
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

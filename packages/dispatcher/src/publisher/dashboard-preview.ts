@@ -41,6 +41,7 @@ export function previewOf(
   }: Pick<Prepared, "commit" | "title" | "body" | "files">,
   config: string | undefined,
   diff: string | undefined,
+  round?: PublicationPreview["round"],
 ): PublicationPreview | undefined {
   const paths = files.map(({ path }) => path).sort();
   if (
@@ -49,7 +50,11 @@ export function previewOf(
     // Half a surrogate pair has no stable bytes, so the Hub takes no such text.
     !title.isWellFormed() ||
     !body.isWellFormed() ||
-    paths.length === 0 ||
+    (!round && paths.length === 0) ||
+    (round &&
+      !round.replies.every(
+        ({ body }) => body.length <= 8192 && body.isWellFormed(),
+      )) ||
     paths.length > 50 ||
     paths.some((path) => path.length > 512 || /[\p{C}\uFFFD]/u.test(path))
   )
@@ -69,9 +74,12 @@ export function previewOf(
     body,
     files: paths,
     protectedFiles,
+    ...(round ? { round } : {}),
     ...(diff && diff.length <= 24_576 && !diff.includes("\uFFFD")
       ? { diff }
       : {}),
   };
+  if (round && Buffer.byteLength(JSON.stringify(material)) > 128 * 1024)
+    return undefined;
   return { ...material, digest: digestOf(publicationPreviewBytes(material)) };
 }

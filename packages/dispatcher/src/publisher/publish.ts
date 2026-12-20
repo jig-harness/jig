@@ -159,6 +159,8 @@ const HELD: Record<"hold" | "hub", Cause> = {
 };
 
 const person = (reason: string) => new PublicationProblem("person", reason);
+const COMPARISON_BASE_MOVED =
+  "The pull request's base moved after the result was prepared";
 
 /** What an effect waits for that the hub did not admit. */
 function waitsToStart(
@@ -169,7 +171,7 @@ function waitsToStart(
   if (
     code === "proposal-mismatch" &&
     reported &&
-    effect.effectKind === "git.push" &&
+    "publicationDecisionId" in effect.target &&
     effect.target.publicationDecisionId
   )
     throw new ApprovalEnded();
@@ -313,7 +315,11 @@ export function createPublisher(options: PublisherOptions) {
 
   async function prepareRound(
     { claim, proposal, files }: PublishRequest,
-    { prNumber, branch }: NonNullable<PublicationClaim["round"]>,
+    {
+      prNumber,
+      branch,
+      comparisonBaseSha,
+    }: NonNullable<PublicationClaim["round"]>,
     publication: Publication,
   ): Promise<Prepared> {
     const { repo, baseSha, workId, attempt } = claim;
@@ -330,7 +336,7 @@ export function createPublisher(options: PublisherOptions) {
     const made = patch
       ? await git.commit({ baseSha, patch, title, seconds })
       : { sha: baseSha, files: [] };
-    return publication.prepare({
+    const content = {
       workId,
       attempt,
       repo,
@@ -345,7 +351,34 @@ export function createPublisher(options: PublisherOptions) {
       files: made.files,
       round: { prNumber, replies: repliesOf(claim, replies) },
       preparedAtMs,
-    });
+    };
+    if (!settings.dashboardApproval || !settings.approval || !comparisonBaseSha)
+      return publication.prepare(content);
+    const reference = await forge.roundComparison(prNumber);
+    if (reference.headSha !== baseSha || reference.branch !== branch)
+      throw new PublicationProblem("failed", BRANCH_MOVED);
+    if (reference.baseSha !== comparisonBaseSha)
+      throw new PublicationProblem(
+        "failed",
+        "The pull request's base moved while the round worked on it",
+      );
+    await git.prepare(reference.baseBranch, comparisonBaseSha, false);
+    const preview = previewOf(
+      content,
+      await git.publicationPolicy(),
+      await git.publicationDiff(baseSha, made.sha),
+      {
+        prNumber,
+        headSha: baseSha,
+        baseSha: comparisonBaseSha,
+        baseBranch: reference.baseBranch,
+        ...(content.patchDigest ? { patchDigest: content.patchDigest } : {}),
+        replies: content.round.replies.map(
+          ({ mark: _mark, ...reply }) => reply,
+        ),
+      },
+    );
+    return publication.prepare({ ...content, ...(preview ? { preview } : {}) });
   }
 
   async function prepare(
@@ -524,7 +557,7 @@ export function createPublisher(options: PublisherOptions) {
     const { repo, branch, commit, baseSha, round } = prepared;
     const { git, forge } = places(repo);
     const from = round ? baseSha : null;
-    if (publicationDecisionId)
+    if (publicationDecisionId && !round)
       await work.pause.answered(async () => {
         if ((await forge.defaultBranch()) !== prepared.baseBranch)
           throw person(
@@ -621,6 +654,7 @@ export function createPublisher(options: PublisherOptions) {
     { threadRevision, body }: PreparedReply,
     action: ThreadTarget["action"],
     write: () => Promise<Written>,
+    publicationDecisionId?: string,
   ): Promise<boolean> {
     const { repo } = prepared;
     const target: ThreadTarget = {
@@ -629,6 +663,7 @@ export function createPublisher(options: PublisherOptions) {
       ...place,
       threadRevision,
       bodyDigest: digestOf(body),
+      ...(publicationDecisionId ? { publicationDecisionId } : {}),
       bindingAuthorityGeneration: work.request.claim.authorityGeneration,
     };
     const seen = () => answered(prepared, target);
@@ -637,7 +672,11 @@ export function createPublisher(options: PublisherOptions) {
         work,
         { effectKind: "forge.write", target },
         action === "reply-thread" ? "Replying to a thread" : "Resolving it",
-        seen,
+        async () => {
+          if (publicationDecisionId)
+            await requireRoundComparison(prepared, prepared.commit);
+          await seen();
+        },
         async () => {
           const before = await seen();
           if (before) return { applied: before };
@@ -666,9 +705,16 @@ export function createPublisher(options: PublisherOptions) {
     work: Work,
     prepared: Prepared,
     { prNumber, replies }: PreparedRound,
+    decision?: string,
   ) {
     const { threads } = places(prepared.repo);
     let refused = 0;
+    let started = !!prepared.patchDigest;
+    function stillApproved(error: unknown): never {
+      if (started && error instanceof ApprovalEnded)
+        throw person("Dashboard approval became unavailable during the round");
+      throw error;
+    }
     for (const reply of replies) {
       const place = { prNumber, threadId: reply.threadId };
       const told = await answer(
@@ -678,12 +724,20 @@ export function createPublisher(options: PublisherOptions) {
         reply,
         "reply-thread",
         () => threads.reply(place, reply.body),
-      );
+        decision,
+      ).catch(stillApproved);
+      started = true;
       if (!told) refused += 1;
       else if (reply.resolve)
-        await answer(work, prepared, place, reply, "resolve-thread", () =>
-          threads.resolve(place, reply),
-        );
+        await answer(
+          work,
+          prepared,
+          place,
+          reply,
+          "resolve-thread",
+          () => threads.resolve(place, reply),
+          decision,
+        ).catch(stillApproved);
     }
     if (refused)
       throw new PublicationProblem(
@@ -692,16 +746,35 @@ export function createPublisher(options: PublisherOptions) {
       );
   }
 
+  async function requireRoundComparison(prepared: Prepared, headSha: string) {
+    const round = prepared.preview?.round;
+    if (!round) throw person("The dashboard approval has no round comparison");
+    const { forge } = places(prepared.repo);
+    const current = await forge.roundComparison(round.prNumber);
+    if (current.branch !== prepared.branch || current.headSha !== headSha)
+      throw new PublicationProblem("failed", BRANCH_MOVED);
+    if (
+      current.baseSha !== round.baseSha ||
+      current.baseBranch !== round.baseBranch
+    )
+      throw new PublicationProblem("failed", COMPARISON_BASE_MOVED);
+  }
+
   /** A round never opens a pull request. When its push is refused, somebody
    * else's commit is there, and the next round starts from that one. */
   async function publishRound(
     work: Work,
     prepared: Prepared,
     round: PreparedRound,
+    decision?: string,
   ): Promise<Ended> {
+    if (decision)
+      await work.pause.answered(() =>
+        requireRoundComparison(prepared, prepared.baseSha),
+      );
     if (prepared.patchDigest)
       try {
-        await push(work, prepared, prepared.patchDigest);
+        await push(work, prepared, prepared.patchDigest, decision);
       } catch (error) {
         if (!(error instanceof PublicationProblem)) throw error;
         const { git } = places(prepared.repo);
@@ -711,7 +784,7 @@ export function createPublisher(options: PublisherOptions) {
           head === prepared.baseSha ? error.message : BRANCH_MOVED,
         );
       }
-    await answerThreads(work, prepared, round);
+    await answerThreads(work, prepared, round, decision);
     return { state: "published", pullRequest: round.prNumber };
   }
 
@@ -779,17 +852,16 @@ export function createPublisher(options: PublisherOptions) {
     return undefined;
   }
 
-  async function pushApproved(
+  async function afterApproval<T>(
     work: Work,
     prepared: Prepared,
-    patchDigest: string,
+    publish: (decision: string | undefined) => Promise<T>,
   ) {
     let endedDecision: string | undefined;
     for (;;) {
       const decision = await approved(work, prepared, endedDecision);
       try {
-        await push(work, prepared, patchDigest, decision);
-        return;
+        return await publish(decision);
       } catch (error) {
         if (!(error instanceof ApprovalEnded)) throw error;
         endedDecision = decision;
@@ -808,14 +880,15 @@ export function createPublisher(options: PublisherOptions) {
       if (prepared.patchDigest !== request.proposal.patchDigest)
         throw person("The attempt already proposed another patch");
       await propose(work, prepared);
-      // Work shows no round: its replies are not in the preview. So the owner
-      // approves a round on its host.
-      if (prepared.round) {
-        await approved(work, prepared);
-        return await publishRound(work, prepared, prepared.round);
-      }
-      if (!prepared.patchDigest) throw person("The proposal has no patch");
-      await pushApproved(work, prepared, prepared.patchDigest);
+      const { round, patchDigest } = prepared;
+      if (round)
+        return await afterApproval(work, prepared, (decision) =>
+          publishRound(work, prepared, round, decision),
+        );
+      if (!patchDigest) throw person("The proposal has no patch");
+      await afterApproval(work, prepared, (decision) =>
+        push(work, prepared, patchDigest, decision),
+      );
       const pullRequest = await openPull(work, prepared);
       return { state: "published", pullRequest };
     } catch (error) {
@@ -851,6 +924,11 @@ export function createPublisher(options: PublisherOptions) {
           leaseId: claim.leaseId,
           resultKind: "terminal",
           outcome: OUTCOMES[end.state],
+          ...(claim.round &&
+          end.state === "failed" &&
+          (end.reason === BRANCH_MOVED || end.reason === COMPARISON_BASE_MOVED)
+            ? { roundComparisonMoved: true as const }
+            : {}),
           evidenceRevision: claim.evidenceRevision,
           summary: summary.slice(0, 1_024),
           completedAtMs: endedAtMs,

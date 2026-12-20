@@ -55,7 +55,57 @@ function summary(status: Status) {
   );
 }
 
-function reviewContent(preview: PublicationPreview) {
+function roundContent(
+  round: NonNullable<PublicationPreview["round"]>,
+  inputs: Status["roundInputs"],
+) {
+  return [
+    h("p", "", `Pull request #${round.prNumber}`),
+    h("p", "", "Head ", h("code", "", round.headSha)),
+    h(
+      "p",
+      "",
+      "Base ",
+      revealed(round.baseBranch),
+      " ",
+      h("code", "", round.baseSha),
+    ),
+    inputs?.length &&
+      h("ul", "", ...inputs.map((input) => h("li", "", revealed(input)))),
+    ...(round.replies.length
+      ? [
+          h("h4", "", "Replies to post"),
+          ...round.replies.map((reply) =>
+            h(
+              "div",
+              "",
+              h(
+                "p",
+                "",
+                revealed(reply.threadId),
+                reply.resolve && " · Resolve thread",
+              ),
+              h(
+                "div",
+                "publication-text",
+                revealed(
+                  reply.body.replace(
+                    /\n\n<!-- jig:reply [0-9a-f]{32} -->$/,
+                    "",
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ]
+      : []),
+  ].filter((part): part is HTMLElement => part instanceof HTMLElement);
+}
+
+function reviewContent(
+  preview: PublicationPreview,
+  inputs: Status["roundInputs"],
+) {
   const files = h(
     "ul",
     "",
@@ -69,20 +119,23 @@ function reviewContent(preview: PublicationPreview) {
     ),
   );
   const diff =
-    preview.diff === undefined
-      ? h(
-          "p",
-          "muted",
-          "The change is not shown: it is too long or not plain text. Read the commit on its host before you approve.",
-        )
-      : h(
-          "details",
-          "",
-          h("summary", "", "Change"),
-          h("pre", "command-text", revealed(preview.diff)),
-        );
+    preview.round && !preview.round.patchDigest
+      ? h("p", "", "This round only replies to review threads.")
+      : preview.diff === undefined
+        ? h(
+            "p",
+            "muted",
+            "The change is not shown: it is too long or not plain text. Read the commit on its host before you approve.",
+          )
+        : h(
+            "details",
+            "",
+            h("summary", "", "Change"),
+            h("pre", "command-text", revealed(preview.diff)),
+          );
   return [
     h("h3", "", revealed(preview.title)),
+    ...(preview.round ? roundContent(preview.round, inputs) : []),
     h("p", "mono", preview.commit),
     h("div", "publication-text", revealed(preview.body)),
     h("h4", "", "Changed files"),
@@ -212,7 +265,13 @@ export class PublicationReview {
       if (signal.aborted) return;
       this.#retry = error instanceof ViewerRefusal ? undefined : intent;
       this.#confirming = false;
-      this.#message = problem(error);
+      this.#message =
+        intent.action === "approve" &&
+        this.#status?.preview?.round &&
+        error instanceof ViewerError &&
+        error.code === "stale-revision"
+          ? "The pull request changed or the round ended. Review its current head before approving."
+          : problem(error);
       if (error instanceof ViewerRefusal) this.#status = undefined;
     } finally {
       if (!signal.aborted) {
@@ -229,6 +288,14 @@ export class PublicationReview {
     if (status) {
       const receipt = summary(status);
       if (receipt) content.push(receipt);
+      if (status.roundMoved)
+        content.push(
+          h(
+            "p",
+            "",
+            "The pull request’s head or base moved. This round can no longer publish.",
+          ),
+        );
       if (status.preview && status.attempt !== undefined)
         content.push(
           this.#controls(
@@ -302,7 +369,7 @@ export class PublicationReview {
       );
       group.append(
         h("h2", "", "Approve this result?"),
-        ...reviewContent(preview),
+        ...reviewContent(preview, status.roundInputs),
       );
       if (protectedChange)
         group.append(h("label", "", read, " I’ve read the protected files"));

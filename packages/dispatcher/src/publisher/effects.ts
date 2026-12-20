@@ -61,6 +61,7 @@ export interface ThreadTarget {
   readonly threadId: string;
   readonly threadRevision: number;
   readonly bodyDigest: string;
+  readonly publicationDecisionId?: string;
   readonly bindingAuthorityGeneration: number;
 }
 

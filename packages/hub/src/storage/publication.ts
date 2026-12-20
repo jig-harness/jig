@@ -77,7 +77,7 @@ export function publicationOf(
     decision?.state === "approved" &&
     ((liveDecision(decision, nowMs, generation) &&
       approvalGrantCurrent(db, decision, nowMs)) ||
-      publicationStarted(db, workId, attempt))
+      publicationStarted(db, workId, attempt, decision.id))
       ? { approvedBy: { actor: decision.actor, atMs: decision.recordedAtMs } }
       : {};
   if (number !== undefined)

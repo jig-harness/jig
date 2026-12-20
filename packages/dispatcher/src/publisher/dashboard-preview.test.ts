@@ -33,3 +33,36 @@ test("the approved digest binds the complete review, including the exact title a
   for (const cut of [{ title: "Fix \ud83d" }, { body: "Fix \ud83d" }])
     expect(previewOf({ ...draft, ...cut }, config, "")).toBeUndefined();
 });
+
+test("a reply-only round binds replies and its pull request comparison", () => {
+  const content = {
+    commit: "a".repeat(40),
+    title: "Review round",
+    body: "",
+    files: [],
+  };
+  const round = {
+    prNumber: 41,
+    headSha: content.commit,
+    baseSha: "b".repeat(40),
+    baseBranch: "release",
+    replies: [
+      {
+        threadId: "PRRT_sample",
+        threadRevision: 1,
+        body: "Answered.",
+        resolve: false,
+      },
+    ],
+  };
+  const review = (input: typeof round) =>
+    previewOf(content, undefined, undefined, input);
+  expect(review(round)?.round).toEqual(round);
+  expect(review(round)?.digest).not.toEqual(
+    review({ ...round, baseSha: "c".repeat(40) })?.digest,
+  );
+  expect(review(round)?.digest).not.toEqual(
+    review({ ...round, replies: [{ ...round.replies[0]!, body: "Changed." }] })
+      ?.digest,
+  );
+});

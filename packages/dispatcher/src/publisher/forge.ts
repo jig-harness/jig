@@ -145,6 +145,32 @@ export function githubForge(api: string, repo: string, token: () => string) {
     /** The pull request of this branch, whatever its state. */
     find,
 
+    async roundComparison(prNumber: number) {
+      const { state, base, head } = object(
+        readable(await ask(`/pulls/${prNumber}`)),
+      );
+      const { ref: baseBranch, sha: baseSha } = object(base);
+      const { ref: branch, sha: headSha, repo: source } = object(head);
+      if (
+        state !== "open" ||
+        object(source).full_name?.toString().toLowerCase() !== repo
+      )
+        throw new PublicationProblem(
+          "failed",
+          "The pull request is closed or belongs to another repository",
+        );
+      if (
+        typeof baseBranch !== "string" ||
+        typeof baseSha !== "string" ||
+        typeof branch !== "string" ||
+        typeof headSha !== "string"
+      )
+        throw new Unanswered(
+          "GitHub did not describe the pull request comparison",
+        );
+      return { baseBranch, baseSha, branch, headSha };
+    },
+
     /** Open the draft, unless the branch already has a pull request. Throws
      * when the outcome is unknown. */
     async open(pull: PullRequest): Promise<Opened> {

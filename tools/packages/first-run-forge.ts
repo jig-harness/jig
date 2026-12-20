@@ -104,17 +104,22 @@ export function openForge(root: string, repo: string, token: string) {
   };
   const shown = (pull: Pull) => ({
     number: pull.number,
+    state: "open",
     head: {
       ref: pull.head,
       sha: git(bare, "rev-parse", pull.head),
       repo: { full_name: repo },
     },
-    base: { ref: pull.base },
+    base: { ref: pull.base, sha: git(bare, "rev-parse", pull.base) },
   });
 
   async function rest(request: Request, path: string, search: string) {
     if (path === `/repos/${repo}`)
       return Response.json({ full_name: repo, default_branch: "main" });
+    const pull = state.pulls.find(
+      ({ number }) => path === `/repos/${repo}/pulls/${number}`,
+    );
+    if (pull && request.method === "GET") return Response.json(shown(pull));
     if (path !== `/repos/${repo}/pulls`)
       return Response.json({}, { status: 404 });
     if (request.method === "GET") {
@@ -127,10 +132,10 @@ export function openForge(root: string, repo: string, token: string) {
       );
     }
     const asked = (await request.json()) as Omit<Pull, "number">;
-    const pull = { ...asked, number: state.pulls.length + 41 };
-    state.pulls.push(pull);
+    const opened = { ...asked, number: state.pulls.length + 41 };
+    state.pulls.push(opened);
     await state.afterPull();
-    return Response.json(shown(pull), { status: 201 });
+    return Response.json(shown(opened), { status: 201 });
   }
 
   const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
