@@ -147,6 +147,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
       config.git,
       config.repositories[offer.repo] ?? "",
       rootOf(grant),
+      config.registries[offer.repo] ?? [],
     );
 
   /** Why this host does not take an offer, or undefined. */
@@ -375,7 +376,8 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
       );
       return workspace.freeze(name, offer, grant, issue, clock.now());
     };
-    await workspace.create(target.baseSha, signal);
+    const { baseSha } = target;
+    await workspace.create({ sha: baseSha, base: baseSha }, signal);
     const order = orderFor(offer, grant, target, await evidence("1", READ_MS));
     if (signal.aborted) return "refused-before-launch";
     const started = await launch(offer, grant, ledger, target.baseSha);
