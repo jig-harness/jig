@@ -456,6 +456,8 @@ test.skipIf(!postgres)(
     await withProgram(
       async ({ cwd, config, run, serve, enrollment, clock }) => {
         await using apis = await openSources(config.instanceId);
+        // This reads the work that a delivery made known.
+        apis.openPulls([]);
         const overrides = { sources: sourcesConfig(cwd, apis.registry) };
         const anchor = await provisionAnchor(postgres ?? "");
         writeFileSync(config.recoveryUrlFile, anchor.writer);
@@ -1032,4 +1034,38 @@ test.skipIf(!postgres)(
     });
   },
   150_000,
+);
+
+test.skipIf(!postgres)(
+  "installed Hub without an App key says so and finds a pull whose delivery was lost",
+  async () => {
+    await withProgram(async ({ cwd, config, run, serve }) => {
+      await using apis = await openSources(config.instanceId);
+      // Nobody can read pull 6: its answer is about another one.
+      apis.openPulls([6, 7]);
+      const sources = sourcesConfig(cwd, apis.registry);
+      const anchor = await provisionAnchor(postgres ?? "");
+      writeFileSync(config.recoveryUrlFile, anchor.writer);
+      writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
+      run("provision", { sources });
+      const rows = await serve(
+        async () => {
+          await until("the pull that no delivery named", () =>
+            readHub(
+              config.databasePath,
+              (db) =>
+                db
+                  .query("SELECT 1 FROM source_item WHERE item = ?")
+                  .get(PULL) !== null,
+            ),
+          );
+        },
+        { ...apis.start, overrides: { sources } },
+      );
+      expect(
+        rows.filter(({ event }) => event === "hub.delivery-repair"),
+      ).toMatchObject([{ fields: { state: "off" } }]);
+    });
+  },
+  60_000,
 );

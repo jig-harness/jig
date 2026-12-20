@@ -26,6 +26,8 @@ export interface HttpRequest {
   readonly graphql?: Fields;
   /** An asynchronous REST action that answers with an empty 202. */
   readonly acceptedPost?: true;
+  /** Keep a whole number that JavaScript would round as its text. */
+  readonly exactNumbers?: true;
   readonly deadline: Deadline;
 }
 
@@ -120,6 +122,17 @@ async function textOf({ body }: Response): Promise<string | undefined> {
   return text + decoder.decode();
 }
 
+const exactNumber = (
+  _key: string,
+  value: unknown,
+  context?: { readonly source?: string },
+) =>
+  typeof value === "number" &&
+  !Number.isSafeInteger(value) &&
+  /^\d+$/.test(context?.source ?? "")
+    ? context?.source
+    : value;
+
 async function readAnswer(
   response: Response,
   request: HttpRequest,
@@ -141,7 +154,7 @@ async function readAnswer(
   if (text === undefined) return refused("invalid-reply");
   let body: unknown;
   try {
-    body = JSON.parse(text);
+    body = JSON.parse(text, request.exactNumbers && exactNumber);
   } catch {
     return refused("invalid-reply");
   }

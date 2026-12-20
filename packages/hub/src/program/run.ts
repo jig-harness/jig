@@ -305,6 +305,12 @@ async function serve(
       fields: { listener, port: Number(url.port || 80) },
     });
   }
+  if (sources?.github)
+    logger.log({
+      level: "info",
+      event: "hub.delivery-repair",
+      fields: { state: sources.github.app ? "on" : "off" },
+    });
   console.log(
     JSON.stringify({
       listeners: hub.listeners,
@@ -341,6 +347,7 @@ export async function run(command: "start" | "provision", args: string[]) {
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
           port: "finite",
         },
+        "hub.delivery-repair": { state: { codes: ["on", "off"] } },
         "hub.stopped": {},
         "hub.webhook.refused": {
           code: "identifier",

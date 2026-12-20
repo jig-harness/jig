@@ -12,6 +12,7 @@ import type {
 } from "../storage/index.ts";
 import { inventoryTarget } from "../storage/index.ts";
 import { notifyWork, type WorkNotice } from "./drain.ts";
+import { ENDS_PASS } from "./issue-listing.ts";
 import type { ReadOutcome, SourceReader, TargetAnswer } from "./read.ts";
 import type { RefreshStorage, SourceRefresher } from "./refresh.ts";
 import type { SourceScope } from "./scope.ts";
@@ -153,6 +154,8 @@ export function createInventoryScanner(options: InventoryScanOptions) {
       : await interrupted(request, reason);
   }
 
+  /** Read what is named now. An item that cannot be read leaves its own gap,
+   * and only a reason that meets every other one too ends the scan. */
   async function refreshPresent(
     request: ScanRequest,
     ids: readonly string[],
@@ -168,11 +171,37 @@ export function createInventoryScanner(options: InventoryScanOptions) {
       if (refreshOpen.has(target)) continue;
       const result = await refresher.refresh({ partition, target }, signal);
       if (result.kind === "refused") return await ended(request, result.code);
-      if (result.kind === "unread")
+      if (result.kind === "unread" && ENDS_PASS.includes(result.reason))
         return await interrupted(request, result.reason, result.holdUntilAtMs);
       refreshOpen.add(target);
     }
     return undefined;
+  }
+
+  /** Read every open pull. One whose delivery was lost has no row yet, so no
+   * other read would ask about it. */
+  async function readOpenPulls(
+    request: ScanRequest,
+    reader: SourceReader,
+  ): Promise<Stopped | undefined> {
+    const { partition, scope, signal } = request;
+    const refreshOpen = new Set<string>();
+    let cursor: string | null = null;
+    for (let seq = 1; seq <= MAX_PAGES; seq += 1) {
+      const page = await reader.list(partition, scope, cursor, signal, true);
+      if (!page.ok)
+        return await interrupted(
+          request,
+          page.failure.code,
+          page.failure.holdUntilAtMs,
+        );
+      const { presentIds, next } = page.value;
+      const open = { ...request, refreshOpen };
+      const stopped = await refreshPresent(open, presentIds);
+      if (stopped || next === null) return stopped;
+      cursor = next;
+    }
+    return await interrupted(request, "incomplete-read");
   }
 
   /** Record every page of the scope. Answers the page count, or how the scan
@@ -229,7 +258,9 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     if (settled?.kind === "refused") return await ended(request, settled.code);
     // The next read would only meet the same spent quota.
     return settled?.kind === "unread" &&
-      (request.refreshOpen || settled.reason === "quota-wait")
+      (request.refreshOpen
+        ? ENDS_PASS.includes(settled.reason)
+        : settled.reason === "quota-wait")
       ? await interrupted(request, settled.reason, settled.holdUntilAtMs)
       : false;
   }
@@ -337,8 +368,14 @@ export function createInventoryScanner(options: InventoryScanOptions) {
       if (refused !== undefined) return await ended(request, refused);
       const enumerated = { scanBoundaryId, pages };
       const result = await removeConfirmed(request, reader, enumerated);
+      const stopped =
+        result.kind === "completed" &&
+        scope.kind === "pulls" &&
+        !request.refreshOpen
+          ? await readOpenPulls(request, reader)
+          : undefined;
       await notifyWork(options, partition);
-      return result;
+      return stopped ?? result;
     },
 
     /** Ask the source about every row a connector's complete scan missed. A

@@ -17,6 +17,11 @@ const RETENTION_MS = 3 * 24 * INITIAL_LOOKBACK_MS;
 const INTERVAL_MS = 30_000;
 const LOG_SETTLE_MS = 30_000;
 const CHECKPOINT_MS = 300_000;
+/** How far GitHub's entries may be out of order. It promises none. */
+const ORDER_SLACK_MS = 60_000;
+/** A full read asks about every open item, so deliveries that keep failing
+ * lead to one in this time. */
+const SCAN_SPACING_MS = 3_600_000;
 const MAX_PAGES = 10;
 const MAX_REDELIVERIES = 50;
 const SEND_SPACING_MS = 250;
@@ -94,29 +99,29 @@ function toRetry(
   return { pending, waiting };
 }
 
-/** Add a page without counting an overlapping delivery twice or accepting
- * a page that would make the cutoff unsafe. */
+/** Add a page without counting an overlapping delivery twice. Answers whether
+ * it reached back past `since`. */
 function appendPage(
   entries: DeliveryEntry[],
-  seen: Set<number>,
+  seen: Set<string>,
   page: readonly DeliveryEntry[],
   since: number,
-) {
+): boolean {
   for (const entry of page) {
-    if (seen.has(entry.id)) continue;
-    if (entry.at > (entries.at(-1)?.at ?? Infinity)) return "invalid";
-    if (entry.at < since) return "reached";
+    if (entry.at < since - ORDER_SLACK_MS) return true;
+    if (entry.at < since || seen.has(entry.id)) continue;
     seen.add(entry.id);
     entries.push(entry);
   }
-  return "more";
+  return false;
 }
 
 type LogScan =
   | {
       readonly kind: "read";
       readonly entries: readonly DeliveryEntry[];
-      readonly capped: boolean;
+      /** Why the entries do not account for the whole time. */
+      readonly gap?: string;
     }
   | { readonly kind: "held"; readonly waitMs: number | null };
 
@@ -128,28 +133,27 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
     onDefect({ stage: "repair", partition: "work", cause });
 
   /** Read the log in delivery order, including newer outcomes that may settle
-   * an older original. A page limit is an explicit coverage gap. */
+   * an older original. A page limit or an unreadable entry is an explicit
+   * coverage gap. */
   async function readLog(since: number): Promise<LogScan> {
     const entries: DeliveryEntry[] = [];
-    const seen = new Set<number>();
+    const seen = new Set<string>();
     let cursor: string | null = null;
+    let gap: { gap?: string } = {};
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const result = await log.list(cursor, signal);
       if (!result.ok) {
         report(result.failure.code);
         return { kind: "held", waitMs: result.failure.waitMs };
       }
-      const pageEnd = appendPage(entries, seen, result.value.entries, since);
-      if (pageEnd === "invalid") {
-        report("unordered-delivery-log");
-        return { kind: "held", waitMs: null };
-      }
-      if (pageEnd === "reached")
-        return { kind: "read", entries, capped: false };
-      cursor = result.value.next;
-      if (cursor === null) return { kind: "read", entries, capped: false };
+      const { value } = result;
+      if (value.unreadable.some((at) => at >= since))
+        gap = { gap: "delivery-log-entry" };
+      cursor = value.next;
+      if (appendPage(entries, seen, value.entries, since) || cursor === null)
+        return { kind: "read", entries, ...gap };
     }
-    return { kind: "read", entries, capped: true };
+    return { kind: "read", entries, gap: "delivery-log-page-limit" };
   }
 
   async function redeliver(
@@ -181,6 +185,7 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
   // Freeze the cutoff at the beginning of a full read. New failures keep
   // coming in while a scan runs or retries settle.
   let gapScan: { through: number; complete: boolean } | undefined;
+  let nextScanAtMs = 0;
 
   async function scanGap(cutoff: number, reason: string | undefined) {
     if (signal.aborted || !serving()) return;
@@ -188,8 +193,13 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
       report(reason);
       gapScan = { through: cutoff, complete: false };
     }
-    if (gapScan && !gapScan.complete)
-      gapScan.complete = await options.scanRepository(signal);
+    if (!gapScan || gapScan.complete) return;
+    if (clock.monotonicMs() < nextScanAtMs) {
+      gapScan.through = cutoff;
+      return;
+    }
+    gapScan.complete = await options.scanRepository(signal);
+    if (gapScan.complete) nextScanAtMs = clock.monotonicMs() + SCAN_SPACING_MS;
   }
 
   async function recoverPending(pending: readonly Failure[], through: number) {
@@ -204,7 +214,7 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
     if (!gapScan) {
       if (page.kind === "held")
         await scanGap(cutoff, "delivery-log-unavailable");
-      else if (page.capped) await scanGap(cutoff, "delivery-log-page-limit");
+      else await scanGap(cutoff, page.gap);
     }
     return page;
   }

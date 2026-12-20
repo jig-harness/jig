@@ -937,12 +937,14 @@ the Hub reads only the other.
 - **`callsPerHour`** is the most requests the Hub sends to that source in an
   hour of its clock. Verifying the bindings has its own budget of 4,500. A
   restart starts the hour again. After a jump of the clock the next hour starts
-  only when its time can be trusted.
+  only when its time can be trusted. Allow for the hourly scan, which reads
+  each open pull request of a GitHub repository.
 - **`app`** enables GitHub delivery repair for one configured repository.
   Set `sources.github.app.id` to the App ID as a string and
   `sources.github.app.privateKeyFile` to the absolute path of the private
   key file downloaded from GitHub. The Hub loads the key at startup and mints short-lived App tokens.
-  Keep the repository read credential in `tokenFile`.
+  Keep the repository read credential in `tokenFile`. Without `app` the Hub
+  runs with delivery repair off.
 - **`pickupLabel`** is optional and stands in `github`. An open issue with this
   label is [offered without a command](#offers-without-the-command). It is
   compared exactly, has at most 64 characters, and cannot be `jig:hold`.
@@ -978,9 +980,15 @@ in the log. A repeated webhook
 body shares its durable identity with the original. Delivery payloads
 request a fresh read of their target.
 
+Without `sources.github.app` nothing asks GitHub to send a delivery again. The
+Hub says which applies when it starts: `hub.delivery-repair` has the `state`
+`on` or `off`. Either way it lists the open issues every five minutes and reads
+the open pull requests every hour, so a lost delivery is made up for by then.
+
 Three days is the GitHub retention limit. If the checkpoint is older, the
-page limit leaves a gap, or log access or redelivery is unavailable, the Hub
-logs the gap and reads the open issues and pulls using the inventory scanner.
+page limit or an unreadable entry leaves a gap, or log access or redelivery is
+unavailable, the Hub logs the gap and reads the open issues and pulls using the
+inventory scanner, at most once an hour.
 It advances the checkpoint after both scans finish and the visible retries are accounted for. This restores current
 facts after expiry. Only deliveries GitHub still keeps can be replayed.
 

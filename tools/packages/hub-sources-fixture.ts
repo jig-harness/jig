@@ -359,6 +359,12 @@ export async function openSources(
           issue: all.find((issue) => issue.number === number) ?? null,
         });
     },
+    /** The pulls that are open at GitHub from now on. */
+    openPulls(numbers: readonly number[]) {
+      const nodes = numbers.map((number) => ({ number }));
+      answers.JigOpenPulls = () =>
+        repositoryAnswer({ pullRequests: { nodes, pageInfo: noMore } });
+    },
     start: {
       preload: PRELOAD,
       env: { JIG_TEST_SOURCES_URL: server.url.href },

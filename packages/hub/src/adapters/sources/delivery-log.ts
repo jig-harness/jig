@@ -15,7 +15,8 @@ const URL_OF_LOG = "https://api.github.com/app/hook/deliveries";
 const PAGE_SIZE = 100;
 
 export interface DeliveryEntry {
-  readonly id: number;
+  /** Digits. GitHub's 64-bit IDs can pass what a number holds. */
+  readonly id: string;
   readonly guid: string;
   readonly repositoryId: string | undefined;
   readonly at: number;
@@ -26,12 +27,12 @@ export interface DeliveryEntry {
 function entryOf(raw: unknown): DeliveryEntry | undefined {
   const entry = fieldsOf(raw);
   if (!entry) return undefined;
-  const { id, guid, delivered_at, status_code, redelivery } = entry;
+  const id = stableId(entry.id);
+  const { guid, delivered_at, status_code, redelivery } = entry;
   const at = instantMs(delivered_at);
   if (
-    typeof id !== "number" ||
-    !Number.isSafeInteger(id) ||
-    id < 1 ||
+    id === undefined ||
+    !/^\d+$/.test(id) ||
     typeof guid !== "string" ||
     guid.length === 0 ||
     guid.length > 128 ||
@@ -89,7 +90,7 @@ export function createDeliveryLog(
       key,
       url,
       deadline,
-      ...(acceptedPost ? { acceptedPost: true } : {}),
+      ...(acceptedPost ? { acceptedPost: true } : { exactNumbers: true }),
       headers: {
         Accept: "application/vnd.github+json",
         Authorization: `Bearer ${token()}`,
@@ -136,15 +137,18 @@ export function createDeliveryLog(
       )
         return failed("invalid-reply", { waitMs: null });
       const entries: DeliveryEntry[] = [];
+      /** When each entry that cannot be read was made, as far as it says. */
+      const unreadable: number[] = [];
       for (const raw of body) {
         const entry = entryOf(raw);
-        if (!entry) return failed("invalid-reply", { waitMs: null });
-        entries.push(entry);
+        if (entry) entries.push(entry);
+        else
+          unreadable.push(instantMs(fieldsOf(raw)?.delivered_at) ?? Infinity);
       }
-      return ok({ entries, next });
+      return ok({ entries, next, unreadable });
     },
     redeliver: (
-      id: number,
+      id: string,
       signal: AbortSignal,
       reserve: () => Promise<boolean>,
     ) => call(`${URL_OF_LOG}/${id}/attempts`, signal, reserve),
