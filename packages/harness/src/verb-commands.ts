@@ -1,6 +1,6 @@
 // Scope: the command definitions of the harness's own verbs (`uninstall`,
 // `upgrade`, `doctor`, `status`, `receipts`), and the commands listed in help
-// that run their own argument reading (`install`, `verify`, `version`,
+// that run their own argument reading (`install`, `verify`, `version`, `run`,
 // `stdio`, `hub`). Kept apart from the verbs' implementations, so help,
 // completion and refusals never load them.
 import {
@@ -139,6 +139,10 @@ export const listedCommands = {
     message`Check the installed set again; --managed also checks that managed work may start.`,
   ),
   version: listed("version", message`Print the harness's version.`),
+  run: listed(
+    "run",
+    message`Run a skill on work no hub manages: [--tool ID] do-item|drive-pr|followup [arguments], or --request with one JSON request on standard input.`,
+  ),
   stdio: listed(
     "stdio",
     message`Speak the hosted hub's worker protocol on standard input and output.`,
@@ -160,6 +164,7 @@ export const verbCommands = () =>
     doctorCommand,
     statusCommand,
     receiptsCommand,
+    listedCommands.run,
   );
 
 export type VerbArguments = InferValue<

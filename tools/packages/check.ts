@@ -41,6 +41,7 @@ import {
   bundledSourceProblems,
   cachePolicyProblems,
   isCacheDir,
+  isRealDirectory,
   packageTurboProblems,
   rootWorkspaceProblems,
 } from "./cache-policy.ts";
@@ -420,7 +421,7 @@ function preflight(root: string): number | undefined {
     ...bundledSourceProblems(
       JSON.parse(readFileSync(turboJson, "utf8")) as unknown,
       packages,
-      (path) => existsSync(join(root, path)),
+      (path) => isRealDirectory(root, path),
     ),
     ...packageTurboProblems(
       packages.map((p) => p.dir),

@@ -486,7 +486,7 @@
       "result": "runs what each timer runs, now",
       "failures": ["a component cannot be checked"],
       "duties": [],
-      "evidence": "local-work: retired as a command; `jig gc --scheduled` runs what the timer runs, and the name is kept for running a skill on unmanaged work.",
+      "evidence": "local-work: running a component by name is retired, since `jig gc --scheduled` runs what the timer runs; the harness's `jig run` starts a skill on unmanaged work instead.",
       "cases": ["local-work"]
     },
     {

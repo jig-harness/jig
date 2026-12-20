@@ -289,9 +289,11 @@ checks activation races and branch protection on a disposable GitHub repository.
 `new GitHubRefStore({ api, registry, nowMs })` reads and writes one registry
 repository. `api` is the [governed transport](../../../../../GLOSSARY.md#governed-transport)
 to GitHub (`githubFetchTransport` in `plugin/shared/outbound/github-fetch.ts`),
-which the caller hands it because a package imports nothing outside
-`packages/`. `registry` is one entry of the operator's configuration, which
-`parseRegistryConfiguration` reads from JSON. No caller loads such a file yet.
+which the caller hands it, so that the hub package itself imports nothing
+outside `packages/`. `registry` is one entry of the operator's configuration,
+which `parseRegistryConfiguration` reads from JSON. The standalone harness
+loads such a file for its [local runs](../../../../README.md#without-a-hub);
+the hub and the dispatcher do not yet.
 
 ```json
 {
@@ -423,9 +425,12 @@ authority refuses such a merge when it walks the segment.
 ## Left out
 
 - The third proof of unmanaged status in `OP-ID-11`, from forge installation
-  metadata that shows unrestricted visibility of the namespace.
-- The callers: the standalone harness, the dispatcher and the hub call these
-  checks before every grant, launch and publication in later steps of the
+  metadata that shows unrestricted visibility of the namespace. The standalone
+  harness makes it for itself before a
+  [local run](../../../../README.md#without-a-hub), which also finds the
+  registry and verifies it with this core.
+- The other callers: the dispatcher and the hub call these checks before every
+  grant, launch and publication in later steps of the
   [build order](../../../../../design/hosted-hub.md#build-order).
 - Aborting a call in flight. The deadline is checked between adapter calls,
   so each adapter bounds its calls itself, and a pass that is out of time

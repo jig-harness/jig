@@ -20,7 +20,7 @@ import {
   offerToRunner,
   reserveLaunch,
 } from "../design/hub-storage-recovery-fixture.ts";
-import { frame, openFixture, tokens } from "./hub-viewer-fixture.ts";
+import { openFixture, send } from "./hub-viewer-fixture.ts";
 
 type Fixture = Awaited<ReturnType<typeof openFixture>>;
 
@@ -35,34 +35,6 @@ const stop = {
   reason: "stop",
   idempotencyKey: "stop-1",
 };
-
-async function send(
-  fetch: (request: Request) => Response | Promise<Response>,
-  route: "retry" | "hold" | "release" | "stop" | "show",
-  payload: object,
-  token = tokens.cli,
-) {
-  const kind = route === "show" ? "request.show" : `work.${route}`;
-  const response = await fetch(
-    new Request(
-      `https://viewer.invalid/feed/requests/${route === "show" ? "show" : route}`,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(frame(kind, payload)),
-      },
-    ),
-  );
-  return {
-    status: response.status,
-    body: (await response.json()) as {
-      payload: Record<string, unknown> & { requestId: string; code: string };
-    },
-  };
-}
 
 const control = (fx: Fixture) =>
   fx.db
@@ -296,6 +268,7 @@ test("only a person releases a stop and a release clears no wider control", asyn
           repoId: "sample/widgets",
           attempt: null,
           arguments: {},
+          reason: null,
           outcome: {},
         }),
         keep: true,
@@ -707,6 +680,7 @@ test("a hold with a deadline blocks until it and a refused request appends nothi
           repoId: "sample/widgets",
           attempt: null,
           arguments: {},
+          reason: null,
           outcome: {},
         }),
         keep: false,

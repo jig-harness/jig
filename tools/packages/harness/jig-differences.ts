@@ -17,7 +17,9 @@ export interface Difference {
 }
 
 const RETIRED_COMPONENT =
-  "the dispatcher, the hub's component commands, `ask`, `send` and `worker` are not the harness's, and `jig run` is retired: `jig gc --scheduled` runs what the timer runs";
+  "the dispatcher, the hub's component commands, `ask`, `send` and `worker` are not the harness's";
+const RUN =
+  "`jig run` no longer runs a component, which `jig gc --scheduled` does: the name starts a skill on work no hub manages, and reads its own arguments";
 const OWN_ARGUMENTS =
   "install reads its own arguments, so help names it without them";
 const LIFECYCLE =
@@ -67,7 +69,8 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     reason:
       "the hub's viewer commands and the worker protocol are the harness's own, which read their arguments themselves",
   },
-  ...["run", "dispatch", "ask", "send", "worker"].map(
+  { edit: { line: ["       jig run ", "       jig run"] }, reason: RUN },
+  ...["dispatch", "ask", "send", "worker"].map(
     (name): Difference => ({
       edit: { line: [`       jig ${name} `, null] },
       reason: RETIRED_COMPONENT,
@@ -101,7 +104,16 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     reason:
       "the hub's viewer commands and the worker protocol are the harness's own, which read their arguments themselves",
   },
-  ...["run", "dispatch", "ask", "send", "worker"].map(
+  {
+    edit: {
+      line: [
+        "  run ",
+        "  run                         Run a skill on work no hub manages: [--tool ID] do-item|drive-pr|followup [arguments], or --request with one JSON request on standard input.",
+      ],
+    },
+    reason: RUN,
+  },
+  ...["dispatch", "ask", "send", "worker"].map(
     (name): Difference => ({
       edit: { line: [`  ${name} `, null] },
       reason: RETIRED_COMPONENT,

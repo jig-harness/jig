@@ -2,13 +2,14 @@
 // Scope: the standalone harness's command line. `jig stdio` speaks the
 // hosted hub's worker protocol with a dispatcher or a plugin; `jig hub`
 // reads and controls managed work through the private viewer origin
-// (harness/README.md); `install`, `uninstall`, `upgrade`, `verify`, `version`,
-// `doctor`, `status` and `receipts` are a person's, with `gc` and `budget` the
+// (harness/README.md); `jig run` starts a skill on unmanaged work without a
+// hub; `install`, `uninstall`, `upgrade`, `verify`, `version`, `doctor`,
+// `status` and `receipts` are a person's, with `gc` and `budget` the
 // host-local tools; help, completion and refusals come from one command frame
 // (`jig-command.ts`).
 // With no argument it reports which protocol it was built against, and
 // `jig protocol-steps` lets the build's checks drive the bindings it holds
-// (packages/README.md). Local runs are not available in this release.
+// (packages/README.md).
 import { readFileSync } from "node:fs";
 import { MESSAGE_KINDS, PROTOCOL_VERSION } from "@jig/protocol";
 import { cli } from "@jig/protocol/bindings/cli";
@@ -172,6 +173,7 @@ const FRAMED_HELP: readonly string[] = [
   "install",
   "verify",
   "version",
+  "run",
   "stdio",
 ];
 
@@ -197,6 +199,10 @@ const COMMANDS: Readonly<
   hub: async (args) => {
     const { runHub } = await import("./hub/main.ts");
     return runHub(args);
+  },
+  run: async (args) => {
+    const { runLocal } = await import("./local/run.ts");
+    return runLocal(args, place());
   },
   // Internal: drive-pr's state reaper, which `jig gc` runs as a child of the harness itself.
   "reap-state": (args) => runHostCommand("reap-state", args),

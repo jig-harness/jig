@@ -132,7 +132,7 @@ describe.skipIf(
     });
 
     test("--help of a command that reads its own arguments prints its help", async () => {
-      for (const name of ["install", "verify", "version", "stdio"]) {
+      for (const name of ["install", "verify", "version", "run", "stdio"]) {
         const ran = await run([name, "--help"]);
         expectSpawnExit(ran, 0, `jig ${name} --help`);
         expect(ran.stdout).toContain(`Usage: jig ${name}`);
