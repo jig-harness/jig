@@ -11,7 +11,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import type { Offer } from "../../packages/dispatcher/src/host/slot.ts";
 import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
@@ -106,8 +106,10 @@ function createClone(at: string, files: Readonly<Record<string, string>>) {
   run("config", "user.email", "jig@example");
   run("remote", "add", "origin", `https://${FORGE_HOST}/${REPO}.git`);
   writeFileSync(join(at, "README.md"), "The app.\n");
-  for (const [name, text] of Object.entries(files))
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(at, name)), { recursive: true });
     writeFileSync(join(at, name), text);
+  }
   run("add", ".");
   run("commit", "-qm", "base");
   // A hook that ran for the host's own git would leave this file.

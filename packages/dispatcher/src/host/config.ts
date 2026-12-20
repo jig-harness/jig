@@ -16,6 +16,9 @@ export interface HostConfig {
   readonly harness: HarnessRelease;
   /** A clone for each repository, which nobody else works in. */
   readonly repositories: Readonly<Record<string, string>>;
+  /** Package registries that a repository's setup may reach beside the public
+   * ones of its package managers, as `host:port`. */
+  readonly registries: Readonly<Record<string, readonly string[]>>;
   readonly execution: {
     readonly model: string;
     readonly effort?: Effort;
@@ -88,6 +91,33 @@ function readRepositories(value: unknown): Record<string, string> {
   );
 }
 
+const REGISTRY =
+  /^(?=.{1,253}(?::|$))[a-z0-9]+(?:[.-]+[a-z0-9]+)*(?::[1-9]\d{0,4})?$/;
+
+function readRegistries(
+  value: unknown,
+  repositories: Readonly<Record<string, string>>,
+): Record<string, readonly string[]> {
+  const named = fields(value, "registries", Object.keys(repositories));
+  return Object.fromEntries(
+    Object.entries(named).map(([slug, hosts]) => {
+      if (!Array.isArray(hosts))
+        throw invalid(`The registries of ${slug} are a list`);
+      return [
+        slug,
+        hosts.map((host: unknown) => {
+          if (typeof host !== "string" || !REGISTRY.test(host))
+            throw invalid("A registry is a host in lower case, or host:port");
+          const [name, port = "443"] = host.split(":");
+          if (Number(port) > 65_535)
+            throw invalid("A registry's port is at most 65535");
+          return `${name}:${port}`;
+        }),
+      ];
+    }),
+  );
+}
+
 function readExecution(value: unknown): HostConfig["execution"] {
   const names = ["model", "effort", "procedure", "minutes"];
   const execution = fields(value, "execution", names);
@@ -120,6 +150,7 @@ export function parseHostConfig(value: unknown): HostConfig {
     "state",
     "harness",
     "repositories",
+    "registries",
     "execution",
     "git",
     "gh",
@@ -134,12 +165,14 @@ export function parseHostConfig(value: unknown): HostConfig {
     config.state === undefined
       ? defaultStateDirectory()
       : path(config, "state");
+  const repositories = readRepositories(config.repositories);
   const pauseFile = join(state, `${instance}.paused`);
   return {
     instance,
     state,
     harness: readHarness(config.harness),
-    repositories: readRepositories(config.repositories),
+    repositories,
+    registries: readRegistries(config.registries ?? {}, repositories),
     execution: readExecution(config.execution),
     git: path(config, "git"),
     gh: path(config, "gh"),
