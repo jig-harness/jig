@@ -340,6 +340,55 @@ describe("an inventory", () => {
   });
   const submit = (connector: Connector, payload: object, id?: string) =>
     connector.call("intake.inventory.submit", payload, id);
+  const provider = generateKeyPairSync("ed25519");
+  const pinned = {
+    repositories: [],
+    snapshotKeys: [
+      {
+        providerId: "provider",
+        sourceInstanceId: "tracker",
+        publicKey: provider.publicKey,
+      },
+    ],
+  };
+  /** What the provider states about the whole scope in these pages. */
+  const statement = (
+    scan: Awaited<ReturnType<Connector["scan"]>>,
+    pages: string[][],
+    generatedAtMs: number,
+  ) => {
+    const { scanBoundaryId, baselineEvidenceRevision } = scan;
+    const digest = (text: string) =>
+      digestBytes(new TextEncoder().encode(text));
+    const digests = pages.map((presentIds, index) =>
+      digest(canonicalJson({ scanBoundaryId, pageSeq: index + 1, presentIds })),
+    );
+    return {
+      providerId: "provider",
+      sourceInstanceId: "tracker",
+      scope: "team",
+      scanBoundaryId,
+      baselineEvidenceRevision,
+      pageChainDigest: digest(digests.join("")),
+      totalPages: pages.length,
+      completenessScope: "full-scope-complete",
+      generatedAtMs,
+    };
+  };
+  const attest = (
+    signed: ReturnType<typeof statement>,
+    key = provider.privateKey,
+  ) => ({
+    providerSnapshotAttestation: {
+      ...signed,
+      providerSignature: sign(
+        null,
+        Buffer.from(canonicalJson(signed)),
+        key,
+      ).toString("base64url"),
+    },
+  });
+
   const kept = { a: "current", b: "current", c: "current" };
 
   test("with a missing page deletes and marks nothing", async () => {
@@ -525,61 +574,61 @@ describe("an inventory", () => {
     );
   });
 
+  test("removes many rows in writes that the recovery log has room for", async () => {
+    using scratch = enrollmentScratch();
+    const logged: number[] = [];
+    await using hub = await openHub(scratch, "hub", {
+      connectors: { config: pinned },
+      wrapLog: (log) => ({
+        ...log,
+        append(entry) {
+          logged.push(entry.payload.byteLength);
+          return log.append(entry);
+        },
+      }),
+    });
+    const connector = await enrollConnector(scratch, hub);
+    using rows = openRows(hub);
+    const ids = Array.from({ length: 200 }, (_, id) => `i${id}`);
+    // As many labels and links as a read may carry. The log escapes each
+    // character of these labels twice.
+    await knowIssues(hub, ids, {
+      issueLabels: Array.from({ length: 64 }, (_, n) =>
+        `${n}`.padEnd(64, "\u0001"),
+      ),
+      blockedBy: Array.from({ length: 64 }, (_, n) => ({
+        trackerInstanceId: "tracker",
+        namespace: "team",
+        issueId: `blocker-${n}`,
+        issueKey: `TEAM-${n}`,
+      })),
+    });
+    const scan = await connector.scan();
+    logged.length = 0;
+    expect(
+      await submit(connector, {
+        ...page(scan, 1, [], true),
+        consistencyMode: "consistent-snapshot",
+        ...attest(statement(scan, [[]], scratch.clock.now())),
+      }),
+    ).toMatchObject({ kind: "intake.accepted" });
+    await until(() => Object.keys(rows.known()).length === 0);
+    const largest = Math.max(...logged);
+    expect(largest).toBeGreaterThan(7 * 1024 * 1024);
+    expect(largest).toBeLessThan(9 * 1024 * 1024);
+  }, 30_000);
+
   test("a snapshot its provider signed deletes what it leaves out, an unproven one nothing", async () => {
     using scratch = enrollmentScratch();
-    const provider = generateKeyPairSync("ed25519");
     const stranger = generateKeyPairSync("ed25519");
     await using hub = await openHub(scratch, "hub", {
-      connectors: {
-        config: {
-          repositories: [],
-          snapshotKeys: [
-            {
-              providerId: "provider",
-              sourceInstanceId: "tracker",
-              publicKey: provider.publicKey,
-            },
-          ],
-        },
-      },
+      connectors: { config: pinned },
     });
     const connector = await enrollConnector(scratch, hub);
     using rows = openRows(hub);
     await knowIssues(hub, ["a", "b", "c"]);
     const scan = await connector.scan();
-    const { scanBoundaryId } = scan;
-    const digest = (text: string) =>
-      digestBytes(new TextEncoder().encode(text));
-    const pages = [["a"], ["b"]];
-    const signed = {
-      providerId: "provider",
-      sourceInstanceId: "tracker",
-      scope: "team",
-      scanBoundaryId,
-      baselineEvidenceRevision: scan.baselineEvidenceRevision,
-      pageChainDigest: digest(
-        pages
-          .map((presentIds, index) =>
-            digest(
-              canonicalJson({ scanBoundaryId, pageSeq: index + 1, presentIds }),
-            ),
-          )
-          .join(""),
-      ),
-      totalPages: 2,
-      completenessScope: "full-scope-complete",
-      generatedAtMs: scratch.clock.now(),
-    };
-    const attest = (statement: typeof signed, key = provider.privateKey) => ({
-      providerSnapshotAttestation: {
-        ...statement,
-        providerSignature: sign(
-          null,
-          Buffer.from(canonicalJson(statement)),
-          key,
-        ).toString("base64url"),
-      },
-    });
+    const signed = statement(scan, [["a"], ["b"]], scratch.clock.now());
     const snapshot = (pageSeq: number, ids: string[], last: boolean) => ({
       ...page(scan, pageSeq, ids, last),
       consistencyMode: "consistent-snapshot",
@@ -593,7 +642,7 @@ describe("an inventory", () => {
       attest(signed, stranger.privateKey),
       attest({ ...signed, providerId: "unpinned" }),
       attest({ ...signed, totalPages: 3 }),
-      attest({ ...signed, pageChainDigest: digest("other pages") }),
+      attest({ ...signed, pageChainDigest: `sha256:${"0".repeat(64)}` }),
       attest({ ...signed, baselineEvidenceRevision: 1 }),
     ]) {
       expect(await submit(connector, { ...final, ...unproven })).toEqual(

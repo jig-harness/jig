@@ -66,11 +66,12 @@ import { checkSourcePartition } from "./source.ts";
 const BOUNDARY_LIFETIME_MS = 15 * 60_000;
 const MAX_PAGE_IDS = 500;
 const MAX_SCAN_PAGES = 1_000;
-/** What one write changes of the rows a scan missed. The recovery log keeps
- * every changed row in the entry of its write, escaped twice and in a mark both
- * before and after, and an entry past the log's own limit pauses the Hub. */
+/** What one write changes of the rows a scan missed, in bytes of the recovery
+ * log. The log keeps every changed row in the entry of its write, and an entry
+ * past the log's own limit pauses the Hub. The contract bounds what one item
+ * holds, so a row always fits by itself. */
 const SETTLED_ROWS = 200;
-const SETTLED_BYTES = 4 * 1024 * 1024;
+const SETTLED_BYTES = 8 * 1024 * 1024;
 
 function invalid(reason: string): never {
   throw new HubStorageError("invalid-input", reason);
@@ -267,22 +268,30 @@ function isSuperseded(tx: Queries, scan: InventoryScan): boolean {
   );
 }
 
-/** About what a row and all that goes with it take. */
-function storedSize(tx: Queries, stored: StoredRow): number {
+/** What one stored row takes in a recovery entry: JSON text within JSON text,
+ * next to the names of its table and images. */
+function loggedSize(stored: object): number {
+  const cells = Object.values(stored).map((cell: unknown) =>
+    typeof cell === "bigint" ? Number(cell) : cell,
+  );
+  return Buffer.byteLength(JSON.stringify(JSON.stringify(cells))) + 64;
+}
+
+/** What settling a row adds to the recovery entry. A mark logs the row before
+ * and after. A removal logs it once with all that goes with it, and each link
+ * again in the event that retracts it. */
+function settledSize(tx: Queries, stored: StoredRow, removes: boolean): number {
+  if (!removes) return 2 * loggedSize(stored);
   const { p, item } = stored;
-  const parts = first<{ bytes: bigint }>(
-    tx,
-    sql`SELECT
-      COALESCE((SELECT SUM(octet_length(item)+octet_length(value_text)) FROM item_facet
-        WHERE p=${p} AND item=${item}),0)
-      +COALESCE((SELECT SUM(octet_length(item)+octet_length(peer)+octet_length(assertion_source))
-        FROM item_edge WHERE p=${p} AND item=${item}),0) AS bytes`,
+  const facets = tx.all<object>(
+    sql`SELECT * FROM item_facet WHERE p=${p} AND item=${item}`,
   );
-  const cells = Object.values(stored).map((cell) => String(cell));
-  return (
-    Buffer.byteLength(cells.join()) +
-    storedInteger(parts?.bytes, "stored item size")
+  const links = tx.all<object>(
+    sql`SELECT * FROM item_edge WHERE p=${p} AND item=${item}`,
   );
+  return [stored, ...facets, ...links, ...links]
+    .map(loggedSize)
+    .reduce((total, size) => total + size);
 }
 
 /** Settle a bounded part of what a complete scan says about its scope: remove
@@ -313,11 +322,11 @@ function settleRows(
   };
   let bytes = 0;
   for (const [index, stored] of [...missed, ...seen].entries()) {
-    bytes += storedSize(tx, stored);
+    const removes = settling === "remove" && index < missed.length;
+    bytes += settledSize(tx, stored, removes);
     if (index > 0 && bytes > SETTLED_BYTES) return false;
-    if (index >= missed.length) write(stored, false);
-    else if (settling === "mark") write(stored, true);
-    else removeUnattested(tx, scan, decodeRow(stored), verifiedAtMs);
+    if (removes) removeUnattested(tx, scan, decodeRow(stored), verifiedAtMs);
+    else write(stored, index < missed.length);
   }
   return missed.length + seen.length < SETTLED_ROWS;
 }

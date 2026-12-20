@@ -395,7 +395,7 @@ test.each([
     if (size > 0)
       f.db
         .query(
-          "INSERT INTO item_facet SELECT p,item,'label',? FROM source_item",
+          "UPDATE source_item SET title=? WHERE json_extract(item,'$[1]')<>'here'",
         )
         .run("x".repeat(size));
     const unverified = () =>

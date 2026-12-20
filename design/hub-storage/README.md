@@ -472,11 +472,11 @@ after the enumeration found the item absent with no delivery in between. The
 one other proof is a snapshot of the whole scope whose provider signed it: the
 rows it leaves out are removed instead of marked.
 
-One write marks or removes at most 200 rows and about 4 MiB, because each
-changed row is in the recovery entry of its write. The write that closes the
-enumeration takes the first part. While rows are left, the scan's `settling`
-names what to do with them, and later writes go on, also after the boundary
-ended or the Hub started again. A scan changes no row once another scan of its
+One write marks or removes at most 200 rows and about 8 MiB as the recovery
+log keeps them, because each changed row is in the entry of its write. The
+write that closes the enumeration takes the first part. While rows are left,
+the scan's `settling` names what to do with them, and later writes go on, also
+after the boundary ended or the Hub started again. A scan changes no row once another scan of its
 scope that began later is complete.
 
 The deletion removes the row, its facets and the links

@@ -141,7 +141,11 @@ export const refusal = (code: string) =>
   });
 
 /** The Hub read these issues itself, so each has a known row. */
-export async function knowIssues(hub: TestHub, ids: readonly string[]) {
+export async function knowIssues(
+  hub: TestHub,
+  ids: readonly string[],
+  facts: Parameters<typeof issueRead>[0] = {},
+) {
   await hub.hub.addPartition(TRACKER);
   for (const itemId of ids)
     expect(
@@ -151,7 +155,7 @@ export async function knowIssues(hub: TestHub, ids: readonly string[]) {
             partition: TRACKER,
             target: JSON.stringify(["team", itemId]),
           }),
-          [issueRead({ itemId })],
+          [issueRead({ ...facts, itemId })],
         ),
       ),
     ).toMatchObject({ ok: true, changed: true });
