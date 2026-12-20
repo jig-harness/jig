@@ -3,7 +3,10 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { cliRequest } from "../../packages/harness/src/hub/arguments.ts";
+import {
+  cliRequest,
+  HUB_USAGE,
+} from "../../packages/harness/src/hub/arguments.ts";
 import { connectHub } from "../../packages/harness/src/hub/client.ts";
 import { reconnectDelay } from "../../packages/harness/src/hub/watch.ts";
 import type {
@@ -305,6 +308,12 @@ test("watch reloads an expired cursor and withholds an interrupted split batch o
     await server.stop(true);
     await rm(directory, { force: true, recursive: true });
   }
+});
+
+test("the usage text says that a stop leaves running work alone", () => {
+  expect(HUB_USAGE).toContain(
+    "does not interrupt work that is already running",
+  );
 });
 
 test("a cancelled Hub call keeps cancellation separate from transport failure", async () => {

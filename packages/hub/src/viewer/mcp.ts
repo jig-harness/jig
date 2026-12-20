@@ -16,12 +16,14 @@ const descriptions: Readonly<Record<string, string>> = {
   "request.show": "Read the current status of an operator request.",
   "thread.get": "Read a visible work thread.",
   "viewer.snapshot": "Read a scoped snapshot of Work, Merge, Inbox or Health.",
-  "work.hold": "Record a hold for a work item.",
+  "work.hold":
+    "Record a hold that blocks new work on a work item. It does not interrupt work that is already running.",
   "work.list": "List visible work with typed filters and paging.",
   "work.release": "Record a release of a work item's hold or stop.",
   "work.retry": "Record a request to re-evaluate a work item.",
   "work.show": "Read the evidence and related records for a work item.",
-  "work.stop": "Record a stop for an attempt, drive or stage.",
+  "work.stop":
+    "Record a stop that blocks new work on a work item until a person releases it. It does not interrupt work that is already running.",
 };
 
 type Id = string | number | null;

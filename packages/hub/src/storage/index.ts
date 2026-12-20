@@ -71,3 +71,12 @@ export {
 } from "./burn.ts";
 export type { BurnSettlement, EffectSettlement } from "./settlement.ts";
 export type { EffectEvidence } from "./evidence.ts";
+export type {
+  StoredViewerRequest,
+  ViewerReplayRecord,
+  ViewerWorkAction,
+  ViewerWorkDecision,
+  ViewerWorkRecord,
+  ViewerWorkRows,
+  ViewerWorkState,
+} from "./control.ts";
