@@ -27,6 +27,104 @@ export {
   createPrivateViewerFeed,
   type PrivateViewerFeedOptions,
 } from "./viewer/http.ts";
+export {
+  createSlackNotifier,
+  DEFAULT_NOTIFY_DEADLINE_MS,
+  type SlackNotifier,
+  type SlackNotifierOptions,
+} from "./core/chat/notify.ts";
+export {
+  assertReadOnlyPayload,
+  escapeSlackText,
+  renderReadOnlySlackNotice,
+  SLACK_MAX_TEXT,
+  validateReadOnlyNotice,
+} from "./core/chat/notify-render.ts";
+export {
+  NOTICE_CAUSES,
+  RETIRED_NOTICE_MECHANISMS,
+  type BeginDeliveryResult,
+  type NoticeCause,
+  type NoticeDecision,
+  type NoticeLinks,
+  type NoticeOption,
+  type NotificationReceipt,
+  type NotifyDeliveryStore,
+  type NotifyFailureCode,
+  type NotifyFailureEvidence,
+  type NotifyOutcome,
+  type NotifySuccess,
+  type PendingDeliveryRecord,
+  type ReadOnlyNotice,
+  type ReadOnlySlackWebhookPayload,
+  type RetiredNoticeMechanism,
+  type SlackWebhookTransport,
+} from "./core/chat/notify-types.ts";
+export {
+  chatLinkEntity,
+  validateChatLinkKey,
+  validateUpsertChatLink,
+  type ChatIdentityLink,
+  type ChatLinkErrorCode,
+  type ChatLinkKey,
+  type ChatLinkStore,
+  type RevokeChatLinkInput,
+  type UpsertChatLinkInput,
+} from "./core/chat/links.ts";
+export {
+  createSlackActionBridge,
+  interactionIdempotencyKey,
+  type SlackActionBridge,
+  type SlackActionBridgeOptions,
+} from "./core/chat/bridge.ts";
+export type {
+  AdmitInteractionResult,
+  AdmittedInteraction,
+  BridgeActionOutcome,
+  BridgeDecisionPort,
+  BridgeFailureCode,
+  BridgeFailureEvidence,
+  ChatActionAttribution,
+  ChatActionReceipt,
+  ChatActorDirectory,
+  ChatInteractionJournal,
+  DecisionAnswerReceipt,
+  SlackActionPayload,
+  SlackActor,
+  SlackBridgeConfig,
+  SlackDecisionAction,
+  SlackInteractionEnvelope,
+  SlackInteractionResponder,
+  SlackUserMembershipVerifier,
+  SlackWorkAction,
+} from "./core/chat/bridge-types.ts";
+export { createMemoryDeliveryStore } from "./adapters/chat/memory-delivery-store.ts";
+export {
+  createSqliteDeliveryStore,
+  type SqliteDeliveryStoreOptions,
+} from "./adapters/chat/sqlite-delivery-store.ts";
+export {
+  createSlackWebhookTransport,
+  type SlackWebhookTransportOptions,
+} from "./adapters/chat/slack-webhook-transport.ts";
+export {
+  createMemoryActorDirectory,
+  createMemoryChatLinkStore,
+  createMemoryInteractionJournal,
+} from "./adapters/chat/memory-chat-links.ts";
+export {
+  createSqliteChatLinkStore,
+  createSqliteInteractionJournal,
+  type SqliteChatStoreOptions,
+} from "./adapters/chat/sqlite-chat-links.ts";
+export {
+  parseSlashCommandAction,
+  parseSocketModeEnvelope,
+  startSlackSocketModeClient,
+  type SlackSocketModeErrorCode,
+  type SlackSocketModeHandle,
+  type SlackSocketModeOptions,
+} from "./adapters/chat/slack-socket-mode.ts";
 
 // Every binding the hub answers on its listeners. Given the path of a file of
 // steps (packages/README.md), the installed program writes and reads those
