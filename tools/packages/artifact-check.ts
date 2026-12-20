@@ -109,6 +109,14 @@ export const EXTRA_MODULES: ReadonlyMap<string, ExtraModules> = new Map([
     },
   ],
   [
+    "@jig/front",
+    {
+      modules: ["http"],
+      reason:
+        "the trusted front listens on a private Unix socket and passes each request on to the Hub's loopback listener",
+    },
+  ],
+  [
     "@jig/harness",
     {
       modules: ["child_process", "async_hooks", "bun:sqlite"],
