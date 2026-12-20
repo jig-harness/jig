@@ -161,6 +161,8 @@ const HELD: Record<"hold" | "hub", Cause> = {
 const person = (reason: string) => new PublicationProblem("person", reason);
 const COMPARISON_BASE_MOVED =
   "The pull request's base moved after the result was prepared";
+const comparisonMoved = (reason: string | undefined) =>
+  reason === BRANCH_MOVED || reason === COMPARISON_BASE_MOVED;
 
 /** What an effect waits for that the hub did not admit. */
 function waitsToStart(
@@ -198,6 +200,8 @@ function waitsOn(
       return { for: "hub", reason: `${what}: the hub has yet to record it` };
     case "refused": {
       const { reason } = outcome.proof as { reason?: string };
+      if (reason && comparisonMoved(reason))
+        throw new PublicationProblem("failed", reason);
       throw person(`${what} was refused: ${reason ?? "no reason given"}`);
     }
     case "uncertain":
@@ -358,10 +362,7 @@ export function createPublisher(options: PublisherOptions) {
     if (reference.headSha !== baseSha || reference.branch !== branch)
       throw new PublicationProblem("failed", BRANCH_MOVED);
     if (reference.baseSha !== comparisonBaseSha)
-      throw new PublicationProblem(
-        "failed",
-        "The pull request's base moved while the round worked on it",
-      );
+      throw new PublicationProblem("failed", COMPARISON_BASE_MOVED);
     await git.prepare(reference.baseBranch, comparisonBaseSha, false);
     const preview = previewOf(
       content,
@@ -588,8 +589,17 @@ export function createPublisher(options: PublisherOptions) {
         },
       },
       `Pushing ${branch}`,
-      () => pushed(prepared),
       async () => {
+        const applied = await pushed(prepared);
+        if (!applied && round && publicationDecisionId)
+          await requireRoundComparison(prepared, baseSha);
+        return applied;
+      },
+      async () => {
+        if (round && publicationDecisionId) {
+          const refused = await roundPushRefusal(prepared);
+          if (refused) return { refused };
+        }
         const result = await git.push(branch, from, commit);
         // Git sends a push again when the connection ends before the answer.
         // The second one is refused, because the first moved the branch.
@@ -760,6 +770,22 @@ export function createPublisher(options: PublisherOptions) {
       throw new PublicationProblem("failed", COMPARISON_BASE_MOVED);
   }
 
+  /** The reservation can wait for the Hub. Compare again before invoking git. */
+  async function roundPushRefusal(prepared: Prepared) {
+    try {
+      await requireRoundComparison(prepared, prepared.baseSha);
+    } catch (error) {
+      if (!(error instanceof PublicationProblem || error instanceof Unanswered))
+        throw error;
+      return {
+        kind: "git-lease-rejected",
+        reason: error.message,
+        refusedAtMs: now(),
+      } as const;
+    }
+    return undefined;
+  }
+
   /** A round never opens a pull request. When its push is refused, somebody
    * else's commit is there, and the next round starts from that one. */
   async function publishRound(
@@ -768,10 +794,6 @@ export function createPublisher(options: PublisherOptions) {
     round: PreparedRound,
     decision?: string,
   ): Promise<Ended> {
-    if (decision)
-      await work.pause.answered(() =>
-        requireRoundComparison(prepared, prepared.baseSha),
-      );
     if (prepared.patchDigest)
       try {
         await push(work, prepared, prepared.patchDigest, decision);
@@ -926,7 +948,7 @@ export function createPublisher(options: PublisherOptions) {
           outcome: OUTCOMES[end.state],
           ...(claim.round &&
           end.state === "failed" &&
-          (end.reason === BRANCH_MOVED || end.reason === COMPARISON_BASE_MOVED)
+          comparisonMoved(end.reason)
             ? { roundComparisonMoved: true as const }
             : {}),
           evidenceRevision: claim.evidenceRevision,

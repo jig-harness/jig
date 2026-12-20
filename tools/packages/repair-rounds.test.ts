@@ -234,7 +234,9 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
   async () => {
     await withPull(
       async (world, serve) => {
-        await serve(async () => {});
+        await serve(async () => {
+          expect(world.forge.pulls).toHaveLength(1);
+        });
         const { program, forge, review } = world;
         const hosts = readHub(program.config.databasePath, (db) =>
           db
@@ -324,11 +326,13 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                 await world.tell();
                 await world.waiting(PULL, "approval");
                 await openReview();
-                expect(await detail.innerText()).toContain("Clarified it.");
-                expect(await detail.innerText()).toContain("gates");
-                expect(await detail.innerText()).toContain(forge.head(BRANCH));
+                expect(await detail.textContent()).toContain("Clarified it.");
+                expect(await detail.textContent()).toContain("gates");
+                expect(await detail.textContent()).toContain(
+                  forge.head(BRANCH),
+                );
                 await detail.getByText("Change", { exact: true }).click();
-                expect(await detail.locator("pre").innerText()).toContain(
+                expect(await detail.locator("pre").textContent()).toContain(
                   "+The sample, clarified.",
                 );
                 await page.route(
@@ -359,7 +363,7 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                 await world.tell();
                 await world.waiting(PULL, "approval");
                 await openReview();
-                expect(await detail.innerText()).toContain(
+                expect(await detail.textContent()).toContain(
                   "This round only replies",
                 );
                 await button("Approve result").click();
@@ -374,7 +378,7 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                 await world.tell();
                 await world.waiting(PULL, "approval");
                 await openReview();
-                expect(await detail.innerText()).toContain(
+                expect(await detail.textContent()).toContain(
                   "Repair the failed checks",
                 );
                 await detail.getByRole("checkbox").check();

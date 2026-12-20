@@ -239,6 +239,14 @@ function mayShowPreview(waiting: boolean, verified: boolean, live: boolean) {
   return waiting && (verified || live);
 }
 
+function noPreview(proposal: ReturnType<typeof proposalRecord>) {
+  return {
+    canApprove: false,
+    canWithdraw: false,
+    ...(proposal?.roundComparisonMoved ? { roundMoved: true } : {}),
+  };
+}
+
 function roundStatus(
   read: Queries,
   workId: string,
@@ -294,8 +302,8 @@ export function publicationDecisionOperations(
         const held = newest(read, workId);
         const proposal = proposalRecord(held?.proposal ?? null);
         const preview = proposal?.publicationPreview;
-        const empty = { canApprove: false, canWithdraw: false };
-        if (!held || !preview || !proposal.approvalId) return empty;
+        if (!held || !preview || !proposal.approvalId)
+          return noPreview(proposal);
         const attempt = storedInteger(held.attempt_no, "attempt number", 1);
         const { decision } = proposal;
         const nowMs = now();

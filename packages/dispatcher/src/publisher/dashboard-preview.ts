@@ -53,7 +53,8 @@ export function previewOf(
     (!round && paths.length === 0) ||
     (round &&
       !round.replies.every(
-        ({ body }) => body.length <= 8192 && body.isWellFormed(),
+        // The worker can write 16,384 characters, plus the publisher's marker.
+        ({ body }) => body.length <= 16_448 && body.isWellFormed(),
       )) ||
     paths.length > 50 ||
     paths.some((path) => path.length > 512 || /[\p{C}\uFFFD]/u.test(path))

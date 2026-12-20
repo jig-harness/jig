@@ -40,7 +40,7 @@ export const common: ContractDocument = {
                   {
                     threadId: Type.Ref("#/$defs/subjectId"),
                     threadRevision: Type.Ref("#/$defs/posSeq"),
-                    body: Type.String({ minLength: 1, maxLength: 8192 }),
+                    body: Type.String({ minLength: 1, maxLength: 16448 }),
                     resolve: Type.Boolean(),
                   },
                   { additionalProperties: false },

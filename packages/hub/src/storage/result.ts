@@ -125,7 +125,7 @@ function closeAttempt(
   if (
     outcome === "failed" &&
     result.roundComparisonMoved &&
-    proposal?.publicationPreview?.round
+    workId.startsWith("pull:")
   )
     tx.run(sql`UPDATE attempt SET proposal=${canonicalJson({ ...proposal, roundComparisonMoved: true })}
       WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`);

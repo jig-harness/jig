@@ -112,12 +112,13 @@ function scriptedForge(headOf: (branch: string) => string) {
   };
   const listed = (pull: Pull) => ({
     number: pull.number,
+    state: "open",
     head: {
       ref: pull.head,
       sha: headOf(pull.head),
       repo: { full_name: script.name },
     },
-    base: { ref: pull.base },
+    base: { ref: pull.base, sha: headOf(pull.base) },
   });
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -137,6 +138,11 @@ function scriptedForge(headOf: (branch: string) => string) {
           full_name: script.name,
           default_branch: script.defaultBranch,
         });
+      const individual = script.pulls.find(
+        ({ number }) => pathname === `/repos/${REPO}/pulls/${number}`,
+      );
+      if (individual && request.method === "GET")
+        return Response.json(listed(individual));
       if (pathname !== `/repos/${REPO}/pulls`)
         return Response.json({}, { status: 404 });
       const refused = request.method === "GET" && script.unread.shift();
@@ -260,6 +266,7 @@ export interface Changes {
   readonly settings?: object;
   readonly forge?: PublisherOptions["settings"]["forge"];
   readonly report?: PublisherOptions["report"];
+  readonly dashboardDecision?: PublisherOptions["dashboardDecision"];
 }
 
 /** One host with one attempt that has ended its work. */
@@ -395,12 +402,18 @@ export function publisherScratch() {
       count = 0;
     },
     /** The publisher of a program that just started. */
-    start({ settings: changed, forge, report }: Changes = {}) {
+    start({
+      settings: changed,
+      forge,
+      report,
+      dashboardDecision,
+    }: Changes = {}) {
       publisher = createPublisher({
         instanceId: "hub",
         directory: join(state, "publisher"),
         settings: { ...settings(changed), ...(forge ? { forge } : {}) },
         effects,
+        ...(dashboardDecision ? { dashboardDecision } : {}),
         report:
           report ??
           ((result) => {
@@ -419,9 +432,10 @@ export function publisherScratch() {
       return publisher;
     },
     request(proposal: Proposal, changed: Partial<PublicationClaim> = {}) {
-      const { workId, attempt, leaseId, evidenceRevision } = claim;
+      const current = { ...claim, ...changed };
+      const { workId, attempt, leaseId, evidenceRevision } = current;
       return {
-        claim: { ...claim, ...changed },
+        claim: current,
         proposal,
         files,
         lease: () => ({

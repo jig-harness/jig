@@ -41,28 +41,37 @@ test("a reply-only round binds replies and its pull request comparison", () => {
     body: "",
     files: [],
   };
+  const reply = {
+    threadId: "PRRT_sample",
+    threadRevision: 1,
+    body: "Answered.",
+    resolve: false,
+  };
   const round = {
     prNumber: 41,
     headSha: content.commit,
     baseSha: "b".repeat(40),
     baseBranch: "release",
-    replies: [
-      {
-        threadId: "PRRT_sample",
-        threadRevision: 1,
-        body: "Answered.",
-        resolve: false,
-      },
-    ],
+    replies: [reply],
   };
   const review = (input: typeof round) =>
     previewOf(content, undefined, undefined, input);
   expect(review(round)?.round).toEqual(round);
+  expect(
+    review({
+      ...round,
+      replies: [
+        {
+          ...reply,
+          body: `${"x".repeat(16_384)}\n\n<!-- jig:reply ${"1".repeat(32)} -->`,
+        },
+      ],
+    })?.round,
+  ).toBeDefined();
   expect(review(round)?.digest).not.toEqual(
     review({ ...round, baseSha: "c".repeat(40) })?.digest,
   );
   expect(review(round)?.digest).not.toEqual(
-    review({ ...round, replies: [{ ...round.replies[0]!, body: "Changed." }] })
-      ?.digest,
+    review({ ...round, replies: [{ ...reply, body: "Changed." }] })?.digest,
   );
 });

@@ -70,8 +70,9 @@ function roundContent(
       " ",
       h("code", "", round.baseSha),
     ),
-    inputs?.length &&
-      h("ul", "", ...inputs.map((input) => h("li", "", revealed(input)))),
+    ...(inputs?.length
+      ? [h("ul", "", ...inputs.map((input) => h("li", "", revealed(input))))]
+      : []),
     ...(round.replies.length
       ? [
           h("h4", "", "Replies to post"),
@@ -99,7 +100,7 @@ function roundContent(
           ),
         ]
       : []),
-  ].filter((part): part is HTMLElement => part instanceof HTMLElement);
+  ];
 }
 
 function reviewContent(
