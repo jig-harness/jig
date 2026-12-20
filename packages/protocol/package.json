@@ -12,6 +12,7 @@
     "./enrollment-file": "./src/enrollment-file.ts",
     "./enrollment-failure": "./src/enrollment-failure.ts",
     "./effect-journal": "./src/effect-journal.ts",
+    "./merge-readiness": "./src/merge-readiness.ts",
     "./package-digest": "./src/package-digest.ts",
     "./publication-preview": "./src/publication-preview.ts",
     "./attempt-branch": "./src/attempt-branch.ts",

@@ -664,6 +664,57 @@ access to the contents, pull requests and issues of these repositories and
 nothing else. The issues are for [the follow-up of a merge](#after-the-merge). `server`, such as `https://github.example.com`, names a GitHub Enterprise
 server.
 
+### Send dashboard merges from this host
+
+Dashboard merges are disabled by default. Give the dashboard owner the
+`work.merge` capability with their GitHub login. Enable merge commits on the
+target repository. For installations without a Jig merge-check runner, set
+`pull_requests.merge.check: none` in `.config/jig.yaml` on the branch that the
+pull requests merge into. GitHub's required checks and Jig's existing readiness checks still
+apply.
+
+Add a `merge` object to the private `publisher.json`. Set `dashboardOrigin`
+to the dashboard's HTTPS origin, `browserState` to the absolute path holding
+its browser authentication state, and `frontSecretFile` to the absolute path
+of the front's shared secret. Keep these paths and the merge token outside
+agent workspaces, checkouts, and system mounts. The installed harness tests
+that the files and origin are unreachable from the agent namespace. A missing
+or stale report keeps new sends off.
+
+Use the default `"identity": "app"` with a separate private `merge.tokenFile`
+holding a refreshed GitHub App installation token. Give the App permission to
+read branch protection and write merges. Configure a protected base branch
+with administrator enforcement and no bypass allowances. The publisher
+requires readable branch protection and an empty list of repository and
+inherited rulesets to prove that guard. An unreadable or unsupported branch
+policy leaves the wish waiting.
+
+For one dispatcher and one person with `work.merge`, the owner may set
+`"identity": "publisher"` and omit `merge.tokenFile` to reuse the existing
+publisher token. This setting gives up GitHub's branch rules as an independent
+guard when the account can bypass them. The publisher requires GitHub to
+report the exact comparison as `CLEAN` before a send.
+
+GitHub's write pins the head. The publisher checks the base just before the
+write and checks both parents on read-back. If the base moves between the read
+and the write, read-back can detect it after the merge.
+
+An unanswered send stays in Verifying. The publisher reads the pull request
+and its merge commit to settle it. A contradictory result keeps the repository
+paused for a person. After checking the result on GitHub, a Hub administrator
+can release the repository by running `jig hub resolve-effect CONFIG REQUEST_ID
+--merge-contradiction --checked "what GitHub showed"`. This records the
+acknowledgment and never authorizes another send for that wish.
+
+A host that stops after the Hub admitted a send, and before GitHub took it,
+leaves a wish in Verifying that GitHub never confirms. It holds the repository's
+other merges. The dispatcher's log names its request ID as `merge-unconfirmed`.
+A dispatcher never writes later than 25 seconds after the Hub admitted the
+send; it checks the wall clock as well, so a host that slept does not send when
+it wakes. When GitHub still shows the pull request open after ten minutes, and
+the dispatcher that held the send has stopped or restarted since, the same
+command ends the wish, and the person can press again.
+
 Unless the settings say `"approval": false`, the publisher waits for the
 owner of the host before each push. A push can start the repository's CI with
 the new code, so look at the changed files first:

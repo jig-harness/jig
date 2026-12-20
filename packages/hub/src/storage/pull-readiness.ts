@@ -85,6 +85,7 @@ export function recordPullReadiness(
       expiresAtMs,
       facts: pullReadiness,
       headSha,
+      baseSha,
       baseRef: pull.approvalEvidence?.baseRef,
       verdict,
     },
@@ -164,7 +165,7 @@ function recordedVerdict(
 function fileFacts(
   value: unknown,
   item: SourceItemView,
-): Pick<PullJudgment, "changedFiles" | "files"> {
+): Pick<PullJudgment, "changedFiles" | "files" | "fingerprint"> {
   const facts = value as PullReadinessFacts | undefined;
   const policy = facts?.policy;
   const changed = facts?.changedFiles;
@@ -178,6 +179,7 @@ function fileFacts(
   const dashboard = policy?.dashboardMerge;
   return {
     changedFiles: changed,
+    ...(facts?.fingerprint ? { fingerprint: facts.fingerprint } : {}),
     ...(dashboard ? { files: { ...dashboard, paths: changed.paths } } : {}),
   };
 }
@@ -187,15 +189,20 @@ function fileFacts(
 export function comparisonEnd(
   db: Queries,
   { partition, item }: Pick<SourceItemView, "partition" | "item">,
-  since: { evidenceRevision: number; headSha: string; baseRef: string },
+  since: {
+    evidenceRevision: number;
+    headSha: string;
+    baseRef: string;
+    baseSha?: string;
+  },
 ): "head-moved" | "base-changed" | "hold" | undefined {
-  const { evidenceRevision, headSha, baseRef } = since;
+  const { evidenceRevision, headSha, baseRef, baseSha } = since;
   return (
     first<{ reason: "head-moved" | "base-changed" | "hold" | null }>(
       db,
       sql`SELECT reason FROM (SELECT revision,CASE
         WHEN json_extract(body,'$.headSha')<>${headSha} THEN 'head-moved'
-        WHEN json_extract(body,'$.baseRef')<>${baseRef} THEN 'base-changed'
+        WHEN json_extract(body,'$.baseRef')<>${baseRef} OR json_extract(body,'$.baseSha')<>${baseSha ?? null} THEN 'base-changed'
         WHEN EXISTS (SELECT 1 FROM json_each(body,'$.verdict.reasons') WHERE value='hold') THEN 'hold'
       END AS reason FROM event_record
       WHERE p=${partition} AND entity=${item} AND family=${FAMILY}

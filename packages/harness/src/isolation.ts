@@ -23,6 +23,10 @@ import { type CodexLook, lookAtCodex } from "./codex-sign-in.ts";
 import { writeGitView } from "./git-view.ts";
 import { ISOLATED_COMMAND } from "./isolated-agent.ts";
 import {
+  mergeMountExposes,
+  MERGE_ISOLATION_INSIDE,
+} from "./merge-isolation-inside.ts";
+import {
   type Expected,
   GATEWAY,
   HARNESS,
@@ -232,6 +236,56 @@ const bubblewrapArgs = (
   ...["--chdir", cwd],
 ];
 
+/** Check the same namespace and system mounts used to start a managed agent. */
+export async function mergeIsolationProbe(
+  origin: string,
+  paths: readonly string[],
+) {
+  if (
+    bubblewrapProblem() ||
+    paths.length !== 3 ||
+    paths.some((path) => !path.startsWith("/") || !existsSync(path))
+  )
+    return false;
+  const { links, shown } = systemTops();
+  const mounts: Shown[] = [
+    ...shown,
+    ...SYSTEM_FILES.filter(existsSync).map(
+      (at): Shown => ({ at, from: at, access: "read-only" }),
+    ),
+    { at: "/proc", access: "processes" },
+    { at: "/dev", access: "devices" },
+    { at: "/tmp", access: "scratch" },
+    { at: AGENT_HOME, access: "scratch" },
+    { at: HARNESS, from: process.execPath, access: "read-only" },
+  ];
+  const processNamespace = readlinkSync("/proc/self/ns/net");
+  const probe = Bun.spawn(
+    [
+      BUBBLEWRAP,
+      ...bubblewrapArgs(links, mounts, "/"),
+      "--clearenv",
+      "--",
+      HARNESS,
+      MERGE_ISOLATION_INSIDE,
+      processNamespace,
+      origin,
+      ...paths,
+    ],
+    {
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "pipe",
+      signal: AbortSignal.timeout(5_000),
+    },
+  );
+  const [status] = await Promise.all([
+    probe.exited,
+    new Response(probe.stderr).text(),
+  ]);
+  return status === 0;
+}
+
 /** Every address of the installed forges, as the way out is asked for it. */
 const forgeAddresses = (record: InstallationRecord): string[] => [
   ...new Set(
@@ -268,13 +322,22 @@ function entered(
   env: Environment,
   scratch: string,
   way: Way,
-): Isolation {
+): Outcome<Isolation> {
   const { tool, workspace } = prepared;
   const { links, shown: tops } = systemTops();
   const shown = [
     ...tops,
     ...shownFor(prepared, snapshotPath, binding, record.harness.path, scratch),
   ];
+  if (
+    mergeMountExposes(
+      env.JIG_MERGE_PRIVATE_PATHS,
+      shown.flatMap(({ from }) => (from ? [from] : [])),
+    )
+  )
+    return unavailable(
+      `${tool.id} was not started: a managed mount exposes dashboard merge state`,
+    );
   const expected: Expected = {
     tool: tool.id,
     places: [
@@ -289,7 +352,7 @@ function entered(
     namespaces: namespacesHere(),
     forges: forgeAddresses(record),
   };
-  return {
+  return ok({
     env: isolatedEnv(env, tool.id),
     enter: (program, args, merge) => ({
       program: BUBBLEWRAP,
@@ -301,7 +364,7 @@ function entered(
     }),
     refusal: () => way.refusal?.(),
     end: way.close,
-  };
+  });
 }
 
 /** The open way from an isolated agent to its model. */
@@ -385,17 +448,17 @@ export async function isolate(
     const way = view.ok ? await open.value(join(scratch, "model.sock")) : view;
     if (!way.ok) return way;
     close = way.value.close;
-    return ok(
-      entered(
-        prepared,
-        snapshotPath,
-        binding,
-        record,
-        from,
-        scratch,
-        way.value,
-      ),
+    const isolation = entered(
+      prepared,
+      snapshotPath,
+      binding,
+      record,
+      from,
+      scratch,
+      way.value,
     );
+    if (!isolation.ok) close();
+    return isolation;
   } catch (error) {
     close?.();
     return unavailable(`${tool.id} cannot be isolated (${errorName(error)})`);
