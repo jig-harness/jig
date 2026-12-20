@@ -28,7 +28,8 @@ export type PublishEffect =
       readonly target: {
         readonly repo: string;
         readonly branch: string;
-        readonly expectedHeadSha: null;
+        /** Where the branch is now, or null when it must not exist. */
+        readonly expectedHeadSha: string | null;
         readonly expectedNewHeadSha: string;
         readonly patchDigest: string;
         readonly bindingAuthorityGeneration: number;
@@ -45,7 +46,22 @@ export type PublishEffect =
         readonly bodyDigest: string;
         readonly bindingAuthorityGeneration: number;
       };
+    }
+  | {
+      readonly effectKind: "forge.write";
+      readonly target: ThreadTarget;
     };
+
+/** One answer to a review thread. */
+export interface ThreadTarget {
+  readonly action: "reply-thread" | "resolve-thread";
+  readonly repo: string;
+  readonly prNumber: number;
+  readonly threadId: string;
+  readonly threadRevision: number;
+  readonly bodyDigest: string;
+  readonly bindingAuthorityGeneration: number;
+}
 
 export type HandedOver =
   | { readonly applied: AppliedProof }
