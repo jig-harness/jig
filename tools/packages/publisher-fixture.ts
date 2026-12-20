@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import type {
   EffectOutcome,
@@ -66,8 +66,12 @@ function repository(root: string) {
   git(bare, "init", "--quiet", "--bare", "--initial-branch=main");
   git(root, "clone", "--quiet", bare, clone);
   git(clone, "checkout", "--quiet", "-B", "main");
-  const commit = (path: string, text: string) => {
+  const put = (path: string, text: string) => {
+    mkdirSync(dirname(join(clone, path)), { recursive: true });
     writeFileSync(join(clone, path), text);
+  };
+  const commit = (path: string, text: string) => {
+    put(path, text);
     git(clone, "add", path);
     git(clone, "commit", "--quiet", "-m", `Change ${path}`);
     return git(clone, "rev-parse", "HEAD").trim();
@@ -77,6 +81,7 @@ function repository(root: string) {
   return {
     bare,
     baseSha,
+    put,
     commit,
     git: (...args: string[]) => git(clone, ...args),
     show: (...args: string[]) => git(bare, ...args).trim(),
@@ -109,15 +114,20 @@ function scriptedForge(headOf: (branch: string) => string) {
     unread: [] as number[],
     /** Make the next pull request, and lose the answer. */
     loseAnswer: false,
+    reviewThread: undefined as string | undefined,
+    threadReplies: [] as string[],
   };
   const listed = (pull: Pull) => ({
     number: pull.number,
+    body: pull.body,
+    title: pull.title,
+    state: "open",
     head: {
       ref: pull.head,
       sha: headOf(pull.head),
       repo: { full_name: script.name },
     },
-    base: { ref: pull.base },
+    base: { ref: pull.base, sha: headOf(pull.base) },
   });
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -129,14 +139,42 @@ function scriptedForge(headOf: (branch: string) => string) {
         path: pathname,
         authorization: request.headers.get("authorization") ?? "",
       });
-      // No thread that a round could answer is there any more.
-      if (pathname === "/graphql")
-        return Response.json({ data: null, errors: [{ type: "NOT_FOUND" }] });
+      if (pathname === "/graphql") {
+        const { query, variables } = (await request.json()) as {
+          query: string;
+          variables: { id: string; body: string };
+        };
+        if (variables.id !== script.reviewThread)
+          return Response.json({ data: null, errors: [{ type: "NOT_FOUND" }] });
+        if (query.includes("mutation JigReply")) {
+          script.threadReplies.push(variables.body);
+          return Response.json({
+            data: { made: { comment: { id: "reply-1" } } },
+          });
+        }
+        return Response.json({
+          data: {
+            node: {
+              __typename: "PullRequestReviewThread",
+              comments: { totalCount: 1, nodes: [] },
+              pullRequest: {
+                number: 41,
+                repository: { nameWithOwner: script.name },
+              },
+            },
+          },
+        });
+      }
       if (pathname === `/repos/${REPO}`)
         return Response.json({
           full_name: script.name,
           default_branch: script.defaultBranch,
         });
+      const individual = script.pulls.find(
+        ({ number }) => pathname === `/repos/${REPO}/pulls/${number}`,
+      );
+      if (individual && request.method === "GET")
+        return Response.json(listed(individual));
       if (pathname !== `/repos/${REPO}/pulls`)
         return Response.json({}, { status: 404 });
       const refused = request.method === "GET" && script.unread.shift();
@@ -144,7 +182,11 @@ function scriptedForge(headOf: (branch: string) => string) {
       if (request.method === "GET")
         return Response.json(
           script.pulls
-            .filter(({ head }) => searchParams.get("head") === `sample:${head}`)
+            .filter(
+              ({ head, base }) =>
+                searchParams.get("head") === `sample:${head}` &&
+                searchParams.get("base") === base,
+            )
             .map(listed),
         );
       const status = script.failing.shift();
@@ -195,6 +237,7 @@ function ledger(file: string, observer: () => Publisher) {
     lease,
     effect,
     handOver,
+    beforeHandOver,
   ): Promise<EffectOutcome> => {
     const { effectKind: kind } = effect;
     const { workId, attempt } = lease;
@@ -223,11 +266,12 @@ function ledger(file: string, observer: () => Publisher) {
         proof: object;
         reported: boolean;
       };
+    script.beforeHandOver?.();
+    await beforeHandOver?.();
     script.effects.push(effect);
     write(kind, { step: "handed-over" });
     if (script.killBefore === kind) throw new Killed();
     script.handOvers.push(kind);
-    script.beforeHandOver?.();
     let ended: HandedOver;
     try {
       ended = await handOver();
@@ -260,6 +304,7 @@ export interface Changes {
   readonly settings?: object;
   readonly forge?: PublisherOptions["settings"]["forge"];
   readonly report?: PublisherOptions["report"];
+  readonly dashboardDecision?: PublisherOptions["dashboardDecision"];
 }
 
 /** One host with one attempt that has ended its work. */
@@ -371,6 +416,50 @@ export function publisherScratch() {
     claim,
     settings,
     propose,
+    /** A pull request whose README conflicts with the one on `main`, after what
+     * else each side did. */
+    conflict({
+      ours = () => undefined,
+      theirs = () => void remote.commit("NOTES.md", "new\n"),
+    }: {
+      ours?: () => void;
+      theirs?: () => void;
+    } = {}) {
+      const { git, put, commit, baseSha } = remote;
+      git("checkout", "--quiet", "-b", BRANCH);
+      ours();
+      const head = commit("README.md", "two\n");
+      git("checkout", "--quiet", "main");
+      theirs();
+      const base = commit("README.md", "three\n");
+      git("push", "--quiet", "origin", "main", BRANCH);
+      forge.pulls.push({
+        number: 41,
+        title: "Say two",
+        body: "",
+        draft: true,
+        head: BRANCH,
+        base: "main",
+      });
+      return {
+        head,
+        base,
+        /** The round's result with these files, as a patch of the branch. */
+        resolved(files: Readonly<Record<string, string>>) {
+          git("checkout", "--quiet", "--detach", head);
+          for (const [path, text] of Object.entries(files)) put(path, text);
+          git("add", "--all");
+          const patch = git("diff", "--cached", "--binary", head);
+          git("reset", "--quiet", "--hard", baseSha);
+          git("checkout", "--quiet", "main");
+          return patch;
+        },
+        claim: {
+          baseSha: head,
+          round: { prNumber: 41, branch: BRANCH, merges: base },
+        },
+      };
+    },
     /** The attempt changed `README.md` from one line to another. */
     patch: () => {
       writeFileSync(join(root, "clone", "README.md"), "two\n");
@@ -395,12 +484,18 @@ export function publisherScratch() {
       count = 0;
     },
     /** The publisher of a program that just started. */
-    start({ settings: changed, forge, report }: Changes = {}) {
+    start({
+      settings: changed,
+      forge,
+      report,
+      dashboardDecision,
+    }: Changes = {}) {
       publisher = createPublisher({
         instanceId: "hub",
         directory: join(state, "publisher"),
         settings: { ...settings(changed), ...(forge ? { forge } : {}) },
         effects,
+        ...(dashboardDecision ? { dashboardDecision } : {}),
         report:
           report ??
           ((result) => {
@@ -419,9 +514,10 @@ export function publisherScratch() {
       return publisher;
     },
     request(proposal: Proposal, changed: Partial<PublicationClaim> = {}) {
-      const { workId, attempt, leaseId, evidenceRevision } = claim;
+      const current = { ...claim, ...changed };
+      const { workId, attempt, leaseId, evidenceRevision } = current;
       return {
-        claim: { ...claim, ...changed },
+        claim: current,
         proposal,
         files,
         lease: () => ({

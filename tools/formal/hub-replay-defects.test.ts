@@ -426,7 +426,59 @@ test("a field neither observed nor declared is a failure, and so is a stale decl
   );
 });
 
-test("a claim granted after an earlier one is owed whether or not anything was reserved", async () => {
+const RECOVER = `${STORAGE}/recover.ts`;
+
+test.each([
+  {
+    what: "holds admissions for less than six minutes",
+    edit: {
+      find: 'safeInteger(now + 360_000, "minimum quarantine deadline")',
+      replace: 'safeInteger(now + 359_999, "minimum quarantine deadline")',
+    },
+    at: { step: 6, observed: { kind: "open too early" } },
+  },
+  {
+    what: "keeps the authority generation",
+    edit: {
+      find: "UPDATE instance_root SET generation=",
+      replace: "UPDATE instance_root SET generation=-1+",
+    },
+    at: { step: 2, observed: { kind: "kept the authority generation" } },
+  },
+  {
+    what: "holds them past its six minutes",
+    edit: {
+      find: "safeInteger(now + 360_000,",
+      replace: "safeInteger(now + 360_001,",
+    },
+    at: {
+      step: 6,
+      observed: { kind: "refused", code: "recovery-paused" },
+    },
+  },
+])("a restore that $what differs on the decision", async ({ edit, at }) => {
+  const run = await withMutation([{ file: RECOVER, ...edit }], (module) =>
+    replayCase(storageSubject(module), caseNamed("premature_restore_open")),
+  );
+  expect(firstDifference(run)).toMatchObject({ ...at, facet: "decision" });
+});
+
+test("a claim after a released lease is replayed, also under a reused attempt number", async () => {
+  for (const name of [
+    "late_result_older_attempt",
+    "reclaimed_attempt_number",
+  ]) {
+    const run = await replayCase(storageSubject(storage), caseNamed(name));
+    const released = run.steps.findIndex((s) => s.op === "lease.release");
+    expect(run.steps[released + 1]).toMatchObject({
+      op: "work.claim",
+      observed: { decision: { kind: "claimed" } },
+      differences: [],
+    });
+  }
+});
+
+test("a claim after a lease its host did not release is owed, whether or not anything was reserved", async () => {
   for (const name of [
     "claim_after_revocation",
     "claim_after_expiry",

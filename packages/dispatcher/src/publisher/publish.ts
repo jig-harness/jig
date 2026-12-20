@@ -8,11 +8,12 @@ import type {
   WorkPublicationApprovedEvent,
   WorkResultRequest,
 } from "@jig/protocol/contract";
+import { DECIDED, type EffectTry } from "../effects/journal.ts";
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import { publicationRefusals } from "@jig/protocol/publication-preview";
 import type {
   AppliedProof,
   AttemptLease,
-  EffectOutcome,
   PublishEffect,
   PublisherEffects,
   ThreadTarget,
@@ -28,7 +29,14 @@ import {
   writeOf,
 } from "./followup.ts";
 import { githubForge, type ShownPull } from "./forge.ts";
-import { gitRepository, MOVED as BRANCH_MOVED } from "./git.ts";
+import { BASE_MOVED, gitRepository, MOVED as BRANCH_MOVED } from "./git.ts";
+import { pullMark } from "./marks.ts";
+import {
+  comparisonMoved,
+  prepareRound,
+  requireRoundComparison,
+  roundWriteRefusal,
+} from "./prepare-round.ts";
 import { PublicationProblem, Unanswered } from "./problem.ts";
 import {
   digestOf,
@@ -36,7 +44,6 @@ import {
   type Proposal,
   type PublicationClaim,
   readProposal,
-  readRound,
 } from "./proposal.ts";
 import {
   type Ended,
@@ -51,17 +58,22 @@ import {
   type TrackerWrite,
   type Waiting,
 } from "./publications.ts";
+import { type PublisherSettings, readToken } from "./settings.ts";
+import { githubThreads, type ThreadPlace, type Written } from "./threads.ts";
+import { pushEffect, savedApproval } from "./recovery.ts";
 import {
-  type PublisherSettings,
-  readToken,
-  SettingsProblem,
-} from "./settings.ts";
-import {
-  githubThreads,
-  requireOwnBranch,
-  type ThreadPlace,
-  type Written,
-} from "./threads.ts";
+  ApprovalEnded,
+  type Cause,
+  carryOut,
+  causeOf,
+  codeOf,
+  Interrupted,
+  OVER,
+  person,
+  Stopped,
+  unobstructed,
+  type Work,
+} from "./work.ts";
 import { githubTracker } from "./tracker.ts";
 
 export type WorkResult = WorkResultRequest["payload"];
@@ -87,63 +99,25 @@ export interface PublisherOptions {
   ) => void;
 }
 
-export interface PublishRequest {
+export interface ResumeRequest {
   readonly claim: PublicationClaim;
+  readonly lease: () => AttemptLease;
+  readonly obstacle: () => "hold" | "hub" | undefined;
+  readonly recheck: () => void;
+  readonly signal: AbortSignal;
+}
+
+export interface PublishRequest extends ResumeRequest {
   readonly proposal: Proposal;
   /** Where the harness left the files the proposal names. */
   readonly files: string;
-  /** The lease as the host last renewed it. */
-  readonly lease: () => AttemptLease;
-  /** What keeps the attempt from acting now: a hold on its work, or a lease
-   * that the hub has yet to renew. */
-  readonly obstacle: () => "hold" | "hub" | undefined;
-  /** Ask the hub about the lease now: a refusal may mean a new hold. */
-  readonly recheck: () => void;
-  /** Aborted when the attempt must stop or this program ends. Nothing is
-   * handed over afterwards, and what was handed over runs to its end. */
-  readonly signal: AbortSignal;
 }
 
 const RETRY_MS = 5_000;
 /** The longest pause between two tries of something that does not answer. */
 const LONGEST_MS = 300_000;
-/** A new delivery about the issue is read within seconds. Longer than this,
- * its facts have changed, and a person decides. */
-const STALE_TRIES = 24;
 /** How often to look for an effect whose answer was lost. */
 const LOOKS = 5;
-
-/** The hub's answers that say only: not now. */
-const PASSING = new Set([
-  "hub-unreachable",
-  "unverified-reply",
-  "hub-busy",
-  "rate-limited",
-  "recovery-paused",
-  "quarantine-active",
-  "deadline-passed",
-  // The host renews the lease of a proposal after any outage, or stops it.
-  "lease-expired",
-]);
-/** The ledger's own words for a try that the hub never admitted. */
-const UNHEARD = new Set([
-  "never-reserved",
-  "never-consumed",
-  "never-handed-over",
-]);
-/** The evidence or the grant moved. It may settle as it was. */
-const MOVED = new Set(["stale-revision", "stale-generation", "grant-stale"]);
-/** The attempt is no longer this host's to publish. */
-const OVER = new Set([
-  "lease-lost",
-  "attempt-closed",
-  "incarnation-fenced",
-  "work-stopped",
-]);
-
-class Interrupted extends Error {
-  override name = "Interrupted";
-}
 
 /** What an attempt did to the pull request that its result names. */
 function didWhat({ attempt, round, followup }: PublicationClaim): string {
@@ -153,91 +127,10 @@ function didWhat({ attempt, round, followup }: PublicationClaim): string {
     : "Opened the draft pull request";
 }
 
-class Stopped extends Error {
-  override name = "Stopped";
-}
-
 class Reverted extends Error {
   override name = "Reverted";
   constructor() {
     super("The merge was reverted, so the issue stays open");
-  }
-}
-
-class ApprovalEnded extends Error {
-  override name = "ApprovalEnded";
-}
-
-const codeOf = (error: unknown) =>
-  error instanceof Error && "code" in error ? String(error.code) : "";
-
-type Cause = Omit<Waiting, "sinceMs">;
-
-/** What a call that failed without changing anything waits for. */
-function causeOf(error: unknown): Cause | undefined {
-  if (error instanceof Unanswered || error instanceof SettingsProblem)
-    return { for: "forge", reason: error.message };
-  const code = codeOf(error);
-  return PASSING.has(code) ? { for: "hub", reason: code } : undefined;
-}
-
-const HELD: Record<"hold" | "hub", Cause> = {
-  hold: { for: "release", reason: "The work is held" },
-  hub: { for: "hub", reason: "The hub has not renewed the lease" },
-};
-
-const person = (reason: string) => new PublicationProblem("person", reason);
-
-/** What an effect waits for that the hub did not admit. */
-function waitsToStart(
-  effect: PublishEffect,
-  { code, reported }: { readonly code: string; readonly reported: boolean },
-  what: string,
-): Cause {
-  if (
-    code === "proposal-mismatch" &&
-    reported &&
-    effect.effectKind === "git.push" &&
-    effect.target.publicationDecisionId
-  )
-    throw new ApprovalEnded();
-  if (OVER.has(code)) throw new Stopped(code);
-  if (MOVED.has(code)) return { for: "evidence", reason: code };
-  if (PASSING.has(code)) return { for: "hub", reason: code };
-  // The hub refused nothing. The ledger allows a new try once it has heard of
-  // this one, and counts those that cost one.
-  if (!reported || UNHEARD.has(code))
-    return { for: "hub", reason: `${what}: the hub has not answered` };
-  throw person(`The hub does not admit it: ${what} (${code})`);
-}
-
-/** What an effect that is not done waits for before it is asked for again.
- * Throws when it has ended and did not happen. */
-function waitsOn(
-  effect: PublishEffect,
-  outcome: EffectOutcome,
-  what: string,
-): Cause {
-  switch (outcome.state) {
-    case "applied":
-    case "running":
-      return { for: "hub", reason: `${what}: the hub has yet to record it` };
-    case "refused": {
-      const { reason } = outcome.proof as { reason?: string };
-      throw person(`${what} was refused: ${reason ?? "no reason given"}`);
-    }
-    case "uncertain":
-      // Only the destination or the owner can say. After "not applied" the
-      // ledger hands the same effect over once more.
-      return {
-        for: "decision",
-        reason: `${what} may have happened, and nothing shows that it did`,
-      };
-    case "absent":
-    case "waiting-for-person":
-      throw person(`${what} did not succeed`);
-    case "not-started":
-      return waitsToStart(effect, outcome, what);
   }
 }
 
@@ -314,73 +207,6 @@ export function createPublisher(options: PublisherOptions) {
     };
   }
 
-  /** A fixed subject, because the agent writes none for a round. */
-  const roundTitle = (
-    { attempt, round }: PublicationClaim,
-    isReview: boolean,
-  ) =>
-    `${isReview ? "Answer the review" : "Repair the failed checks"} of #${round?.prNumber} (round ${attempt})`;
-
-  /** The replies of a round as they will be posted. */
-  function repliesOf(
-    { repo, workId, attempt }: PublicationClaim,
-    replies: ReturnType<typeof readRound>["replies"],
-  ): PreparedReply[] {
-    const mayResolve = settings.resolveThreads.includes(repo);
-    return replies.map(({ threadId, threadRevision, body, resolve }) => {
-      const name = digestOf(JSON.stringify([workId, attempt, threadId]));
-      const mark = `<!-- jig:reply ${name.slice(-32)} -->`;
-      return {
-        threadId,
-        threadRevision,
-        body: `${body}\n\n${mark}`,
-        mark,
-        resolve: mayResolve && resolve === true,
-      };
-    });
-  }
-
-  async function prepareRound(
-    { claim, proposal, files }: PublishRequest,
-    { prNumber, branch }: NonNullable<PublicationClaim["round"]>,
-    publication: Publication,
-  ): Promise<Prepared> {
-    const { repo, baseSha, workId, attempt } = claim;
-    const { patch, replies } = readRound(claim, proposal, files);
-    const patchDigest = patchDigestOf(proposal);
-    const { git, forge } = places(repo);
-    requireOwnBranch(branch);
-    const defaultBranch = await forge.defaultBranch();
-    const baseBranch = claim.baseBranch ?? defaultBranch;
-    if (branch === baseBranch || branch === defaultBranch)
-      throw person("The round's branch is a base branch");
-    if (claim.baseBranch !== undefined)
-      await forge.requireBase(prNumber, branch, baseBranch);
-    await git.prepare(branch, baseSha, true);
-    const preparedAtMs = now();
-    const title = roundTitle(claim, "threadOutcomes" in proposal);
-    const seconds = Math.floor(preparedAtMs / 1_000);
-    const made = patch
-      ? await git.commit({ baseSha, patch, title, seconds })
-      : { sha: baseSha, files: [] };
-    return publication.prepare({
-      workId,
-      attempt,
-      repo,
-      forge: settings.forge,
-      baseBranch,
-      baseSha,
-      branch,
-      commit: made.sha,
-      ...(patchDigest ? { patchDigest } : {}),
-      title,
-      body: "",
-      files: made.files,
-      round: { prNumber, replies: repliesOf(claim, replies) },
-      preparedAtMs,
-    });
-  }
-
   async function prepare(
     request: PublishRequest,
     publication: Publication,
@@ -389,8 +215,14 @@ export function createPublisher(options: PublisherOptions) {
     const { repo, baseSha, round } = claim;
     if (!settings.repositories.includes(repo))
       throw person(`This host's publisher settings do not name ${repo}`);
-    if (round) return await prepareRound(request, round, publication);
-    const { git, forge, tracker } = places(repo);
+    const placesInRepo = places(repo);
+    if (round)
+      return await prepareRound(request, round, publication, {
+        ...placesInRepo,
+        settings,
+        now,
+      });
+    const { git, forge, tracker } = placesInRepo;
     const defaultBranch = await forge.defaultBranch();
     const baseBranch = claim.baseBranch ?? defaultBranch;
     const { workId, attempt, followup } = claim;
@@ -412,7 +244,7 @@ export function createPublisher(options: PublisherOptions) {
     const branch = attemptBranch(workId, attempt);
     if (branch === baseBranch || branch === defaultBranch)
       throw person("The attempt's branch is a base branch");
-    await git.prepare(baseBranch, baseSha, false);
+    await git.prepare(baseBranch, baseSha);
     const preparedAtMs = now();
     const made = await git.commit({
       baseSha,
@@ -441,13 +273,25 @@ export function createPublisher(options: PublisherOptions) {
     return publication.prepare({ ...content, ...(preview ? { preview } : {}) });
   }
 
-  /** What the remote shows of the push, if it shows that it happened. */
-  async function pushed(prepared: Prepared): Promise<AppliedProof | undefined> {
-    const head = await places(prepared.repo).git.head(prepared.branch);
-    return head === prepared.commit
+  /** What the remote shows of the push, if it shows that it happened. Somebody
+   * may have pushed on top of it since. */
+  async function pushed({
+    repo,
+    branch,
+    baseSha,
+    commit,
+  }: Prepared): Promise<AppliedProof | undefined> {
+    const { git } = places(repo);
+    const head = await git.head(branch);
+    const isThere =
+      head === commit ||
+      (head !== undefined &&
+        head !== baseSha &&
+        (await git.contains(branch, head, commit)));
+    return isThere
       ? {
           kind: "git-push-applied",
-          observedCommitSha: prepared.commit,
+          observedCommitSha: commit,
           observedAtMs: now(),
         }
       : undefined;
@@ -462,8 +306,11 @@ export function createPublisher(options: PublisherOptions) {
 
   /** What GitHub shows of the pull request, if it shows one. */
   async function opened(prepared: Prepared): Promise<AppliedProof | undefined> {
-    const shown = await places(prepared.repo).forge.find(prepared);
-    return shown && openedAs(shown);
+    const mark = pullMark(directory, prepared.id);
+    const shown = await places(prepared.repo).forge.find(prepared, mark);
+    return shown?.pullRequest.headCommitSha === prepared.commit
+      ? openedAs(shown)
+      : undefined;
   }
 
   const wroteAs = (id: string): AppliedProof => ({
@@ -521,72 +368,44 @@ export function createPublisher(options: PublisherOptions) {
     }
   }
 
-  /** Wait until no hold and no unrenewed lease is in the way. Says whether one
-   * was. */
-  async function unobstructed({ request, pause }: Work): Promise<boolean> {
-    let waited = false;
-    for (
-      let obstacle = request.obstacle();
-      obstacle;
-      obstacle = request.obstacle()
-    ) {
-      waited = true;
-      await pause.wait(HELD[obstacle], "steady");
-    }
-    if (waited) pause.goOn();
-    return waited;
+  /** Refuse the push of a conflict round unless it is one merge of exactly the
+   * two commits that the round was offered for. */
+  async function requireMerge({ repo, commit, baseSha, round }: Prepared) {
+    if (!round?.merges) return;
+    const parents = await places(repo).git.parents(commit);
+    if (parents.join() !== [baseSha, round.merges].join())
+      throw new PublicationProblem(
+        "failed",
+        "The commit does not merge the base branch into the pull request",
+      );
   }
 
-  /** Do one effect to its recorded end, or say why it cannot be done. `look`
-   * reads the destination first: a hand-over that only fails to reach it would
-   * leave an outcome that nobody knows. */
-  async function carryOut(
-    work: Work,
-    effect: PublishEffect,
-    what: string,
-    look: () => Promise<unknown>,
-    handOver: Parameters<PublisherEffects["perform"]>[2],
-  ): Promise<object> {
-    const { request, pause } = work;
-    const { signal } = request;
-    for (let moved = 0; moved < STALE_TRIES; ) {
-      if (await unobstructed(work)) moved = 0;
-      await pause.answered(look);
-      if (signal.aborted) throw new Interrupted();
-      const outcome = await effects.perform(request.lease(), effect, () => {
-        if (signal.aborted) throw new Interrupted();
-        return handOver();
-      });
-      if (signal.aborted) throw new Interrupted();
-      if (outcome.state === "applied" && outcome.reported) {
-        pause.goOn();
-        return outcome.proof;
-      }
-      const cause = waitsOn(effect, outcome, what);
-      const isMoved = cause.for === "evidence";
-      if (isMoved) {
-        moved += 1;
-        request.recheck();
-      }
-      await pause.wait(cause, isMoved ? "steady" : "growing");
-    }
-    if (request.claim.round)
-      throw new PublicationProblem("failed", "The pull request keeps changing");
-    throw person("The issue changed while the attempt worked on it");
+  /** Whether the push is there already. Before it is sent, a conflict round
+   * ends here once the base moved on from the commit it merges. */
+  async function pushedOrDue(prepared: Prepared) {
+    const proof = await pushed(prepared);
+    const { repo, baseBranch, round } = prepared;
+    if (proof || !round?.merges) return proof;
+    if ((await places(repo).git.head(baseBranch)) !== round.merges)
+      throw new PublicationProblem("failed", BASE_MOVED);
+    return undefined;
   }
 
-  async function checkRoundBase({ claim }: PublishRequest, prepared: Prepared) {
+  async function checkRoundBase(
+    { claim }: Pick<ResumeRequest, "claim">,
+    prepared: Prepared,
+  ) {
     const { repo, branch, round } = prepared;
-    if (round && claim.baseBranch !== undefined)
+    if (round && (round.merges || claim.baseBranch !== undefined))
       await places(repo).forge.requireBase(
         round.prNumber,
         branch,
-        claim.baseBranch,
+        prepared.baseBranch,
       );
   }
 
   async function checkApprovedBase(
-    { claim }: PublishRequest,
+    { claim }: Pick<ResumeRequest, "claim">,
     prepared: Prepared,
   ) {
     const { git, forge } = places(prepared.repo);
@@ -598,7 +417,7 @@ export function createPublisher(options: PublisherOptions) {
       throw person(
         "The default branch changed after the proposal was prepared",
       );
-    await git.prepare(prepared.baseBranch, prepared.baseSha, false);
+    await git.prepare(prepared.baseBranch, prepared.baseSha);
     const config = await git.publicationPolicy();
     if (
       previewOf(prepared, config, prepared.preview?.diff)?.digest !==
@@ -619,27 +438,43 @@ export function createPublisher(options: PublisherOptions) {
     const { repo, branch, commit, baseSha, round } = prepared;
     const { git } = places(repo);
     const from = round ? baseSha : null;
+    let isSent = false;
+    await requireMerge(prepared);
     await carryOut(
       work,
-      {
-        effectKind: "git.push",
-        target: {
-          repo,
-          branch,
-          expectedHeadSha: from,
-          expectedNewHeadSha: commit,
-          ...(publicationDecisionId ? { publicationDecisionId } : {}),
-          patchDigest,
-          bindingAuthorityGeneration: request.claim.authorityGeneration,
-        },
-      },
+      pushEffect(request.claim, prepared, patchDigest, publicationDecisionId),
       `Pushing ${branch}`,
       async () => {
-        await checkRoundBase(request, prepared);
-        if (publicationDecisionId) await checkApprovedBase(request, prepared);
-        return pushed(prepared);
+        const applied = await (isSent
+          ? pushed(prepared)
+          : pushedOrDue(prepared));
+        if (applied) return applied;
+        if (round) {
+          if (publicationDecisionId)
+            await requireRoundComparison(prepared, baseSha, places(repo));
+          else await checkRoundBase(request, prepared);
+        } else if (publicationDecisionId) {
+          await checkApprovedBase(request, prepared);
+        }
+        return undefined;
       },
       async () => {
+        if (round && publicationDecisionId) {
+          const reason = await roundWriteRefusal(
+            prepared,
+            baseSha,
+            places(repo),
+          );
+          if (reason)
+            return {
+              refused: {
+                kind: "git-lease-rejected",
+                reason,
+                refusedAtMs: now(),
+              },
+            };
+        }
+        isSent = true;
         const result = await git.push(branch, from, commit);
         // Git sends a push again when the connection ends before the answer.
         // The second one is refused, because the first moved the branch.
@@ -658,10 +493,25 @@ export function createPublisher(options: PublisherOptions) {
     );
   }
 
-  async function openPull(work: Work, prepared: Prepared) {
+  async function openPull(work: Work, prepared: Prepared, recovering = false) {
     const { request } = work;
     const { repo, branch, baseBranch, title, body } = prepared;
     const { forge } = places(repo);
+    const mark = pullMark(directory, prepared.id);
+    const draft = { ...prepared, body: `${body}\n\n${mark}` };
+    let existing: ShownPull | undefined;
+    const check = async () => {
+      existing = await forge.find(prepared);
+      if (existing) {
+        const marked = await opened(prepared);
+        if (
+          marked?.kind !== "forge-write-applied" ||
+          marked.forgeRecordId !== String(existing.number)
+        )
+          throw person(publicationRefusals["another-pull"]);
+      }
+      await approvedHead(request.claim, prepared);
+    };
     const proof = await carryOut(
       work,
       {
@@ -677,9 +527,12 @@ export function createPublisher(options: PublisherOptions) {
         },
       },
       `Opening the pull request of ${branch}`,
-      () => opened(prepared),
+      recovering ? check : () => opened(prepared),
       async () => {
-        const result = await forge.open(prepared);
+        if (recovering && existing) return { applied: openedAs(existing) };
+        const result = recovering
+          ? await forge.create(draft)
+          : await forge.open(draft);
         return result.kind === "open"
           ? { applied: openedAs(result.shown) }
           : {
@@ -691,8 +544,24 @@ export function createPublisher(options: PublisherOptions) {
               },
             };
       },
+      recovering ? check : undefined,
     );
     return Number((proof as { forgeRecordId?: string }).forgeRecordId);
+  }
+
+  async function approvedHead(claim: PublicationClaim, prepared: Prepared) {
+    const { git, forge } = places(prepared.repo);
+    const defaultBranch = await forge.defaultBranch();
+    if (
+      prepared.branch === defaultBranch ||
+      prepared.baseBranch !== (claim.baseBranch ?? defaultBranch) ||
+      !(await git.head(prepared.baseBranch))
+    )
+      throw person(publicationRefusals["base-changed"]);
+    const head = await git.head(prepared.branch);
+    if (!head) throw person(publicationRefusals["branch-absent"]);
+    if (head !== prepared.commit)
+      throw person(publicationRefusals["branch-moved"]);
   }
 
   /** One answer to a thread, or false when GitHub or the hub refuses it. The
@@ -704,6 +573,7 @@ export function createPublisher(options: PublisherOptions) {
     { threadRevision, body }: PreparedReply,
     action: ThreadTarget["action"],
     write: () => Promise<Written>,
+    publicationDecisionId?: string,
   ): Promise<boolean> {
     const { repo } = prepared;
     const target: ThreadTarget = {
@@ -712,6 +582,7 @@ export function createPublisher(options: PublisherOptions) {
       ...place,
       threadRevision,
       bodyDigest: digestOf(body),
+      ...(publicationDecisionId ? { publicationDecisionId } : {}),
       bindingAuthorityGeneration: work.request.claim.authorityGeneration,
     };
     const seen = () => answered(prepared, target);
@@ -721,13 +592,24 @@ export function createPublisher(options: PublisherOptions) {
         { effectKind: "forge.write", target },
         action === "reply-thread" ? "Replying to a thread" : "Resolving it",
         async () => {
-          await checkRoundBase(work.request, prepared);
-          return seen();
+          const applied = await seen();
+          if (!applied) {
+            if (publicationDecisionId)
+              await requireRoundComparison(
+                prepared,
+                prepared.commit,
+                places(repo),
+              );
+            else await checkRoundBase(work.request, prepared);
+          }
         },
         async () => {
           const before = await seen();
           if (before) return { applied: before };
-          const written = await write();
+          const reason = publicationDecisionId
+            ? await roundWriteRefusal(prepared, prepared.commit, places(repo))
+            : undefined;
+          const written = reason ? { refused: reason } : await write();
           return "id" in written
             ? { applied: wroteAs(written.id) }
             : {
@@ -752,9 +634,16 @@ export function createPublisher(options: PublisherOptions) {
     work: Work,
     prepared: Prepared,
     { prNumber, replies }: PreparedRound,
+    decision?: string,
   ) {
     const { threads } = places(prepared.repo);
     let refused = 0;
+    let started = !!prepared.patchDigest;
+    function stillApproved(error: unknown): never {
+      if (started && error instanceof ApprovalEnded)
+        throw person("Dashboard approval became unavailable during the round");
+      throw error;
+    }
     for (const reply of replies) {
       const place = { prNumber, threadId: reply.threadId };
       const told = await answer(
@@ -764,12 +653,20 @@ export function createPublisher(options: PublisherOptions) {
         reply,
         "reply-thread",
         () => threads.reply(place, reply.body),
-      );
+        decision,
+      ).catch(stillApproved);
+      started = true;
       if (!told) refused += 1;
       else if (reply.resolve)
-        await answer(work, prepared, place, reply, "resolve-thread", () =>
-          threads.resolve(place, reply),
-        );
+        await answer(
+          work,
+          prepared,
+          place,
+          reply,
+          "resolve-thread",
+          () => threads.resolve(place, reply),
+          decision,
+        ).catch(stillApproved);
     }
     if (refused)
       throw new PublicationProblem(
@@ -784,10 +681,11 @@ export function createPublisher(options: PublisherOptions) {
     work: Work,
     prepared: Prepared,
     round: PreparedRound,
+    decision?: string,
   ): Promise<Ended> {
     if (prepared.patchDigest)
       try {
-        await push(work, prepared, prepared.patchDigest);
+        await push(work, prepared, prepared.patchDigest, decision);
       } catch (error) {
         if (!(error instanceof PublicationProblem)) throw error;
         const { git } = places(prepared.repo);
@@ -797,7 +695,7 @@ export function createPublisher(options: PublisherOptions) {
           head === prepared.baseSha ? error.message : BRANCH_MOVED,
         );
       }
-    await answerThreads(work, prepared, round);
+    await answerThreads(work, prepared, round, decision);
     return { state: "published", pullRequest: round.prNumber };
   }
 
@@ -819,7 +717,7 @@ export function createPublisher(options: PublisherOptions) {
       WHAT[write.action],
       async () => {
         if (write.action !== "state-transition") return await seen();
-        await git.prepare(baseBranch, mergeSha, false);
+        await git.prepare(baseBranch, mergeSha);
         if (await git.isReverted(mergeSha, followup.prNumber))
           throw new Reverted();
         return await seen();
@@ -863,7 +761,11 @@ export function createPublisher(options: PublisherOptions) {
     return ended;
   }
 
-  async function propose({ request, pause }: Work, prepared: Prepared) {
+  async function propose(
+    request: PublishRequest,
+    pause: Work["pause"],
+    prepared: Prepared,
+  ) {
     const { claim, proposal } = request;
     const preview =
       settings.dashboardApproval && settings.approval
@@ -918,6 +820,7 @@ export function createPublisher(options: PublisherOptions) {
         decision.payload.approvalId === id &&
         decision.payload.digest === preview.digest
       ) {
+        publication.approve(id, now(), decision.id);
         pause.goOn();
         return decision.id;
       }
@@ -927,17 +830,16 @@ export function createPublisher(options: PublisherOptions) {
     return undefined;
   }
 
-  async function pushApproved(
+  async function afterApproval<T>(
     work: Work,
     prepared: Prepared,
-    patchDigest: string,
+    publish: (decision: string | undefined) => Promise<T>,
   ) {
     let endedDecision: string | undefined;
     for (;;) {
       const decision = await approved(work, prepared, endedDecision);
       try {
-        await push(work, prepared, patchDigest, decision);
-        return;
+        return await publish(decision);
       } catch (error) {
         if (!(error instanceof ApprovalEnded)) throw error;
         endedDecision = decision;
@@ -945,31 +847,9 @@ export function createPublisher(options: PublisherOptions) {
     }
   }
 
-  async function carry(work: Work): Promise<Ended> {
-    const { request, publication, pause } = work;
+  async function outcome(run: () => Promise<Ended>): Promise<Ended> {
     try {
-      const prepared =
-        publication.prepared() ??
-        (await pause.answered(() => prepare(request, publication)));
-      if (!allowed(prepared))
-        throw person("The publication's destination is no longer configured");
-      if (prepared.patchDigest !== patchDigestOf(request.proposal))
-        throw person("The attempt already proposed another patch");
-      await propose(work, prepared);
-      // Work shows no round and no follow-up: what they write is not in the
-      // preview. So the owner approves them on their host.
-      if (prepared.round) {
-        await approved(work, prepared);
-        return await publishRound(work, prepared, prepared.round);
-      }
-      if (prepared.followup) {
-        await approved(work, prepared);
-        return await publishFollowup(work, prepared, prepared.followup);
-      }
-      if (!prepared.patchDigest) throw person("The proposal has no patch");
-      await pushApproved(work, prepared, prepared.patchDigest);
-      const pullRequest = await openPull(work, prepared);
-      return { state: "published", pullRequest };
+      return await run();
     } catch (error) {
       if (error instanceof PublicationProblem)
         return { state: error.ends, reason: error.message };
@@ -980,6 +860,35 @@ export function createPublisher(options: PublisherOptions) {
         };
       throw error;
     }
+  }
+
+  async function carry(work: Work, request: PublishRequest): Promise<Ended> {
+    const { publication, pause } = work;
+    return outcome(async () => {
+      const prepared =
+        publication.prepared() ??
+        (await pause.answered(() => prepare(request, publication)));
+      if (!allowed(prepared))
+        throw person("The publication's destination is no longer configured");
+      if (prepared.patchDigest !== patchDigestOf(request.proposal))
+        throw person("The attempt already proposed another patch");
+      await propose(request, pause, prepared);
+      const { round, followup, patchDigest } = prepared;
+      if (round)
+        return await afterApproval(work, prepared, (decision) =>
+          publishRound(work, prepared, round, decision),
+        );
+      if (followup) {
+        await approved(work, prepared);
+        return await publishFollowup(work, prepared, followup);
+      }
+      if (!patchDigest) throw person("The proposal has no patch");
+      await afterApproval(work, prepared, (decision) =>
+        push(work, prepared, patchDigest, decision),
+      );
+      const pullRequest = await openPull(work, prepared);
+      return { state: "published", pullRequest };
+    });
   }
 
   /** Close the attempt at the hub. An attempt that is over stays as it is. */
@@ -1001,6 +910,11 @@ export function createPublisher(options: PublisherOptions) {
           leaseId: claim.leaseId,
           resultKind: "terminal",
           outcome: OUTCOMES[end.state],
+          ...(claim.round &&
+          end.state === "failed" &&
+          comparisonMoved(end.reason)
+            ? { roundComparisonMoved: true as const }
+            : {}),
           evidenceRevision: claim.evidenceRevision,
           summary: summary.slice(0, 1_024),
           completedAtMs: endedAtMs,
@@ -1018,10 +932,12 @@ export function createPublisher(options: PublisherOptions) {
       publication: Publication,
       pause: Work["pause"],
     ) => Promise<Ended> | Ended,
+    before?: (pause: Work["pause"]) => Promise<void>,
   ): Promise<Ended | undefined> {
     const publication = publications.of(instanceId, request.claim);
     const pause = pauses(request, publication);
     try {
+      await before?.(pause);
       const ended =
         publication.ended() ??
         publication.end(await end(publication, pause), now());
@@ -1033,6 +949,64 @@ export function createPublisher(options: PublisherOptions) {
     }
   }
 
+  async function resume(
+    request: ResumeRequest,
+    history: () => readonly EffectTry[],
+    recover: () => Promise<void>,
+  ) {
+    const { claim } = request;
+    return finish(
+      request,
+      (publication, pause) =>
+        outcome(async () => {
+          const prepared = savedApproval(
+            claim,
+            publication,
+            history(),
+          )?.prepared;
+          if (
+            !prepared ||
+            !allowed(prepared) ||
+            prepared.repo !== claim.repo ||
+            prepared.baseSha !== claim.baseSha ||
+            prepared.workId !== claim.workId ||
+            prepared.attempt !== claim.attempt ||
+            prepared.branch !== attemptBranch(claim.workId, claim.attempt)
+          )
+            throw person(publicationRefusals["destination-changed"]);
+          const work = { request, publication, pause, effects };
+          await pause.answered(() => approvedHead(claim, prepared));
+          for (;;) {
+            const push = savedApproval(claim, publication, history())?.push;
+            if (push?.step === "applied" && push.reported) break;
+            if (
+              !push ||
+              push.code === DECIDED ||
+              !["handed-over", "uncertain", "applied"].includes(push.step)
+            )
+              throw person(publicationRefusals["push-unproven"]);
+            await pause.wait(
+              {
+                for: "hub",
+                reason: "The Hub has yet to record the approved push",
+              },
+              "steady",
+            );
+            await recover();
+            await unobstructed(work);
+            await pause.answered(() => approvedHead(claim, prepared));
+          }
+          return {
+            state: "published",
+            pullRequest: await openPull(work, prepared, true),
+          };
+        }),
+      async (pause) => {
+        await unobstructed({ request, pause });
+      },
+    );
+  }
+
   return {
     /**
      * Publish one attempt and close it at the hub. Call it again with the same
@@ -1041,8 +1015,26 @@ export function createPublisher(options: PublisherOptions) {
      */
     publish: (request: PublishRequest) =>
       finish(request, (publication, pause) =>
-        carry({ request, publication, pause }),
+        carry({ request, publication, pause, effects }, request),
       ),
+
+    canResume(
+      request: Pick<ResumeRequest, "claim">,
+      history: readonly EffectTry[],
+    ) {
+      try {
+        return !!savedApproval(
+          request.claim,
+          publications.of(instanceId, request.claim),
+          history,
+        );
+      } catch (error) {
+        if (error instanceof PublicationProblem || error instanceof SyntaxError)
+          return false;
+        throw error;
+      }
+    },
+    resume,
 
     /** Close an attempt at the hub that has nothing to publish. */
     fail: (request: Pick<PublishRequest, "claim" | "signal">, reason: string) =>
@@ -1073,9 +1065,35 @@ export function createPublisher(options: PublisherOptions) {
       const { request } = effect;
       const prepared = publications.of(instanceId, request).prepared();
       if (!prepared || !allowed(prepared)) return undefined;
+      if (request.effectKind === "git.push") {
+        const { target } = request;
+        if (
+          target.repo !== prepared.repo ||
+          target.branch !== prepared.branch ||
+          target.expectedNewHeadSha !== prepared.commit
+        )
+          return undefined;
+        const proof = await pushed(prepared);
+        return proof && { applied: proof };
+      }
+      if (
+        request.effectKind === "forge.write" &&
+        request.target.action === "pr-open"
+      ) {
+        const { target } = request;
+        if (
+          target.repo !== prepared.repo ||
+          target.headBranch !== prepared.branch ||
+          target.baseBranch !== prepared.baseBranch ||
+          target.titleDigest !== digestOf(prepared.title) ||
+          target.bodyDigest !== digestOf(prepared.body)
+        )
+          return undefined;
+        const proof = await opened(prepared);
+        return proof && { applied: proof };
+      }
       const { followup } = prepared;
-      const proof = await look(() => {
-        if (request.effectKind === "git.push") return pushed(prepared);
+      const proof = await look(async () => {
         if (request.effectKind === "tracker.write")
           return written(
             prepared,
@@ -1083,22 +1101,11 @@ export function createPublisher(options: PublisherOptions) {
           );
         const { target } = request;
         return target.action === "pr-open"
-          ? opened(prepared)
+          ? undefined
           : answered(prepared, target);
       });
       return proof && { applied: proof };
     },
-  };
-}
-
-/** One publication on its way. */
-interface Work {
-  readonly request: PublishRequest;
-  readonly publication: Publication;
-  readonly pause: {
-    readonly wait: (cause: Cause, pace: "steady" | "growing") => Promise<void>;
-    readonly goOn: () => void;
-    readonly answered: <T>(ask: () => Promise<T>) => Promise<T>;
   };
 }
 

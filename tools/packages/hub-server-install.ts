@@ -28,8 +28,10 @@ import { OUTPUTS_MANIFEST } from "./inputs.ts";
 
 const root = join(import.meta.dirname, "..", "..");
 
+const protocol = join(root, "packages", "protocol");
+
+/** Generate the protocol when the checkout has none. */
 export async function prepareProtocol(): Promise<void> {
-  const protocol = join(root, "packages", "protocol");
   const generated = join(protocol, "generated");
   const manifest = join(generated, OUTPUTS_MANIFEST);
   if (existsSync(manifest)) {
@@ -42,6 +44,11 @@ export async function prepareProtocol(): Promise<void> {
     )
       return;
   }
+  await generateProtocol();
+}
+
+/** Generate the protocol from the checkout as it is. */
+export async function generateProtocol(): Promise<void> {
   const generator = Bun.spawn(
     [process.execPath, "--no-env-file", "--no-install", "scripts/generate.ts"],
     {

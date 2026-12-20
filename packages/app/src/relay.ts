@@ -1,4 +1,5 @@
 import { browser } from "@jig/protocol/bindings/browser";
+import { Activity } from "./activity.ts";
 import { CommandTokens } from "./command-tokens.ts";
 import { CredentialVault } from "./credential-vault.ts";
 import { CredentialsView } from "./credentials-view.ts";
@@ -179,9 +180,24 @@ function mountRelay(
       pickLabel = label;
       detailUpdate();
     });
-    refresh = () => list.update(state, route.workId, opensFirst());
-    content = list;
-    grid.replaceChildren(list.root, detail.root);
+    if (section === "merge") {
+      refresh = () => list.update(state, route.workId, opensFirst());
+      content = list;
+      grid.replaceChildren(list.root, detail.root);
+      return;
+    }
+    const activity = new Activity(viewer);
+    refresh = () => {
+      activity.update(state);
+      list.update(state, route.workId, opensFirst());
+    };
+    content = {
+      dispose: () => {
+        activity.dispose();
+        list.dispose();
+      },
+    };
+    grid.replaceChildren(activity.root, list.root, detail.root);
   }
 
   function rebuild() {

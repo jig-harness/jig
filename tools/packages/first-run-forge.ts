@@ -28,6 +28,7 @@ interface Pull {
   readonly number: number;
   readonly draft: boolean;
   readonly title: string;
+  readonly body: string;
   readonly head: string;
   readonly base: string;
 }
@@ -97,8 +98,14 @@ export function openForge(root: string, repo: string, token: string) {
     losesPush: false,
     /** Refuse the publisher's token. */
     refusesToken: false,
+    hidePulls: false,
+    beforePush: (() => undefined) as () =>
+      | boolean
+      | undefined
+      | Promise<boolean | undefined>,
     afterPush: (() => undefined) as Hook,
     afterPull: (() => undefined) as Hook,
+    beforePullRead: (() => undefined) as Hook,
     /** What answers about the review of a pull request. */
     graphql: undefined as ((request: Request) => Promise<Response>) | undefined,
     /** What answers about issues and about one pull request. */
@@ -108,12 +115,15 @@ export function openForge(root: string, repo: string, token: string) {
   };
   const shown = (pull: Pull) => ({
     number: pull.number,
+    body: pull.body,
+    title: pull.title,
+    state: "open",
     head: {
       ref: pull.head,
       sha: git(bare, "rev-parse", pull.head),
       repo: { full_name: repo },
     },
-    base: { ref: pull.base },
+    base: { ref: pull.base, sha: git(bare, "rev-parse", pull.base) },
   });
 
   async function rest(request: Request, path: string, search: string) {
@@ -124,18 +134,15 @@ export function openForge(root: string, repo: string, token: string) {
       path.slice(`/repos/${repo}`.length),
     );
     if (told) return told;
-    const number =
-      path.startsWith(`/repos/${repo}/pulls/`) &&
-      Number(path.split("/").at(-1));
-    if (number) {
-      const pull = state.pulls.find((pull) => pull.number === number);
-      return pull
-        ? Response.json(shown(pull))
-        : Response.json({}, { status: 404 });
-    }
+    const pull = state.pulls.find(
+      ({ number }) => path === `/repos/${repo}/pulls/${number}`,
+    );
+    if (pull && request.method === "GET") return Response.json(shown(pull));
     if (path !== `/repos/${repo}/pulls`)
       return Response.json({}, { status: 404 });
     if (request.method === "GET") {
+      await state.beforePullRead();
+      if (state.hidePulls) return Response.json([]);
       const head = new URLSearchParams(search).get("head");
       const [owner] = repo.split("/");
       return Response.json(
@@ -145,10 +152,10 @@ export function openForge(root: string, repo: string, token: string) {
       );
     }
     const asked = (await request.json()) as Omit<Pull, "number">;
-    const pull = { ...asked, number: state.pulls.length + 41 };
-    state.pulls.push(pull);
+    const opened = { ...asked, number: state.pulls.length + 41 };
+    state.pulls.push(opened);
     await state.afterPull();
-    return Response.json(shown(pull), { status: 201 });
+    return Response.json(shown(opened), { status: 201 });
   }
 
   const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
@@ -171,6 +178,8 @@ export function openForge(root: string, repo: string, token: string) {
         state.losesPush = false;
         return new Response("", { status: 502 });
       }
+      if (isPush && (await state.beforePush()) === false)
+        return new Response("", { status: 502 });
       const answer = await gitBackend(root, request);
       if (isPush) {
         state.pushes += 1;
@@ -236,7 +245,21 @@ export function openForge(root: string, repo: string, token: string) {
       git(clone, "remote", "set-url", "origin", url);
       git(clone, "config", `url.${bare}.insteadOf`, url);
     },
+    replaceBranch: (branch: string, commit?: string) =>
+      git(
+        bare,
+        "update-ref",
+        ...(commit
+          ? [`refs/heads/${branch}`, commit]
+          : ["-d", `refs/heads/${branch}`]),
+      ),
     head: (branch: string) => git(bare, "rev-parse", branch),
+    /** Whether GitHub could not merge the branch into `main`. */
+    conflicts: (branch: string, base = "main") =>
+      Bun.spawnSync([GIT, "merge-tree", "--write-tree", base, branch], {
+        cwd: bare,
+        env: ENV,
+      }).exitCode === 1,
     branches: () =>
       git(bare, "for-each-ref", "--format=%(refname:short)", "refs/heads")
         .split("\n")

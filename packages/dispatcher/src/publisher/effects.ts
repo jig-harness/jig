@@ -65,6 +65,7 @@ export interface ThreadTarget {
   readonly threadId: string;
   readonly threadRevision: number;
   readonly bodyDigest: string;
+  readonly publicationDecisionId?: string;
   readonly bindingAuthorityGeneration: number;
 }
 
@@ -109,10 +110,12 @@ export type EffectOutcome =
 export interface PublisherEffects {
   /** Make one effect of the attempt. A repeated call returns what is known of
    * the first one and hands nothing over again. If `handOver` throws, nobody
-   * knows how it ended. */
+   * knows how it ended. If the read-only check throws, the ledger burns the
+   * unused admission before handing anything over. */
   perform(
     lease: AttemptLease,
     effect: PublishEffect,
     handOver: () => Promise<HandedOver>,
+    beforeHandOver?: () => Promise<void>,
   ): Promise<EffectOutcome>;
 }

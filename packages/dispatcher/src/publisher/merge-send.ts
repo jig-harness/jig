@@ -114,6 +114,7 @@ export function publisherMergeCycle(
       { ...poll, isolated, frontSecretDigest },
       signal,
       log,
+      now,
     );
   };
 }
@@ -143,6 +144,7 @@ export async function sendMergeTick(
   poll: Extract<PublisherMergeRequest["payload"], { step: "poll" }>,
   signal: AbortSignal,
   log: Log = () => undefined,
+  now: () => number = Date.now,
 ) {
   const attempt = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
   const offer = await ask(poll);
@@ -167,7 +169,9 @@ export async function sendMergeTick(
   if (reserved.step !== "reserved") return;
   const { reservation } = reserved;
   if (signal.aborted) return;
-  const started = performance.now();
+  // The monotonic clock stops while the machine sleeps, so the wall clock is
+  // checked as well: a host that wakes late must not send.
+  const started = { monotonic: performance.now(), wall: now() };
   const admitted = await ask({
     step: "consume",
     requestId,
@@ -185,6 +189,7 @@ export async function sendMergeTick(
     started,
     attempt,
     log,
+    now,
   );
 }
 
@@ -194,9 +199,10 @@ async function handoff(
   target: Target,
   reservation: string,
   evidence: string,
-  started: number,
+  started: { readonly monotonic: number; readonly wall: number },
   signal: AbortSignal,
   log: Log,
+  now: () => number,
 ) {
   const { requestId } = target;
   // This is the last read before the single, head-pinned HTTP handoff.
@@ -218,7 +224,8 @@ async function handoff(
   if (
     final.kind !== "ready" ||
     final.evidence !== evidence ||
-    performance.now() - started > 25_000 ||
+    performance.now() - started.monotonic > 25_000 ||
+    now() - started.wall > 25_000 ||
     signal.aborted
   ) {
     await ask(

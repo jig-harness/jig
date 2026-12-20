@@ -15,6 +15,9 @@ export interface HttpOptions {
   /** The budget a repeated request is charged to, like the first one. */
   readonly budget: OutboundBudget;
   readonly requestId: () => string;
+  /** Ends every request when the Hub stops. A request that it ended says
+   * nothing about the source, so it opens no hold. */
+  readonly stopping?: AbortSignal;
 }
 
 export interface HttpRequest {
@@ -24,6 +27,10 @@ export interface HttpRequest {
   /** A GraphQL query and its variables, sent as JSON by a POST. Without it the
    * request is a GET. */
   readonly graphql?: Fields;
+  /** An asynchronous REST action that answers with an empty 202. */
+  readonly acceptedPost?: true;
+  /** Keep a whole number that JavaScript would round as its text. */
+  readonly exactNumbers?: true;
   readonly deadline: Deadline;
 }
 
@@ -118,19 +125,65 @@ async function textOf({ body }: Response): Promise<string | undefined> {
   return text + decoder.decode();
 }
 
+const exactNumber = (
+  _key: string,
+  value: unknown,
+  context?: { readonly source?: string },
+) =>
+  typeof value === "number" &&
+  !Number.isSafeInteger(value) &&
+  /^\d+$/.test(context?.source ?? "")
+    ? context?.source
+    : value;
+
+async function readAnswer(
+  response: Response,
+  request: HttpRequest,
+  nowMs: number,
+): Promise<SendResult<HttpAnswer>> {
+  const { headers } = response;
+  const failure = statusFailure(response, nowMs);
+  if (failure !== undefined) {
+    await response.body?.cancel();
+    return failure;
+  }
+  if (request.acceptedPost) {
+    await response.body?.cancel();
+    return response.status === 202
+      ? { kind: "success", value: { headers, body: null } }
+      : refused("invalid-reply");
+  }
+  const text = await textOf(response);
+  if (text === undefined) return refused("invalid-reply");
+  let body: unknown;
+  try {
+    body = JSON.parse(text, request.exactNumbers && exactNumber);
+  } catch {
+    return refused("invalid-reply");
+  }
+  // Linear refuses a query with 400 and a GraphQL body that says why.
+  const answer = { headers, body };
+  if (request.graphql !== undefined) {
+    const failed = graphqlFailure(answer, nowMs);
+    if (failed !== undefined) return failed;
+  }
+  return response.ok
+    ? { kind: "success", value: answer }
+    : refused("invalid-reply");
+}
+
 /** Send a request one time. */
 export async function sendOnce(
-  { fetch, clock }: Pick<HttpOptions, "fetch" | "clock">,
-  { url, headers, graphql, deadline }: HttpRequest,
+  { fetch, clock, stopping }: Pick<HttpOptions, "fetch" | "clock" | "stopping">,
+  request: HttpRequest,
 ): Promise<SendResult<HttpAnswer>> {
+  const { url, headers, graphql, acceptedPost, deadline } = request;
   const timeout = AbortSignal.timeout(
     Math.max(1, Math.ceil(deadline.remainingMs())),
   );
-  let response: Response;
-  let text: string | undefined;
   try {
-    response = await fetch(url, {
-      method: graphql === undefined ? "GET" : "POST",
+    const response = await fetch(url, {
+      method: graphql === undefined && !acceptedPost ? "GET" : "POST",
       headers: {
         "User-Agent": "jig-hub",
         ...headers,
@@ -141,38 +194,20 @@ export async function sendOnce(
       ...(graphql === undefined ? {} : { body: JSON.stringify(graphql) }),
       redirect: "manual",
       tls: { rejectUnauthorized: true },
-      signal:
-        deadline.signal === undefined
-          ? timeout
-          : AbortSignal.any([deadline.signal, timeout]),
+      signal: AbortSignal.any(
+        [timeout, deadline.signal, stopping].filter(
+          (signal) => signal !== undefined,
+        ),
+      ),
     } as RequestInit);
-    const failure = statusFailure(response, clock.wallMs());
-    if (failure !== undefined) {
-      await response.body?.cancel();
-      return failure;
-    }
-    text = await textOf(response);
+    return await readAnswer(response, request, clock.wallMs());
   } catch {
     // The request got no answer. Its own error can name an address, and the
     // class is all a caller may learn.
-    return deadline.expired() ? refused("cancelled") : outage("unreachable");
+    return deadline.expired() || stopping?.aborted
+      ? refused("cancelled")
+      : outage("unreachable");
   }
-  if (text === undefined) return refused("invalid-reply");
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    if (error instanceof SyntaxError) return refused("invalid-reply");
-    throw error;
-  }
-  const answer = { headers: response.headers, body: parsed };
-  // Linear refuses a query with 400 and a GraphQL body that says why.
-  const failed =
-    graphql === undefined ? undefined : graphqlFailure(answer, clock.wallMs());
-  if (failed !== undefined) return failed;
-  return response.ok
-    ? { kind: "success", value: answer }
-    : refused("invalid-reply");
 }
 
 /** Charge the repeat of a request. Without a charge there is no repeat. */
@@ -180,18 +215,23 @@ async function repeat(
   options: HttpOptions,
   request: HttpRequest,
 ): Promise<SendResult<HttpAnswer> | undefined> {
-  const { budget, clock, requestId } = options;
+  const { budget, clock, requestId, stopping } = options;
   const { key, deadline } = request;
-  if ((await clock.sleep(RETRY_MS, deadline.signal)) === "aborted")
-    return undefined;
+  const signal = AbortSignal.any(
+    [deadline.signal, stopping].filter(
+      (each): each is AbortSignal => each !== undefined,
+    ),
+  );
+  if ((await clock.sleep(RETRY_MS, signal)) === "aborted")
+    return stopping?.aborted ? refused("cancelled") : undefined;
   if (deadline.expired()) return undefined;
   const reserved = await budget.reserve(
     { key, kind: "call", cost: 1, requestId: requestId() },
-    deadline.signal,
+    signal,
   );
-  if (!reserved.ok) return undefined;
+  if (!reserved.ok) return stopping?.aborted ? refused("cancelled") : undefined;
   const answer = await sendOnce(options, request);
-  await budget.settle(reserved.value.id, { sent: true }, deadline.signal);
+  await budget.settle(reserved.value.id, { sent: true }, signal);
   return answer;
 }
 

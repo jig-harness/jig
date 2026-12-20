@@ -11,8 +11,14 @@ import {
   GRAPHQL_URL,
   type SourceName,
 } from "../adapters/sources/graphql-transport.ts";
+import { createDeliveryLog } from "../adapters/sources/delivery-log.ts";
 import type { Fetch, HttpOptions } from "../adapters/sources/http.ts";
 import { createRegistryApi } from "../adapters/sources/registry-api.ts";
+import {
+  createRecoveredBreakerStore,
+  type RecoveredOutboundOptions,
+  recoveredBlocks,
+} from "../adapters/recovered-outbound.ts";
 import { createWindowBudget } from "../adapters/window-budget.ts";
 import { createRegistry } from "../core/breaker-registry.ts";
 import {
@@ -46,6 +52,7 @@ import {
   type SourceSchedule,
   startSourceSchedule,
 } from "../intake/index.ts";
+import { startDeliveryRepair } from "../intake/delivery-repair.ts";
 import type { HubAuth, HubHandlers } from "../server/types.ts";
 import { type RecoveredHubStorage, repoPartition } from "../storage/index.ts";
 import type { IssueSource } from "./issue-offers.ts";
@@ -88,6 +95,7 @@ type SafeCheck = (input: { deadline: Deadline }) => Promise<ProbeSend>;
 export const KEYS = {
   registry: "source-registry",
   github: "github-reads",
+  deliveries: "github-deliveries",
   linear: "linear-reads",
 } as const;
 
@@ -111,12 +119,15 @@ const PROBE_LEASE_MS = 15_000;
 const BACKOFF = { baseMs: 30_000, capMs: 900_000 } as const;
 const TIME_TRUST = { acceptedSkewMs: 5_000, settleMs: 60_000 } as const;
 
+/** The breaker and the budget of every source. A running Hub keeps both in its
+ * storage. The checks before a restore have no storage yet, so theirs end with
+ * the process. */
 export function governance({
   config,
   clock,
-  recoveryEpoch,
+  kept,
 }: Pick<SourceIntakeOptions, "config" | "clock"> & {
-  readonly recoveryEpoch: number;
+  readonly kept?: Pick<RecoveredOutboundOptions, "storage" | "onFault">;
 }): GovernedDependencies {
   const entry = (key: string, destination: string) => ({
     key,
@@ -129,21 +140,27 @@ export function governance({
   const registry = createRegistry([
     entry(KEYS.registry, "https://api.github.com"),
     entry(KEYS.github, GRAPHQL_URL.github),
+    entry(KEYS.deliveries, "https://api.github.com/app/hook/deliveries"),
     entry(KEYS.linear, GRAPHQL_URL.linear),
   ]);
   if (!registry.ok) throw new Refusal("invalid-configuration", registry);
   const trust = createTimeTrust(clock, TIME_TRUST);
+  const outbound = kept && { ...kept, clock, registry: registry.value };
   return {
     clock,
     trust,
     registry: registry.value,
-    store: createMemoryBreakerStore({ recoveryEpoch }),
+    store: outbound
+      ? createRecoveredBreakerStore(outbound)
+      : createMemoryBreakerStore({ recoveryEpoch: 0 }),
     budget: createWindowBudget({
+      ...(outbound ? { grant: recoveredBlocks(outbound) } : {}),
       clock,
       trust,
       perHour: {
         [KEYS.registry]: REGISTRY_CALLS_PER_HOUR,
         [KEYS.github]: config.github?.callsPerHour ?? 0,
+        [KEYS.deliveries]: 600,
         [KEYS.linear]: config.linear?.callsPerHour ?? 0,
       },
     }),
@@ -192,19 +209,24 @@ export function bindings(
 export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const { config, secrets, instanceId, storage, clock, onDefect } = options;
   const nowMs = clock.wallMs;
-  const { recoveryEpoch } = storage.fence;
-  const governed = governance({ config, clock, recoveryEpoch });
+  const governed = governance({
+    config,
+    clock,
+    kept: {
+      storage,
+      onFault: (key, code) =>
+        onDefect({
+          stage: "refresh",
+          partition: "work",
+          cause: `${code === "invalid-database" ? "outbound-record-damaged" : "outbound-storage-failed"}: ${key}`,
+        }),
+    },
+  });
   // A verification has no signal of its own, so a stop ends every request here.
   const stopping = new AbortController();
   const http: HttpOptions = {
-    fetch: (url, init) =>
-      options.fetch(url, {
-        ...init,
-        signal: AbortSignal.any([
-          stopping.signal,
-          ...(init.signal ? [init.signal] : []),
-        ]),
-      }),
+    fetch: options.fetch,
+    stopping: stopping.signal,
     clock,
     budget: governed.budget,
     requestId: randomUUID,
@@ -313,6 +335,58 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       },
     });
 
+  const appToken = secrets.githubAppToken;
+  const app = github?.app;
+  const repository = sources.find(
+    ({ subject }) => subject.kind === "repository",
+  );
+  const deliveryLog =
+    appToken &&
+    createDeliveryLog({
+      ...http,
+      governed,
+      key: KEYS.deliveries,
+      token: () => appToken(nowMs()),
+    });
+  if (deliveryLog) checks.push([KEYS.deliveries, deliveryLog.probe]);
+
+  function repair() {
+    if (!app || !deliveryLog || repository?.subject.kind !== "repository")
+      return undefined;
+    const { subject, scans } = repository;
+    const key = `${app.id}:${subject.repoId}`;
+    const refreshed = new Set<string>();
+    let nextScan = 0;
+    return startDeliveryRepair({
+      clock,
+      log: deliveryLog,
+      repositoryId: subject.repoId,
+      serving: () => storage.serving() && !storage.quarantine().active,
+      ready: async () => (await scope.check(subject)).kind === "served",
+      through: () => storage.deliveryRepairThrough(key),
+      advance: (through) => storage.recordDeliveryRepairThrough(key, through),
+      lastAttempt: (guid) => storage.deliveryAttempt(key, guid),
+      async reserveAttempt(guid) {
+        const decision = await storage.reserveDeliveryAttempt(key, guid);
+        return decision.ok && decision.changed;
+      },
+      async scanRepository(signal) {
+        for (const target of scans.slice(nextScan)) {
+          if (
+            (await scanner.scan({ ...target, signal, refreshOpen: refreshed }))
+              .kind !== "completed"
+          )
+            return false;
+          nextScan += 1;
+        }
+        nextScan = 0;
+        refreshed.clear();
+        return true;
+      },
+      onDefect,
+    });
+  }
+
   /** A held dependency is asked one cheap question once its wait is over. */
   async function recover(signal: AbortSignal): Promise<void> {
     const { coordinatorFenceToken } = storage.fence;
@@ -341,6 +415,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     ...notice,
     scope,
     forgeId: GITHUB_FORGE,
+    ...(linear ? { linear } : {}),
   });
   return {
     webhook: createWebhookVerifier({ secrets, nowMs }),
@@ -393,10 +468,14 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         recover,
       });
       const started = schedule;
+      const repairing = repair();
       return {
         async [Symbol.asyncDispose]() {
           stopping.abort();
-          await started[Symbol.asyncDispose]();
+          await Promise.all([
+            started[Symbol.asyncDispose](),
+            repairing?.[Symbol.asyncDispose](),
+          ]);
         },
       };
     },
