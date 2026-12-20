@@ -126,10 +126,15 @@ async function previewFiles(
     if (!combined.has(file.path)) combined.set(file.path, file);
   return {
     files: [...combined.values()],
-    outsideConflictFiles: files
-      .filter(({ merge }) => merge === "outside")
-      .map(({ path }) => path)
-      .sort(),
+    conflict: {
+      outside: files
+        .filter(({ merge }) => merge === "outside")
+        .map(({ path }) => path)
+        .sort(),
+      files: files
+        .filter(({ merge }) => merge === "conflict")
+        .map(({ path, side }) => ({ path, ...(side ? { side } : {}) })),
+    },
   };
 }
 
@@ -210,9 +215,7 @@ export async function prepareRound(
       baseBranch: policy.baseBranch,
       ...(content.patchDigest ? { patchDigest: content.patchDigest } : {}),
       replies: content.round.replies.map(({ mark: _mark, ...reply }) => reply),
-      ...(fileReview.outsideConflictFiles
-        ? { outsideConflictFiles: fileReview.outsideConflictFiles }
-        : {}),
+      ...(fileReview.conflict ? { conflict: fileReview.conflict } : {}),
     },
   );
   if (!preview) return publication.prepare(content);

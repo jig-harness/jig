@@ -103,6 +103,21 @@ function roundContent(
   ];
 }
 
+function conflictLabel(
+  path: string,
+  conflict: NonNullable<PublicationPreview["round"]>["conflict"],
+) {
+  if (!conflict) return false;
+  if (conflict.outside.includes(path)) return " · Edited outside the conflict";
+  const file = conflict.files.find((entry) => entry.path === path);
+  if (!file) return false;
+  return {
+    branch: " · Conflict · Kept the pull request’s version",
+    base: " · Conflict · Kept the base’s version",
+    resolved: " · Conflict",
+  }[file.side ?? "resolved"];
+}
+
 function reviewContent(
   preview: PublicationPreview,
   inputs: Status["roundInputs"],
@@ -116,15 +131,14 @@ function reviewContent(
         "",
         h("code", "", revealed(path)),
         preview.protectedFiles.includes(path) && " · Protected",
-        preview.round?.outsideConflictFiles?.includes(path) &&
-          " · Edited outside the conflict",
+        conflictLabel(path, preview.round?.conflict),
       ),
     ),
   );
   const diff =
     preview.round && !preview.round.patchDigest
       ? h("p", "", "This round only replies to review threads.")
-      : preview.round?.outsideConflictFiles && preview.diff === ""
+      : preview.round?.conflict && preview.diff === ""
         ? h(
             "p",
             "",

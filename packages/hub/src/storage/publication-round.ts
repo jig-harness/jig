@@ -4,6 +4,23 @@ import { assigned, roundOfAttempt } from "./drive-rounds.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { sourceItemOf } from "./work-id.ts";
 
+type RoundPreview = NonNullable<PublicationPreview["round"]>;
+
+function matchesConflictFiles(
+  conflict: RoundPreview["conflict"],
+  files: readonly string[],
+  isConflictRound: boolean,
+) {
+  if (!conflict) return !isConflictRound;
+  const paths = new Set(conflict.files.map(({ path }) => path));
+  return (
+    isConflictRound &&
+    paths.size === conflict.files.length &&
+    [...paths].every((path) => files.includes(path)) &&
+    conflict.outside.every((path) => !paths.has(path) && files.includes(path))
+  );
+}
+
 /** Match the host's preview to the offer that authorized this attempt. */
 export function matchesRoundPreview(
   db: Queries,
@@ -23,10 +40,11 @@ export function matchesRoundPreview(
     offered.baseSha === round.baseSha &&
     (offered.baseBranch === undefined ||
       offered.baseBranch === round.baseBranch) &&
-    (offered.task === "conflict.resolve") ===
-      (round.outsideConflictFiles !== undefined) &&
-    (round.outsideConflictFiles?.every((path) => files.includes(path)) ??
-      true) &&
+    matchesConflictFiles(
+      round.conflict,
+      files,
+      offered.task === "conflict.resolve",
+    ) &&
     patchDigest === round.patchDigest &&
     (patchDigest
       ? files.length > 0

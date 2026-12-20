@@ -1063,15 +1063,42 @@
             "patchDigest": {
               "$ref": "#/$defs/sha256Digest"
             },
-            "outsideConflictFiles": {
-              "uniqueItems": true,
-              "maxItems": 50,
-              "type": "array",
-              "items": {
-                "minLength": 1,
-                "maxLength": 512,
-                "type": "string"
-              }
+            "conflict": {
+              "type": "object",
+              "required": ["outside", "files"],
+              "properties": {
+                "outside": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "maxItems": 50,
+                  "uniqueItems": true
+                },
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["path"],
+                    "properties": {
+                      "path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512
+                      },
+                      "side": {
+                        "enum": ["base", "branch"],
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "maxItems": 50
+                }
+              },
+              "additionalProperties": false
             },
             "replies": {
               "type": "array",

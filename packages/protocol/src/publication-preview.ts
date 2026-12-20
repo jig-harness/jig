@@ -31,7 +31,17 @@ export function publicationPreviewBytes({
         body,
         resolve,
       ]),
-      ...(round.outsideConflictFiles ? [round.outsideConflictFiles] : []),
+      ...(round.conflict
+        ? [
+            [
+              round.conflict.outside,
+              round.conflict.files.map(({ path, side }) => [
+                path,
+                side ?? null,
+              ]),
+            ],
+          ]
+        : []),
     ]);
   return new TextEncoder().encode(JSON.stringify(review));
 }

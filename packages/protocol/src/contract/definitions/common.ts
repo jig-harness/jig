@@ -35,11 +35,28 @@ export const common: ContractDocument = {
               baseSha: Type.Ref("#/$defs/gitSha40"),
               baseBranch: Type.Ref("#/$defs/branchName"),
               patchDigest: Type.Optional(Type.Ref("#/$defs/sha256Digest")),
-              outsideConflictFiles: Type.Optional(
-                Type.Array(Type.String({ minLength: 1, maxLength: 512 }), {
-                  maxItems: 50,
-                  uniqueItems: true,
-                }),
+              conflict: Type.Optional(
+                Type.Object(
+                  {
+                    outside: Type.Array(
+                      Type.String({ minLength: 1, maxLength: 512 }),
+                      { maxItems: 50, uniqueItems: true },
+                    ),
+                    files: Type.Array(
+                      Type.Object(
+                        {
+                          path: Type.String({ minLength: 1, maxLength: 512 }),
+                          side: Type.Optional(
+                            Type.Enum(["base", "branch"], { type: "string" }),
+                          ),
+                        },
+                        { additionalProperties: false },
+                      ),
+                      { maxItems: 50 },
+                    ),
+                  },
+                  { additionalProperties: false },
+                ),
               ),
               replies: Type.Array(
                 Type.Object(

@@ -55,7 +55,9 @@ test("a conflict round pushes one merge of both commits, and shows what it chang
 test("a dashboard conflict preview identifies edits outside the conflict", async () => {
   await using host = publisherScratch();
   const { head, base, resolved, claim } = host.conflict();
-  const proposal = host.propose(resolved({ ...BOTH, "NOTES.md": "newer\n" }));
+  const proposal = host.propose(
+    resolved({ "README.md": "three\n", "NOTES.md": "newer\n" }),
+  );
   const request = host.request(proposal, {
     ...claim,
     round: { ...claim.round, comparisonBaseSha: base },
@@ -68,7 +70,10 @@ test("a dashboard conflict preview identifies edits outside the conflict", async
         const { preview } = prepared;
         assert(preview);
         expectSpawnExit(host.cli("proposals"), 0);
-        expect(preview.round?.outsideConflictFiles).toEqual(["NOTES.md"]);
+        expect(preview.round?.conflict).toEqual({
+          outside: ["NOTES.md"],
+          files: [{ path: "README.md", side: "base" }],
+        });
         expect(preview.round).toMatchObject({ headSha: head, baseSha: base });
         expect(preview.diff).toContain("+newer");
         return {

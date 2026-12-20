@@ -119,8 +119,9 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 
 Repair-round publication binds the prepared patch and replies to the round's
 pull request, head and base. The viewer sees the round's assigned threads or
-failed checks. A conflict round also identifies the paths edited outside the
-conflict and shows the changes against the pull request's head. The Hub
+failed checks. A conflict round identifies edits outside the conflict and
+the files kept wholesale from either parent. Its diff compares the result
+with the pull request's head. The Hub
 checks the decision before admitting each push or thread write. Withdrawal
 ends at the first consumption.
 

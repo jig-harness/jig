@@ -451,6 +451,12 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                 expect(forge.head(BRANCH)).toBe(moved);
                 expect(forge.pushes).toBe(3);
 
+                const conflictHead = forge.commit(
+                  BRANCH,
+                  "From the pull request.\n",
+                  "SIDE.md",
+                );
+                forge.commit("integration", "From the base.\n", "SIDE.md");
                 forge.commit("integration", "From the base.\n", "BASE-NOTE.md");
                 const conflictBase = forge.commit(
                   "integration",
@@ -459,7 +465,7 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                 );
                 planResolution("The sample, with the conflict resolved.", {
                   first:
-                    "printf '%s\n' 'An extra change.' > EXTRA.md; git add EXTRA.md",
+                    "git checkout --theirs -- SIDE.md; printf '%s\n' 'An extra change.' > EXTRA.md; git add EXTRA.md SIDE.md",
                 });
                 await world.tell();
                 await world.waiting(PULL, "approval");
@@ -470,6 +476,9 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                 expect(await detail.textContent()).toContain(
                   "EXTRA.md · Protected · Edited outside the conflict",
                 );
+                expect(await detail.textContent()).toContain(
+                  "SIDE.md · Protected · Conflict · Kept the base’s version",
+                );
                 expect(await detail.textContent()).toContain("BASE-NOTE.md");
                 await detail.getByText("Change", { exact: true }).click();
                 expect(await detail.locator("pre").textContent()).toContain(
@@ -478,7 +487,7 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                 await detail.getByRole("checkbox").check();
                 await button("Approve result").click();
                 await world.event("released", PULL, 5);
-                expect(parents(world)).toEqual([moved, conflictBase]);
+                expect(parents(world)).toEqual([conflictHead, conflictBase]);
                 expect(forge.pushes).toBe(4);
               } finally {
                 await context.close();
