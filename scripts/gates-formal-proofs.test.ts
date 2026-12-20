@@ -131,6 +131,40 @@ test("a selected formal proof job runs the bounded Hub models and cannot skip th
     expect(`tools/formal/hub-models/${suite}`.startsWith(filter)).toBe(true);
 });
 
+test("the Quint and Apalache cache keys on pinned tool versions with restore-keys and pre-fetches the evaluator", async () => {
+  const formal = (await gatesJobs())["formal-proofs"];
+  const steps = formal?.steps ?? [];
+  const versionsIdx = steps.findIndex(
+    (step) => step.name === "Read pinned Quint and Apalache versions",
+  );
+  const cacheIdx = steps.findIndex(
+    (step) => step.name === "Restore the pinned Quint and Apalache tools",
+  );
+  const fetchIdx = steps.findIndex(
+    (step) => step.name === "Fetch the pinned Quint Rust evaluator",
+  );
+  const modelsIdx = steps.findIndex((step) =>
+    step.run?.includes("bun tools/formal/check-hub-models.ts"),
+  );
+  expect(versionsIdx).toBeGreaterThanOrEqual(0);
+  expect(cacheIdx).toBeGreaterThan(versionsIdx);
+  expect(fetchIdx).toBeGreaterThan(cacheIdx);
+  expect(modelsIdx).toBeGreaterThan(fetchIdx);
+
+  const cache = steps[cacheIdx];
+  const key = String(cache?.with?.key ?? "");
+  expect(key).not.toContain("hashFiles");
+  expect(key).toContain("steps.quint-tools.outputs.quint");
+  expect(key).toContain("steps.quint-tools.outputs.apalache");
+  expect(String(cache?.with?.["restore-keys"] ?? "")).toContain("quint-");
+
+  const fetcher = steps[fetchIdx];
+  expect(fetcher?.run).toBe("bun tools/formal/fetch-quint-evaluator.ts");
+  expect(fetcher?.env?.QUINT_CACHE_HIT).toBe(
+    `\${{ steps.quint-cache.outputs.cache-hit }}`,
+  );
+});
+
 test("the model run record is uploaded from its hidden directory", async () => {
   const upload = ((await gatesJobs())["formal-proofs"]?.steps ?? []).find(
     (step) => step.with?.name === "hub-model-run-record",
@@ -194,6 +228,7 @@ function proofEntries(
   const setup = commands.filter((step) => !/^\s*bun /m.test(step.run ?? ""));
   expect(setup.map((step) => step.name)).toEqual([
     "Fetch pinned Lean 4 toolchain",
+    "Read pinned Quint and Apalache versions",
   ]);
   return commands.flatMap((step) =>
     (step.run ?? "").split("\n").flatMap((line) => {
