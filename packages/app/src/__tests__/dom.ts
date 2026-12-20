@@ -2,7 +2,14 @@
 import { afterEach, beforeEach } from "bun:test";
 import { Window } from "happy-dom";
 
-const names = ["document", "Node", "HTMLElement", "Event", "location"] as const;
+const names = [
+  "document",
+  "Node",
+  "HTMLElement",
+  "Event",
+  "location",
+  "matchMedia",
+] as const;
 
 /** Put a document in the global scope. The answer takes it away again. */
 export function openDocument(): () => Promise<void> {
@@ -14,7 +21,8 @@ export function openDocument(): () => Promise<void> {
   for (const name of names)
     Object.defineProperty(globalThis, name, {
       configurable: true,
-      value: window[name],
+      value:
+        name === "matchMedia" ? window.matchMedia.bind(window) : window[name],
     });
   return async () => {
     for (const [name, original] of originals) {

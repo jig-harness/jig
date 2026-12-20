@@ -1,5 +1,6 @@
 // Scope: what the host's loop asks of the hub: the feed, a claim, a renewal
-// and a release (OP-HOST-01, OP-HOST-04 to OP-HOST-06). Lease times come back
+// and a release (OP-HOST-01, OP-HOST-04 to OP-HOST-06), and what a repair round
+// answers (OP-HOST-08). Lease times come back
 // on this machine's clock, so a hub whose clock differs changes nothing.
 import {
   type HostBatchReply,
@@ -7,10 +8,12 @@ import {
   isLeaseReleaseReply,
   isLeaseRenewReply,
   isWorkGrantedReply,
+  isWorldReadReply,
   type LeaseReleaseRequest,
   type LeaseRenewReply,
   type WorkClaimRequest,
   type WorkGrantedReply,
+  type WorldReadReply,
 } from "@jig/protocol/contract";
 import {
   EnrollmentFailure,
@@ -117,6 +120,17 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
       );
       const leftMs = payload.leaseExpiresAtMs - payload.serverTimeMs;
       return { ...payload, endsAtMs: askedAtMs + leftMs };
+    },
+
+    /** The pull request, threads and failed checks of a round this host runs. */
+    async world(workId: string): Promise<WorldReadReply["payload"]> {
+      const { payload } = await ask(
+        "/v1/read",
+        "world.read",
+        { workId, include: ["pr", "threads", "ci"] },
+        isWorldReadReply,
+      );
+      return payload;
     },
 
     async renew(grant: Grant): Promise<Renewal> {

@@ -8,9 +8,9 @@ export type Issue = NonNullable<WorkerSnapshotFile["tracker"]>;
 const TITLE_LIMIT = 256;
 const BODY_LIMIT = 32_768;
 const LABEL_LIMIT = 64;
-const CUT = "\n[The rest is cut off here.]";
+export const CUT = "\n[The rest is cut off here.]";
 
-const clip = (text: string, limit: number, mark = "") =>
+export const clip = (text: string, limit: number, mark = "") =>
   text.length <= limit
     ? text.toWellFormed()
     : text.slice(0, limit - mark.length).toWellFormed() + mark;

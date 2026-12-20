@@ -1,8 +1,8 @@
 // A viewer may restore one spent claim slot after an attempt ends. The slot
 // and its request are recorded by the same recovered writer.
+import { madeEffect } from "./publication.ts";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, refuse, storedInteger } from "./connection.ts";
-import { madeEffect } from "./effects.ts";
 import { canonicalJson, repoPartition } from "./records.ts";
 import { readUpToDate } from "./source-reads.ts";
 import { sourceItemOf } from "./work-id.ts";
@@ -100,6 +100,8 @@ export function retrySlotObstacle(tx: Queries, workId: string) {
 }
 
 export function grantRetrySlot(tx: Queries, workId: string) {
+  // The Hub itself decides whether a pull request gets another round.
+  if (workId.startsWith("pull:")) return refuse("attempts-exhausted");
   const attempt = first<{
     attempt_no: bigint;
     terminal: string | null;

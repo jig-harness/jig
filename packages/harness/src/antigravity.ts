@@ -6,15 +6,12 @@
 // raw OAuth values never leave it.
 import childProcess, { type ChildProcess } from "node:child_process";
 import {
-  chmodSync,
   existsSync,
   lstatSync,
-  mkdtempSync,
+  mkdirSync,
   realpathSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import type { AgentEnd } from "./agent.ts";
 import type { Inbox } from "./inbox.ts";
@@ -502,19 +499,21 @@ export async function probeAntigravityCli(args: {
   return classifyLoginProbe(loginRun);
 }
 
-/** Ephemeral `--settings` file enforcing least-privilege read-only execution for one attempt. */
-export interface EphemeralSettings {
-  readonly file: string;
-  readonly cleanup: () => void;
-}
-
-export function createAntigravitySettingsFile(places: {
-  readonly workspace: string;
-  readonly outputDir: string;
-  readonly snapshotPath: string;
-  readonly pluginRoot: string;
-  readonly profileDir: string;
-}): Outcome<EphemeralSettings> {
+/**
+ * Writes the `--settings` file that limits one attempt to least-privilege,
+ * read-only execution into `dir`, which must not exist yet, and returns the
+ * file. The directory is the attempt's, which removes it (attempts.ts).
+ */
+export function createAntigravitySettingsFile(
+  dir: string,
+  places: {
+    readonly workspace: string;
+    readonly outputDir: string;
+    readonly snapshotPath: string;
+    readonly pluginRoot: string;
+    readonly profileDir: string;
+  },
+): Outcome<string> {
   const checked = [
     ["workspace", places.workspace],
     ["outputDir", places.outputDir],
@@ -529,10 +528,8 @@ export function createAntigravitySettingsFile(places: {
         `unsafe Antigravity permission rule path for ${label}`,
       );
   }
-  let dir: string | undefined;
   try {
-    dir = mkdtempSync(join(tmpdir(), "jig-agy-settings-"));
-    chmodSync(dir, 0o700);
+    mkdirSync(dir, { mode: 0o700 });
     const file = join(dir, "settings.json");
     const settings = {
       agentMode: "default",
@@ -567,32 +564,11 @@ export function createAntigravitySettingsFile(places: {
     writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`, {
       mode: 0o600,
     });
-    const createdDir = dir;
-    return ok({
-      file,
-      cleanup: () => {
-        try {
-          rmSync(createdDir, { recursive: true, force: true });
-        } catch (error) {
-          process.stderr.write(
-            `jig: antigravity settings cleanup failed (${errorName(error)})\n`,
-          );
-        }
-      },
-    });
+    return ok(file);
   } catch (error) {
-    if (dir !== undefined) {
-      try {
-        rmSync(dir, { recursive: true, force: true });
-      } catch (cleanupError) {
-        process.stderr.write(
-          `jig: antigravity settings partial cleanup failed (${errorName(cleanupError)})\n`,
-        );
-      }
-    }
     return refuse(
       "dependency-unavailable",
-      `could not create ephemeral Antigravity settings (${errorName(error)})`,
+      `could not write the Antigravity settings (${errorName(error)})`,
     );
   }
 }
