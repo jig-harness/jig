@@ -121,16 +121,15 @@ function holdsFact(
   );
 }
 
-// The contract requires both fields below, so a viewer without `health.read`
-// receives an empty list and a zero that establish nothing.
-function sourcesFact(health: ViewerHealthSummary, known: boolean) {
+// The installed Hub sends an empty list without checking source health.
+function sourcesFact(health: ViewerHealthSummary) {
   const sources = health.degradedSources;
   if (!sources.length)
     return fact(
       "Degraded sources",
       "health",
-      known ? "No degraded sources reported." : "Source health unknown.",
-      figure(known ? 0 : undefined),
+      "Source health unknown.",
+      figure(undefined),
     );
   return fact(
     "Degraded sources",
@@ -191,7 +190,7 @@ export function healthFacts(
 ): HTMLElement[] {
   return [
     holdsFact(health, now, live),
-    sourcesFact(health, known),
+    sourcesFact(health),
     effectsFact(health, known),
     ...(scope.wholeFleet && !scope.hostId && hosts.length
       ? [tokensFact(hosts, scope.complete)]
@@ -202,7 +201,9 @@ export function healthFacts(
 /** One mark for each slot, host by host, while they are few enough to count. */
 function slots(hosts: readonly HostCapacityEntry[]): HTMLElement {
   const { usedSlots, totalSlots } = fleetTotals(hosts);
-  const counted = hosts.filter(takesWork);
+  const counted = hosts.filter(
+    (host) => takesWork(host) && host.totalSlots > 0,
+  );
   // The gap between two hosts takes room on a phone as a slot does.
   if (totalSlots + counted.length > 40) return slotMeter(usedSlots, totalSlots);
   const marks = h(

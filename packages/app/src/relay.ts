@@ -273,11 +273,11 @@ function mountRelay(
     setText(heading, name);
     setText(count, counted);
     count.hidden = !counted;
-    const work = section === "work" || section === "health";
-    setText(hint, summary + (work ? hostsOnline(state) : ""));
-    const gap = work
-      ? " · Source coverage is partial"
-      : " Source coverage is partial.";
+    setText(hint, summary + (section === "work" ? hostsOnline(state) : ""));
+    const gap =
+      section === "work" || section === "health"
+        ? " · Source coverage is partial"
+        : " Source coverage is partial.";
     setText(gaps, view?.health.degradedSources.length ? gap : "");
   }
 

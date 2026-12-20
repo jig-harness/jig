@@ -152,6 +152,28 @@ test("a fleet that is all offline says how many hosts are left out", async () =>
   }
 });
 
+test("hosts without slots take no space in the slot marks", async () => {
+  const empty = Array.from({ length: 39 }, (_, index) => ({
+    ...shared,
+    hostId: `empty-${index}`,
+    totalSlots: 0,
+    usedSlots: 0,
+  }));
+  const view = setup({
+    fleetScope: "all",
+    reply: () => ({
+      items: [...empty, { ...shared, totalSlots: 1, usedSlots: 1 }],
+    }),
+  });
+  try {
+    await view.settled();
+    expect(said(view, ".capacity-sum")).toEqual(["1 / 1 slots in use"]);
+    expect(said(view, ".slot-marks span")).toHaveLength(1);
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
 test("a viewer of part of the fleet gets no sum, and no host's share as its load", async () => {
   const view = setup({ reply: () => ({ items: fleet.slice(0, 2) }) });
   try {
@@ -223,8 +245,11 @@ test("a card with nothing to count says zero only when the Hub reported it", asy
   const holds = (complete: boolean) => ({
     health: { hubCircuitBreakers: { complete, holds: [] } },
   });
-  expect(await figures(holds(true))).toEqual(["0", "0", "0"]);
-  expect(await figures(holds(false))).toEqual(["Unknown", "0", "0"]);
+  expect(await figures(holds(true))).toEqual(["0", "Unknown", "0"]);
+  expect(await figures(holds(false))).toEqual(["Unknown", "Unknown", "0"]);
+  expect(
+    await figures({ health: { degradedSources: ["tracker-feed"] } }),
+  ).toEqual(["Unknown", "1", "0"]);
   expect(await figures({ capabilities: ["work.read", "fleet.read"] })).toEqual([
     "Unknown",
     "Unknown",
