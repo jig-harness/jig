@@ -23,10 +23,6 @@ export interface HostIdentityOptions {
   };
   readonly signingKey: KeyObject;
   readonly dashboardOrigin: string;
-  readonly quarantine: {
-    readonly quarantineActive: boolean;
-    readonly quarantineEndsAtMs?: number | null;
-  };
   readonly now: () => number;
   /** Cryptographically random bytes for names, codes and secrets. */
   readonly random: (size: number) => Buffer;
