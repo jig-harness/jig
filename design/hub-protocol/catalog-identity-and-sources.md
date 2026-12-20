@@ -127,8 +127,8 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 - **Permission:** Hub server OS administrator
 - **Preconditions:** Target enrollment, viewer or viewer token exists (or idempotently already revoked)
 - **State transition / Durable decision point:** Under directory writer lock: append to authorization ledger, block new admissions and reject active/staged credentials or viewer tokens, close held polls, disable old `grantRevision` and leases in every affected partition (`OP-EFF-07`), then commit revocation confirmation and durable fence
-  - Every host revocation, including a repeat, moves that host’s `reserved`, `possibly-started`, `running` and `possibly-sent` effects to `escalated` in the same transaction and recovery log entry. The Hub records `host-revoked` as the cause and preserves each target lock.
-- **Allowed effects:** Immediately blocks future admissions and viewer reads. Revocation never abandons, releases or retries an effect. Only an administrator can resolve it (`OP-EFF-04`).
+  - A host revocation, also a repeated one, moves that host's `reserved`, `possibly-started`, `running` and `possibly-sent` effects to `escalated` in the same transaction and recovery log entry, with the reason `host-revoked`. Each keeps its target. A host's own `host.leave` (`OP-ID-08`) does not
+- **Allowed effects:** Immediately blocks future admissions and viewer reads. Never settles, releases or retries an effect; an administrator resolves each one (`OP-EFF-04`)
 - **Transport / Route & Proof:** Local server admin CLI; audited in `hub_enrollment_audit`
 - **Limits, Timeouts & Retries:** Idempotent; fails closed (`recovery-paused`) if external ledger append is unconfirmed
 - **Coded failure modes:** `invalid-request`, `not-found`, `recovery-paused`, `internal-defect`
@@ -403,7 +403,7 @@ The quota is also the growth bound of ordinary observations, which the Hub
 does not remove yet. An accepted source revision adds one observation, at most
 one approval decision, one invalidation and one row for each new event
 revision. A stale report can add only event revisions the Hub has not seen and
-one dispute for each subject. Small reports can take about six times their
+one dispute for each subject until a trusted read settles it. Small reports can take about six times their
 size once stored and indexed, so plan for up to 400 MiB an hour from a
 credential that spends its whole quota. Incomplete approval histories have
 [their own bounds](ordering-and-recovery.md#approval-replay).

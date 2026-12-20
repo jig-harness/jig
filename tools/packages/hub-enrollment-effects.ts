@@ -1,3 +1,5 @@
+// Scope: one launch that a test brings to the point where its host would start
+// it. It asserts without the test runner, because the formal replay uses it.
 import { strict as assert } from "node:assert";
 
 import {
@@ -5,27 +7,17 @@ import {
   trackerPartition,
 } from "../../packages/hub/src/storage/index.ts";
 import {
-  journalLinkDigest,
   canonicalDigest,
   journalGenesis,
-} from "../../packages/hub/src/storage/burn.ts";
-const observation = {
-  sourceInstanceId: "tracker",
-  sourceRevision: 1,
-  observedAtMs: 100,
-  state: "open",
-} as const;
-const trusted = { trust: "trusted", coverage: "complete" } as const;
-const branch = {
-  kind: "branch",
-  sourceInstanceId: "forge",
-  repositoryId: "repository",
-} as const;
-const assignment = {
-  kind: "tracker-assignment",
-  sourceInstanceId: "tracker",
-  workspaceId: "workspace",
-} as const;
+} from "../../packages/protocol/src/effect-journal.ts";
+import {
+  assignment,
+  branch,
+  observation,
+  trusted,
+} from "../design/hub-storage-fixture.ts";
+import { chainLink } from "../design/hub-storage-recovery-fixture.ts";
+
 /** Offer, claim and reserve one launch, and return what would start it. */
 export async function reserveLaunch(
   hub: RecoveredHubStorage,
@@ -106,15 +98,13 @@ export async function reserveLaunch(
     }),
   );
   const invocationId = canonicalDigest(reservationId).slice(-32);
-  const fields = {
-    seq: 1,
-    prevDigest: genesis,
-    entryKind: "consume-pending",
+  const pending = chainLink(
+    1,
+    genesis,
+    "consume-pending",
     reservationId,
     invocationId,
-    recordedAtMs: 201,
-  } as const;
-  const pending = { ...fields, entryDigest: journalLinkDigest(fields) };
+  );
   return {
     ...claim,
     id: `consume-${id}`,

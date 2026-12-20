@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { cli } from "../lib/cli.ts";
 import { prose } from "../lib/files.ts";
 import { checkBase } from "../plugin/shared/changelog/branches.ts";
-import { checkBranch } from "../plugin/skills/changelog/scripts/check.ts";
+import { checkBranch } from "../packages/harness/src/skills/changelog/check.ts";
 import { loadResolved } from "../plugin/shared/changelog/config.ts";
 import {
   currentVersionOf,

@@ -1,0 +1,87 @@
+// Scope: what the effect ledger asks of the hub. `hubEffects` sends it through
+// the host's one client, and a test can answer in its place.
+import {
+  type EffectAbandonRequest,
+  type EffectAdmittedReply,
+  type EffectConsumeRequest,
+  type EffectEscalateRequest,
+  type EffectReconcileRequest,
+  type EffectReconciledReply,
+  type EffectRefusedReply,
+  type EffectReserveRequest,
+  type EffectReservedReply,
+  type EffectStatusReply,
+  type EffectStatusRequest,
+  isEffectAbandonReply,
+  isEffectAdmittedReply,
+  isEffectEscalateReply,
+  isEffectReconciledReply,
+  isEffectRefusedReply,
+  isEffectReservedReply,
+  isEffectStatusReply,
+} from "@jig/protocol/contract";
+import { HubRefusal } from "../enrollment/failure.ts";
+import {
+  type HostSigner,
+  type HubClient,
+  randomId,
+} from "../enrollment/hub-client.ts";
+
+/** Each call throws a HubRefusal for an answer the hub signed, and anything
+ * else when it does not know whether the hub decided. */
+export interface EffectHub {
+  reserve(
+    payload: EffectReserveRequest["payload"],
+  ): Promise<EffectReservedReply["payload"]>;
+  consume(
+    payload: EffectConsumeRequest["payload"],
+  ): Promise<EffectAdmittedReply["payload"]>;
+  status(
+    payload: EffectStatusRequest["payload"],
+  ): Promise<EffectStatusReply["payload"]>;
+  abandon(payload: EffectAbandonRequest["payload"]): Promise<void>;
+  reconcile(
+    payload: EffectReconcileRequest["payload"],
+  ): Promise<EffectReconciledReply["payload"]>;
+  escalate(payload: EffectEscalateRequest["payload"]): Promise<void>;
+}
+
+/** `signer` is asked for each request, because a rotation replaces the key. */
+export function hubEffects(
+  client: HubClient,
+  signer: () => HostSigner,
+): EffectHub {
+  async function ask<Reply extends { readonly payload: unknown }>(
+    operation: string,
+    payload: object,
+    isReply: (value: unknown) => value is Reply,
+  ): Promise<Reply["payload"]> {
+    const message = { kind: `effect.${operation}`, v: 1, id: randomId() };
+    const answer = await client.signed(
+      `/v1/effect/${operation}`,
+      Object.assign(message, { payload }),
+      signer(),
+      (value): value is Reply | EffectRefusedReply =>
+        isReply(value) || isEffectRefusedReply(value),
+    );
+    if (isEffectRefusedReply(answer))
+      throw new HubRefusal(
+        answer.payload.code,
+        `The hub refused this effect at evidence revision ${answer.payload.currentEvidenceRevision}`,
+      );
+    return answer.payload;
+  }
+
+  return {
+    reserve: (payload) => ask("reserve", payload, isEffectReservedReply),
+    consume: (payload) => ask("consume", payload, isEffectAdmittedReply),
+    status: (payload) => ask("status", payload, isEffectStatusReply),
+    reconcile: (payload) => ask("reconcile", payload, isEffectReconciledReply),
+    async abandon(payload) {
+      await ask("abandon", payload, isEffectAbandonReply);
+    },
+    async escalate(payload) {
+      await ask("escalate", payload, isEffectEscalateReply);
+    },
+  };
+}

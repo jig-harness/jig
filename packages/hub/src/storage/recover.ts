@@ -40,19 +40,17 @@ import {
 import { copyDatabase } from "./copy.ts";
 import {
   admitAlone,
-  admitBackup,
+  type DatabaseFiles,
   inspectDatabase,
   runCommits,
-  writeApplicationId,
 } from "./origin.ts";
 import {
   canonicalJson,
-  type DecisionBinding,
   outstandingEffect,
   parseStoredJson,
 } from "./records.ts";
+import { feedChangeOf, recordFeedChange } from "./feed-changes.ts";
 import { recoveryRows } from "./row-changes.ts";
-import { HUB_APPLICATION_ID } from "./version.ts";
 
 export interface HubRecoveryOptions {
   readonly log: HostedRecoveryLog;
@@ -120,57 +118,33 @@ export function insertPartition(db: Queries, partition: string) {
   );
 }
 
-export function encodeDecision(
-  position: SerialPosition,
-  binding?: DecisionBinding,
-) {
-  return canonicalJson({
-    ...position,
-    ...(binding === undefined ? {} : { binding }),
-    kind: "sqlite-redo-v1",
-  });
-}
-
-function decisionBinding(
-  value: unknown,
-  seq?: number,
-): DecisionBinding | undefined {
-  if (value === undefined) return undefined;
-  if (
-    typeof value !== "object" ||
-    value === null ||
-    Array.isArray(value) ||
-    !("operation" in value) ||
-    !("subject" in value) ||
-    typeof value.operation !== "string" ||
-    typeof value.subject !== "string"
-  )
-    throw new RecoveryStopped("invalid-anchor-evidence", seq);
-  return { operation: value.operation, subject: value.subject };
+export function encodeDecision(position: SerialPosition) {
+  return canonicalJson({ ...position, kind: "sqlite-redo-v1" });
 }
 
 function decodeDecision(transition: string, seq?: number) {
   const body = parseStoredJson(transition);
-  if (typeof body !== "object" || body === null || Array.isArray(body))
+  if (
+    typeof body !== "object" ||
+    !body ||
+    !("serial" in body) ||
+    !("opId" in body)
+  )
     throw new RecoveryStopped("invalid-anchor-evidence", seq);
-  const { serial, opId } = body as Record<string, unknown>;
+  const { serial, opId } = body;
   if (typeof serial !== "number" || !Number.isSafeInteger(serial) || serial < 1)
     throw new RecoveryStopped("invalid-anchor-evidence", seq);
   if (opId !== null && typeof opId !== "string")
     throw new RecoveryStopped("invalid-anchor-evidence", seq);
-  const binding = decisionBinding(
-    "binding" in body ? body.binding : undefined,
-    seq,
-  );
   let encoded: string;
   try {
-    encoded = encodeDecision({ serial, opId }, binding);
+    encoded = encodeDecision({ serial, opId });
   } catch {
     throw new RecoveryStopped("invalid-anchor-evidence", seq);
   }
   if (encoded !== transition)
     throw new RecoveryStopped("invalid-anchor-evidence", seq);
-  return { serial, opId, ...(binding === undefined ? {} : { binding }) };
+  return { serial, opId };
 }
 
 class RecoveryStopped extends Error {
@@ -584,8 +558,12 @@ function applyReplay(
   const rows = recoveryRows(sqlite);
   for (const entry of entries) {
     place.at(entry.partition, entry.seq);
-    const { binding } = decodeDecision(entry.decidedTransition, entry.seq);
-    rows.apply(entry.partition, entry.payload, binding);
+    rows.apply(entry.partition, entry.payload);
+    recordFeedChange(
+      db,
+      decodeDecision(entry.decidedTransition, entry.seq).serial,
+      feedChangeOf(rows.writes(entry.partition, entry.payload)),
+    );
     advanceHead(db, entry.partition, entry, entry.opId);
   }
   place.context = appliedEntry(db);
@@ -607,8 +585,7 @@ export interface FailureContext {
  * the rows of this database are the ones that the log expects. */
 function tryReplay(
   config: ListenerStorageConfig,
-  alone: boolean,
-  backup: boolean,
+  { foreignLog, backup }: DatabaseFiles,
   replay: Replay,
   fence: RecoveryFence,
   place: RecoveryPlace,
@@ -616,9 +593,8 @@ function tryReplay(
   const directory = mkdtempSync(`${config.databasePath}-rehearsal-`);
   const databasePath = join(directory, "hub.sqlite");
   try {
-    copyDatabase(config.databasePath, databasePath, alone);
-    if (backup) admitBackup(databasePath);
-    else writeApplicationId(databasePath, HUB_APPLICATION_ID);
+    copyDatabase(config.databasePath, databasePath, foreignLog);
+    admitAlone(databasePath, backup);
     const { sqlite, db } = connect({ ...config, databasePath });
     try {
       sqlite.run("BEGIN IMMEDIATE");
@@ -673,7 +649,7 @@ export async function rehearseRecovery(
     if (local.outdated) throw new RecoveryStopped("invalid-input");
     const replay = await readReplay(options, next, local, place, previous);
     if (replay.adopted.length + replay.entries.length)
-      tryReplay(config, files.foreignLog, files.backup, replay, next, place);
+      tryReplay(config, files, replay, next, place);
     return success(undefined);
   } catch (error) {
     diagnose(options.onFailure, error, place.of(error));
@@ -696,8 +672,7 @@ export async function recoverDatabase(
     if (files.foreignLog) {
       if (options.reason === "reconcile")
         throw new RecoveryStopped("restore-required");
-      if (files.backup) admitBackup(databasePath);
-      else admitAlone(databasePath);
+      admitAlone(databasePath, files.backup);
     }
     const connected = connect(config);
     sqlite = connected.sqlite;
@@ -732,7 +707,7 @@ export async function recoverDatabase(
         sql`UPDATE instance_root SET quarantine_until=max(quarantine_until,${until},
           COALESCE((SELECT max(consumed_ms)+1 FROM effect WHERE ${outstandingEffect}),0),
           COALESCE((SELECT max(expires_ms) FROM effect WHERE p='work'
-            AND (status='reserved' OR (invocation IS NULL AND status='escalated'))),0)) WHERE singleton=1`,
+            AND status='reserved'),0)) WHERE singleton=1`,
       );
     }
     const capture = rows.capture();
@@ -749,6 +724,7 @@ export async function recoverDatabase(
       read: drizzle(reader),
       fence,
       capture,
+      writes: rows.writes,
       run,
       anchorHeads: replay.anchorHeads,
     });

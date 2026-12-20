@@ -1,3 +1,4 @@
+import { canonicalText, NotCanonicalError } from "@jig/protocol/effect-journal";
 import { sql } from "drizzle-orm/sql";
 import { addedPartitionKind } from "../recovery-log/integrity.ts";
 import {
@@ -10,35 +11,15 @@ import {
   storedInteger,
 } from "./connection.ts";
 
-/** The operation and subject a durable decision binds, kept in its recovery
- * entry so replay can check a cross-partition change against that decision. */
-export interface DecisionBinding {
-  readonly operation: string;
-  readonly subject: string;
-}
-
-/** Encode only JSON data, sorting object keys by code unit for a stable body. */
+/** The stable text of JSON data. Anything else is the caller's mistake. */
 export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value === "boolean")
-    return JSON.stringify(value);
-  if (typeof value === "string" && value.isWellFormed())
-    return JSON.stringify(value);
-  if (typeof value === "number" && Number.isSafeInteger(value))
-    return JSON.stringify(value);
-  if (Array.isArray(value))
-    return `[${Array.from(value, canonicalJson).join(",")}]`;
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    Object.getPrototypeOf(value) === Object.prototype
-  ) {
-    const record = value as Record<string, unknown>;
-    return `{${Object.keys(record)
-      .sort((a, b) => (a < b ? -1 : Number(a > b)))
-      .map((key) => `${canonicalJson(key)}:${canonicalJson(record[key])}`)
-      .join(",")}}`;
+  try {
+    return canonicalText(value);
+  } catch (error) {
+    if (error instanceof NotCanonicalError)
+      throw new HubStorageError("invalid-input", "invalid Hub JSON value");
+    throw error;
   }
-  throw new HubStorageError("invalid-input", "invalid Hub JSON value");
 }
 
 export function parseStoredJson(body: string | undefined): unknown {
@@ -121,10 +102,30 @@ export function hostGrantMatches(
   );
 }
 
-/** Effects that still hold a restored Hub in quarantine. */
+/** An effect that its host may still settle, or never began. */
+export const OPEN_EFFECT = [
+  "reserved",
+  "possibly-started",
+  "possibly-sent",
+  "running",
+] as const;
+
+/** Why an effect waits for the owner when its host was revoked. A host states
+ * none of its own reasons this way. */
+export const HOST_REVOKED = "host-revoked";
+
+/** What the Hub keeps of an effect that a revocation escalates. */
+export const revokedEvidence = (evidence: string) =>
+  canonicalJson({
+    ...(parseStoredJson(evidence) as Readonly<Record<string, unknown>>),
+    reason: HOST_REVOKED,
+  });
+
+/** A consumed effect that nobody has settled or escalated, or whose host was
+ * revoked and whose outcome the owner has not decided. */
 export const outstandingEffect = sql.raw(
-  `p='work' AND (status IN ('possibly-started','possibly-sent','running')
-    OR (status='escalated' AND escalation_cause='host-revoked'))`,
+  `p='work' AND consumed_ms IS NOT NULL AND (status IN ('possibly-started','possibly-sent','running')
+    OR (status='escalated' AND json_extract(evidence,'$.reason')='${HOST_REVOKED}'))`,
 );
 
 export interface QuarantineState {
@@ -135,10 +136,10 @@ export interface QuarantineState {
 }
 
 /** Admissions reopen when the deadline has passed and every restored effect
- * is settled or escalated by a host. Revocation keeps the hold until an
- * administrator resolves even an unconsumed reservation. Admission stops
- * during quarantine, so earlier effects can be identified by consumption
- * before the deadline or, for reservations, expiry by the deadline. */
+ * is settled, escalated by its host or, after a revocation, decided by the
+ * owner. Nothing is consumed during a quarantine, so the
+ * consumption time tells a restored effect from one admitted after reopening.
+ * A reservation left unconsumed has expired by the deadline. */
 export function quarantineState(db: Queries, nowMs: number): QuarantineState {
   const root = first<{ quarantine_until: bigint }>(
     db,
@@ -153,7 +154,7 @@ export function quarantineState(db: Queries, nowMs: number): QuarantineState {
   const restored = first<{ found: bigint }>(
     db,
     sql`SELECT 1 AS found FROM effect
-      WHERE ${outstandingEffect} AND (consumed_ms<${until} OR (consumed_ms IS NULL AND expires_ms<=${until})) LIMIT 1`,
+      WHERE ${outstandingEffect} AND consumed_ms<${until} LIMIT 1`,
   );
   return { active: restored !== undefined, endsAtMs: null };
 }

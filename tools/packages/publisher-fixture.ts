@@ -1,0 +1,437 @@
+// Scope: what the publisher meets in its tests: a bare repository on this
+// disk, a scripted forge, an effect ledger that keeps its record in a file as
+// the host's own does, and the files an attempt left behind.
+import { strict as assert } from "node:assert";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import type {
+  EffectOutcome,
+  HandedOver,
+  PublishEffect,
+  PublisherEffects,
+} from "../../packages/dispatcher/src/publisher/effects.ts";
+import {
+  digestOf,
+  type Proposal,
+  type PublicationClaim,
+} from "../../packages/dispatcher/src/publisher/proposal.ts";
+import {
+  createPublisher,
+  type Publisher,
+  type PublisherOptions,
+  type WorkResult,
+} from "../../packages/dispatcher/src/publisher/publish.ts";
+import { parseSettings } from "../../packages/dispatcher/src/publisher/settings.ts";
+
+export const REPO = "sample/widgets";
+export const BRANCH = "jig/issue-7-1";
+export const TOKEN = "sample-forge-token";
+
+function git(cwd: string, ...args: string[]): string {
+  const result = Bun.spawnSync(["git", ...args], {
+    cwd,
+    stdout: "pipe",
+    stderr: "pipe",
+    env: {
+      PATH: process.env.PATH ?? "",
+      HOME: cwd,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_AUTHOR_NAME: "Owner",
+      GIT_AUTHOR_EMAIL: "owner@example.test",
+      GIT_COMMITTER_NAME: "Owner",
+      GIT_COMMITTER_EMAIL: "owner@example.test",
+    },
+  });
+  expectSpawnExit(result, 0, `git ${args[0]}`);
+  return result.stdout.toString();
+}
+
+/** A repository with one commit on `main`, and a clone to work in. */
+function repository(root: string) {
+  const bare = join(root, "remote", `${REPO}.git`);
+  const clone = join(root, "clone");
+  mkdirSync(bare, { recursive: true });
+  git(bare, "init", "--quiet", "--bare", "--initial-branch=main");
+  git(root, "clone", "--quiet", bare, clone);
+  git(clone, "checkout", "--quiet", "-B", "main");
+  const commit = (path: string, text: string) => {
+    writeFileSync(join(clone, path), text);
+    git(clone, "add", path);
+    git(clone, "commit", "--quiet", "-m", `Change ${path}`);
+    return git(clone, "rev-parse", "HEAD").trim();
+  };
+  const baseSha = commit("README.md", "one\n");
+  git(clone, "push", "--quiet", "origin", "main");
+  return {
+    bare,
+    baseSha,
+    commit,
+    git: (...args: string[]) => git(clone, ...args),
+    show: (...args: string[]) => git(bare, ...args).trim(),
+    branches: () =>
+      git(bare, "for-each-ref", "--format=%(refname:short)", "refs/heads")
+        .trim()
+        .split("\n"),
+  };
+}
+
+interface Pull {
+  readonly number: number;
+  readonly title: string;
+  readonly body: string;
+  readonly draft: boolean;
+  readonly head: string;
+  readonly base: string;
+}
+
+/** The three answers of GitHub that the publisher reads. */
+function scriptedForge(headOf: (branch: string) => string) {
+  const script = {
+    name: "Sample/Widgets",
+    defaultBranch: "main",
+    pulls: [] as Pull[],
+    requests: [] as { method: string; path: string; authorization: string }[],
+    /** Answer the next ones this way, before the pull request is made. */
+    failing: [] as number[],
+    /** Make the next pull request, and lose the answer. */
+    loseAnswer: false,
+  };
+  const listed = (pull: Pull) => ({
+    number: pull.number,
+    head: {
+      ref: pull.head,
+      sha: headOf(pull.head),
+      repo: { full_name: script.name },
+    },
+    base: { ref: pull.base },
+  });
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const { pathname, searchParams } = new URL(request.url);
+      script.requests.push({
+        method: request.method,
+        path: pathname,
+        authorization: request.headers.get("authorization") ?? "",
+      });
+      if (pathname === `/repos/${REPO}`)
+        return Response.json({
+          full_name: script.name,
+          default_branch: script.defaultBranch,
+        });
+      if (pathname !== `/repos/${REPO}/pulls`)
+        return Response.json({}, { status: 404 });
+      if (request.method === "GET")
+        return Response.json(
+          script.pulls
+            .filter(({ head }) => searchParams.get("head") === `sample:${head}`)
+            .map(listed),
+        );
+      const status = script.failing.shift();
+      if (status) return Response.json({}, { status });
+      const asked = (await request.json()) as Omit<Pull, "number">;
+      const pull = { ...asked, number: script.pulls.length + 41 };
+      script.pulls.push(pull);
+      if (script.loseAnswer) {
+        script.loseAnswer = false;
+        return Response.json({}, { status: 502 });
+      }
+      return Response.json(listed(pull), { status: 201 });
+    },
+  });
+  return Object.assign(script, {
+    origin: `http://127.0.0.1:${server.port}`,
+    [Symbol.asyncDispose]: () => server.stop(true),
+  });
+}
+
+/** This program ended here, as `kill -9` would end it. */
+export class Killed extends Error {}
+
+type Kind = PublishEffect["effectKind"];
+type Step = { step: "handed-over" | "applied" | "refused"; proof?: object };
+
+/** The host's ledger as far as the publisher can tell: it records that it
+ * hands an effect over, hands it over once, and looks for a lost end. */
+function ledger(file: string, observer: () => Publisher) {
+  const read = (): Record<string, Step> =>
+    existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  const script = {
+    /** The hub's next refusals, before anything is reserved. */
+    refusals: [] as string[],
+    effects: [] as PublishEffect[],
+    handOvers: [] as Kind[],
+    beforeHandOver: undefined as (() => void) | undefined,
+    killBefore: undefined as Kind | undefined,
+    killAfter: undefined as Kind | undefined,
+  };
+  const write = (kind: Kind, step: Step) => {
+    writeFileSync(file, JSON.stringify({ ...read(), [kind]: step }));
+  };
+  const perform: PublisherEffects["perform"] = async (
+    lease,
+    effect,
+    handOver,
+  ): Promise<EffectOutcome> => {
+    const { effectKind: kind } = effect;
+    const { workId, attempt } = lease;
+    const code = script.refusals.shift();
+    if (code) return { state: "not-started", code, reported: true };
+    const settle = async (): Promise<EffectOutcome> => {
+      const seen = await observer().observe({
+        request: { ...effect, workId, attempt },
+      });
+      if (!seen)
+        return {
+          state: "uncertain",
+          code: "crash-after-handoff",
+          reported: true,
+        };
+      write(kind, { step: "applied", proof: seen.applied });
+      return { state: "applied", proof: seen.applied, reported: true };
+    };
+    const known = read()[kind];
+    if (known?.step === "handed-over") return settle();
+    if (known?.proof)
+      return { state: known.step, proof: known.proof, reported: true } as {
+        state: "applied" | "refused";
+        proof: object;
+        reported: boolean;
+      };
+    script.effects.push(effect);
+    write(kind, { step: "handed-over" });
+    if (script.killBefore === kind) throw new Killed();
+    script.handOvers.push(kind);
+    script.beforeHandOver?.();
+    let ended: HandedOver;
+    try {
+      ended = await handOver();
+    } catch {
+      return settle();
+    }
+    if (script.killAfter === kind) throw new Killed();
+    const step = "applied" in ended ? "applied" : "refused";
+    const proof = "applied" in ended ? ended.applied : ended.refused;
+    write(kind, { step, proof });
+    return { state: step, proof, reported: true };
+  };
+  return Object.assign(script, {
+    perform,
+    proofOf: (kind: Kind) => read()[kind]?.proof,
+  });
+}
+
+interface Draft {
+  readonly title?: string;
+  readonly body?: string;
+}
+
+export interface Changes {
+  readonly settings?: object;
+  readonly forge?: PublisherOptions["settings"]["forge"];
+  readonly report?: PublisherOptions["report"];
+}
+
+/** One host with one attempt that has ended its work. */
+export function publisherScratch() {
+  const root = mkdtempSync(join(tmpdir(), "jig-publisher-"));
+  const remote = repository(root);
+  const forge = scriptedForge((branch) => remote.show("rev-parse", branch));
+  const state = join(root, "state");
+  const files = join(root, "files");
+  mkdirSync(files);
+  const tokenFile = join(root, "token");
+  writeFileSync(tokenFile, `${TOKEN}\n`, { mode: 0o600 });
+  let nowMs = 1_800_000_000_000;
+  let publisher: Publisher | undefined;
+  const effects = ledger(join(root, "ledger.json"), () => {
+    assert(publisher);
+    return publisher;
+  });
+  const reports: WorkResult[] = [];
+  const stop = new AbortController();
+  const claim: PublicationClaim = {
+    workId: "issue:github.com:12345:7",
+    attempt: 1,
+    leaseId: "9".repeat(32),
+    evidenceRevision: 1,
+    authorityGeneration: 1,
+    repo: REPO,
+    baseSha: remote.baseSha,
+  };
+
+  /** The harness's report of these files, each measured. */
+  function propose(patch: string, draft: Draft = {}): Proposal {
+    const text = JSON.stringify({
+      title: "Say two",
+      body: "It says two now.",
+      draft: true,
+      ...draft,
+    });
+    const measured = (
+      kind: "patch" | "pr-draft",
+      name: string,
+      text: string,
+    ) => {
+      writeFileSync(join(files, name), text);
+      return {
+        artifactId: name,
+        kind,
+        relativePath: name,
+        digest: digestOf(text),
+        sizeBytes: Buffer.byteLength(text),
+      };
+    };
+    return {
+      workId: claim.workId,
+      attempt: claim.attempt,
+      evidenceRevision: claim.evidenceRevision,
+      proposedBranch: "main",
+      patchDigest: digestOf(patch),
+      artifacts: [
+        measured("patch", "change.patch", patch),
+        measured("pr-draft", "pull-request.json", text),
+      ],
+      usage: {
+        inputTokens: 10,
+        outputTokens: 20,
+        tokenBreakdown: [
+          {
+            provider: "anthropic",
+            model: "sample-model",
+            inputTokens: 10,
+            outputTokens: 20,
+            startedAtMs: 1,
+            endedAtMs: 2,
+          },
+        ],
+      },
+      summary: "Changed one line",
+    };
+  }
+
+  /** The forge's two halves stand in for one server here: HTTP and a disk. */
+  const settings = (changed: object = {}) => ({
+    ...parseSettings(
+      JSON.stringify({
+        repositories: [REPO],
+        tokenFile,
+        committer: { name: "Jig", email: "jig@example.test" },
+        ...changed,
+      }),
+    ),
+    forge: { api: forge.origin, git: `file://${join(root, "remote")}` },
+  });
+
+  /** What runs whenever the publisher waits. */
+  let waits: (count: number) => void = () => undefined;
+  let count = 0;
+
+  return {
+    root,
+    remote,
+    forge,
+    state,
+    files,
+    tokenFile,
+    effects,
+    reports,
+    stop,
+    claim,
+    settings,
+    propose,
+    /** The attempt changed `README.md` from one line to another. */
+    patch: () => {
+      writeFileSync(join(root, "clone", "README.md"), "two\n");
+      const patch = remote.git("diff");
+      remote.git("checkout", "--quiet", "--", "README.md");
+      return patch;
+    },
+    onWait(run: (count: number) => void) {
+      waits = run;
+      count = 0;
+    },
+    /** The publisher of a program that just started. */
+    start({ settings: changed, forge, report }: Changes = {}) {
+      publisher = createPublisher({
+        instanceId: "hub",
+        directory: join(state, "publisher"),
+        settings: { ...settings(changed), ...(forge ? { forge } : {}) },
+        effects,
+        report:
+          report ??
+          ((result) => {
+            reports.push(result);
+            return Promise.resolve();
+          }),
+        now: () => nowMs,
+        sleep: (ms) => {
+          nowMs += ms;
+          count += 1;
+          assert(count < 200, "The publisher waits for ever");
+          waits(count);
+          return Promise.resolve();
+        },
+      });
+      return publisher;
+    },
+    request(proposal: Proposal, changed: Partial<PublicationClaim> = {}) {
+      const { workId, attempt, leaseId, evidenceRevision } = claim;
+      return {
+        claim: { ...claim, ...changed },
+        proposal,
+        files,
+        lease: () => ({
+          workId,
+          attempt,
+          leaseId,
+          grantRevision: 1,
+          evidenceRevision,
+        }),
+        signal: stop.signal,
+      };
+    },
+    /** Run the installed program's own source with these arguments. */
+    cli(...args: string[]) {
+      const result = Bun.spawnSync(
+        [
+          process.execPath,
+          join(import.meta.dir, "../../packages/dispatcher/src/main.ts"),
+          ...args,
+          "--state",
+          state,
+        ],
+        { cwd: root, stdout: "pipe", stderr: "pipe" },
+      );
+      return {
+        exitCode: result.exitCode,
+        stdout: result.stdout.toString(),
+        stderr: result.stderr.toString(),
+      };
+    },
+    /** The attempt's directory is cleaned up, and time passes. */
+    cleanUp() {
+      rmSync(files, { recursive: true });
+      nowMs += 60_000;
+    },
+    openToken: () => chmodSync(tokenFile, 0o644),
+    async [Symbol.asyncDispose]() {
+      await forge[Symbol.asyncDispose]();
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+
+export type PublisherScratch = ReturnType<typeof publisherScratch>;

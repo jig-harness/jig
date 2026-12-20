@@ -22,10 +22,8 @@ const SCRIPT = join(SCRIPTS, "triage-thread.ts");
 const DRIVE_STATE = join(SCRIPTS, "drive-state.ts");
 const REPLY_TO_THREAD = join(
   SCRIPTS,
-  "..",
-  "..",
-  "resolve-review-comments",
-  "scripts",
+  "../../../..",
+  "packages/harness/src/skills/resolve-review-comments",
   "reply-to-thread.ts",
 );
 

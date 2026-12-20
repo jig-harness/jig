@@ -1,6 +1,7 @@
 /**
  * Layer-1 in-process runners for leaf thread/summary enumerators and thread
- * mutations (`resolve-review-comments` scripts + `summary-findings.ts`).
+ * mutations (what the `resolve-review-comments` scripts of those names run,
+ * from `shared/review-threads/`, + `summary-findings.ts`).
  * Kept separate from higher-level `drive-pr` entry scripts to keep the module
  * dependency graph strictly acyclic.
  */
@@ -12,16 +13,13 @@ import {
 import type { RunResult } from "../../../../shared/drive/proc.ts";
 
 const SCRIPTS_DIR = resolve(join(import.meta.dir, ".."));
-const RRC_SCRIPTS_DIR = resolve(
-  join(import.meta.dir, "..", "..", "..", "resolve-review-comments", "scripts"),
-);
 
 export function runResolveThread(
   args: string[],
   opts?: InProcessScriptOptions,
 ): Promise<RunResult> {
   return runScriptInProcess(
-    join(RRC_SCRIPTS_DIR, "resolve-thread.ts"),
+    null,
     async () =>
       (await import("../../../../shared/review-threads/resolve-thread.ts"))
         .executeResolveThread,
@@ -35,7 +33,7 @@ export function runUnresolveThread(
   opts?: InProcessScriptOptions,
 ): Promise<RunResult> {
   return runScriptInProcess(
-    join(RRC_SCRIPTS_DIR, "unresolve-thread.ts"),
+    null,
     async () =>
       (await import("../../../../shared/review-threads/unresolve-thread.ts"))
         .executeUnresolveThread,
@@ -49,7 +47,7 @@ export function runListUnresolvedThreads(
   opts?: InProcessScriptOptions,
 ): Promise<RunResult> {
   return runScriptInProcess(
-    join(RRC_SCRIPTS_DIR, "list-unresolved-threads.ts"),
+    null,
     async () =>
       (
         await import(

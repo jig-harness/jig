@@ -30,7 +30,7 @@ retention. Neither a read nor replay of an outcome confers new authority.
 | `OP-ID-06` | `host.hello` | S | Active or matching previous boot and package set | Directory retire prior boot and enqueue advance → local access and anchor genesis |
 | `OP-ID-07` | `credential.refresh` | K | Active credential, boot, grace and grant | Directory stage one hashed replacement and sealed outcome, retire predecessor on use |
 | `OP-ID-08` | `host.leave` | S | Signing identity and prior revocation | Directory leave tombstone, `revocation` and `audit` family events and propagation |
-| `OP-ID-09` | `admin.revoke` | S | Admin and host, viewer or token grant | Directory revoke, `revocation` and `audit` family events, block, invalidate tokens and propagate. Each host revocation also escalates its open work effects in the same log entry, retaining locks and recording the cause |
+| `OP-ID-09` | `admin.revoke` | S | Admin and host, viewer or token grant | Directory revoke, `revocation` and `audit` family events, block, invalidate tokens and propagate. For a host, also escalate its open work effects in the same entry, keeping their targets |
 | `OP-ID-10` | `policy.sync` | K | Current owner lease, boot and repository policy | Repository policy event, evidence and invalidation under owner fence |
 | `OP-ID-11` | `mode.verify` | R | Protected external mode registry | Verify pinned instance and generation before action |
 | `OP-ID-12` | `health.check` | R | Scoped job, breaker, quarantine and freshness state | Return scrubbed health including held scopes and recovery |
@@ -100,7 +100,7 @@ retention. Neither a read nor replay of an outcome confers new authority.
 | `OP-EFF-02` | `effect.consume` | A | Pending invocation, live reservation and proposal | Work consume, anchor progress, possible start or send and retained locks |
 | `OP-EFF-03` | `effect.status` | R | Scoped reservation or caller reserve key | Return status only |
 | `OP-EFF-04` | `effect.reconcile` | K | Invocation and proof against retained anchor or runtime | Work settlement or running state, anchor update, unlock only on proof |
-| `OP-EFF-04` | `admin.effect.resolve @ admin-cli` | K | Local administrator, escalation, and either a matching invocation or an unconsumed reservation with both exclusion proofs | Work operator settlement and audit, release only on authoritative resolution |
+| `OP-EFF-04` | `admin.effect.resolve @ admin-cli` | K | Local administrator, escalation and proof bound to the invocation, or to a reservation never consumed | Work operator settlement and audit, release only on authoritative resolution |
 | `OP-EFF-05` | `merge.delegate` | A | Certified head, policy and current merge evidence | Work admission → local journal and merge once → verified settlement or escalation |
 | `OP-EFF-06` | `authority.transfer` | S | Drained authority and old generation | External conditional generation advance → local verified binding |
 | `OP-EFF-07` | `grant.propagate` | S | Grant revision and destination progress | Directory closure or approval → local revision and leases → directory confirmation |

@@ -50,7 +50,10 @@ function effectValid(
   const consumed = state !== "reserved" && state !== "abandoned";
   const launchOnly = ["possibly-started", "running", "settled"].includes(state);
   const publishOnly = ["possibly-sent", "confirmed-applied"].includes(state);
-  if ((invocation !== null) !== consumed) return false;
+  // A revocation can give the owner a reservation that nobody consumed.
+  const unconsumed =
+    !consumed || state === "escalated" || state === "operator-resolved";
+  if (invocation === null ? !unconsumed : !consumed) return false;
   return kind === "launch" ? !publishOnly : !launchOnly;
 }
 
@@ -101,7 +104,7 @@ function checkEffectBounds(insert: ReturnType<Database["prepare"]>): void {
 
 function checkEffectRows(db: Database, defs: EffectDefs): void {
   const insert = db.prepare(`INSERT INTO effect VALUES
-    ('work','r','w5',1,?1,?2,'{}','digest',999,?3,'{}',?4,NULL)`);
+    ('work','r','w5',1,?1,?2,'{}','digest',999,?3,'{}',?4)`);
   const states =
     defs.effectStatusReply.properties.payload.properties.state.enum;
   for (const kind of defs.effectKind.enum)
@@ -114,7 +117,7 @@ function checkEffectRows(db: Database, defs: EffectDefs): void {
 
 function checkConsumeTime(db: Database): void {
   const consume = db.prepare(`INSERT INTO effect VALUES
-    ('work',?,'w5',1,?,'git.push','{}','digest',999,'possibly-sent','{}',5,NULL)`);
+    ('work',?,'w5',1,?,'git.push','{}','digest',999,'possibly-sent','{}',5)`);
   assert.throws(() => consume.run("r", ""), /CHECK constraint/);
   consume.run("r", "b".repeat(32));
   assert.throws(

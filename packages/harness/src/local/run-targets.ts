@@ -12,10 +12,11 @@ import {
   mappedClone,
   readConfiguration,
 } from "./configured.ts";
-import { namedBy } from "./arguments.ts";
+import { type Named, namedBy } from "./arguments.ts";
 import {
   distinct,
   forgeRemotes,
+  type Git,
   hostsOf,
   type Remote,
   workingTrees,
@@ -24,18 +25,22 @@ import { settingsProblem } from "./tool-settings.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-interface Asked {
+/** A checkout and the environment work in it runs with. */
+interface Checkout {
   readonly git: string;
-  readonly settings: (typeof TOOLS)[keyof typeof TOOLS]["settings"];
-  readonly workflow: WorkflowName;
-  readonly args: readonly string[];
   readonly cwd: string;
   readonly env: Env;
 }
 
+interface Asked extends Checkout {
+  readonly settings: (typeof TOOLS)[keyof typeof TOOLS]["settings"];
+  readonly workflow: WorkflowName;
+  readonly args: readonly string[];
+}
+
 /** What the checkout at `root` reads from and publishes to, with what its configuration names. */
 function targetsAt(
-  git: string,
+  git: Git,
   root: string,
   env: Env,
 ): Outcome<readonly Remote[]> {
@@ -73,19 +78,30 @@ export interface RunTargets {
 }
 
 /** Every target of the run, each once, or the refusal for one nothing can prove. */
-export function runTargets({
-  git,
+export const runTargets = ({
   settings,
   workflow,
   args,
-  cwd,
-  env,
-}: Asked): Outcome<RunTargets> {
+  ...checkout
+}: Asked): Outcome<RunTargets> =>
+  checkoutTargets(
+    checkout,
+    (own) => namedBy(workflow, args, own, hostsOf(own)),
+    settings,
+  );
+
+/** Every repository work in the checkout writes to, with those `naming` adds to its own; `settings` are the files that could lead an agent tool elsewhere. */
+export function checkoutTargets(
+  { git: program, cwd, env }: Checkout,
+  naming: (own: readonly Remote[]) => Outcome<Named>,
+  settings?: Asked["settings"],
+): Outcome<RunTargets> {
+  const git: Git = { program, env };
   const own = forgeRemotes(git, cwd);
   if (!own.ok) return own;
   // The skills work on the repository this names, which a variable can move.
   const root = consumerRoot(cwd, env);
-  const named = namedBy(workflow, args, own.value, hostsOf(own.value));
+  const named = naming(own.value);
   if (!named.ok) return named;
   const clones = clonesOf(named.value.targets, root, env);
   if (!clones.ok) return clones;

@@ -1,6 +1,9 @@
+// Scope: what a revocation does with the effects its host left open, up to the
+// owner's decision on each, also across a restore.
 import { copyFileSync, rmSync } from "node:fs";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { effectCommands } from "../../packages/hub/src/program/effect-commands.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
 import { observation } from "../design/hub-storage-fixture.ts";
 import { reserveLaunch } from "./hub-enrollment-effects.ts";
@@ -10,129 +13,162 @@ import {
   openHub,
 } from "./hub-enrollment-fixture.ts";
 
-test("revoking a missing host keeps its restored effects locked for the administrator", async () => {
-  using scratch = enrollmentScratch();
-  await using hub = await openHub(scratch, "hub");
-  const {
-    hostId,
-    incarnation: boot,
-    grantRevision,
-  } = await openHost(scratch, hub).join();
-  await hub.hub.addPartition(trackerPartition(observation.sourceInstanceId));
-  const reserve = (id: string) =>
-    reserveLaunch(
-      hub.hub,
-      { hostId, boot, grantRevision },
-      scratch.clock.now(),
-      id,
-    );
-  const started = await reserve("started");
-  expect(await hub.hub.consumeEffect(started)).toMatchObject({ ok: true });
-  const reserved = await reserve("reserved");
-  await hub.restart(0, "restore");
-  scratch.advance(360_001);
-  expect(hub.hub.quarantine().active).toBe(true);
-  const image = `${hub.config.databasePath}.backup`;
-  {
-    using db = new Database(hub.config.databasePath);
-    db.query("VACUUM INTO ?").run(image);
-  }
-  await hub.admin.revokeHost({ hostId, actor: "operator" });
-  expect(
-    [started, reserved].map(
-      ({ reservationId }) => hub.hub.effectStatus(reservationId)?.state,
-    ),
-  ).toEqual(["escalated", "escalated"]);
-  expect(hub.hub.quarantine().active).toBe(true);
-  // Restore from before the decision. Only the recovery log has the revocation.
-  await hub.restart(0, "restore", () => {
-    for (const suffix of ["", "-wal", "-shm"])
-      rmSync(hub.config.databasePath + suffix, { force: true });
-    copyFileSync(image, hub.config.databasePath);
-  });
-  scratch.advance(360_001);
-  expect(hub.hub.quarantine().active).toBe(true);
-  using db = new Database(hub.config.databasePath);
-  const locks = () =>
-    db
-      .query(
-        "SELECT reservation FROM exclusive_target WHERE reservation IS NOT NULL",
-      )
-      .values()
-      .flat();
-  expect(locks().sort()).toEqual(
-    [started.reservationId, reserved.reservationId].sort(),
-  );
-  expect(hub.admin.escalatedEffects()).toHaveLength(2);
-  const resolution = {
-    operatorId: "operator",
-    decision: "absent",
-    reason: "host revoked",
-    externalCheckSummary: "checked runtime",
-    senderExclusionProof: "host fenced",
-    destinationExclusionProof: "runtime closed",
-  } as const;
-  for (const [index, effect] of [started, reserved].entries()) {
-    const invocationId = effect === started ? effect.invocationId : null;
-    const { reservationId } = effect;
-    expect(hub.admin.escalatedEffects()).toContainEqual(
-      expect.objectContaining({
-        reservationId,
-        invocationId,
-        hostId,
-        cause: "host-revoked",
-      }),
-    );
-    expect(hub.hub.quarantine().active).toBe(true);
-    await hub.admin.resolveEffect({
-      ...resolution,
-      reservationId,
-      ...(invocationId ? { invocationId } : {}),
-    });
-    expect(locks()).toEqual(
-      [started, reserved]
-        .slice(index + 1)
-        .map(({ reservationId }) => reservationId),
-    );
-  }
-  expect(locks()).toEqual([]);
-  expect(hub.hub.quarantine().active).toBe(false);
-  expect(hub.admin.escalatedEffects()).toEqual([]);
-});
-
-test("a repeated admin revoke escalates a reservation left open by a leave, across restore", async () => {
-  using scratch = enrollmentScratch();
-  await using hub = await openHub(scratch, "hub");
+/** A Hub and its host, with what the owner does on the server. */
+async function enrolled() {
+  const scratch = enrollmentScratch();
+  const hub = await openHub(scratch, "hub");
   const host = openHost(scratch, hub);
   const { hostId, incarnation: boot, grantRevision } = await host.join();
   await hub.hub.addPartition(trackerPartition(observation.sourceInstanceId));
-  const { reservationId } = await reserveLaunch(
-    hub.hub,
-    { hostId, boot, grantRevision },
-    scratch.clock.now(),
-    "reserved",
-  );
   const image = `${hub.config.databasePath}.backup`;
-  {
-    using db = new Database(hub.config.databasePath);
-    db.query("VACUUM INTO ?").run(image);
-  }
-  // A host's leave records a revocation and leaves its unused reservation open.
-  await host.leave("operator-leave");
-  expect(hub.hub.effectStatus(reservationId)?.state).toBe("reserved");
-  // Repeating the revocation as the administrator escalates the reservation.
-  expect(
-    await hub.admin.revokeHost({ hostId, actor: "operator" }),
-  ).toMatchObject({ hostId, alreadyRevoked: true });
-  expect(hub.hub.effectStatus(reservationId)?.state).toBe("escalated");
-  // The history replays over a backup taken before the leave.
-  await hub.restart(0, "restore", () => {
-    for (const suffix of ["", "-wal", "-shm"])
-      rmSync(hub.config.databasePath + suffix, { force: true });
-    copyFileSync(image, hub.config.databasePath);
-  });
-  expect(hub.hub.effectStatus(reservationId)?.state).toBe("escalated");
-  expect(hub.admin.escalatedEffects()).toMatchObject([
-    { reservationId, invocationId: null, hostId, cause: "host-revoked" },
+  return {
+    scratch,
+    hub,
+    host,
+    hostId,
+    reserve: (id: string) =>
+      reserveLaunch(
+        hub.hub,
+        { hostId, boot, grantRevision },
+        scratch.clock.now(),
+        id,
+      ),
+    state: (reservationId: string) =>
+      hub.hub.effectStatus(reservationId)?.state,
+    revoke: () => hub.admin.revokeHost({ hostId, actor: "owner" }),
+    resolve: (input: Record<string, unknown> = {}) =>
+      effectCommands["resolve-effect"](hub.admin, { actor: "owner", ...input }),
+    /** The effects that still hold a target. */
+    holding() {
+      using db = new Database(hub.config.databasePath, { readonly: true });
+      return db
+        .query(
+          "SELECT DISTINCT reservation FROM exclusive_target WHERE reservation IS NOT NULL",
+        )
+        .values()
+        .flat();
+    },
+    copy() {
+      using db = new Database(hub.config.databasePath);
+      db.query("VACUUM INTO ?").run(image);
+    },
+    /** Put the copy back, so only the recovery log has what followed it. */
+    restoreCopy: () =>
+      hub.restart(0, "restore", () => {
+        for (const suffix of ["", "-wal", "-shm"])
+          rmSync(hub.config.databasePath + suffix, { force: true });
+        copyFileSync(image, hub.config.databasePath);
+      }),
+    async [Symbol.asyncDispose]() {
+      await hub[Symbol.asyncDispose]();
+      scratch[Symbol.dispose]();
+    },
+  };
+}
+
+const GONE = {
+  notApplied: true,
+  checked: "The machine is switched off.",
+  sender: "Nothing on it can run.",
+  destination: "No process of the launch is left.",
+};
+
+test("the owner decides what a host left that never returns, and only that reopens a restored Hub", async () => {
+  await using on = await enrolled();
+  const { hub, scratch } = on;
+  const started = await on.reserve("started");
+  expect(await hub.hub.consumeEffect(started)).toMatchObject({ ok: true });
+  const reserved = await on.reserve("reserved");
+  const both = [started.reservationId, reserved.reservationId];
+  await hub.restart(0, "restore");
+  scratch.advance(360_001);
+  expect(hub.hub.quarantine().active).toBe(true);
+  on.copy();
+
+  expect(await on.revoke()).toMatchObject({ alreadyRevoked: false });
+  expect(both.map(on.state)).toEqual(["escalated", "escalated"]);
+  await on.restoreCopy();
+  scratch.advance(360_001);
+  expect(both.map(on.state)).toEqual(["escalated", "escalated"]);
+  expect(on.holding().sort()).toEqual([...both].sort());
+  expect(hub.hub.quarantine().active).toBe(true);
+  const waiting = { hostRevoked: true, reason: "host-revoked" };
+  const shown = await on.resolve();
+  expect(shown).toHaveLength(2);
+  expect(shown).toContainEqual(
+    expect.objectContaining({
+      ...waiting,
+      reservationId: started.reservationId,
+      invocationId: started.invocationId,
+    }),
+  );
+  expect(shown).toContainEqual(
+    expect.objectContaining({
+      ...waiting,
+      reservationId: reserved.reservationId,
+      invocationId: null,
+    }),
+  );
+
+  for (const reservationId of both)
+    await expect(
+      on.resolve({ reservationId, applied: "7", checked: "It ran." }),
+    ).rejects.toThrow(/not applied/);
+  await on.resolve({ reservationId: started.reservationId, ...GONE });
+  expect(on.holding()).toEqual([reserved.reservationId]);
+  // Nothing of a reservation that the Hub never admitted can have happened.
+  expect(hub.hub.quarantine().active).toBe(false);
+  await on.resolve({ reservationId: reserved.reservationId, ...GONE });
+  expect(on.holding()).toEqual([]);
+  expect(await on.resolve()).toEqual([]);
+  expect(both.map(on.state)).toEqual([
+    "operator-resolved",
+    "operator-resolved",
   ]);
+});
+
+test("revoking a host again escalates what it left open, across a restore", async () => {
+  await using on = await enrolled();
+  const { reservationId } = await on.reserve("reserved");
+  on.copy();
+  // A host that leaves hands nothing over by itself.
+  await on.host.leave("operator-leave");
+  expect(on.state(reservationId)).toBe("reserved");
+  for (const _ of [1, 2]) {
+    expect(await on.revoke()).toMatchObject({ alreadyRevoked: true });
+    expect(on.state(reservationId)).toBe("escalated");
+  }
+  await on.restoreCopy();
+  expect(on.state(reservationId)).toBe("escalated");
+  expect(on.holding()).toEqual([reservationId]);
+});
+
+test("a launch that its host escalated waits for that host until it is revoked", async () => {
+  await using on = await enrolled();
+  const launch = await on.reserve("started");
+  const { reservationId } = launch;
+  expect(await on.hub.hub.consumeEffect(launch)).toMatchObject({ ok: true });
+  expect(
+    await on.hub.hub.escalateEffect({ ...launch, id: "escalate" }),
+  ).toMatchObject({ ok: true });
+  await expect(on.resolve({ reservationId, ...GONE })).rejects.toThrow(
+    /only its host can prove/,
+  );
+  // Neither does the storage take it from another caller.
+  const { checked, sender, destination } = GONE;
+  expect(
+    await on.hub.hub.resolveEffect({
+      decision: "absent",
+      reservationId,
+      invocationId: launch.invocationId,
+      operatorId: "owner",
+      externalCheckSummary: checked,
+      senderExclusionProof: sender,
+      destinationExclusionProof: destination,
+    }),
+  ).toMatchObject({ ok: false, code: "reconciliation-proof-invalid" });
+  await on.revoke();
+  expect(await on.resolve({ reservationId, ...GONE })).toMatchObject({
+    state: "operator-resolved",
+  });
 });

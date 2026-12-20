@@ -2,8 +2,9 @@ import type { Database } from "bun:sqlite";
 import { HubStorageError } from "./connection.ts";
 import {
   canonicalJson,
-  type DecisionBinding,
+  OPEN_EFFECT,
   parseStoredJson,
+  revokedEvidence,
 } from "./records.ts";
 
 // Version 1 of the SQLite redo format covers the durable tables written by
@@ -26,6 +27,7 @@ const tables = [
   "invalidation",
   "work_input",
   "observation",
+  "token_line",
   "source_item",
   "item_edge",
   "item_facet",
@@ -45,6 +47,16 @@ interface RowChange {
   readonly table_name: string;
   readonly before_row: string | null;
   readonly after_row: string | null;
+}
+
+/** A stored row by column name. */
+export type StoredCells = Readonly<Record<string, Cell>>;
+
+/** One row a decision wrote, as it was before and after. */
+export interface RowWrite {
+  readonly table: string;
+  readonly before: StoredCells | null;
+  readonly after: StoredCells | null;
 }
 
 interface Column {
@@ -104,55 +116,41 @@ export function recoveryRows(sqlite: Database) {
     ]),
   );
 
-  // A directory revocation can only escalate an open effect held by the
-  // revoked host, and only under the admin.revoke decision bound to it.
-  // Check the same narrow exception on capture and on replay, after the
-  // revocation rows, without permitting a target or proof rewrite.
-  function revocation(
+  const revokedHolder = sqlite.query<unknown, Cell[]>(
+    `SELECT 1 FROM attempt AS a JOIN access_revision AS g
+      ON g.p='directory' AND g.subject=a.host_id AND g.enabled=0
+      WHERE a.p='work' AND a.work_id=? AND a.attempt_no=?`,
+  );
+
+  /** The one write of a directory entry to another partition: a revocation
+   * escalates an open effect of a revoked host and changes nothing else. */
+  function escalates(
     columns: readonly Column[],
-    before: Cell[],
-    after: Cell[],
-    binding: DecisionBinding | undefined,
-  ) {
-    if (binding?.operation !== "admin.revoke") return false;
+    before: Cell[] | null,
+    after: Cell[] | null,
+  ): boolean {
+    if (!before || !after) return false;
     const old = Object.fromEntries(
-      columns.map(({ name }, i) => [name, before[i]]),
+      columns.map(({ name }, at) => [name, before[at] ?? null]),
     );
+    const { p, status, evidence, work_id, attempt_no } = old;
     if (
-      old.p !== "work" ||
-      old.escalation_cause !== null ||
-      !["reserved", "possibly-started", "possibly-sent", "running"].includes(
-        String(old.status),
-      )
+      p !== "work" ||
+      !OPEN_EFFECT.some((open) => open === status) ||
+      typeof evidence !== "string" ||
+      !revokedHolder.get(work_id ?? null, attempt_no ?? null)
     )
       return false;
-    const owner = sqlite
-      .query<{ found: number }, Cell[]>(`
-      SELECT 1 AS found
-      FROM attempt a JOIN access_revision g ON g.subject=a.host_id AND g.p='directory'
-      JOIN event_record r ON r.p=g.p AND r.family='revocation' AND r.entity=g.subject AND r.revision=g.grant_rev
-      WHERE a.p='work' AND a.work_id=? AND a.attempt_no=? AND a.host_id=? AND g.enabled=0`)
-      .get(old.work_id ?? null, old.attempt_no ?? null, binding.subject);
-    return (
-      owner !== null &&
-      columns.every(
-        ({ name }, i) =>
-          after[i] ===
-          (name === "status"
-            ? "escalated"
-            : name === "escalation_cause"
-              ? "host-revoked"
-              : before[i]),
-      )
-    );
+    const escalated: StoredCells = {
+      ...old,
+      status: "escalated",
+      evidence: revokedEvidence(evidence),
+    };
+    return columns.every(({ name }, at) => after[at] === escalated[name]);
   }
 
-  /** Check a change against the partition and row its entry may touch. */
-  function decode(
-    partition: string,
-    change: RowChange,
-    binding: DecisionBinding | undefined,
-  ) {
+  /** Check a change against the one partition and row its entry may touch. */
+  function decode(partition: string, change: RowChange) {
     const columns = schemas.get(change.table_name);
     if (!columns?.some(({ pk }) => pk > 0n)) invalidChange();
     const before = row(change.before_row, columns);
@@ -165,9 +163,7 @@ export function recoveryRows(sqlite: Database) {
       !(
         partition === "directory" &&
         change.table_name === "effect" &&
-        before &&
-        after &&
-        revocation(columns, before, after, binding)
+        escalates(columns, before, after)
       )
     )
       invalidChange();
@@ -185,12 +181,8 @@ export function recoveryRows(sqlite: Database) {
     return { columns, before, after, key };
   }
 
-  function apply(
-    partition: string,
-    change: RowChange,
-    binding: DecisionBinding | undefined,
-  ) {
-    const { columns, before, after, key } = decode(partition, change, binding);
+  function apply(partition: string, change: RowChange) {
+    const { columns, before, after, key } = decode(partition, change);
     const table = quote(change.table_name);
     const where = key.map(({ name }) => `${quote(name)}=?`).join(" AND ");
     const args = key.map(({ value }) => value);
@@ -217,24 +209,38 @@ export function recoveryRows(sqlite: Database) {
       invalidChange();
   }
 
+  function decodeAll(payload: Uint8Array): readonly RowChange[] {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(payload);
+    const changes = parseStoredJson(text);
+    if (
+      !Array.isArray(changes) ||
+      !changes.length ||
+      canonicalJson(changes) !== text ||
+      !changes.every(isRowChange)
+    )
+      invalidChange();
+    return changes;
+  }
+
   return {
-    apply(
-      partition: string,
-      payload: Uint8Array,
-      binding: DecisionBinding | undefined,
-    ) {
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(payload);
-      const changes = parseStoredJson(text);
-      if (
-        !Array.isArray(changes) ||
-        !changes.length ||
-        canonicalJson(changes) !== text
-      )
-        invalidChange();
-      for (const change of changes) {
-        if (!isRowChange(change)) invalidChange();
-        apply(partition, change, binding);
-      }
+    apply(partition: string, payload: Uint8Array) {
+      for (const change of decodeAll(payload)) apply(partition, change);
+    },
+    /** The rows an entry of this partition writes. */
+    writes(partition: string, payload: Uint8Array): readonly RowWrite[] {
+      return decodeAll(payload).map((change) => {
+        const { columns, before, after } = decode(partition, change);
+        const named = (cells: Cell[] | null) =>
+          cells &&
+          Object.fromEntries(
+            columns.map(({ name }, at) => [name, cells[at] ?? null]),
+          );
+        return {
+          table: change.table_name,
+          before: named(before),
+          after: named(after),
+        };
+      });
     },
     capture() {
       sqlite.exec(
@@ -260,7 +266,7 @@ export function recoveryRows(sqlite: Database) {
       function count() {
         return total.get()?.count ?? 0n;
       }
-      return (partition: string, binding?: DecisionBinding) => {
+      return (partition: string) => {
         sqlite.run("DELETE FROM recovery_changes");
         const before = count();
         return () => {
@@ -274,7 +280,7 @@ export function recoveryRows(sqlite: Database) {
             count() - before !== BigInt(changes.length) * 2n
           )
             invalidChange();
-          for (const change of changes) decode(partition, change, binding);
+          for (const change of changes) decode(partition, change);
           return new TextEncoder().encode(canonicalJson(changes));
         };
       };

@@ -1286,6 +1286,12 @@ After `launch-exited`, durable proposal recording, and settled `git.push` of `ji
     "appliedProof": {
       "kind": "forge-write-applied",
       "forgeRecordId": "pr:acme/app/410",
+      "pullRequest": {
+        "repo": "acme/app",
+        "baseBranch": "main",
+        "headBranch": "jig/jig-410-cache-metrics",
+        "headCommitSha": "4141414141414141414141414141414141414141"
+      },
       "observedAtMs": 1765902110000
     }
   }

@@ -10,7 +10,10 @@
 // new skill picks its group before it lands.
 //
 // A module used by several groups lives under `plugin/shared/`; a module used
-// by one group lives in that group's own `scripts/`. There is no allow list.
+// by one group lives in that group's own `scripts/`. A skill whose scripts
+// moved into the standalone harness is judged the same at
+// `packages/harness/src/skills/<skill>/`; the files beside those directories
+// join every skill's scripts into one command and belong to no group. There is no allow list.
 // The retiring group (`steward`, `capacity`) neither imports nor is
 // imported by the others, so deleting it later touches nothing else.
 //
@@ -76,8 +79,10 @@ const DIRECTORY_GROUPS: ReadonlyArray<readonly [string, string]> = [
   ["packages/harness/src/budget/", "gc"],
 ];
 
-const SKILL_SCRIPTS = /^plugin\/skills\/([^/]+)\/scripts\//;
-const SKILL_FILE = /^plugin\/skills\/([^/]+)\//;
+/** A skill's scripts: in the plugin, or in the harness once they have moved there. */
+const SKILL_SCRIPTS =
+  /^(?:plugin\/skills\/([^/]+)\/scripts|packages\/harness\/src\/skills\/([^/]+))\//;
+const SKILL_FILE = /^(?:plugin|packages\/harness\/src)\/skills\/([^/]+)\//;
 
 const GROUP_OF_SKILL = new Map(
   Object.entries(SKILL_GROUPS).flatMap(([group, skills]) =>
@@ -92,7 +97,8 @@ function byCodeUnit(a: string, b: string): number {
 
 /** The skill whose `scripts/` holds `path`, or `null`. */
 function skillScriptsOf(path: string): string | null {
-  return SKILL_SCRIPTS.exec(path)?.[1] ?? null;
+  const match = SKILL_SCRIPTS.exec(path);
+  return match?.[1] ?? match?.[2] ?? null;
 }
 
 /** The skill whose tree holds `path`, or `null`. */

@@ -1,4 +1,4 @@
 ### Fixed
 
-- Revoking a Hub host now sends its outstanding effects to the administrator for resolution. The Hub keeps their targets locked until the administrator checks the outcome, even if the host never returns.
-- The restore command now upgrades a marked backup written under an earlier Hub schema before replaying the recovery log.
+- Revoking a host on the Hub now hands its open effects to the owner, who decides each one with `resolve-effect`, also a launch. Until then their targets stay held. A host that never returns no longer blocks its work or a restore.
+- The Hub's `restore` command upgrades a backup that an earlier version of the Hub wrote.

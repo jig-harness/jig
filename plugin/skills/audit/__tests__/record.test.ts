@@ -798,7 +798,7 @@ describe("records run against the repository they audit", () => {
       .flatMap((x) => x.criteria)
       .map((c, i) =>
         i === 0
-          ? `  ${c.key}: { score: convention, evidence: "AGENTS.md/CLAUDE.md; Bun.SQL and .exitCode in fit.json; <x>-template.md; would add docs/runbook.md; the jig plugin's scripts/await-round.ts waits on reviews; docs/gone.md lists it; scripts/reply-to-thread.ts; the repository's skill runs scripts/score.ts; scripts/record.ts; the plugin's scripts/record.ts; the plugin's scripts/report.ts; scripts/report.ts" }`
+          ? `  ${c.key}: { score: convention, evidence: "AGENTS.md/CLAUDE.md; Bun.SQL and .exitCode in fit.json; <x>-template.md; would add docs/runbook.md; the jig plugin's scripts/await-round.ts waits on reviews; the plugin's scripts/imaginary-moved-script.ts; docs/gone.md lists it; scripts/reply-to-thread.ts; the repository's skill runs scripts/score.ts; scripts/record.ts; the plugin's scripts/record.ts; the plugin's scripts/report.ts; scripts/report.ts" }`
           : `  ${c.key}: { score: absent, evidence: "none" }`,
       )
       .join("\n");
@@ -812,6 +812,7 @@ describe("records run against the repository they audit", () => {
     const short = head.slice(0, 12);
     expect(warnings.map((w) => w.replace(/^warning: \S+: /, ""))).toEqual([
       `CLAUDE.md is not in commit ${short}`,
+      `scripts/imaginary-moved-script.ts is not in commit ${short}`,
       `docs/gone.md is not in commit ${short}`,
       // A plugin script not said to be the plugin's is the repository's, and missing.
       `scripts/reply-to-thread.ts is not in commit ${short}`,

@@ -9,8 +9,6 @@ type Refused = Extract<Decision, { ok: false }>;
  * Hub could not finish the change, so the host must not take it as made. */
 function requestRefusal({ code }: Refused): RequestRefusal {
   switch (code) {
-    case "reconciliation-proof-invalid":
-      return new RequestRefusal("invalid-request");
     case "busy":
       return new RequestRefusal("hub-busy", 1_000);
     case "rate-limited":
@@ -21,6 +19,7 @@ function requestRefusal({ code }: Refused): RequestRefusal {
     case "credential-revoked":
     case "incarnation-fenced":
     case "key-reused":
+    case "reconciliation-proof-invalid":
       return new RequestRefusal(code);
     default:
       return new RequestRefusal("recovery-paused", 2_000);

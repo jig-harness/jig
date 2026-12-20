@@ -237,12 +237,11 @@ The second boundary concerns a grant disabled on its own. The separate
 against an enrolled host. The [model](JigFormal/HubAdmission/Revocation.lean)
 applies revocation to each independent target. The administrator revokes
 the host with one launch reserved and another possibly started. Both
-escalate together. The replay compares both states after each administrator
-resolution, with no further host action.
+escalate together. The replay compares both states and the held targets after
+each administrator resolution, with no further host action.
 
-For a disabled grant alone, the protocol
-catalog does not list `grant-stale` as an answer to host settlement or escalation, so the work
-that builds reconciliation
+For a disabled grant alone, the protocol catalog does not list `grant-stale` as
+an answer to host settlement or escalation, so the work that builds reconciliation
 ([#3560](https://github.com/jig-harness/jig/issues/3560)) decides whether the
 model or storage changes. Until then the gate pins what storage does now.
 

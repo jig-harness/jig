@@ -1,190 +1,215 @@
-// The local operator attests to external evidence. Storage checks its shape
-// and binds it to the escalation before releasing any target. The operator's
-// free text is sensitive evidence kept apart from the permanent log.
-import {
-  type AdminEffectResolveCommand,
-  isAdminEffectResolveCommand,
-} from "@jig/protocol/contract";
+// Scope: what the owner sees of an effect, and the owner's decision on one that
+// nothing else settles (`admin.effect.resolve`). Only the server's own
+// administration reaches this. It records a decision and frees the targets; it
+// never makes the effect.
+import type { EffectTarget } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { digestBytes } from "../recovery-log/integrity.ts";
+import type { RecoveryEvidence } from "../recovery-log/port.ts";
 import {
   changed,
   first,
+  identifier,
   type Queries,
   readQuery,
-  unchanged,
 } from "./connection.ts";
+import { type AppliedProof, provesWrite } from "./effect-outcomes.ts";
 import { storedEffect } from "./effects.ts";
-import { effectEvidenceObject, purgedThrough } from "./evidence.ts";
-import { canonicalJson } from "./records.ts";
+import { evidenceObject, purgedThrough } from "./evidence.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import { checkReplay, conflict, replayIdentity, saveReplay } from "./replay.ts";
+import { readEnrollment } from "./enrollment-records.ts";
+import { parseStoredJson } from "./records.ts";
+import { conflict } from "./replay.ts";
+import { releaseSettledEffect } from "./settlement.ts";
 
-type Payload = AdminEffectResolveCommand["payload"];
-type Fields = "resolution" | "resolvedAtMs" | "idempotencyKey";
-export type OperatorDecision = (
-  | Omit<Extract<Payload, { decision: "applied" }>, Fields>
-  | (Omit<Extract<Payload, { decision: "absent" }>, Fields | "invocationId"> & {
-      invocationId?: string;
-    })
-) & { idempotencyKey?: string };
-
-const proofKinds = {
-  launch: "runtime-exit",
-  "git.push": "commit-sha",
-  "forge.write": "forge-record-id",
-  "tracker.write": "tracker-revision",
-  "pr.merge": "merge-sha",
-};
-const detail = (v: unknown) =>
-  typeof v === "string" && v.length <= 512 && v.isWellFormed() && !!v.trim();
-
-function validDecision(input: OperatorDecision, nowMs: number) {
-  const idempotencyKey = input.idempotencyKey ?? input.reservationId;
-  if (!detail(input.reason) || !detail(input.externalCheckSummary))
-    return false;
-  if (
-    input.decision === "absent" &&
-    (!detail(input.senderExclusionProof) ||
-      !detail(input.destinationExclusionProof))
-  )
-    return false;
-  if (
-    input.decision === "applied" &&
-    (!detail(input.appliedEvidence.targetRef) ||
-      input.appliedEvidence.observedAtMs > nowMs)
-  )
-    return false;
-  return isAdminEffectResolveCommand({
-    kind: "admin.effect.resolve",
-    v: 1,
-    id: input.reservationId,
-    payload: {
-      ...input,
-      idempotencyKey,
-      resolution: "operator-resolved",
-      resolvedAtMs: nowMs,
-    },
-  });
+/** One escalated effect, who decides it, and what they looked at. */
+export interface DecidedEffect {
+  readonly reservationId: string;
+  /** Null for a reservation that the Hub never admitted. */
+  readonly invocationId: string | null;
+  readonly operatorId: string;
+  /** What the owner looked at, and what it showed. */
+  readonly externalCheckSummary: string;
 }
+export interface AbsentDecision extends DecidedEffect {
+  /** Why nothing can still send it. */
+  readonly senderExclusionProof: string;
+  /** Why it can no longer arrive. */
+  readonly destinationExclusionProof: string;
+}
+export type OperatorDecision =
+  | (DecidedEffect & {
+      readonly decision: "applied";
+      /** What the Hub itself read at the destination. */
+      readonly proof: AppliedProof;
+    })
+  | (AbsentDecision & { readonly decision: "absent" });
+
+/** The commit or the pull request that a proof names, as the evidence of an
+ * applied effect. The Hub reads no other result itself. */
+function appliedEvidence(proof: AppliedProof) {
+  switch (proof.kind) {
+    case "git-push-applied":
+      return { proofKind: "commit-sha", targetRef: proof.observedCommitSha };
+    case "forge-write-applied":
+      return { proofKind: "forge-record-id", targetRef: proof.forgeRecordId };
+    default:
+      return undefined;
+  }
+}
+
+const stated = (value: string) =>
+  value.isWellFormed() && !!value.trim() && value.length <= 512;
+
+type Effect = NonNullable<ReturnType<typeof storedEffect>>;
+
+const hostRevoked = (db: Queries, { host_id }: Effect) =>
+  readEnrollment(db, host_id)?.status === "revoked";
+
+/** A launch is no write: only its host can prove that its worker is gone. A
+ * revoked host proves nothing, so then the owner decides that too. */
+function decides(
+  tx: Queries,
+  effect: Effect,
+  input: OperatorDecision,
+): boolean {
+  if (
+    effect.status !== "escalated" ||
+    effect.invocation !== input.invocationId ||
+    !stated(input.externalCheckSummary)
+  )
+    return false;
+  if (input.decision === "applied")
+    return (
+      effect.invocation !== null &&
+      !!appliedEvidence(input.proof) &&
+      provesWrite(tx, effect, input.proof)
+    );
+  return (
+    (effect.effect_kind !== "launch" || hostRevoked(tx, effect)) &&
+    stated(input.senderExclusionProof) &&
+    stated(input.destinationExclusionProof)
+  );
+}
+
+/** The owner's words go to the independent store, from which they can be
+ * removed. The log and the database keep their digest. */
+function statement(
+  tx: Queries,
+  {
+    operatorId: _,
+    proof: __,
+    ...input
+  }: OperatorDecision & { readonly proof?: AppliedProof },
+): RecoveryEvidence {
+  const { reservationId, invocationId: ___, decision: ____, ...words } = input;
+  const objectId = evidenceObject(reservationId);
+  const last = first<{ revision: bigint }>(
+    tx,
+    sql`SELECT revision FROM effect_evidence WHERE p='work' AND reservation=${reservationId} ORDER BY revision DESC LIMIT 1`,
+  );
+  const bytes = new TextEncoder().encode(JSON.stringify(words));
+  return {
+    objectId,
+    revision:
+      Math.max(Number(last?.revision ?? 0), purgedThrough(tx, objectId)) + 1,
+    digest: digestBytes(bytes),
+    bytes,
+  };
+}
+
+const record = (value: unknown): Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value ? { ...value } : {};
+
 export function operatorOperations(
   mutate: RecoveryMutation,
   db: Queries,
   now: () => number,
 ) {
   return {
-    escalatedEffects() {
-      return readQuery(() =>
-        db.all<{
-          reservationId: string;
-          invocationId: string | null;
-          hostId: string;
-          cause: string | null;
-          effectKind: string;
-          workId: string;
-          target: string;
-        }>(sql`SELECT e.reservation AS reservationId,e.invocation AS invocationId,a.host_id AS hostId,
-        e.escalation_cause AS cause,e.effect_kind AS effectKind,e.work_id AS workId,e.target_body AS target
-        FROM effect e JOIN attempt a USING(p,work_id,attempt_no)
-        WHERE e.p='work' AND e.status='escalated' ORDER BY e.reservation`),
+    /** The effects that wait for the owner, oldest first. */
+    escalatedEffects: (): readonly string[] =>
+      readQuery(() =>
+        db.all<{ id: string }>(
+          sql`SELECT reservation AS id FROM effect WHERE p='work' AND status='escalated' ORDER BY consumed_ms,reservation`,
+        ),
+      ).map(({ id }) => id),
+
+    /** One effect as the owner sees it. */
+    describedEffect(reservationId: string) {
+      const id = identifier(reservationId);
+      const effect = readQuery(() => storedEffect(db, id));
+      if (!effect) return undefined;
+      const { reason, summary, operatorDecision } = record(
+        parseStoredJson(effect.evidence),
       );
+      return {
+        reservationId: id,
+        invocationId: effect.invocation,
+        state: effect.status,
+        effectKind: effect.effect_kind,
+        target: parseStoredJson(effect.target_body) as EffectTarget,
+        workId: effect.work_id,
+        attempt: Number(effect.attempt_no),
+        hostId: effect.host_id,
+        hostRevoked: readQuery(() => hostRevoked(db, effect)),
+        handedOverAtMs:
+          effect.consumed_ms === null ? null : Number(effect.consumed_ms),
+        ...(reason === undefined ? {} : { reason }),
+        ...(summary === undefined ? {} : { summary }),
+        ...(operatorDecision === undefined ? {} : { operatorDecision }),
+      };
     },
-    async resolveEffect(input: OperatorDecision) {
-      const nowMs = now();
-      if (!validDecision(input, nowMs))
-        return conflict("reconciliation-proof-invalid");
-      const {
-        reservationId,
-        invocationId,
-        operatorId,
-        idempotencyKey = reservationId,
-      } = input;
-      const identity = replayIdentity(
-        operatorId,
-        "admin.effect.resolve",
-        { id: idempotencyKey },
-        input,
-        nowMs,
-      );
-      const state = "operator-resolved" as const;
-      const objectId = effectEvidenceObject(reservationId);
-      let stored:
-        | { revision: number; digest: string; bytes: Uint8Array }
-        | undefined;
+
+    /** Record what the owner verified of an escalated effect. */
+    resolveEffect(input: OperatorDecision) {
+      const { reservationId, operatorId, decision } = input;
+      identifier(reservationId);
+      identifier(operatorId);
+      let words: RecoveryEvidence | undefined;
       return mutate(
         "work",
         [],
-        (tx, opId) => {
-          const prior = checkReplay(tx, identity, "work");
-          if (prior.kind === "conflict") return conflict("key-reused");
-          if (prior.kind === "prior") return { ...unchanged, state };
+        (tx) => {
           const effect = storedEffect(tx, reservationId);
-          if (
-            effect?.status !== "escalated" ||
-            effect.invocation !== (invocationId ?? null) ||
-            (input.decision === "applied" &&
-              (input.appliedEvidence.proofKind !==
-                proofKinds[effect.effect_kind] ||
-                effect.consumed_ms === null ||
-                input.appliedEvidence.observedAtMs <
-                  Number(effect.consumed_ms)))
-          )
+          if (!effect) return conflict("not-found");
+          if (!decides(tx, effect, input))
             return conflict("reconciliation-proof-invalid");
-          const bytes = new TextEncoder().encode(
-            canonicalJson({ ...input, resolvedAtMs: nowMs }),
-          );
-          const digest = digestBytes(bytes);
-          const latest = first<{ revision: bigint }>(
-            tx,
-            sql`SELECT revision FROM effect_evidence WHERE p='work' AND reservation=${reservationId}
-              ORDER BY revision DESC LIMIT 1`,
-          );
-          const revision =
-            Math.max(
-              Number(latest?.revision ?? 0n),
-              purgedThrough(tx, objectId),
-            ) + 1;
+          const resolvedAtMs = now();
+          words = statement(tx, input);
+          const { revision, digest } = words;
           tx.run(
             sql`INSERT INTO effect_evidence VALUES ('work',${reservationId},${revision},${digest})`,
           );
-          const binding = canonicalJson({
-            decision: input.decision,
-            operatorId,
-            resolvedAtMs: nowMs,
-            evidenceRevision: revision,
-            evidenceDigest: digest,
-            ...(invocationId === undefined ? {} : { invocationId }),
-            ...(input.decision === "applied"
-              ? {
-                  proofKind: input.appliedEvidence.proofKind,
-                  observedAtMs: input.appliedEvidence.observedAtMs,
-                }
-              : {}),
-          });
-          tx.run(sql`UPDATE effect SET status='operator-resolved',
-            evidence=json_set(evidence,'$.operatorDecision',json(${binding})) || ''
-            WHERE p='work' AND reservation=${reservationId}`);
-          // The resolved effect still holds its target for the attempt.
-          tx.run(
-            sql`UPDATE exclusive_target SET reservation=NULL WHERE p='work'
-              AND reservation=${reservationId} AND work_id=${effect.work_id}
-              AND attempt_no=${effect.attempt_no}`,
+          releaseSettledEffect(
+            tx,
+            {
+              workId: effect.work_id,
+              attempt: Number(effect.attempt_no),
+              reservationId,
+            },
+            "operator-resolved",
+            {
+              ...record(parseStoredJson(effect.evidence)),
+              operatorDecision: {
+                decision,
+                operatorId,
+                resolvedAtMs,
+                statement: { revision, digest },
+                ...(input.decision === "applied"
+                  ? {
+                      appliedEvidence: {
+                        ...appliedEvidence(input.proof),
+                        observedAtMs: resolvedAtMs,
+                      },
+                    }
+                  : {}),
+              },
+            },
           );
-          tx.run(
-            sql`UPDATE work_order SET evaluation=evaluation+1 WHERE p='work' AND work_id=${effect.work_id}`,
-          );
-          tx.run(
-            sql`UPDATE offer SET status='invalidated' WHERE p='work' AND work_id=${effect.work_id} AND status='pending'`,
-          );
-          saveReplay(tx, identity, "work", opId, { state });
-          stored = { revision, digest, bytes };
-          return { ...changed, state };
+          return changed;
         },
-        {
-          retryKey: identity.key,
-          evidence: () =>
-            stored === undefined ? undefined : { objectId, ...stored },
-        },
+        { evidence: () => words },
       );
     },
   };

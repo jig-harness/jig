@@ -32,11 +32,14 @@ import {
 import { claimOperations } from "./claim.ts";
 import { controlOperations, storedViewerRequest } from "./control.ts";
 import { directoryOperations } from "./directory.ts";
+import { effectOutcomeOperations } from "./effect-outcomes.ts";
 import { effectOperations } from "./effects.ts";
 import { evidenceOperations, purgedThrough } from "./evidence.ts";
 import { grantStale } from "./replay.ts";
 import { requestReasonOperations } from "./request-reason.ts";
 import { propagateGrant, resumeGrants } from "./grant-propagation.ts";
+import { feedChangeOf, recordFeedChange } from "./feed-changes.ts";
+import { feedOperations } from "./feed.ts";
 import { hostOperations } from "./host.ts";
 import { inventoryOperations } from "./inventory.ts";
 import {
@@ -45,10 +48,10 @@ import {
   type RequestNonce,
 } from "./hosts.ts";
 import { joinOperations } from "./joins.ts";
+import { leaseOperations } from "./lease.ts";
 import {
   hostGrantMatches,
   type CheckedHost,
-  type DecisionBinding,
   quarantineState,
 } from "./records.ts";
 import {
@@ -64,18 +67,20 @@ import {
   readPosition,
   recoverDatabase,
 } from "./recover.ts";
+import { offerOperations } from "./offers.ts";
 import { operatorOperations } from "./operator-resolution.ts";
+import { resultOperations } from "./result.ts";
 import { settlementOperations } from "./settlement.ts";
 import { sourceItemOperations } from "./source-items.ts";
+import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
 import { sourceOperations } from "./source.ts";
 import { viewerOperations } from "./viewers.ts";
 import { workOperations } from "./work.ts";
+import { workItemOperations } from "./work-items.ts";
 
 interface MutationConfig {
   readonly retryKey?: string;
-  /** The operation and subject bound in the entry's durable decision. */
-  readonly decision?: DecisionBinding;
   /** Evaluated after a decision that appends, so it can name what that created. */
   readonly evidence?: () => AppendRecoveryEntry["evidence"];
 }
@@ -103,7 +108,8 @@ function coordinatorWriter(
   options: HubRecoveryOptions,
   now: () => number,
 ) {
-  const { db, sqlite, reader, fence, capture, run: file } = connection;
+  const { db, sqlite, reader, fence, capture, writes, run: file } = connection;
+  const listeners = new Set<() => void>();
   let turn = Promise.resolve();
   let pending = 0;
   let paused = false;
@@ -218,10 +224,11 @@ function coordinatorWriter(
         1,
       );
       const seq = storedInteger(previous.seq + 1, "next partition sequence", 1);
-      const changes = capture(partition, config?.decision);
+      const changes = capture(partition);
       const outcome = decide(db, opId);
       if (!outcome.ok || !outcome.changed) return outcome;
       const payload = changes();
+      const feedChange = feedChangeOf(writes(partition, payload));
       const evidence = config?.evidence?.();
       const request: AppendRecoveryEntry = {
         ...fence,
@@ -231,10 +238,7 @@ function coordinatorWriter(
         opId,
         version: 1,
         retryKey: config?.retryKey ?? null,
-        decidedTransition: encodeDecision(
-          { serial, opId: position.op_id },
-          config?.decision,
-        ),
+        decidedTransition: encodeDecision({ serial, opId: position.op_id }),
         payload,
         payloadDigest: digestBytes(payload),
         ...(evidence ? { evidence } : {}),
@@ -254,8 +258,10 @@ function coordinatorWriter(
       db.run(
         sql`UPDATE recovery_position SET serial=${serial},op_id=${opId} WHERE singleton=1`,
       );
+      recordFeedChange(db, serial, feedChange);
       file.commit();
       recorded = entry;
+      for (const decided of listeners) decided();
       return outcome;
     });
 
@@ -357,6 +363,25 @@ function coordinatorWriter(
     return stored.changed ? "recorded" : "reused";
   }
 
+  /** Commit rows that follow from what is decided, after every decision ahead
+   * of them. The log does not hold them, and a restore does not need them. */
+  async function keepDerived<T>(
+    run: (db: Queries) => T,
+  ): Promise<{ ok: true; changed: true; value: T } | Refused> {
+    return await write(async () => {
+      const value = run(db);
+      file.commit();
+      return { ok: true, changed: true, value };
+    });
+  }
+
+  /** Hear of every committed decision until the returned function is called. A
+   * listener only notes it: it runs while the decision's caller still waits. */
+  function onDecision(decided: () => void): () => void {
+    listeners.add(decided);
+    return () => listeners.delete(decided);
+  }
+
   /** End the run after the decisions ahead of it. One more commit and its
    * number in the independent log then tell this database from every copy that
    * was made while the run served. A failure leaves what a crash leaves. */
@@ -389,6 +414,8 @@ function coordinatorWriter(
     purge,
     addPartition,
     recordNonce,
+    keepDerived,
+    onDecision,
     serving: () => !paused && !disposed,
     ready,
     stop,
@@ -420,12 +447,17 @@ export async function recoverHubStorage(
   const sources = Object.assign(
     intake,
     sourceReadOperations(read, mutate),
-    sourceItemOperations(read),
+    Object.assign(sourceItemOperations(read), sourceListingOperations(read)),
     inventoryOperations(read, mutate),
   );
   const decisions = Object.assign(
     work,
-    claimOperations(writer.mutate, now),
+    Object.assign(
+      claimOperations(writer.mutate, now),
+      offerOperations(writer.mutate, read, now),
+      resultOperations(writer.mutate, now),
+      leaseOperations(writer.mutate, now),
+    ),
     controlOperations(writer.mutate, read, writer.serving, now, (failure) =>
       diagnose(options.onFailure, failure, appliedEntry(read, "work")),
     ),
@@ -436,7 +468,12 @@ export async function recoverHubStorage(
       enrolledHostOperations(writer.mutate, read, fence.recoveryEpoch, now),
       viewerOperations(writer.mutate, read, now),
     ),
+    Object.assign(
+      workItemOperations(read, now),
+      feedOperations(read, writer.keepDerived),
+    ),
     {
+      onDecision: writer.onDecision,
       recordNonce: writer.recordNonce,
       propagateGrant: (subject: string) =>
         propagateGrant(directory, subject, now),
@@ -445,7 +482,11 @@ export async function recoverHubStorage(
   );
   const effects = Object.assign(
     effectOperations(writer.mutate, read, fence.instanceId, writer.sign, now),
-    settlementOperations(writer.mutate, read, fence.instanceId, now),
+    Object.assign(
+      settlementOperations(writer.mutate, read, fence.instanceId, now),
+      effectOutcomeOperations(writer.mutate, now),
+      operatorOperations(writer.mutate, read, now),
+    ),
     evidenceOperations(
       writer.mutate,
       read,
@@ -464,28 +505,19 @@ export async function recoverHubStorage(
     ),
   );
   return success(
-    Object.assign(
-      sources,
-      Object.assign(
-        decisions,
-        effects,
-        operatorOperations(writer.mutate, read, now),
-      ),
-      hosts,
-      {
-        addPartition: writer.addPartition,
-        serving: writer.serving,
-        partitionHead: (partition: string) => readHead(read, partition),
-        /** The committed quarantine state at the storage clock. */
-        quarantine: () => readQuery(() => quarantineState(read, now())),
-        fence,
-        sign: writer.sign,
-        ready: writer.ready,
-        stop: writer.stop,
-        anchorHeads,
-        [Symbol.dispose]: writer[Symbol.dispose],
-      },
-    ),
+    Object.assign(sources, Object.assign(decisions, effects), hosts, {
+      addPartition: writer.addPartition,
+      serving: writer.serving,
+      partitionHead: (partition: string) => readHead(read, partition),
+      /** The committed quarantine state at the storage clock. */
+      quarantine: () => readQuery(() => quarantineState(read, now())),
+      fence,
+      sign: writer.sign,
+      ready: writer.ready,
+      stop: writer.stop,
+      anchorHeads,
+      [Symbol.dispose]: writer[Symbol.dispose],
+    }),
   );
 }
 

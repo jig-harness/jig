@@ -26,7 +26,12 @@ import {
   isSourcePartition,
   quarantined,
 } from "./records.ts";
-import { type SourcePosition, sourceEvidenceMatches } from "./source.ts";
+import { offerEvidenceMatches } from "./source-reads.ts";
+import {
+  type SourcePosition,
+  sourceEvidenceMatches,
+  startedEvidenceMatches,
+} from "./source.ts";
 
 export type ExclusiveTarget =
   | {
@@ -132,7 +137,8 @@ export function targetKey(target: ExclusiveTarget): TargetKey {
   }
 }
 
-function offerBody(input: WorkOffer) {
+/** The stored body of an offer: its exclusive targets and source evidence. */
+export function offerBody(input: Pick<WorkOffer, "targets" | "inputs">) {
   if (!input.targets.length || !input.inputs.length)
     throw new HubStorageError(
       "invalid-input",
@@ -188,7 +194,7 @@ function storedTargetId(kind: string, id: unknown): id is string {
   return canonicalJson(parts) === id;
 }
 
-function decodeOffer(body: string): ReturnType<typeof offerBody> {
+export function decodeOffer(body: string): ReturnType<typeof offerBody> {
   const value = parseStoredJson(body);
   if (
     typeof value !== "object" ||
@@ -344,23 +350,28 @@ function eligibleWork(
   );
 }
 
+/** The number the next claim of this work gives its attempt. */
+export function nextAttempt(tx: Queries, workId: string): number {
+  const previous = first<{ attempt_no: bigint }>(
+    tx,
+    sql`SELECT attempt_no FROM attempt WHERE p='work'
+    AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
+  );
+  return storedInteger(
+    (previous ? storedInteger(previous.attempt_no, "attempt.attempt_no") : 0) +
+      1,
+    "next attempt",
+    1,
+  );
+}
+
 function recordClaim(
   tx: Queries,
   input: WorkClaim,
   workId: string,
   targets: readonly TargetKey[],
 ) {
-  const previous = first<{ attempt_no: bigint }>(
-    tx,
-    sql`SELECT attempt_no FROM attempt WHERE p='work'
-    AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
-  );
-  const attemptNo = storedInteger(
-    (previous ? storedInteger(previous.attempt_no, "attempt.attempt_no") : 0) +
-      1,
-    "next attempt",
-    1,
-  );
+  const attemptNo = nextAttempt(tx, workId);
   tx.run(sql`INSERT INTO attempt(p,work_id,attempt_no,host_id,boot,generation,lease_id,expires_ms,granted_ms)
     SELECT 'work',${workId},${attemptNo},${input.hostId},${input.boot},generation,
       ${input.leaseId},${input.expiresAtMs},${input.nowMs} FROM instance_root WHERE singleton=1`);
@@ -376,6 +387,15 @@ function recordClaim(
   return attemptNo;
 }
 
+/** The feed records the target for both the first claim and claim replays. */
+export function offeredEventRow(tx: Queries, offerId: string) {
+  return first<{ delta: string; stream_seq: bigint }>(
+    tx,
+    sql`SELECT delta,stream_seq FROM stream_delta
+    WHERE p='work' AND audience='dispatcher' AND json_extract(delta,'$.offerId')=${identifier(offerId)}`,
+  );
+}
+
 function claim(
   tx: Queries,
   input: WorkClaim,
@@ -388,7 +408,12 @@ function claim(
   if (!offer) return refuse("work-unavailable");
   if (quarantined(tx, input.nowMs) || !hostGrantMatches(tx, "work", input))
     return refuse("grant-unavailable");
-  if (!body.inputs.every((position) => sourceEvidenceMatches(tx, position)))
+  const feedOffer = offeredEventRow(tx, input.offerId) !== undefined;
+  if (
+    !body.inputs.every((position) =>
+      offerEvidenceMatches(tx, position, feedOffer),
+    )
+  )
     return refuse("stale-evidence");
   if (!eligibleWork(tx, offer, clock)) return refuse("work-unavailable");
   if (
@@ -456,7 +481,7 @@ export function currentAttemptEvidence(
     decodeOffer(record.payload).inputs.every(
       (position) =>
         readHead(tx, position.partition) !== undefined &&
-        sourceEvidenceMatches(tx, position),
+        startedEvidenceMatches(tx, position),
     )
   );
 }
@@ -514,6 +539,15 @@ function recordEvaluation(
   return true;
 }
 
+/** Store a checked offer under its evaluation, in place of any earlier one. */
+export function insertOffer(tx: Queries, input: WorkOffer, payload: string) {
+  const { offerId, hostId, boot, workId, grantRevision } = input;
+  if (!recordEvaluation(tx, input, payload)) return refuse("stale-evidence");
+  tx.run(sql`INSERT INTO offer(p,offer_id,host_id,boot,work_id,grant_rev,evaluation,status,expires_ms,payload)
+    VALUES ('work',${offerId},${hostId},${boot},${workId},${grantRevision},${input.evaluation},'pending',${input.expiresAtMs},${payload})`);
+  return changed;
+}
+
 export function workOperations<Result>(
   db: Queries,
   mutate: Mutate<Result>,
@@ -554,11 +588,7 @@ export function workOperations<Result>(
             )
           )
             return refuse("stale-evidence");
-          if (!recordEvaluation(tx, input, payload))
-            return refuse("stale-evidence");
-          tx.run(sql`INSERT INTO offer(p,offer_id,host_id,boot,work_id,grant_rev,evaluation,status,expires_ms,payload)
-          VALUES ('work',${offerId},${hostId},${boot},${workId},${grantRevision},${evaluation},'pending',${expiresAtMs},${payload})`);
-          return changed;
+          return insertOffer(tx, input, payload);
         },
       );
     },

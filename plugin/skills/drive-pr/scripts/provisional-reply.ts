@@ -41,8 +41,7 @@
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { currentAutonomy } from "../../../shared/autonomy.ts";
 import { fail, readStdinAll, runMain } from "../../../shared/drive/cli.ts";
 import { threadComments } from "./lib/driver/rearm.ts";
@@ -58,15 +57,12 @@ import {
   helperTimeoutSeconds,
   resolvePr,
   run,
-  tsArgv,
 } from "../../../shared/drive/proc.ts";
 import { runResolveThread } from "./lib/rrc-scripts.ts";
 import { runDriveState } from "./lib/state/client.ts";
 import { standsOnProvisionalReply } from "./lib/provisional.ts";
 import { isUsableState } from "./lib/state/schema.ts";
-
-const here = dirname(fileURLToPath(import.meta.url));
-const rrc = join(here, "..", "..", "resolve-review-comments", "scripts");
+import { skillArgv } from "../../../shared/skill-program.ts";
 
 /** The one class a provisional decision may answer: the arbiter's `escalated`. */
 export const PROVISIONAL_CLASS = "escalated";
@@ -176,7 +172,11 @@ async function post(thread: string, body: string): Promise<string> {
   try {
     writeFileSync(file, body);
     const r = await run(
-      tsArgv(join(rrc, "reply-to-thread.ts"), [thread, "--body-file", file]),
+      skillArgv("resolve-review-comments", "reply-to-thread", [
+        thread,
+        "--body-file",
+        file,
+      ]),
       {
         timeoutSec: helperTimeoutSeconds(),
         stderr: "inherit",

@@ -250,6 +250,8 @@ revision disputes coverage. So does a different merge event ID for
 the same pull. Keep the conflicting observations under retention,
 count at most one merge per canonical pull and withhold affected
 measurements until an authoritative read reconciles the disagreement.
+A repeated claim, and a connector that sends the dropped event again,
+reconcile nothing.
 
 ### Approval replay
 
@@ -408,6 +410,7 @@ stateDiagram-v2
   Uncertain --> Closed : effect.reconcile (confirmed-applied / definite-refusal / confirmed-absent)
   Uncertain --> Escalated : effect.escalate / proof invalid
   Escalated --> Closed : Admin CLI operator-resolved
+  Escalated --> Closed : effect.reconcile (confirmed-applied of a write / runtime-fence of a launch)
 ```
 
 **Successive review launches (`OP-WORK-04`).** Only a paged review may
@@ -552,7 +555,11 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
      - `git.push`: `git-push-applied` where `observedCommitSha === expectedNewHeadSha`
        from the reserved `gitPushTarget` (never an arbitrary SHA).
      - `forge.write`: `forge-write-applied` carrying the created/updated
-       `forgeRecordId`.
+       `forgeRecordId`. The proof of a `pr-open` also names the `pullRequest`
+       it found (`repo`, `baseBranch`, `headBranch`, `headCommitSha`). The Hub
+       compares the names with the reservation, and the commit with the last
+       settled `git.push` of the same work to that branch. It reserves no
+       `pr-open` for a branch without such a push.
      - `tracker.write`: `tracker-write-applied` carrying the observed
        `trackerRevision`.
      - `pr.merge`: `pr-merge-applied` carrying both `mergeCommitSha` and
@@ -561,7 +568,10 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        launch exclusivity held); `launch-exited` (`workerRunId`, `exitCode`,
        `zeroLiveProcesses: true`, `exitedAtMs`) moves `running` → `settled`
        (releasing launch exclusivity while leaving the attempt open for
-       publication).
+       publication). A restarted dispatcher that finds the worker gone without
+       having seen it exit reports `exitCode: 255`. Only a changed boot ID of
+       the same machine shows that the worker is gone: a worker can leave the
+       control group that it was started in.
   2. **`definite-refusal` (`POST /v1/effect/reconcile`):** For authoritative
      synchronous rejection after local handoff on the **same `invocationId`**
      with transport retries disabled (e.g., `git push --force-with-lease`
@@ -655,6 +665,10 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        the observed commit SHA, created PR/comment/issue ID, tracker revision,
        merge SHA or runtime exit) alongside `externalCheckSummary`,
        `operatorId`, `reason` and `resolvedAtMs`—never requires absence proofs.
+       The administrator names the commit or the pull request. The Hub reads it
+       at the destination, shows it, and refuses it with
+       `reconciliation-proof-invalid` unless it fits the reservation as a
+       host's proof must.
      - **`decision: "absent"`:** Establishes **both** verified sender exclusion
        (`senderExclusionProof`: host/process dead or credential revoked so no
        queued write can still depart) **and** authoritative absence plus
@@ -666,6 +680,20 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        revocation plus a point-in-time read alone) alongside
        `externalCheckSummary`, `operatorId`, `reason` and `resolvedAtMs`. When
        either proof is inconclusive, the operator keeps exclusivity held.
+       The same attempt may then reserve the absent write again, under a new
+       reservation with the same `effectDigest`. Until that write is made, the
+       Hub refuses any other write of its kind and action.
+
+     Neither decision applies to a launch. The Hub cannot see the host's
+     processes, so only the host's proof ends one.
+
+An `escalated` effect keeps two ways out besides the operator's decision,
+because each proves the outcome beyond doubt: `confirmed-applied` for the exact
+external write, and `runtime-fence` for a launch. The host therefore keeps
+looking at the destination after it has escalated. The Hub refuses every other
+proof of an escalated effect with `409 reconciliation-proof-invalid`. Finding
+nothing at the destination still proves nothing, so the host never repeats an
+escalated write by itself.
 
 ## Host incarnation restart and fencing
 
@@ -777,9 +805,9 @@ closed until **all six conditions** of the restore-open predicate hold:
    disposition: either **settled** (`confirmed-applied`, `definite-refusal`,
    `confirmed-absent`, `operator-resolved`, or `abandoned`) or **explicitly
    locked/escalated** (`escalated`, holding branch/item exclusivity past
-   quarantine opening). An escalation caused by host revocation requires
-   administrator resolution before reopening, even for an unconsumed
-   reservation. No unexamined outstanding effect may ever silently open
+   quarantine opening). A consumed effect that a host revocation
+   escalated (`OP-ID-09`) reopens nothing until an administrator resolves
+   it. A reservation that was never consumed holds only its target. No unexamined outstanding effect may ever silently open
    for fresh admission.
 6. **Verified and advanced source authority bindings:** Advance
    `authorityGeneration` in the protected forge/tracker mode registry per

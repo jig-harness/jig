@@ -200,12 +200,8 @@ test("a restore upgrades a marked backup from an earlier schema", () => {
         application_id: HUB_APPLICATION_ID,
       });
       expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
-      expect(
-        db
-          .query("SELECT reservation,status,escalation_cause FROM effect")
-          .all(),
-      ).toEqual([
-        { reservation: "r", status: "reserved", escalation_cause: null },
+      expect(db.query("SELECT reservation,status FROM effect").all()).toEqual([
+        { reservation: "r", status: "reserved" },
       ]);
       expect(
         db.query("SELECT reservation FROM exclusive_target").all(),

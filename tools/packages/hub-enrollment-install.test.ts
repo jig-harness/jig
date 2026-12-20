@@ -1,17 +1,14 @@
 import { expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openAdministration } from "../../packages/hub/src/program/administration-channel.ts";
-import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
-import { observation } from "../design/hub-storage-fixture.ts";
+import { createDispatch } from "../../packages/hub/src/program/dispatch.ts";
 import { installEnv } from "./artifact-check.ts";
 import { buildPackage } from "./build-package.ts";
-import { reserveLaunch } from "./hub-enrollment-effects.ts";
 import {
   enrollmentScratch,
   FRONT_SECRET,
-  openHost,
   openHub,
 } from "./hub-enrollment-fixture.ts";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
@@ -76,7 +73,14 @@ test("the installed dispatcher and administration commands carry one host and on
   const open = (fenceToken: number, instanceId: string) =>
     openAdministration(
       { databasePath, instanceId, fenceToken },
-      hub.admin,
+      {
+        ...hub.admin,
+        dispatch: createDispatch({
+          storage: hub.hub,
+          clock: { wallMs: scratch.clock.now },
+          random: randomBytes,
+        }),
+      },
       console.error,
     );
   {
@@ -95,60 +99,7 @@ test("the installed dispatcher and administration commands carry one host and on
   expect(
     await programs.administer(["revoke", "host", "absent"], 1),
   ).toStartWith("not-found:");
-  expect(await programs.administer(["escalations"])).toEqual([]);
-  writeFileSync(join(cwd, "decision.json"), "{}");
-  expect(
-    await programs.administer(["resolve", "decision.json"], 1),
-  ).toStartWith("invalid-request:");
   await programs.walk();
-  // An installed resolution carries an escalated effect through the
-  // packaged command, its file parsing, actor and socket answer.
-  const host = openHost(scratch, hub);
-  const joined = await host.join();
-  await hub.hub.addPartition(trackerPartition(observation.sourceInstanceId));
-  const launch = await reserveLaunch(
-    hub.hub,
-    {
-      hostId: joined.hostId,
-      boot: joined.incarnation,
-      grantRevision: joined.grantRevision,
-    },
-    scratch.clock.now(),
-    "installed",
-  );
-  expect(await hub.hub.consumeEffect(launch)).toMatchObject({ ok: true });
-  expect(
-    await programs.administer(["revoke", "host", joined.hostId]),
-  ).toMatchObject({ hostId: joined.hostId, alreadyRevoked: false });
-  expect(await programs.administer(["escalations"])).toMatchObject([
-    {
-      reservationId: launch.reservationId,
-      invocationId: launch.invocationId,
-      hostId: joined.hostId,
-      cause: "host-revoked",
-    },
-  ]);
-  writeFileSync(
-    join(cwd, "decision.json"),
-    JSON.stringify({
-      reservationId: launch.reservationId,
-      invocationId: launch.invocationId,
-      decision: "applied",
-      appliedEvidence: {
-        proofKind: "runtime-exit",
-        targetRef: "installed-run",
-        observedAtMs: scratch.clock.now(),
-      },
-      reason: "checked the runtime journal",
-      externalCheckSummary: "the runtime exited before the host left",
-    }),
-  );
-  expect(await programs.administer(["resolve", "decision.json"])).toMatchObject(
-    {
-      changed: true,
-    },
-  );
-  expect(await programs.administer(["escalations"])).toEqual([]);
   await programs.walkViewer(hub.listeners.feed.origin);
   await hub.restart(0, "restore");
   await using _restored = await open(5, "hub");

@@ -1,6 +1,6 @@
 // An enrolled host can own more than one target. Replay the Lean model
 // across both targets through the same administrative decision. Compare the
-// remaining target locks, the durable disposition and the operator evidence.
+// states, the targets still held and the recorded decisions.
 import { strict as assert } from "node:assert";
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
@@ -52,95 +52,52 @@ export async function replayRevocation(root: string): Promise<string[]> {
       .flat()
       .sort();
   };
-  const effect = (reservationId: string) => {
-    using db = new Database(hub.config.databasePath, { readonly: true });
-    return db
-      .query<
-        { status: string; escalation_cause: string | null; evidence: string },
-        [string]
-      >(
-        "SELECT status,escalation_cause,evidence FROM effect WHERE reservation=?",
-      )
-      .get(reservationId);
-  };
-  const common = {
-    operatorId: "operator",
-    reason: "host revoked",
-    externalCheckSummary: "checked the runtime journal",
-  };
-  const disposition = async (reservationId: string) => {
-    const row = effect(reservationId);
-    assert(row, `no effect for ${reservationId}`);
-    const stored = JSON.parse(row.evidence) as {
-      operatorDecision?: {
-        decision?: string;
-        evidenceRevision?: number;
-        evidenceDigest?: string;
-        proofKind?: string;
-      };
-      reason?: unknown;
-      externalCheckSummary?: unknown;
+  /** The owner's decision as the row and the independent store hold it. */
+  const decided = async ({ reservationId }: { reservationId: string }) => {
+    const { reason, operatorDecision } = await hub.admin.effect(reservationId);
+    assert.equal(reason, "host-revoked");
+    const { decision, statement } = operatorDecision as {
+      decision: string;
+      statement: { revision: number };
     };
-    const binding = stored.operatorDecision;
-    assert(binding, "the decision binding is missing");
-    assert.equal(stored.reason, undefined, "free text stayed in the row");
-    assert.equal(stored.externalCheckSummary, undefined);
-    const revision = binding.evidenceRevision;
-    assert(typeof revision === "number");
-    const read = await hub.hub.readEffectEvidence(reservationId, revision);
-    assert(read.ok && read.value, `no evidence for ${reservationId}`);
-    const evidence = JSON.parse(new TextDecoder().decode(read.value)) as {
-      decision?: string;
-      reason?: string;
-    };
-    assert.equal(evidence.decision, binding.decision);
-    assert.equal(evidence.reason, common.reason);
-    return { status: row.status, cause: row.escalation_cause, binding };
+    assert.equal(decision, "absent");
+    const words = await hub.hub.readEffectEvidence(
+      reservationId,
+      statement.revision,
+    );
+    assert(words.ok && words.value, "the owner's words are missing");
   };
+  const decide = ({
+    reservationId,
+    invocationId,
+  }: {
+    reservationId: string;
+    invocationId: string | null;
+  }) =>
+    hub.admin.resolveAbsent({
+      reservationId,
+      invocationId,
+      operatorId: "operator",
+      externalCheckSummary: "checked the machine",
+      senderExclusionProof: "the machine is off",
+      destinationExclusionProof: "no process of the launch runs",
+    });
   const both = [reserved.reservationId, started.reservationId].sort();
   assert.deepEqual(states(), trace.initial);
   assert.deepEqual(locks(), both);
   await hub.admin.revokeHost({ hostId, actor: "operator" });
   assert.deepEqual(states(), trace.revoked);
   assert.deepEqual(locks(), both);
-  for (const { reservationId } of [reserved, started]) {
-    const row = effect(reservationId);
-    assert.equal(row?.status, "escalated");
-    assert.equal(row?.escalation_cause, "host-revoked");
-  }
   await hub.restart();
   assert.deepEqual(states(), trace.revoked);
   assert.deepEqual(locks(), both);
-  await hub.admin.resolveEffect({
-    ...common,
-    reservationId: reserved.reservationId,
-    decision: "absent",
-    senderExclusionProof: "host fenced",
-    destinationExclusionProof: "runtime closed",
-  });
+  await decide({ ...reserved, invocationId: null });
   assert.deepEqual(states(), trace.firstResolved);
   assert.deepEqual(locks(), [started.reservationId]);
-  const first = await disposition(reserved.reservationId);
-  assert.equal(first.status, "operator-resolved");
-  assert.equal(first.cause, "host-revoked");
-  assert.equal(first.binding.decision, "absent");
-  await hub.admin.resolveEffect({
-    ...common,
-    reservationId: started.reservationId,
-    invocationId: started.invocationId,
-    decision: "applied",
-    appliedEvidence: {
-      proofKind: "runtime-exit",
-      targetRef: "started",
-      observedAtMs: scratch.clock.now(),
-    },
-  });
+  await decide(started);
   assert.deepEqual(states(), trace.bothResolved);
   assert.deepEqual(locks(), []);
-  const second = await disposition(started.reservationId);
-  assert.equal(second.status, "operator-resolved");
-  assert.equal(second.cause, "host-revoked");
-  assert.equal(second.binding.decision, "applied");
-  assert.equal(second.binding.proofKind, "runtime-exit");
+  await decided(reserved);
+  await decided(started);
   return [];
 }

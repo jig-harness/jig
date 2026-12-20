@@ -31,6 +31,7 @@ import {
   type StoredEnrollment,
   writeEnrollment,
 } from "./enrollment-records.ts";
+import { OPEN_EFFECT, revokedEvidence } from "./records.ts";
 import { CREDENTIAL_LIFETIME, withdrawApprovals } from "./joins.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
@@ -341,13 +342,20 @@ function enrollmentToRevoke(tx: Queries, target: RevocationTarget) {
   return { credential, enrollment, generation, live };
 }
 
-function escalateRevokedEffects(tx: Queries, hostId: string) {
-  return (
-    tx.all(sql`UPDATE effect SET status='escalated', escalation_cause='host-revoked'
-    WHERE p='work' AND status IN ('reserved','possibly-started','possibly-sent','running')
-    AND (work_id,attempt_no) IN (SELECT work_id,attempt_no FROM attempt
-      WHERE p='work' AND host_id=${hostId}) RETURNING reservation`).length > 0
+/** Give every open effect of a host to the owner. Its targets stay held. */
+function escalateOpenEffects(tx: Queries, hostId: string): boolean {
+  const open = tx.all<{ reservation: string; evidence: string }>(
+    sql`SELECT e.reservation,e.evidence FROM effect AS e JOIN attempt AS a
+      ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
+      WHERE e.p='work' AND a.host_id=${hostId}
+      AND e.status IN (SELECT value FROM json_each(${JSON.stringify(OPEN_EFFECT)}))`,
   );
+  for (const { reservation, evidence } of open)
+    tx.run(
+      sql`UPDATE effect SET status='escalated',evidence=${revokedEvidence(evidence)}
+        WHERE p='work' AND reservation=${reservation}`,
+    );
+  return open.length > 0;
 }
 
 const revocationOf = (
@@ -393,6 +401,8 @@ function grantOperations(
     /**
      * End one enrollment: its credentials and its grant. The caller may report
      * the revocation only after every partition applied the new revision.
+     * An administrator's revocation also escalates the open effects of the
+     * host, each time, because a host that is gone can settle none of them.
      * `credentialId` names the enrollment by a credential it once held, so a
      * late leave cannot reach the enrollment that followed.
      */
@@ -401,83 +411,74 @@ function grantOperations(
       reason: RevocationReason,
       actor?: string,
     ) {
-      return mutate(
-        "directory",
-        ["work"],
-        (tx) => {
-          const nowMs = clock();
-          const found = enrollmentToRevoke(tx, target);
-          // A host that leaves keeps the approval to join again. An
-          // administrator's revocation ends that too.
-          const withdrawn =
-            "hostId" in target &&
-            withdrawApprovals(
-              tx,
-              target.hostId,
-              actor ?? target.hostId,
-              recoveryEpoch,
-              nowMs,
-            );
-          if (!found)
-            return withdrawn
-              ? {
-                  ...changed,
-                  alreadyRevoked: false,
-                  hostId: target.hostId,
-                  revocation: revocationOf(nowMs, 0, reason),
-                }
-              : refuse("not-found");
-          const { credential, enrollment, generation } = found;
-          const { hostId } = enrollment;
-          const prior = readRevocation(tx, hostId, generation);
-          if (prior) {
-            // A late leave must never reach a subsequent enrollment.
-            const escalated =
-              "hostId" in target && escalateRevokedEffects(tx, hostId);
-            return {
-              ...(withdrawn || escalated ? changed : unchanged),
-              alreadyRevoked: !withdrawn,
-              hostId,
-              revocation: prior,
-            };
-          }
-          if (!found.live)
-            throw new HubStorageError(
-              "invalid-database",
-              "a revoked Hub enrollment has no revocation",
-            );
-          // A key that rotation replaced no longer speaks for the host.
-          if (credential && credential.revokedAtMs !== null)
-            return refuse("credential-revoked");
-          const releasedLeases = heldOwnerLeases(tx, hostId, nowMs);
-          revokeCredentials(tx, hostId, nowMs);
-          tx.run(sql`UPDATE incarnation_history SET retired_ms=${nowMs}
-            WHERE p='directory' AND host_id=${hostId} AND retired_ms IS NULL`);
-          const { grantRevision } = writeEnrollment(
+      return mutate("directory", ["work"], (tx) => {
+        const nowMs = clock();
+        const found = enrollmentToRevoke(tx, target);
+        // A host that leaves keeps the approval to join again. An
+        // administrator's revocation ends that too.
+        const withdrawn =
+          "hostId" in target &&
+          withdrawApprovals(
             tx,
-            { ...terms(enrollment), status: "revoked" },
-            actor ?? hostId,
+            target.hostId,
+            actor ?? target.hostId,
+            recoveryEpoch,
             nowMs,
           );
-          const revocation = revocationOf(nowMs, releasedLeases, reason);
-          insertEvent(
-            tx,
-            "revocation",
+        if (!found)
+          return withdrawn
+            ? {
+                ...changed,
+                alreadyRevoked: false,
+                hostId: target.hostId,
+                revocation: revocationOf(nowMs, 0, reason),
+              }
+            : refuse("not-found");
+        const { credential, enrollment, generation } = found;
+        const { hostId } = enrollment;
+        const prior = readRevocation(tx, hostId, generation);
+        if (prior) {
+          const escalated =
+            "hostId" in target && escalateOpenEffects(tx, hostId);
+          return {
+            ...(withdrawn || escalated ? changed : unchanged),
+            alreadyRevoked: !withdrawn,
             hostId,
-            grantRevision,
-            String(generation),
-            nowMs,
-            revocation,
+            revocation: prior,
+          };
+        }
+        if (!found.live)
+          throw new HubStorageError(
+            "invalid-database",
+            "a revoked Hub enrollment has no revocation",
           );
-          // A host's own leave keeps its effects for settlement or a later
-          // administrator revocation; only the administrator escalates them.
-          if ("hostId" in target) escalateRevokedEffects(tx, hostId);
-          return { ...changed, alreadyRevoked: false, hostId, revocation };
-        },
-        "hostId" in target
-          ? { decision: { operation: "admin.revoke", subject: target.hostId } }
-          : {},
-      );
+        // A key that rotation replaced no longer speaks for the host.
+        if (credential && credential.revokedAtMs !== null)
+          return refuse("credential-revoked");
+        const releasedLeases = heldOwnerLeases(tx, hostId, nowMs);
+        revokeCredentials(tx, hostId, nowMs);
+        tx.run(sql`UPDATE incarnation_history SET retired_ms=${nowMs}
+          WHERE p='directory' AND host_id=${hostId} AND retired_ms IS NULL`);
+        const { grantRevision } = writeEnrollment(
+          tx,
+          { ...terms(enrollment), status: "revoked" },
+          actor ?? hostId,
+          nowMs,
+        );
+        const revocation = revocationOf(nowMs, releasedLeases, reason);
+        insertEvent(
+          tx,
+          "revocation",
+          hostId,
+          grantRevision,
+          String(generation),
+          nowMs,
+          revocation,
+        );
+        // A replay takes these rows only after those that end the grant.
+        if ("hostId" in target) escalateOpenEffects(tx, hostId);
+        return { ...changed, alreadyRevoked: false, hostId, revocation };
+      });
     },
   };
 }

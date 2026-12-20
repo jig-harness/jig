@@ -11,15 +11,11 @@ CREATE TABLE effect (
   p TEXT NOT NULL, reservation TEXT NOT NULL, work_id TEXT NOT NULL, attempt_no BIGINT NOT NULL,
   invocation TEXT, effect_kind TEXT NOT NULL, target_body TEXT NOT NULL, digest TEXT NOT NULL,
   expires_ms BIGINT NOT NULL, status TEXT NOT NULL, evidence TEXT NOT NULL, consumed_ms BIGINT,
-  escalation_cause TEXT,
   PRIMARY KEY(p,reservation), UNIQUE(p,invocation), UNIQUE(p,work_id,attempt_no,reservation),
   FOREIGN KEY(p,work_id,attempt_no) REFERENCES attempt,
   CHECK(effect_kind IN ('launch','git.push','forge.write','tracker.write','pr.merge')),
-  CHECK(escalation_cause IS NULL OR escalation_cause='host-revoked'),
-  CHECK(escalation_cause IS NULL OR status IN ('escalated','operator-resolved')),
-  CHECK((invocation IS NULL) = (status IN ('reserved','abandoned'))
-    OR (invocation IS NULL AND status IN ('escalated','operator-resolved')
-        AND escalation_cause IS NOT NULL AND escalation_cause='host-revoked')),
+  CHECK(CASE WHEN invocation IS NULL THEN status IN ('reserved','abandoned','escalated','operator-resolved')
+    ELSE status NOT IN ('reserved','abandoned') END),
   CHECK((consumed_ms IS NULL) = (invocation IS NULL)),
   CHECK(consumed_ms IS NULL OR consumed_ms>=0),
   CHECK(invocation IS NULL OR length(invocation)=32),
@@ -28,8 +24,7 @@ CREATE TABLE effect (
   CHECK(status IN ('reserved','abandoned','possibly-started','running','settled','possibly-sent',
     'confirmed-applied','confirmed-absent','definite-refusal','escalated','operator-resolved'))
 );
-INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
-SELECT p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms FROM saved_effect;
+INSERT INTO effect SELECT * FROM saved_effect;
 DROP TABLE saved_effect;
 CREATE TRIGGER effect_consumed_ms_stable
 BEFORE UPDATE OF consumed_ms ON effect

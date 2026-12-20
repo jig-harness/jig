@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { recoveryRows } from "../../packages/hub/src/storage/row-changes.ts";
 import { migrateHub } from "../../packages/hub/src/storage/schema.ts";
 import { HUB_SCHEMA_VERSION } from "../../packages/hub/src/storage/version.ts";
 
@@ -178,57 +179,70 @@ function seedV4(db: Database) {
     INSERT INTO effect_evidence VALUES ('work','r',1,'digest')`);
 }
 
-test("migrating a populated version-4 database keeps its effects, targets, recovery metadata and evidence", () => {
+test("an upgrade from version 4 keeps effects with their targets, recovery rows and evidence", () => {
   using db = new Database(":memory:");
   seedV4(db);
+  const rows = () =>
+    ["effect", "exclusive_target", "effect_recovery", "effect_evidence"].map(
+      (table) => db.query(`SELECT * FROM ${table}`).all(),
+    );
+  const before = rows();
+  expect(before.flat()).toHaveLength(4);
+  const escalate = () =>
+    db.run("UPDATE effect SET status='escalated' WHERE reservation='r'");
+  expect(escalate).toThrow(/CHECK constraint/);
   migrateHub(db);
   checkCurrent(db);
-  expect(
-    db
-      .query(
-        "SELECT reservation,work_id,attempt_no,status,escalation_cause FROM effect",
-      )
-      .all(),
-  ).toEqual([
-    {
-      reservation: "r",
-      work_id: "w",
-      attempt_no: 1,
-      status: "reserved",
-      escalation_cause: null,
-    },
-  ]);
-  expect(db.query("SELECT * FROM exclusive_target").all()).toEqual([
-    {
-      p: "work",
-      resource_kind: "branch",
-      resource_id: "ref",
-      work_id: "w",
-      attempt_no: 1,
-      reservation: "r",
-    },
-  ]);
-  expect(db.query("SELECT * FROM effect_recovery").all()).toEqual([
-    {
-      p: "work",
-      reservation: "r",
-      evidence_rev: 1,
-      evidence_deadline_ms: 999,
-      consume_anchor_seq: null,
-      burn_retry_seq: null,
-      burn_retry_digest: null,
-    },
-  ]);
-  expect(db.query("SELECT * FROM effect_evidence").all()).toEqual([
-    { p: "work", reservation: "r", revision: 1, digest: "digest" },
-  ]);
-  // The new column keeps a host-revoked escalation and refuses another cause.
-  db.run(
-    "UPDATE effect SET status='escalated', escalation_cause='host-revoked' WHERE reservation='r'",
+  expect(rows()).toEqual(before);
+  // A reservation that nobody consumed can now wait for the owner.
+  escalate();
+  expect(() => db.run("UPDATE effect SET status='confirmed-absent'")).toThrow(
+    /CHECK constraint/,
   );
-  expect(() =>
-    db.run(
-      "UPDATE effect SET escalation_cause='administrator' WHERE reservation='r'",
-    ),
-  ).toThrow(/CHECK constraint/);
+});
+
+test("a directory entry writes to work only to escalate the open effect of a revoked host", () => {
+  const apply = (
+    enabled: number,
+    changes: Readonly<Record<string, string>>,
+    partition = "directory",
+  ) => {
+    using seeded = new Database(":memory:");
+    seedV4(seeded);
+    migrateHub(seeded);
+    seeded.exec(
+      `INSERT INTO access_revision VALUES ('directory','host',1,'boot','scope','{}',999,${enabled})`,
+    );
+    using db = Database.deserialize(seeded.serialize(), { safeIntegers: true });
+    const columns = db
+      .query<{ name: string }, []>("PRAGMA table_info(effect)")
+      .all()
+      .map(({ name }) => name);
+    const [before] = db
+      .query(`SELECT json_array(${columns.join()}) FROM effect`)
+      .values() as [[string]];
+    const after = (JSON.parse(before[0]) as unknown[]).map(
+      (cell, at) => changes[columns[at] ?? ""] ?? cell,
+    );
+    const change = {
+      after_row: JSON.stringify(after),
+      before_row: before[0],
+      table_name: "effect",
+    };
+    recoveryRows(db).apply(
+      partition,
+      new TextEncoder().encode(JSON.stringify([change])),
+    );
+    return db.query("SELECT status FROM effect").values();
+  };
+  const escalated = {
+    status: "escalated",
+    evidence: '{"reason":"host-revoked"}',
+  };
+  expect(apply(0, escalated)).toEqual([["escalated"]]);
+  const refused = /invalid recovery row change/;
+  expect(() => apply(1, escalated)).toThrow(refused);
+  expect(() => apply(0, { status: "abandoned" })).toThrow(refused);
+  expect(() => apply(0, { ...escalated, digest: "other" })).toThrow(refused);
+  expect(() => apply(0, escalated, "tracker:sample")).toThrow(refused);
 });

@@ -81,15 +81,25 @@ export const COMMIT_QUERY = `query JigCommit($owner: String!, $name: String!, $s
   }
 }`;
 
+/** The commit a new branch starts from. */
+export const BASE_QUERY = `query JigBase($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    databaseId nameWithOwner
+    owner { ... on User { databaseId } ... on Organization { databaseId } }
+    defaultBranchRef { target { oid } }
+  }
+}`;
+
 const listQuery = (
   operation: string,
   field: string,
+  selected = "number",
 ) => `query ${operation}($owner: String!, $name: String!, $cursor: String) {
   repository(owner: $owner, name: $name) {
     databaseId
     owner { ... on User { databaseId } ... on Organization { databaseId } }
     ${field} {
-      nodes { number }
+      nodes { ${selected} }
       pageInfo { hasNextPage endCursor }
     }
   }
@@ -103,4 +113,10 @@ export const PULLS_QUERY = listQuery(
 export const ISSUES_QUERY = listQuery(
   "JigIssues",
   "issues(first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC})",
+);
+/** The open issues only, with the newest change first. */
+export const OPEN_ISSUES_QUERY = listQuery(
+  "JigOpenIssues",
+  "issues(first: 100, after: $cursor, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC})",
+  "number updatedAt labels(first: 64) { nodes { name } pageInfo { hasNextPage } }",
 );

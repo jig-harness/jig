@@ -38,6 +38,6 @@ def emitJson : String :=
     [ ("initial", snapshot a b)
     , ("revoked", snapshot a' b')
     , ("firstResolved", snapshot resolved b')
-    , ("bothResolved", snapshot resolved (resolve .operatorApplied b')) ]
+    , ("bothResolved", snapshot resolved (resolve .operatorAbsent b')) ]
 
 end JigFormal.HubAdmission.Revocation

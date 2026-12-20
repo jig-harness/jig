@@ -47,82 +47,38 @@ function expectedSchemas(): readonly string[] {
   return expected;
 }
 
-function storedSchema(db: Database) {
-  return {
-    id: db
-      .query<{ application_id: number }, []>("PRAGMA main.application_id")
-      .get()?.application_id,
-    version: db
-      .query<{ user_version: number }, []>("PRAGMA main.user_version")
-      .get()?.user_version,
-  };
-}
-
-/** Apply the preserved steps after `version`, then stamp the current one. */
-function runMigrations(
-  db: Database,
-  version: number,
-  beforeCommit?: () => void,
-) {
-  const expected = expectedSchemas();
-  for (const sql of migrations.slice(version)) db.exec(sql);
-  assert(
-    schema(db) === expected[migrations.length - 1],
-    "Hub schema after migration mismatch",
-  );
-  if (version !== migrations.length) {
-    db.exec(`PRAGMA main.user_version = ${migrations.length}`);
-    beforeCommit?.();
-  }
-}
-
 export function requireHubSchema(
   db: Database,
   applicationId = HUB_APPLICATION_ID,
 ) {
-  const { id, version } = storedSchema(db);
-  const current = Number(version);
+  const id = db.query("PRAGMA main.application_id").values()[0]?.[0];
+  const version = Number(db.query("PRAGMA main.user_version").values()[0]?.[0]);
   assert(Number(id) === applicationId, "foreign SQLite database");
-  if (applicationId === BACKUP_APPLICATION_ID) {
-    // A marked backup may come from an earlier schema; restore upgrades it.
-    assert(
-      current >= 1 && current <= HUB_SCHEMA_VERSION,
-      "unsupported Hub schema version",
-    );
-    assert(
-      schema(db) === expectedSchemas()[current - 1],
-      "Hub schema mismatch",
-    );
-    return;
-  }
-  assert(current === HUB_SCHEMA_VERSION, "unsupported Hub schema version");
-  assert(schema(db) === expectedSchemas().at(-1), "Hub schema mismatch");
+  // A backup may be older than this program. Its restore upgrades it.
+  assert(
+    version === HUB_SCHEMA_VERSION ||
+      (applicationId === BACKUP_APPLICATION_ID &&
+        version >= 1 &&
+        version < HUB_SCHEMA_VERSION),
+    "unsupported Hub schema version",
+  );
+  assert(schema(db) === expectedSchemas()[version - 1], "Hub schema mismatch");
 }
 
-/** Upgrade a marked backup to the current schema and open it as a Hub copy.
- * The restore command is the only caller that accepts a backup's mark. */
-export function upgradeBackup(db: Database) {
+export function migrateHub(
+  db: Database,
+  beforeCommit?: () => void,
+  applicationId = HUB_APPLICATION_ID,
+) {
+  const expected = expectedSchemas();
   db.exec("PRAGMA foreign_keys = ON");
   db.transaction(() => {
-    const { id, version } = storedSchema(db);
-    assert(id === BACKUP_APPLICATION_ID, "not a Hub backup");
-    assert(
-      version !== undefined && version >= 1 && version <= migrations.length,
-      `unsupported Hub version ${version}`,
-    );
-    assert(
-      schema(db) === expectedSchemas()[version - 1],
-      "Hub schema mismatch",
-    );
-    runMigrations(db, version);
-    db.exec(`PRAGMA main.application_id = ${HUB_APPLICATION_ID}`);
-  }).immediate();
-}
-
-export function migrateHub(db: Database, beforeCommit?: () => void) {
-  db.exec("PRAGMA foreign_keys = ON");
-  db.transaction(() => {
-    const { id, version } = storedSchema(db);
+    const id = db
+      .query<{ application_id: number }, []>("PRAGMA main.application_id")
+      .get()?.application_id;
+    const version = db
+      .query<{ user_version: number }, []>("PRAGMA main.user_version")
+      .get()?.user_version;
     if (
       id === 0 &&
       version === 0 &&
@@ -130,16 +86,21 @@ export function migrateHub(db: Database, beforeCommit?: () => void) {
     ) {
       db.exec(`PRAGMA main.application_id = ${HUB_APPLICATION_ID}`);
     } else {
-      assert(id === HUB_APPLICATION_ID, "foreign SQLite database");
+      assert(id === applicationId, "foreign SQLite database");
       assert(
         version && version >= 1 && version <= migrations.length,
         `unsupported Hub version ${version}`,
       );
-      assert(
-        schema(db) === expectedSchemas()[version - 1],
-        "Hub schema mismatch",
-      );
+      assert(schema(db) === expected[version - 1], "Hub schema mismatch");
     }
-    runMigrations(db, version ?? 0, beforeCommit);
+    for (const sql of migrations.slice(version)) db.exec(sql);
+    assert(
+      schema(db) === expected[migrations.length - 1],
+      "Hub schema after migration mismatch",
+    );
+    if (version !== migrations.length) {
+      db.exec(`PRAGMA main.user_version = ${migrations.length}`);
+      beforeCommit?.();
+    }
   }).immediate();
 }

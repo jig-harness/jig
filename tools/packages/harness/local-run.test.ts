@@ -10,6 +10,20 @@ describe("the arguments of a local run", () => {
       ["--tool", "codex", "followup", "7"],
       { workflow: "followup", args: ["7"], tool: "codex" },
     ],
+    // A skill that works on the checkout may be told nothing.
+    ...[
+      "resolve-review-comments",
+      "resolve-conflicts",
+      "review",
+      "fix-ci",
+      "change-areas",
+      "changelog",
+      "reflect",
+      "review-reflections",
+    ].map((workflow): [string[], Record<string, unknown>] => [
+      [workflow],
+      { workflow, args: [] },
+    ]),
     // After the workflow, everything is the workflow's own.
     [
       ["drive-pr", "7", "--tool", "other"],
@@ -22,7 +36,8 @@ describe("the arguments of a local run", () => {
   test.each<[string[]]>([
     [[]],
     [["do-item"]],
-    [["review", "7"]],
+    [["drive-pr"]],
+    [["explain", "7"]],
     [["constructor", "7"]],
     [["--tool"]],
     [["--tool", "other", "do-item", "7"]],

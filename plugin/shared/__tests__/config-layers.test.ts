@@ -376,12 +376,7 @@ test("an unparseable flow value names its variable", () => {
 
 const JIG_CONFIG = join(
   import.meta.dirname,
-  "..",
-  "..",
-  "skills",
-  "resolve-review-comments",
-  "scripts",
-  "jig-config.ts",
+  "../../../packages/harness/src/skills/resolve-review-comments/jig-config.ts",
 );
 
 function jigConfig(...args: string[]) {

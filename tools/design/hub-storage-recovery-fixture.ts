@@ -6,7 +6,7 @@ import {
   journalGenesis,
   journalLinkDigest,
   type JournalLinkFields,
-} from "../../packages/hub/src/storage/burn.ts";
+} from "../../packages/protocol/src/effect-journal.ts";
 import type { LocalBurnAttestation } from "../../packages/protocol/src/contract/entry.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import * as storage from "../../packages/hub/src/storage/index.ts";
@@ -125,6 +125,19 @@ export const target = {
   model: "local",
   workspaceDigest: journalGenesis(journal),
   bindingAuthorityGeneration: 1,
+} as const;
+
+/** An effect that one attempt may have under way beside its launch. */
+export const otherEffect = {
+  effectKind: "tracker.write",
+  target: {
+    sourceInstanceId: assignment.sourceInstanceId,
+    itemId: assignment.itemId,
+    action: "assign",
+    assignee: null,
+    bodyDigest: target.workspaceDigest,
+    bindingAuthorityGeneration: 1,
+  },
 } as const;
 
 export async function reserveLaunch(
