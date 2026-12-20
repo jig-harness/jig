@@ -221,29 +221,33 @@ export class WorkDetail {
       state.dataVersion !== this.#state.dataVersion ||
       state.scopeEpoch !== this.#state.scopeEpoch;
     const connected = state.phase === "live" && this.#state.phase !== "live";
-    if (changed) {
-      this.#show = undefined;
-      this.#extra = undefined;
-      this.#message = undefined;
-    }
+    if (changed) this.#forgetDetails();
     this.#state = state;
     this.#route = route;
     this.#pick = pick;
     this.#id = id;
-    if (changed || (state.phase !== "live" && this.#showSignal))
-      this.#cancelReads();
-    if (state.phase !== "live") {
-      this.#extraSignal?.abort();
-      this.#extraSignal = undefined;
-      if (this.#extra && !this.#extra.item) this.#extra = undefined;
-    }
-    if (id && state.phase === "live" && (changed || connected))
-      this.#request(id);
+    this.#updateReads(id, changed, connected);
     this.#render();
     this.#actions.update(
       state,
       id && route.section !== "merge" ? state.view?.rows.get(id) : undefined,
     );
+  }
+
+  #forgetDetails(): void {
+    this.#show = undefined;
+    this.#extra = undefined;
+    this.#message = undefined;
+  }
+
+  #updateReads(id: string | undefined, changed: boolean, connected: boolean) {
+    if (changed) this.#cancelReads();
+    if (this.#state.phase === "live") {
+      if (id && (changed || connected)) this.#request(id);
+      return;
+    }
+    this.#cancelReads();
+    if (this.#extra && !this.#extra.item) this.#extra = undefined;
   }
 
   dispose(): void {
