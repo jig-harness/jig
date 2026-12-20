@@ -2,6 +2,7 @@
 // receipt only proves the wish was recorded. GitHub settlement comes from show.
 import type { MergeControl, MergeWishRequest } from "@jig/protocol/contract";
 import { h, replaceWithFocus, sourceLink } from "./dom.ts";
+import { icon } from "./icons.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { mergeBranchQueue } from "./merge-branch-queue.ts";
 import {
@@ -119,6 +120,14 @@ function action(label: string, run: () => void): HTMLButtonElement {
   button.type = "button";
   button.dataset.focus = label;
   button.addEventListener("click", run);
+  return button;
+}
+
+/** The one control that asks for a merge, on the page and in the dialog. */
+function mergeAction(run: () => void): HTMLButtonElement {
+  const button = action("Merge", run);
+  button.className = "button primary";
+  button.prepend(icon("merge", 17));
   return button;
 }
 
@@ -332,7 +341,7 @@ export class MergeActions {
 
   #open(shown: Confirmation): void {
     this.#confirmed = shown;
-    const yes = action("Merge", () => void this.#confirm(shown));
+    const yes = mergeAction(() => void this.#confirm(shown));
     yes.dataset.confirmMerge = "";
     const ack = h("input");
     ack.type = "checkbox";
@@ -496,7 +505,6 @@ export class MergeActions {
     if (
       wish &&
       this.#allowed &&
-      item.unavailable !== "no-merge-identity" &&
       ["waiting", "checking", "sending"].includes(wish.stage)
     )
       return [this.#cancelWish(workId, wish.requestId)];
@@ -509,7 +517,7 @@ export class MergeActions {
     if (!this.#allowed) return [];
     const { wish } = item;
     const shown = wish?.stage !== "needs-person" && confirmation(item);
-    if (shown) return [action("Merge", () => this.#open(shown))];
+    if (shown) return [mergeAction(() => this.#open(shown))];
     if (item.button === "merge")
       return [
         h(
