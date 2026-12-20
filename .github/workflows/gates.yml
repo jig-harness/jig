@@ -710,6 +710,7 @@ jobs:
           every pause logs its code, partition and entry once, and nothing else
           a start verifies a log of 400,000 entries over a 10 ms round trip
           a hole below the checkpoint stops the start before a restore would need it
+          a Hub that serves decides nothing more once its newest entry or payload is lost or changed
           CASES
       # Last, because each case creates a database and the walkthrough needs a
       # server without others. With an address set, the command itself fails
