@@ -17,10 +17,11 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import {
@@ -739,6 +740,43 @@ describe.skipIf(
     expect(
       Temporal.Now.instant().epochMilliseconds - cancelStarted,
     ).toBeLessThan(3_000);
+  }, 30_000);
+
+  /** Waits until `holds`, for five seconds at most; the caller asserts. */
+  async function waitFor(holds: () => boolean): Promise<void> {
+    const until = performance.now() + 5_000;
+    while (!holds() && performance.now() < until) await Bun.sleep(20);
+  }
+
+  test("takes the agent and its settings directory with a harness killed by force", async () => {
+    planAgy(agyDir, {
+      version: "1.6.0",
+      signedIn: true,
+      stays: "until killed",
+    });
+    const attempt = newAttempt(suite, "agy-killed");
+    const session = new Dispatcher(suite, installed, attempt.root, agyExtra());
+    await session.send(handshake(installed, true));
+    await session.next();
+    await session.send(reviewOrder(attempt));
+    const entry = (event: string) =>
+      readAgyLog(agyDir).find((line) => line.event === event);
+    await waitFor(() => entry("staying") !== undefined);
+    const args = entry("print")?.args as string[];
+    const settingsDir = dirname(args[args.indexOf("--settings") + 1] ?? "");
+    expect(basename(settingsDir)).toStartWith("jig-agy-settings-");
+    expect(existsSync(settingsDir)).toBe(true);
+    await session.killed();
+    try {
+      await expectAgentGone("killed harness");
+      await waitFor(() => !existsSync(settingsDir));
+      expect(existsSync(settingsDir)).toBe(false);
+    } finally {
+      const { pid, child } = entry("staying") ?? {};
+      for (const left of [pid, child].filter(isAlive))
+        process.kill(Number(left), "SIGKILL");
+      rmSync(settingsDir, { recursive: true, force: true });
+    }
   }, 30_000);
 
   test("demonstrates the normal @jig/dispatcher host entry point with a controlled fixture", async () => {

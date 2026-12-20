@@ -7,9 +7,17 @@ import { requireUnshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts"
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { agentEnv } from "../../../packages/harness/src/agent-env.ts";
 import { startAgent } from "../../../packages/harness/src/agent.ts";
+import { newMark } from "../../../packages/harness/src/marked.ts";
 
 const launch = (program: string) =>
-  startAgent({ program, args: [], cwd: tmpdir(), env: {}, input: "" });
+  startAgent({
+    program,
+    args: [],
+    cwd: tmpdir(),
+    env: {},
+    mark: newMark(),
+    input: "",
+  });
 
 test.skipIf(
   skipsOnWindows("process-lifecycle", "a process group is signalled"),

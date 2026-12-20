@@ -4,7 +4,7 @@
 // (marked.ts). Its output is kept for the token counts it reports and never
 // reaches the harness's standard output; its standard error is passed on.
 import childProcess, { type ChildProcess } from "node:child_process";
-import { endMarked, killMarked, newMark } from "./marked.ts";
+import { endMarked, killMarked, type Mark } from "./marked.ts";
 import { errorName } from "./refusal.ts";
 import { now, within } from "./time.ts";
 
@@ -13,6 +13,8 @@ export interface AgentLaunch {
   readonly args: readonly string[];
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
+  /** Carried by everything the program starts, so that it can be found again. */
+  readonly mark: Mark;
   /** What the program reads on standard input. */
   readonly input: string;
   /** Optional stderr line redactor applied before forwarding to `process.stderr` or keeping `stderr`. */
@@ -34,6 +36,10 @@ export interface AgentEnd {
 }
 
 export interface Agent {
+  /** The program's process, which leads its group; undefined when it never started. */
+  readonly pid: number | undefined;
+  /** Whether the program ended and nothing it started is left. */
+  readonly isCleared: () => boolean;
   readonly ended: Promise<AgentEnd>;
   /** Ends the group within the shared cleanup deadline and reports confirmation. */
   stop(graceMs: number, cleanupDeadlineAtMs: number): Promise<boolean>;
@@ -170,7 +176,7 @@ const ownEnd = (child: ChildProcess): Promise<Omit<AgentEnd, "stdout">> =>
   });
 
 export function startAgent(launch: AgentLaunch): Agent {
-  const mark = newMark();
+  const { mark } = launch;
   const child = childProcess.spawn(launch.program, [...launch.args], {
     cwd: launch.cwd,
     env: { ...launch.env, ...mark },
@@ -202,14 +208,15 @@ export function startAgent(launch: AgentLaunch): Agent {
   const closed = new Promise<void>((resolve) =>
     child.once("close", () => resolve()),
   );
+  let isCleared = false;
   let cleanupDeadline = Number.POSITIVE_INFINITY;
   /** Ends what the program left behind, which may not go on writing. */
   const afterOwnEnd = async (): Promise<AgentEnd> => {
     const end = await own;
     signalGroup(child, "SIGKILL");
     const until = Math.min(now() + CLOSING_MS, cleanupDeadline);
-    const cleanupConfirmed = await endMarked(mark, until);
-    if (cleanupConfirmed) process.off(ENDING, atExit);
+    isCleared = (await endMarked(mark, until)).left.length === 0;
+    if (isCleared) process.off(ENDING, atExit);
     if (child.pid !== undefined)
       await within(Math.min(until, cleanupDeadline) - now(), closed, undefined);
     // A process that could not be ended may still hold a pipe; nobody reads it any more.
@@ -220,12 +227,14 @@ export function startAgent(launch: AgentLaunch): Agent {
       stdout: stdout(),
       stderr: collectedStderr.text,
       stderrWatchHit: collectedStderr.watchHit,
-      cleanupConfirmed,
+      cleanupConfirmed: isCleared,
     };
   };
   // A throw in there rejects `ended`, so whoever waits for the agent meets it.
   const ended = afterOwnEnd();
   return {
+    pid: child.pid,
+    isCleared: () => isCleared,
     ended,
     stop: async (graceMs, until) => {
       cleanupDeadline = Math.min(cleanupDeadline, until);

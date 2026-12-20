@@ -269,6 +269,7 @@ published yet). Its installer, `jig install`, keeps these files below
 | `<digest>/jig` | The program. Each release has a folder named after its manifest's SHA-256 digest, so one never overwrites another; the one installed before stays beside it |
 | `<digest>/manifest.json` | The **release manifest**: what one tested release consists of, signed by whoever released it |
 | `installation.json` | The **installation record**: which of the installed releases this machine runs, and with which programs |
+| `attempts/` | One record for each managed attempt under way, and in `attempts/ended/` what was ended after a harness was killed ([what they are for](https://github.com/jig-harness/jig/blob/main/packages/README.md#when-the-harness-is-killed)) |
 | `registries.json` | Written by the machine's operator, not the installer: the registries of hub-managed work kept where nothing else names them, or `{"registries":[]}`. A run of a skill on unmanaged work is refused without it ([how it is used](https://github.com/jig-harness/jig/blob/main/packages/README.md#without-a-hub)) |
 
 The plugin's launcher (`runtime/standalone-harness.ts`) and the harness itself

@@ -26,6 +26,8 @@ export interface Session {
   readonly write: WriteFrame;
   /** The attempt's own directory, a real path: the session's working directory. */
   readonly root: string;
+  /** Where attempts under way are on record (attempts.ts). */
+  readonly attemptsDir: string;
   readonly say: (line: string) => void;
 }
 

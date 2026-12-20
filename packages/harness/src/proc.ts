@@ -1,0 +1,69 @@
+// Scope: what Linux's `/proc` says about a process: whether it is over, and
+// the identity that tells it from a later process with the same number. A
+// process number is used again, so an identity also holds the boot, the time
+// the process started and the pid namespace its number belongs to.
+import { readFileSync, readlinkSync } from "node:fs";
+import { errorName } from "./refusal.ts";
+import { closed, type Read, text, whole } from "./shape.ts";
+
+/** What an operating system call gives, or undefined when the process is gone or not this user's to see. */
+export function ifThere<T>(act: () => T): T | undefined {
+  try {
+    return act();
+  } catch (error) {
+    if (["ENOENT", "ESRCH", "EACCES", "EPERM"].includes(errorName(error)))
+      return undefined;
+    throw error;
+  }
+}
+
+/** A process's state letter and its start, in clock ticks after the boot. */
+function statOf(
+  pid: number | "self",
+): { readonly state: string; readonly startTicks: number } | undefined {
+  const stat = ifThere(() => readFileSync(`/proc/${pid}/stat`, "utf8"));
+  if (stat === undefined) return undefined;
+  // The state follows the program's name, which may itself hold a parenthesis.
+  const after = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+  return { state: after[0] ?? "", startTicks: Number(after[19]) };
+}
+
+/** Whether a process is done: gone, or only waiting for its parent to notice. */
+export function isOver(pid: number): boolean {
+  const state = statOf(pid)?.state;
+  return state === undefined || state === "Z" || state === "X";
+}
+
+export const processIdentity = closed({
+  pid: whole(1),
+  bootId: text(/^[0-9a-f-]{36}$/),
+  startTicks: whole(0),
+  pidNamespace: text(/^pid:\[\d+\]$/),
+});
+export type ProcessIdentity = Read<typeof processIdentity>;
+
+const bootId = (): string =>
+  readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+const pidNamespace = (): string => readlinkSync("/proc/self/ns/pid");
+
+/** This process; throws where `/proc` does not say. */
+export function thisProcess(): ProcessIdentity {
+  return {
+    pid: process.pid,
+    bootId: bootId(),
+    startTicks: statOf("self")?.startTicks ?? Number.NaN,
+    pidNamespace: pidNamespace(),
+  };
+}
+
+/** Whether `identity` still runs; `hidden` when its pid namespace is not this one, so that nothing here can tell. */
+export function standingOf(
+  identity: ProcessIdentity,
+): "running" | "gone" | "hidden" {
+  if (identity.bootId !== bootId()) return "gone";
+  if (identity.pidNamespace !== pidNamespace()) return "hidden";
+  return statOf(identity.pid)?.startTicks === identity.startTicks &&
+    !isOver(identity.pid)
+    ? "running"
+    : "gone";
+}

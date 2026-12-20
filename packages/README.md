@@ -244,9 +244,9 @@ One session carries one order:
 
 A cancel for this attempt, the end of the input, a signal or the deadline ends
 the agent, first by asking and then by force; so does a dispatcher that is
-killed, and a defect of the harness itself. Whenever the agent ends, by itself
-included, what it left running is ended by force as well. What the harness can
-find depends on the system:
+killed, since that ends the input, and a defect of the harness itself. Whenever
+the agent ends, by itself included, what it left running is ended by force as
+well. What the harness can find depends on the system:
 
 - On Linux and macOS, the agent's process group; on Windows, the agent's
   program alone.
@@ -255,12 +255,55 @@ find depends on the system:
   with an emptied environment, or as another user, is not found.
 - On other systems, a process that left the group lives on.
 
-A dispatcher that must rule out every such process, on any system, runs the
-harness in a container or another boundary it can end as a whole.
+Whoever must rule out every such process, on any system, runs the harness in a
+container or another boundary that can be ended as a whole.
 
-When the harness is killed by force (`SIGKILL`), it ends nothing: the
-dispatcher owns that case too. The harness itself exits even when a process
-it could not end still holds the agent's output.
+The harness itself exits even when a process it could not end still holds the
+agent's output.
+
+#### When the harness is killed
+
+An agent never outlives its harness for long, and nothing new starts beside
+what an earlier attempt left. The harness sees to both; no dispatcher has to. A
+harness killed by force (`SIGKILL`) can do nothing any more, so it prepares for
+that before the agent starts. It writes an *attempt record*: the attempt's mark,
+its own process and the attempt's temporary settings directory. Three things
+then stand by:
+
+| What | When it acts | What it ends | What it misses |
+| --- | --- | --- | --- |
+| The parent-death signal, which Linux sends when a parent process dies | At once | The agent program | The agent's children, and an agent that took the signal back |
+| The attempt's *guard*, a second process of the harness that holds one end of a pipe | At once, when the harness is gone and the system closes the pipe | The agent's process group and every process with the mark; the settings directory | What has an emptied environment and left the group, or runs as another user |
+| The next start of the harness for managed work, before it answers the handshake | Within five seconds | What the guard did not get to, such as when the guard was killed too: every process with the mark, by force, and the settings directory | What has an emptied environment, or runs as another user or in another pid namespace |
+
+The parent-death signal needs `/usr/bin/setpriv` from util-linux 2.33 or later.
+Without that file the harness says so on standard error and the guard alone
+ends the agent. Managed work starts on Linux alone, so on other systems there is nothing
+left to end. What none of the three finds is one more reason for the boundary
+above.
+
+The records are in `attempts/` beside the installation record
+(`~/.jig/harness/attempts/`), one file per attempt under way. An attempt that
+ends in the ordinary way removes its own. What was ended after a harness was
+killed is written to `attempts/ended/`: the work, the attempt, the processes,
+the directory, and whether the guard or the next start did it. The newest 50
+are kept. An attempt whose harness still runs is left alone. So is one that was
+started in another pid namespace, such as another container, until the machine
+starts again: its processes cannot be seen from here.
+
+The next start refuses with `dependency-unavailable`, and takes no work, when
+something stays:
+
+- **A process that could not be ended.** The reason names the process, the work
+  and the attempt. End it as the user it runs as, or find out what holds it,
+  then start again.
+- **A settings directory that could not be removed.** The reason names it.
+  Remove it yourself, then start again. The harness removes only the directory
+  the attempt's own mark names, never a link or another user's directory.
+- **A record that cannot be read.** The reason names the file. Check for agent
+  processes that still run (on Linux, `JIG_WORKER_ATTEMPT` is in their
+  environment, with the file's name as its value), end them, then remove the
+  file.
 
 Two variables are internal to the harness and nobody else's to set:
 `JIG_WORKER_ATTEMPT` is the attempt's mark, and `JIG_MANAGED_WORKER` tells a

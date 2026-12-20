@@ -14,12 +14,21 @@ import {
 import { checkoutRules, verifyCheckout } from "./checkout.ts";
 import { confirm } from "./confirm.ts";
 import { gitMetadataDigest } from "./git-metadata.ts";
+import { type GuardedAttempt, guardedAttempt } from "./guard.ts";
 import { ORDER_KINDS } from "./orders.ts";
+import { dyingWithHarness } from "./parent-death.ts";
 import { prepare, type Prepared, type Session } from "./prepare.ts";
 import { orderPrompt } from "./prompt.ts";
 import { proposalOf } from "./proposal.ts";
 import { type Order, readIncoming, replyBody } from "./protocol.ts";
-import { EXIT, exitCodeOf, type Refusal, refuse } from "./refusal.ts";
+import {
+  EXIT,
+  exitCodeOf,
+  ok,
+  type Outcome,
+  type Refusal,
+  refuse,
+} from "./refusal.ts";
 import { now, type Checkpoint, yieldInput } from "./time.ts";
 import { TOOLS } from "./tools.ts";
 import { verifyLaunch } from "./verify.ts";
@@ -34,7 +43,8 @@ import {
 function launch(
   order: Order,
   prepared: Prepared,
-  root: string,
+  { root, say }: Session,
+  attempt: GuardedAttempt,
   settingsFile?: string,
 ): Agent {
   const { tool, workspace, outputDir } = prepared;
@@ -47,25 +57,34 @@ function launch(
     readOnly: spec.readOnly === true,
   });
   const remainingSec = Math.max(1, Math.ceil((deadlineAtMs - now()) / 1_000));
-  return startAgent({
-    program: tool.program,
-    args: spec.order({
-      model,
-      effort,
-      workspace,
-      outputDir,
-      pluginRoot: tool.pluginRoot,
-      prompt: spec.promptOnStdin === false ? prompt : undefined,
-      settingsFile,
-      timeoutSeconds: remainingSec,
-    }),
+  const args = spec.order({
+    model,
+    effort,
+    workspace,
+    outputDir,
+    pluginRoot: tool.pluginRoot,
+    prompt: spec.promptOnStdin === false ? prompt : undefined,
+    settingsFile,
+    timeoutSeconds: remainingSec,
+  });
+  const tied = dyingWithHarness(tool.program, args);
+  if (tied === undefined)
+    say(
+      "no /usr/bin/setpriv (util-linux), so the agent gets no parent-death signal; the attempt's guard alone ends it if the harness is killed",
+    );
+  const agent = startAgent({
+    program: tied?.program ?? tool.program,
+    args: tied?.args ?? args,
     cwd: workspace,
     env: agentEnv(process.env, tool.id),
+    mark: attempt.mark,
     input: spec.promptOnStdin === false ? "" : prompt,
     redactStderr: tool.id === "antigravity" ? redactOAuthText : undefined,
     stderrWatch:
       tool.id === "antigravity" ? ANTIGRAVITY_PERMISSION_RE : undefined,
   });
+  attempt.started(agent);
+  return agent;
 }
 
 async function sendRefusal(
@@ -97,28 +116,57 @@ function prelaunchEnding(order: Order, session: Session): Ending | undefined {
   return pendingEnding(order, session);
 }
 
-/** Runs the configured agent with any ephemeral per-attempt settings cleaned up on exit. */
-async function runWatchedAgent(
+/** The attempt's temporary settings file, when its tool takes one. */
+function settingsFileOf(
   order: Order,
   prepared: Prepared,
   session: Session,
-): Promise<Awaited<ReturnType<typeof watch>> | Refusal> {
-  if (prepared.tool.id !== "antigravity")
-    return watch(launch(order, prepared, session.root), order, session);
-  const ephemeral = createAntigravitySettingsFile({
+  { settingsDir }: GuardedAttempt,
+): Outcome<string | undefined> {
+  if (settingsDir === null) return ok(undefined);
+  return createAntigravitySettingsFile(settingsDir, {
     workspace: prepared.workspace,
     outputDir: prepared.outputDir,
     snapshotPath: join(session.root, order.payload.snapshot.snapshotRef),
     pluginRoot: prepared.tool.pluginRoot,
     profileDir: process.env[ANTIGRAVITY_PROFILE_ENV] ?? "",
   });
-  if (!ephemeral.ok) return ephemeral;
-  try {
-    const agent = launch(order, prepared, session.root, ephemeral.value.file);
-    return await watch(agent, order, session);
-  } finally {
-    ephemeral.value.cleanup();
+}
+
+/**
+ * Puts the attempt on record, runs the configured agent and ends the attempt.
+ * `confirm` revalidates what the scan captured after the last yield, and the
+ * agent starts in the same turn, with no await in between. A throw leaves the
+ * attempt on record, for the guard to settle once this process is gone.
+ */
+async function runWatchedAgent(
+  order: Order,
+  prepared: Prepared,
+  session: Session,
+  confirm: () => Ending | undefined,
+): Promise<Awaited<ReturnType<typeof watch>>> {
+  const guarded = guardedAttempt(
+    session.attemptsDir,
+    order.payload,
+    prepared.tool.id === "antigravity",
+    session.say,
+  );
+  if (!guarded.ok) return guarded;
+  const attempt = guarded.value;
+  const drift = confirm();
+  if (drift !== undefined) {
+    attempt.end();
+    return drift;
   }
+  const settings = settingsFileOf(order, prepared, session, attempt);
+  if (!settings.ok) {
+    attempt.end();
+    return settings;
+  }
+  const agent = launch(order, prepared, session, attempt, settings.value);
+  const end = await watch(agent, order, session);
+  attempt.end(agent);
+  return end;
 }
 
 /** What a read-only tool's run is compared with. */
@@ -231,12 +279,10 @@ async function attemptOrder(
     !("ok" in metadataBefore && metadataBefore.ok)
   )
     return metadataBefore;
-  // The handoff revalidates what the scan captured after the last yield and
-  // starts the agent in the same turn, with no await in between.
-  const drift = verified.value.confirm(checkpoint);
-  if (drift !== undefined) return drift;
   const startedAtMs = now();
-  const end = await runWatchedAgent(order, prepared.value, session);
+  const end = await runWatchedAgent(order, prepared.value, session, () =>
+    verified.value.confirm(checkpoint),
+  );
   if (!("stdout" in end)) return end;
   const workspaceEnding = await verifyReadOnlyWorkspace(
     order,

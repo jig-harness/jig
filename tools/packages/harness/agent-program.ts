@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 
 /** What the suite plans: files by relative path, output, an exit code, and how long to stay. */
 export interface Plan {
@@ -23,6 +24,8 @@ export interface Plan {
   readonly stays?: "until signalled" | "until killed";
   /** Leave a process in a session of its own that holds this program's output, with this program's environment or with none. */
   readonly leaves?: "a marked process" | "an unmarked process";
+  /** Take back the parent-death signal this program was started with, so that it outlives a killed harness. */
+  readonly outlivesHarness?: boolean;
 }
 
 const here = process.argv[2] as string;
@@ -76,6 +79,17 @@ function leave(env: NodeJS.ProcessEnv): void {
   log({ event: "left", pid: left.pid });
 }
 
+/** Linux's `prctl(PR_SET_PDEATHSIG, 0)`. */
+async function clearParentDeathSignal(): Promise<void> {
+  const { dlopen, FFIType } = await import("bun:ffi");
+  const { i32, u64 } = FFIType;
+  const libc = dlopen("libc.so.6", {
+    prctl: { args: [i32, u64, u64, u64, u64], returns: i32 },
+  });
+  const failed = libc.symbols.prctl(1, 0n, 0n, 0n, 0n);
+  if (failed !== 0) throw new Defect("the parent-death signal stays");
+}
+
 const plan: Plan = await Bun.file(join(here, "plan.json")).json();
 for (const name of plan.reads ?? []) {
   try {
@@ -88,6 +102,7 @@ for (const [name, body] of Object.entries(plan.files ?? {})) {
   mkdirSync(dirname(join(outputDir, name)), { recursive: true });
   writeFileSync(join(outputDir, name), body);
 }
+if (plan.outlivesHarness === true) await clearParentDeathSignal();
 if (plan.leaves !== undefined)
   leave(plan.leaves === "a marked process" ? process.env : {});
 if (plan.stays !== undefined) await stay(plan.stays === "until killed");

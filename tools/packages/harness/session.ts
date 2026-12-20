@@ -2,10 +2,17 @@
 // suite: the attempt's directory with its frozen snapshot, the orders, and a
 // process whose frames are written and read one at a time with a deadline.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
+import { ifThere } from "../../../packages/harness/src/proc.ts";
 import { isRecord } from "../../../plugin/shared/guards.ts";
 import { processAlive } from "../../../plugin/shared/orca-workspace/process-start.ts";
 import { Defect } from "../../../plugin/shared/outcome.ts";
@@ -316,6 +323,23 @@ const isOver = (pid: number): boolean => {
 export const isAlive = (pid: unknown): boolean =>
   processAlive(Number(pid)) && !isOver(Number(pid));
 
+/** Whether `name` in `/proc` is a guard that `harness` started. */
+function isGuardOf(harness: number, name: string): boolean {
+  const stat = readFileSync(`/proc/${name}/stat`, "utf8");
+  const parent = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1];
+  return (
+    Number(parent) === harness &&
+    readFileSync(`/proc/${name}/cmdline`, "utf8").includes("guard-attempt")
+  );
+}
+
+/** The guards among the children of `harness`. */
+export const guardsOf = (harness: number): number[] =>
+  readdirSync("/proc")
+    .filter((name) => /^\d+$/.test(name))
+    .filter((name) => ifThere(() => isGuardOf(harness, name)) === true)
+    .map(Number);
+
 /** A `jig stdio` process, spoken to one frame at a time. */
 export class Dispatcher {
   private readonly child;
@@ -375,6 +399,16 @@ export class Dispatcher {
     const frame: unknown = JSON.parse(line.value);
     if (!isMessage(frame)) throw new Defect(`not a frame: ${line.value}`);
     return frame;
+  }
+
+  get pid(): number {
+    return this.child.pid;
+  }
+
+  /** Kills the harness by force and waits until it is gone. */
+  async killed(): Promise<void> {
+    this.child.kill("SIGKILL");
+    await this.child.exited;
   }
 
   /** Closes the input. */
