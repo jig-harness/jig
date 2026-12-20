@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
 import { SQL } from "bun";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { instance } from "../../design/hub-storage-fixture.ts";
+import { partitionCases } from "../../design/hub-storage-partition-cases.ts";
 import { digestBytes } from "../../../packages/hub/src/recovery-log/integrity.ts";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../../packages/hub/src/recovery-log/port.ts";
 import {
@@ -16,14 +21,19 @@ const sqlFiles = [
   "../../../packages/hub/src/recovery-log/postgres.sql",
 ];
 
+function disposable() {
+  const url = new URL(address ?? "");
+  if (url.hostname !== "127.0.0.1" || url.pathname !== "/jig_recovery_test")
+    throw new Error(
+      "The integration test requires a disposable local jig_recovery_test database",
+    );
+  return url;
+}
+
 test.skipIf(!address)(
   "replays acknowledged PostgreSQL writes and fences an unknown outcome",
   async () => {
-    const url = new URL(address ?? "");
-    if (url.hostname !== "127.0.0.1" || url.pathname !== "/jig_recovery_test")
-      throw new Error(
-        "The integration test requires a disposable local jig_recovery_test database",
-      );
+    const url = disposable();
     if (!standbyAddress) {
       throw new Error(
         "Set JIG_RECOVERY_POSTGRES_STANDBY_TEST_URL to verify replay",
@@ -59,22 +69,7 @@ test.skipIf(!address)(
     const writerDb = new SQL(writerUrl);
     const standby = new SQL(standbyUrl, { max: 1 });
     try {
-      await owner`SET search_path TO public`;
-      for (const file of sqlFiles)
-        await owner
-          .unsafe(await Bun.file(new URL(file, import.meta.url)).text())
-          .simple();
-      const readme = await Bun.file(
-        new URL("../../../packages/hub/README.md", import.meta.url),
-      ).text();
-      const grants = readme.match(/```sql\n([\s\S]*?)\n```/)?.[1];
-      if (!grants) throw new Error("The recovery anchor grants are missing");
-      await owner
-        .unsafe(
-          "CREATE ROLE hub_writer LOGIN; CREATE ROLE recovery_operator LOGIN;",
-        )
-        .simple();
-      await owner.unsafe(grants).simple();
+      await install(owner);
       await owner`INSERT INTO public.coordinator VALUES ('hub', 1, 0)`;
       await owner`INSERT INTO public.anchor_head VALUES ('hub', 'work', 0, ${EMPTY_RECOVERY_CHECKPOINT.digest})`;
 
@@ -149,6 +144,15 @@ test.skipIf(!address)(
       await expect(
         writerDb`SELECT public.recovery_advance_fence('hub', 1, 0, false)`,
       ).rejects.toThrow();
+      await expect(
+        writerDb`INSERT INTO public.anchor_head VALUES ('hub', 'host:direct', 0, ${EMPTY_RECOVERY_CHECKPOINT.digest})`,
+      ).rejects.toThrow();
+
+      // The routine itself refuses a head that only provisioning may create.
+      for (const partition of ["directory", "host:", null])
+        expect([
+          ...(await writerDb`SELECT public.recovery_add_partition('hub', 1, 0, ${partition}) AS result`),
+        ]).toEqual([{ result: "invalid-input" }]);
 
       const configured = await owner<
         { synchronous_standby_names: string }[]
@@ -314,6 +318,60 @@ test.skipIf(!address)(
   },
   30_000,
 );
+
+for (const [name, run] of Object.entries(partitionCases))
+  test.skipIf(!address)(
+    `PostgreSQL log: ${name}`,
+    async () => {
+      const url = disposable();
+      const owner = new SQL(url, { max: 1 });
+      const dir = mkdtempSync(join(tmpdir(), "jig-hub-partitions-pg-"));
+      await install(owner);
+      url.username = "hub_writer";
+      const log = openPostgresRecoveryLog(url);
+      url.username = "recovery_operator";
+      const coordinator = openPostgresRecoveryCoordinator(url);
+      const digest = EMPTY_RECOVERY_CHECKPOINT.digest;
+      const insertHead = async (instanceId: string, partition: string) => {
+        await owner`INSERT INTO public.coordinator VALUES (${instanceId}, 1, 0) ON CONFLICT DO NOTHING`;
+        await owner`INSERT INTO public.anchor_head VALUES (${instanceId}, ${partition}, 0, ${digest})`;
+      };
+      try {
+        await owner`TRUNCATE public.coordinator, public.purge_marker CASCADE`;
+        for (const partition of ["directory", "work"])
+          await insertHead(instance.instanceId, partition);
+        await run(dir, { log, coordinator, insertHead });
+      } finally {
+        await Promise.all([log.close(), coordinator.close(), owner.close()]);
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
+
+/** Apply the production schema and the documented grants once per run. */
+let installation: Promise<void> | undefined;
+function install(owner: SQL) {
+  installation ??= (async () => {
+    await owner`SET search_path TO public`;
+    for (const file of sqlFiles)
+      await owner
+        .unsafe(await Bun.file(new URL(file, import.meta.url)).text())
+        .simple();
+    const readme = await Bun.file(
+      new URL("../../../packages/hub/README.md", import.meta.url),
+    ).text();
+    const grants = readme.match(/```sql\n([\s\S]*?)\n```/)?.[1];
+    if (!grants) throw new Error("The recovery anchor grants are missing");
+    await owner
+      .unsafe(
+        "CREATE ROLE hub_writer LOGIN; CREATE ROLE recovery_operator LOGIN;",
+      )
+      .simple();
+    await owner.unsafe(grants).simple();
+  })();
+  return installation;
+}
 
 async function waitFor(
   check: () => Promise<boolean>,

@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { closeSync, openSync, readFileSync } from "node:fs";
 import {
+  addedPartitionKind,
   type CoordinatorRow,
   decodeFence,
   decodeHead,
@@ -295,6 +296,27 @@ export function openLocalRecoveryAnchor(
               : active;
           })
           .deferred(),
+      );
+    },
+    async addPartition(expected, partition) {
+      return inStore(() =>
+        db
+          .transaction(() => {
+            if (!validFence(expected) || !addedPartitionKind(partition))
+              return failure("invalid-input");
+            const active = checkFence(expected);
+            if (!active.ok) return active;
+            const { instanceId } = expected;
+            if (head(instanceId, partition))
+              return failure("duplicate-operation");
+            db.run("INSERT INTO anchor_head VALUES (?, ?, 0, ?)", [
+              instanceId,
+              partition,
+              EMPTY_RECOVERY_CHECKPOINT.digest,
+            ]);
+            return success(undefined);
+          })
+          .immediate(),
       );
     },
     async readEvidence(expected, key) {

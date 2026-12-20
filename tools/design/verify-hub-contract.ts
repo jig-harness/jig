@@ -227,11 +227,8 @@ async function outputInventory(
     `${JSON.stringify(["messages.ts", ...outputs.keys()])}\n`,
   );
   // The generator writes each file through the formatter, so a second run is the formatted text.
-  await Promise.all(
-    [...expected].map(async ([name, text]) => {
-      expected.set(name, await formatted(packageRoot, name, text));
-    }),
-  );
+  for (const [name, text] of await formatted(packageRoot, expected))
+    expected.set(name, text);
   const dir = join(packageRoot, "generated");
   const present = generatedFiles(dir);
   for (const path of new Set([...present, "messages.ts", ...expected.keys()])) {
