@@ -271,8 +271,11 @@ hands the worktree over. This is the rule for that dispatcher:
 - **Git must ignore the directory.** The `.gitignore` files of the checked-out
   commit or the repository's `info/exclude` ignore it. The harness reads the
   `.gitignore` files from the commit, not from the disk. It does not read the
-  person's global ignore file or `core.excludesFile`. An ignore file larger
-  than 256 KiB, or with a line longer than 4096 bytes, refuses the order.
+  person's global ignore file or `core.excludesFile`. An ignore file that
+  the harness must read to decide about a directory or file refuses the order
+  when it is larger than 256 KiB or has a line longer than 4096 bytes. So do
+  ignore files that together hold more than 512 KiB, identical files counted
+  once.
 - **It is a real directory without tracked files.** It may sit at any depth
   (`packages/x/node_modules`). A link with a configured name is refused. A
   directory that git does not ignore, or that holds a tracked file, is checked
@@ -283,8 +286,8 @@ hands the worktree over. This is the rule for that dispatcher:
   global cache or store in this way. Use `bun install --backend=copyfile`, or
   `pnpm install --config.package-import-method=copy`. npm copies already.
 - **Keep links inside the worktree.** A symbolic link below the directory may
-  lead to any place inside the worktree (the links Bun and pnpm make for
-  `.bin` and for workspace packages do). A link that leads outside it, into
+  lead to any place inside the worktree (the links that Bun makes in
+  `.bin`, and that Bun and pnpm make for packages, do). A link that leads outside it, into
   `.git`, or in a loop is refused. A link whose target does not exist yet is
   accepted when the place would be inside. A plain `python3 -m venv .venv`
   links to the system interpreter and is refused; use

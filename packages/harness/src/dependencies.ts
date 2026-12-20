@@ -30,7 +30,8 @@ export interface DependencyOptions {
   readonly indexPaths: () => Iterable<string>;
   /** The scan's maps, which every entry below an accepted directory is added to. */
   readonly identities: Map<string, Identity>;
-  readonly links: Map<string, string>;
+  /** The target bytes of each link. */
+  readonly links: Map<string, Uint8Array>;
   readonly checkpoint?: Checkpoint | undefined;
 }
 
@@ -216,10 +217,14 @@ export class Dependencies {
   }
 
   /** Why an untracked entry at `path` refuses the order. */
-  untrackedProblem(path: string, name: string, isLink: boolean): string {
+  async untrackedProblem(
+    path: string,
+    name: string,
+    isLink: boolean,
+  ): Promise<string> {
     if (isLink && this.isNamed(name))
       return `has ${path}, a link; a dependency directory must be a real directory of the workspace, not a link`;
-    const ignored = this.#options.ignore.check(path, false);
+    const ignored = await this.#options.ignore.check(path, false);
     if (!ignored.ok) return ignored.problem;
     return ignored.ignored
       ? `has a file ignored by git at ${path}, which only an installed dependency directory may hold`
@@ -253,7 +258,7 @@ export class Dependencies {
     identity: Identity,
   ): Promise<Placement> {
     if (this.#indexHolds(path)) return WALK_ON;
-    const ignored = this.#options.ignore.check(path, true);
+    const ignored = await this.#options.ignore.check(path, true);
     if (!ignored.ok) return refused(ignored.problem);
     if (!ignored.ignored) return WALK_ON;
     this.#lines.push(`${path}\0${identityText(identity)}`);
@@ -315,7 +320,7 @@ export class Dependencies {
     if ("failure" in read)
       return `cannot read the link ${path} (${read.failure})`;
     const target = read.text;
-    this.#options.links.set(path, target);
+    this.#options.links.set(path, Buffer.from(target));
     this.#lines.push(`${path}\0${identityText(identity)}\0${target}`);
     const root = this.#realRoot();
     if (typeof root !== "string") return root.problem;

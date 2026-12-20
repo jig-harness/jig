@@ -63,6 +63,7 @@ beforeAll(() => {
   put("packages/y/package.json", "{}\n");
   put("packages/x/node_modules/tracked.js", "tracked\n");
   symlinkSync("/etc", join(repository, "to-etc"));
+  symlinkSync(bytes("odd/", [0xff]), join(repository, "to-odd"));
   git(repository, ["add", "-f", "."]);
   git(repository, ["commit", "-q", "-m", "base"]);
   head = git(repository, ["rev-parse", "HEAD"]);
@@ -439,6 +440,20 @@ describe.skipIf(
       expect(confirmReason(checked)).toContain("since it was verified");
     });
 
+    test("a tracked link whose target is not valid UTF-8 is unchanged until it is retargeted", async () => {
+      const checked = await accepted();
+      expect(confirmReason(checked)).toBeUndefined();
+      const odd = join(repository, "to-odd");
+      try {
+        unlinkSync(odd);
+        symlinkSync(bytes("odd/", [0xfe]), odd);
+        expect(confirmReason(checked)).toContain("since it was verified");
+      } finally {
+        unlinkSync(odd);
+        symlinkSync(bytes("odd/", [0xff]), odd);
+      }
+    });
+
     test("a name that is not valid UTF-8 added beside its twin is seen", async () => {
       put("node_modules/\uFFFD");
       const checked = await accepted();
@@ -461,7 +476,7 @@ describe.skipIf(
 describe.skipIf(
   skipsOnWindows("file-system", "the rules read POSIX links and hard links"),
 )("the dependency check on its own", () => {
-  const ignored = { check: () => ({ ok: true as const, ignored: true }) };
+  const ignored = { check: async () => ({ ok: true as const, ignored: true }) };
 
   /** A directory `node_modules` below a scratch workspace that holds one link, and its checks. */
   function dependenciesOver(
@@ -493,7 +508,10 @@ describe.skipIf(
 
   test("an ignore file that cannot be read refuses the directory with its reason", async () => {
     const { run } = dependenciesOver(repository, {
-      check: () => ({ ok: false as const, problem: "cannot read the rules" }),
+      check: async () => ({
+        ok: false as const,
+        problem: "cannot read the rules",
+      }),
     });
     expect(await run()).toEqual({
       accepted: false,

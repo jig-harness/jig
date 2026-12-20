@@ -63,7 +63,9 @@ function dependenciesFrom(
 ): Outcome<readonly string[]> {
   for (const name of written) {
     if (!dependencyDirName(name, "--dependencies").ok)
-      return malformed("a dependency directory name is not valid");
+      return malformed(
+        `--dependencies ${JSON.stringify(name)} is not a plain directory name`,
+      );
   }
   return ok(written);
 }

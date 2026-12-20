@@ -7,7 +7,7 @@
 // the bytes of a path segment, one over the segments of a path.
 import { readRegularSync } from "./bounded.ts";
 import type { GitObjects } from "./git-objects.ts";
-import { type Checkpoint, checkPoint } from "./time.ts";
+import { type Checkpoint, checkPoint, yieldInput } from "./time.ts";
 import { join } from "node:path";
 
 /** What the matcher needs of an index or tree entry. */
@@ -23,7 +23,7 @@ export type IgnoreAnswer =
 
 export interface GitIgnore {
   /** Whether git ignores `path` (relative to the worktree, `/`-separated). */
-  check(path: string, isDirectory: boolean): IgnoreAnswer;
+  check(path: string, isDirectory: boolean): Promise<IgnoreAnswer>;
 }
 
 export interface IgnoreSource {
@@ -38,13 +38,15 @@ export interface IgnoreSource {
 /** The largest rule file read; a path is never longer than a line is allowed to be. */
 const MAX_RULE_FILE_BYTES = 256 * 1024;
 const MAX_LINE_BYTES = 4096;
+/** The most rule bytes one scan holds, each distinct rule file counted once. */
+const MAX_RULE_BYTES = 512 * 1024;
 const REGULAR_MODES = new Set([0o100644, 0o100755]);
 /** How many lines or rules are taken between two looks at the checkpoint. */
 const CHECK_EVERY = 16;
 
 const STAR = -1;
 const ANY = -2;
-/** The bytes a bracket expression accepts: one entry per byte value. */
+/** The bytes a bracket expression accepts: one bit per byte value. */
 type ByteTable = Uint8Array;
 type Token = number | ByteTable;
 type Segment =
@@ -63,8 +65,9 @@ interface Rule {
   readonly segments: readonly Segment[];
 }
 
+const TABLE_BYTES = 32;
 /** A table that accepts nothing: a pattern that can never match. */
-const NEVER: ByteTable = new Uint8Array(256);
+const NEVER: ByteTable = new Uint8Array(TABLE_BYTES);
 const SLASH = 0x2f;
 const BACKSLASH = 0x5c;
 const OPEN = 0x5b;
@@ -116,9 +119,14 @@ interface Taken {
   readonly next: number;
 }
 
+/** Adds `byte` to `table`. */
+function add(table: ByteTable, byte: number): void {
+  table[byte >> 3] = (table[byte >> 3] as number) | (1 << (byte & 7));
+}
+
 /** Adds the bytes `test` accepts to `table`. */
 function fill(table: ByteTable, test: (b: number) => boolean): void {
-  for (let b = 0; b < 256; b += 1) if (test(b)) table[b] = 1;
+  for (let b = 0; b < 256; b += 1) if (test(b)) add(table, b);
 }
 
 /**
@@ -144,7 +152,8 @@ function takePosix(
 }
 
 function invert(table: ByteTable): void {
-  for (let b = 0; b < 256; b += 1) table[b] = table[b] === 1 ? 0 : 1;
+  for (let at = 0; at < TABLE_BYTES; at += 1)
+    table[at] = ~(table[at] as number);
 }
 
 /** A range whose dash is at `dash`, from the byte before it; `"never"` when it is cut short. */
@@ -181,7 +190,7 @@ function takeMember(
   const after = text[place + 1];
   if (byte === DASH && previous >= 0 && after !== CLOSE && after !== undefined)
     return takeRange(text, place, previous, table);
-  table[byte] = 1;
+  add(table, byte);
   return { previous: byte, next: place + 1 };
 }
 
@@ -194,7 +203,7 @@ function readClass(
   let at = start + 1;
   const negate = text[at] === 0x21 || text[at] === 0x5e;
   if (negate) at += 1;
-  const table = new Uint8Array(256);
+  const table = new Uint8Array(TABLE_BYTES);
   let previous = -1;
   for (let first = true; at < text.length; first = false) {
     if (text[at] === CLOSE && !first) {
@@ -271,7 +280,9 @@ function segmentsOf(text: Buffer, nameOnly: boolean): readonly Segment[] {
 
 function matchesOne(token: Token, byte: number): boolean {
   if (token === ANY) return true;
-  return typeof token === "number" ? token === byte : token[byte] === 1;
+  return typeof token === "number"
+    ? token === byte
+    : ((token[byte >> 3] as number) & (1 << (byte & 7))) !== 0;
 }
 
 /** Whether `tokens` match all of `text`, with the last star taking up the slack. */
@@ -352,13 +363,13 @@ function trimmed(line: Buffer): Buffer {
 
 /** The rule a line of a rule file states, or `undefined` for a blank or comment line. */
 function ruleOf(raw: Buffer): Rule | undefined {
-  // Git reads a line as a C string: a NUL byte ends it.
-  const nul = raw.indexOf(0);
-  const whole = nul < 0 ? raw : raw.subarray(0, nul);
-  const crless =
-    whole[whole.length - 1] === 0x0d ? whole.subarray(0, -1) : whole;
-  if (crless.length === 0 || crless[0] === 0x23) return undefined;
-  let text = trimmed(crless);
+  // Git takes the carriage return off the line's end, then reads the line as a
+  // C string: a NUL byte ends it.
+  const crless = raw[raw.length - 1] === 0x0d ? raw.subarray(0, -1) : raw;
+  const nul = crless.indexOf(0);
+  const whole = nul < 0 ? crless : crless.subarray(0, nul);
+  if (whole.length === 0 || whole[0] === 0x23) return undefined;
+  let text = trimmed(whole);
   const negate = text[0] === 0x21;
   if (negate) text = text.subarray(1);
   const dirOnly = text[text.length - 1] === SLASH;
@@ -410,15 +421,21 @@ function ruleMatches(
   return segmentsMatch(rule.segments, below);
 }
 
-/** What the last matching rule says: ignored, not ignored (a negation), or nothing. */
-function verdict(
+/**
+ * What the last matching rule says: ignored, not ignored (a negation), or
+ * nothing. Pending input runs between the rules, so a cancel is seen.
+ */
+async function verdict(
   rules: readonly Rule[],
   below: readonly Uint8Array[],
   isDirectory: boolean,
   checkpoint?: Checkpoint,
-): boolean | undefined {
+): Promise<boolean | undefined> {
   for (let at = rules.length - 1; at >= 0; at -= 1) {
-    if (at % CHECK_EVERY === 0) checkPoint(checkpoint);
+    if (at % CHECK_EVERY === 0) {
+      await yieldInput();
+      checkPoint(checkpoint);
+    }
     const rule = rules[at] as Rule;
     if (ruleMatches(rule, below, isDirectory)) return !rule.negate;
   }
@@ -432,51 +449,54 @@ type Rules =
 class Ignorer implements GitIgnore {
   readonly #source: IgnoreSource;
   readonly #byDirectory = new Map<string, readonly Rule[]>();
+  /** The rules of each object read, so directories with the same file share them. */
+  readonly #byObject = new Map<string, readonly Rule[]>();
   readonly #directories = new Map<string, boolean>();
+  #ruleBytes = 0;
   #exclude: readonly Rule[] | undefined;
 
   constructor(source: IgnoreSource) {
     this.#source = source;
   }
 
-  check(path: string, isDirectory: boolean): IgnoreAnswer {
+  async check(path: string, isDirectory: boolean): Promise<IgnoreAnswer> {
     const names = path.split("/");
     const bytes = names.map((name) => Buffer.from(name, "utf8"));
     for (let depth = 1; depth < names.length; depth += 1) {
-      const above = this.#directoryIgnored(names, bytes, depth);
+      const above = await this.#directoryIgnored(names, bytes, depth);
       if (!above.ok || above.ignored) return above;
     }
     return this.#decide(names, bytes, names.length, isDirectory);
   }
 
   /** Whether the directory of the first `depth` names is ignored by a rule of its own. */
-  #directoryIgnored(
+  async #directoryIgnored(
     names: readonly string[],
     bytes: readonly Uint8Array[],
     depth: number,
-  ): IgnoreAnswer {
+  ): Promise<IgnoreAnswer> {
     const path = names.slice(0, depth).join("/");
     const known = this.#directories.get(path);
     if (known !== undefined) return { ok: true, ignored: known };
-    const answer = this.#decide(names, bytes, depth, true);
+    const answer = await this.#decide(names, bytes, depth, true);
     if (answer.ok) this.#directories.set(path, answer.ignored);
     return answer;
   }
 
   /** What the rules say of the path of the first `depth` names, deepest rule file first. */
-  #decide(
+  async #decide(
     names: readonly string[],
     bytes: readonly Uint8Array[],
     depth: number,
     isDirectory: boolean,
-  ): IgnoreAnswer {
+  ): Promise<IgnoreAnswer> {
     const checkpoint = this.#source.checkpoint;
     for (let above = depth - 1; above >= 0; above -= 1) {
       checkPoint(checkpoint);
       const dir = names.slice(0, above).join("/");
       const rules = this.#rulesIn(dir);
       if (!rules.ok) return rules;
-      const said = verdict(
+      const said = await verdict(
         rules.rules,
         bytes.slice(above, depth),
         isDirectory,
@@ -486,7 +506,7 @@ class Ignorer implements GitIgnore {
     }
     const exclude = this.#excludeRules();
     if (!exclude.ok) return exclude;
-    const said = verdict(
+    const said = await verdict(
       exclude.rules,
       bytes.slice(0, depth),
       isDirectory,
@@ -503,11 +523,15 @@ class Ignorer implements GitIgnore {
     const entry = this.#source.files.get(path);
     if (entry === undefined || !REGULAR_MODES.has(entry.mode))
       return this.#remember(dir, []);
+    const shared = this.#byObject.get(entry.sha);
+    if (shared !== undefined) return this.#remember(dir, shared);
     const what = `the ignore file ${path}`;
     const body = this.#blobOf(entry.sha, what);
     if (!body.ok) return body;
     const parsed = this.#parsed(what, body.bytes);
-    return parsed.ok ? this.#remember(dir, parsed.rules) : parsed;
+    if (!parsed.ok) return parsed;
+    this.#byObject.set(entry.sha, parsed.rules);
+    return this.#remember(dir, parsed.rules);
   }
 
   /** The bytes of the blob `sha`, or why it cannot be read as a rule file. */
@@ -532,8 +556,14 @@ class Ignorer implements GitIgnore {
     return { ok: true, bytes: read.object.body };
   }
 
-  /** The rules of a rule file's bytes, or the refusal for a line no path can match. */
+  /** The rules of a rule file's bytes, or the refusal for a line or a total over its limit. */
   #parsed(what: string, bytes: Buffer): Rules {
+    this.#ruleBytes += bytes.length;
+    if (this.#ruleBytes > MAX_RULE_BYTES)
+      return {
+        ok: false,
+        problem: `cannot read ${what} (the ignore files together are larger than ${MAX_RULE_BYTES} bytes)`,
+      };
     const rules = rulesOf(bytes, this.#source.checkpoint);
     return rules === "long-line"
       ? {

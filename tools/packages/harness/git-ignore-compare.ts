@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { expectSpawnExitNot } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { GitObjects } from "../../../packages/harness/src/git-objects.ts";
 import {
   type GitIgnore,
@@ -53,13 +53,19 @@ export function gitIgnores(cwd: string, paths: readonly string[]): Set<string> {
       stderr: "pipe",
     },
   );
-  // 0 when some path is ignored, 1 when none is; 128 is a failure of git's own.
-  expectSpawnExitNot(
-    { exitCode: ran.exitCode, stdout: ran.stdout, stderr: ran.stderr },
-    128,
-    "git check-ignore",
-  );
+  // 0 when some path is ignored, 1 when none is; anything else is a failure.
+  if (ran.exitCode !== 1)
+    expectSpawnExit(
+      { exitCode: ran.exitCode, stdout: ran.stdout, stderr: ran.stderr },
+      0,
+      "git check-ignore",
+    );
   const fields = ran.stdout.toString("utf8").split("\0");
+  const records = (fields.length - 1) / 4;
+  if (records !== paths.length)
+    throw new Error(
+      `git check-ignore answered ${records} of ${paths.length} paths`,
+    );
   const ignored = new Set<string>();
   for (let at = 0; at + 3 < fields.length; at += 4) {
     const pattern = fields[at + 2] as string;
@@ -237,19 +243,23 @@ function build(repository: string, all: readonly RuleSet[]): void {
 }
 
 /** Where the matcher and git part ways over one set's paths. */
-function differences(
+async function differences(
   repository: string,
   ignore: GitIgnore,
   one: RuleSet,
-): string[] {
+): Promise<string[]> {
   const real = gitIgnores(
     repository,
     one.paths.map(({ path }) => path),
   );
   const found: string[] = [];
   for (const { path, directory } of one.paths) {
-    const answer = ignore.check(path, directory);
-    const ours = answer.ok && answer.ignored;
+    const answer = await ignore.check(path, directory);
+    if (!answer.ok) {
+      found.push(`${JSON.stringify(path)}: ${answer.problem}`);
+      continue;
+    }
+    const ours = answer.ignored;
     if (ours !== real.has(path))
       found.push(
         `${JSON.stringify(path)}${directory ? "/" : ""}: matcher ${ours}, git ${real.has(path)} with ${JSON.stringify(one.files)}`,
@@ -259,11 +269,11 @@ function differences(
 }
 
 /** Compares the module with git over `sets` random rule sets, `pathCount` paths each. */
-export function compareWithGit(
+export async function compareWithGit(
   seed: number,
   sets: number,
   pathCount = 40,
-): Comparison {
+): Promise<Comparison> {
   const random = generator(seed);
   const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-fuzz-")));
   try {
@@ -280,9 +290,12 @@ export function compareWithGit(
       files: committedFiles(repository),
       commonDir: join(repository, ".git"),
     });
+    const mismatches: string[] = [];
+    for (const one of all)
+      mismatches.push(...(await differences(repository, ignore, one)));
     return {
       checks: all.reduce((total, one) => total + one.paths.length, 0),
-      mismatches: all.flatMap((one) => differences(repository, ignore, one)),
+      mismatches,
     };
   } finally {
     rmSync(scratch, { recursive: true, force: true });

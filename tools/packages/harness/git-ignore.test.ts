@@ -237,6 +237,29 @@ const CASES: readonly Case[] = [
     paths: ["ax", "[y", ":y", "az", "[z", "aw", ":w"],
   },
   {
+    name: "a line that ends in a carriage return loses it before a zero byte cuts the line",
+    rules: { ".gitignore": "cut\r\0rest\nwhole\0rest\r\nboth\r\0\r\n" },
+    paths: ["cut", "cut\r", "whole", "both", "both\r"],
+  },
+  {
+    name: "a bracket expression accepts every byte it names and no other",
+    rules: { ".gitignore": "[a]1\n[!a]2\n[0-9]3\n[\\a-c]4\n[^[:alnum:]]5\n" },
+    paths: [
+      "a1",
+      "b1",
+      "i1",
+      "a2",
+      "b2",
+      "03",
+      "93",
+      ":3",
+      "b4",
+      "d4",
+      "-5",
+      "z5",
+    ],
+  },
+  {
     name: "a repeated slash never matches",
     rules: { ".gitignore": "a//b\n" },
     paths: ["a/b"],
@@ -254,6 +277,20 @@ const shape = (written: string): { path: string; directory: boolean } => ({
   path: written.replace(/\/$/, ""),
   directory: written.endsWith("/"),
 });
+
+/** The paths among `asked` the matcher ignores; a refusal fails the test. */
+async function ignoredAmong(
+  matcher: GitIgnore,
+  asked: readonly { readonly path: string; readonly directory: boolean }[],
+): Promise<Set<string>> {
+  const ignored = new Set<string>();
+  for (const { path, directory } of asked) {
+    const answer = await matcher.check(path, directory);
+    if (!answer.ok) throw new Error(answer.problem);
+    if (answer.ignored) ignored.add(path);
+  }
+  return ignored;
+}
 
 const placed = (index: number, written: string): string =>
   `c${index}/${written}`;
@@ -297,7 +334,7 @@ describe.skipIf(
 )("what git ignores", () => {
   test.each(CASES.map((one, index) => [one.name, index] as const))(
     "%s is answered as git answers it",
-    (_name, index) => {
+    async (_name, index) => {
       const one = CASES[index] as Case;
       const asked = one.paths.map((written) => {
         const { path, directory } = shape(placed(index, written));
@@ -307,18 +344,11 @@ describe.skipIf(
         repository,
         asked.map(({ path }) => path),
       );
-      const ours = asked
-        .filter(({ path, directory }) => {
-          const answer = ignore.check(path, directory);
-          if (!answer.ok) throw new Error(answer.problem);
-          return answer.ignored;
-        })
-        .map(({ path }) => path);
-      expect(new Set(ours)).toEqual(real);
+      expect(await ignoredAmong(ignore, asked)).toEqual(real);
     },
   );
 
-  test("the repository's info/exclude ranks below every .gitignore", () => {
+  test("the repository's info/exclude ranks below every .gitignore", async () => {
     mkdirSync(join(repository, ".git", "info"), { recursive: true });
     writeFileSync(
       join(repository, ".git", "info", "exclude"),
@@ -333,16 +363,13 @@ describe.skipIf(
       commonDir: join(repository, ".git"),
     });
     const real = gitIgnores(repository, paths);
-    const ours = paths.filter((path) => {
-      const answer = fresh.check(path, false);
-      return answer.ok && answer.ignored;
-    });
+    const asked = paths.map((path) => ({ path, directory: false }));
     expect(real.size).toBe(3);
-    expect(new Set(ours)).toEqual(real);
+    expect(await ignoredAmong(fresh, asked)).toEqual(real);
   });
 
-  test("a seeded random comparison with git finds no difference", () => {
-    const compared = compareWithGit(20_261_220, 30, 40);
+  test("a seeded random comparison with git finds no difference", async () => {
+    const compared = await compareWithGit(20_261_220, 30, 40);
     expect(compared.checks).toBeGreaterThan(1000);
     expect(compared.mismatches).toEqual([]);
   });
@@ -363,7 +390,10 @@ function ignoreOf(
 }
 
 /** The reason a check is refused, or the failure of the test. */
-function problemOf(answer: ReturnType<GitIgnore["check"]>): string {
+async function problemOf(
+  asked: ReturnType<GitIgnore["check"]>,
+): Promise<string> {
+  const answer = await asked;
   if (answer.ok) throw new Error("the check was answered");
   return answer.problem;
 }
@@ -374,29 +404,29 @@ describe.skipIf(
   const sha = (type: string): string =>
     git(repository, ["rev-parse", type === "tree" ? "HEAD^{tree}" : "HEAD"]);
 
-  test("an object that is missing is named as missing", () => {
+  test("an object that is missing is named as missing", async () => {
     const broken = gitIgnore({
       objects,
       files: new Map([[".gitignore", { mode: 0o100644, sha: "e".repeat(40) }]]),
       commonDir: join(repository, ".git"),
     });
-    const reason = problemOf(broken.check("a", false));
+    const reason = await problemOf(broken.check("a", false));
     expect(reason).toContain("the ignore file .gitignore");
     expect(reason).toContain(`the object ${"e".repeat(40)} is missing`);
   });
 
-  test("an object that is not a file says what it is", () => {
+  test("an object that is not a file says what it is", async () => {
     const wrong = gitIgnore({
       objects,
       files: new Map([[".gitignore", { mode: 0o100644, sha: sha("tree") }]]),
       commonDir: join(repository, ".git"),
     });
-    expect(problemOf(wrong.check("a", false))).toContain(
+    expect(await problemOf(wrong.check("a", false))).toContain(
       "it is a tree, not a file",
     );
   });
 
-  test("a rule file that is a symbolic link in the commit is not read", () => {
+  test("a rule file that is a symbolic link in the commit is not read", async () => {
     const linked = gitIgnore({
       objects,
       files: new Map([
@@ -407,34 +437,41 @@ describe.skipIf(
       ]),
       commonDir: join(repository, ".git"),
     });
-    expect(linked.check("a.log", false)).toEqual({ ok: true, ignored: false });
+    expect(await linked.check("a.log", false)).toEqual({
+      ok: true,
+      ignored: false,
+    });
   });
 
-  test("a rule file over the size limit is refused with the file and the limit", () => {
-    const reason = problemOf(ignoreOf("x\n".repeat(140_000)).check("a", false));
+  test("a rule file over the size limit is refused with the file and the limit", async () => {
+    const reason = await problemOf(
+      ignoreOf("x\n".repeat(140_000)).check("a", false),
+    );
     expect(reason).toContain("the ignore file .gitignore");
     expect(reason).toContain("larger than 262144 bytes");
   });
 
-  test("a line over the line limit is refused with the file and the limit", () => {
-    const reason = problemOf(
+  test("a line over the line limit is refused with the file and the limit", async () => {
+    const reason = await problemOf(
       ignoreOf(`ok\n${"a".repeat(4097)}\n`).check("a", false),
     );
     expect(reason).toContain("the ignore file .gitignore");
     expect(reason).toContain("a line longer than 4096 bytes");
-    expect(ignoreOf(`${"a".repeat(4096)}\n`).check("a", false).ok).toBe(true);
+    expect((await ignoreOf(`${"a".repeat(4096)}\n`).check("a", false)).ok).toBe(
+      true,
+    );
   });
 
-  test("the repository's info/exclude has the same limits", () => {
+  test("the repository's info/exclude has the same limits", async () => {
     const common = join(scratch, "common");
     mkdirSync(join(common, "info"), { recursive: true });
-    const asked = (text: string): string => {
+    const asked = (text: string): Promise<string> => {
       writeFileSync(join(common, "info", "exclude"), text);
       const found = gitIgnore({ objects, files: new Map(), commonDir: common });
       return problemOf(found.check("a", false));
     };
-    expect(asked("x\n".repeat(140_000))).toContain("info/exclude");
-    expect(asked(`${"a".repeat(4097)}\n`)).toContain(
+    expect(await asked("x\n".repeat(140_000))).toContain("info/exclude");
+    expect(await asked(`${"a".repeat(4097)}\n`)).toContain(
       "info/exclude (it has a line longer than 4096 bytes)",
     );
   });
@@ -443,20 +480,20 @@ describe.skipIf(
 describe.skipIf(
   skipsOnWindows("file-system", "the repository is built with POSIX names"),
 )("a rule file that is hostile", () => {
-  test("a pattern of stars and slashes takes no longer than a plain one", () => {
+  test("a pattern of stars and slashes takes no longer than a plain one", async () => {
     const hostile = `${"a*".repeat(30)}b\n${"**/a".repeat(40)}/**/b\n`;
     const path = `${"a".repeat(200)}/${Array.from({ length: 80 }, () => "a").join("/")}/c`;
     const started = performance.now();
-    const answer = ignoreOf(hostile).check(path, false);
+    const answer = await ignoreOf(hostile).check(path, false);
     expect(performance.now() - started).toBeLessThan(1_000);
     expect(answer).toEqual({ ok: true, ignored: false });
   });
 
-  test("a file of half-open class names answers at once", () => {
+  test("a file of half-open class names answers at once", async () => {
     const line = `[${":[".repeat(1_500)}]\n`;
     const text = line.repeat(Math.floor((250 * 1024) / line.length));
     const started = performance.now();
-    const answer = ignoreOf(text).check("a/b/c", false);
+    const answer = await ignoreOf(text).check("a/b/c", false);
     expect(performance.now() - started).toBeLessThan(1_000);
     expect(answer).toEqual({ ok: true, ignored: false });
   });
@@ -479,19 +516,78 @@ describe.skipIf(
   const rules = (last: string): string =>
     `${Array.from({ length: 4_000 }, (_, n) => `junk${n}`).join("\n")}\n${last}`;
 
-  test("a checkpoint that refuses stops the reading of a long rule file", () => {
+  test("a checkpoint that refuses stops the reading of a long rule file", async () => {
     // The last rule matches at once, so only the reading takes long.
     const { checkpoint, arm } = limited();
     const ignore = ignoreOf(rules("*\n"), checkpoint);
     arm(20);
-    expect(() => ignore.check("x", false)).toThrow(Stopped);
+    await expect(ignore.check("x", false)).rejects.toBeInstanceOf(Stopped);
   });
 
-  test("a checkpoint that refuses stops the weighing of a long rule list", () => {
+  /** A matcher over one `.gitignore` in each directory of `texts`. */
+  function ignoreOver(
+    texts: Readonly<Record<string, string>>,
+    checkpoint?: () => ReturnType<typeof refuse> | undefined,
+  ): GitIgnore {
+    return gitIgnore({
+      objects,
+      files: new Map(
+        Object.entries(texts).map(([dir, text]) => [
+          `${dir}/.gitignore`,
+          {
+            mode: 0o100644,
+            sha: git(repository, ["hash-object", "-w", "--stdin"], text),
+          },
+        ]),
+      ),
+      commonDir: join(repository, ".git"),
+      checkpoint,
+    });
+  }
+
+  test("the same rule file in many directories is held once", async () => {
+    const text = "[ab]x\n".repeat(40_000);
+    const texts = Object.fromEntries(
+      Array.from({ length: 40 }, (_, n) => [`p${n}`, text]),
+    );
+    const many = ignoreOver(texts);
+    for (const dir of Object.keys(texts))
+      expect(await many.check(`${dir}/ax`, false)).toEqual({
+        ok: true,
+        ignored: true,
+      });
+  });
+
+  test("rule files that are together over the limit are refused with the file and the limit", async () => {
+    const texts = Object.fromEntries(
+      ["a", "b", "c"].map((dir) => [dir, `${dir}\n`.repeat(100_000)]),
+    );
+    const many = ignoreOver(texts);
+    expect((await many.check("a/x", false)).ok).toBe(true);
+    expect((await many.check("b/x", false)).ok).toBe(true);
+    const reason = await problemOf(many.check("c/x", false));
+    expect(reason).toContain("the ignore file c/.gitignore");
+    expect(reason).toContain("together are larger than 524288 bytes");
+  });
+
+  test("a stop that arrives while the rules are weighed is seen", async () => {
+    const stop = refuse("deadline-passed", "the order's deadline passed");
+    let arrived = false;
+    const ignore = ignoreOf(rules(""), () => (arrived ? stop : undefined));
+    setImmediate(() => {
+      arrived = true;
+    });
+    await expect(ignore.check("x", false)).rejects.toBeInstanceOf(Stopped);
+  });
+
+  test("a checkpoint that refuses stops the weighing of a long rule list", async () => {
     const { checkpoint, arm } = limited();
     const ignore = ignoreOf(rules(""), checkpoint);
-    expect(ignore.check("warm", false)).toEqual({ ok: true, ignored: false });
+    expect(await ignore.check("warm", false)).toEqual({
+      ok: true,
+      ignored: false,
+    });
     arm(5);
-    expect(() => ignore.check("x", false)).toThrow(Stopped);
+    await expect(ignore.check("x", false)).rejects.toBeInstanceOf(Stopped);
   });
 });

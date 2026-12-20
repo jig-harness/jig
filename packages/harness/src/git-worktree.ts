@@ -379,7 +379,7 @@ function stagedProblem(
 interface EntryCheck {
   readonly problem?: string;
   readonly identity?: Identity;
-  readonly target?: string;
+  readonly target?: Uint8Array;
 }
 
 /** Why a symbolic link entry differs from the file on disk, or its target. */
@@ -400,7 +400,7 @@ function symlinkProblem(
     return { problem: `cannot read ${path} (${errorName(error)})` };
   }
   return blobSha1(target) === entry.sha
-    ? { target: target.toString("utf8") }
+    ? { target }
     : { problem: `has ${path} changed from its checked-out commit` };
 }
 
@@ -435,7 +435,7 @@ interface Walk {
   readonly byPath: ReadonlyMap<string, IndexEntry>;
   readonly seen: Set<string>;
   readonly identities: Map<string, Identity>;
-  readonly links: Map<string, string>;
+  readonly links: Map<string, Uint8Array>;
   readonly stack: { readonly dir: string; readonly prefix: string }[];
   readonly dependencies: Dependencies;
 }
@@ -519,7 +519,7 @@ async function visitEntry(
 interface WalkResult {
   readonly problem?: string;
   readonly identities: ReadonlyMap<string, Identity>;
-  readonly links: ReadonlyMap<string, string>;
+  readonly links: ReadonlyMap<string, Uint8Array>;
   /** A digest of what the scan accepted below the installed dependency directories. */
   readonly dependencies: string;
 }
@@ -536,7 +536,7 @@ interface WalkPlace {
 /** The state of a scan of the working tree, before it reads anything. */
 function newWalk(place: WalkPlace, checkpoint?: Checkpoint): Walk {
   const identities = new Map<string, Identity>();
-  const links = new Map<string, string>();
+  const links = new Map<string, Uint8Array>();
   const byPath = new Map(place.entries.map((entry) => [entry.path, entry]));
   const dependencies = new Dependencies({
     names: place.dependencyDirs,
@@ -618,7 +618,7 @@ async function workingTreeProblem(
 interface WorktreeIdentity {
   readonly indexDigest: string;
   readonly identities: ReadonlyMap<string, Identity>;
-  readonly links: ReadonlyMap<string, string>;
+  readonly links: ReadonlyMap<string, Uint8Array>;
 }
 
 /** A verified worktree, whose identity can be rechecked synchronously. */
@@ -705,7 +705,7 @@ function confirmEntry(
   } catch (error) {
     return { problem: `cannot read ${path} (${errorName(error)})` };
   }
-  return link.equals(Buffer.from(target))
+  return link.equals(target)
     ? {}
     : { problem: `has ${path} changed since it was verified` };
 }
