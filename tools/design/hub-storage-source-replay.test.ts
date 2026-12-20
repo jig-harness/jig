@@ -256,9 +256,10 @@ test("replay through the recovery log reproduces every source row", async () => 
   expect(recovered.inventoryScan(issue.partition, "first")).toEqual(
     hub.inventoryScan(issue.partition, "first"),
   );
+  // The second scan saw the item that the first one missed.
   expect(
     recovered.inventoryDeletionCandidates(issue.partition, "first", 5),
-  ).toMatchObject([{ sourceId: "item" }]);
+  ).toEqual([]);
   expect(recovered.issueNamespaces(issue.partition, "item")).toEqual(["team"]);
 });
 

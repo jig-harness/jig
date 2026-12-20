@@ -1,4 +1,6 @@
 /** Retained approval pages stay bounded per reporting credential. */
+import { strict as assert } from "node:assert";
+import type { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import type {
   ApprovalReviewEvent,
@@ -7,6 +9,8 @@ import type {
 import { approvalHistorySnapshotDigest } from "./hub-approval-evidence.ts";
 import { submit } from "./hub-connector-fixture.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
+import { repoPartition } from "../../packages/hub/src/storage/index.ts";
+import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
 import { open, recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 
 const MEBIBYTE = 1024 * 1024;
@@ -123,16 +127,16 @@ async function withStore(
       credentialId?: string,
       recordedAtMs?: number,
     ) => ReturnType<typeof submit>;
-    /** Retain the page stored for a pull again for the pulls that follow it,
-     * each received a millisecond later. */
-    repeat: (prNumber: number, copies: number) => void;
     retained: () => { pages: number; bytes: number };
     events: () => unknown[][];
     /** The bytes the last batch added to the recovery log. */
     logged: () => number;
   }) => Promise<void>,
+  /** Change the database before the Hub opens it. */
+  seed?: (db: Database) => void,
 ) {
   using f = recoveryFixture();
+  seed?.(f.db);
   let now = NOW_MS;
   let logged = 0;
   const log: HostedRecoveryLog = {
@@ -156,16 +160,6 @@ async function withStore(
           observation,
         })),
         credentialId,
-      );
-    },
-    repeat: (prNumber, copies) => {
-      f.db.run(
-        `WITH RECURSIVE copy(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM copy WHERE n<?)
-        INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
-        SELECT p,family,json_set(entity,'$[0]',?+n),revision,binding,occurred_ms+n,body
-        FROM event_record,copy
-        WHERE family='connector-slice' AND json_extract(entity,'$[0]')=?`,
-        [copies, prNumber, prNumber],
       );
     },
     retained: () => {
@@ -233,47 +227,71 @@ test("one credential's incomplete snapshots of a pull stop growing in rows and b
   });
 }, 60_000);
 
-test("one credential's pages across pulls stay within the partition bound", async () => {
-  await withStore(async ({ save, repeat, retained, events }) => {
-    const [first, last] = historyPages(1, { prNumber: 999 });
-    expect(await save([first], "other")).toMatchObject({ ok: true });
-    const send = async (
-      firstPull: number,
-      count: number,
-      body: Events,
-      recordedAtMs: number,
-    ) =>
-      expect(
-        await save(
-          Array.from({ length: count }, (_, n) => {
-            const prNumber = firstPull + n;
-            return report(
-              1,
-              body,
-              { digest: fakeDigest(prNumber), page: 0, totalPages: 2 },
-              { prNumber },
-            );
-          }),
-          "reader",
-          recordedAtMs,
-        ),
-      ).toMatchObject({ ok: true });
-
-    await send(1_000, 1, [], NOW_MS);
-    repeat(1_000, 4_090);
-    await send(6_000, 50, [], NOW_MS + 5_000);
-    // The other credential's page is counted apart and was not displaced.
-    expect(retained().pages).toBe(4096 + 1);
-
-    await send(10_000, 1, fullPage, NOW_MS + 6_000);
-    repeat(10_000, 690);
-    await send(11_000, 50, fullPage, NOW_MS + 7_000);
-    expect(retained().bytes).toBeGreaterThan(31 * MEBIBYTE);
-    expect(retained().bytes).toBeLessThanOrEqual(32 * MEBIBYTE + 1024);
-    expect(await save([last], "other")).toMatchObject({ ok: true });
-    expect(events()).toEqual([[10], [12]]);
+/** The first page of a two-page history of its own for each of many pulls. */
+const firstPages = (firstPull: number, count: number, events: Events) =>
+  Array.from({ length: count }, (_, n) => {
+    const prNumber = firstPull + n;
+    const page = { digest: fakeDigest(prNumber), page: 0, totalPages: 2 };
+    return report(1, events, page, { prNumber });
   });
-}, 60_000);
+
+/** Retain each report's page as if the Hub had received it a minute ago. */
+function retain(db: Database, credentialId: string, pages: ForgeObservation[]) {
+  const insert = db.query(
+    "INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body) VALUES (?,'connector-slice',?,1,?,?,?)",
+  );
+  db.transaction(() => {
+    for (const [n, observation] of pages.entries()) {
+      const { prNumber, sourceRevision, observedAtMs } = observation;
+      const { approvalEvidence: evidence } = observation;
+      assert(evidence?.historySnapshot);
+      const { historySnapshot, baseRef, forgeDecision } = evidence;
+      insert.run(
+        repoPartition("forge", "repository"),
+        canonicalJson([prNumber, historySnapshot.snapshotDigest, credentialId]),
+        canonicalJson([
+          historySnapshot.totalPages,
+          { baseRef, forgeDecision, requirementsDigest: null },
+        ]),
+        NOW_MS - 60_000 + n,
+        canonicalJson({ evidence, sourceRevision, observedAtMs }),
+      );
+    }
+  })();
+}
+
+test.each([
+  ["rows", [], 4_090],
+  ["bytes", fullPage, 690],
+] as const)(
+  "one credential's pages across pulls stay within the partition bound in %s",
+  async (unit, events, before) => {
+    const seeded = firstPages(1_000, before, [...events]);
+    await withStore(
+      async (hub) => {
+        const [first, last] = historyPages(1, { prNumber: 999 });
+        expect(await hub.save([first], "other")).toMatchObject({ ok: true });
+        const more = firstPages(10_000, 50, [...events]);
+        expect(await hub.save(more, "reader", NOW_MS + 1)).toMatchObject({
+          ok: true,
+        });
+        const { pages, bytes } = hub.retained();
+        if (unit === "rows") {
+          // The other credential's page is counted apart and was not displaced.
+          expect(pages).toBe(4096 + 1);
+        } else {
+          expect(bytes).toBeGreaterThan(31 * MEBIBYTE);
+          expect(bytes).toBeLessThanOrEqual(32 * MEBIBYTE + 1024);
+        }
+        expect(await hub.save([last], "other")).toMatchObject({ ok: true });
+        expect(hub.events()).toEqual([[10], [12]]);
+      },
+      (db) => {
+        retain(db, "reader", seeded);
+      },
+    );
+  },
+);
 
 test("past the bound the least recently received snapshots are dropped", async () => {
   await withStore(async ({ save, retained, events }) => {
