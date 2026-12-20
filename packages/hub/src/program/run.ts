@@ -7,6 +7,7 @@ import { createHubIdentity } from "../identity/index.ts";
 import type { IntakeDefect } from "../intake/index.ts";
 import type { LogInput } from "../core/log-record.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
+import { hostFeed } from "../offers/feed.ts";
 import { startHub } from "../server.ts";
 import { verifyStored } from "../storage/connection.ts";
 import { inspectDatabase } from "../storage/origin.ts";
@@ -14,8 +15,11 @@ import { isProvisioned, provision } from "../storage/program.ts";
 import { openAdministration } from "./administration-channel.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
+import { createDispatch } from "./dispatch.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
+import { takeTurns } from "./issue-offers.ts";
+import { startPickups } from "./pickups.ts";
 import { reserveListeners } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
@@ -138,7 +142,7 @@ async function serve(
           onDefect: (defect) => logger.log(sourceDefect(defect)),
         })
       : undefined;
-  const identity = await createHubIdentity({
+  const identityOptions = {
     hub: authority,
     instance: storage.instance,
     signingKey: config.signingKey,
@@ -148,7 +152,10 @@ async function serve(
     ...(intake?.forge ? { forge: intake.forge } : {}),
     random: randomBytes,
     ...(sources?.github ? { repositoryOf } : {}),
-  });
+    offeredTarget: authority.offeredTarget,
+  };
+  const identity = await createHubIdentity(identityOptions);
+  const hostOffers = hostFeed(identityOptions);
   const views = {
     hub: authority,
     viewers: identity.viewers,
@@ -178,6 +185,7 @@ async function serve(
     },
     handlers: {
       ...identity.handlers,
+      host: { ...identity.handlers.host, ...hostOffers.handlers },
       feed: { ...identity.handlers.feed, ...viewReads },
       auth: { ...identity.handlers.auth, ...viewReads },
       ...(intake ? { webhooks: intake.handlers } : {}),
@@ -196,11 +204,13 @@ async function serve(
   const hub = result.value;
   await using _shutdown = {
     async [Symbol.asyncDispose]() {
+      hostOffers.stop();
       // Reserve time to close both stores and drain the bounded logger.
       const outcome = await hub.stop(Math.floor(config.shutdownMs * 0.8));
       if (!outcome.ok) throw Refusal.listener(outcome.failure);
     },
   };
+  const inTurn = takeTurns();
   // Ends the held polls before the listeners wait for their requests.
   using _feed = feed;
   await using _administration = await openAdministration(
@@ -209,7 +219,16 @@ async function serve(
       instanceId: storage.instance.instanceId,
       fenceToken: authority.fence.coordinatorFenceToken,
     },
-    identity.administration,
+    {
+      ...identity.administration,
+      dispatch: createDispatch({
+        storage: authority,
+        clock,
+        random: randomBytes,
+        inTurn,
+        source: intake?.issues,
+      }),
+    },
     () =>
       logger.log({
         level: "error",
@@ -217,8 +236,21 @@ async function serve(
         fields: { phase: "administration" },
       }),
   );
-  // Declared last, so a stop ends the reads before the storage closes.
+  // Declared after the Hub, so a stop ends the reads before the storage closes.
   await using _schedule = intake?.start();
+  await using _pickups = startPickups({
+    storage: authority,
+    clock,
+    random: randomBytes,
+    source: intake?.issues,
+    inTurn,
+    onDefect: () =>
+      logger.log({
+        level: "error",
+        event: "hub.defect",
+        fields: { phase: "pickups" },
+      }),
+  });
   for (const [listener, url] of Object.entries(hub.listeners)) {
     logger.log({
       level: "info",
@@ -264,7 +296,9 @@ export async function run(command: "start" | "provision", args: string[]) {
         },
         "hub.stopped": {},
         "hub.defect": {
-          phase: { codes: ["request", "clock", "startup", "administration"] },
+          phase: {
+            codes: ["request", "clock", "startup", "administration", "pickups"],
+          },
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
         },
         "hub.source": {
