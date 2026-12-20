@@ -809,7 +809,8 @@ describe("restart and recovery", () => {
     const recovering = recoverKey({ ...harness, store }, TRACKER, 2);
     await harness.clock.advance(15_000);
     expect(code(await recovering)).toBe("deadline-passed");
-    await decideLate?.();
+    if (decideLate === undefined) throw new Error("no transaction was started");
+    await decideLate();
     // The same move still has its work to do: the late decision stored nothing.
     expect(await recoverKey(harness, TRACKER, 2)).toMatchObject({
       value: { advanced: true },
