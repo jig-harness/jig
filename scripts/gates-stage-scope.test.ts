@@ -15,7 +15,12 @@ import { dirname, join, resolve } from "node:path";
 import { outsideDocs, type Plan, plan, STAGE_MODELS } from "./gates-scope.ts";
 import { basePlan, GENERATED_STAGE, stageScope } from "./gates-scope-base.ts";
 import { gateRun, type GateRun, scopeRun } from "./gates.ts";
-import { checkInputs, importClosure, workingTree } from "./scope-inputs.ts";
+import {
+  checkInputs,
+  importClosure,
+  isInput,
+  workingTree,
+} from "./scope-inputs.ts";
 import { git, write } from "../lib/test-helpers/gate-fixtures.ts";
 
 const jig = resolve(import.meta.dir, "..");
@@ -404,6 +409,19 @@ test("grouped input entries apply code exclusions independently", () => {
     { ...entry, code: ["tools/build.ts"] },
   ]);
   expect(inputs.paths.has("design/lib.ts")).toBe(true);
+});
+
+test("a generated-tree marker makes every nested output a check input", () => {
+  const { root } = fixture();
+  const inputs = checkInputs(workingTree(root), [
+    {
+      check: "fixture-command",
+      source: [],
+      outputs: ["out[1]/.generated-tree"],
+    },
+  ]);
+  expect(isInput(inputs, "out[1]/nested/new.txt")).toBe(true);
+  expect(isInput(inputs, "out1/nested/new.txt")).toBe(false);
 });
 
 const strace = Bun.which("strace");

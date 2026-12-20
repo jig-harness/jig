@@ -271,6 +271,11 @@ changelog:
         - plugin/skills/audit/config-schema.yaml
       from: "since: next"
       to: "since: {version}"
+resolve_conflicts:
+  generated:
+    - paths: ["design/hub-contract-digests/**"]
+      command: "bun tools/design/verify-hub-freeze.ts --write"
+
 followup:
   # What a merge into Jig owes beyond the plugin's core arms (tracker,
   # deferred findings, out-of-tree steps, release, scaffolding, live
