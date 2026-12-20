@@ -267,12 +267,15 @@ onLinux(
   },
 );
 
-onLinux("a machine with no scheduler program has no job to move", () => {
+onLinux("a missing scheduler program leaves the job state unverified", () => {
   const { f } = cronMachine();
   const empty = join(f.root, "empty");
   mkdirSync(empty);
   f.env.PATH = empty;
-  expect(refresh(f, join(f.root, "next-harness")).outcome).toBe("skipped");
+  expect(refresh(f, join(f.root, "next-harness"))).toMatchObject({
+    outcome: "failed",
+    detail: expect.stringContaining("crontab is not on PATH"),
+  });
 });
 
 onLinux(

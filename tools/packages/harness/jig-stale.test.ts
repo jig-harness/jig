@@ -72,16 +72,14 @@ describe.skipIf(
     await installMachine(suite, m);
     const { ran, byId } = await doctor(m);
     expectSpawnExitNot(ran, 4, "doctor on a healthy machine");
-    for (const id of [
-      "harness",
-      "program:codex",
-      "plugin:codex",
-      "bun",
-      "command",
-    ])
+    for (const id of ["harness", "program:codex", "plugin:codex", "command"])
       expect(byId.get(id)?.status, `${id}: ${byId.get(id)?.detail}`).toBe(
         "pass",
       );
+    expect(byId.get("bun")).toMatchObject({
+      status: "skip",
+      detail: expect.stringContaining("version not verified"),
+    });
     expect(byId.get("plugin:claude:scopes")?.status).toBe("skip");
     expect(byId.get("config-fit")?.status).toBe("skip");
     // The retired checks have no ids.
