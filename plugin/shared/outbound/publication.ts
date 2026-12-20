@@ -13,7 +13,6 @@
  * Portable: no `node:` or `bun:` import, because the hub's forge transport
  * loads it.
  */
-import { isAbsolute, join } from "node:path";
 import { failed, type Failure } from "../outcome.ts";
 import { apiRoute } from "./gh-route.ts";
 import { writesOrStreams } from "./graphql-document.ts";
@@ -335,6 +334,12 @@ const PUSH_VALUED = new Set([
   "--exec",
 ]);
 
+/** `path` as git reads a further `-C` after `cwd`: an absolute one replaces it. */
+const under = (cwd: string | undefined, path: string): string =>
+  cwd === undefined || /^(?:[\\/]|[a-z]:)/i.test(path)
+    ? path
+    : `${cwd}/${path}`;
+
 /** A setting of one run that can name another address for a remote. */
 const MOVES_REMOTES = /^(?:remote|url|branch)\./i;
 
@@ -350,8 +355,7 @@ function gitOptions(args: readonly string[]): {
   while (args[end]?.startsWith("-")) {
     const option = args[end] ?? "";
     const value = args[end + 1] ?? "";
-    if (option === "-C")
-      cwd = join(isAbsolute(value) ? "" : (cwd ?? ""), value);
+    if (option === "-C") cwd = under(cwd, value);
     moved ||=
       /^--(?:git-dir|work-tree|namespace)/.test(option) ||
       (option === "-c" && MOVES_REMOTES.test(value));
