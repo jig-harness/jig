@@ -25,6 +25,7 @@ const REFUSALS = {
     "The source revision conflicts with existing evidence",
   ],
   "incarnation-fenced": [409, "The caller incarnation is not active"],
+  "lease-lost": [409, "The caller does not hold this lease"],
   "lease-expired": [409, "The lease lapsed before reply emission"],
   "host-conflict": [409, "The host or its key is already enrolled"],
   "key-reused": [409, "The idempotency key names a different request"],

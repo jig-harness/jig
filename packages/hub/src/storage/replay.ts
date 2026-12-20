@@ -108,7 +108,7 @@ export function saveReplay(
     VALUES (${caller},${operation},${key},${partition},${payloadDigest},${opId},${body},NULL,${messageId},${receivedAtMs})`);
 }
 
-function instanceGenerationMatches(
+export function instanceGenerationMatches(
   db: Queries,
   authorityGeneration: number,
 ): boolean {
