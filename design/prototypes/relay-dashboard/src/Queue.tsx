@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import Picker from "./Picker";
+import RepoIcon from "./RepoIcon";
+import { useLayoutEffect, useState } from "react";
 import {
   ArrowUp,
   ArrowDown,
@@ -8,7 +10,7 @@ import {
   GitBranch,
   RotateCcw,
 } from "lucide-react";
-import type { Scope } from "./shared";
+import { shownPriority, type Scope } from "./shared";
 
 export const queueItems = [
   [
@@ -24,7 +26,7 @@ export const queueItems = [
     482,
     "studio",
     "Elm",
-    "High",
+    "Unset",
     7,
     0,
     "Keep unsaved changes when switching between workspaces in the account settings panel",
@@ -42,7 +44,7 @@ export const queueItems = [
     484,
     "studio",
     "Unclaimed",
-    "High",
+    "Unknown",
     5,
     null,
     "Restore keyboard focus after closing the member picker",
@@ -60,7 +62,7 @@ export const queueItems = [
     486,
     "studio",
     "Elm",
-    "Medium",
+    "Unset",
     11,
     0,
     "Show a preview of custom date formats before saving",
@@ -78,7 +80,7 @@ export const queueItems = [
     488,
     "studio",
     "Pine",
-    "Low",
+    "Unknown",
     55,
     null,
     "Remember collapsed groups in the workspace sidebar",
@@ -93,14 +95,9 @@ export function queueSelectionIsVisible(
   return !selected || rows.some(([id]) => id === selected);
 }
 
-export default function Queue({
-  scope,
-  selected,
-}: {
-  scope: Scope;
-  selected?: number;
-}) {
-  return <QueueView scope={scope} selected={selected} />;
+type QueueProps = { scope: Scope; view?: { selected?: number } };
+export default function Queue(props: QueueProps) {
+  return <QueueView key={props.scope} {...props} />;
 }
 
 function Dependency({ dep }: { dep: number | null }) {
@@ -138,7 +135,7 @@ function queueRows(
     ...(scope === "All" ? { Unclaimed: (r: Row) => r[2] === "Unclaimed" } : {}),
     Dependency: (r) => !!r[5],
   };
-  const rank = { Urgent: 0, High: 1, Medium: 2, Low: 3 };
+  const rank = { Urgent: 0, High: 1, Medium: 2, Low: 3, Unknown: 4, Unset: 4 };
   const filtered = base
     .filter(facets[facet])
     .sort((a, b) =>
@@ -149,7 +146,38 @@ function queueRows(
   return { base, facets, filtered };
 }
 
-function QueueView({ scope, selected }: { scope: Scope; selected?: number }) {
+function MoveButtons({
+  id,
+  index: i,
+  count,
+  move,
+}: {
+  id: number;
+  index: number;
+  count: number;
+  move: (from: number, to: number) => void;
+}) {
+  return (
+    <div className="rq-actions">
+      {([-1, 1] as const).map((d) => (
+        <button
+          type="button"
+          key={d}
+          aria-label={`Move #${id}${d < 0 ? " up" : " down"}`}
+          aria-disabled={i + d < 0 || i + d >= count}
+          onClick={(e) => {
+            e.stopPropagation();
+            move(i, i + d);
+          }}
+        >
+          {d < 0 ? <ArrowUp size={17} /> : <ArrowDown size={17} />}
+        </button>
+      ))}
+    </div>
+  );
+}
+function QueueView({ scope, view }: QueueProps) {
+  const selected = view?.selected;
   const [query, search] = useState("");
   const [repo, filter] = useState("");
   const [sort, sortBy] = useState("Priority");
@@ -160,19 +188,26 @@ function QueueView({ scope, selected }: { scope: Scope; selected?: number }) {
   const [message, announce] = useState("");
   const { base, facets, filtered } = queueRows(scope, repo, query, facet, sort);
   const list = preview ?? filtered;
-  const previousSelection = useRef(selected);
-  const visibleRows = useRef(list);
-  visibleRows.current = list;
-  useEffect(() => {
-    if (!selected || selected === previousSelection.current) return;
-    previousSelection.current = selected;
-    if (queueSelectionIsVisible(visibleRows.current, selected)) return;
-    search("");
-    filter("");
-    choose("All");
-    setPreview(null);
-    clearDrag();
-  }, [selected]);
+  // A palette choice can revisit the same address after filtering.
+  // Only a new navigation should clear filters that hide its target.
+  useLayoutEffect(() => {
+    if (!selected) return;
+    if (!queueSelectionIsVisible(list, selected)) {
+      search("");
+      filter("");
+      choose("All");
+      setPreview(null);
+      clearDrag();
+    }
+    const frame = requestAnimationFrame(() => {
+      const link = document.querySelector<HTMLAnchorElement>(
+        ".rq-issue a[aria-current]",
+      );
+      link?.focus({ preventScroll: true });
+      link?.closest("article")?.scrollIntoView({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [view]);
   function move(from: number, to: number) {
     if (!preview || to < 0 || to >= list.length || from === to) return;
     const next = preview.slice();
@@ -260,7 +295,7 @@ function QueueView({ scope, selected }: { scope: Scope; selected?: number }) {
               onChange={(e) => search(e.target.value)}
             />
           </label>
-          <select
+          <Picker
             aria-label="Repository"
             value={repo}
             onChange={(e) => filter(e.target.value)}
@@ -268,8 +303,8 @@ function QueueView({ scope, selected }: { scope: Scope; selected?: number }) {
             <option value="">All repos</option>
             <option>core</option>
             <option>studio</option>
-          </select>
-          <select
+          </Picker>
+          <Picker
             aria-label="Sort queue by"
             value={sort}
             onChange={(e) => sortBy(e.target.value)}
@@ -277,7 +312,7 @@ function QueueView({ scope, selected }: { scope: Scope; selected?: number }) {
             <option>Priority</option>
             <option>Recently updated</option>
             <option>Oldest update</option>
-          </select>
+          </Picker>
         </div>
       )}
       <span className="rq-sr" role="status">
@@ -286,7 +321,6 @@ function QueueView({ scope, selected }: { scope: Scope; selected?: number }) {
       <div className="rq-grid" data-preview={!!preview}>
         <div className="rq-line eyebrow">
           {preview && <span>Pos.</span>}
-          <span>Priority</span>
           <span>Issue</span>
           <span>Dependencies</span>
           <span>Dispatch</span>
@@ -322,9 +356,6 @@ function QueueView({ scope, selected }: { scope: Scope; selected?: number }) {
                 {i + 1}
               </span>
             )}
-            <span className="rq-priority" data-level={priority}>
-              {priority}
-            </span>
             <div className="rq-issue">
               <a
                 data-command-row
@@ -332,8 +363,14 @@ function QueueView({ scope, selected }: { scope: Scope; selected?: number }) {
                 href={`#queue/${id}`}
               >
                 <code>
+                  <RepoIcon repo={r} />
                   {r} #{id}
                 </code>
+                {shownPriority(priority) && (
+                  <span className="rq-priority" data-level={priority}>
+                    {shownPriority(priority)}
+                  </span>
+                )}
                 <h3>{title}</h3>
               </a>
             </div>
@@ -344,22 +381,7 @@ function QueueView({ scope, selected }: { scope: Scope; selected?: number }) {
             </span>
             <span className="rq-age">{age}m ago</span>
             {preview && (
-              <div className="rq-actions">
-                {([-1, 1] as const).map((d) => (
-                  <button
-                    type="button"
-                    key={d}
-                    aria-label={`Move #${id}${d < 0 ? " up" : " down"}`}
-                    aria-disabled={i + d < 0 || i + d >= list.length}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      move(i, i + d);
-                    }}
-                  >
-                    {d < 0 ? <ArrowUp size={17} /> : <ArrowDown size={17} />}
-                  </button>
-                ))}
-              </div>
+              <MoveButtons id={id} index={i} count={list.length} move={move} />
             )}
           </article>
         ))}

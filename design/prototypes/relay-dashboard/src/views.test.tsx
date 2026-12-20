@@ -14,6 +14,12 @@ test("the queue route offers only rows in the selected scope for keyboard naviga
   expect(queue).not.toContain("Pine");
 });
 
+test("queue filter and preview state is separate for each dispatch scope", () => {
+  const all = Queue({ scope: "All" });
+  expect(Queue({ scope: "Cedar" }).key).not.toBe(all.key);
+  expect(Queue({ scope: "All", view: route("#queue/483") }).key).toBe(all.key);
+});
+
 test("queue records are available to command destinations", () => {
   expect(queueItems.find(([issue]) => issue === 483)?.[6]).toBe(
     "Resume contact imports from the last successful batch",

@@ -61,3 +61,14 @@ export function ID({
     </a>
   );
 }
+export function shownPriority(p: WorkItem["priority"]) {
+  return p === "Unknown" || p === "Unset" ? undefined : p;
+}
+export function hasDiff(r: WorkItem) {
+  return (
+    !!r.pr &&
+    r.revision !== "Unknown" &&
+    Number.isFinite(r.plus) &&
+    Number.isFinite(r.minus)
+  );
+}

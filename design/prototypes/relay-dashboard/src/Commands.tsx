@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Search, X } from "lucide-react";
-import { items } from "./model";
+import { items, route } from "./model";
 import { queueItems } from "./Queue";
 import { destinations, shortcut } from "./shortcuts";
 
@@ -30,20 +30,73 @@ function visibleTarget(el: HTMLElement) {
   return el.getClientRects().length > 0;
 }
 
-function moveRow(action: "next" | "previous") {
+function rowContainer(target: HTMLElement) {
+  return target.closest<HTMLElement>(".wk-row, .mg-item, .rq-line") ?? target;
+}
+
+type Direction = "next" | "previous";
+type Preview = (target: ReturnType<typeof route>) => void;
+
+export function keyboardTarget(
+  direction: Direction,
+  count: number,
+  focused: number,
+  current: number,
+  split: boolean,
+) {
+  const from = focused < 0 && split ? current : focused;
+  const index =
+    direction === "next"
+      ? Math.min(count - 1, from + 1)
+      : from < 0
+        ? count - 1
+        : Math.max(0, from - 1);
+  return { index, preview: split };
+}
+
+function moveRow(action: Direction, preview: Preview) {
   const rows = Array.from(
     document.querySelectorAll<HTMLElement>("[data-command-row]"),
   ).filter(visibleTarget);
   if (!rows.length) return;
-  const at = rows.findIndex((row) => row === document.activeElement);
-  const next =
-    action === "next"
-      ? Math.min(rows.length - 1, at + 1)
-      : at < 0
-        ? rows.length - 1
-        : Math.max(0, at - 1);
-  rows[next].focus({ preventScroll: true });
-  rows[next].scrollIntoView({ block: "nearest" });
+  const focused = rows.findIndex((row) =>
+    rowContainer(row).contains(document.activeElement),
+  );
+  const current = rows.findIndex(
+    (row) => row.getAttribute("aria-current") === "true",
+  );
+  const detail = document.querySelector<HTMLElement>(
+    ".wk-detail, .mg-side, .ib-side",
+  );
+  const target = keyboardTarget(
+    action,
+    rows.length,
+    focused,
+    current,
+    !!detail && visibleTarget(detail),
+  );
+  const row = rows[target.index];
+  row.focus({ preventScroll: true });
+  rowContainer(row).scrollIntoView({ block: "nearest" });
+  if (
+    target.preview &&
+    row instanceof HTMLAnchorElement &&
+    target.index !== current
+  ) {
+    // Preview the selected record without activating a link or resetting page scroll.
+    try {
+      const query = location.hash.split("?")[1];
+      history.replaceState(
+        history.state,
+        "",
+        row.hash + (query ? "?" + query : ""),
+      );
+    } catch {
+      // Local-file previews can reject History updates; selection still works.
+    }
+    preview(route(row.hash));
+    detail?.scrollTo(0, 0);
+  }
 }
 function search(show: () => void) {
   const field = Array.from(
@@ -69,7 +122,7 @@ function handleEscape(event: KeyboardEvent) {
   event.preventDefault();
 }
 
-export default function Commands() {
+export default function Commands({ preview }: { preview: Preview }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
@@ -123,7 +176,7 @@ export default function Commands() {
     function execute(
       action: Exclude<ReturnType<typeof shortcut>, null | "open" | "escape">,
     ) {
-      if (action === "next" || action === "previous") moveRow(action);
+      if (action === "next" || action === "previous") moveRow(action, preview);
       else if (action === "goto") {
         pending = true;
         setGo(true);
@@ -141,7 +194,7 @@ export default function Commands() {
       window.removeEventListener("blur", clear);
       window.removeEventListener("pointerdown", clear);
     };
-  }, [letters]);
+  }, [letters, preview]);
 
   useEffect(() => {
     dialog.current

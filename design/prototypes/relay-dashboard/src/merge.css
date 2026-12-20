@@ -59,7 +59,7 @@
 }
 .mg .mg-row {
 	display: grid;
-	grid-template-columns: 42px minmax(170px, 1fr) 13% 10% 23% 16px;
+	grid-template-columns: 42px minmax(170px, 1fr) 10% 23% 16px;
 	align-items: center;
 	padding: 0 12px;
 	gap: 6px;
@@ -107,6 +107,7 @@
 	position: relative;
 }
 .mg .mg-pri {
+	margin-inline-start: 10px;
 	font-size: 13px;
 	font-weight: 625;
 }
@@ -312,7 +313,7 @@
 		gap: 18px;
 	}
 	.mg .mg-row {
-		grid-template-columns: 32px minmax(153px, 1fr) 12% 9% 23% 14px;
+		grid-template-columns: 32px minmax(153px, 1fr) 9% 23% 14px;
 		padding-inline: 8px;
 	}
 	.mg .mg-label {
@@ -379,7 +380,7 @@
 	}
 	.mg .mg-item {
 		grid-template-columns: 34px 1fr auto;
-		grid-template-areas: "rank change change" "priority priority priority" "holds holds lines";
+		grid-template-areas: "rank change change" "holds holds lines";
 		gap: 0;
 		padding: 13px 10px 14px;
 		border-top: 1px solid var(--line);
@@ -401,8 +402,7 @@
 		margin: 0;
 	}
 	.mg .mg-pri {
-		grid-area: priority;
-		margin: 0 0 4px 34px;
+		display: inline-block;
 	}
 	.mg .mg-holds {
 		grid-area: holds;

@@ -1,14 +1,11 @@
 import { ready } from "./mergeData";
 import data from "./work.json";
-import type { Scope, WorkItem } from "./shared";
-export const priorities = [
-  "Urgent",
-  "High",
-  "Medium",
-  "Low",
-  "Unset",
-  "Unknown",
-];
+import { shownPriority, type Scope, type WorkItem } from "./shared";
+export const priorities = ["Urgent", "High", "Medium", "Low"];
+function rank(row: WorkItem) {
+  const value = shownPriority(row.priority);
+  return value ? priorities.indexOf(value) : priorities.length;
+}
 export const items: WorkItem[] = [
   ...(data as WorkItem[]),
   ...ready,
@@ -49,7 +46,7 @@ export function visible(
         [
           r.title,
           r.state,
-          r.priority,
+          shownPriority(r.priority),
           r.repo,
           `#${r.issue}`,
           r.pr ? `#${r.pr}` : "",
@@ -64,18 +61,25 @@ export function visible(
         ? b.comments.length - a.comments.length
         : sort === "stall"
           ? b.duration[1] - a.duration[1]
-          : priorities.indexOf(a.priority) - priorities.indexOf(b.priority),
+          : rank(a) - rank(b),
     );
 }
 export function time(m: number) {
   return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
 }
 export function route(hash: string) {
-  const [page, id] = hash.replace(/^#/, "").split("/");
+  const [page, id] = hash.split("?")[0].replace(/^#/, "").split("/");
   return {
-    page: ["work", "merge", "inbox", "queue", "health", "issue", "pr"].includes(
-      page,
-    )
+    page: [
+      "work",
+      "merge",
+      "inbox",
+      "queue",
+      "health",
+      "account",
+      "issue",
+      "pr",
+    ].includes(page)
       ? page
       : "work",
     selected: id && /^\d+$/.test(id) ? Number(id) : undefined,

@@ -1,3 +1,4 @@
+import RepoIcon from "./RepoIcon";
 import { useState, useSyncExternalStore } from "react";
 import {
   ArrowLeft,
@@ -208,6 +209,7 @@ function Request({
       <div className="ib-origin">
         <div className="ib-row">
           <span>
+            <RepoIcon repo={item.repo} />
             {item.repo} · {item.host}
           </span>
           <a href={`#work/${q.issue}`}>
@@ -352,6 +354,9 @@ export default function Inbox({ items, scope, selected }: PageProps) {
                   </div>
                   <div className="ib-row">
                     <small>
+                      <RepoIcon
+                        repo={items.find((i) => i.issue === q.issue)?.repo}
+                      />
                       {items.find((i) => i.issue === q.issue)?.repo} · {q.host}
                     </small>
                     <span data-stage={status(q.issue)}>{status(q.issue)}</span>
@@ -379,4 +384,7 @@ export default function Inbox({ items, scope, selected }: PageProps) {
       </div>
     </div>
   );
+}
+export function resetAnswers() {
+  answers = {};
 }

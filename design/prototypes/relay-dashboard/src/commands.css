@@ -130,12 +130,31 @@
 .cmd-panel label input {
 	accent-color: var(--mint);
 }
-[data-command-row] {
-	scroll-margin-block: 14px 86px;
+/* Keep the open item's mint rail visible when keyboard focus moves. */
+:is(.wk-row, .mg-item, .rq-line, [data-command-row]) {
+	scroll-margin-block: 14px;
 }
-[data-command-row]:focus-visible {
-	outline: 2px solid var(--mint);
-	outline-offset: 1px;
+@media (max-width: 920px) {
+	:is(.wk-row, .mg-item, .rq-line, [data-command-row]) {
+		scroll-margin-bottom: calc(86px + env(safe-area-inset-bottom));
+	}
+}
+:is(.wk-row, .mg-item, .rq-line):has([data-command-row]:focus-visible),
+.ib-list [data-command-row]:focus-visible,
+button.repo-item[data-command-row]:focus-visible {
+	outline: 2px solid var(--blue);
+	outline-offset: -2px;
+	border-radius: 8px;
+	background-color: color-mix(in srgb, var(--blue) 10%, var(--panel));
+}
+:is(.wk-row, .mg-item, .rq-line) [data-command-row]:focus-visible {
+	outline: none;
+}
+@media (max-width: 780px) {
+	.wk-row {
+		margin-inline: -8px;
+		padding-inline: 12px;
+	}
 }
 @media (max-width: 1360px) {
 	.app-badge {
@@ -177,13 +196,38 @@
 	}
 }
 @media (max-width: 355px) {
-	.app-menu svg:first-child {
-		display: none;
-	}
-	.app-menu select {
-		padding-left: 4px;
-	}
 	.cmd-input input {
 		font-size: 14px;
+	}
+}
+/* Only the two-column layouts have independently scrollable details. */
+@media (min-width: 1051px) {
+	.wk-detail {
+		position: sticky;
+		top: 14px;
+		max-height: calc(100dvh - 28px);
+		overflow: auto;
+	}
+}
+@media (min-width: 966px) {
+	.mg .mg-side {
+		position: sticky;
+		top: 14px;
+		max-height: calc(100dvh - 28px);
+		overflow: auto;
+	}
+}
+@media (min-width: 761px) {
+	.ib-side {
+		position: sticky;
+		align-self: start;
+		top: 14px;
+		max-height: calc(100dvh - 28px);
+		overflow: auto;
+	}
+}
+@media (min-width: 761px) and (max-width: 920px) {
+	.ib-side {
+		max-height: calc(100dvh - 96px - env(safe-area-inset-bottom));
 	}
 }
