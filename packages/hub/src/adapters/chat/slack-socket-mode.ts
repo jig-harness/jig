@@ -510,35 +510,42 @@ export async function startSlackSocketModeClient(
     );
   }
 
+  /** One reconnect attempt; true once connected or when retrying cannot help. */
+  async function attemptReconnect(): Promise<boolean> {
+    try {
+      const res = await connect();
+      if (res.ok) return true;
+      if (!stopped) report("connect", res.failure.code);
+      return res.failure.code === "unauthorized";
+    } catch (error) {
+      if (!stopped) {
+        report("connect", `reconnect-error:${safeErrorCode(error)}`);
+      }
+      return false;
+    }
+  }
+
+  function pauseBeforeRetry(ms: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      controller.signal.addEventListener(
+        "abort",
+        () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        { once: true },
+      );
+    });
+  }
+
   async function reconnectLoop(): Promise<void> {
     for (let attempt = 1; attempt <= maxReconnectAttempts; attempt += 1) {
       if (stopped) return;
-      try {
-        const res = await connect();
-        if (res.ok) return;
-        if (!stopped) report("connect", res.failure.code);
-        if (res.failure.code === "unauthorized") return;
-      } catch (error) {
-        if (!stopped) {
-          report("connect", `reconnect-error:${safeErrorCode(error)}`);
-        }
-      }
-      if (attempt === maxReconnectAttempts) break;
-      const pause = Math.min(
-        MAX_RECONNECT_DELAY_MS,
-        reconnectDelayMs * 2 ** (attempt - 1),
+      if (await attemptReconnect()) return;
+      await pauseBeforeRetry(
+        Math.min(MAX_RECONNECT_DELAY_MS, reconnectDelayMs * 2 ** (attempt - 1)),
       );
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, pause);
-        controller.signal.addEventListener(
-          "abort",
-          () => {
-            clearTimeout(timer);
-            resolve();
-          },
-          { once: true },
-        );
-      });
     }
     if (!stopped) report("connect", "reconnect-exhausted");
   }
