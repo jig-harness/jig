@@ -1,4 +1,4 @@
-/** A running Hub with the source intake handlers and one signed connector. */
+import { strict as assert } from "node:assert";
 import { expect } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
@@ -145,7 +145,7 @@ export async function withIntake(
     partitions: ["directory", "work"],
   });
   const fence = await anchor.readCoordinator(INSTANCE_ID);
-  if (!fence.ok) throw new Error(fence.code);
+  assert(fence.ok, JSON.stringify(fence));
   const recovered = await recoverHubStorage(
     { databasePath: f.config.databasePath, instance },
     {
@@ -156,7 +156,7 @@ export async function withIntake(
       now,
     },
   );
-  if (!recovered.ok) throw new Error(recovered.code);
+  assert(recovered.ok, JSON.stringify(recovered));
   using storage = recovered.value;
   const connector = generateKeyPairSync("ed25519");
   const hubKey = generateKeyPairSync("ed25519");
