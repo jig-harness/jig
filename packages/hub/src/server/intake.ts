@@ -12,6 +12,7 @@ import {
 } from "@jig/protocol/contract";
 import type { HubStorage } from "../storage/index.ts";
 import type { SourceObservation } from "../storage/source.ts";
+import { createIntakeQuota } from "./intake-quota.ts";
 import { RequestRefusal } from "./refusal.ts";
 import { isNonNegativeInteger } from "./startup.ts";
 import type { HubHandler, HubPrincipal, HubRequest } from "./types.ts";
@@ -310,7 +311,10 @@ function refuseStorageOutcome(failure: StorageFailure): never {
   }
 }
 
-/** Mount these handlers on the host listener with an integration grant adapter. */
+/**
+ * Mount these handlers on the host listener with an integration grant adapter.
+ * They share one quota per credential, so create them once for each Hub.
+ */
 export function createSourceIntakeHandlers(
   options: SourceIntakeOptions,
 ): Readonly<Record<string, HubHandler>> {
@@ -319,11 +323,14 @@ export function createSourceIntakeHandlers(
     readGrant,
     now = () => Temporal.Now.instant().epochMilliseconds,
   } = options;
+  const spend = createIntakeQuota();
   function intake(request: HubRequest) {
     const identity = integrationIdentity(request);
+    let recordedAtMs = intakeTime(request, now);
+    spend(identity.credentialId, request.rawBody.byteLength, recordedAtMs);
     const message = parseMessage(request.message);
     const grant = readGrant(identity);
-    let recordedAtMs = intakeTime(request, now);
+    recordedAtMs = intakeTime(request, now);
     if (!grantIsActive(grant, recordedAtMs))
       throw new RequestRefusal("outside-scope");
     const revision = grant.revision;
@@ -332,7 +339,7 @@ export function createSourceIntakeHandlers(
     for (const observation of batch.observations)
       checkObservationTime(observation, recordedAtMs);
     request.signal.throwIfAborted();
-    const outcome = storage.recordConnectorBatch(batch.observations, () => {
+    const checkGrant = () => {
       const current = readGrant(identity);
       recordedAtMs = intakeTime(request, now);
       if (
@@ -343,7 +350,12 @@ export function createSourceIntakeHandlers(
       const live = bindBatch(message, current);
       if (!sameSourceScope(live.scope, batch.scope))
         throw new RequestRefusal("grant-stale");
-    });
+    };
+    const outcome = storage.recordConnectorBatch(
+      batch.observations,
+      checkGrant,
+      { credentialId: identity.credentialId, recordedAtMs },
+    );
     if (!outcome.ok) refuseStorageOutcome(outcome);
     const reply: IntakeAcceptedReply = {
       kind: "intake.accepted",
