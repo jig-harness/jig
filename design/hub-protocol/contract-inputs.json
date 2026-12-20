@@ -1,12 +1,12 @@
 {
   "$comment": "The contract input set: the reconciled inputs the shared contracts are generated from, with the decisions recorded beside them. Edit the decisions; `bun tools/design/verify-hub-freeze.ts --write` derives the digests, regressions, aggregate digest and version.",
-  "version": 23,
-  "aggregateDigest": "a0933c5538361e52a1195de6af9da869633e013891f7d3a718f111c2f7953a8e",
+  "version": 24,
+  "aggregateDigest": "91935a295b402bc9a178fcaa4136510a31b005cb8549249588abde9df930d3f5",
   "inputs": [
     {
       "path": "design/hub-parity/cases",
       "role": "parity cases",
-      "sha256": "3c9e7569d104e60d358cdc461753f4c9cee15dae31838014160ffa181e156636"
+      "sha256": "a8bce8407bb34255de3b4b33b77304a0b78f2cfc91b5395fd31cc0c846ef24d6"
     },
     {
       "path": "design/hub-parity/review-cases",
@@ -16,7 +16,7 @@
     {
       "path": "design/hub-parity/workflows.json",
       "role": "parity workflows",
-      "sha256": "5354e7ce6ef069124b9023952243a63513595567300bccb7546f45c97903fda8"
+      "sha256": "d878514ecc2249c5e16393d21dfb66205fd37098e93176ca0140222dde584a44"
     },
     {
       "path": "design/hub-protocol/README.md",

@@ -929,7 +929,8 @@ describe("the reading skills", () => {
 
   test("exist under the names the schema gives as readers", () => {
     const readerFile = (skill: string): string => {
-      if (skill === "gc" || skill === "dispatch") return join(plugin, "jig.ts");
+      if (skill === "gc" || skill === "dispatch")
+        return join(repoRoot, "packages", "harness", "src", "main.ts");
       if (skill === "evidence") return join(plugin, "shared", "evidence.ts");
       if (skill === "jig-gates")
         return join(repoRoot, "scripts", "dispatch-gates.ts");
