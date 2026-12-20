@@ -3,8 +3,7 @@
  * install, Claude Code's project- and local-scope installs, where the
  * marketplace is registered from and what it follows.
  * Installing and updating through stand-in harnesses runs from a checkout in
- * `tools/plugin/setup.test.ts`, and through `jig upgrade` in
- * `plugin/__tests__/upgrade-doctor.test.ts`.
+ * `tools/plugin/setup.test.ts`.
  */
 import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";

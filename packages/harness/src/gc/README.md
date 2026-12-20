@@ -20,11 +20,10 @@ jig gc install --repo <repository>
 jig gc --help
 ```
 
-Two more forms are hidden from the help: `jig gc status [--json]` says whether
-the daily job is installed, where, its schedule, its next run and its last
-run's receipt, and `jig gc doctor [--json]` checks the machine file, the
-fixture registry, the free inodes of the state folder, the admission tokens,
-that the program the job names exists, and the last run. `jig gc --help` and
+The daily job's state and the collection's own checks appear in `jig status`
+and `jig doctor` (the `gc:*` checks cover the machine file, the fixture
+registry, the free inodes of the state folder, the admission tokens, that the
+program the job names exists, and the last run). `jig gc --help` and
 `jig gc install --help` list each form's options, and `jig completion <shell>`
 prints a completion script for bash, zsh, fish, PowerShell (`pwsh`) or Nushell
 (`nu`).
@@ -80,7 +79,7 @@ collection: one that is alive, one with no record, one written before records
 named a host, one from another host, and one whose host's process table
 cannot be read. The refusal names the creator and why it counts as gone.
 Such a token that is known gone, or that has stood for thirty minutes with its
-holder unknown, is reported by `jig gc doctor` (the `gc:admission-tokens` check), which names the
+holder unknown, is reported by `jig doctor` (the `gc:admission-tokens` check), which names the
 token; a person inspects its holder and removes the file only once no process of that holder can still run.
 The process worktree opener uses the same protocol. Other worktree openers
 remain report-only, except those a workspace runtime manages and those an

@@ -8,11 +8,10 @@ update and release the plugin is in [plugin/README.md](../../plugin/README.md).
 - [setup.ts](setup.ts) installs the `jig` plugin for Claude Code and
   Codex (whichever is on `PATH`) from a checkout of this repository, updates
   it when already installed, and with `--check` reports what is installed:
-  the first install, before the plugin's `jig` command is on `PATH`. The
-  work is the plugin's own code
-  ([plugin/runtime/harness.ts](../../plugin/runtime/harness.ts)), which
-  `jig upgrade` and `jig doctor` run once `jig` is installed; this script
-  only reads its arguments. It prints each command it runs and changes only
+  the first install, before the standalone harness is installed. The work
+  is the plugin's own code
+  ([plugin/runtime/harness.ts](../../plugin/runtime/harness.ts)); this
+  script only reads its arguments. It prints each command it runs and changes only
   the tools' user-level plugin settings and caches. Each tool command is
   limited to `JIG_SETUP_TIMEOUT_SECONDS` (default 300), so a stalled fetch
   fails instead of hanging an image build. A tool that fails is reported
@@ -45,6 +44,11 @@ update and release the plugin is in [plugin/README.md](../../plugin/README.md).
   objects with it, and the gates and the plugin tests from the working tree.
   `bun tools/plugin/artifact.ts <dir>` writes the working tree's build to a
   new directory, to inspect it or to copy into an image.
+
+- [host-commands-absent.test.ts](host-commands-absent.test.ts) checks that
+  the built artifact holds none of the host commands' files (`jig.ts`, the
+  install, upgrade and doctor modules, the budget and collection code) and
+  that nothing it ships imports one: the standalone harness runs them.
 
 - [channel.ts](channel.ts) moves the release channels: `status`, `check
   <version>` (the promotion rule, read-only), and `promote`, `rollback` and

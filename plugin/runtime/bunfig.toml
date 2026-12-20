@@ -1,1 +1,2 @@
-# Trusted startup for the launcher the installed jobs and the jig command run. No checkout preloads.
+# Trusted startup for the launchers: the installed harness's `jig` command and
+# the plugin's own launcher. No checkout preloads.
