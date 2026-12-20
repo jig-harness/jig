@@ -6,16 +6,7 @@
 //
 // The script carries a marker line, so a file at that path that Jig did not
 // write is never replaced or removed.
-import {
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { randomUUID } from "node:crypto";
+import { lstatSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { errnoCode } from "../../../plugin/shared/errors.ts";
@@ -29,6 +20,7 @@ import {
   staleLauncherFiles,
   writeLauncherCopy,
 } from "./launcher-copy.ts";
+import { writeMachineFile } from "./atomic-machine-file.ts";
 import { insideCheckout } from "./outside-checkout.ts";
 import { errorName, type Outcome, ok, refuse } from "./refusal.ts";
 
@@ -226,21 +218,17 @@ export function checkCommandPath(
     : ok(undefined);
 }
 
-/** Writes the script whole: staged beside it, then renamed. */
-function writeScript(path: string, text: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temporary = join(
-    dirname(path),
-    `.jig-${process.pid}-${randomUUID()}.tmp`,
+function commandNeedsWrite(
+  state: CommandState,
+  path: string,
+  text: string,
+  platform: NodeJS.Platform,
+): boolean {
+  return (
+    state.kind !== "ours" ||
+    state.text !== text ||
+    (platform !== "win32" && (statSync(path).mode & 0o100) === 0)
   );
-  let created = false;
-  try {
-    writeFileSync(temporary, text, { flag: "wx", mode: 0o755 });
-    created = true;
-    renameSync(temporary, path);
-  } finally {
-    if (created) rmSync(temporary, { force: true });
-  }
 }
 
 /** Whether `directory` is one of PATH's entries. */
@@ -314,17 +302,14 @@ export function refreshCommand(
     const text = commandText(chosen, directory, platform);
     if (!text.ok) return result("failed", text.reason);
     const stale = staleLauncherFiles(directory);
-    const changed =
-      state.kind !== "ours" ||
-      state.text !== text.value ||
-      (platform !== "win32" && (statSync(path).mode & 0o100) === 0);
+    const changed = commandNeedsWrite(state, path, text.value, platform);
     if (stale.length === 0 && !changed) {
       removeUnfinishedLauncherCopies(home);
       return result("unchanged", "its launcher copy and script are current");
     }
     // The copy lands before the script that names it.
     if (stale.length > 0) writeLauncherCopy(home);
-    if (changed) writeScript(path, text.value);
+    if (changed) writeMachineFile(path, text.value, 0o755);
     removeUnfinishedLauncherCopies(home);
     return result(
       "refreshed",

@@ -1,12 +1,5 @@
-import { randomUUID } from "node:crypto";
-import {
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { canonicalPath, cloneCheckouts, primaryCheckout } from "./checkout.ts";
 import {
   gcConfiguration,
@@ -30,6 +23,7 @@ import {
 import { gcJobSpec } from "./job-spec.ts";
 import { jobNotToRemove } from "./refresh-job.ts";
 import { stopped } from "./runner.ts";
+import { writeMachineFile } from "../atomic-machine-file.ts";
 import { jigHome } from "../record.ts";
 
 /** What `jig gc install` was asked to do. */
@@ -200,7 +194,7 @@ async function writeEntry(plan: {
       reason: "Machine configuration must be a mapping",
     });
   if (plan.keepJob) {
-    writeMachine(machinePath, dump({ ...values, gc: next }));
+    writeMachineFile(machinePath, dump({ ...values, gc: next }), 0o600);
     console.log("Scheduler unchanged: the job still serves the others");
     return 0;
   }
@@ -221,7 +215,7 @@ async function writeEntry(plan: {
   });
   if (!previousJob.ok) return stopped(previousJob.failure);
   mkdirSync(dirname(machinePath), { recursive: true, mode: 0o700 });
-  writeMachine(machinePath, dump({ ...values, gc: next }));
+  writeMachineFile(machinePath, dump({ ...values, gc: next }), 0o600);
   const job = await updateJob(gcJobSpec(next.hour), plan.program, noEntries);
   if (!job.ok)
     return stopped({
@@ -329,27 +323,13 @@ function previousMachineText(path: string): string {
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
-function writeMachine(path: string, text: string): void {
-  const temporary = join(
-    dirname(path),
-    `.jig-${process.pid}-${randomUUID()}.tmp`,
-  );
-  let created = false;
-  try {
-    writeFileSync(temporary, text, { flag: "wx", mode: 0o600 });
-    created = true;
-    renameSync(temporary, path);
-  } finally {
-    if (created) rmSync(temporary, { force: true });
-  }
-}
 /** A failed scheduler update restores the previous file and the previous job. */
 async function rollBack(
   path: string,
   original: string,
   previousJob: SchedulerSnapshot,
 ): Promise<string> {
-  if (original) writeMachine(path, original);
+  if (original) writeMachineFile(path, original, 0o600);
   else rmSync(path, { force: true });
   const restored = await restoreScheduler(previousJob);
   return restored.ok

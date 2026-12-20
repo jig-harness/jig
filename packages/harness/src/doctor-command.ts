@@ -39,6 +39,25 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
+function scopedProblem(
+  project: ReturnType<typeof directoryState>,
+  plugin: ReturnType<typeof directoryState> | null,
+  version: string,
+  userVersion: string | undefined,
+): string | null {
+  if (project === "gone") return "its directory no longer exists";
+  if (project !== "present") return project;
+  if (plugin === "gone") return "its plugin folder no longer exists";
+  if (plugin !== null && plugin !== "present") return plugin;
+  if (userVersion === undefined)
+    return "its version cannot be compared with a user-scope install";
+  const comparison = compareVersions(version, userVersion);
+  if (comparison < 0) return `older than the user-scope ${userVersion}`;
+  if (comparison > 0)
+    return `newer than the user-scope ${userVersion}, which is the tested copy`;
+  return null;
+}
+
 /**
  * Claude Code's project- and local-scope installs, each named with its
  * directory and version. Claude Code loads the user-scope copy where both
@@ -63,22 +82,12 @@ export function scopesCheck(record: InstallationRecord): DoctorCheck {
         install.installPath === undefined
           ? null
           : directoryState(install.installPath);
-      const problem =
-        where === "gone"
-          ? "its directory no longer exists"
-          : where !== "present"
-            ? where
-            : folder === "gone"
-              ? "its plugin folder no longer exists"
-              : folder !== null && folder !== "present"
-                ? folder
-                : user === null
-                  ? "its version cannot be compared with a user-scope install"
-                  : compareVersions(install.version, user.version) < 0
-                    ? `older than the user-scope ${user.version}`
-                    : compareVersions(install.version, user.version) > 0
-                      ? `newer than the user-scope ${user.version}, which is the tested copy`
-                      : null;
+      const problem = scopedProblem(
+        where,
+        folder,
+        install.version,
+        user?.version,
+      );
       return {
         line: `${install.project} (${install.scope} scope) ${install.version}${problem === null ? "" : `: ${problem}`}`,
         problem,

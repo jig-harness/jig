@@ -21,14 +21,8 @@
  * is and reported. A host that rewrites the file (a workspace app that
  * manages it) loses the entry until the next refresh writes it again.
  */
-import { createHash, randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -41,7 +35,7 @@ import {
   ok,
   type Outcome,
 } from "../../../plugin/shared/outcome.ts";
-import { renameWithRetry } from "../../../plugin/shared/rename-with-retry.ts";
+import { writeMachineFile } from "./atomic-machine-file.ts";
 import type { MachineResult } from "./path-command.ts";
 
 /**
@@ -225,22 +219,6 @@ function readDocument(path: string): Outcome<unknown, "unreadable"> {
   return attempt("unreadable", `${path} is not JSON`, () => JSON.parse(text));
 }
 
-function writeAtomically(path: string, text: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temporary = join(
-    dirname(path),
-    `.jig-${process.pid}-${randomUUID()}.tmp`,
-  );
-  let created = false;
-  try {
-    writeFileSync(temporary, text, { flag: "wx" });
-    created = true;
-    renameWithRetry(temporary, path);
-  } finally {
-    if (created) rmSync(temporary, { force: true });
-  }
-}
-
 function render(document: Document): string {
   return `${JSON.stringify(document, null, 2)}\n`;
 }
@@ -342,7 +320,8 @@ export function refreshCodexHook(places: HookPlaces): MachineResult {
   try {
     const stale = staleFiles(places, home);
     if (!stale.ok) return result("failed", stale.failure.reason);
-    for (const { path, text } of stale.value) writeAtomically(path, text);
+    for (const { path, text } of stale.value)
+      writeMachineFile(path, text, 0o600);
     return stale.value.length === 0
       ? result("unchanged", "the entry, its shim and its pointer are current")
       : result("refreshed", stale.value.map(({ wrote }) => wrote).join("; "));
@@ -401,7 +380,7 @@ export function removeCodexHook(
     existsSync(hooksFile) && render(without) !== render(read.value as Document);
   if (options.confirm) {
     try {
-      if (registered) writeAtomically(hooksFile, render(without));
+      if (registered) writeMachineFile(hooksFile, render(without), 0o600);
       rmSync(directory, { recursive: true, force: true });
     } catch (error) {
       return bad(

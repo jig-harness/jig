@@ -4,7 +4,7 @@
 // change what starts the harness. Each folder is named by what it holds: an
 // install writes the new one whole beside the copy in use, and the command's
 // script, replaced in one rename, is what selects it.
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   mkdirSync,
@@ -14,10 +14,10 @@ import {
   renameSync,
   rmSync,
   statSync,
-  writeFileSync,
 } from "node:fs";
 import { errnoCode, swallow } from "../../../plugin/shared/errors.ts";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
+import { writeMachineFile } from "./atomic-machine-file.ts";
 import { LAUNCHER_SOURCES } from "./launcher-sources.ts";
 import { harnessDir } from "./record.ts";
 
@@ -62,23 +62,6 @@ export function staleLauncherFiles(directory: string): string[] {
   });
 }
 
-/** Writes one launcher file whole beside its target, then renames it over the target. */
-function writeLauncherFile(target: string, contents: string): void {
-  mkdirSync(dirname(target), { recursive: true });
-  const temporary = join(
-    dirname(target),
-    `.jig-${process.pid}-${randomUUID()}.tmp`,
-  );
-  let created = false;
-  try {
-    writeFileSync(temporary, contents, { flag: "wx", mode: 0o444 });
-    created = true;
-    renameSync(temporary, target);
-  } finally {
-    if (created) rmSync(temporary, { force: true });
-  }
-}
-
 /** Whether the directory is there as a folder. */
 function directoryPresent(directory: string): boolean {
   try {
@@ -103,7 +86,11 @@ export function writeLauncherCopy(home: string): void {
     const staged = mkdtempSync(join(root, STAGING));
     try {
       for (const name of LAUNCHER_FILES)
-        writeLauncherFile(join(staged, name), LAUNCHER_SOURCES[name] ?? "");
+        writeMachineFile(
+          join(staged, name),
+          LAUNCHER_SOURCES[name] ?? "",
+          0o444,
+        );
       chmodSync(staged, 0o700);
       renameSync(staged, directory);
     } finally {
@@ -113,7 +100,11 @@ export function writeLauncherCopy(home: string): void {
   }
   chmodSync(directory, 0o700);
   for (const name of LAUNCHER_FILES)
-    writeLauncherFile(join(directory, name), LAUNCHER_SOURCES[name] ?? "");
+    writeMachineFile(
+      join(directory, name),
+      LAUNCHER_SOURCES[name] ?? "",
+      0o444,
+    );
 }
 
 /** Removes unfinished copies; a complete earlier copy stays for a start already reading it. */
