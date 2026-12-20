@@ -30,13 +30,15 @@ function worldOf(
   { round, evidenceRevision }: RunningRound,
 ): Omit<World, "snapshotDigest" | "serverTimeMs"> {
   const { repo, prNumber, branch, headSha, baseSha, points, checks } = round;
+  const mergeableState =
+    round.task === "conflict.resolve" ? "dirty" : "unknown";
   return {
     workId,
     repo,
     evidenceRevision,
     headSha,
     baseSha,
-    pr: { prNumber, branch, headSha, baseSha, mergeableState: "unknown" },
+    pr: { prNumber, branch, headSha, baseSha, mergeableState },
     threads: points.map(({ id, revision }) => ({
       threadId: id,
       threadRevision: revision,

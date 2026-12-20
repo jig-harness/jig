@@ -659,6 +659,8 @@ jobs:
             "leave the issue of a pull request closed without a merge to a person" \
             "answer a review and repair the checks, one bounded round after the other" \
             "repair a pull request once when the Hub or the dispatcher is killed" \
+            "resolve a conflict with the base in one merge commit, and never an outdated one" \
+            "resolve a conflict once when the Hub or the dispatcher is killed" \
             "end a round when its pull request is merged, and follow the merge up" \
             "readiness follows the tip of the base branch" \
             "a check that is not required withholds nothing" \

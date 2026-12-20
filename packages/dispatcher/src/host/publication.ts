@@ -42,13 +42,17 @@ function claimOf({ offer, grant }: Finished) {
     const { prNumber, mergeSha, baseBranch } = target;
     return { ...claim, baseSha: mergeSha, baseBranch, followup: { prNumber } };
   }
-  const round = roundOf(offer)?.target;
+  const { kind, target: pull } = roundOf(offer) ?? {};
   return (
-    round && {
+    pull && {
       ...claim,
-      baseSha: round.headSha,
-      baseBranch: round.baseBranch,
-      round: { prNumber: round.prNumber, branch: round.branch },
+      baseSha: pull.headSha,
+      baseBranch: pull.baseBranch,
+      round: {
+        prNumber: pull.prNumber,
+        branch: pull.branch,
+        ...(kind === "conflict.resolve" ? { merges: pull.baseSha } : {}),
+      },
     }
   );
 }

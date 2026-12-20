@@ -436,6 +436,14 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
     ],
     [
       "repair-rounds.test.ts",
+      "resolve a conflict with the base in one merge commit, and never an outdated one",
+    ],
+    [
+      "repair-rounds.test.ts",
+      "resolve a conflict once when the Hub or the dispatcher is killed",
+    ],
+    [
+      "repair-rounds.test.ts",
       "end a round when its pull request is merged, and follow the merge up",
     ],
     [
