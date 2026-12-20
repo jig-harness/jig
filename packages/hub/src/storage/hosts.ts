@@ -27,6 +27,7 @@ import {
   type RevocationReason,
   type StoredRevocation,
   scopeFits,
+  sourceIsReported,
   type StoredCredential,
   type StoredEnrollment,
   writeEnrollment,
@@ -386,13 +387,16 @@ function grantOperations(
           (enrollment.role === "integration" && ownerEligible)
         )
           return refuse("outside-scope");
+        const nowMs = clock();
+        if (sourceIsReported(tx, hostId, scope, nowMs))
+          return refuse("host-conflict");
         return {
           ...changed,
           enrollment: writeEnrollment(
             tx,
             { ...terms(enrollment), scope, ownerEligible },
             actor,
-            clock(),
+            nowMs,
           ),
         };
       });
