@@ -4,7 +4,7 @@
  * environment it runs with, its schedule and, on systemd, its descriptions;
  * and what the `jig` command's script runs. Installing a harness release
  * rewrites a job from these (`refresh-job.ts`), so a new release changes only
- * the form it writes and never what the install recorded, and `jig gc doctor`
+ * the form it writes and never what the install recorded, and `jig doctor`
  * checks the program a job names.
  */
 import { shellWords } from "../../../../../plugin/shared/shell-words.ts";

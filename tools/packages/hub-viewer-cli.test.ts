@@ -310,10 +310,9 @@ test("watch reloads an expired cursor and withholds an interrupted split batch o
   }
 });
 
-test("the usage text says that a stop leaves running work alone", () => {
-  expect(HUB_USAGE).toContain(
-    "does not interrupt work that is already running",
-  );
+test("the usage text says what a stop and a hold do to a running agent", () => {
+  expect(HUB_USAGE).toContain("A stop also ends an agent");
+  expect(HUB_USAGE).toContain("A hold lets it finish");
 });
 
 test("a cancelled Hub call keeps cancellation separate from transport failure", async () => {

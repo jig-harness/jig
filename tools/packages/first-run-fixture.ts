@@ -1,0 +1,348 @@
+// Scope: one installed Hub, one enrolled host with the installed dispatcher in
+// its own systemd unit, the installed harness with a stand-in agent, and one
+// repository on a loopback forge: everything an owner sets up for a first run,
+// through the files and commands of the README.
+import { strict as assert } from "node:assert";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { eventually } from "./dispatcher-host-fixture.ts";
+import { openForge } from "./first-run-forge.ts";
+import {
+  FORGE_HOST,
+  homeEnv,
+  installInto,
+  SIGN_IN,
+  type Suite,
+} from "./harness/suite.ts";
+import type { Program } from "./hub-program-install.ts";
+import { openSources, readHub, sourcesConfig } from "./hub-sources-fixture.ts";
+
+export const REPO = "example-owner/sample";
+const FORGE_TOKEN = "example-publisher-token";
+const OWNER = "front:owner@example.com";
+const RENEW_MS = 60_000;
+
+interface Proposal {
+  readonly id: string;
+  readonly workId: string;
+  readonly attempt: number;
+  readonly approved: boolean;
+  readonly waiting?: { readonly for: string; readonly reason: string };
+}
+
+type Event = Record<string, unknown> & { event: string };
+
+const has =
+  <Key extends string>(key: Key) =>
+  (value: unknown): value is Record<Key, string> =>
+    typeof value === "object" && value !== null && key in value;
+const isEvent = (value: unknown): value is Event => has("event")(value);
+const isProposal = (value: unknown): value is Proposal => has("id")(value);
+
+/** The JSON lines of a program's output. */
+const parsed = <T>(text: string, isOne: (value: unknown) => value is T) =>
+  text
+    .split("\n")
+    .filter((line) => line.startsWith("{"))
+    .map((line): unknown => JSON.parse(line))
+    .filter(isOne);
+
+function systemctl(...args: string[]) {
+  const ran = Bun.spawnSync(["systemctl", "--user", ...args]);
+  expectSpawnExit(ran, 0, `systemctl ${args[0]}`);
+  return ran.stdout.toString().trim();
+}
+
+export async function openFirstRun(suite: Suite, program: Program) {
+  const { cwd, config, enrollment } = program;
+  const at = (...parts: string[]) => join(cwd, ...parts);
+  const apis = await openSources(config.instanceId);
+  const forgeRoot = at("forge");
+  mkdirSync(forgeRoot);
+  const forge = openForge(forgeRoot, REPO, FORGE_TOKEN);
+  forge.originIs(`https://${FORGE_HOST}/${REPO}.git`);
+  apis.state.base = forge.baseSha;
+  const issues: number[] = [];
+  const home = await installInto(suite, `first-run-${crypto.randomUUID()}`);
+  expectSpawnExit(home.ran, 0, "jig install");
+  const { harness, manifest } = home.record();
+
+  const state = at("state");
+  mkdirSync(state, { mode: 0o700 });
+  const secret = (name: string, text: string) => {
+    const file = join(state, name);
+    writeFileSync(file, text, { mode: 0o600 });
+    return file;
+  };
+  const settings = {
+    repositories: [REPO],
+    tokenFile: secret("forge-token", `${FORGE_TOKEN}\n`),
+    committer: { name: "Jig", email: "jig@example.test" },
+    server: forge.server,
+  };
+  secret("publisher.json", JSON.stringify(settings));
+  secret("agent.env", `CLAUDE_CODE_OAUTH_TOKEN=${SIGN_IN}\n`);
+
+  // The owner's own `gh`, which the agent never sees, reads the issue.
+  const gh = at("gh");
+  const env = at("gh.env");
+  writeFileSync(
+    gh,
+    `#!/bin/sh\n/usr/bin/env >> '${env}'\nfor last; do :; done\nexec /bin/cat "${cwd}/issue-\${last##*/}.json"\n`,
+  );
+  chmodSync(gh, 0o755);
+
+  const hostFile = at("host.json");
+  writeFileSync(
+    hostFile,
+    JSON.stringify({
+      instance: config.instanceId,
+      state,
+      harness: {
+        program: harness.path,
+        manifestDigest: manifest.digest,
+        packageDigest: harness.digest,
+      },
+      repositories: { [REPO]: forge.clone },
+      execution: {
+        model: "claude-sonnet-5-5",
+        procedure: "do-item",
+        minutes: 5,
+      },
+      git: suite.git,
+      gh,
+    }),
+  );
+
+  function cli(args: string[], code = 0) {
+    const ran = Bun.spawnSync(
+      [process.execPath, "--no-install", "dispatcher/main.js", ...args],
+      { cwd, env: { PATH: "/usr/bin:/bin", HOME: cwd } },
+    );
+    expectSpawnExit(ran, code, args.join(" "));
+    return ran.stdout.toString();
+  }
+  const proposals = () =>
+    parsed(cli(["proposals", "--state", state]), isProposal);
+
+  // A minute between two renewals is three seconds here. No other time differs.
+  const clock = at("renews-sooner.js");
+  writeFileSync(
+    clock,
+    `delete process.env.BUN_OPTIONS;
+const wait = globalThis.setTimeout;
+globalThis.setTimeout = Object.assign(
+  (run, ms, ...rest) => wait(run, ms === ${RENEW_MS} ? 3_000 : ms, ...rest),
+  wait,
+);
+`,
+  );
+  const unit = `jig-first-run-${crypto.randomUUID()}.service`;
+  const units = join(process.env.XDG_RUNTIME_DIR ?? "", "systemd", "user");
+  const output = at("dispatcher.jsonl");
+
+  /** Install the unit the program prints, and start it. */
+  function startUnit() {
+    mkdirSync(join(units, `${unit}.d`), { recursive: true });
+    writeFileSync(join(units, unit), cli(["unit", "--config", hostFile]));
+    const {
+      CLAUDE_CODE_OAUTH_TOKEN: _,
+      PATH: __,
+      ...isolated
+    } = homeEnv(suite, home.home);
+    const variables = Object.entries({
+      ...isolated,
+      PATH: "/usr/bin:/bin",
+      BUN_OPTIONS: `--preload=${clock}`,
+    }).map(([name, value]) => `Environment="${name}=${value}"`);
+    writeFileSync(
+      join(units, `${unit}.d`, "test.conf"),
+      [
+        "[Service]",
+        ...variables,
+        "RestartSec=1",
+        `StandardOutput=append:${output}`,
+        `StandardError=append:${at("dispatcher.err")}`,
+        "",
+      ].join("\n"),
+    );
+    systemctl("daemon-reload");
+    systemctl("start", unit);
+  }
+
+  let token = "";
+  let feedUrl = "";
+  const programs = () => enrollment(hubUrl, REPO);
+  let hubUrl = "";
+
+  /** Tell the Hub as Relay does, under the owner's own grant. */
+  async function control(route: "hold" | "release" | "stop", issue: number) {
+    const workId = workIdOf(issue);
+    const revision = readHub(config.databasePath, (db) =>
+      db
+        .query("SELECT evidence_rev FROM work_order WHERE work_id=?")
+        .values(workId),
+    ).flat()[0];
+    const response = await fetch(`${feedUrl}/feed/requests/${route}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        kind: `work.${route}`,
+        v: 1,
+        id: crypto.randomUUID(),
+        payload: {
+          workId,
+          idempotencyKey: crypto.randomUUID(),
+          ...(route === "stop"
+            ? { scope: "attempt", reason: "Not now" }
+            : { expectedEvidenceRevision: Number(revision) }),
+          ...(route === "hold" ? { reason: "Not now" } : {}),
+        },
+      }),
+    });
+    assert.equal(response.status, 200, await response.text());
+  }
+
+  const workIdOf = (issue: number) => `issue:github.com:1001:${issue}`;
+  const events = () =>
+    existsSync(output) ? parsed(readFileSync(output, "utf8"), isEvent) : [];
+
+  return {
+    apis,
+    forge,
+    proposals,
+    events,
+    control,
+    startUnit,
+    sources: sourcesConfig(cwd, apis.registry),
+    /** What git and gh were started with. */
+    ghEnvironment: () => readFileSync(env, "utf8"),
+    hubIsAt(listeners: { host: string; feed: string }) {
+      hubUrl = listeners.host;
+      feedUrl = listeners.feed;
+    },
+    /** Enroll the host, and give its owner a token for the controls. */
+    async enroll() {
+      await programs().join();
+      writeFileSync(
+        at("owner.json"),
+        JSON.stringify({
+          capabilities: ["work.read", "work.operate"],
+          repositories: [REPO],
+          fleetScope: "none",
+        }),
+      );
+      await programs().administer(["allow", OWNER, "--scope", "owner.json"]);
+      const given = await programs().administer([
+        "token",
+        OWNER,
+        "--class",
+        "human-cli",
+      ]);
+      token = given.token;
+    },
+    /** Write an issue at its source, where the Hub and the host read it. */
+    openIssue(issue: number) {
+      issues.push(issue);
+      apis.open(issues.map((number) => ({ number })));
+      writeFileSync(
+        at(`issue-${issue}.json`),
+        JSON.stringify({
+          number: issue,
+          state: "open",
+          title: "Sample issue",
+          body: "Say more.",
+          repository_url: `https://api.${FORGE_HOST}/repos/${REPO}`,
+          labels: [],
+        }),
+      );
+    },
+    dispatch: (issue: number, code?: number) =>
+      programs().administer(["dispatch", `${REPO}#${issue}`], code),
+    /** The owner looked at the destination: the one open effect is not there. */
+    async decideAbsent() {
+      const { administer } = programs();
+      const [effect, ...others] = await administer(["resolve-effect"]);
+      assert(effect && others.length === 0, "one effect waits");
+      await administer([
+        "resolve-effect",
+        effect.reservationId,
+        "--not-applied",
+        "--checked",
+        "The branch is not there",
+        "--sender",
+        "The push ended",
+        "--destination",
+        "The forge refused the request",
+      ]);
+    },
+    /** The one proposal of an issue, once it waits for `reason`. */
+    waiting: (issue: number, reason: string) =>
+      eventually(`issue ${issue} waits for ${reason}`, () =>
+        proposals().find(
+          ({ workId, waiting }) =>
+            workId === workIdOf(issue) && waiting?.for === reason,
+        ),
+      ),
+    approve: ({ id }: Proposal, code?: number) =>
+      cli(["approve", id, "--state", state], code),
+    event: (name: string, issue?: number, count = 1) =>
+      eventually(`event ${name} of ${issue ?? "the host"}`, () => {
+        const found = events().filter(
+          ({ event, workId }) =>
+            event === name &&
+            (issue === undefined || workId === workIdOf(issue)),
+        );
+        return found.length >= count && found.at(-1);
+      }),
+    /** Every attempt of an issue, by how it ended. */
+    attempts: (issue: number) =>
+      readHub(config.databasePath, (db) =>
+        db
+          .query(
+            "SELECT terminal FROM attempt WHERE work_id=? ORDER BY attempt_no",
+          )
+          .values(workIdOf(issue)),
+      ).flat(),
+    /** Every effect of an issue, by kind and state. */
+    effects: (issue: number) =>
+      readHub(config.databasePath, (db) =>
+        db
+          .query(
+            "SELECT attempt_no,effect_kind,status FROM effect WHERE work_id=? ORDER BY rowid",
+          )
+          .values(workIdOf(issue)),
+      ).map((row) => row.join(" ")),
+    restartUnit: () => systemctl("restart", unit),
+    /** The patches of attempts that ended before they were published. */
+    unpublished: () =>
+      [...new Bun.Glob("unpublished/*/a.patch").scanSync(state)].map((file) =>
+        readFileSync(join(state, file), "utf8"),
+      ),
+    mainPid: () =>
+      Number(systemctl("show", "--property=MainPID", "--value", unit)),
+    async [Symbol.asyncDispose]() {
+      Bun.spawnSync(["systemctl", "--user", "stop", unit]);
+      // With a failed test these say how far the host came.
+      if (existsSync(output)) console.error(readFileSync(output, "utf8"));
+      rmSync(join(units, unit), { force: true });
+      rmSync(join(units, `${unit}.d`), { recursive: true, force: true });
+      Bun.spawnSync(["systemctl", "--user", "daemon-reload"]);
+      await forge.stop();
+      await apis[Symbol.asyncDispose]();
+    },
+  };
+}
+
+export type FirstRun = Awaited<ReturnType<typeof openFirstRun>>;

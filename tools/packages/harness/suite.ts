@@ -205,6 +205,7 @@ function writeDecoys(dir: string): void {
 
 const PLUGIN_PARTS = [
   "plugin/.claude-plugin",
+  "plugin/hooks",
   "plugin/runtime",
   "plugin/shared/agent-harness/port.ts",
   "plugin/shared/agent-harness/token-anatomy.ts",

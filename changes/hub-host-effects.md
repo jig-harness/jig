@@ -12,4 +12,4 @@
   `resolve-effect` on the server shows a push or a pull request that nothing
   settles and records what its owner decided. It reads GitHub itself before it
   records one as made, and after "not applied" the host may make only the
-  identical write. No installed host command uses this yet.
+  identical write.

@@ -18,12 +18,12 @@ const descriptions: Readonly<Record<string, string>> = {
   "request.show": "Read the current status of an operator request.",
   "thread.get": "Read a visible work thread.",
   "viewer.snapshot": "Read a scoped snapshot of Work, Merge, Inbox or Health.",
-  "work.hold": `Record a hold that blocks new work on a work item. It does not interrupt work that is already running. ${reasonUse}`,
+  "work.hold": `Record a hold that blocks new work on a work item. An agent that is already running finishes, and nothing is published until the hold is released. ${reasonUse}`,
   "work.list": "List visible work with typed filters and paging.",
   "work.release": `Record a release of a work item's hold or stop. ${reasonUse}`,
   "work.retry": `Record a request to re-evaluate a work item. ${reasonUse}`,
   "work.show": "Read the evidence and related records for a work item.",
-  "work.stop": `Record a stop that blocks new work on a work item until a person releases it. It does not interrupt work that is already running. ${reasonUse}`,
+  "work.stop": `Record a stop that blocks new work on a work item until a person releases it. An agent that is already running is ended within about a minute. ${reasonUse}`,
 };
 
 type Id = string | number | null;

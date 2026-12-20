@@ -84,6 +84,7 @@ export interface Report {
     { rows: number; cases: number; proof: number; replay: number }
   >;
   readonly owedCases: readonly string[];
+  readonly caseExceptions: readonly string[];
   readonly timings: Record<string, number>;
   readonly firstFailureMs: number | null;
   readonly elapsedMs: number;
@@ -257,6 +258,12 @@ export async function verifyHubControllers(options: Options): Promise<Report> {
     owedCases: owedCaseRows(inventory.coverage).map(
       (row) => `${row.batch} ${row.id} ${row.name}`,
     ),
+    caseExceptions: inventory.coverage.rows
+      .filter((row) => row.cases.startsWith("exception: "))
+      .map(
+        (row) =>
+          `${row.id} ${row.name}: ${row.cases.slice("exception: ".length)}`,
+      ),
     timings,
     firstFailureMs: tally.firstFailureMs,
     elapsedMs: Math.round(performance.now() - started),
@@ -278,6 +285,7 @@ function summary(report: Report): (phases: string, total: number) => string {
       `rows and evidence owed per batch (batch: rows, cases, proof, replay): ${owed}`,
       `cutover Hub signatures owing cases: ${report.owedCases.length}`,
       ...report.owedCases,
+      ...report.caseExceptions.map((row) => `case exception: ${row}`),
       `(${phases}; total ${total} ms)`,
     ].join("\n");
   };

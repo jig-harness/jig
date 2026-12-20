@@ -66,6 +66,9 @@ export function compileHarness(dist: string, out: string): void {
       process.execPath,
       "build",
       "--compile",
+      // Avoid parsing the whole skill bundle during the bounded handshake.
+      "--bytecode",
+      "--format=esm",
       "--no-compile-autoload-dotenv",
       "--no-compile-autoload-bunfig",
       join(dist, "main.js"),
@@ -158,6 +161,8 @@ export interface ReleaseRequest {
   readonly key: KeyObject;
   readonly sequence: number;
   readonly tools: readonly LockedTool[];
+  /** Changes the bundled program before it is compiled: how a test makes a successor whose program differs. */
+  readonly edit?: (bundle: string) => string;
 }
 
 /** Refuses an output folder that holds anything, so a release never replaces or removes a file. */
@@ -169,11 +174,18 @@ function freshFolder(out: string): void {
   mkdirSync(dirname(out), { recursive: true });
 }
 
-/** Compiles the harness into `program`, bundling it in a folder of its own that is removed after. */
-async function compileInto(root: string, program: string): Promise<void> {
+/** Compiles the harness into `program`, bundling it in a folder of its own that is removed after; `edit` changes the bundle first. */
+async function compileInto(
+  root: string,
+  program: string,
+  edit?: (bundle: string) => string,
+): Promise<void> {
   const dist = mkdtempSync(join(tmpdir(), "jig-harness-bundle-"));
   try {
     await buildPackage(root, PACKAGE, dist);
+    const main = join(dist, "main.js");
+    if (edit !== undefined)
+      writeFileSync(main, edit(readFileSync(main, "utf8")));
     compileHarness(dist, program);
   } finally {
     rmSync(dist, { recursive: true, force: true });
@@ -190,7 +202,7 @@ export async function makeRelease(
   try {
     generateProtocol(root);
     const program = join(staged, buildName());
-    await compileInto(root, program);
+    await compileInto(root, program, request.edit);
     const manifest: ReleaseManifest = {
       sequence,
       protocolVersion: PROTOCOL,

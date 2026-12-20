@@ -295,7 +295,9 @@ The feed waits at a suspended offer until it can serve it, the Hub replaces it,
 or it expires.
 A complete read with unchanged facts preserves the offer and the evidence of a
 running attempt. Each issue starts with one attempt. Replacing an unclaimed
-offer preserves that budget.
+offer preserves that budget. An attempt that failed, was refused or was stopped
+has spent it, and so has one that a restart of the dispatcher ended. `jig hub
+work retry` grants one more; release a stop or a hold first.
 
 The claim of an offer holds the issue and one new branch in its repository,
 `jig/issue-<number>-<attempt>`. The Hub reserves a push or a pull request of the
@@ -355,17 +357,33 @@ offered commit, freezes the issue in a snapshot, starts the installed
 [harness](../README.md#the-standalone-harness) on one order, and renews the
 lease each minute while the order runs. When the Hub says stop, when the lease
 cannot be renewed in time, or when the dispatcher is asked to end, it cancels
-the order, waits until nothing of it runs, and gives the lease back.
+the order, waits until nothing of it runs, and gives the lease back. What the
+agent proposed then goes through [the publisher](#publish-what-an-attempt-made)
+to one draft pull request, and the host takes the next offer.
 
-The installed dispatcher still needs its launch ledger and publisher
-connected. Enable managed runs only with a harness that isolates the agent's
-filesystem and network. Give the agent a credential-free home and allow
-network access only to its model endpoint. Keep the service user's forge and
-tracker credentials outside the agent's filesystem. The rest of this section
-describes the joined installation.
+This runs on Linux with systemd. Set a host up in this order:
 
-This runs on Linux. Describe the host in a file, with every program by its
-absolute path:
+1. Install `bwrap` (Debian and Ubuntu: `bubblewrap`), `git` and `gh`, and the
+   [harness](../README.md#the-standalone-harness) with its tools. The harness
+   runs the agent in an isolation without your files, your sign-ins and the
+   network, and refuses managed work without it.
+2. Sign `gh` in as the user who runs the dispatcher. It reads the issues and
+   needs no write access. The agent never sees this sign-in.
+3. [Enroll the host](#enroll-a-host).
+4. Clone each repository for the dispatcher alone, with its `origin` on the
+   forge the harness was installed with. The agent has no network, so install
+   the dependencies there first, as files of their own: a tracked file that is
+   hard-linked elsewhere is refused.
+5. Write the three files below, then start the unit.
+
+| File | What it holds |
+| --- | --- |
+| The host's configuration, where you like | Programs, clones and how an agent runs, as shown next. |
+| `publisher.json` in the dispatcher's directory | Where the work may go and with which token: [the publisher's settings](#publish-what-an-attempt-made). The dispatcher does not start without it. |
+| `agent.env` in the dispatcher's directory, `chmod 600` | One line, `CLAUDE_CODE_OAUTH_TOKEN=<token>`, with a token from `claude setup-token`. The dispatcher gives it to the harness and to no other program. |
+
+The dispatcher's directory is `~/.jig/dispatcher`, unless the configuration
+names another one as `state`. Name every program by its absolute path:
 
 ```json
 {
@@ -390,9 +408,7 @@ absolute path:
 The program path and the two digests are in the harness's installation record,
 `~/.jig/harness/installation.json`. Each repository
 names a clone that nobody else works in, whose `origin` is the repository on
-its forge. `state` names another directory than `~/.jig/dispatcher`, and must
-be the one the host was enrolled with. The dispatcher reads the issue using
-the service user's `gh` sign-in, which only needs read access.
+its forge. `state` must be the directory the host was enrolled with.
 
 The dispatcher and everything it starts run in one systemd user unit:
 
@@ -408,7 +424,7 @@ systemctl --user enable --now jig-dispatcher
 | `unit` | Prints the unit. |
 | `pause` | Claims nothing more, also after a restart. An attempt that runs goes on. |
 | `resume` | Claims again. |
-| `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal. |
+| `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal: `journalctl --user -u jig-dispatcher`. |
 
 The unit is the last guard against an agent that cannot be stopped. `systemctl
 --user stop` asks the dispatcher to end its attempt in order, and after that,
@@ -418,14 +434,18 @@ killed or stops because it could not account for a process, and only then does
 systemd start it again. Without that guard `run` refuses to start.
 
 Each step is on disk before it is taken, so a new dispatcher knows what the
-last one may have done. It never continues an attempt: it ends what is left,
-gives the lease back, and the Hub decides on a new attempt. A dispatcher that
-the Hub fenced, because `restart` was run or another machine took its identity,
+last one may have done. It never continues an attempt: it ends what is left
+and gives the lease back. The attempt is spent. This also
+ends a proposal that waits for approval, so restart the dispatcher when
+`proposals` prints nothing and the journal shows no `waiting` after the last
+`released`. What an agent proposed is never deleted before it is published: the
+patch and the text stay in `unpublished/<lease>` in the dispatcher's directory,
+however the attempt ended. Delete them yourself. A dispatcher that the Hub fenced, because `restart` was run or another machine took its identity,
 ends with exit code 3 and is not started again by itself.
 
 A host refuses an offer, and logs why, when the installed harness is not the
 one the file names or does not verify for managed work, when the repository has
-no clone here, or when the work is not a pickup or needs context bundles or
+no clone here or is not in the publisher's settings, or when the work is not a pickup or needs context bundles or
 connectors.
 
 ## Publish what an attempt made
@@ -441,11 +461,13 @@ is not used.
 
 The publisher never pushes to another repository, to the default branch or to
 a branch that exists, and it never forces a push. Each of its two steps is
-recorded before it starts. After a crash it looks for a step that may have
-happened, and does not repeat one. If it cannot find it, a person decides.
+recorded before it starts. It looks for a step that may have happened, and does
+not repeat one. If it cannot find it,
+[a person decides](#decide-an-effect-that-nothing-settles), and after "not
+applied" the approved proposal is sent once more.
 
-The publisher awaits integration into the installed dispatcher. Its settings are one private file (`chmod 600`),
-`publisher.json` in the dispatcher's directory:
+The publisher is part of the installed dispatcher. Its settings are one private
+file (`chmod 600`), `publisher.json` in the dispatcher's directory:
 
 ```json
 {
@@ -466,8 +488,19 @@ the new code, so look at the changed files first:
 
 | On the host | What it does |
 | --- | --- |
-| `proposals` | Lists what waits: repository, branches, title, text, changed files, and a command that shows the commit. |
+| `proposals` | Lists what waits: repository, branches, title, text, changed files, a command that shows the commit, and under `waiting` what it waits for, why and since when. |
 | `approve <id>` | Approves exactly that commit and text. |
+
+Both take the dispatcher's directory as `--state` when it is not the default.
+While an attempt waits, the host keeps its lease and takes no other offer:
+
+| It waits for | Until |
+| --- | --- |
+| `approval` | You run `approve`, or stop the work. |
+| `release` | Someone releases the hold on the work. |
+| `hub`, `forge` | The Hub or GitHub answers again. A token that GitHub refuses, or that the host cannot read, shows here too. The pauses between two tries grow to five minutes. |
+| `decision` | The owner settles a push or a pull request that may have happened. |
+| `evidence` | The Hub has read a new delivery about the issue. After two minutes the attempt ends as `refused`. |
 
 The host reports the proposal, the tokens used and the end of the attempt to
 the Hub with `work.result`. The Hub gives a repeated report the answer it gave
@@ -585,7 +618,9 @@ show only to a viewer whose scope has
 while the host is enrolled.
 A fact the source never stated is left out of the row. A history that was not
 delivered in full says so: in `approvalHistory.coverage` for a pull request
-whose approval is known, and in the `reason` of `work.show` otherwise.
+whose approval is known, and in the `reason` of `work.show` otherwise. The
+history of a closed pull request also turns `partial` once the Hub has
+[trimmed](#how-long-measurements-are-kept) one of its events.
 
 #### The feed of Work and Merge
 
@@ -1153,6 +1188,126 @@ replies and crashes with the recorded Lean and Quint cases at every step. The
 [Quint replay](../../tools/formal/hub-storage-quint-replay.test.ts) exercises
 access and recovery using generated counterexamples.
 
+## Measurements
+
+To compare two ways of working later, the Hub has to record the facts now. It
+keeps what its hosts and sources report about runs, reviews, checks, merges and
+cost, and stores daily and monthly totals of them. No view shows them yet. The
+[fact matrix](../../design/hub-storage/fact-matrix.md) names every fact and
+the ones that nobody reports.
+
+| Facts | Recorded by |
+| --- | --- |
+| Workflow steps, required pull requests, reviews, merges and check states | The [source intake](#signed-source-intake), with the read that found them |
+| Runs, with their tokens, applied context, learning signals, check receipts and reported charges | `recordWorkResult`, with the [report of an attempt](#publish-what-an-attempt-made) |
+| Confirmed charges | `confirmCharge`, for a caller that has verified the account and the work |
+| Findings and threads of a review | `recordReviewPage` |
+| What a worker proposed for each finding and thread | `recordReviewResponse` |
+
+The same report again adds nothing and keeps the time of the first. A report
+that contradicts an earlier one at the same revision leaves the fact disputed:
+it counts as missing until a higher revision settles it. Review comments and
+the free text of a result are not kept, only a digest of each comment.
+
+### How long measurements are kept
+
+| Record | Kept |
+| --- | --- |
+| A single fact | 28 days from the end of its UTC day |
+| A daily total | 400 days |
+| A monthly total | 24 months |
+
+A fact goes only after the totals of its day are stored. Some stay longer,
+because they are still needed: the current report of an item, the checks on the
+current head of a pull request, the history of an open item, the newest scope of
+an issue, the charges of work that has not merged, and a run or claim that a
+younger one is counted in.
+
+`startMeasurementUpkeep` does this in the started Hub, a minute after the start
+and then every ten minutes. It skips a pass while the clock of the machine
+jumps, since a wrong date could end a fact too early. From the second skipped
+pass in a row on, each one is the log's `hub.measurement` event with the fault
+`time-untrusted`. A step that fails is the same event, with the kind of
+partition and the code of the refusal or the kind of the error.
+
+### Reading measurements
+
+`measurementRows` answers the single facts of one partition,
+`measurementTotals` one measure in one day or month, and `hostMetrics24h` the
+last day of one host. Each takes the reader's subject and grant revision and
+refuses with `grant-stale` unless both the directory and the work partition
+hold exactly that grant now, and with `outside-scope` unless the grant lets its
+holder read work. Facts about a repository that the grant does not name are
+left out before anything is counted, and the answer lists the repositories it
+covers. A fact about work belongs to every repository that the work had been
+offered on when the fact was recorded, and later offers do not change that. A
+single row also needs a grant for the repositories of all its work's inputs as
+they are now. A total has one of these values:
+
+| Value | Meaning |
+| --- | --- |
+| `measured` | A sum with its count. A measured zero is a value like any other. |
+| `absent` | Nobody stated the figure. `missing` says how many facts left it out. |
+| `withheld` | The figure would be incomplete, its period is no longer kept, or it also rests on work that the reader may not see. Money is withheld as soon as one charge behind it is disputed, and spend until a charge is confirmed. |
+| `withdrawn` | The total was taken back, because a fact behind it was purged, or changed after its 28 days. |
+
+The row of an item's whole report shows its measured facts only, such as its
+state, its size and its head commit. The rest of the report can name other
+items, which the reader may not know of. A run can apply the context of another
+repository. If the reader may not see that repository, the row only says in
+`hidden` how many such bundles it leaves out. The name of a parent run is left
+out when its report is about work that the reader may not see.
+
+`hostMetrics24h` is `null` as soon as one input is missing or hidden, and for 24
+hours after a purge of any repository. Slot utilization uses intervals between
+status samples from the same boot. The caller checks whether the reader may see
+the host.
+
+`purgeMeasurements` ends every measurement of one repository up to now. The
+purge stands in the recovery log, so a backup from before it denies the same
+facts once it is restored.
+
+### Limits of the measurements
+
+- Nothing calls the recording operations for reviews yet. A running Hub measures
+  what its sources report and the runs that its hosts report.
+- No producer of bills exists, so confirmed spend stays withheld. Reported
+  charges are a measure of their own.
+- A source account is not mapped to a Hub principal. The fact keeps the account
+  ID and leaves the principal empty.
+- A run has no revision. A second report that says something else about it
+  leaves the run disputed for good.
+- A fact that arrives more than 400 days after its day is not counted, because
+  the Hub can no longer tell whether it is new.
+- A charge for work that never merges is kept for good.
+- A correction that lowers a total more than 28 days after its day withdraws the
+  total, also when the Hub still has the evidence. Only the issue history of
+  unknown repositories may shrink, because an issue leaves it once it is bound.
+- A child run, or another claim of a charge, that arrives after the run or claim
+  holding its figures was trimmed counts a second time. So does a parent run
+  that arrives after its child was trimmed.
+- A review, merge or issue event that is first read after the evidence of its
+  day was trimmed withdraws the totals of that day and month.
+- An event whose source no longer names something it named before, such as a
+  deleted account, is taken for the same event once its evidence was trimmed.
+- Work also counts as open while one of its merges is disputed or names a pull
+  request that the Hub does not know, so its charges are not in the merged spend.
+- When an issue changes repositories, history covered by a purge stays erased,
+  even if a trusted source reports it again.
+- Recording a fact that a purge covers changes nothing, as a repeated one does.
+- A proposal and a terminal report count as one run only if both name the same
+  run or neither names one.
+- A purge withdraws the whole day it falls in. The recovery log keeps the
+  images of the removed rows until its own retention ends.
+
+The [matrix suite](../../tools/design/hub-storage-measurement.test.ts) records
+and reads back every stored fact. The
+[charge](../../tools/design/hub-storage-measurement-charges.test.ts),
+[retention](../../tools/design/hub-storage-measurement-retention.test.ts),
+[scope](../../tools/design/hub-storage-measurement-scope.test.ts) and
+[upkeep](../../tools/design/hub-storage-measurement-upkeep.test.ts) suites
+cover the rest on a Hub with its recovery log.
+
 ## Effects of an attempt
 
 A launch, a push and the opening of a pull request are effects: steps outside
@@ -1195,8 +1350,8 @@ systemd service proves it when no other process is left in the service. That
 counts only for a Claude model, because the harness isolates its agent, which
 then cannot leave the service. Any other launch, and one that was started
 outside a systemd service, stays held until the host's machine has restarted.
-The dispatcher then settles the launch by itself, and the issue goes on in a
-new attempt. The Hub accepts a runtime fence only from a later incarnation of
+The dispatcher then settles the launch by itself, and the launch holds its
+issue no longer. The Hub accepts a runtime fence only from a later incarnation of
 the host than the one that launched, and only if the fence names both
 incarnations and its runtime handle contains the launch's invocation id.
 
@@ -1394,9 +1549,12 @@ pending offers. A hold with `holdUntilAtMs` stops blocking once the Hub clock
 reaches that time, and `request.show` then answers `expired`. A stop blocks
 the whole work until a person releases it, whether its scope is an attempt, a
 drive or a stage. It does not yet follow the work to a replacement work ID, so
-an offer under another ID is not blocked. Nor does it interrupt work that is
-already running: the Hub does not send hosts the `work.stopped` signal yet. A
-release clears the holds and stops recorded for that work.
+an offer under another ID is not blocked. The host hears of either when it
+renews the lease of a running attempt, once a minute: the Hub does not send the
+`work.stopped` signal yet. A stop then ends the agent or the waiting
+publication. A hold keeps the lease: the agent finishes, and the publisher
+waits and goes on after the release. A release clears the holds and stops
+recorded for that work.
 A wider control, such as an administrator's stop on the work's target, stays
 in force.
 A retry spends one unit of the budget that claims also spend, so a retry that
@@ -1436,7 +1594,7 @@ Slack actions (`OP-EXT-02`, `chat.slack.action`) are built as separate paths:
   or the named bridge decision port under ADR-0022). The recorded request names
   the linked principal as its actor, and its retry key names the workspace and
   the interaction. The private reply states the limits a viewer command states:
-  a hold or stop does not interrupt running work. The links and the interaction
+  a stop ends running work within about a minute, and a hold lets it finish. The links and the interaction
   journal are not in the recovery log yet. Live directory grants,
   source-raised notices, owner-duty notice routing (`OP-HOST-10`), and program
   mounting plug into these ports as their upstream waves land.

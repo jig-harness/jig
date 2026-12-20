@@ -61,7 +61,10 @@ subject. Each change is one rule broken in one place:
 | `grant` | Authorize on any enabled grant, whatever its revision or scope (the stale-launch race in [how to replay a failure](../hub-verification.md#how-to-replay-a-failure)). | Claims, consumes and holds under a superseded grant or outside the caller's scope. |
 | `field-type` | Write integer counters in replies as decimal strings. | Every reply that carries a counter. |
 | `refusal` | Skip the replay guard. | A second consume of one reservation, a reused key, a repeated claim or hold. |
-| `transaction` | Apply a decision's writes before its last check and keep them when that check refuses. | Every refusal on a stale evidence revision. |
+| `transaction` | Apply a decision's writes before its last check and keep them when that check refuses. | Refused writes on stale evidence, a missing scan page or an already consumed reservation. |
+| `protocol` | Ignore the viewer's offered protocol versions. | A hello without a supported version. |
+| `cursor` | Permit a host checkpoint to rewind or send the commit cursor in a partial viewer batch. | A delayed acknowledgment and an intermediate batch part. |
+| `exclusivity` | Release the reservation's lock on escalation. | An uncertain write after lease expiry. |
 
 The verifier runs every case against the subject with each fault switched
 on, fails when a case that names the fault still meets its expectation
@@ -89,6 +92,12 @@ judge stay unchanged.
 bun tools/design/verify-hub-contract-cases.ts
 bun test tools/design/verify-hub-contract-cases.test.ts
 ```
+
+Owner duty cases poll `host.feed` and name the duty signature in their
+operation. The verifier checks the request and batch against the feed schema
+and requires the expected batch to contain the named duty. The maintenance
+case checks all five maintenance deliveries in the schema. Each case checks
+which offers actually reach the host.
 
 The command checks each case's mapping (operation, version, audience,
 workflows against the [operation-to-workflow mapping](operation-workflows.json)

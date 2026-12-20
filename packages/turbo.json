@@ -30,6 +30,7 @@
     "plugin/shared/yaml.ts",
     "plugin/shared/vendor/js-yaml.mjs",
     "plugin/.claude-plugin/**",
+    "plugin/runtime/**",
     "plugin/shared/**",
     "plugin/skills/audit/**",
     "plugin/skills/red-team/references/**"

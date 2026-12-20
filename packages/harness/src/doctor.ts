@@ -1,0 +1,148 @@
+// Scope: `jig doctor`: whether the installed set is the tested one and the
+// machine can run it. Each check has a stable id and passes, fails, warns or
+// is skipped where it does not apply; a failure names what fixes it. Nothing
+// is changed. The installed set's own checks (`harness`, `program:<tool>`,
+// `plugin:<tool>`) make the exit 4, with the reinstall instructions: the set
+// that would run is not the tested one.
+import { dirname } from "node:path";
+import { commandChecks, hookCheck, scopesCheck } from "./doctor-command.ts";
+import { configFitCheck } from "./doctor-fit.ts";
+import { pluginCheck, programCheck, REINSTALL_FIX } from "./doctor-tool.ts";
+import { gcChecks, gcStatus } from "./gc/status.ts";
+import type { DoctorCheck } from "./gc/last-run.ts";
+import {
+  type Installed,
+  type Place,
+  readInstalled,
+  readRecord,
+  toolDrift,
+} from "./installed.ts";
+import { EXIT, REINSTALL } from "./refusal.ts";
+
+const label = { pass: "pass", fail: "FAIL", skip: "skip", warn: "WARN" };
+
+/** One check for people: its status, id and detail, and a failure's fix. */
+const formatCheck = (check: DoctorCheck): string =>
+  `${label[check.status]}  ${check.id}: ${check.detail}${check.fix === undefined ? "" : `\n      fix: ${check.fix}`}`;
+
+const skip = (id: string, detail: string): DoctorCheck => ({
+  id,
+  status: "skip",
+  detail,
+});
+
+/** Whether a failed check means the installed set is not the tested one. */
+const concernsInstalledSet = (check: DoctorCheck): boolean =>
+  check.status === "fail" &&
+  (check.id === "harness" ||
+    check.id.startsWith("program:") ||
+    (check.id.startsWith("plugin:") && check.id !== "plugin:claude:scopes"));
+
+/** The checks of each recorded tool, or why there are none. */
+function toolChecks(
+  at: Place,
+  installed: Installed | undefined,
+  why: string,
+): DoctorCheck[] {
+  if (installed === undefined) {
+    const record = readRecord(at.recordPath, at.caller);
+    const ids = record.ok
+      ? record.value.tools.flatMap((tool) => [
+          `program:${tool.id}`,
+          `plugin:${tool.id}`,
+        ])
+      : ["program:*", "plugin:*"];
+    return ids.map((id) => skip(id, why));
+  }
+  if (installed.record.tools.length === 0)
+    return [
+      skip("program:*", "no agent tool is recorded; managed work is refused"),
+    ];
+  // A program that is not the pinned one is never run, not even to list its plugins.
+  return installed.record.tools.flatMap((tool) => {
+    const program = programCheck(tool);
+    return [
+      program,
+      program.status === "fail"
+        ? skip(`plugin:${tool.id}`, `${tool.program} does not verify`)
+        : pluginCheck(tool, installed),
+    ];
+  });
+}
+
+/** The first recorded plugin that verifies against the manifest, for the checks that run its scripts. */
+const verifiedPluginRoot = (installed: Installed | undefined): string | null =>
+  installed?.record.tools.find(
+    (tool) => toolDrift(installed.manifest, tool) === undefined,
+  )?.pluginRoot ?? null;
+
+/** Every check, in order: the installed set, the command, collection, then the repository's configuration fit. */
+async function checksOf(at: Place, home: string): Promise<DoctorCheck[]> {
+  const read = readInstalled(at);
+  const installed = read.ok ? read.value : undefined;
+  const harness: DoctorCheck = read.ok
+    ? {
+        id: "harness",
+        status: "pass",
+        detail: `harness ${read.value.record.harness.version}, release ${read.value.record.sequence}: the record, its signed manifest and the program all verify`,
+      }
+    : {
+        id: "harness",
+        status: "fail",
+        detail: read.reason,
+        fix: REINSTALL_FIX,
+      };
+  const why = "the installed harness does not verify";
+  const tools = toolChecks(at, installed, why);
+  const claude = tools.find((check) => check.id === "program:claude-code");
+  return [
+    harness,
+    ...tools,
+    ...(installed === undefined
+      ? ["plugin:claude:scopes", "bun", "command", "codex-hook"].map((id) =>
+          skip(id, why),
+        )
+      : [
+          claude?.status === "fail"
+            ? skip("plugin:claude:scopes", "claude-code does not verify")
+            : scopesCheck(installed.record),
+          ...commandChecks(home, installed.record),
+          hookCheck(home, installed.record),
+        ]),
+    ...(await gcChecks(await gcStatus(), installed?.record.harness.path)),
+    await configFitCheck(verifiedPluginRoot(installed)),
+  ];
+}
+
+/** Runs `jig doctor`: 0 when every check passes, 4 when the installed set is not the tested one, 1 when only other checks fail. */
+export async function doctorMain(
+  args: { json: boolean; components?: readonly string[] },
+  at: Place,
+): Promise<number> {
+  const home = dirname(dirname(at.recordPath));
+  const all = await checksOf(at, home);
+  const selected = args.components ?? [];
+  const checks =
+    selected.length === 0
+      ? all
+      : all.filter(
+          (check) => !check.id.startsWith("gc:") || selected.includes("gc"),
+        );
+  const failed = checks.filter((check) => check.status === "fail");
+  if (args.json)
+    console.log(JSON.stringify({ ok: failed.length === 0, checks }, null, 2));
+  else {
+    console.log(
+      "Installation and configuration checks; for drive diagnosis run the drive-pr skill's drives.ts --doctor in its repository.",
+    );
+    for (const check of checks) console.log(formatCheck(check));
+    console.log(
+      failed.length === 0
+        ? "Every check passes."
+        : `Failing: ${failed.map((check) => check.id).join(", ")}.`,
+    );
+  }
+  if (!failed.some(concernsInstalledSet)) return failed.length === 0 ? 0 : 1;
+  process.stderr.write(`${REINSTALL}\n`);
+  return EXIT.incompatible;
+}

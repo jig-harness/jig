@@ -15,6 +15,7 @@ import {
   type InstallationRecord,
   type InstalledTool,
   parseRecord,
+  recordText,
   type RequestedTool,
 } from "./record.ts";
 import {
@@ -130,14 +131,19 @@ export function readRecord(
   return bytes.ok ? parseRecord(bytes.value.toString("utf8")) : bytes;
 }
 
-/**
- * The program the installation record names. It is read as the record stands,
- * so an installer that is not that program (an upgrade runs the old one) still
- * finds the program it has just recorded.
- */
-export function recordedProgram(at: Place): string | undefined {
+/** Identifies the contents of the record for a refresh started by the installer. */
+export const installationRevision = (record: InstallationRecord): string =>
+  digestOf(Buffer.from(recordText(record)));
+
+/** Whether the installation record is still exactly the revision `expected`; a record that cannot be read is neither. */
+export function stillRecordedRevision(
+  at: Place,
+  expected: string,
+): Outcome<boolean> {
   const record = readRecord(at.recordPath, at.caller);
-  return record.ok ? record.value.harness.path : undefined;
+  return record.ok
+    ? ok(installationRevision(record.value) === expected)
+    : record;
 }
 
 /** The installed set when every byte of it is the tested one. */

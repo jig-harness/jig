@@ -6,7 +6,9 @@
  */
 import { exclusiveInstallLock } from "../../../../plugin/shared/gc-lock.ts";
 import { altersRuntime } from "../agent-env.ts";
+import { isDefaultHome, type MachineResult } from "../path-command.ts";
 import { jigHome } from "../record.ts";
+import type { Outcome } from "../refusal.ts";
 import { gcJobSpec } from "./job-spec.ts";
 import { jobPresent, readInstalledJob } from "./scheduler/installed-job.ts";
 import {
@@ -14,6 +16,7 @@ import {
   jobChanged,
   jobFiles,
   rewriteJob,
+  type Scheduler,
   snapshotScheduler,
 } from "./scheduler/scheduler.ts";
 
@@ -43,36 +46,98 @@ const sameHome = (env: Record<string, string>): boolean =>
 const message = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
+export const GC_JOB_TARGET = "jig-gc job";
+const TARGET = GC_JOB_TARGET;
+
+const result = (
+  outcome: MachineResult["outcome"],
+  detail: string,
+): MachineResult => ({ target: TARGET, outcome, detail });
+
+/** This machine's scheduler, or why one cannot be reached. */
+type PresentScheduler =
+  | { readonly ok: true; readonly value: Scheduler }
+  | { readonly ok: false; readonly reason: string };
+
+function presentScheduler(): PresentScheduler {
+  const scheduler = detectScheduler();
+  if (!scheduler.ok) return { ok: false, reason: scheduler.failure.reason };
+  if (scheduler.value === "cron" && !Bun.which("crontab"))
+    return { ok: false, reason: "crontab is not on PATH" };
+  return { ok: true, value: scheduler.value };
+}
+
+/** Why a removal leaves the machine's job alone, and whether that is a failure. */
+interface JobKept {
+  readonly why: string;
+  readonly failed: boolean;
+}
+
 /**
- * `null` when there is no job, it already runs `program` or `program` is no
- * longer the installed harness (checked under the lock); otherwise the
- * note for standard error: the job could not be rewritten, and what to run.
+ * Why the removal for `home` leaves the machine's job alone: there is no
+ * scheduler, the job belongs to another Jig home, or whose it is cannot be
+ * read and `home` is not the user's own. `null` when this home may remove it.
+ */
+export async function jobNotToRemove(home: string): Promise<JobKept | null> {
+  const scheduler = presentScheduler();
+  if (!scheduler.ok)
+    return {
+      why: `no scheduler on this machine (${scheduler.reason}), so no job is removed; any entries stay in jig.yaml`,
+      failed: true,
+    };
+  const read = await snapshotScheduler(scheduler.value, gcJobSpec());
+  const installed = read.ok ? readInstalledJob(read.value) : null;
+  if (installed !== null)
+    return sameHome(installed.env)
+      ? null
+      : { why: "the job belongs to another Jig home and stays", failed: false };
+  // The user's own home removes a job nobody can read, and reports how that went.
+  return isDefaultHome(home) || (read.ok && !jobPresent(read.value))
+    ? null
+    : {
+        why: "which Jig home the job belongs to cannot be read, so it stays; remove the jig-gc job from the scheduler by hand, or run the uninstall without JIG_HOME",
+        failed: true,
+      };
+}
+
+/**
+ * What became of the installed job when it is moved to `program`: skipped
+ * when there is no job, it belongs to another Jig home, or `program` is no
+ * longer the installed harness (checked under the lock); failed with what to
+ * run when the record or the job could not be read, or the job rewritten.
  */
 export async function refreshGcJob(
   program: string,
-  stillCurrent: () => boolean,
-): Promise<string | null> {
+  stillCurrent: () => Outcome<boolean>,
+): Promise<MachineResult> {
   const again = `run ${program} gc install --yes to write it again`;
+  const failure = (why: string) => result("failed", `${why}; ${again}`);
   try {
-    const scheduler = detectScheduler();
-    // With no scheduler program there is no job to move.
-    if (!scheduler.ok || (scheduler.value === "cron" && !Bun.which("crontab")))
-      return null;
+    const scheduler = presentScheduler();
+    if (!scheduler.ok)
+      return failure(`the scheduler cannot be checked (${scheduler.reason})`);
     return await exclusiveInstallLock(async () => {
       // An install that a newer one replaced while this waited leaves the job to it.
-      if (!stillCurrent()) return null;
+      const current = stillCurrent();
+      if (!current.ok)
+        return failure(
+          `the installation record is refused (${current.reason})`,
+        );
+      if (!current.value)
+        return result("skipped", "a newer install owns the job");
       const spec = gcJobSpec();
       const read = await snapshotScheduler(scheduler.value, spec);
       if (!read.ok)
-        return `jig: the jig-gc job could not be read (${read.failure.reason}); ${again}\n`;
+        return failure(`the job could not be read (${read.failure.reason})`);
       const installed = readInstalledJob(read.value);
       if (installed === null)
         return jobPresent(read.value)
-          ? `jig: the installed jig-gc job cannot be read; ${again}\n`
-          : null;
-      if (!sameHome(installed.env)) return null;
+          ? failure("the installed job cannot be read")
+          : result("skipped", "not installed");
+      if (!sameHome(installed.env))
+        return result("skipped", "the job belongs to another Jig home");
       if (installed.schedule === null)
-        return `jig: the installed jig-gc job's schedule cannot be read; ${again}\n`;
+        return failure("the installed job's schedule cannot be read");
       const { schedule, description, timerDescription } = installed;
       const files = jobFiles(scheduler.value, {
         command: [program, ...argumentsOf(installed.command)],
@@ -84,13 +149,16 @@ export async function refreshGcJob(
           ...(timerDescription === undefined ? {} : { timerDescription }),
         },
       });
-      if (!jobChanged(read.value, files)) return null;
+      if (!jobChanged(read.value, files))
+        return result("unchanged", `the job runs ${program}`);
       const rewrote = await rewriteJob(read.value, files);
       return rewrote.ok
-        ? null
-        : `jig: the jig-gc job was not moved to this release (${rewrote.failure.reason}); ${again}\n`;
+        ? result("refreshed", `the job runs ${program}`)
+        : failure(
+            `the job was not moved to this release (${rewrote.failure.reason})`,
+          );
     });
   } catch (error) {
-    return `jig: the jig-gc job was not moved to this release (${message(error)}); ${again}\n`;
+    return failure(`the job was not moved to this release (${message(error)})`);
   }
 }
