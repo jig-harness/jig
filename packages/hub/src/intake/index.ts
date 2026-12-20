@@ -13,8 +13,9 @@ export {
   type DrainResult,
   type DrainStorage,
   drainSourceInvalidations,
+  notifyWork,
 } from "./drain.ts";
-export type { IntakeDefect } from "./defect.ts";
+export { faultKind, type IntakeDefect } from "./defect.ts";
 export {
   type BoundScopeOptions,
   type ConfiguredSource,
@@ -41,14 +42,24 @@ export type {
 } from "./read.ts";
 export {
   createGithubReader,
+  type GithubReader,
   type GithubReaderOptions,
   type GithubRepository,
+  type ManagedBase,
 } from "./github-reader.ts";
+export {
+  createIssueLister,
+  createPullLister,
+  type IssueLister,
+  type IssueListerOptions,
+  type ListingResult,
+} from "./issue-listing.ts";
 export type { LinkedForge } from "./linear-facts.ts";
 export {
   createLinearReader,
   type LinearReaderOptions,
 } from "./linear-reader.ts";
+export { issueTarget, parseTarget } from "./targets.ts";
 export {
   createSourceRefresher,
   type RefreshOptions,
@@ -59,6 +70,8 @@ export {
 } from "./refresh.ts";
 export {
   createInventoryScanner,
+  type EnumeratedScan,
+  settleScan,
   type InventoryScanOptions,
   type ScanRequest,
   type ScanResult,

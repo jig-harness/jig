@@ -7,7 +7,7 @@ import { Database } from "bun:sqlite";
 import {
   burnAttestationBytes,
   canonicalDigest,
-} from "../../packages/hub/src/storage/burn.ts";
+} from "../../packages/protocol/src/effect-journal.ts";
 import { generateKeyPairSync, sign } from "node:crypto";
 import type { LocalBurnAttestation } from "../../packages/protocol/src/contract/entry.ts";
 import { expect, test } from "bun:test";
@@ -15,14 +15,15 @@ import * as storage from "../../packages/hub/src/storage/index.ts";
 import { assignment, grant } from "./hub-storage-fixture.ts";
 import {
   chainLink,
+  CONFIRMED_APPEND_WAIT_MS,
   initial,
   invocationId,
   journal,
   offerToRunner,
+  otherEffect,
   recoveryFixture,
   reservationId,
   reserveLaunch,
-  target,
 } from "./hub-storage-recovery-fixture.ts";
 import { join } from "node:path";
 
@@ -205,10 +206,9 @@ test("checks burn proof links and signatures and permits one re-sign against the
   const secondId = "c".repeat(32);
   const secondInvocation = "d".repeat(32);
   const effect = {
-    effectKind: "launch",
+    ...otherEffect,
     workId: first.workId,
     attempt: first.attempt,
-    target,
   } as const;
   expect(
     await hub.reserveEffect({
@@ -346,7 +346,7 @@ test("checks burn proof links and signatures and permits one re-sign against the
       .all(),
   ).toEqual([
     { reservation: reservationId, status: "confirmed-absent" },
-    { reservation: secondId, status: "possibly-started" },
+    { reservation: secondId, status: "possibly-sent" },
   ]);
   expect(f.db.query("SELECT seq FROM burn_anchor ORDER BY seq").all()).toEqual(
     [0, 1, 2, 3].map((seq) => ({ seq })),
@@ -632,7 +632,7 @@ test("replays a confirmed directory append after killing its standalone SQLite w
   ]);
   const deadline = setTimeout(
     () => ready.reject(new Error("Writer did not reach confirmed append")),
-    5_000,
+    CONFIRMED_APPEND_WAIT_MS,
   );
   let confirmed: { opId: string; sequence: number };
   try {
@@ -683,7 +683,7 @@ test("replays a confirmed directory append after killing its standalone SQLite w
     ok: true,
     changed: false,
   });
-});
+}, 20_000);
 
 test("host reply signing stops at the independent fence and rejects async signers", async () => {
   using f = recoveryFixture();
@@ -791,8 +791,12 @@ test("replays interleaved directory, source and work decisions from a genesis ba
   );
   expect(await recovered.consumeEffect(consume)).toMatchObject({
     ok: false,
-    code: "quarantine-active",
+    code: "grant-stale",
   });
+  // A host that learned the new authority generation waits out the quarantine.
+  expect(
+    await recovered.consumeEffect({ ...consume, authorityGeneration: 2 }),
+  ).toMatchObject({ ok: false, code: "quarantine-active" });
   using restored = new Database(databasePath, { readonly: true });
   for (const statement of [
     "SELECT * FROM partition_head ORDER BY p",

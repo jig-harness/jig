@@ -1459,6 +1459,11 @@
             },
             "csrfToken": {
               "$ref": "common.schema.json#/$defs/base64UrlToken"
+            },
+            "githubPickupLabel": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
             }
           }
         }
@@ -2859,6 +2864,629 @@
           }
         }
       ]
+    },
+    "mergeWait": {
+      "enum": [
+        "evidence",
+        "draft",
+        "jig-working",
+        "checks",
+        "check-failed",
+        "threads",
+        "approval",
+        "review",
+        "conflict",
+        "behind-base",
+        "dependency",
+        "merge-check",
+        "earlier-merge",
+        "host",
+        "host-silent",
+        "hold",
+        "stop",
+        "human-gate",
+        "changes-requested"
+      ],
+      "type": "string"
+    },
+    "mergeEnd": {
+      "enum": [
+        "withdrawn",
+        "head-moved",
+        "pushed-by-other",
+        "changes-requested",
+        "hold",
+        "stop",
+        "human-gate",
+        "issue-closed",
+        "pull-closed",
+        "base-changed",
+        "made-draft",
+        "protected-paths",
+        "check-blocked",
+        "check-unfinished",
+        "policy-changed",
+        "access-ended",
+        "time-limit",
+        "forge-refused",
+        "hub-restored"
+      ],
+      "type": "string"
+    },
+    "mergeWish": {
+      "type": "object",
+      "required": [
+        "requestId",
+        "mode",
+        "stage",
+        "askedBy",
+        "askedAtMs",
+        "endsAtMs",
+        "headSha"
+      ],
+      "properties": {
+        "requestId": {
+          "$ref": "common.schema.json#/$defs/subjectId"
+        },
+        "mode": {
+          "enum": ["merge", "check-and-merge", "when-ready"],
+          "type": "string"
+        },
+        "stage": {
+          "enum": [
+            "waiting",
+            "checking",
+            "sending",
+            "verifying",
+            "needs-person",
+            "merged",
+            "ended"
+          ],
+          "type": "string"
+        },
+        "askedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "askedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "endsAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "headSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "endReason": {
+          "$ref": "#/$defs/mergeEnd"
+        },
+        "settledAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "mergeCommitSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "forgeMessage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "additionalProperties": false
+    },
+    "mergeCheckSummary": {
+      "type": "object",
+      "required": [
+        "headSha",
+        "baseSha",
+        "verdict",
+        "summary",
+        "findingCount",
+        "checkedAtMs",
+        "current"
+      ],
+      "properties": {
+        "headSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "baseSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "verdict": {
+          "$ref": "common.schema.json#/$defs/mergeCheckVerdict"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "findingCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/mergeCheckFinding"
+          },
+          "maxItems": 20
+        },
+        "checkedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "current": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "mergeControl": {
+      "type": "object",
+      "required": [
+        "workId",
+        "repoId",
+        "prNumber",
+        "evidenceRevision",
+        "button",
+        "whenReady",
+        "waitsFor"
+      ],
+      "properties": {
+        "workId": {
+          "$ref": "common.schema.json#/$defs/subjectId"
+        },
+        "repoId": {
+          "$ref": "common.schema.json#/$defs/repoSlug"
+        },
+        "prNumber": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 99999999
+        },
+        "evidenceRevision": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "headSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "baseRef": {
+          "$ref": "common.schema.json#/$defs/branchName"
+        },
+        "button": {
+          "enum": ["merge", "check-and-merge", "none"],
+          "type": "string"
+        },
+        "whenReady": {
+          "enum": ["off", "on", "unavailable"],
+          "type": "string"
+        },
+        "unavailable": {
+          "enum": [
+            "not-permitted",
+            "no-merge-identity",
+            "held",
+            "failed-check",
+            "needs-computer",
+            "protected-paths",
+            "too-many-protected-paths",
+            "pull-closed"
+          ],
+          "type": "string"
+        },
+        "waitsFor": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/mergeWait"
+          },
+          "maxItems": 18,
+          "uniqueItems": true
+        },
+        "protectedPaths": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["digest", "total"],
+              "properties": {
+                "digest": {
+                  "$ref": "common.schema.json#/$defs/sha256Digest"
+                },
+                "total": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["digest", "paths"],
+              "properties": {
+                "digest": {
+                  "$ref": "common.schema.json#/$defs/sha256Digest"
+                },
+                "paths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "minItems": 1,
+                  "maxItems": 50,
+                  "uniqueItems": true
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "wish": {
+          "$ref": "#/$defs/mergeWish"
+        },
+        "check": {
+          "$ref": "#/$defs/mergeCheckSummary"
+        }
+      },
+      "additionalProperties": false
+    },
+    "mergeWishRequest": {
+      "type": "object",
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "merge.wish"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "workId",
+            "prNumber",
+            "mode",
+            "expectedHeadSha",
+            "expectedBaseRef",
+            "expectedEvidenceRevision",
+            "idempotencyKey"
+          ],
+          "properties": {
+            "workId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "prNumber": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 99999999
+            },
+            "mode": {
+              "enum": ["merge", "check-and-merge", "when-ready"],
+              "type": "string"
+            },
+            "expectedHeadSha": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "expectedBaseRef": {
+              "$ref": "common.schema.json#/$defs/branchName"
+            },
+            "expectedEvidenceRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "protectedPathsDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "idempotencyKey": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "mergeWithdrawRequest": {
+      "type": "object",
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "merge.withdraw"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "type": "object",
+          "required": ["workId", "requestId", "idempotencyKey"],
+          "properties": {
+            "workId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "requestId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "idempotencyKey": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "mergeShowRequest": {
+      "type": "object",
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "merge.show"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "type": "object",
+          "required": ["workIds"],
+          "properties": {
+            "workIds": {
+              "type": "array",
+              "items": {
+                "$ref": "common.schema.json#/$defs/subjectId"
+              },
+              "minItems": 1,
+              "maxItems": 50,
+              "uniqueItems": true
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "mergeStatusReply": {
+      "type": "object",
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "merge.status"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "items",
+            "grantRevision",
+            "grantExpiresAtMs",
+            "serverTimeMs"
+          ],
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/mergeControl"
+              },
+              "maxItems": 50
+            },
+            "grantRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "grantExpiresAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "serverTimeMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "truncated": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "publicationDecideRequest": {
+      "type": "object",
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "work.publication.decide"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "workId",
+            "attempt",
+            "digest",
+            "idempotencyKey",
+            "action"
+          ],
+          "properties": {
+            "workId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "attempt": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "digest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "idempotencyKey": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "action": {
+              "enum": ["approve", "withdraw"],
+              "type": "string"
+            },
+            "protectedFilesRead": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "publicationShowRequest": {
+      "type": "object",
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "work.publication.show"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "type": "object",
+          "required": ["workId"],
+          "properties": {
+            "workId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "publicationShowReply": {
+      "type": "object",
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "work.publication.status"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "serverTimeMs",
+            "grantRevision",
+            "grantExpiresAtMs",
+            "canApprove",
+            "canWithdraw"
+          ],
+          "properties": {
+            "serverTimeMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "grantRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "grantExpiresAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "preview": {
+              "$ref": "common.schema.json#/$defs/publicationPreview"
+            },
+            "attempt": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "canApprove": {
+              "type": "boolean"
+            },
+            "canWithdraw": {
+              "type": "boolean"
+            },
+            "roundInputs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "maxItems": 114
+            },
+            "roundMoved": {
+              "type": "boolean"
+            },
+            "decision": {
+              "type": "object",
+              "required": ["actor", "recordedAtMs", "expiresAtMs", "state"],
+              "properties": {
+                "actor": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "recordedAtMs": {
+                  "$ref": "common.schema.json#/$defs/epochMs"
+                },
+                "expiresAtMs": {
+                  "$ref": "common.schema.json#/$defs/epochMs"
+                },
+                "state": {
+                  "enum": ["approved", "withdrawn", "expired"],
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

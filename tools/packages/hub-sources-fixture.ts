@@ -18,7 +18,7 @@ import {
   linearDelivery,
   pullEvent,
 } from "./hub-intake-fixture.ts";
-import { linearIssue, pullData } from "./hub-read-fixture.ts";
+import { issueData, linearIssue, pullData } from "./hub-read-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import {
   attested,
@@ -42,7 +42,7 @@ export const SECRETS = {
   github: ["example-forge-secret-new", "example-forge-secret-old"],
   linear: ["example-tracker-secret-new", "example-tracker-secret-old"],
 } as const;
-const TOKENS = {
+export const TOKENS = {
   registry: "reader",
   github: "example-forge-token",
   linear: "example-tracker-token",
@@ -71,6 +71,20 @@ export const pullDelivery = (
   githubDelivery(pullEvent({ repository: repository(REPO_ID), ...overrides }), {
     secret,
   });
+
+/** A signed event about an issue of the bound repository. */
+export const issueDelivery = (
+  updatedAt = "2026-12-16T10:00:00Z",
+  number = 12,
+) =>
+  githubDelivery(
+    {
+      action: "edited",
+      issue: { number, updated_at: updatedAt },
+      repository: repository(REPO_ID),
+    },
+    { secret: SECRETS.github[0], deliveryId: `delivery-issue-${updatedAt}` },
+  );
 
 /** The same event of a repository this Hub does not read. */
 export const foreignDelivery = () =>
@@ -162,12 +176,53 @@ const repositoryAnswer = (fields: object) => ({
   },
 });
 
+interface SourceState {
+  down: boolean;
+  /** Runs before the registry answers, and may answer in its place. */
+  registry?: () => Promise<Response | undefined>;
+  /** What the issue is at its source now, where that is not the sample. */
+  issue: Record<string, unknown>;
+  pull?: Parameters<typeof pullData>[0];
+  /** The head of the default branch, where that is not the sample's. */
+  base?: string;
+  branches?: Record<string, string>;
+}
+
 /** What each source query answers while a source works. */
-const ANSWERS: Readonly<Record<string, () => object>> = {
-  JigPull: () => repositoryAnswer({ pullRequest: pullData() }),
+const ANSWERS: Readonly<
+  Record<
+    string,
+    (state: SourceState, variables: { number?: number; ref?: string }) => object
+  >
+> = {
+  JigPull: ({ pull }) => repositoryAnswer({ pullRequest: pullData(pull) }),
+  JigOpenPulls: () =>
+    repositoryAnswer({
+      pullRequests: { nodes: [{ number: 7 }], pageInfo: noMore },
+    }),
   JigPulls: () =>
     repositoryAnswer({
       pullRequests: { nodes: [{ number: 7 }], pageInfo: noMore },
+    }),
+  JigIssue: ({ issue }) => repositoryAnswer({ issue: issueData(issue) }),
+  JigBase: ({ base = pullData().baseRefOid, branches }, { ref }) =>
+    repositoryAnswer({
+      defaultBranchRef: { name: "main", target: { oid: base } },
+      ref:
+        ref && branches?.[ref.replace(/^refs\/heads\//, "")]
+          ? { target: { oid: branches[ref.replace(/^refs\/heads\//, "")] } }
+          : null,
+    }),
+  JigOpenIssues: ({ issue }) =>
+    repositoryAnswer({
+      issues: {
+        nodes: [issueData(issue)],
+        pageInfo: noMore,
+      },
+    }),
+  JigRepairIssues: ({ issue }) =>
+    repositoryAnswer({
+      issues: { nodes: [issueData(issue)], pageInfo: noMore },
     }),
   JigIssues: () =>
     repositoryAnswer({ issues: { nodes: [], pageInfo: noMore } }),
@@ -197,32 +252,33 @@ const ANSWERS: Readonly<Record<string, () => object>> = {
   }),
 };
 
+const REPOSITORY: SourceSubject = {
+  kind: "repository",
+  forgeId: LOCATION.forgeId,
+  ownerId: LOCATION.ownerId,
+  repoId: String(REPO_ID),
+};
+const TEAM_ISSUES: SourceSubject = {
+  kind: "tracker",
+  trackerInstanceId: WORKSPACE,
+  trackerNamespace: TEAM,
+};
+
+const ownerOf = (registry: ReturnType<typeof githubRegistry>) =>
+  createSourceBindings({
+    store: registry.store({ as: "admin" }),
+    location: LOCATION,
+    nowMs: registry.clock.nowMs,
+  });
+
 async function bind(
   registry: ReturnType<typeof githubRegistry>,
   instanceId: string,
   readme = "Source bindings.\n",
 ) {
   seed(registry.repository, [{ "README.md": readme }]);
-  const bindings = createSourceBindings({
-    store: registry.store({ as: "admin" }),
-    location: LOCATION,
-    nowMs: registry.clock.nowMs,
-  });
-  const forgeId = LOCATION.forgeId;
-  const subjects: SourceSubject[] = [
-    {
-      kind: "repository",
-      forgeId,
-      ownerId: LOCATION.ownerId,
-      repoId: String(REPO_ID),
-    },
-    {
-      kind: "tracker",
-      trackerInstanceId: WORKSPACE,
-      trackerNamespace: TEAM,
-    },
-  ];
-  for (const subject of subjects) {
+  const bindings = ownerOf(registry);
+  for (const subject of [REPOSITORY, TEAM_ISSUES]) {
     const bound = await bindings.activate(subject, {
       instanceId,
       unresolvedSends: 0,
@@ -232,11 +288,15 @@ async function bind(
 }
 
 /** Both source APIs on loopback, with the registry bound to `instanceId`. */
-export async function openSources(instanceId: string) {
+export async function openSources(
+  instanceId: string,
+  appLog?: (request: Request) => Promise<Response> | Response,
+) {
   const registry = githubRegistry();
   await bind(registry, instanceId);
   const asked: string[] = [];
-  const state = { down: false };
+  const state: SourceState = { down: false, issue: {} };
+  const answers = { ...ANSWERS };
 
   async function answer(request: Request): Promise<Response> {
     const { pathname, search } = new URL(request.url);
@@ -245,6 +305,10 @@ export async function openSources(instanceId: string) {
     const body = await request.text();
     const source = host === "api.linear.app" ? "linear" : "github";
     if (path.join("/") === "rate_limit") return Response.json({});
+    if (token === `Bearer ${TOKENS.registry}`) {
+      const instead = await state.registry?.();
+      if (instead) return instead;
+    }
     if (token === `Bearer ${TOKENS.registry}` || token === "Bearer admin")
       return await registry.fake.fetch(
         `https://${host}/${path.join("/")}${search}`,
@@ -256,20 +320,110 @@ export async function openSources(instanceId: string) {
       );
     if (token !== `Bearer ${TOKENS[source]}`)
       return Response.json({ message: "Bad credentials" }, { status: 401 });
+    if (request.method === "GET") return Response.json({});
     const operation = /^query (\w+)/.exec(JSON.parse(body).query)?.[1] ?? "";
     asked.push(operation);
     if (state.down) return new Response("unavailable", { status: 503 });
-    return Response.json(ANSWERS[operation]?.() ?? { data: null });
+    return Response.json(
+      answers[operation]?.(state, JSON.parse(body).variables) ?? { data: null },
+    );
   }
 
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: answer });
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: appLog
+      ? (request) =>
+          new URL(request.url).pathname.startsWith(
+            "/api.github.com/app/hook/deliveries",
+          )
+            ? appLog(request)
+            : answer(request)
+      : answer,
+  });
   return {
     registry,
+    /** The owner moves the repository to another Hub, and leaves the team. */
+    async moveRepository() {
+      const moved = await ownerOf(registry).transfer(REPOSITORY, {
+        fromInstanceId: instanceId,
+        toInstanceId: "another-hub",
+        expectedGeneration: 1,
+        drained: true,
+        unresolvedSends: 0,
+      });
+      if (isRefusal(moved)) throw new HubFixtureError(moved.reason);
+    },
     /** Replace the registry's branch by another history that binds the same. */
     rewrite: () => bind(registry, instanceId, "Another history.\n"),
     /** The source queries so far, by operation name. */
     asked,
     state,
+    /** What GitHub says of each pull request, beside the sample's fields. Only
+     * the open ones are listed. */
+    showPulls(
+      read: (number: number) => Record<string, unknown> | undefined,
+      open: () => readonly number[],
+    ) {
+      answers.JigPullReadiness = (_state, { number = 0 }) => {
+        const found = read(number);
+        if (!found) return repositoryAnswer({ pullRequest: null });
+        const pull = pullData({ number, ...found });
+        const baseRef = { target: { oid: pull.baseRefOid, file: null } };
+        return repositoryAnswer({ pullRequest: { ...pull, baseRef } });
+      };
+      answers.JigPulls = () =>
+        repositoryAnswer({
+          pullRequests: {
+            nodes: open().map((number) => ({ number })),
+            pageInfo: noMore,
+          },
+        });
+    },
+    /** What GitHub says of one pull request, beside the sample's fields. */
+    showPull(read: () => Parameters<typeof pullData>[0] & { number: number }) {
+      const policy = {
+        __typename: "Blob",
+        oid: "c".repeat(40),
+        text: "ci:\n  required_checks: [gates]\n",
+        isTruncated: false,
+      };
+      answers.JigPullReadiness = () => {
+        const pull = pullData(read());
+        return repositoryAnswer({
+          pullRequest: {
+            ...pull,
+            baseRef: {
+              target: { oid: pull.baseRefOid, file: { object: policy } },
+            },
+          },
+        });
+      };
+      answers.JigPulls = () =>
+        repositoryAnswer({
+          pullRequests: {
+            nodes: [{ number: read().number }],
+            pageInfo: noMore,
+          },
+        });
+    },
+    /** The issues that are open at GitHub from now on. */
+    open(issues: readonly Parameters<typeof issueData>[0][]) {
+      const all = issues.map(issueData);
+      answers.JigOpenIssues = () =>
+        repositoryAnswer({ issues: { nodes: all, pageInfo: noMore } });
+      answers.JigRepairIssues = answers.JigOpenIssues;
+      answers.JigIssue = (_state, { number }) =>
+        repositoryAnswer({
+          issue: all.find((issue) => issue.number === number) ?? null,
+        });
+    },
+    /** The pulls that are open at GitHub from now on. */
+    openPulls(numbers: readonly number[]) {
+      const nodes = numbers.map((number) => ({ number }));
+      answers.JigOpenPulls = () =>
+        repositoryAnswer({ pullRequests: { nodes, pageInfo: noMore } });
+    },
     start: {
       preload: PRELOAD,
       env: { JIG_TEST_SOURCES_URL: server.url.href },

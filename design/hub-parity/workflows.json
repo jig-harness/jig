@@ -426,34 +426,34 @@
     {
       "id": "cli:install",
       "entryPoint": "jig install",
-      "inputs": "the machine and its components",
+      "inputs": "a signed release folder, its trust key and the programs it names",
       "arguments": ["--env", "--no-upgrade", "--repo", "--yes", "COMPONENT"],
-      "result": "writes each component's timer and the jig command",
-      "failures": ["a component cannot be checked"],
+      "result": "records the signed set and writes the machine files",
+      "failures": ["the release does not verify"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under tools/packages/harness/ keep their behaviour.",
       "cases": ["local-work"]
     },
     {
       "id": "cli:uninstall",
       "entryPoint": "jig uninstall",
-      "inputs": "the machine and its components",
+      "inputs": "the machine files install wrote",
       "arguments": ["--machine", "--repo", "--yes", "COMPONENT"],
-      "result": "removes what install wrote",
-      "failures": ["a component cannot be checked"],
+      "result": "previews, and with --machine --yes removes, the machine files install wrote",
+      "failures": ["a machine file cannot be removed"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under tools/packages/harness/ keep their behaviour.",
       "cases": ["local-work"]
     },
     {
       "id": "cli:doctor",
       "entryPoint": "jig doctor",
-      "inputs": "the machine and its components",
+      "inputs": "the installed set, the machine and the repository",
       "arguments": ["--json", "COMPONENT"],
-      "result": "checks the machine, plugin, components and configuration",
-      "failures": ["a component cannot be checked"],
+      "result": "checks the installed set, each tool's plugin, the jig command, the components and the configuration",
+      "failures": ["the installed set is not the tested one"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under tools/packages/harness/ keep their behaviour.",
       "cases": ["local-work"]
     },
     {
@@ -464,7 +464,7 @@
       "result": "reports each component's job",
       "failures": ["a component cannot be checked"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under tools/packages/harness/ keep their behaviour.",
       "cases": ["local-work"]
     },
     {
@@ -475,24 +475,34 @@
       "result": "lists a component's run receipts",
       "failures": ["a component cannot be checked"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under tools/packages/harness/ keep their behaviour.",
       "cases": ["local-work"]
     },
     {
       "id": "cli:run",
       "entryPoint": "jig run",
-      "inputs": "the machine and its components",
+      "inputs": "a skill and its arguments in an unmanaged checkout, or a request on standard input",
       "arguments": ["COMPONENT"],
-      "result": "runs what each timer runs, now",
-      "failures": ["a component cannot be checked"],
+      "result": "runs the requested skill in the current unmanaged checkout",
+      "failures": ["the checkout is managed or its ownership cannot be proven"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "evidence": "The captured COMPONENT argument was for timers. That behavior now belongs to jig gc --scheduled. The harness's local-run tests cover the unmanaged skill and managed-checkout refusal.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:skill",
+      "entryPoint": "jig skill",
+      "inputs": "a skill, a script name and its arguments, optionally with a working directory",
+      "result": "runs the named script from the installed harness",
+      "failures": ["the script is not listed for the skill"],
+      "duties": [],
+      "evidence": "The installed command runs the audit script in the doctor's installed-harness suite. The skill command checks its script table before running anything.",
       "cases": ["local-work"]
     },
     {
       "id": "cli:upgrade",
       "entryPoint": "jig upgrade",
-      "inputs": "the installed plugin and its channel",
+      "inputs": "the installed set and a signed successor release",
       "arguments": [
         "--channel",
         "--claude",
@@ -504,10 +514,10 @@
         "--scheduled",
         "--source"
       ],
-      "result": "the plugin updated in each harness and jobs refreshed",
-      "failures": ["the marketplace is unreachable"],
+      "result": "the signed successor installed and the machine files refreshed",
+      "failures": ["a plugin is not the one the successor's manifest tests"],
       "duties": [],
-      "evidence": "local-work: upgrade stays host-local; after cutover the plugin-cache launcher it refreshes is retired.",
+      "evidence": "local-work: upgrade stays host-local; it replaces the installed set only through the signed successor, never through a marketplace update.",
       "cases": ["local-work"]
     },
     {
@@ -518,7 +528,7 @@
       "result": "a receipt and, when collecting, removals",
       "failures": ["an owner may still be running"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under tools/packages/harness/ keep their behaviour.",
       "cases": ["local-work"]
     },
     {
@@ -529,7 +539,7 @@
       "result": "balances by operation, caller and repository",
       "failures": ["no ledger"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under tools/packages/harness/ keep their behaviour.",
       "cases": ["local-work"]
     },
     {
@@ -539,7 +549,7 @@
       "result": "an isolated one-shot worker answer",
       "failures": ["role refused", "timeout"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; neither this plugin nor the harness has this one, which `main`'s release keeps until the cutover.",
       "cases": ["local-work"]
     },
     {
@@ -563,7 +573,7 @@
       "result": "each brief's answer, or its patch in patch mode, in a manifest",
       "failures": ["role refused", "timeout", "blocked brief"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; neither this plugin nor the harness has this one, which `main`'s release keeps until the cutover.",
       "cases": ["local-work"]
     },
     {
@@ -574,7 +584,7 @@
       "result": "whether the host admits the role, without spawning a worker",
       "failures": ["role not configured", "checkout refused"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; neither this plugin nor the harness has this one, which `main`'s release keeps until the cutover.",
       "cases": ["local-work"]
     },
     {
@@ -585,7 +595,7 @@
       "result": "help for a named command",
       "failures": ["the command is unknown"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under tools/packages/harness/ keep their behaviour.",
       "cases": ["local-work"]
     },
     {
@@ -596,7 +606,7 @@
       "result": "shell completion scripts or suggestions for a command line",
       "failures": ["the shell is not supported"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under tools/packages/harness/ keep their behaviour.",
       "cases": ["local-work"]
     },
     {
@@ -746,7 +756,7 @@
       "result": "a configuration check for CI",
       "failures": ["invalid configuration"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; neither this plugin nor the harness has this one, which `main`'s release keeps until the cutover.",
       "cases": ["local-work"]
     },
     {
@@ -810,7 +820,7 @@
       "result": "its output, or the run taken over",
       "failures": ["the run ended"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; neither this plugin nor the harness has this one, which `main`'s release keeps until the cutover.",
       "cases": ["local-work"]
     },
     {
@@ -857,7 +867,7 @@
       "result": "spend by account, stage and model",
       "failures": ["no usage"],
       "duties": [],
-      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "evidence": "local-work: host-local commands leave the hub nothing to start; neither this plugin nor the harness has this one, which `main`'s release keeps until the cutover.",
       "cases": ["local-work"]
     },
     {
@@ -1146,6 +1156,36 @@
       "duties": ["offer targeted duties"],
       "evidence": "owner-duties and pending-decision-recovery: duties run once each and a notice is never repeated.",
       "cases": ["owner-duties", "pending-decision-recovery"]
+    },
+    {
+      "id": "cli:verify",
+      "entryPoint": "jig verify",
+      "inputs": "the installed set",
+      "result": "confirms the installed set verifies",
+      "failures": ["the installed set does not verify"],
+      "duties": [],
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under tools/packages/harness/ keep their behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:version",
+      "entryPoint": "jig version",
+      "inputs": "the installed harness",
+      "result": "prints the harness's version",
+      "failures": ["an argument is not accepted"],
+      "duties": [],
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under tools/packages/harness/ keep their behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:stdio",
+      "entryPoint": "jig stdio",
+      "inputs": "the hosted hub's worker protocol on standard input",
+      "result": "answers the worker protocol's requests on standard output",
+      "failures": ["the handshake does not match"],
+      "duties": [],
+      "evidence": "local-work: the command carries the worker protocol, whose messages the hub's contract cases hold; it starts no work the hub does not see.",
+      "cases": ["local-work"]
     }
   ]
 }

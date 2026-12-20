@@ -13,13 +13,13 @@ const ORCA_GUARD_DIR = "~/.local/state/jig/orca-guard/";
 const ORCA_PLUGIN = "Jig's plugin for Orca";
 const HARNESS_INSTALLER = "the standalone harness's installer (jig install)";
 
-const DRIVE = "skills/drive-pr/scripts/";
+const DRIVE = "harness:skills/drive-pr/";
 const STATE = `${DRIVE}lib/state/`;
 const STATE_DIR = "~/.local/state/jig/drive-pr/<clone>/";
 const DRIVE_DB_FILE = "~/.local/state/jig/drive-pr/state.sqlite";
-/** The drive's database schema version (`skills/drive-pr/scripts/lib/state/db.ts`'s `DRIVE_DB_VERSION`). */
+/** The drive's database schema version (`harness:skills/drive-pr/lib/state/db.ts`'s `DRIVE_DB_VERSION`). */
 const DRIVE_DB = 12;
-const REFLECT = "skills/reflect/scripts/";
+const REFLECT = "harness:skills/reflect/";
 
 /** A file in a drive's per-clone state directory, of one state family. */
 function driveFile(
@@ -292,7 +292,7 @@ export const MACHINE: RecordKind[] = [
   {
     name: "test-fixture-registry-names",
     medium: "machine",
-    owner: "shared/fixture-registry-index.ts",
+    owner: "harness:shared/fixture-registry-index.ts",
     at: "~/.local/state/jig/test-fixtures-v1.index.sqlite",
     table: "fixture_registry_names",
     version: 1,
@@ -302,7 +302,7 @@ export const MACHINE: RecordKind[] = [
   {
     name: "test-fixture-registry-index",
     medium: "machine",
-    owner: "shared/fixture-registry-index.ts",
+    owner: "harness:shared/fixture-registry-index.ts",
     at: "~/.local/state/jig/test-fixtures-v1.index.sqlite",
     table: "fixture_registry_index",
     version: 1,
@@ -382,7 +382,7 @@ export const MACHINE: RecordKind[] = [
   plain(
     "machine",
     "orca-run-tab",
-    "shared/orca-tabs.ts",
+    "harness:shared/orca-tabs.ts",
     "~/.local/state/jig/orca-tabs/<handle>.json",
     1,
     "A terminal tab Jig opened in Orca for a run, so the tab closes once the run ends, and a new run for the same subject closes the earlier run's tabs.",
@@ -390,7 +390,7 @@ export const MACHINE: RecordKind[] = [
   {
     name: "orca-guard-admission",
     medium: "machine",
-    owner: "shared/orca-guard.ts",
+    owner: "harness:shared/orca-guard.ts",
     at: `${ORCA_GUARD_DIR}admissions/<key>.json`,
     version: 2,
     key: ORCA_GUARD_KEY,
@@ -400,7 +400,7 @@ export const MACHINE: RecordKind[] = [
   {
     name: "orca-guard-launch",
     medium: "machine",
-    owner: "shared/orca-guard.ts",
+    owner: "harness:shared/orca-guard.ts",
     foreign: ORCA_PLUGIN,
     at: `${ORCA_GUARD_DIR}launches/<key>.json`,
     version: 1,
@@ -411,7 +411,7 @@ export const MACHINE: RecordKind[] = [
   {
     name: "orca-guard-heartbeat",
     medium: "machine",
-    owner: "shared/orca-guard.ts",
+    owner: "harness:shared/orca-guard.ts",
     foreign: ORCA_PLUGIN,
     at: `${ORCA_GUARD_DIR}heartbeat.json`,
     version: 1,
@@ -430,7 +430,7 @@ export const MACHINE: RecordKind[] = [
   plain(
     "machine",
     "gh-cache",
-    "shared/gh-cache-storage.ts",
+    "harness:shared/gh-cache-storage.ts",
     "~/.cache/jig/gh-cache/<hash>.json",
     1,
     "An answer of a GitHub read, kept owner-only and bounded in number, so a later read reuses it instead of sending the request again.",
@@ -472,7 +472,7 @@ export const MACHINE: RecordKind[] = [
   plain(
     "machine",
     "reflection-pending",
-    "shared/reflection/journal.ts",
+    "harness:shared/reflection/journal.ts",
     "~/.jig/pending/<repo>-<hash>/<time>-<16 hex>.jsonl",
     1,
     "Findings of a worktree removed before `reflect` sent them, moved here so a later reflection in the same repository adopts and sends them.",
@@ -522,5 +522,15 @@ export const MACHINE: RecordKind[] = [
     version: 1,
     meaning:
       "The signed description of one tested release: the standalone harness's program for each platform, the operations it offers, and the plugin each agent tool is pinned to.",
+  },
+  {
+    name: "path-command",
+    medium: "machine",
+    owner: "runtime/standalone-harness.ts",
+    foreign: HARNESS_INSTALLER,
+    at: "~/.local/bin/jig, and its launcher copy under ~/.jig/harness/launcher/",
+    version: 0,
+    meaning:
+      "The `jig` command on `PATH` and the launcher copy it runs. A file at that path without the command's marker line was not written by `jig install`, and is never replaced or removed.",
   },
 ];

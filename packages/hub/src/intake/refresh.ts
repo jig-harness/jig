@@ -51,6 +51,12 @@ export type RefreshPass = readonly (SourceTarget & {
 export interface SourceRefresher {
   /** Read one target again. Calls during a read share its result. */
   refresh(target: SourceTarget, signal?: AbortSignal): Promise<RefreshResult>;
+  /** Read a target once, if `captured` is still its newest evidence, and keep
+   * the answer only while that holds. Undefined when it moved. */
+  refreshUnmoved(
+    captured: CapturedTarget,
+    signal?: AbortSignal,
+  ): Promise<RefreshResult | undefined>;
   /** Commit an answer read since `captured`, or the gap it leaves. Undefined
    * when a newer delivery overtook it. */
   settle(
@@ -172,12 +178,14 @@ export function createSourceRefresher(
       return unlessOvertaken(await leaveGap(captured, code, holdUntilAtMs));
     }
     if (answer.value.kind === "absent") return await settleAbsence(captured);
-    const { sourceUpdatedAtMs, coverage, reads, links } = answer.value;
+    const { sourceUpdatedAtMs, coverage, reads, links, pullReadiness } =
+      answer.value;
     const decision = await storage.recordTrustedRead({
       captured,
       sourceUpdatedAtMs,
       coverage,
       reads,
+      ...(pullReadiness ? { pullReadiness } : {}),
       ...(links.length === 0 ? {} : { links }),
     });
     if (decision.ok) return { kind: "refreshed" };
@@ -186,6 +194,11 @@ export function createSourceRefresher(
       : { kind: "refused", code: decision.code };
   }
 
+  const readerOf = (target: SourceTarget) =>
+    readers.find((candidate) =>
+      candidate.subjectOf(target.partition, targetNamespace(target)),
+    );
+
   /** Read until an answer holds. A comparison that moved between two pages and
    * a delivery that landed during the read both ask for another read. */
   async function readAndSettle(
@@ -193,9 +206,7 @@ export function createSourceRefresher(
     signal: AbortSignal | undefined,
     began: (captured: CapturedTarget) => void,
   ): Promise<RefreshResult> {
-    const reader = readers.find((candidate) =>
-      candidate.subjectOf(target.partition, targetNamespace(target)),
-    );
+    const reader = readerOf(target);
     if (!reader) return await leaveGap(target, "outside-scope", null);
     let moved: CoverageGapReason = "stale-evidence";
     let readAt: SourceTarget | CapturedTarget = target;
@@ -209,6 +220,10 @@ export function createSourceRefresher(
       const answer = await reader.read(target, signal);
       if (!answer.ok && answer.failure.code === "source-moved") {
         moved = "source-moved";
+        // An older judgment cannot survive a comparison known to have moved,
+        // even while another governed read is in flight.
+        if (answer.failure.retireReadiness)
+          await leaveGap(captured, moved, null);
         readAt = captured;
         continue;
       }
@@ -220,17 +235,33 @@ export function createSourceRefresher(
     return unlessOvertaken(await leaveGap(readAt, moved, null)) ?? OVERTAKEN;
   }
 
-  async function attempt(
-    target: SourceTarget,
+  /** Read once, for as long as `captured` is the newest evidence. */
+  async function readUnmoved(
+    captured: CapturedTarget,
     signal: AbortSignal | undefined,
-  ): Promise<RefreshResult> {
+  ): Promise<RefreshResult | undefined> {
+    const reader = readerOf(captured);
+    if (!reader) return await leaveGap(captured, "outside-scope", null);
+    const { partition, target } = captured;
+    const now = await storage.captureSourceTarget({ partition, target });
+    return now.watermark === captured.watermark
+      ? await settle(captured, await reader.read({ partition, target }, signal))
+      : undefined;
+  }
+
+  /** Run one read, tell the work partition of its facts, and leave a gap where
+   * it fails. */
+  async function attempt<Result extends RefreshResult | undefined>(
+    target: SourceTarget | CapturedTarget,
+    run: (began: (captured: CapturedTarget) => void) => Promise<Result>,
+  ): Promise<Result | RefreshResult> {
     const { partition } = target;
-    let failing: SourceTarget | CapturedTarget = target;
+    let failing = target;
     try {
-      const result = await readAndSettle(target, signal, (captured) => {
+      const result = await run((captured) => {
         failing = captured;
       });
-      if (result.kind === "refreshed" || result.kind === "absent")
+      if (result?.kind === "refreshed" || result?.kind === "absent")
         await notifyWork(options, partition);
       return result;
     } catch (error) {
@@ -249,13 +280,17 @@ export function createSourceRefresher(
     const key = keyOf(target);
     const running = inFlight.get(key);
     if (running !== undefined) return running;
-    const started = attempt(target, signal).finally(() => inFlight.delete(key));
+    const started = attempt(target, (began) =>
+      readAndSettle(target, signal, began),
+    ).finally(() => inFlight.delete(key));
     inFlight.set(key, started);
     return started;
   }
 
   return {
     refresh,
+    refreshUnmoved: (captured, signal) =>
+      attempt(captured, () => readUnmoved(captured, signal)),
     settle,
     async refreshPending(partition, { limit, signal }) {
       const results: RefreshPass[number][] = [];

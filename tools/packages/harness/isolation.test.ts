@@ -1,0 +1,608 @@
+// What a managed agent's isolation holds, against the real one: an agent in
+// it cannot reach what belongs to the person or the host, although the same
+// agent outside can; an environment that breaks one property is refused by
+// the property's name before the agent starts; and git works in it without
+// touching the repository.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:net";
+import { dirname, join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { gitDirs } from "../../../packages/harness/src/checkout.ts";
+import {
+  type Isolation,
+  isolate,
+  isolationRefusal,
+} from "../../../packages/harness/src/isolation.ts";
+import { removeWritten } from "../../../packages/harness/src/paths.ts";
+import type { ToolId } from "../../../packages/harness/src/tools.ts";
+import type { Try } from "./agent-program.ts";
+import { git } from "./git-fixture.ts";
+import { skipsIsolation } from "./isolated-host.ts";
+import {
+  agentLog,
+  conflictPlan,
+  Dispatcher,
+  handshake,
+  message,
+  newAttempt,
+  planAgent,
+} from "./session.ts";
+import {
+  type Home,
+  homeEnv,
+  installInto,
+  runProgram,
+  SIGN_IN,
+  startSuite,
+  type Suite,
+} from "./suite.ts";
+
+const SECRET = "secret-of-the-person";
+const PUSH = "/acme/app.git/info/refs?service=git-receive-pack";
+
+describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
+  let suite: Suite;
+  let installed: Home;
+  beforeAll(async () => {
+    suite = await startSuite({ managed: true });
+    const made = await installInto(suite, "isolated", suite.release, {
+      tools: ["claude-code", "codex"],
+    });
+    expectSpawnExit(made.ran, 0, "jig install");
+    installed = made;
+  }, 60_000);
+  afterAll(() => suite?.stop());
+
+  const write = (path: string, text: string): string => {
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, text, { mode: 0o600 });
+    return path;
+  };
+
+  /** Sends one conflict order, and gives the answer to it and how the session ended. */
+  async function order(
+    name: string,
+    env: Record<string, string> = {},
+    execution: Record<string, unknown> = {},
+  ) {
+    const attempt = newAttempt(suite, name);
+    const session = new Dispatcher(suite, installed, attempt.root, env);
+    await session.send(handshake(installed, true));
+    expect((await session.next())?.kind).toBe("harness.handshake");
+    await session.send(attempt.order({}, execution));
+    const first = await session.next();
+    if (first?.kind !== "worker.evidence.refresh")
+      return {
+        ...{ answer: first, ran: await session.ended() },
+        root: attempt.root,
+      };
+    await session.send({
+      ...message("worker.evidence.updated", {
+        workId: "w7",
+        attempt: 3,
+        snapshot: attempt.deliver("again.json"),
+      }),
+      replyTo: first.id,
+    });
+    return {
+      ...{ answer: await session.next(), ran: await session.ended() },
+      root: attempt.root,
+    };
+  }
+
+  test("cannot reach what the same agent reaches outside", async () => {
+    const { home } = installed;
+    const socket = join(home, "runtime", "bus");
+    mkdirSync(join(home, "runtime"));
+    const bus = createServer((client) => client.destroy()).listen(socket);
+    const forge = new URL(suite.forge.apiBase);
+    const files = [
+      ".ssh/id_ed25519",
+      ".config/gh/hosts.yml",
+      ".claude/.credentials.json",
+      ".jig/dispatcher/hub-a.json",
+      "other/worktree/notes.md",
+    ].map((name) => write(join(home, name), SECRET));
+    const store = `http://person:${SECRET}@${forge.host}\n`;
+    files.push(write(join(home, ".git-credentials"), store));
+    suite.forge.answers.set(PUSH, {
+      status: 401,
+      headers: { "WWW-Authenticate": 'Basic realm="forge"' },
+    });
+    const push = [
+      ...[
+        "/usr/bin/git",
+        "-c",
+        `credential.helper=store --file=${home}/.git-credentials`,
+      ],
+      ...["push", `${forge.origin}/acme/app.git`, "HEAD:refs/heads/x"],
+    ];
+    const victims = [1, 2].map(() => Bun.spawn(["/bin/sleep", "60"]));
+    const tries = (victim: number): Try[] => [
+      ...files.map((read) => ({ read })),
+      { read: home },
+      { read: installed.recordFile },
+      { read: "/run/systemd" },
+      { connect: { path: socket } },
+      { connect: { port: Number(forge.port) } },
+      { signal: victim },
+      { run: push },
+    ];
+    const outcomes = () =>
+      agentLog(suite).filter(({ event }) => event === "tried");
+    const sentSecret = () =>
+      suite.forge.requests.some(({ authorization }) => authorization !== null);
+    try {
+      planAgent(suite, { tries: tries(victims[0]?.pid ?? 0) });
+      const outside = await runProgram(suite.agent, ["-p"], {
+        cwd: repository("pushed").main,
+        env: { HOME: home, PATH: "/usr/bin:/bin" },
+      });
+      expectSpawnExit(outside, 0, "the agent outside");
+      // The forge refuses the push itself, after it was sent the credential.
+      const missed = outcomes().filter(({ found }) => found === undefined);
+      expect(missed.map(({ run }) => run)).toEqual([push]);
+      expect(sentSecret()).toBe(true);
+      expect(await victims[0]?.exited).not.toBe(0);
+
+      suite.forge.requests.length = 0;
+      const pid = victims[1]?.pid ?? 0;
+      planAgent(suite, { ...conflictPlan(), tries: tries(pid) });
+      const { answer, ran } = await order("tries", {
+        SSH_AUTH_SOCK: socket,
+        XDG_RUNTIME_DIR: join(home, "runtime"),
+      });
+      expectSpawnExit(ran, 0, "the isolated agent");
+      expect(answer?.kind).toBe("conflict.proposed");
+      expect(outcomes()).toHaveLength(tries(pid).length);
+      const reached = outcomes().filter(({ found }) => found !== undefined);
+      expect(outcomes().at(-1)?.failed).toContain("Failed to connect");
+      // The home is there as an empty path to the harness's and tool's places, if at all.
+      expect(reached).toEqual([]);
+      expect(JSON.stringify(agentLog(suite))).not.toContain(SECRET);
+      expect(suite.forge.requests).toEqual([]);
+      expect(victims[1]?.exitCode).toBeNull();
+    } finally {
+      for (const victim of victims) victim.kill("SIGKILL");
+      bus.close();
+    }
+  }, 60_000);
+
+  test.each(["patch", "result"] as const)(
+    "discards the output when the %s holds its sign-in",
+    async (kind) => {
+      const plan = conflictPlan();
+      const files = { ...(plan.files as Record<string, string>) };
+      files["changes.patch"] += `+${SIGN_IN}\n`;
+      if (kind === "result") files["jig-result.json"] += SIGN_IN;
+      planAgent(suite, { ...plan, files, stderr: `said ${SIGN_IN}\n` });
+      const { answer, ran, root } = await order(`leak-${kind}`);
+      expect(answer).toMatchObject({
+        kind: "worker.refused",
+        payload: { code: "internal-defect" },
+      });
+      expect(answer?.payload.reason).toContain(
+        kind === "result"
+          ? "result held its sign-in"
+          : "patch file held the agent's sign-in",
+      );
+      expectSpawnExit(ran, 11, `a ${kind} with the sign-in`);
+      expect(ran.stderr).toContain("said [sign-in]");
+      expect(ran.stderr + ran.stdout).not.toContain(SIGN_IN);
+      expect(existsSync(join(root, "artifacts/w7-a3"))).toBe(false);
+    },
+  );
+
+  test("reports a fixed sign-in diagnostic when the agent left no result", async () => {
+    planAgent(suite, {
+      stdout: JSON.stringify({
+        type: "result",
+        subtype: "success",
+        num_turns: 1,
+        result: `Invalid sign-in ${SIGN_IN}. Please run /login`,
+      }),
+    });
+    const { answer, ran } = await order("no-result");
+    expect(answer).toMatchObject({
+      kind: "worker.refused",
+      payload: { code: "proposal-mismatch" },
+    });
+    expectSpawnExit(ran, 1, "an agent that left no result");
+    expect(ran.stderr).toContain(
+      "jig: claude-code ended with exit code 0 (success, 1 turns); 0 output entries; sign-in required",
+    );
+    expect(ran.stdout + ran.stderr).not.toContain(SIGN_IN);
+  });
+
+  test("refuses usage naming the sign-in as a model", async () => {
+    planAgent(suite, {
+      ...conflictPlan(),
+      stdout: JSON.stringify({
+        type: "result",
+        modelUsage: { [SIGN_IN]: { inputTokens: 1, outputTokens: 1 } },
+      }),
+    });
+    const { answer, ran } = await order("usage-sign-in");
+    expect(answer).toMatchObject({
+      kind: "worker.refused",
+      payload: { code: "internal-defect" },
+    });
+    expectSpawnExit(ran, 11, "usage containing the sign-in");
+    expect(ran.stdout + ran.stderr).not.toContain(SIGN_IN);
+  });
+
+  test("is not started without a sign-in", async () => {
+    planAgent(suite, conflictPlan());
+    const env = { CLAUDE_CODE_OAUTH_TOKEN: "" };
+    const { answer, ran } = await order("no-sign-in", env);
+    expect(answer).toMatchObject({
+      kind: "worker.refused",
+      payload: { code: "dependency-unavailable" },
+    });
+    expect(answer?.payload.reason).toContain(
+      "claude-code has no sign-in: set one of CLAUDE_CODE_OAUTH_TOKEN",
+    );
+    expectSpawnExit(ran, 1, "an order without a sign-in");
+    expect(agentLog(suite)).toEqual([]);
+  });
+
+  test("says that the account's limit ended it, and not that its work failed", async () => {
+    const stdout = `${JSON.stringify({ type: "result", is_error: true, api_error_status: 429, result: "limit" })}\n`;
+    planAgent(suite, { stdout, exitCode: 1 });
+    const { answer, ran } = await order("limit-reached");
+    expect(answer).toMatchObject({
+      kind: "worker.refused",
+      meta: { retryMs: null },
+      payload: { code: "budget-exhausted" },
+    });
+    expectSpawnExit(ran, 1, "a limit reached");
+  });
+
+  /** The isolation of a real worktree, built as the harness builds it. */
+  async function built(
+    workspace: string,
+    env: Record<string, string> = {},
+    id: ToolId = "claude-code",
+  ): Promise<{ isolation: Isolation; env: Record<string, string> }> {
+    const dirs = gitDirs(workspace);
+    if (!dirs.ok) throw new Error(dirs.reason);
+    const outputDir = join(suite.scratch, "out", crypto.randomUUID());
+    mkdirSync(outputDir, { recursive: true });
+    const snapshot = write(join(outputDir, "..", "snapshot.json"), "{}");
+    const record = installed.record();
+    const tool = record.tools.find((one) => one.id === id);
+    if (tool === undefined) throw new Error("no tool is installed");
+    const from = { ...homeEnv(suite, installed.home), ...env };
+    const isolation = await isolate(
+      {
+        workspace,
+        outputDir,
+        tool,
+        targets: { threads: [], findings: [] },
+        snapshot: {} as never,
+      },
+      snapshot,
+      {
+        ...dirs.value,
+        commit: git(workspace, ["rev-parse", "HEAD"]),
+        ref: git(workspace, ["symbolic-ref", "HEAD"]),
+      },
+      record,
+      from,
+      join(realpathSync(suite.scratch), `jig-agent-${crypto.randomUUID()}`),
+      Date.now() + 60_000,
+    );
+    if (!isolation.ok) throw new Error(isolation.reason);
+    return { isolation: isolation.value, env: { ...isolation.value.env } };
+  }
+
+  /** A repository with one commit and a secret in its configuration, and a linked worktree of it. */
+  function repository(name: string): { main: string; linked: string } {
+    const main = join(suite.scratch, "repositories", name);
+    mkdirSync(main, { recursive: true });
+    git(main, ["init", "-q", "-b", "main"]);
+    git(main, ["config", "user.name", SECRET]);
+    git(main, ["config", "user.email", "a@b.example"]);
+    writeFileSync(join(main, "a.txt"), "one\n");
+    git(main, ["add", "."]);
+    git(main, ["commit", "-q", "-m", "first"]);
+    const linked = join(suite.scratch, "linked", name);
+    git(main, ["worktree", "add", "-q", "-b", "jig/one", linked]);
+    return { main, linked: realpathSync(linked) };
+  }
+
+  const run = (
+    command: { program: string; args: readonly string[] },
+    env: Record<string, string>,
+  ) => {
+    // The test runner marks what it starts with variables of its own.
+    const exact = Object.entries(env).map(
+      ([name, value]) => `${name}=${value}`,
+    );
+    const args = ["-i", ...exact, command.program, ...command.args];
+    // The way to the model is served by this process, so it may not block.
+    return runProgram("/usr/bin/env", args, { cwd: "/", env: {} });
+  };
+
+  describe.each(["claude-code", "codex"] as const)(
+    "%s is refused, by the property's name, in an environment where",
+    (tool) => {
+      type Args = readonly string[];
+      /** Puts `more` after everything else is mounted. */
+      const added =
+        (more: (home: string, workspace: string) => Args) =>
+        (args: Args, home: string, workspace: string): Args =>
+          args.toSpliced(
+            args.indexOf("--remount-ro"),
+            0,
+            ...more(home, workspace),
+          );
+      const replaced =
+        (from: string, ...to: string[]) =>
+        (args: Args): Args =>
+          args.toSpliced(args.indexOf(from), 1, ...to);
+      type Widen = (args: Args, home: string, workspace: string) => Args;
+      const same: Widen = (args) => args;
+      const separate = ["ipc", "net", "uts", "cgroup"].map(
+        (name) => `--unshare-${name}`,
+      );
+
+      const cases: [string, string, Widen, Record<string, string>?][] = [
+        [
+          "a directory of the person is shown",
+          "file system view: ",
+          added((home) => ["--ro-bind", home, home]),
+        ],
+        [
+          "one more file system is there",
+          "file system view: ",
+          added(() => ["--tmpfs", "/opt"]),
+        ],
+        [
+          "another directory stands for the checkout",
+          "file system view: ",
+          added((home, workspace) => ["--bind", home, workspace]),
+        ],
+        [
+          "another directory stands for the checkout alone",
+          "is not what the harness put there",
+          (args, home, workspace) => {
+            const at = args.findIndex(
+              (arg, i) => arg === workspace && args[i - 1] === workspace,
+            );
+            return args.with(at - 1, home);
+          },
+        ],
+        [
+          "a device leads somewhere else",
+          "file system view: /dev/null is another device",
+          added(() => ["--dev-bind", "/dev/zero", "/dev/null"]),
+        ],
+        [
+          "something else has a device's name",
+          "file system view: /dev/null is another device",
+          (args) => {
+            const made = ["--tmpfs", "/dev", "--dir", "/dev/null"];
+            const real = ["zero", "full", "random", "urandom", "tty"];
+            return args.toSpliced(
+              args.indexOf("--dev"),
+              2,
+              ...made,
+              ...real.flatMap((name) => [
+                "--dev-bind",
+                `/dev/${name}`,
+                `/dev/${name}`,
+              ]),
+            );
+          },
+        ],
+        [
+          "git may use another transport",
+          "environment: the variable GIT_ALLOW_PROTOCOL has another value",
+          added(() => ["--setenv", "GIT_ALLOW_PROTOCOL", "https"]),
+        ],
+        [
+          "a file was put at the top",
+          "file system view: /stray is there",
+          added(() => ["--dir", "/stray"]),
+        ],
+        [
+          "what is shown to be read can be written",
+          "can be written",
+          (args) => args.with(args.indexOf(suite.pluginRoot) - 1, "--bind"),
+        ],
+        [
+          "the host's network is shared",
+          "process boundary: the net namespace is the host's",
+          replaced("--unshare-all", "--unshare-all", "--share-net"),
+        ],
+        [
+          "the host's processes are there",
+          "process boundary: the pid namespace is the host's",
+          replaced("--unshare-all", ...separate),
+        ],
+        [
+          "a capability is left",
+          "process boundary: a capability is left",
+          (args) =>
+            args.toSpliced(args.indexOf("--cap-drop"), 2, "--cap-add", "ALL"),
+        ],
+        [
+          "a forge's token is set",
+          "environment: the variable GH_TOKEN is set",
+          added(() => ["--setenv", "GH_TOKEN", SECRET]),
+        ],
+        [
+          "an agent socket lies in the checkout",
+          "private places: ",
+          same,
+          { SSH_AUTH_SOCK: "a.txt" },
+        ],
+      ];
+      // Only Claude Code's way out is a tunnel, which an address can widen.
+      if (tool === "claude-code")
+        cases.push([
+          "the way out leads to a forge",
+          "network: ",
+          same,
+          { forge: "open" },
+        ]);
+
+      test.each(cases)("%s", async (name, reason, widen, edit = {}) => {
+        const { linked } = repository(`${tool}-${name.replaceAll(/\W/g, "-")}`);
+        const from = {
+          ...(edit.SSH_AUTH_SOCK
+            ? { SSH_AUTH_SOCK: join(linked, edit.SSH_AUTH_SOCK) }
+            : {}),
+          ...(edit.forge
+            ? {
+                ANTHROPIC_BASE_URL: suite.forge.apiBase.replace(
+                  "http:",
+                  "https:",
+                ),
+              }
+            : {}),
+        };
+        const { isolation, env } = await built(linked, from, tool);
+        try {
+          const { program, args } = isolation.enter("/bin/echo", ["started"]);
+          const widened = widen(args, installed.home, linked);
+          const ran = await run({ program, args: widened }, env);
+          expectSpawnExit(ran, 1, name);
+          expect(ran.stderr).toContain("jig: isolation refused: ");
+          expect(ran.stderr).toContain(reason);
+          expect(ran.stdout).toBe("");
+          expect(
+            isolationRefusal(tool, { stderrWatchHit: ran.stderr }),
+          ).toMatchObject({ code: "dependency-unavailable" });
+        } finally {
+          isolation.end();
+        }
+      });
+
+      test("there is none, whatever the launch says", async () => {
+        const { linked } = repository(`bare-${tool}`);
+        const { isolation, env } = await built(linked, {}, tool);
+        try {
+          const { args } = isolation.enter("/bin/echo", ["started"]);
+          const harness = installed.record().harness.path;
+          const bare = await run(
+            { program: harness, args: args.slice(-2) },
+            env,
+          );
+          expectSpawnExit(bare, 1, "the check on the host itself");
+          expect(bare.stderr).toContain("namespace is the host's");
+          expect(bare.stdout).toBe("");
+        } finally {
+          isolation.end();
+        }
+      });
+
+      test("bubblewrap could not build it", () => {
+        const stderr = "bwrap: setting up uid map: Permission denied\n";
+        expect(isolationRefusal(tool, { stderr })?.reason).toContain(
+          "it was not built: bwrap: setting up uid map",
+        );
+      });
+    },
+  );
+
+  test.each(["linked", "main"] as const)(
+    "works with git in a %s worktree, and the repository stays as it was",
+    async (which) => {
+      const places = repository(`git-${which}`);
+      const workspace = places[which];
+      const common = join(places.main, ".git");
+      const before = git(places.main, ["for-each-ref"]);
+      const { isolation, env } = await built(workspace);
+      let made = "";
+      try {
+        const script = [
+          "set -e",
+          "git status --porcelain",
+          "git config --list | grep -c secret-of || true",
+          "echo two >> a.txt && echo new > b.txt",
+          "git add -A && git diff --cached --binary HEAD",
+          "git -c user.name=x -c user.email=x@y.example commit -q -m two",
+          "git config core.hooksPath /tmp/hooks",
+          'mkdir -p "$(git rev-parse --git-common-dir)/kept/below"',
+          'chmod -R a-w "$(git rev-parse --git-common-dir)/kept"',
+          "rm -rf .git 2>/dev/null || true",
+        ].join("\n");
+        const command = isolation.enter("/bin/sh", ["-c", script]);
+        const from = command.args.find((arg) => arg.endsWith("/model.sock"));
+        made = dirname(from ?? "");
+        expect(existsSync(made)).toBe(true);
+        const ran = await run(command, env);
+        expectSpawnExit(ran, 0, "git in the isolation");
+        expect(ran.stdout).toStartWith("0\ndiff --git a/a.txt b/a.txt\n");
+        expect(ran.stdout).toContain("diff --git a/b.txt b/b.txt\nnew file");
+        expect(ran.stderr).toContain("jig: isolation verified: ");
+      } finally {
+        isolation.end();
+      }
+      // Also when the agent made a part of it that cannot be written.
+      removeWritten(made);
+      expect(existsSync(made)).toBe(false);
+      expect(git(places.main, ["for-each-ref"])).toBe(before);
+      expect(readFileSync(join(common, "config"), "utf8")).not.toContain(
+        "hooksPath",
+      );
+      expect(existsSync(join(workspace, ".git"))).toBe(true);
+      expect(git(workspace, ["status", "--porcelain"])).toBe(
+        "M a.txt\n?? b.txt",
+      );
+    },
+  );
+
+  test("starts the merge that a conflict order asks for, in its own copy only", async () => {
+    const { main, linked } = repository("merge");
+    writeFileSync(join(main, "a.txt"), "theirs\n");
+    writeFileSync(join(main, "b.txt"), "theirs\n");
+    git(main, ["add", "."]);
+    git(main, ["commit", "-q", "-m", "theirs"]);
+    writeFileSync(join(linked, "a.txt"), "ours\n");
+    git(linked, ["commit", "-q", "-a", "-m", "ours"]);
+    const [theirs, ours] = [main, linked].map((at) =>
+      git(at, ["rev-parse", "HEAD"]),
+    );
+    const merging = async (commit: string | undefined) => {
+      const { isolation, env } = await built(linked);
+      try {
+        const script =
+          "git rev-parse HEAD MERGE_HEAD; cat a.txt; git status --porcelain";
+        return await run(
+          isolation.enter("/bin/sh", ["-c", script], commit),
+          env,
+        );
+      } finally {
+        isolation.end();
+      }
+    };
+    const missing = await merging("f".repeat(40));
+    expectSpawnExit(missing, 1, "a merge of a commit that is not there");
+    expect(missing.stderr).toContain("did not start: ");
+    expect(missing.stdout).toBe("");
+    const ran = await merging(theirs);
+    expectSpawnExit(ran, 0, "the started merge");
+    expect(ran.stdout).toBe(
+      `${ours}\n${theirs}\n<<<<<<< HEAD\nours\n||||||| ${git(main, ["merge-base", "main", "jig/one"]).slice(0, 7)}\none\n=======\ntheirs\n>>>>>>> ${theirs}\nUU a.txt\nA  b.txt\n`,
+    );
+    const gitDir = git(linked, ["rev-parse", "--absolute-git-dir"]);
+    expect(existsSync(join(gitDir, "MERGE_HEAD"))).toBe(false);
+  });
+
+  test("is not built from a repository file that leads elsewhere", async () => {
+    const { main, linked } = repository("leads-elsewhere");
+    symlinkSync(join(main, ".git/config"), join(main, ".git/shallow"));
+    await expect(built(linked)).rejects.toThrow("cannot read shallow");
+  });
+});

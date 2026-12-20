@@ -4,10 +4,7 @@
  * the collector's runtime modules.
  */
 import { ExitError } from "../../../../plugin/shared/cli.ts";
-import {
-  pathValue,
-  USAGE_EXIT,
-} from "../../../../plugin/shared/command-line.ts";
+import { pathValue, USAGE_EXIT } from "../shared/command-line.ts";
 import {
   argument,
   choice,
@@ -132,41 +129,13 @@ const receipts = command(
   },
 );
 
-const status = command(
-  "status",
-  object({
-    action: constant("status"),
-    json: option("--json", {
-      description: message`Print the status as JSON.`,
-    }),
-  }),
-  {
-    brief: message`Say whether the daily job is installed, its last run and its next.`,
-    hidden: true,
-  },
-);
-
-const doctor = command(
-  "doctor",
-  object({
-    action: constant("doctor"),
-    json: option("--json", {
-      description: message`Print the checks as JSON.`,
-    }),
-  }),
-  {
-    brief: message`Check the machine file, the fixture registry, the state, the job and the last run.`,
-    hidden: true,
-  },
-);
-
 /**
- * `jig gc`: a report by default. Its `install`, `receipts`, `status` and
- * `doctor` subcommands are hidden from help.
+ * `jig gc`: a report by default. Its `install` and `receipts` subcommands are
+ * hidden from help.
  */
 export const gcCommand = command(
   "gc",
-  withDefault(or(installation, receipts, status, doctor, collection), {
+  withDefault(or(installation, receipts, collection), {
     action: "collect",
     mode: undefined,
     repository: undefined,

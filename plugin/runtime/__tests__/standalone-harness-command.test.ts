@@ -66,6 +66,7 @@ describe("the command line", () => {
       ["a.b", "c.d", "e.f"],
       ["run", "--", "--harness"],
     ],
+    ["the wrapper with no arguments", ["--"], [], []],
     ["a line of harness arguments alone", ["--", "run"], [], ["run"]],
     [
       "a line whose separator Bun kept",
@@ -265,6 +266,7 @@ printf '{"kind":"error","v":1,"id":"e","payload":{"code":"${code}","reason":"why
         "shared/agent-harness/port.ts",
         "shared/jig-home.ts",
         "shared/outcome.ts",
+        "shared/skill-plugin-root.ts",
         "shared/shapes.ts",
       ];
       for (const file of files) {

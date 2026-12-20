@@ -5,7 +5,6 @@ import { HubActions } from "../hub-actions.ts";
 import { InboxView } from "../inbox-view.ts";
 import { ViewerError, ViewerRefusal } from "../protocol.ts";
 import { WorkActions } from "../work-actions.ts";
-import { WorkList } from "../work-list.ts";
 import { NOW, scope, snapshot } from "./fixtures.ts";
 import {
   done,
@@ -93,7 +92,9 @@ test("a question needs an explicit choice, a preview and a confirmation", async 
   expect(github.writes).toEqual([]);
   press(view.detail, "Send as Person");
   await until(() => !!view.detail.textContent?.includes("Accepted by GitHub"));
-  expect(view.detail.textContent).toContain("has not reported what it did");
+  expect(view.detail.textContent).toContain(
+    "Waiting for the station to report",
+  );
   expect(github.writes).toHaveLength(1);
 });
 
@@ -183,9 +184,11 @@ test("an answered question that leaves the Inbox is not shown as acted on", asyn
   const { view: seen } = fixture.state;
   if (seen) fixture.set({ view: { ...seen, inbox: new Map() } });
   refresh();
-  expect(view.root.textContent).toContain("Answered here · 1");
+  expect(view.root.textContent).toContain("Recent outcomes · 1");
   expect(view.detail.textContent).toContain("no longer lists this question");
-  expect(view.detail.textContent).toContain("has not reported what it did");
+  expect(view.detail.textContent).toContain(
+    "Waiting for the station to report",
+  );
 });
 
 test("a question asked again needs an answer after the first was sent", async () => {
@@ -207,7 +210,7 @@ test("a question asked again needs an answer after the first was sent", async ()
   fixture.set({ view: { ...seen, inbox: new Map([["inb-8", again]]) } });
   refresh();
   expect(view.root.textContent).toContain("Needs your answer · 1");
-  expect(view.root.textContent).not.toContain("Answered here");
+  expect(view.root.textContent).toContain("Recent outcomes · 0");
   expect(view.detail.textContent).not.toContain("Accepted by GitHub");
   choose("no");
   expect(find(view.detail, "Preview answer")?.disabled).toBe(false);
@@ -245,7 +248,7 @@ test("focus stays in the panel when its button is replaced by a disabled one", a
   expect(view.detail.contains(document.activeElement)).toBe(true);
 });
 
-test("Work offers dispatch on a ready issue and names what blocks another", async () => {
+test("Work offers dispatch beside a ready issue and names what blocks another", async () => {
   const fixture = await writesFixture();
   const blocked = {
     ...issue,
@@ -254,30 +257,18 @@ test("Work offers dispatch on a ready issue and names what blocks another", asyn
     blockedBy: [{ ...issue.issueRef, issueId: "I_7", issueKey: "7" }],
   } as typeof issue;
   fixture.rows(done, issue, blocked);
-  fixture.viewer.list = async () => ({
-    ...scope,
-    items: [issue, blocked],
-    page: snapshot.page,
-  });
-  const list = new WorkList(fixture.viewer, "work", () => undefined);
-  try {
-    await until(() => !!list.root.textContent?.includes("Blocked by 7."));
-    const open = [...list.root.querySelectorAll("a")].filter(
-      ({ textContent }) => textContent === "Dispatch",
-    );
-    expect(open.map((item) => item.getAttribute("href"))).toEqual(["#work/w5"]);
-    expect(find(list.root, "Dispatch")?.disabled).toBe(true);
-  } finally {
-    list.dispose();
-  }
   const actions = new WorkActions(fixture.viewer, fixture.writes);
   actions.update(fixture.state, blocked);
   expect(find(actions.root, "Dispatch")?.disabled).toBe(true);
+  expect(actions.root.textContent).toContain("Blocked by 7.");
   actions.update(fixture.state, issue);
   press(actions.root, "Dispatch");
   await until(() => !!find(actions.root, "Send as Person"));
+  expect(actions.root.textContent).toContain("Confirm what is sent");
+  expect(find(actions.root, "Cancel")).toBeDefined();
   press(actions.root, "Send as Person");
   await until(() => !!actions.root.textContent?.includes("has the assignment"));
+  expect(actions.root.textContent).not.toContain("Decision receipt");
   // Assigned and then unassigned: the old success no longer holds.
   fixture.rows(done, { ...issue, assignee: "factory" });
   actions.update(fixture.state, issue);
@@ -420,7 +411,7 @@ test("a lost Hub request keeps its key and never asks twice", async () => {
 });
 
 test.each(["hold", "stop"])(
-  "a %s says that it leaves running work alone, before and after it is recorded",
+  "a %s says when it reaches a running attempt, before and after it is recorded",
   async (verb) => {
     const fixture = await writesFixture();
     Object.defineProperty(fixture.viewer, "change", {
@@ -439,7 +430,7 @@ test.each(["hold", "stop"])(
     if (!select || !reason) throw new Error("Request form unavailable");
     select.value = verb;
     select.dispatchEvent(new window.Event("change") as unknown as Event);
-    const running = "does not interrupt work that is already running";
+    const running = "goes on until its host renews its lease or the lease ends";
     expect(actions.root.querySelector("form")?.textContent).toContain(running);
     reason.value = "Wrong approach";
     submit(actions.root);

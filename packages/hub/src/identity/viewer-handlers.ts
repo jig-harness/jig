@@ -29,7 +29,7 @@ const TOKEN_OPERATIONS = [
   "viewer.token.revoke",
 ] as const;
 
-function sessionOf({ principal }: HubRequest): ViewerSession {
+export function sessionOf({ principal }: HubRequest): ViewerSession {
   const session = "session" in principal ? principal.session : undefined;
   if (!session) throw new RequestRefusal("unauthorized");
   return session;
@@ -51,8 +51,8 @@ function tokenActor({ access, authenticatedAtMs }: ViewerSession): TokenActor {
 export function viewerHandlers(
   context: IdentityContext,
   { tokens }: ViewerSessions,
-): Pick<HubHandlers, "feed" | "auth"> {
-  const { hub, instance, now } = context;
+): Required<Pick<HubHandlers, "feed" | "auth">> {
+  const { hub, instance, now, githubPickupLabel } = context;
 
   const serveHello: HubHandler = (request) => {
     const { access, csrfToken } = sessionOf(request);
@@ -66,6 +66,12 @@ export function viewerHandlers(
       manifestDigest: `sha256:${instance.manifestDigest}`,
       serverTimeMs: now(),
       ...(csrfToken ? { csrfToken } : {}),
+      ...(githubPickupLabel &&
+      access.audience === "browser" &&
+      access.principalKind === "human" &&
+      access.capabilities.includes("work.operate")
+        ? { githubPickupLabel }
+        : {}),
     });
   };
 

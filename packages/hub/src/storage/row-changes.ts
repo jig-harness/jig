@@ -1,6 +1,11 @@
 import type { Database } from "bun:sqlite";
 import { HubStorageError } from "./connection.ts";
-import { canonicalJson, parseStoredJson } from "./records.ts";
+import {
+  canonicalJson,
+  OPEN_EFFECT,
+  parseStoredJson,
+  revokedEvidence,
+} from "./records.ts";
 
 // Version 1 of the SQLite redo format covers the durable tables written by
 // these storage operations. It contains values and prior rows, never SQL.
@@ -22,6 +27,15 @@ const tables = [
   "invalidation",
   "work_input",
   "observation",
+  "token_line",
+  "applied_bundle",
+  "learning_signal",
+  "charge",
+  "period_summary",
+  "trimmed_evidence",
+  "measurement_progress",
+  "measurement_erasure",
+  "erased_tracker_event",
   "source_item",
   "item_edge",
   "item_facet",
@@ -33,7 +47,12 @@ const tables = [
   "replay",
   "spent_admission",
   "effect_evidence",
+  "merge_wish",
 ] as const;
+
+/** How many columns a later schema version added at the end of a table. An entry
+ * from before it has rows without them, which read as null. */
+const added: Readonly<Record<string, number>> = { observation: 1, charge: 1 };
 
 type Cell = string | number | null;
 
@@ -41,6 +60,16 @@ interface RowChange {
   readonly table_name: string;
   readonly before_row: string | null;
   readonly after_row: string | null;
+}
+
+/** A stored row by column name. */
+export type StoredCells = Readonly<Record<string, Cell>>;
+
+/** One row a decision wrote, as it was before and after. */
+export interface RowWrite {
+  readonly table: string;
+  readonly before: StoredCells | null;
+  readonly after: StoredCells | null;
 }
 
 interface Column {
@@ -77,6 +106,20 @@ function row(value: string | null, columns: readonly Column[]): Cell[] | null {
   return parsed;
 }
 
+/** A recorded row with a null for each column that its table got later. */
+function widened(
+  table: string,
+  value: string | null,
+  columns: readonly Column[],
+): string | null {
+  const cells = value === null ? undefined : parseStoredJson(value);
+  if (value === null || !Array.isArray(cells)) return value;
+  const missing = columns.length - cells.length;
+  return missing > 0 && missing === added[table]
+    ? `${value.slice(0, -1)}${",null".repeat(missing)}]`
+    : value;
+}
+
 function isRowChange(value: unknown): value is RowChange {
   if (typeof value !== "object" || value === null) return false;
   const change = value as Record<string, unknown>;
@@ -100,16 +143,59 @@ export function recoveryRows(sqlite: Database) {
     ]),
   );
 
+  const revokedHolder = sqlite.query<unknown, Cell[]>(
+    `SELECT 1 FROM attempt AS a JOIN access_revision AS g
+      ON g.p='directory' AND g.subject=a.host_id AND g.enabled=0
+      WHERE a.p='work' AND a.work_id=? AND a.attempt_no=?`,
+  );
+
+  /** The one write of a directory entry to another partition: a revocation
+   * escalates an open effect of a revoked host and changes nothing else. */
+  function escalates(
+    columns: readonly Column[],
+    before: Cell[] | null,
+    after: Cell[] | null,
+  ): boolean {
+    if (!before || !after) return false;
+    const old = Object.fromEntries(
+      columns.map(({ name }, at) => [name, before[at] ?? null]),
+    );
+    const { p, status, evidence, work_id, attempt_no } = old;
+    if (
+      p !== "work" ||
+      !OPEN_EFFECT.some((open) => open === status) ||
+      typeof evidence !== "string" ||
+      !revokedHolder.get(work_id ?? null, attempt_no ?? null)
+    )
+      return false;
+    const escalated: StoredCells = {
+      ...old,
+      status: "escalated",
+      evidence: revokedEvidence(evidence),
+    };
+    return columns.every(({ name }, at) => after[at] === escalated[name]);
+  }
+
   /** Check a change against the one partition and row its entry may touch. */
   function decode(partition: string, change: RowChange) {
-    const columns = schemas.get(change.table_name);
+    const { table_name: table } = change;
+    const columns = schemas.get(table);
     if (!columns?.some(({ pk }) => pk > 0n)) invalidChange();
-    const before = row(change.before_row, columns);
-    const after = row(change.after_row, columns);
+    const beforeRow = widened(table, change.before_row, columns);
+    const afterRow = widened(table, change.after_row, columns);
+    const before = row(beforeRow, columns);
+    const after = row(afterRow, columns);
     const image = before ?? after;
     if (image === null) invalidChange();
     const scope = columns.findIndex(({ name }) => name === "p");
-    if (scope === -1 ? partition !== "work" : image[scope] !== partition)
+    if (
+      (scope === -1 ? partition !== "work" : image[scope] !== partition) &&
+      !(
+        partition === "directory" &&
+        change.table_name === "effect" &&
+        escalates(columns, before, after)
+      )
+    )
       invalidChange();
     const key = columns.flatMap(({ name, pk }, i) => {
       if (pk === 0n) return [];
@@ -122,19 +208,19 @@ export function recoveryRows(sqlite: Database) {
         invalidChange();
       return [{ name, value }];
     });
-    return { columns, before, after, key };
+    return { columns, beforeRow, afterRow, before, after, key };
   }
 
   function apply(partition: string, change: RowChange) {
-    const { columns, before, after, key } = decode(partition, change);
+    const decoded = decode(partition, change);
+    const { columns, beforeRow, afterRow, before, after, key } = decoded;
     const table = quote(change.table_name);
     const where = key.map(({ name }) => `${quote(name)}=?`).join(" AND ");
     const args = key.map(({ value }) => value);
     const select = sqlite.query<{ body: string }, Cell[]>(
       `SELECT ${rowJson(columns)} AS body FROM ${table} WHERE ${where}`,
     );
-    if ((select.get(...args)?.body ?? null) !== change.before_row)
-      invalidChange();
+    if ((select.get(...args)?.body ?? null) !== beforeRow) invalidChange();
     if (after === null) {
       sqlite.run(`DELETE FROM ${table} WHERE ${where}`, args);
     } else if (before === null) {
@@ -149,24 +235,41 @@ export function recoveryRows(sqlite: Database) {
         ...args,
       ]);
     }
-    if ((select.get(...args)?.body ?? null) !== change.after_row)
+    if ((select.get(...args)?.body ?? null) !== afterRow) invalidChange();
+  }
+
+  function decodeAll(payload: Uint8Array): readonly RowChange[] {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(payload);
+    const changes = parseStoredJson(text);
+    if (
+      !Array.isArray(changes) ||
+      !changes.length ||
+      canonicalJson(changes) !== text ||
+      !changes.every(isRowChange)
+    )
       invalidChange();
+    return changes;
   }
 
   return {
     apply(partition: string, payload: Uint8Array) {
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(payload);
-      const changes = parseStoredJson(text);
-      if (
-        !Array.isArray(changes) ||
-        !changes.length ||
-        canonicalJson(changes) !== text
-      )
-        invalidChange();
-      for (const change of changes) {
-        if (!isRowChange(change)) invalidChange();
-        apply(partition, change);
-      }
+      for (const change of decodeAll(payload)) apply(partition, change);
+    },
+    /** The rows an entry of this partition writes. */
+    writes(partition: string, payload: Uint8Array): readonly RowWrite[] {
+      return decodeAll(payload).map((change) => {
+        const { columns, before, after } = decode(partition, change);
+        const named = (cells: Cell[] | null) =>
+          cells &&
+          Object.fromEntries(
+            columns.map(({ name }, at) => [name, cells[at] ?? null]),
+          );
+        return {
+          table: change.table_name,
+          before: named(before),
+          after: named(after),
+        };
+      });
     },
     capture() {
       sqlite.exec(

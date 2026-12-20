@@ -5,13 +5,8 @@ import {
   type RecoveryFailureCode,
   type RecoveryResult,
 } from "../recovery-log/port.ts";
-import {
-  openPostgresRecoveryCoordinator,
-  openPostgresRecoveryLog,
-} from "../recovery-log/postgres.ts";
 import type { HubStartupEvidence } from "../server/types.ts";
 import type { HubClock } from "../core/clock.ts";
-import type { BoundedLogger } from "../core/logger.ts";
 import type { ListenerStorageConfig } from "../storage/connection.ts";
 import {
   type HubRecoveryOptions,
@@ -20,18 +15,28 @@ import {
   type RecoveredHubStorage,
   rehearseRecovery,
 } from "../storage/index.ts";
-import { sameDatabase } from "../storage/origin.ts";
+import { inspectDatabase, sameDatabase } from "../storage/origin.ts";
 import { diagnose, type FailureContext } from "../storage/recover.ts";
+import type { RecoverySource } from "./config.ts";
 import { failureFields } from "./failure-fields.ts";
 import { Refusal, checked, primary } from "./failure.ts";
+import {
+  connect,
+  type Logger,
+  type RecoveryConnection,
+} from "./recovery-connection.ts";
 
 type Reason = HubRecoveryOptions["reason"];
 
 export interface RecoveryPorts {
   readonly log: HostedRecoveryLog;
   readonly coordinator: RecoveryCoordinatorPort;
+  /** Where the log is, when it is a file. */
+  readonly logPath?: string;
   /** Receives what stopped a recovery or its rehearsal, or paused the Hub. */
   readonly onFailure?: NonNullable<HubRecoveryOptions["onFailure"]>;
+  /** Runs after the rehearsal. What it refuses has changed nothing. */
+  readonly beforeFence?: () => Promise<void>;
 }
 
 function verified<T>(
@@ -106,7 +111,7 @@ function pinEvidence(
  * database that is ahead of, behind or different from the anchor never reaches
  * the listeners. */
 export async function recoverAuthority(
-  { log, coordinator, onFailure }: RecoveryPorts,
+  { log, coordinator, logPath, onFailure, beforeFence }: RecoveryPorts,
   storage: ListenerStorageConfig,
   clock: HubClock,
   reason: Reason,
@@ -120,9 +125,21 @@ export async function recoverAuthority(
     return verified(result);
   };
   const { databasePath, instance } = storage;
-  const expectedFence = reported(
-    await coordinator.readCoordinator(instance.instanceId),
-  );
+  const current = await coordinator.readCoordinator(instance.instanceId);
+  if (logPath && !current.ok && current.code === "unknown-head") {
+    report(current.code);
+    throw Refusal.foreignLog(logPath);
+  }
+  const expectedFence = reported(current);
+  // Only an older log lacks a fence under which this database was written.
+  if (
+    logPath &&
+    checked("storage-unavailable", () => inspectDatabase(databasePath)).progress
+      .fence > expectedFence.coordinatorFenceToken
+  ) {
+    report("local-ahead");
+    throw Refusal.olderLog(logPath);
+  }
   if (reason === "reconcile") {
     const recorded = reported(await coordinator.readRun(instance.instanceId));
     if (
@@ -143,15 +160,18 @@ export async function recoverAuthority(
     ...(onFailure ? { onFailure } : {}),
   };
   verified(await rehearseRecovery(storage, options));
+  await beforeFence?.();
   const authority = verified(await recoverHubStorage(storage, options));
   try {
-    const { schemaVersion, quarantineEndsAtMs, partitions } = checked(
-      "storage-unavailable",
-      () => {
-        using reader = openHubStorage(storage);
-        return reader.startupSnapshot();
-      },
-    );
+    const {
+      schemaVersion,
+      quarantineEndsAtMs,
+      authorityGeneration,
+      partitions,
+    } = checked("storage-unavailable", () => {
+      using reader = openHubStorage(storage);
+      return reader.startupSnapshot();
+    });
     const recovery = pinEvidence(
       authority,
       partitions,
@@ -164,7 +184,7 @@ export async function recoverAuthority(
     const last = { partition: "directory", seq: recovery.anchor.seq };
     reported(await log.recordRun(authority.fence, null), last);
     reported(await log.withCurrentFence(authority.fence, () => true), last);
-    return { authority, schemaVersion, recovery };
+    return { authority, authorityGeneration, schemaVersion, recovery };
   } catch (error) {
     authority[Symbol.dispose]();
     throw error;
@@ -191,13 +211,6 @@ export async function rehearseRestore(
   );
 }
 
-type Logger = Pick<BoundedLogger, "log">;
-
-const diagnostics = (logger: Logger) => ({
-  onDiagnostic: ({ kind }: { kind: "deadline" | "database-error" }) =>
-    logger.log({ level: "error", event: "hub.recovery", fields: { kind } }),
-});
-
 const failures =
   (logger: Logger) => (error: unknown, context?: FailureContext) =>
     logger.log({
@@ -206,53 +219,56 @@ const failures =
       fields: failureFields(error, context),
     });
 
-/** Rehearse a restore through the PostgreSQL log. */
+/** A log in a file knows better why it refused than the recovery that failed
+ * on it. */
+function explained(error: unknown, connection: RecoveryConnection) {
+  const fault = connection.fault();
+  if (fault) return Refusal.log(fault, error);
+  if (primary(error) instanceof Refusal) return error;
+  return new Refusal("recovery-unavailable", error);
+}
+
+/** Rehearse a restore through the configured log. */
 export async function connectRehearsal(
-  url: string,
-  readOperatorUrl: () => string,
+  source: RecoverySource,
   storage: ListenerStorageConfig,
   logger: Logger,
 ) {
-  const options = diagnostics(logger);
-  const log = checked("recovery-unavailable", () =>
-    openPostgresRecoveryLog(url, options),
-  );
-  await using _closeLog = { [Symbol.asyncDispose]: () => log.close() };
-  const coordinator = checked("recovery-unavailable", () =>
-    openPostgresRecoveryCoordinator(readOperatorUrl(), options),
-  );
-  await using _closeCoordinator = {
-    [Symbol.asyncDispose]: () => coordinator.close(),
-  };
-  await rehearseRestore(
-    { log, coordinator, onFailure: failures(logger) },
-    storage,
-  );
+  await using connection = connect(source, logger);
+  const { log } = connection;
+  await using coordinator = connection.openCoordinator();
+  try {
+    await rehearseRestore(
+      { log, coordinator, onFailure: failures(logger) },
+      storage,
+    );
+  } catch (error) {
+    throw explained(error, connection);
+  }
 }
 
-/** Recover through the PostgreSQL log. The operator connection closes before
- * this returns, the writer connection with the returned authority. */
+/** Recover through the configured log. The operator's handle closes before
+ * this returns, the Hub's own with the returned authority. */
 export async function connectRecovery(
-  url: string,
-  readOperatorUrl: () => string,
+  source: RecoverySource,
   storage: ListenerStorageConfig,
   clock: HubClock,
   logger: Logger,
   reason: Reason = "reconcile",
+  beforeFence?: () => Promise<void>,
 ) {
-  const options = diagnostics(logger);
-  const log = checked("recovery-unavailable", () =>
-    openPostgresRecoveryLog(url, options),
-  );
+  const connection = connect(source, logger);
+  const { log, logPath } = connection;
   try {
-    const coordinator = checked("recovery-unavailable", () =>
-      openPostgresRecoveryCoordinator(readOperatorUrl(), options),
-    );
-    await using _closeCoordinator = {
-      [Symbol.asyncDispose]: () => coordinator.close(),
-    };
+    await using coordinator = connection.openCoordinator();
     const recovered = await recoverAuthority(
-      { log, coordinator, onFailure: failures(logger) },
+      {
+        log,
+        coordinator,
+        onFailure: failures(logger),
+        ...(logPath === undefined ? {} : { logPath }),
+        ...(beforeFence ? { beforeFence } : {}),
+      },
       storage,
       clock,
       reason,
@@ -261,12 +277,11 @@ export async function connectRecovery(
       ...recovered,
       async [Symbol.asyncDispose]() {
         await recovered.authority.stop();
-        await log.close();
+        await connection[Symbol.asyncDispose]();
       },
     };
   } catch (error) {
-    await using _closeLog = { [Symbol.asyncDispose]: () => log.close() };
-    if (primary(error) instanceof Refusal) throw error;
-    throw new Refusal("recovery-unavailable", error);
+    await using _close = connection;
+    throw explained(error, connection);
   }
 }

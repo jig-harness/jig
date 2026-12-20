@@ -1,0 +1,280 @@
+// The evidence and verdict of a governed read belong to the same decision as
+// the pull projection. Both replay through the existing durable tables.
+import { sql } from "drizzle-orm/sql";
+import {
+  judgePull,
+  MERGE_REASONS,
+  type PullJudgment,
+  type PullReadinessFacts,
+} from "../core/pull-readiness.ts";
+import { first, type Queries, readQuery } from "./connection.ts";
+import { decidedNow } from "./records.ts";
+import { APPROVAL_FAMILY } from "./source-facts.ts";
+import { readRow } from "./source-row.ts";
+import {
+  matchesOpeningBase,
+  openedPullEffect,
+  openedPullNumber,
+} from "./publication.ts";
+import { settlePull, unsettledMerge } from "./pull-settlement.ts";
+import { appendEvent, decidingRevision, latestEvent } from "./source-events.ts";
+import { pullItem } from "./source-facts.ts";
+import type {
+  SourceItemView,
+  SourceTarget,
+  TrustedReadCommit,
+} from "./source-model.ts";
+
+const FAMILY = "pull-readiness";
+const FRESH_MS = 120_000;
+
+const generationOf = (db: Queries) =>
+  Number(
+    first<{ generation: bigint }>(
+      db,
+      sql`SELECT generation FROM instance_root WHERE singleton=1`,
+    )?.generation ?? 0,
+  );
+
+export function recordPullReadiness(
+  db: Queries,
+  input: TrustedReadCommit,
+  now: (() => number) | undefined,
+) {
+  const {
+    captured: { partition, target },
+    pullReadiness,
+    coverage,
+    reads,
+  } = input;
+  const read = reads[0];
+  if (!pullReadiness || read?.kind !== "forge") return;
+  const pull = read.observation;
+  const sameBase = matchesOpeningBase(
+    db,
+    { partition, item: target },
+    pull.approvalEvidence?.baseRef,
+  );
+  const { observedAtMs, headSha, baseSha } = pull;
+  const row = readRow(db, partition, target);
+  const history = row?.families[APPROVAL_FAMILY];
+  const comparison = row?.families.comparison;
+  const complete =
+    sameBase &&
+    coverage === "complete" &&
+    Boolean(headSha && baseSha) &&
+    history?.coverage === "complete" &&
+    history.trust === "trusted" &&
+    history.revision === comparison?.revision &&
+    comparison.trust === "trusted";
+  const verdict = judgePull(pull, pullReadiness, complete);
+  const expiresAtMs = observedAtMs + FRESH_MS;
+  const { nowMs } = decidedNow({ nowMs: observedAtMs }, now);
+  // The feed wakes at this deadline for both a ready and a waiting verdict.
+  const current =
+    pull.state === "open" && observedAtMs <= nowMs && nowMs < expiresAtMs;
+  appendEvent(db, {
+    partition,
+    family: FAMILY,
+    entity: target,
+    binding: target,
+    occurredAtMs: observedAtMs,
+    body: {
+      authorityGeneration: generationOf(db),
+      evidenceRevision: decidingRevision(db, partition),
+      expiresAtMs,
+      facts: pullReadiness,
+      headSha,
+      baseRef: pull.approvalEvidence?.baseRef,
+      verdict,
+    },
+  });
+  // Keep the changed comparison so a merge wish can end even if the pull
+  // is later retargeted back. Only a merge into the recorded base can settle.
+  if (!sameBase) return withholdPullReadiness(db, { partition, target });
+  db.run(sql`UPDATE source_item SET readiness_expires=${current ? expiresAtMs : null}
+    WHERE p=${partition} AND item=${target}`);
+  const ref = { partition, item: target };
+  settlePull(db, ref, pull.state, pullReadiness, observedAtMs);
+}
+
+/** The last governed read of a pull, and whether its facts are still what the
+ * item says now. */
+function lastRead(db: Queries, item: SourceItemView, nowMs: number) {
+  const { partition, item: target, evidenceRevision, verification } = item;
+  const event = latestEvent(db, partition, FAMILY, target);
+  if (!event) return undefined;
+  const gap = latestEvent(db, partition, "coverage-gap", target);
+  const { expiresAtMs } = event.body;
+  const isCurrent =
+    event.body.evidenceRevision === evidenceRevision &&
+    verification === "current" &&
+    gap?.body.status !== "open" &&
+    typeof expiresAtMs === "number" &&
+    expiresAtMs > nowMs &&
+    event.occurredAtMs <= nowMs;
+  return { event, isCurrent };
+}
+
+/** What that read found about checks and reviewers. Work that already runs may
+ * rest on one that is no longer fresh. */
+export function readinessFacts(
+  db: Queries,
+  item: SourceItemView,
+  nowMs: number,
+  mayBeOlder = false,
+): PullReadinessFacts | undefined {
+  const last = lastRead(db, item, nowMs);
+  return last && (last.isCurrent || mayBeOlder)
+    ? (last.event.body.facts as PullReadinessFacts)
+    : undefined;
+}
+
+function recordedVerdict(
+  db: Queries,
+  item: SourceItemView,
+  nowMs: number,
+): (PullJudgment & { readonly checkedAtMs?: number }) | undefined {
+  const last = lastRead(db, item, nowMs);
+  if (!last) return undefined;
+  const { event, isCurrent } = last;
+  const { verdict, expiresAtMs } = event.body;
+  if (
+    !isCurrent ||
+    event.body.authorityGeneration !== generationOf(db) ||
+    item.readinessExpiresAtMs !== expiresAtMs ||
+    !verdict ||
+    typeof verdict !== "object"
+  )
+    return { reasons: ["evidence"], checks: null };
+  const { reasons, checks } = verdict as PullJudgment;
+  return {
+    checkedAtMs: event.occurredAtMs,
+    ...fileFacts(event.body.facts, item),
+    reasons: Array.isArray(reasons)
+      ? MERGE_REASONS.filter((reason) => reasons.includes(reason))
+      : ["evidence"],
+    checks:
+      checks === "failed" || checks === "queued" || checks === "passed"
+        ? checks
+        : null,
+  };
+}
+
+function fileFacts(
+  value: unknown,
+  item: SourceItemView,
+): Pick<PullJudgment, "changedFiles" | "files"> {
+  const facts = value as PullReadinessFacts | undefined;
+  const policy = facts?.policy;
+  const changed = facts?.changedFiles;
+  if (
+    !changed ||
+    changed.headSha !== item.headSha ||
+    changed.baseSha !== item.baseSha ||
+    !Array.isArray(changed.paths)
+  )
+    return {};
+  const dashboard = policy?.dashboardMerge;
+  return {
+    changedFiles: changed,
+    ...(dashboard ? { files: { ...dashboard, paths: changed.paths } } : {}),
+  };
+}
+
+/** The first read after `since` that saw another head or base branch, or a hold
+ * label. It stays on record, so undoing the change does not undo the answer. */
+export function comparisonEnd(
+  db: Queries,
+  { partition, item }: Pick<SourceItemView, "partition" | "item">,
+  since: { evidenceRevision: number; headSha: string; baseRef: string },
+): "head-moved" | "base-changed" | "hold" | undefined {
+  const { evidenceRevision, headSha, baseRef } = since;
+  return (
+    first<{ reason: "head-moved" | "base-changed" | "hold" | null }>(
+      db,
+      sql`SELECT reason FROM (SELECT revision,CASE
+        WHEN json_extract(body,'$.headSha')<>${headSha} THEN 'head-moved'
+        WHEN json_extract(body,'$.baseRef')<>${baseRef} THEN 'base-changed'
+        WHEN EXISTS (SELECT 1 FROM json_each(body,'$.verdict.reasons') WHERE value='hold') THEN 'hold'
+      END AS reason FROM event_record
+      WHERE p=${partition} AND entity=${item} AND family=${FAMILY}
+        AND json_extract(body,'$.evidenceRevision')>${evidenceRevision})
+      WHERE reason IS NOT NULL ORDER BY revision LIMIT 1`,
+    )?.reason ?? undefined
+  );
+}
+
+export const pullJudgment = (
+  db: Queries,
+  item: SourceItemView,
+  nowMs: number,
+) => (item.kind === "pull" ? recordedVerdict(db, item, nowMs) : undefined);
+
+/** The effect's settled proof names the number. The configured repository's
+ * trusted reader still checks its stable repository and owner IDs. */
+function openingWork(
+  db: Queries,
+  repo: string,
+  number: number,
+): readonly string[] {
+  return db
+    .all<{ work_id: string }>(sql`SELECT DISTINCT e.work_id FROM effect AS e
+    WHERE ${openedPullEffect} AND ${openedPullNumber}=${String(number)}
+      AND lower(json_extract(e.target_body,'$.repo'))=${repo.toLowerCase()}`)
+    .map(({ work_id }) => work_id);
+}
+
+export function pullReadinessOperations(db: Queries) {
+  return {
+    tracksPullReadiness: (repo: string, number: number) =>
+      readQuery(() => openingWork(db, repo, number).length > 0),
+    pullsToRead(partition: string, repo: string, nowMs: number) {
+      return readQuery(() =>
+        db
+          .all<{ number: string }>(sql`
+        WITH opened AS (
+          SELECT DISTINCT ${openedPullNumber} AS number FROM effect AS e
+          WHERE ${openedPullEffect} AND lower(json_extract(e.target_body,'$.repo'))=${repo.toLowerCase()}
+        )
+        SELECT o.number FROM opened AS o
+        LEFT JOIN source_item AS i ON i.p=${partition} AND i.pr_number=CAST(o.number AS INTEGER)
+        LEFT JOIN source_fence AS f ON f.p=${partition} AND f.target=json_array('pull',CAST(o.number AS INTEGER))
+        LEFT JOIN event_record AS gap ON gap.p=${partition}
+          AND gap.entity=json_array('pull',CAST(o.number AS INTEGER)) AND gap.family='coverage-gap'
+          AND gap.revision=(SELECT MAX(g.revision) FROM event_record AS g
+            WHERE g.p=gap.p AND g.entity=gap.entity AND g.family=gap.family)
+        WHERE (i.source_state IS NULL OR i.source_state='open' OR (${unsettledMerge(partition)}) OR
+          (i.source_state='closed' AND
+            (SELECT MAX(occurred_ms) FROM event_record WHERE p=i.p AND entity=i.item AND family=${FAMILY})
+            <=${nowMs - 3_600_000}))
+          AND (gap.body IS NULL OR json_extract(gap.body,'$.status')<>'open' OR
+            json_extract(gap.body,'$.watermark')<COALESCE(f.latest,0) OR
+            COALESCE(json_extract(gap.body,'$.holdUntilAtMs'),0)<=${nowMs})
+        ORDER BY i.source_state IS 'closed',COALESCE(
+          (SELECT MAX(occurred_ms) FROM event_record WHERE p=i.p AND entity=i.item AND family=${FAMILY}),0
+        ),o.number LIMIT 100`)
+          .flatMap(({ number }) =>
+            /^[1-9]\d{0,14}$/.test(number)
+              ? [{ partition, target: pullItem(Number(number)) }]
+              : [],
+          ),
+      );
+    },
+  };
+}
+
+export function withholdPullReadiness(
+  db: Queries,
+  { partition, target }: SourceTarget,
+) {
+  const kept = first(
+    db,
+    sql`SELECT 1 FROM source_item WHERE p=${partition} AND item=${target}
+    AND (readiness_expires IS NOT NULL OR EXISTS (SELECT 1 FROM event_record
+      WHERE p=${partition} AND family=${FAMILY} AND entity=${target}))`,
+  );
+  if (kept)
+    db.run(sql`UPDATE source_item SET readiness_expires=NULL,
+    evidence_rev=${decidingRevision(db, partition)} WHERE p=${partition} AND item=${target}`);
+}

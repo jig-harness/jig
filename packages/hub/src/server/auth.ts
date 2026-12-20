@@ -243,6 +243,8 @@ export async function authenticateViewer(
   let viewer: ViewerPrincipal | undefined;
   let kind: "session" | "front" | "bearer";
   if (listener === "auth") {
+    if (target.path.startsWith("/feed/merge/") && headers.has("authorization"))
+      throw new RequestRefusal("outside-scope");
     kind = "session";
     const token = sessionCookie(headers);
     if (token)

@@ -7,9 +7,12 @@ import type { HubListener, HubOptions } from "./types.ts";
 import { readHeaders, readTarget } from "./wire.ts";
 
 const assets = new Map([
-  ["/relay.html", "text/html"],
-  ["/relay.js", "text/javascript"],
-  ["/styles.css", "text/css"],
+  ["/favicon.svg", "image/svg+xml; charset=utf-8"],
+  ["/license.third-party.txt", "text/plain; charset=utf-8"],
+  ["/manrope.ttf", "font/ttf"],
+  ["/relay.html", "text/html; charset=utf-8"],
+  ["/relay.js", "text/javascript; charset=utf-8"],
+  ["/styles.css", "text/css; charset=utf-8"],
 ]);
 
 // The browser applies this header and the page's own policy, so it has to
@@ -22,7 +25,7 @@ function frame(status: number, type: string, bytes: Buffer): ReplyFrame {
     status,
     bytes,
     headers: new Headers({
-      "Content-Type": `${type}; charset=utf-8`,
+      "Content-Type": type,
       "Content-Length": String(bytes.length),
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
@@ -39,7 +42,7 @@ async function readiness(context: DispatchContext, peer: string | undefined) {
     context.accepting() && (await context.authority?.ready()) !== false;
   return frame(
     ready ? 200 : 503,
-    "text/plain",
+    "text/plain; charset=utf-8",
     Buffer.from(ready ? `ready${holdNotice(context)}` : "not ready"),
   );
 }

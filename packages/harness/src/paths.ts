@@ -5,6 +5,7 @@
 // a link at any step, so a concurrent change of an intermediate directory
 // cannot redirect a read; a platform without that walk refuses.
 import {
+  chmodSync,
   closeSync,
   constants,
   existsSync,
@@ -15,7 +16,10 @@ import {
   readdirSync,
   readSync,
   realpathSync,
+  renameSync,
+  rmdirSync,
   type Stats,
+  unlinkSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import {
@@ -25,7 +29,118 @@ import {
   type Refusal,
   refuse,
 } from "./refusal.ts";
+import { now } from "./time.ts";
 import { isWithin } from "./trusted-file.ts";
+
+const below = (directory: Buffer, name: Buffer | string): Buffer =>
+  Buffer.concat([directory, Buffer.from("/"), Buffer.from(name)]);
+
+/** Does `act`, and returns `otherwise` when it fails with one of `codes`. */
+function unless<T>(codes: readonly string[], otherwise: T, act: () => T): T {
+  try {
+    return act();
+  } catch (error) {
+    if (codes.includes(errorName(error))) return otherwise;
+    throw error;
+  }
+}
+
+/** What another process that removes the same directory makes a call fail with. */
+const GONE = ["ENOENT"];
+const FILLED = ["ENOTEMPTY", "EEXIST"];
+
+/** Removes an empty directory; false when something is in it. */
+const removedEmpty = (dir: Buffer): boolean =>
+  unless(FILLED, false, () =>
+    unless(GONE, true, () => {
+      rmdirSync(dir);
+      return true;
+    }),
+  );
+
+/** Gives short names in `top` that nothing there has yet, and that no other process gives. */
+function freeNamesIn(top: Buffer): () => Buffer {
+  let given = 0;
+  return () => {
+    for (;;) {
+      given += 1;
+      const path = below(top, `.${process.pid}.${given}`);
+      if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return path;
+    }
+  };
+}
+
+/** Removes the entry at `path`, or returns the path of the directory that is left to empty. */
+function removedEntry(
+  path: Buffer,
+  isAtTop: boolean,
+  freeName: () => Buffer,
+): Buffer | undefined {
+  if (!lstatSync(path).isDirectory()) {
+    unlinkSync(path);
+    return undefined;
+  }
+  if (removedEmpty(path)) return undefined;
+  if (isAtTop) return path;
+  // Moving a directory changes its `..`, which needs the right to write in it.
+  chmodSync(path, 0o700);
+  const moved = freeName();
+  renameSync(path, moved);
+  return moved;
+}
+
+/** Empties `top`, as far as `untilMs` allows; false when that was not far enough. */
+function emptied(top: Buffer, untilMs: number): boolean {
+  const freeName = freeNamesIn(top);
+  const waiting = [top];
+  for (let dir = waiting.pop(); dir !== undefined; dir = waiting.pop()) {
+    const at = dir;
+    // As bytes, since a name an agent chose need not be text.
+    const names = unless<Buffer[]>(GONE, [], () => {
+      chmodSync(at, 0o700);
+      return readdirSync(at, { encoding: "buffer" });
+    });
+    for (const name of names) {
+      if (now() > untilMs) return false;
+      const left = unless(GONE, undefined, () =>
+        removedEntry(below(at, name), at === top, freeName),
+      );
+      if (left !== undefined) waiting.push(left);
+    }
+    if (at !== top && !removedEmpty(at)) waiting.push(at);
+  }
+  return true;
+}
+
+/**
+ * Removes a directory an agent wrote in. Returns false when `untilMs` passed
+ * first, which keeps what was removed so far, and throws when something stays.
+ * The agent may have taken the access away, or nested directories until their
+ * path is too long to use. So each directory found inside is moved to the top,
+ * where its path is short, and emptied there. No agent may still write in it;
+ * another process that removes it at the same time does no harm.
+ */
+export function removeWritten(directory: string, untilMs = Infinity): boolean {
+  const top = Buffer.from(directory);
+  const found = lstatSync(top, { throwIfNoEntry: false });
+  if (found === undefined) return true;
+  // A link is removed, and what it leads to is left alone.
+  if (!found.isDirectory()) {
+    unlinkSync(top);
+    return true;
+  }
+  while (!removedEmpty(top)) if (!emptied(top, untilMs)) return false;
+  return true;
+}
+
+/** Removes a directory owned by a finished attempt, and says so when it stays. */
+export function removeAttemptDirectory(directory: string): void {
+  try {
+    removeWritten(directory);
+  } catch (error) {
+    console.error(`jig: ${directory} was not removed (${errorName(error)})`);
+  }
+}
 
 const RELATIVE = /^(?!.*\.\.)[A-Za-z0-9._-][A-Za-z0-9._/-]{0,255}$/;
 

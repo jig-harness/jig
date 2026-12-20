@@ -2,23 +2,37 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createJsonLinesWriter } from "../adapters/json-lines-writer.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
+import { createRecoveredWorkProjection } from "../adapters/viewer/recovered-work-projection.ts";
 import { createHubIdentity } from "../identity/index.ts";
 import type { IntakeDefect } from "../intake/index.ts";
 import type { LogInput } from "../core/log-record.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
+import { hostFeed } from "../offers/feed.ts";
+import { LOG_FAULT_CODES } from "../recovery-log/sqlite.ts";
 import { startHub } from "../server.ts";
 import { verifyStored } from "../storage/connection.ts";
 import { inspectDatabase } from "../storage/origin.ts";
-import { isProvisioned, provision } from "../storage/program.ts";
+import { isProvisioned } from "../storage/program.ts";
 import { openAdministration } from "./administration-channel.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
+import { connectConnectors } from "./connectors.ts";
+import { createDispatch } from "./dispatch.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
+import { takeTurns } from "./issue-offers.ts";
+import { startFollowups } from "./followups.ts";
+import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
+import { startPickups } from "./pickups.ts";
+import { startRounds } from "./rounds.ts";
 import { reserveListeners } from "./ports.ts";
+import { provisionHub } from "./provision.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
 import { connectSources } from "./sources.ts";
+import { feedReads } from "../viewer/feed-reads.ts";
+import { publicationActions } from "../viewer/publication-actions.ts";
+import { workReadHandlers } from "../viewer/work-reads.ts";
 
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
@@ -67,20 +81,38 @@ const FAMILY: Readonly<Record<string, string>> = {
   tracker: "tracker",
 };
 
-/** What the log may keep of an intake fault: its step, the kind of partition
- * and the leading codes of its cause, never the prose behind them. */
-function sourceDefect({ stage, partition, cause }: IntakeDefect): LogInput {
+/** The leading codes of a cause, never the prose behind them. */
+function faultFields(cause: string) {
   const [fault = "", detail = ""] = cause.split(/[\s:]+/);
+  return { fault, ...(detail === "" ? {} : { detail }) };
+}
+
+/** The kind of a partition, which says nothing about the repository itself. */
+const familyOf = (partition: string) =>
+  FAMILY[partition.split(":")[0] ?? ""] ?? "work";
+
+/** What the log may keep of an intake fault: its step, the kind of partition
+ * and the leading codes of its cause. */
+function sourceDefect({ stage, partition, cause }: IntakeDefect): LogInput {
   return {
     level: "error",
     event: "hub.source",
     fields: {
       stage,
-      family: FAMILY[partition.split(":")[0] ?? ""] ?? "work",
-      fault,
-      ...(detail === "" ? {} : { detail }),
+      family: familyOf(partition),
+      ...faultFields(cause),
     },
   };
+}
+
+/** Say whether GitHub is asked to send the deliveries this Hub missed again. */
+function logDeliveryRepair(logger: BoundedLogger, { sources }: Config) {
+  if (sources?.github)
+    logger.log({
+      level: "info",
+      event: "hub.delivery-repair",
+      fields: { state: sources.github.app ? "on" : "off" },
+    });
 }
 
 async function serve(
@@ -101,8 +133,7 @@ async function serve(
   // Refuse before the anchor's fence moves, which would stop a running hub.
   await using reserved = await reserveListeners(server.listeners);
   await using anchor = await connectRecovery(
-    config.recoveryUrl,
-    config.readOperatorUrl,
+    config.recovery,
     storage,
     clock,
     logger,
@@ -111,16 +142,19 @@ async function serve(
   // A stop between a revocation and its last partition left work to finish.
   const resumed = await authority.resumeGrants();
   if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
-  const identity = await createHubIdentity({
-    hub: authority,
-    instance: storage.instance,
-    signingKey: config.signingKey,
-    dashboardOrigin: server.dashboardOrigin,
-    now: clock.wallMs,
-    ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
-    random: randomBytes,
-  });
   const { sources, sourceSecrets } = config;
+  const repositories = (sources?.github?.repositories ?? []).map(
+    ({ repositoryId, owner, name }) => ({
+      repositoryId,
+      repoId: `${owner}/${name}`.toLowerCase(),
+    }),
+  );
+  const { repositoryOf } = createRecoveredWorkProjection({
+    storage: authority,
+    repositories,
+    now: clock.wallMs,
+  });
+  const onDefect = (defect: IntakeDefect) => logger.log(sourceDefect(defect));
   const intake =
     sources && sourceSecrets
       ? connectSources({
@@ -130,16 +164,69 @@ async function serve(
           storage: authority,
           clock,
           fetch: (url, init) => fetch(url, init),
-          onDefect: (defect) => logger.log(sourceDefect(defect)),
+          onDefect,
         })
       : undefined;
+  const connectors = connectConnectors({
+    config: config.connectors,
+    storage: authority,
+    clock,
+    sources: intake,
+    onDefect,
+  });
+  const issueSource = intake?.issues;
+  const identityOptions = {
+    hub: authority,
+    // A restore moved the generation past the one in the configuration.
+    instance: {
+      ...storage.instance,
+      generation: anchor.authorityGeneration,
+    },
+    signingKey: config.signingKey,
+    dashboardOrigin: server.dashboardOrigin,
+    now: clock.wallMs,
+    ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
+    ...(intake?.forge ? { forge: intake.forge } : {}),
+    random: randomBytes,
+    dashboardApprovalHosts: config.dashboardApprovalHosts,
+    ...(sources?.github ? { repositoryOf } : {}),
+    githubPickupLabel: issueSource?.pickupLabel,
+    offeredTarget: authority.offeredTarget,
+    merge: { repositories },
+  };
+  const identity = await createHubIdentity(identityOptions);
+  const hostOffers = hostFeed(identityOptions);
+  const views = {
+    hub: authority,
+    viewers: identity.viewers,
+    repositories,
+    now: clock.wallMs,
+  };
+  const feed = feedReads(views);
+  const viewReads = {
+    ...workReadHandlers(views),
+    ...feed.handlers,
+    ...publicationActions({
+      ...views,
+      repositoryOf,
+      verifiedHosts: identityOptions.dashboardApprovalHosts,
+      generation: identityOptions.instance.generation,
+    }),
+  };
   using stop = termination(config.shutdownMs);
+  let webhookRefusals = 0;
   const result = await startHub({
     ...server,
     relay,
     reservations: reserved.servers,
     signingKey: config.signingKey,
     now: clock.wallMs,
+    onWebhookRefusal: (code, status) =>
+      logger.log({
+        level: "warn",
+        event: "hub.webhook.refused",
+        fields: { code, status, count: ++webhookRefusals },
+      }),
     onDefect: ({ phase, listener, traceId }) =>
       logger.log({
         level: "error",
@@ -154,6 +241,13 @@ async function serve(
     },
     handlers: {
       ...identity.handlers,
+      host: {
+        ...identity.handlers.host,
+        ...hostOffers.handlers,
+        ...connectors.handlers,
+      },
+      feed: { ...identity.handlers.feed, ...viewReads },
+      auth: { ...identity.handlers.auth, ...viewReads },
       ...(intake ? { webhooks: intake.handlers } : {}),
     },
     recoveryEpoch: anchor.recovery.recoveryEpoch,
@@ -170,18 +264,31 @@ async function serve(
   const hub = result.value;
   await using _shutdown = {
     async [Symbol.asyncDispose]() {
+      hostOffers.stop();
       // Reserve time to close both stores and drain the bounded logger.
       const outcome = await hub.stop(Math.floor(config.shutdownMs * 0.8));
       if (!outcome.ok) throw Refusal.listener(outcome.failure);
     },
   };
+  const inTurn = takeTurns();
+  // Ends the held polls before the listeners wait for their requests.
+  using _feed = feed;
   await using _administration = await openAdministration(
     {
       databasePath: storage.databasePath,
       instanceId: storage.instance.instanceId,
       fenceToken: authority.fence.coordinatorFenceToken,
     },
-    identity.administration,
+    {
+      ...identity.administration,
+      dispatch: createDispatch({
+        storage: authority,
+        clock,
+        random: randomBytes,
+        inTurn,
+        source: issueSource,
+      }),
+    },
     () =>
       logger.log({
         level: "error",
@@ -189,8 +296,34 @@ async function serve(
         fields: { phase: "administration" },
       }),
   );
-  // Declared last, so a stop ends the reads before the storage closes.
+  // Declared after the Hub, so a stop ends the reads before the storage closes.
   await using _schedule = intake?.start();
+  await using _connectors = connectors.start();
+  const offering = (phase: "pickups" | "rounds" | "followups") => ({
+    storage: authority,
+    clock,
+    random: randomBytes,
+    source: issueSource,
+    inTurn,
+    onDefect: () =>
+      logger.log({ level: "error", event: "hub.defect", fields: { phase } }),
+  });
+  await using _pickups = startPickups(offering("pickups"));
+  await using _rounds = startRounds(offering("rounds"));
+  await using _followups = startFollowups(offering("followups"));
+  await using _upkeep = startMeasurementUpkeep({
+    clock,
+    storage: authority,
+    onDefect: ({ partition, cause }) =>
+      logger.log({
+        level: "error",
+        event: "hub.measurement",
+        fields: {
+          ...(partition === undefined ? {} : { family: familyOf(partition) }),
+          ...faultFields(cause),
+        },
+      }),
+  });
   for (const [listener, url] of Object.entries(hub.listeners)) {
     logger.log({
       level: "info",
@@ -198,6 +331,7 @@ async function serve(
       fields: { listener, port: Number(url.port || 80) },
     });
   }
+  logDeliveryRepair(logger, config);
   console.log(
     JSON.stringify({
       listeners: hub.listeners,
@@ -212,10 +346,9 @@ export async function run(command: "start" | "provision", args: string[]) {
     const [file] = args;
     if (!file || args.length !== 1) throw new Refusal("invalid-configuration");
     if (command === "provision") {
-      const { storage } = checked("invalid-configuration", () =>
-        readConfig(file, "provision"),
+      await provisionHub(
+        checked("invalid-configuration", () => readConfig(file, "provision")),
       );
-      checked("storage-unavailable", () => provision(storage));
       return;
     }
     const config = checked("invalid-configuration", () =>
@@ -234,18 +367,43 @@ export async function run(command: "start" | "provision", args: string[]) {
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
           port: "finite",
         },
+        "hub.delivery-repair": { state: { codes: ["on", "off"] } },
         "hub.stopped": {},
+        "hub.webhook.refused": {
+          code: "identifier",
+          status: "finite",
+          count: "finite",
+        },
         "hub.defect": {
-          phase: { codes: ["request", "clock", "startup", "administration"] },
+          phase: {
+            codes: [
+              "request",
+              "clock",
+              "startup",
+              "administration",
+              "pickups",
+              "rounds",
+              "followups",
+            ],
+          },
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
         },
         "hub.source": {
-          stage: { codes: ["delivery", "drain", "read", "refresh", "scope"] },
+          stage: {
+            codes: ["delivery", "drain", "read", "refresh", "repair", "scope"],
+          },
           family: { labels: ["repository", "tracker", "work"] },
           fault: "identifier",
           detail: "identifier",
         },
-        "hub.recovery": { kind: { codes: ["deadline", "database-error"] } },
+        "hub.measurement": {
+          family: { labels: ["repository", "tracker", "work"] },
+          fault: "identifier",
+          detail: "identifier",
+        },
+        "hub.recovery": {
+          kind: { codes: ["deadline", "database-error", ...LOG_FAULT_CODES] },
+        },
         "hub.recovery-failure": FAILURE_EVENT,
       },
     });

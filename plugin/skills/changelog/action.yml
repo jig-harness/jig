@@ -1,19 +1,19 @@
 # The `changelog` skill as a composite action, for CI, where no plugin is
-# installed: GitHub fetches this directory at the commit a workflow pins, so
-# the scripts and their plugin version arrive with no separate checkout and
-# no token. It sets up Bun at the version Jig tests with, then runs one
+# installed: GitHub fetches Jig's repository at the commit a workflow pins, so
+# the scripts, which the standalone harness holds, and their plugin version
+# arrive with no separate checkout and no token. It sets up Bun at the version Jig tests with, then runs one
 # command of the skill on the repository the job checked out:
 #
-#   check    the branch check of a pull request (scripts/check.ts); needs the
+#   check    the branch check of a pull request (check.ts); needs the
 #            whole history (actions/checkout with fetch-depth: 0)
-#   lint     the whole changelog against its format's rules (scripts/lint.ts);
+#   lint     the whole changelog against its format's rules (lint.ts);
 #            reads the tags too, for release coverage
-#   release  the release step (scripts/release.ts) on the integration branch,
+#   release  the release step (release.ts) on the integration branch,
 #            `after_version` included, then commits what it wrote and writes
 #            that commit to a git bundle for a later job to push. Use it only
 #            in a job that holds no key: `after_version` is the repository's
 #            own command, and the release lets it run in CI only here
-#   tag      the tag plan (scripts/tag.ts): which released versions can be
+#   tag      the tag plan (tag.ts): which released versions can be
 #            tagged now, the `ready` list a later job tags
 #
 # It never pushes, tags or opens a pull request: the workflow template
@@ -148,7 +148,7 @@ runs:
         if [ -n "$HEAD_REF" ]; then args+=(--head-ref "$HEAD_REF"); fi
         cd "$RUNNER_TEMP/jig-changelog-bun" || exit 2
         bun --no-env-file --config=./bunfig.toml \
-          "$GITHUB_ACTION_PATH/scripts/check.ts" "${args[@]}"
+          "$GITHUB_ACTION_PATH/../../../packages/harness/src/skills/changelog/check.ts" "${args[@]}"
     - name: Check the whole changelog against its format
       if: inputs.command == 'lint'
       shell: bash
@@ -158,7 +158,7 @@ runs:
         args=(--root "$PWD")
         cd "$RUNNER_TEMP/jig-changelog-bun" || exit 2
         bun --no-env-file --config=./bunfig.toml \
-          "$GITHUB_ACTION_PATH/scripts/lint.ts" "${args[@]}"
+          "$GITHUB_ACTION_PATH/../../../packages/harness/src/skills/changelog/lint.ts" "${args[@]}"
     - name: Write and commit the change notes
       id: release
       if: inputs.command == 'release'
@@ -166,7 +166,7 @@ runs:
       working-directory: ${{ inputs.root }}
       env:
         # This job holds no key, which is what lets the repository's
-        # after_version run in it (scripts/release.ts).
+        # after_version run in it (release.ts).
         JIG_AFTER_VERSION_IN_CI: "1"
         GIT_USER_NAME: ${{ inputs.git-user-name }}
         GIT_USER_EMAIL: ${{ inputs.git-user-email }}
@@ -184,7 +184,7 @@ runs:
         root=$PWD
         (cd "$RUNNER_TEMP/jig-changelog-bun" &&
           bun --no-env-file --config=./bunfig.toml \
-            "$GITHUB_ACTION_PATH/scripts/release.ts" --root "$root" --json) > "$report"
+            "$GITHUB_ACTION_PATH/../../../packages/harness/src/skills/changelog/release.ts" --root "$root" --json) > "$report"
         cat "$report"
         notes=$(jq '.notes | length' "$report")
         version=$(jq -r '.version // empty' "$report")
@@ -250,7 +250,7 @@ runs:
         status=0
         cd "$RUNNER_TEMP/jig-changelog-bun" || exit 2
         bun --no-env-file --config=./bunfig.toml \
-          "$GITHUB_ACTION_PATH/scripts/tag.ts" "${args[@]}" > "$plan" || status=$?
+          "$GITHUB_ACTION_PATH/../../../packages/harness/src/skills/changelog/tag.ts" "${args[@]}" > "$plan" || status=$?
         cat "$plan"
         # 1 is a releasing commit that failed its checks: the plan is whole,
         # and its ready versions are still tagged. Anything else is an error.

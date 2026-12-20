@@ -127,7 +127,8 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 - **Permission:** Hub server OS administrator
 - **Preconditions:** Target enrollment, viewer or viewer token exists (or idempotently already revoked)
 - **State transition / Durable decision point:** Under directory writer lock: append to authorization ledger, block new admissions and reject active/staged credentials or viewer tokens, close held polls, disable old `grantRevision` and leases in every affected partition (`OP-EFF-07`), then commit revocation confirmation and durable fence
-- **Allowed effects:** Immediately blocks future admissions and viewer reads; any already-consumed effect retains its exclusivity lock until settled (`OP-EFF-04`)
+  - A host revocation, also a repeated one, moves that host's `reserved`, `possibly-started`, `running` and `possibly-sent` effects to `escalated` in the same transaction and recovery log entry, with the reason `host-revoked`. Each keeps its target. A host's own `host.leave` (`OP-ID-08`) does not
+- **Allowed effects:** Immediately blocks future admissions and viewer reads. Never settles, releases or retries an effect; an administrator resolves each one (`OP-EFF-04`)
 - **Transport / Route & Proof:** Local server admin CLI; audited in `hub_enrollment_audit`
 - **Limits, Timeouts & Retries:** Idempotent; fails closed (`recovery-paused`) if external ledger append is unconfirmed
 - **Coded failure modes:** `invalid-request`, `not-found`, `recovery-paused`, `internal-defect`
@@ -391,18 +392,18 @@ for both kinds.
 
 ### Intake quota
 
-Each integration credential may send 120 reports a minute and 64 MiB of
-report bodies an hour, counted together across `OP-SRC-05` through
-`OP-SRC-07`. Past either limit the Hub answers `rate-limited` with the
+Each integration credential may send 120 requests a minute and 64 MiB of
+request bodies an hour, counted together across `OP-SRC-05` through
+`OP-SRC-08`. Past either limit the Hub answers `rate-limited` with the
 `retryMs` to the next minute or hour, records nothing and does not count the
-refused report. The connector keeps the page and sends it again. The Hub
+refused request. The connector keeps the page and sends it again. The Hub
 counts in memory, so a restart begins a new allowance.
 
 The quota is also the growth bound of ordinary observations, which the Hub
 does not remove yet. An accepted source revision adds one observation, at most
 one approval decision, one invalidation and one row for each new event
 revision. A stale report can add only event revisions the Hub has not seen and
-one dispute for each subject. Small reports can take about six times their
+one dispute for each subject until a trusted read settles it. Small reports can take about six times their
 size once stored and indexed, so plan for up to 400 MiB an hour from a
 credential that spends its whole quota. Incomplete approval histories have
 [their own bounds](ordering-and-recovery.md#approval-replay).
@@ -552,7 +553,8 @@ authority and does not change [delegated merge admission](../../docs/adr/ADR-003
        providerSignature }`. Here
        `pageChainDigest = sha256(page1Digest || ... || pageNDigest)`
        (each `pageKDigest = sha256(RFC 8785({ scanBoundaryId, pageSeq: K,
-       presentIds }))`) and `providerSignature` signs the exact `RFC 8785`
+       presentIds }))`, and the digests are joined in their
+       `sha256:<64 hex>` form) and `providerSignature` signs the exact `RFC 8785`
        canonical JSON bytes of `{ baselineEvidenceRevision,
        completenessScope: "full-scope-complete", generatedAtMs,
        pageChainDigest, providerId, scanBoundaryId, scope, sourceInstanceId,
@@ -602,7 +604,7 @@ read supplies neither a merge target nor a way to submit a review.
   Enforce the [observation deadline](../hub-storage/evidence.md#pull-request-approvals)
   at emission. Never reconstruct the decision from
   requests, review counts, threads, checks or an unverified connector report.
-- **Jig.** Read the [existing readiness rules](../../plugin/skills/drive-pr/scripts/lib/merge-ready.ts).
+- **Jig.** Read the [existing readiness rules](../../packages/harness/src/skills/drive-pr/lib/merge-ready.ts).
   Report a qualifying person's effective approval of this exact head in
   `humanHeadApproval`. Verify identity and repository association before
   reporting `present`, and require complete current visibility for `missing`.
@@ -644,7 +646,9 @@ and disables the corresponding action. Never infer permission from a field.
   number and revision must match the row. Require `checking: false`,
   `mergeReadiness: "ready"` and a live `readinessExpiresAtMs`. On any
   change of head, base or readiness, drop the target and confirmation.
-  Treat `mergeCommand` as display text only. Never offer merge on a phone.
+  Treat `mergeCommand` as display text only. Never offer this merge, sent
+  with a token the browser holds, on a phone. A merge the Hub carries out
+  ([merge-from-dashboard.md](../merge-from-dashboard.md)) may be asked for there.
 - **Inbox.** For an actionable `needs-decision` card, project `decision`
   with matching `occurrenceId` and `questionDigest`, the station address
   (`receiver`), decision `key`, typed `destination` (pull in the card's
@@ -688,7 +692,7 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Hub instance / Subject:** Listener-bound `instanceId` · authenticated viewer session or scoped token
 - **Permission:** Valid front header (`feed`), short-lived scoped viewer token (`feed`), or `__Host-jig_session` cookie (`auth`)
 - **Preconditions:** Caller supplies `clientKind` (`browser | cli | mcp`), `protocolVersions[]`, and optional `packageDigest`
-- **State transition / Durable decision point:** Read-only grant lookup returning `viewer.hello` with `instanceId`, `principalId`, `principalKind` (`human | service`), `fleetScope` (4-tier host visibility: `none` at cutover, `owned` at cutover for the individual's own hosts, `team-scoped` reserved for the post-cutover hierarchical teams extension covering team-member hosts plus shared team pool hosts without private workstation paths or host takeover controls, and `all` at cutover for fleet administrators), `capabilities[]` (closed subset of `["work.read", "health.read", "fleet.read", "work.operate", "fleet.admin"]`, where `"fleet.admin"` is strictly separate from `"work.operate"`, `"work.read"`, `"health.read"` and `"fleet.read"` and is required—alongside `Origin` + `X-Jig-Csrf` on browser writes, `idempotencyKey` and immutable audit logging—for central host configuration `OP-EXT-18` and host ownership/team reassignment `OP-EXT-19`, never granted to `"work.operate"` or read-only team managers), `scopeDigest`, `grantRevision`, `grantExpiresAtMs`, optional `manifestDigest`, `serverTimeMs` and (for browser sessions on `feed`/`auth`) `csrfToken`
+- **State transition / Durable decision point:** Read-only grant lookup returning `viewer.hello` with `instanceId`, `principalId`, `principalKind` (`human | service`), `fleetScope` (4-tier host visibility: `none` at cutover, `owned` at cutover for the individual's own hosts, `team-scoped` reserved for the post-cutover hierarchical teams extension covering team-member hosts plus shared team pool hosts without private workstation paths or host takeover controls, and `all` at cutover for fleet administrators), `capabilities[]` (closed subset of `["work.read", "health.read", "fleet.read", "work.operate", "fleet.admin", "work.merge"]`, where `"work.merge"` is a separate grant that requires a recorded forge login and is returned only to the human’s dashboard session, and `"fleet.admin"` is strictly separate from `"work.operate"`, `"work.read"`, `"health.read"` and `"fleet.read"` and is required—alongside `Origin` + `X-Jig-Csrf` on browser writes, `idempotencyKey` and immutable audit logging—for central host configuration `OP-EXT-18` and host ownership/team reassignment `OP-EXT-19`, never granted to `"work.operate"` or read-only team managers), `scopeDigest`, `grantRevision`, `grantExpiresAtMs`, optional `manifestDigest`, `serverTimeMs` and (for browser sessions on `feed`/`auth`) `csrfToken`
 - **Allowed effects:** Initializes client state, clock-offset calculation (`serverTimeMs`), CSRF token and capability gating; rejects incompatible versions before any feed read
 - **Transport / Route & Proof:** `POST /feed/hello` on `feed`/`auth` · Front header, scoped bearer token, or session cookie
 - **Limits, Timeouts & Retries:** Body max 16 KiB; 2s deadline; safe idempotent retry
@@ -893,3 +897,72 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Transport / Route & Proof:** `POST /feed/fleet/hosts` (`feed`/`auth`) & `POST /mcp` (`hub_host_capacity`)
 - **Limits, Timeouts & Retries:** Response max 1 MiB; 2s deadline; safe idempotent retry; grant change between page construction and reply emission fails closed with `403 grant-changed`
 - **Coded failure modes:** `invalid-request`, `cursor-invalid`, `unauthorized`, `token-revoked`, `outside-scope`, `grant-stale`, `grant-changed`, `rate-limited`, `recovery-paused`, `internal-defect`
+
+### `OP-VIEW-16` — `merge.wish` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `later`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`. The `jig hub` command line and MCP have no such verb
+- **Hub instance / Subject:** Listener-bound `instanceId` · one pull request of one `workId`
+- **Permission:** The `work.merge` viewer capability, which the build adds to `viewerCapability`; `work.operate` does not include it. `principalKind: human` through the person's own dashboard session. On `feed` the configured front must name the person, and on `auth` a Hub browser session cookie must vouch for them. A service token, a command-line token and an MCP token get `403 outside-scope`. The Hub refuses every wish (`403 effect-forbidden`) while a host that runs agents has not shown that they can neither read nor use such a session
+- **Preconditions:** Same-origin session with exact `Origin` and `X-Jig-Csrf`; `expectedHeadSha`, `expectedBaseRef` and `expectedEvidenceRevision` still current (`409 stale-revision`); `mode` still offered by the repository's policy (`409 stale-revision`); for a change to protected paths, `mode` is not `when-ready`, the browser's headers show a computer, `protectedPathsDigest` equals the digest shown, and the change has at most 50 protected paths, which is what one answer can show (`403 effect-forbidden`); a merge identity is set up (`403 effect-forbidden`); no live wish and no unresolved merge for this pull request (`409 exclusivity-held`); no hold or stop on the work (`409 work-stopped`); the head has not failed a merge check (`403 effect-forbidden`)
+- **State transition / Durable decision point:** Records one [merge wish](../../GLOSSARY.md#merge-wish) with its mode, head, base, actor, time limit and recovery epoch, and returns `request.recorded`. The [dashboard-authorized effect contract](../merge-from-dashboard.md#how-it-merges) requires `effect.reserve` and `effect.consume` against current wish authority and evidence
+- **Allowed effects:** Offers a merge check (`OP-WORK-11`) and then one dashboard-authorized merge at the wished head. A `when-ready` wish follows new heads that Jig itself pushed
+- **Transport / Route & Proof:** `POST /feed/merge/wish` (`feed`/`auth`)
+- **Limits, Timeouts & Retries:** Body max 8 KiB; 2s deadline; safe retry of an unanswered request with the same `idempotencyKey`. A request sent again after `stale-revision` has another payload and so takes a new key. A `merge` or `check-and-merge` wish ends after 1 hour, a `when-ready` wish after 7 days
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `csrf-failed`, `outside-scope`, `grant-stale`, `not-found`, `stale-revision`, `effect-forbidden`, `exclusivity-held`, `work-stopped`, `key-reused`, `rate-limited`, `hub-busy`, `recovery-paused`, `internal-defect`
+
+### `OP-VIEW-17` — `merge.withdraw` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `later`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
+- **Hub instance / Subject:** Listener-bound `instanceId` · the `requestId` of one merge wish
+- **Permission:** `work.merge` or `work.operate` on the repository, `principalKind: human`; anyone who may stop the work may withdraw another person's wish
+- **Preconditions:** Same-origin dashboard session with exact `Origin` and `X-Jig-Csrf`, using the same front or browser proof as `merge.wish`. No expected revision, so a moving pull request never blocks a withdrawal
+- **State transition / Durable decision point:** Ends the wish with the reason `withdrawn` and returns `request.recorded`. Withdrawal and `effect.consume` commit in the same partition, so one of them comes first: once the merge effect is consumed the answer is `409 already-consumed`. A wish that has already ended returns `request.recorded` again
+- **Allowed effects:** Cancels a running merge check through `OP-WORK-10` and abandons an unconsumed reservation through `OP-EFF-08`
+- **Transport / Route & Proof:** `POST /feed/merge/withdraw` (`feed`/`auth`)
+- **Limits, Timeouts & Retries:** Body max 4 KiB; 2s deadline; safe retry with the same `idempotencyKey`
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `csrf-failed`, `outside-scope`, `grant-stale`, `not-found`, `already-consumed`, `key-reused`, `rate-limited`, `hub-busy`, `recovery-paused`, `internal-defect`
+
+### `OP-VIEW-18` — `merge.show` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `later`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
+- **Hub instance / Subject:** Listener-bound `instanceId` · up to 50 `workId`s
+- **Permission:** `work.read`. A viewer without `work.merge` gets `button: "none"`, `whenReady: "unavailable"` and `unavailable: "not-permitted"`, with the waiting reasons still shown
+- **Preconditions:** 1 to 50 distinct `workIds`
+- **State transition / Durable decision point:** Read-only answer `merge.status` with one `mergeControl` for each pull request of the requested items: the button and switch on offer, what it waits for, the protected paths it changes, its live or most recent wish and its last merge check with whether that still holds (`current`). Only an answer for a single `workId` carries the check's findings and the protected paths themselves; a longer one carries their counts (`findingCount`, `total`). `protectedPaths` holds the whole list or only its count, never both, and above 50 paths only the count. `digest` is the SHA-256 of the list as canonical JSON, sorted by code point; the app recomputes it and offers no confirmation when it differs
+- **Allowed effects:** Display only. A shown button admits nothing; `merge.wish` evaluates everything again
+- **Transport / Route & Proof:** `POST /feed/merge/show` (`feed`/`auth`). A wish or check changes without a new `evidenceRevision`, so the app asks again after every `viewer.changes` answer for the rows on screen that have a live wish, at most 30 seconds apart, and after each of its own commands. No feed message changes
+- **Limits, Timeouts & Retries:** Response max 1 MiB and 50 controls; 2s deadline; safe idempotent retry. `truncated: true` marks a cut answer. Items the grant does not cover are left out
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `outside-scope`, `grant-stale`, `rate-limited`, `recovery-paused`, `internal-defect`
+
+### `OP-VIEW-19` — `work.publication.decide` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `cutover`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
+- **Hub instance / Subject:** Listener-bound `instanceId` · one work item and attempt
+- **Permission:** A human dashboard principal with scoped `work.operate`. A bearer credential cannot decide. The installation enables these decisions only for hosts whose agent isolation has been verified against the dashboard.
+- **Preconditions:** Exact `Origin` and `X-Jig-Csrf`. The current unpublished proposal has the named digest, which covers its commit, title, body and review material. A protected change requires computer browser headers and acknowledgement of the protected files. Unknown or incomplete file evidence leaves approval on the host. A withdrawn or expired approval cannot authorize a push.
+- **State transition / Durable decision point:** Record approval or withdrawal with its actor and time in the work partition and return `request.recorded`. The host feed carries `work.publication.approved` to the host holding the proposal. The publisher binds its push to the decision and the Hub checks it again with effect consumption. Withdrawal is refused once the push is consumed. The original CLI approval remains available.
+- **Allowed effects:** One publication through the existing publisher effect ledger. No browser credential is sent to the host.
+- **Transport / Route & Proof:** `POST /feed/work/publication/decide` (`feed`/`auth`).
+- **Limits, Timeouts & Retries:** 8 KiB request, 5s deadline. Approval lasts one hour and ends on restore. Retry an unanswered decision with the same idempotency key.
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `csrf-failed`, `outside-scope`, `not-found`, `stale-revision`, `effect-forbidden`, `already-consumed`, `work-stopped`, `key-reused`, `rate-limited`, `recovery-paused`, `internal-defect`.
+
+### `OP-VIEW-20` — `work.publication.show` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `cutover`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
+- **Hub instance / Subject:** Listener-bound `instanceId` · one work item
+- **Permission:** A human dashboard principal with scoped `work.read` and `work.operate`.
+- **State transition / Durable decision point:** Read the publisher's bounded preview and current decision. A preview contains the exact title, body, commit and complete path list. When Git cannot produce a bounded text diff, the preview omits the diff. The person can inspect the commit on the host.
+- **Allowed effects:** Display only. The decision operation checks eligibility again.
+- **Transport / Route & Proof:** `POST /feed/work/publication/show` (`feed`/`auth`).
+- **Limits, Timeouts & Retries:** 2s deadline. Safe to read again after a feed update or decision.
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `outside-scope`, `not-found`, `grant-stale`, `recovery-paused`, `internal-defect`.

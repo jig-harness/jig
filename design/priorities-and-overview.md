@@ -513,7 +513,7 @@ option both clear it. Selection alone sends nothing. These changes arrive
 with the overview design round; existing Needs-you rows do not change now.
 
 The follow-up debt view is a section of the overview, not a separate
-report. Its measures are the ones `plugin/skills/drive-pr/scripts/fractal-metrics.ts`
+report. Its measures are the ones `packages/harness/src/skills/drive-pr/fractal-metrics.ts`
 already computes for a window (`mints_per_day`, `cohort_closure_share`),
 read per week; a week whose source could not be read is shown as unread,
 never as zero.

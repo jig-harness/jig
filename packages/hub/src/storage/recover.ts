@@ -40,17 +40,17 @@ import {
 import { copyDatabase } from "./copy.ts";
 import {
   admitAlone,
+  type DatabaseFiles,
   inspectDatabase,
   runCommits,
-  writeApplicationId,
 } from "./origin.ts";
 import {
   canonicalJson,
   outstandingEffect,
   parseStoredJson,
 } from "./records.ts";
+import { feedChangeOf, recordFeedChange } from "./feed-changes.ts";
 import { recoveryRows } from "./row-changes.ts";
-import { HUB_APPLICATION_ID } from "./version.ts";
 
 export interface HubRecoveryOptions {
   readonly log: HostedRecoveryLog;
@@ -231,13 +231,43 @@ function fences(config: ListenerStorageConfig, options: HubRecoveryOptions) {
   return { previous, next };
 }
 
+/** The authority generation in force: that of the last restore in the log, or
+ * before one the generation the Hub was provisioned with. */
+async function currentGeneration(
+  { instance }: ListenerStorageConfig,
+  { coordinator }: HubRecoveryOptions,
+) {
+  const recorded = required(
+    await coordinator.readAuthorityGeneration(instance.instanceId),
+  );
+  return recorded ?? instance.generation;
+}
+
+/** A restore commits its generation with its epoch, so only a copy can be at
+ * an earlier one, and no database is ever ahead of the log. */
+function verifyGeneration(
+  { generation }: LocalPositions,
+  current: number,
+  reason: HubRecoveryOptions["reason"],
+) {
+  if (
+    generation > current ||
+    (reason === "reconcile" && generation !== current)
+  )
+    throw new RecoveryStopped("checkpoint-mismatch");
+}
+
 async function fencePrevious(
   config: ListenerStorageConfig,
   options: HubRecoveryOptions,
+  authorityGeneration: number,
 ) {
   const { previous, next } = fences(config, options);
   const fence = required(
-    await options.coordinator.advanceFence(previous, options.reason),
+    await options.coordinator.advanceFence(
+      previous,
+      options.reason === "restore" ? { authorityGeneration } : "reconcile",
+    ),
   );
   if (!matchesFence(fence, next) || !validFence(fence))
     throw new RecoveryStopped("invalid-anchor-evidence");
@@ -285,7 +315,15 @@ function localPositions(db: Queries) {
       const head = readHead(db, p);
       return head ? [{ partition: p, head }] : [];
     });
-  return { heads, position: readPosition(db) };
+  const root = first<{ generation: bigint }>(
+    db,
+    sql`SELECT generation FROM instance_root WHERE singleton=1`,
+  );
+  return {
+    heads,
+    position: readPosition(db),
+    generation: storedInteger(root?.generation, "instance_root.generation", 1),
+  };
 }
 
 type LocalPositions = ReturnType<typeof localPositions>;
@@ -559,6 +597,11 @@ function applyReplay(
   for (const entry of entries) {
     place.at(entry.partition, entry.seq);
     rows.apply(entry.partition, entry.payload);
+    recordFeedChange(
+      db,
+      decodeDecision(entry.decidedTransition, entry.seq).serial,
+      feedChangeOf(rows.writes(entry.partition, entry.payload)),
+    );
     advanceHead(db, entry.partition, entry, entry.opId);
   }
   place.context = appliedEntry(db);
@@ -580,7 +623,7 @@ export interface FailureContext {
  * the rows of this database are the ones that the log expects. */
 function tryReplay(
   config: ListenerStorageConfig,
-  alone: boolean,
+  { foreignLog, backup }: DatabaseFiles,
   replay: Replay,
   fence: RecoveryFence,
   place: RecoveryPlace,
@@ -588,8 +631,8 @@ function tryReplay(
   const directory = mkdtempSync(`${config.databasePath}-rehearsal-`);
   const databasePath = join(directory, "hub.sqlite");
   try {
-    copyDatabase(config.databasePath, databasePath, alone);
-    writeApplicationId(databasePath, HUB_APPLICATION_ID);
+    copyDatabase(config.databasePath, databasePath, foreignLog);
+    admitAlone(databasePath, backup);
     const { sqlite, db } = connect({ ...config, databasePath });
     try {
       sqlite.run("BEGIN IMMEDIATE");
@@ -643,8 +686,10 @@ export async function rehearseRecovery(
     );
     if (local.outdated) throw new RecoveryStopped("invalid-input");
     const replay = await readReplay(options, next, local, place, previous);
+    const current = await currentGeneration(config, options);
+    verifyGeneration(local, current, options.reason);
     if (replay.adopted.length + replay.entries.length)
-      tryReplay(config, files.foreignLog, replay, next, place);
+      tryReplay(config, files, replay, next, place);
     return success(undefined);
   } catch (error) {
     diagnose(options.onFailure, error, place.of(error));
@@ -662,12 +707,14 @@ export async function recoverDatabase(
   let reader: Database | undefined;
   const place = new RecoveryPlace();
   try {
-    const fence = await fencePrevious(config, options);
+    const current = await currentGeneration(config, options);
+    const restored = current + 1;
+    const fence = await fencePrevious(config, options, restored);
     const files = inspectDatabase(databasePath);
     if (files.foreignLog) {
       if (options.reason === "reconcile")
         throw new RecoveryStopped("restore-required");
-      admitAlone(databasePath);
+      admitAlone(databasePath, files.backup);
     }
     const connected = connect(config);
     sqlite = connected.sqlite;
@@ -682,10 +729,22 @@ export async function recoverDatabase(
       files.main,
     );
     sqlite.run("BEGIN IMMEDIATE");
-    const replay = await readReplay(options, fence, localPositions(db), place);
+    const local = localPositions(db);
+    const replay = await readReplay(options, fence, local, place);
+    verifyGeneration(local, current, options.reason);
     const rows = applyReplay(sqlite, db, replay, fence, place);
     // This writes to the log, so no rehearsal can do it.
     await repeatLostPurges(db, options.log, fence, replay.markers);
+    if (options.reason === "restore") {
+      db.run(
+        sql`UPDATE instance_root SET generation=${restored} WHERE singleton=1`,
+      );
+      // A claim does not ask the registry, and the source of an offer may have
+      // moved to another Hub since the backup.
+      db.run(
+        sql`UPDATE offer SET status='invalidated' WHERE p='work' AND status='pending'`,
+      );
+    }
     // Provisioning records no deadline, so zero marks a Hub's first start. It
     // holds admissions from then, as a restore does.
     const fresh = first<{ found: bigint }>(
@@ -719,6 +778,7 @@ export async function recoverDatabase(
       read: drizzle(reader),
       fence,
       capture,
+      writes: rows.writes,
       run,
       anchorHeads: replay.anchorHeads,
     });

@@ -4,7 +4,10 @@ import { resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { exceptOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { shellQuote } from "../cli.ts";
-import { DROP_LOGIN_FIELDS, sessionOverrides } from "../session-overrides.ts";
+import {
+  DROP_LOGIN_FIELDS,
+  sessionOverrides,
+} from "../../../packages/harness/src/shared/session-overrides.ts";
 
 const LOGIN_PREFIX = ["sh", "-c", DROP_LOGIN_FIELDS, "sh", "env"];
 

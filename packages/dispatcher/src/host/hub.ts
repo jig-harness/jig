@@ -1,0 +1,185 @@
+// Scope: what the host's loop asks of the hub: the feed, a claim, a renewal
+// and a release (OP-HOST-01, OP-HOST-04 to OP-HOST-06), and what a repair round
+// answers (OP-HOST-08). Lease times come back
+// on this machine's clock, so a hub whose clock differs changes nothing.
+import {
+  type HostBatchReply,
+  isHostBatchReply,
+  isLeaseReleaseReply,
+  isLeaseRenewReply,
+  isWorkGrantedReply,
+  isWorldReadReply,
+  type LeaseReleaseRequest,
+  type LeaseRenewReply,
+  type WorkClaimRequest,
+  type WorkGrantedReply,
+  type WorldReadReply,
+} from "@jig/protocol/contract";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "@jig/protocol/enrollment-failure";
+import {
+  createHubClient,
+  type HostClock,
+  randomId,
+  type RequestLimits,
+} from "@jig/protocol/hub-client";
+import { waitsItOut } from "../enrollment/join.ts";
+import { signer } from "../enrollment/lifecycle.ts";
+import type { EnrollmentState } from "../enrollment/state.ts";
+
+const FEED_WAIT_MS = 30_000;
+/** The hub answers a held poll within this. */
+const FEED_DEADLINE_MS = 40_000;
+
+export type Claim = WorkClaimRequest["payload"];
+export type Grant = WorkGrantedReply["payload"] & {
+  /** When the lease ends on this machine's clock. */
+  readonly endsAtMs: number;
+};
+export type ReleaseReason = Extract<
+  LeaseReleaseRequest["payload"],
+  { leaseId: string }
+>["reason"];
+export type Renewal = LeaseRenewReply["payload"]["results"][number] & {
+  readonly endsAtMs: number;
+};
+
+/** Whether asking again can bring an answer. A reply that did not verify may
+ * come from something between the two. */
+export const mayAnswerLater = (error: unknown): boolean =>
+  waitsItOut(error) ||
+  (error instanceof EnrollmentFailure && error.code === "unverified-reply") ||
+  (error instanceof HubRefusal &&
+    ["quarantine-active", "internal-defect", "stale-recovery-epoch"].includes(
+      error.code,
+    ));
+
+const ENDED = [
+  "incarnation-fenced",
+  "credential-revoked",
+  "credential-expired",
+  "signature-invalid",
+  "unauthorized",
+];
+/** The hub no longer takes this process for the host. */
+export const isDisowned = (error: unknown): boolean =>
+  error instanceof HubRefusal && ENDED.includes(error.code);
+
+export function hostHub(state: EnrollmentState, clock: HostClock) {
+  const opened = state.current();
+  const client = createHubClient(opened, clock, opened.recoveryEpoch);
+  let { incarnation } = opened;
+  let publicationEvents = false;
+
+  // The key is read each time, because a rotation replaces it. The process is
+  // not: one that the hub fenced must not go on under its successor's name.
+  const self = () => signer(state.current(), incarnation);
+
+  function ask<Reply>(
+    path: string,
+    kind: string,
+    payload: object,
+    isReply: (value: unknown) => value is Reply,
+    limits?: RequestLimits,
+  ): Promise<Reply> {
+    const message = { kind, v: 1, id: randomId(), payload };
+    return client.signed(path, message, self(), isReply, limits);
+  }
+
+  return {
+    client,
+    self,
+    enablePublicationEvents() {
+      publicationEvents = true;
+    },
+
+    /** Speak for the process that just became the host's one. */
+    speakAs(current: string) {
+      incarnation = current;
+    },
+
+    async feed(
+      cursor: string | null,
+      signal: AbortSignal,
+    ): Promise<HostBatchReply["payload"]> {
+      const { payload } = await ask(
+        "/v1/feed",
+        "host.feed",
+        {
+          cursor,
+          waitMs: FEED_WAIT_MS,
+          ...(publicationEvents ? { publicationEvents: true } : {}),
+        },
+        isHostBatchReply,
+        { deadlineMs: FEED_DEADLINE_MS, signal },
+      );
+      return payload;
+    },
+
+    async claim(claim: Claim): Promise<Grant> {
+      const askedAtMs = clock.now();
+      const { payload } = await ask(
+        "/v1/work/claim",
+        "work.claim",
+        claim,
+        isWorkGrantedReply,
+      );
+      const leftMs = payload.leaseExpiresAtMs - payload.serverTimeMs;
+      return { ...payload, endsAtMs: askedAtMs + leftMs };
+    },
+
+    /** The pull request, threads and failed checks of a round this host runs. */
+    async world(workId: string): Promise<WorldReadReply["payload"]> {
+      const { payload } = await ask(
+        "/v1/read",
+        "world.read",
+        { workId, include: ["pr", "threads", "ci"] },
+        isWorldReadReply,
+      );
+      return payload;
+    },
+
+    async renew(grant: Grant): Promise<Renewal> {
+      const { leaseId, workId, attempt } = grant;
+      const askedAtMs = clock.now();
+      const { payload } = await ask(
+        "/v1/lease/renew",
+        "lease.renew",
+        { leases: [{ leaseId, workId, attempt }] },
+        isLeaseRenewReply,
+      );
+      const result = payload.results.find((each) => each.leaseId === leaseId);
+      if (!result)
+        throw new EnrollmentFailure(
+          "unverified-reply",
+          "The hub renewed another lease",
+        );
+      const { leaseExpiresAtMs = payload.serverTimeMs } = result;
+      return {
+        ...result,
+        endsAtMs: askedAtMs + leaseExpiresAtMs - payload.serverTimeMs,
+      };
+    },
+
+    async release(grant: Grant, reason: ReleaseReason): Promise<void> {
+      const { leaseId, workId, attempt } = grant;
+      await ask(
+        "/v1/lease/release",
+        "lease.release",
+        {
+          // The reason is part of what the key stands for.
+          idempotencyKey: `release:${leaseId}:${reason}`,
+          leaseId,
+          workId,
+          attempt,
+          reason,
+        },
+        isLeaseReleaseReply,
+      );
+    },
+  };
+}
+
+export type HostHub = ReturnType<typeof hostHub>;

@@ -1,0 +1,168 @@
+// Scope: the one way out of an isolated agent's network. The agent runs in a
+// network namespace of its own with nothing but a loopback interface; a
+// program inside passes each connection on over a socket file, and the
+// harness outside connects it to the model's own host and port or refuses it.
+// The harness sees which host is asked for and never what is said to it.
+import { once } from "node:events";
+import { connect, createServer, type Server, type Socket } from "node:net";
+import type { Environment } from "./agent-env.ts";
+import { errorName, ok, type Outcome, refuse } from "./refusal.ts";
+
+export interface ModelHost {
+  readonly host: string;
+  readonly port: number;
+}
+
+const ANTHROPIC = "https://api.anthropic.com";
+/** The longest request head that is read, and how long it and the connection to the model may take. */
+const HEAD_BYTES = 8 * 1024;
+const HEAD_MS = 10_000;
+const CONNECT_MS = 30_000;
+/** How many connections an agent has at once; a further one is closed. */
+const MOST_CLIENTS = 64;
+const HEAD_END = "\r\n\r\n";
+/** Where the agent reaches its model inside: the loopback interface there is the isolation's own, so the port is free. */
+export const MODEL_PORT = 8377;
+
+const answer = (status: string): string => `HTTP/1.1 ${status}${HEAD_END}`;
+
+/**
+ * Where Claude Code sends its requests: the operator's own base address, or
+ * the provider's. Only `https`, so that Claude Code checks who answers. The
+ * gateway itself passes any bytes on: what an agent may say there is for the
+ * service at that address to decide.
+ */
+export function modelHostOf(env: Environment): Outcome<ModelHost> {
+  const written = env.ANTHROPIC_BASE_URL || ANTHROPIC;
+  const url = URL.canParse(written) ? new URL(written) : undefined;
+  return url?.protocol === "https:"
+    ? ok({ host: url.hostname, port: Number(url.port || "443") })
+    : refuse(
+        "dependency-unavailable",
+        "ANTHROPIC_BASE_URL is not an https address",
+      );
+}
+
+/** Passes bytes both ways until either side ends, and then ends both. */
+function join(a: Socket, b: Socket): void {
+  for (const [from, to] of [
+    [a, b],
+    [b, a],
+  ] as const) {
+    from.on("error", () => to.destroy());
+    // What was read before the end is still on its way to the other side.
+    from.on("close", () => to.end());
+    from.pipe(to);
+  }
+}
+
+/** Connects `client` to the model, and ends the connection with the client however early it goes. */
+function connectTo(model: ModelHost, client: Socket, rest: Buffer): void {
+  const upstream = connect(model.port, model.host);
+  const giveUp = (): void => {
+    client.destroy();
+  };
+  client.once("close", () => upstream.destroy());
+  upstream.setTimeout(CONNECT_MS, giveUp);
+  upstream.once("close", giveUp);
+  upstream.once("error", giveUp);
+  upstream.once("connect", () => {
+    upstream.setTimeout(0);
+    // From here on, what the model said last still reaches the client.
+    upstream.off("close", giveUp);
+    client.write(answer("200 Connection Established"));
+    upstream.write(rest);
+    join(client, upstream);
+  });
+}
+
+/** Reads the request's head, then connects it to the model or refuses it. */
+function admit(client: Socket, model: ModelHost): void {
+  const asked = `CONNECT ${model.host}:${model.port} HTTP/1.1`;
+  let held = Buffer.alloc(0);
+  const read = (chunk: Buffer): void => {
+    held = Buffer.concat([held, chunk]);
+    const end = held.indexOf(HEAD_END);
+    if (end < 0 && held.length <= HEAD_BYTES) return;
+    client.off("data", read);
+    client.pause();
+    client.setTimeout(0);
+    const [line] = held.toString("latin1", 0, Math.max(end, 0)).split("\r\n");
+    if (line === asked && end <= HEAD_BYTES)
+      connectTo(model, client, held.subarray(end + HEAD_END.length));
+    else client.end(answer("403 Forbidden"));
+  };
+  client.setTimeout(HEAD_MS, () => client.destroy());
+  client.on("error", () => client.destroy());
+  client.on("data", read);
+}
+
+/** Closes `server` and every connection it took. */
+function closing(server: Server): () => void {
+  const clients = new Set<Socket>();
+  server.on("connection", (client: Socket) => {
+    clients.add(client);
+    client.once("close", () => clients.delete(client));
+  });
+  return () => {
+    server.close();
+    for (const client of clients) client.destroy();
+  };
+}
+
+/** Listens on the socket file at `path`; the function it gives ends every connection. */
+export async function openGateway(
+  path: string,
+  model: ModelHost,
+): Promise<Outcome<() => void>> {
+  const server = createServer((client) => admit(client, model));
+  server.maxConnections = MOST_CLIENTS;
+  const close = closing(server);
+  server.listen(path);
+  try {
+    await once(server, "listening");
+  } catch (error) {
+    return refuse(
+      "dependency-unavailable",
+      `the way to the model could not be opened (${errorName(error)})`,
+    );
+  }
+  return ok(close);
+}
+
+/** Inside the isolation: passes connections to the loopback `port` on to the socket file until it is ended. */
+export async function forwardTo(
+  path: string,
+  port: number,
+): Promise<{ readonly proxy: string; end(): void }> {
+  const server = createServer((client) => join(client, connect(path)));
+  const end = closing(server);
+  server.listen(port, "127.0.0.1");
+  await once(server, "listening");
+  return { proxy: `http://127.0.0.1:${port}`, end };
+}
+
+/** The status the gateway at `path` answers when it is asked for `target`, or undefined when it answers nothing. */
+export function askGateway(
+  path: string,
+  target: string,
+  withinMs: number,
+): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const socket = connect(path);
+    const settle = (status: string | undefined): void => {
+      socket.destroy();
+      resolve(status);
+    };
+    socket.setTimeout(withinMs, () => settle(undefined));
+    socket.once("error", () => settle(undefined));
+    socket.once("close", () => settle(undefined));
+    let heard = "";
+    socket.on("data", (chunk: Buffer) => {
+      heard += chunk.toString("latin1");
+      if (heard.includes(HEAD_END)) settle(heard.split(" ")[1]);
+      else if (heard.length > HEAD_BYTES) settle(undefined);
+    });
+    socket.write(`CONNECT ${target} HTTP/1.1${HEAD_END}`);
+  });
+}

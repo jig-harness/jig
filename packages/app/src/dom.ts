@@ -14,6 +14,16 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+export function svg<K extends keyof SVGElementTagNameMap>(
+  tag: K,
+  attributes: Record<string, string | number>,
+): SVGElementTagNameMap[K] {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attributes))
+    node.setAttribute(name, String(value));
+  return node;
+}
+
 export function button(text: string, style = "button"): HTMLButtonElement {
   const node = h("button", style, text);
   node.type = "button";
@@ -53,7 +63,7 @@ export function choice(value: string, label = value): HTMLOptionElement {
 }
 
 export function words(value: string): string {
-  const label = value.replaceAll("-", " ");
+  const label = value.replaceAll("-", " ").replace(/^ci\b/, "CI");
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
@@ -79,6 +89,16 @@ export function notice(text: string): HTMLElement {
   return h("p", "notice", text);
 }
 
+export function focusTarget(
+  key: string | undefined,
+  root: ParentNode = document,
+): HTMLElement | undefined {
+  if (!key) return undefined;
+  return [...root.querySelectorAll<HTMLElement>("[data-focus]")].find(
+    (element) => element.dataset.focus === key,
+  );
+}
+
 export function replaceWithFocus(node: HTMLElement, ...children: Node[]): void {
   const active = document.activeElement;
   const key =
@@ -87,11 +107,14 @@ export function replaceWithFocus(node: HTMLElement, ...children: Node[]): void {
       : undefined;
   node.replaceChildren(...children);
   if (key) {
-    const replacement = [
-      ...node.querySelectorAll<HTMLElement>("[data-focus]"),
-    ].find((element) => element.dataset.focus === key);
+    const replacement = focusTarget(key, node);
     // A disabled control takes no focus, which would drop it to the page.
     const open = replacement?.matches(":disabled") ? undefined : replacement;
     (open ?? node).focus({ preventScroll: true });
   }
+}
+
+export function paint(node: HTMLElement, children: HTMLElement[]): void {
+  const next = children.map((child) => child.outerHTML).join("");
+  if (node.innerHTML !== next) replaceWithFocus(node, ...children);
 }

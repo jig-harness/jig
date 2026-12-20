@@ -1,0 +1,252 @@
+// Scope: one row of work as a viewer reads it, the same one in a list, a detail,
+// a snapshot and the feed. It shows a fact only when its source stated it, and
+// an attempt's host and the items it is linked to only to whoever may see them.
+import type { ViewerRowUpdate } from "@jig/protocol/contract";
+import type { ViewerAccess } from "../../core/viewer/ports.ts";
+import type {
+  RecoveredHubStorage,
+  SourceItemView,
+  WorkItem,
+} from "../../storage/index.ts";
+import {
+  attemptText,
+  awaitsApproval,
+  controlText,
+  isPublished,
+  repairText,
+  settledText,
+  stateOf,
+  time,
+} from "./attempt-facts.ts";
+import {
+  approvalFacts,
+  blockersOf,
+  linkTo,
+  mergeSentences,
+  mergeTargetOf,
+  readinessOf,
+  sourceEnd,
+} from "./merge-facts.ts";
+import { linkFacts } from "./work-links.ts";
+
+type Row = ViewerRowUpdate;
+
+/** A repository bound to this Hub, by its stable ID and its name. */
+export interface BoundRepository {
+  readonly repositoryId: string;
+  /** `owner/name` in lower case, as grants name it. */
+  readonly repoId: string;
+}
+
+const MAX_REASON = 256;
+const ENDED = {
+  merged: "Merged at its source.",
+  closed: "Closed at its source.",
+} as const;
+
+function sourceText(
+  work: WorkItem,
+  ended: ReturnType<typeof sourceEnd>,
+): string[] {
+  if (work.baseChanged)
+    return [
+      ended === "merged"
+        ? "Merged into a different base than the attempt recorded."
+        : "The pull request targets a different base than the attempt recorded.",
+    ];
+  return ended && (work.item.kind === "issue" || !work.settled)
+    ? [ENDED[ended]]
+    : [];
+}
+
+/** Why the work is where it is, for a person. */
+function reasonOf(
+  work: WorkItem,
+  nowMs: number,
+  hostVisible: boolean,
+): string[] {
+  const { attempt, offeredUntilMs, order, item } = work;
+  const idle = attempt?.terminal !== null;
+  const ended = sourceEnd(item);
+  const isSettled = work.settled !== undefined;
+  const baseRefusal =
+    idle && offeredUntilMs === undefined && order?.baseRefusal;
+  return [
+    ...sourceText(work, ended),
+    ...settledText(work),
+    ...controlText(work, nowMs),
+    ...attemptText(work, nowMs, hostVisible),
+    ...(offeredUntilMs === undefined
+      ? []
+      : [`Offered to a host until ${time(offeredUntilMs)}.`]),
+    ...repairText(work),
+    ...(baseRefusal ? [baseRefusal] : []),
+    ...(idle &&
+    !isSettled &&
+    item.kind === "issue" &&
+    order?.remaining === 0 &&
+    !(hostVisible && isPublished(work))
+      ? ["No attempts remain."]
+      : []),
+    ...mergeSentences(work, readinessOf(work, nowMs), nowMs),
+    ...(attempt || offeredUntilMs !== undefined || ended || item.kind === "pull"
+      ? []
+      : ["No offer to a host is open."]),
+  ];
+}
+
+/** As many whole sentences as fit, and `last` always. */
+function fitted(sentences: readonly string[], last: string): string {
+  let text = "";
+  for (const sentence of sentences) {
+    const longer = text ? `${text} ${sentence}` : sentence;
+    if (longer.length + (last ? last.length + 1 : 0) > MAX_REASON) break;
+    text = longer;
+  }
+  return [text, last].filter(Boolean).join(" ");
+}
+
+/** The facts the source stated. A field it never reported is left out, so a
+ * reader can tell it from one the source reported as empty. */
+function facts(item: SourceItemView): Partial<Row> {
+  const { presence } = item;
+  const known = <T>(name: string, value: T | null, field = name) =>
+    value === null ? {} : { [field]: value };
+  const nullable = <T>(name: string, value: T | null) =>
+    value !== null || presence[name] === "null" ? { [name]: value } : {};
+  const list = (name: string, values: readonly string[]) =>
+    presence[name] === "absent" || presence[name] === undefined
+      ? {}
+      : { [name]: values };
+  return {
+    ...known("title", item.title),
+    ...known("prNumber", item.prNumber),
+    ...known("issueKey", item.issueKey),
+    ...known("workflowState", item.workflow),
+    ...nullable("priority", item.priority),
+    ...nullable("epicId", item.epicId),
+    ...nullable("parentIssueId", item.parentId),
+    ...nullable("closedAtMs", item.closedAtMs),
+    ...nullable("assignee", item.assignee),
+    ...known("author", item.author),
+    ...known("isDraft", item.isDraft),
+    ...known("commentCount", item.commentCount),
+    ...known("unresolvedThreadCount", item.unresolvedThreadCount),
+    ...known("mergeableState", item.mergeableState),
+    ...known("ciStatus", item.ciStatus),
+    ...known("additions", item.additions),
+    ...known("deletions", item.deletions),
+    ...known("changedFiles", item.changedFiles),
+    ...(item.kind === "issue"
+      ? list("issueLabels", item.labels)
+      : {
+          ...list("pullLabels", item.labels),
+          ...list("requestedReviewers", item.requestedReviewers),
+        }),
+  };
+}
+
+/** What a pull request's row says about merging it. */
+function mergeRow(work: WorkItem, repoId: string, nowMs: number): Partial<Row> {
+  const { item } = work;
+  const target = work.baseChanged
+    ? undefined
+    : mergeTargetOf(item, repoId, item.evidenceRevision);
+  const readiness = readinessOf(work, nowMs);
+  return {
+    ...(target ? { mergeTarget: target } : {}),
+    ...approvalFacts(item, target),
+    ...(readiness
+      ? {
+          mergeReadiness: readiness,
+          checking: readiness === "checking",
+          readinessExpiresAtMs:
+            readiness === "ready" ||
+            (work.pullJudgment?.checkedAtMs !== undefined &&
+              !work.controls.length)
+              ? item.readinessExpiresAtMs
+              : null,
+        }
+      : {}),
+  };
+}
+
+export interface WorkRowOptions {
+  readonly storage: Pick<RecoveredHubStorage, "linkedItems">;
+  readonly repositories: readonly BoundRepository[];
+}
+
+/** The rows of the repositories bound to this Hub. */
+export function workRows({ storage, repositories }: WorkRowOptions) {
+  const names = new Map(
+    repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
+  );
+  const nameOf = ({ repositoryId }: SourceItemView) =>
+    names.get(repositoryId ?? "");
+
+  /** The stable IDs of the bound repositories the viewer may see. */
+  const visible = (access: ViewerAccess, among?: readonly string[]) =>
+    repositories
+      .filter(
+        ({ repoId }) =>
+          access.repositories.includes(repoId) &&
+          (among?.includes(repoId) ?? true),
+      )
+      .map(({ repositoryId }) => repositoryId);
+
+  /** The row of work that the caller found within the viewer's repositories. */
+  function rowOf(
+    work: WorkItem,
+    access: ViewerAccess,
+    nowMs: number,
+    lastSentence = "",
+  ): Row | undefined {
+    const { item, order, attempt } = work;
+    const repoId = nameOf(item);
+    if (!repoId) return undefined;
+    const { visibleHostIds } = access;
+    const hostVisible =
+      attempt !== undefined && visibleHostIds.includes(attempt.hostId);
+    const blockerKinds = [
+      ...((hostVisible && awaitsApproval(work, nowMs)) ||
+      work.repair?.decision.kind === "person"
+        ? (["human-decision"] as const)
+        : []),
+      ...blockersOf(work, nowMs),
+    ];
+    const reason = fitted(reasonOf(work, nowMs, hostVisible), lastSentence);
+    // A request to the Hub about this work names the revision it was judged at.
+    const evidenceRevision = order?.evidenceRevision ?? item.evidenceRevision;
+    return {
+      workId: work.workId,
+      repoId,
+      ...facts(item),
+      ...(work.pullJudgment
+        ? { ciStatus: work.pullJudgment.checks ?? "unknown" }
+        : {}),
+      ...linkTo(work.workId, repoId),
+      ...linkFacts(
+        item,
+        storage.linkedItems(item, visible(access)),
+        nameOf,
+        visibleHostIds,
+      ),
+      ...mergeRow(work, repoId, nowMs),
+      state: stateOf(work, nowMs, hostVisible),
+      evidenceRevision,
+      updatedAtMs: Math.max(
+        work.changedAtMs,
+        work.pullJudgment?.checkedAtMs ?? 0,
+      ),
+      ...(reason ? { reason } : {}),
+      ...(item.verification === "stale-unverified" ? { checking: true } : {}),
+      ...(blockerKinds.length ? { blockerKinds } : {}),
+      // Null says that nobody has taken it. A host the viewer may not see is
+      // left out instead.
+      ...(attempt ? {} : { hostId: null }),
+      ...(hostVisible ? { hostId: attempt.hostId } : {}),
+    };
+  }
+
+  return { names, nameOf, visible, rowOf };
+}

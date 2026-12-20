@@ -52,6 +52,11 @@ Run every command from the root of the repository the dilemma is about. Never
 configuration from the working directory, or from `JIG_CONSUMER_ROOT`
 when it is set.
 
+A `skill …` command runs in the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
+exit `4` with a message from the launcher means that the harness is not
+installed or not verified, and nothing ran: report it, with the remedy it names.
+
 ### Consumer configuration
 
 The skill reads these fields from `.config/jig.yaml` at run
@@ -73,18 +78,19 @@ time. Every one is optional.
 Reads of an issue, posted comments and attached sheets go through the
 tracker scripts of `/jig:do-item`, whose adapter `issue_tracker.adapter`
 selects; they work on every adapter. A harness with a native integration for
-the same tracker may use it for a read or a comment instead; the Linear forms
-are given as the adapter example.
+the same tracker may use it for a read or a comment instead, but never after a
+script form answered `authority-unverified`; the Linear forms are given as the
+adapter example.
 
 | Operation | Script form | Adapter example: Linear (MCP) |
 |-----------|-------------|-------------------------------|
-| Get issue | `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/get_issue.ts" "<KEY>"` | `mcp__linear__get_issue` |
-| List comments | `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/list_comments.ts" "<KEY>"` | `mcp__linear__list_comments` |
-| Post comment | `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" comment "<KEY>" --body-file body.md` | `mcp__linear__save_comment` |
-| Search open issues | `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" search -- "<text>"` | `mcp__linear__list_issues` with a query |
-| Add labels | `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" update "<KEY>" --input patch.json`, the patch `{ "addLabels": [...] }` | `mcp__linear__save_issue` with `addLabels` |
+| Get issue | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item get_issue "<KEY>"` | `mcp__linear__get_issue` |
+| List comments | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item list_comments "<KEY>"` | `mcp__linear__list_comments` |
+| Post comment | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker comment "<KEY>" --body-file body.md` | `mcp__linear__save_comment` |
+| Search open issues | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker search -- "<text>"` | `mcp__linear__list_issues` with a query |
+| Add labels | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker update "<KEY>" --input patch.json`, the patch `{ "addLabels": [...] }` | `mcp__linear__save_issue` with `addLabels` |
 | File a new issue | The consumer's `issue_tracker.file_command` | — |
-| Attach a sheet | `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" attach "<KEY>" --input <summary.json>`; see [`references/decision-sheet.md`](references/decision-sheet.md#post-the-sheet) | The script form |
+| Attach a sheet | `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker attach "<KEY>" --input <summary.json>`; see [`references/decision-sheet.md`](references/decision-sheet.md#post-the-sheet) | The script form |
 
 An issue key is `ENG-123` on Linear and Jira and `#123` on GitHub Issues, an issue of
 the configured repository; this document writes it as `<KEY>`. Quote it on a
@@ -94,7 +100,7 @@ command line: an unquoted `#` starts a shell comment.
 
 | Phase | What happens | Runs on |
 |---|---|---|
-| **1 · Resolve** | Search the precedent corpus. If it is already decided, stop and cite it | `scripts/resolve-precedent.ts` — mechanical, no model |
+| **1 · Resolve** | Search the precedent corpus. If it is already decided, stop and cite it | `skill decide resolve-precedent` — mechanical, no model |
 | **2 · Frame** | State the real options, the trade-offs, and the repository facts each rests on | This session |
 | **3 · Rule** | One call, or an explicit escalation | The architect agent (a second, adversarial pass when material) |
 | **4 · Route** | Put the outcome somewhere durable, or deliberately nowhere | This session |
@@ -119,7 +125,7 @@ settled policy being re-litigated.
 ## Phase 1 — Resolve against precedent
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/resolve-precedent.ts" "<the dilemma, in words>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill decide resolve-precedent "<the dilemma, in words>"
 # --json for a machine-readable report, --top N for more candidates
 ```
 
@@ -354,7 +360,7 @@ when a human asks. Below that, the text is enough and no sheet is made. The
 sheet has two layouts: `document` (the default, one page set as a report) and
 `compact` (a drawing sheet, one page per call). Use `document` unless the
 author asks for `compact`.
-`bun "${CLAUDE_SKILL_DIR}/scripts/decision-sheet/decision-sheet.ts" trigger`
+`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill decide decision-sheet trigger`
 applies the rule. Above the threshold, phase 4 does not wait for a human to
 ask for the trade-offs: it writes the decision source, renders the sheet and
 its short comment from it, attaches the sheet to the issue and posts the
@@ -396,7 +402,7 @@ record, an elaboration, an `hitl` issue body — follows the
 Run its advisory linter on the draft before you post it:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/ste-lint/ste-lint.ts" draft.md
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill decide ste-lint draft.md
 # Add --json for machine-readable output.
 ```
 

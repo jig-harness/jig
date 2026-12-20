@@ -8,6 +8,7 @@ import {
   type RecoveryEntry,
   type RecoveryEvidenceKey,
   type RecoveryFailureCode,
+  type FenceAdvance,
   type RecoveryFence,
   type RecoveryPurgeMarker,
   type RecoveryResult,
@@ -93,6 +94,20 @@ export function validFence(fence: RecoveryFence): boolean {
     validText(fence.instanceId) &&
     validCounter(fence.coordinatorFenceToken, 1) &&
     validCounter(fence.recoveryEpoch)
+  );
+}
+
+export function validAdvance(
+  expected: RecoveryFence,
+  advance: FenceAdvance,
+): boolean {
+  const { coordinatorFenceToken, recoveryEpoch } = expected;
+  return (
+    validFence(expected) &&
+    coordinatorFenceToken < Number.MAX_SAFE_INTEGER &&
+    (advance === "reconcile" ||
+      (recoveryEpoch < Number.MAX_SAFE_INTEGER &&
+        validCounter(advance.authorityGeneration, 2)))
   );
 }
 
@@ -331,19 +346,4 @@ export function tailVerifier(
       return success({ head, entries, ...(localEntry ? { localEntry } : {}) });
     },
   };
-}
-
-export function verifyTail(
-  request: ReadRecoveryTail,
-  head: RecoveryCheckpoint,
-  rows: readonly EntryRow[],
-): RecoveryResult<RecoveryTail> {
-  if (request.localHead.seq > head.seq)
-    return failure("local-ahead", request.localHead.seq);
-  const verifier = tailVerifier(request, head);
-  for (const row of rows) {
-    const checked = verifier.add(row);
-    if (!checked.ok) return checked;
-  }
-  return verifier.finish();
 }

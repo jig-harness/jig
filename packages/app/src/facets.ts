@@ -5,11 +5,13 @@ import type {
   WorkListSortSpec,
 } from "@jig/protocol/contract";
 import { button, choice, h, words } from "./dom.ts";
+import { icon } from "./icons.ts";
 import {
   blockerKinds,
   defaultSort,
   driveStates,
   lookupFilter,
+  namedOrders,
   readinessStates,
   recentDays,
   sortFields,
@@ -28,6 +30,8 @@ export const initialQuery: ListQuery = {
   sort: withTieBreak(defaultSort),
   limit: 50,
 };
+/** Merge suggests an order, so it reads as much of the queue as one page holds. */
+export const mergeQuery: ListQuery = { ...initialQuery, limit: 200 };
 
 class FilterError extends Error {}
 
@@ -134,6 +138,60 @@ function sortTerms() {
   });
 }
 
+type SortTerms = ReturnType<typeof sortTerms>;
+
+function readTerms(terms: SortTerms): WorkListSortSpec[] {
+  const read: WorkListSortSpec[] = [];
+  for (const { property, direction } of terms) {
+    const definition = sortFields.find(([key]) => key === property.value);
+    if (definition)
+      read.push({
+        field: definition[0],
+        direction: direction.value === "asc" ? "asc" : "desc",
+      });
+  }
+  return withTieBreak(read.length ? read : defaultSort);
+}
+
+/** The named orders over the terms they stand for: choosing one fills them in,
+ * and terms that match none of them read as an order of one's own. */
+function orderControl(terms: SortTerms, first: string) {
+  const own = choice("", "Custom order");
+  own.hidden = true;
+  const control = h(
+    "select",
+    "",
+    ...namedOrders.map(([name], index) =>
+      choice(String(index), index ? name : first),
+    ),
+    own,
+  );
+  control.setAttribute("aria-label", "Sort order");
+  control.addEventListener("change", () => {
+    const order: readonly WorkListSortSpec[] | undefined =
+      namedOrders[Number(control.value)]?.[1];
+    if (control.value === "" || !order) return;
+    terms.forEach(({ property, direction }, index) => {
+      property.value = order[index]?.field ?? "";
+      direction.value = order[index]?.direction ?? "asc";
+    });
+  });
+  return {
+    control,
+    follow(sort: readonly WorkListSortSpec[]): void {
+      const key = JSON.stringify(sort);
+      const named = namedOrders.findIndex(
+        ([, order]) => JSON.stringify(withTieBreak(order)) === key,
+      );
+      own.hidden = named >= 0;
+      control.value = named >= 0 ? String(named) : "";
+    },
+  };
+}
+
+/** How long a person may pause in a word before the list follows it. */
+const TYPING_MS = 300;
+
 function dateValue(control: HTMLInputElement): number | undefined {
   if (!control.value) return undefined;
   const value = control.valueAsNumber;
@@ -144,12 +202,15 @@ function dateValue(control: HTMLInputElement): number | undefined {
 
 export function makeFacets(
   apply: (query: ListQuery) => void,
-  mergeReadiness: readonly NonNullable<
-    WorkListFilter["mergeReadiness"]
-  >[number][] = readinessStates,
+  section: "work" | "merge" = "work",
 ) {
+  const merging = section === "merge";
+  const start = merging ? mergeQuery : initialQuery;
   const query = input("search", 128);
-  query.placeholder = "Title, issue, pull request";
+  query.placeholder = "Find a change or ID";
+  const everywhere = choice("", "All repositories");
+  const repository = h("select", "", everywhere);
+  repository.setAttribute("aria-label", "Repository");
   const title = input("search", 128);
   const repos = h("textarea");
   repos.rows = 2;
@@ -175,7 +236,7 @@ export function makeFacets(
   const workflow = multiple(workflowStates);
   const drive = multiple(driveStates);
   const blockers = multiple(blockerKinds);
-  const readiness = multiple(mergeReadiness);
+  const readiness = multiple(readinessStates);
   const draft = h(
     "select",
     "",
@@ -189,11 +250,15 @@ export function makeFacets(
   const issues = labelGroup("Issue labels");
   const pulls = labelGroup("Pull request labels");
   const sort = sortTerms();
+  const order = orderControl(
+    sort,
+    merging ? "Suggested order" : namedOrders[0][0],
+  );
   const limit = input("number");
   limit.min = "1";
   limit.max = "200";
   limit.required = true;
-  limit.defaultValue = "50";
+  limit.defaultValue = String(start.limit);
 
   const error = h("p", "form-error");
   error.setAttribute("role", "alert");
@@ -201,10 +266,16 @@ export function makeFacets(
   const submit = button("Apply", "button primary");
   submit.type = "submit";
   const reset = button("Clear");
+  const count = h("span", "facet-count");
+  const toggle = h("button", "button filter-toggle", icon("filters", 16));
+  toggle.type = "button";
+  toggle.title = "Filters";
+  toggle.append(h("span", "", "Filters"), count);
+  toggle.setAttribute("aria-expanded", "false");
+  toggle.setAttribute("aria-controls", "relay-filters");
   const group = h(
-    "details",
+    "div",
     "facets",
-    h("summary", "", "Filters and sort"),
     h(
       "div",
       "facet-grid",
@@ -255,23 +326,65 @@ export function makeFacets(
         field("Rows per page", limit),
       ),
     ),
+    h("div", "facet-actions", submit, reset),
   );
-  const count = h("span", "facet-count");
-  group.querySelector("summary")?.append(count);
+  group.id = "relay-filters";
+  group.hidden = true;
+  const open = (shown: boolean) => {
+    group.hidden = !shown;
+    toggle.setAttribute("aria-expanded", String(shown));
+  };
+  toggle.addEventListener("click", () => open(group.hidden !== false));
+  // A browser cannot point at a wrong value in a panel that is closed.
+  group.addEventListener("invalid", () => open(true), true);
   const form = h(
     "form",
     "query-form",
-    h("div", "query-bar", field("Find work", query), submit, reset),
+    h(
+      "div",
+      "query-bar",
+      h(
+        "label",
+        "query-find",
+        icon("search", 16),
+        h("span", "sr-only", "Find work"),
+        query,
+      ),
+      repository,
+      order.control,
+      toggle,
+    ),
     group,
     error,
   );
+  let live = false;
+  let owed = false;
+  let typing: ReturnType<typeof setTimeout> | undefined;
+  /** Ask now, or as soon as the Hub answers again. */
+  const ask = () => {
+    clearTimeout(typing);
+    owed = !live;
+    if (live) form.requestSubmit();
+  };
+  query.addEventListener("input", () => {
+    clearTimeout(typing);
+    // A page that was left meanwhile asks for nothing.
+    typing = setTimeout(() => {
+      if (form.isConnected) ask();
+    }, TYPING_MS);
+  });
+  repository.addEventListener("change", ask);
+  order.control.addEventListener("change", ask);
 
   const fail = (message: string) => {
     error.textContent = message;
     error.hidden = !message;
   };
   const readScope = (filter: WorkListFilter) => {
-    const repoIds = lines(repos.value.toLowerCase(), "Repositories", 100, 200);
+    // The repository in the bar is the one that applies while it is chosen.
+    const repoIds = repository.value
+      ? [repository.value]
+      : lines(repos.value.toLowerCase(), "Repositories", 100, 200);
     if (repoIds.some((repo) => !/^[a-z0-9._-]+\/[a-z0-9._-]+$/.test(repo))) {
       throw new FilterError("Enter repositories as owner/repo.");
     }
@@ -296,7 +409,7 @@ export function makeFacets(
     const states = selected(workflow, workflowStates);
     const drives = selected(drive, driveStates);
     const kinds = selected(blockers, blockerKinds);
-    const readinesses = selected(readiness, mergeReadiness);
+    const readinesses = selected(readiness, readinessStates);
     if (recentlyDone.control.checked) filter.includeRecentlyDone = true;
     if (states.length) filter.workflowStates = states;
     if (drives.length) filter.driveStates = drives;
@@ -323,48 +436,70 @@ export function makeFacets(
     if (updatedBeforeMs !== undefined) filter.updatedBeforeMs = updatedBeforeMs;
     if (closedAfterMs !== undefined) filter.closedAfterMs = closedAfterMs;
   };
-  const readSort = () => {
-    const terms: WorkListSortSpec[] = [];
-    for (const term of sort) {
-      const definition = sortFields.find(
-        ([key]) => key === term.property.value,
-      );
-      if (definition) {
-        terms.push({
-          field: definition[0],
-          direction: term.direction.value === "asc" ? "asc" : "desc",
-        });
-      }
-    }
-    return withTieBreak(terms.length ? terms : defaultSort);
-  };
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     try {
       const filter = lookupFilter(query.value);
+      // What stands open in the bar itself needs no count.
+      const open = Object.keys(filter).length + (repository.value ? 1 : 0);
       readScope(filter);
       readPeople(filter);
       readStates(filter);
       readLabelsAndDates(filter);
-      const active = Object.keys(filter).length;
-      count.textContent = active ? ` (${active} active)` : "";
+      const terms = readTerms(sort);
+      order.follow(terms);
+      const active = Object.keys(filter).length - open;
+      count.textContent = active > 0 ? String(active) : "";
       fail("");
-      apply({ filter, sort: readSort(), limit: limit.valueAsNumber });
+      apply({ filter, sort: terms, limit: limit.valueAsNumber });
     } catch (issue) {
       if (!(issue instanceof FilterError)) throw issue;
       fail(issue.message);
     }
   });
-  reset.addEventListener("click", () => {
+  const clear = () => {
+    clearTimeout(typing);
+    owed = false;
     form.reset();
+    order.follow(start.sort);
     count.textContent = "";
     fail("");
-    apply(initialQuery);
-  });
+    apply(start);
+  };
+  reset.addEventListener("click", clear);
+  const offerRepositories = (visible: readonly string[]) => {
+    const chosen = repository.value;
+    const names =
+      chosen && !visible.includes(chosen) ? [...visible, chosen] : visible;
+    const offered = [...repository.options].slice(1).map(({ value }) => value);
+    if (JSON.stringify(names) === JSON.stringify(offered)) return;
+    repository.replaceChildren(
+      everywhere,
+      ...names.map((name) => choice(name)),
+    );
+    repository.value = chosen;
+  };
   let hostOptions = "";
   return {
     form,
-    update(visible: readonly HostCapacityEntry[], live: boolean): void {
+    clear,
+    /** Without priorities the first order is only the Hub's own. */
+    nameOrder(ranked: boolean): void {
+      const [first] = order.control.options;
+      if (first) first.text = ranked ? namedOrders[0][0] : "Default order";
+    },
+    update(
+      visible: readonly HostCapacityEntry[],
+      repositories: readonly string[],
+      connected: boolean,
+    ): void {
+      live = connected;
+      // The list is being painted now, and asking again changes it.
+      if (live && owed)
+        queueMicrotask(() => {
+          if (form.isConnected) ask();
+        });
+      offerRepositories(repositories);
       submit.disabled = !live;
       reset.disabled = !live;
       hostField.hidden = visible.length === 0;

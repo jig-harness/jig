@@ -13,7 +13,12 @@ They leave the shipped plugin, local harness and external records intact.
 - [Every operation](operations.md) lists its reads, invariant, write set and replay class.
 - [Authority](authority.sql) and [inventory](inventory.sql) define the new local tables and indexes.
 - [The fact matrix](fact-matrix.md) names the producer, identity, clocks, access, retention, gap and location of each fact an assessment needs.
-- [The recovery log](anchor.sql) lives on independent durable storage outside every hub backup.
+- [The recovery log](anchor.sql) stays outside the Hub database backup.
+  [ADR-0016](../../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-20--the-recovery-log-is-a-sqlite-file-by-default-v113)
+  makes a second SQLite file the default and keeps PostgreSQL by
+  configuration. The default shares the Hub's disk until there is a
+  second copy on another disk. Never start the Hub from a whole-disk or
+  virtual-machine snapshot.
 - [First installation](cutover.md) provisions an independent hub and covers exclusion of earlier writers.
 - [Admission proof](proof/README.md) checks whether recovery could grant another launch in a model of one reservation.
 - [Snapshot comparison](benchmark/README.md) measures the cost of retaining authorized pages across source changes.
@@ -91,6 +96,8 @@ table leaves out.
 | --- | --- | --- | --- | --- | --- |
 | `approval` | Pull, in its repository partition | The pull | The forge's approval evidence for one source revision: `decision`, `requirementsDigest` and `events` | `OP-SRC-06`, refreshed by `OP-SRC-03` | `OP-SRC-03`, `OP-SRC-06` and the approval columns of `source_item` and merge readiness |
 | `breaker` | Registered outbound key, in the work partition | Immutable registration | `recoveryEpoch`, `probeGeneration`, `backoffStep` and one `state` [hold state](#outbound-holds) | The hub's governed outbound calls, including `OP-SRC-03`, `OP-SRC-04`, `OP-EXT-01` and `OP-EXT-03` | Health holds in `health.check` (`OP-ID-12`) and the dashboard's Health view |
+| `delivery-attempt` | GitHub App, repository and delivery identifier, in the work partition, with the attempt count as the revision | The work partition | Empty | `OP-SRC-01` | `OP-SRC-01` |
+| `delivery-repair` | GitHub App and repository, in the work partition, with the reconciled delivery time as the revision | The work partition | Empty | `OP-SRC-01` | `OP-SRC-01` |
 | `delivery` | Authenticated payload identity, in the source's partition | The source target | The `bodyDigest` and authenticated `authenticatedIdentity` for deduplication, the `pendingRefresh` or `sealedBody`, and the unsigned `providerDeliveryId` retained only as a diagnostic hint | `OP-SRC-01`, `OP-SRC-02` | `OP-SRC-01`, `OP-SRC-02`, authenticated redelivery deduplication and the refresh queue |
 | `offered-scope` | Acceptance work, in the work partition | The work's evidence revision | The `scope` event identity and `revision`, `criteriaDigest` and `requiredPulls` the offer carried | The hub, when it offers `OP-HOST-15` | `OP-HOST-07` and the scope an acceptance verdict covers |
 | `published-verdict` | Acceptance work, in the work partition | The work's evidence revision | The `disposition` and its `settledAtMs` | The hub, when it settles the `OP-HOST-15` result reported through `OP-HOST-07` | `OP-HOST-07`, `OP-HOST-15` and acceptance in delivery measurement |
@@ -99,13 +106,17 @@ table leaves out.
 | `revocation` | Join ID or host, in the directory partition | The enrollment generation or token identity | The `reason`, `revokedAtMs`, `priorStatus` and `propagation` obligations | `OP-ID-08`, `OP-ID-09`, `OP-ID-13` | `OP-ID-09`, `OP-ID-13` |
 | `audit` | Directory subject or operation, in the directory partition | The operation's identity | The `actor`, `action`, `target`, `decision`, `recordedAtMs` and `revision` | `OP-ID-03`, `OP-ID-08`, `OP-ID-09`, `OP-ID-13` | `OP-ID-09`, `OP-ID-13` |
 | `connector-hint` | Source target, in its source partition | The target | What one connector report stated without confirmation: its `kind`, `sourceRevision`, `coverage`, `factFamilies` and the `evidenceRevision` that recorded it | `OP-SRC-05`, `OP-SRC-06`, `OP-SRC-07` | The hub, to say where an unconfirmed fact came from, and [restore and transfer](#restore-and-transfer) |
+| `connector-dispute` | Source target, or the target's merge, in the target's source partition | The target | Whether what was reported or read of the target still disagrees about its history: the `status` (`open` or `settled`), `settledBy` (`trusted-read`, or null while open), and the `sourceRevision` and `evidenceRevision` of the report or read that wrote it | Opened by `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-05` and `OP-SRC-06`, settled by `OP-SRC-03` and `OP-SRC-04` | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-05` and `OP-SRC-06`, which withhold disputed history and approval evidence |
+| `connector-unconfirmed` | Connector event, in the target's source partition, with the event's own revision | The target | The `sourceRevision` of the trusted read that did not bear the event out | Written by `OP-SRC-03` and `OP-SRC-04`, removed by these, `OP-SRC-05` and `OP-SRC-06` when the event is stated again | `OP-SRC-05`, `OP-SRC-06`, which may leave the event out of a later report |
 | `trusted-confirmation` | Source target, in its source partition | The target | What one governed read confirmed: its `kind`, the `sourceRevision` the hub allocated, `coverage`, `factFamilies`, the `evidenceRevision` that recorded it, the source's own `sourceUpdatedAtMs` and the `capturedWatermark` the read started from | `OP-SRC-03`, `OP-SRC-04` | `OP-SRC-03`, `OP-SRC-04`, to allocate the next revision and to date a gap, and the hub for the check state of a commit |
+| `pull-readiness` | Pull, in its repository partition | The pull | The comparison’s check and policy `facts`, its `verdict`, and the `evidenceRevision` and `expiresAtMs` that bind it | `OP-SRC-03` | The Hub in Work and Merge reads |
+| `pull-settlement` | Pull that an attempt opened, in its repository partition, with one revision for each change of its end | The pull | The `outcome` (`merged`, `closed` or `reopened`) and, for a merge, the `mergeSha` GitHub names. A merge is final | `OP-SRC-03` | The Hub, to offer the one follow-up of a merge, and Work and Merge reads |
 | `coverage-gap` | Source target, or the whole scope of a scan, in its source partition | The target | The `status` (`open` or `closed`), the closed-list `reason` nobody could read it, `holdUntilAtMs` for the earliest retry when known, and the `watermark` the target had when the gap was written | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-08` | `OP-SRC-03`, `OP-SRC-04`, through the refresh queue |
 | `link` | Item, producer, source scope and fact family, in the item's partition | The item | One change to a producer's set of links: `producer`, `scope`, `factFamily`, `sourceRevision`, the whole set now `asserted` and the links `retracted` | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-05`, `OP-SRC-08` | The hub, for the history behind `item_edge` |
-| `inventory-scan` | Scan boundary ID, in the source partition | The canonical scope | The `scope`, `grantRevision`, `baselineEvidenceRevision`, `issuedAtMs`, `expiresAtMs` and, in the revision that closes the enumeration, `completedAtMs` | `OP-SRC-08` | `OP-SRC-08` |
+| `inventory-scan` | Scan boundary ID, in the source partition | The canonical scope | The `scope`, `grantRevision`, `issuedTo` (the host of the connector that asked, or null for the Hub's own scan), `baselineEvidenceRevision`, `issuedAtMs`, `expiresAtMs` and, in the revision that closes the enumeration, `completedAtMs`. `settling` is `mark` or `remove` while rows that the scan missed are left, else null | `OP-SRC-08` | `OP-SRC-08` |
 | `inventory-page` | Scan boundary ID, in the source partition, with the page sequence as revision | The canonical scope | The `presentIds` one page named, the `totalPages` it declared and whether it makes the enumeration `complete` | `OP-SRC-08` | `OP-SRC-08` |
 | `inventory-deletion` | Item, in its source partition | The scan boundary ID | The `scanBoundaryId`, `grantRevision`, the last `sourceRevision` and `evidenceRevision` of the deleted row, `verifiedAtMs` and `hubVerificationDigest` | `OP-SRC-08` | `OP-SRC-08`, and `OP-SRC-05` and `OP-SRC-06`, whose older reports cannot bring the item back |
-| `chat-link` | Chat user in a workspace, in the directory partition | The linked principal | The `workspaceId`, optional `enterpriseId`, `chatUserId`, verified `forgeLogin`, `principalId`, `linkedAtMs` and optional `revokedAtMs` | `OP-EXT-02` | `OP-EXT-02` |
+| [`chat-link`](../../GLOSSARY.md#chat-link) | Chat user in a workspace, in the directory partition | The linked principal | The `workspaceId`, optional `enterpriseId`, `chatUserId`, verified `forgeLogin`, `principalId`, `linkedAtMs` and optional `revokedAtMs` | `OP-EXT-02` | `OP-EXT-02` |
 
 ### Delivery family lifecycle
 
@@ -159,10 +170,13 @@ Only the active fenced coordinator adds a repository, tracker or host
 partition, as one step under the writer lock. On a row-locking store hold the
 directory lock, so two callers cannot add the same key.
 
-1. Create the empty head in the recovery log. The hub's writer role may not
-   insert into `anchor_head`. It calls a routine owned by the database
-   administrator, which verifies the fence and epoch, accepts only these
-   three kinds and refuses an existing head. This commit is the decision.
+1. Create the empty head in the recovery log. The SQLite adapter checks
+   the instance, fence, epoch and partition kind inside the write
+   transaction. It refuses an existing head and inserts the empty head
+   before releasing the write lock. In PostgreSQL, the Hub's writer role
+   calls an administrator-owned routine that enforces the same checks.
+   The role has no direct insert permission on `anchor_head`. The log
+   commit is the decision.
 2. Insert the same key in `partition_head` at sequence zero and commit. Only
    the coordinator and recovery insert there after provisioning.
 
@@ -210,7 +224,9 @@ that names no known kind.
    versioned decided transition at the next sequence and advances the
    head in **one transaction**. Directory entries also serve as the
    authorization ledger. Give each decision a unique internal `op_id`,
-   independent of registry operation and nullable retry key.
+   independent of registry operation and nullable retry key. An entry
+   changes rows of its own partition only, with one exception: a host
+   revocation in the directory escalates that host's open effects.
 5. After durable confirmation apply exactly that decision, including
    replay outcome, local change event and `partition_head`, atomically.
    Commit, then check the token inside the signing boundary and recheck
@@ -393,6 +409,23 @@ is disputed: keep the report, show its coverage as `unknown` and give the
 approval no deadline until a read accounts for every kept event. See
 [pull request approvals](evidence.md#pull-request-approvals).
 
+A dispute, between connector reports or between trusted reads, stays open
+through pruning and restore until a trusted read settles it in the transaction
+that commits the read. The read must state the whole history without
+contradicting an event kept from an earlier read. A merge is settled by a read
+that states the merge, or by a complete read of a pull that is not merged. A
+read with a partial history settles nothing, even when the read itself is
+complete, and neither does a further connector report or one that sends the
+dropped events again. While the dispute is open, no read gives the approval a
+deadline. Opening a dispute ends any current expiry and makes history coverage
+unknown while preserving the facts from confirmed reads.
+
+Keep every connector claim. A trusted read of the whole history marks the
+claims it does not bear out, so that a connector which then agrees with the
+source is neither refused nor disputed over them. The mark ends when a newer
+report or a trusted read states the event again. A connector that leaves out a
+confirmed event is disputed again.
+
 Refresh every target whose newest invalidation is not a trusted read, oldest
 change first. Record a read that was refused or failed as a
 [coverage gap](../../GLOSSARY.md#coverage-gap) and change no fact. The gap
@@ -459,18 +492,27 @@ the pull's labels, or to the trust or coverage of a fact it rests on. A
 signed delivery about a pull clears both its deadlines, one about a commit
 the readiness of the pulls it heads, and both leave the facts for the reread.
 
-A hub-run [inventory scan](../../GLOSSARY.md#inventory-scan) enumerates every
-item of its scope, open and closed. Its boundary lives 15 minutes and nothing
-extends it. Its baseline is the sequence of the write that started it. An
-incomplete enumeration changes no row. A complete one only marks the rows it
-missed: `presence` then holds `stale-unverified` under the key `item` until a
-trusted read settles whether the item exists. All marks are one write and so
-one recovery entry, which grows with the number of rows missed and has to fit
-the byte budget for reading the recovery log's tail. Marking them in bounded
-batches is not supported yet. Delete a marked row only while
-the boundary and its grant are live, the row is no newer than the baseline,
-and a direct read begun after the enumeration found the item absent with no
-delivery in between. The deletion removes the row, its facets and the links
+An [inventory scan](../../GLOSSARY.md#inventory-scan), run by the Hub or by an
+enrolled connector, enumerates every item of its scope, open and closed. A
+connector's scan also ends with the grant it was issued under. The boundary
+lives 15 minutes and nothing extends it. Its baseline is the sequence of the
+write that started it. An incomplete enumeration changes no row. Without a
+signed snapshot, a complete one only marks the rows it missed: `presence` then
+holds `stale-unverified` under the key `item` until a trusted read settles
+whether the item exists. Delete a marked row only while the boundary and its
+grant are live, the row is no newer than the baseline, and a direct read begun
+after the enumeration found the item absent with no delivery in between. The
+one other proof is a snapshot of the whole scope whose provider signed it: the
+rows it leaves out are removed instead of marked.
+
+One write marks or removes at most 200 rows and about 8 MiB as the recovery
+log keeps them, because each changed row is in the entry of its write. The
+write that closes the enumeration takes the first part. While rows are left,
+the scan's `settling` names what to do with them, and later writes go on, also
+after the boundary ended or the Hub started again. A scan changes no row once another scan of its
+scope that began later is complete.
+
+The deletion removes the row, its facets and the links
 it asserts, leaves a marker and tells work. Links that other items assert to
 it stay theirs to retract.
 
@@ -582,6 +624,82 @@ trim or mark a gap. Use one resolution per interval. Recompute affected
 periods on late revisions or deletion. Withdraw dependent summaries,
 caches and exports when reconstruction is impossible.
 
+### Counting and trimming
+
+A fact counts on the UTC day it happened, or on the day it was observed when
+its source names no time. Only its newest revision counts, and a disputed one
+adds to the missing count instead of the total. A check counts once, on the
+day a trusted read first saw it, with the state it has now. A confirmed charge
+counts on the day it was made. Once its work has merged, it also counts on the
+day of the merge, under a measure of its own.
+
+Keep totals apart by [measurement boundary](../../GLOSSARY.md#measurement-boundary),
+the repositories a fact tells something about. `period_summary.binding` holds
+them as a sorted list. Show a total only to a reader whose grant covers the
+whole list. Withhold a total that also rests on work outside the grant, since
+a smaller number would look like the whole. An empty list means that the
+repositories are not known, and nobody is shown its total.
+
+Fix the boundary of a fact about work when the fact is recorded, and keep it in
+`observation.boundary` or `charge.boundary`. It holds the repositories of
+everything the work was offered on until then, because an attempt does not say
+which offer it took. A later offer, or an issue that moves, changes neither a
+stored fact nor its totals. A row without a boundary counts for all inputs of
+its work. A single row also needs a grant for the repositories its inputs
+belong to now. The history of an issue counts for the repository its
+current report names, also for the days before that report, and follows the
+issue when that changes. It gets a boundary of its own when the issue is
+deleted, and keeps the last repository by it.
+
+A fact can be counted in another one: a run in a parent run that includes its
+children, a claim in another claim of the same charge, or a proposal in the
+terminal report of its run. If the two have different boundaries, store an
+empty total under both together. It adds nothing, and it withholds the figure
+from a reader who may see only one of them.
+
+Upkeep takes one kind of step in each decision, in this order:
+
+1. Store the totals of the next finished day, then of the next finished month.
+2. Remove the rows of a purge.
+3. Give the charges of merged work the day of the merge.
+4. Trim evidence that has had its time.
+5. Expire totals that have had their time.
+
+`measurement_progress` says how far days and months are stored, and evidence
+after that point is never trimmed. A total that cannot be stored exactly is
+stored as withdrawn. Once a day is past its 28 days, a smaller figure never
+replaces a stored one, because part of the evidence may be gone. The total is
+withdrawn instead. The issue history of unknown repositories is the exception:
+its total shrinks when an issue gets its repository.
+
+Keep [what is left of trimmed evidence](../../GLOSSARY.md#trimmed-evidence) in
+`trimmed_evidence` for as long as its daily total lives, because the next
+complete history of the source names the same events again. The same statement
+adds nothing. Any other statement withdraws the totals of that day and its
+month for the boundary it is about, and marks what is left as disputed. A
+charge with an identity that the Hub has never seen corrects nothing, so it is
+added to the stored totals of its day, its merge and their months.
+
+Some evidence outlives the 28 days, because something still needs it:
+
+- the current report of an item, and the checks on the head of a pull for as
+  long as it is the head;
+- the history of an open item, and the newest scope event of every issue, which
+  names the pulls that finish it;
+- the charges of work that has not merged;
+- a run, report or claim that younger evidence is counted in.
+
+A purge names one repository and a time. It is a purge marker in the recovery
+log, under `measurement:` and the repository, so a restored copy applies it
+before it serves. From then on nothing of that time is shown or stored again,
+and upkeep removes the rows in steps. `measurement_erasure` says how far each
+purge has come. Erasing tracker history keeps only an event identity digest in
+`erased_tracker_event`. If the issue changes repositories, a later source read
+cannot restore the erased event. Every total with a part in the repository is withdrawn, months
+included. A day that is not stored yet gets its withdrawn totals before the
+first row goes, or it would look whole afterwards. The recovery log keeps the
+images of the removed rows until its own retention ends.
+
 ## Restore and transfer
 
 Fence writers before reading the external tail. Verify instance,
@@ -607,6 +725,46 @@ opens. Cancel old challenges and cursors. Quarantine at least six
 minutes, reconcile outstanding effects to settlement or explicit
 escalation with locks, then advance and verify external authority
 bindings before admitting work. Follow [the recovery sequence](../hub-protocol/ordering-and-recovery.md).
+
+### A recovery log in a file
+
+The log can be a second SQLite file instead of a PostgreSQL service. No server
+enforces its rules then, so the
+[adapter](../../packages/hub/src/recovery-log/sqlite.ts) does:
+
+- Each write checks the fence inside its transaction. A signature holds the
+  write lock. The handle of the running Hub has no operation that moves the
+  fence.
+- Payload, evidence, entry and head commit together, with write-ahead logging
+  and full synchronization. Both settings are read back when the log is opened.
+- Only provisioning creates a log. A start without one is refused. So is
+  provisioning beside the files that a lost log left.
+- The log records its path, inode and creation time. A note beside it records
+  the main file's last change that the Hub made. A moved, copied or replaced
+  log is refused, and a Hub that serves stops at its next append or signature.
+- The main file changes only while the write lock is held and the note says so.
+  A kill or a power cut during the change therefore does not look like a copy.
+  The note then holds how many changes the file had counted before, so an older
+  copy is still refused.
+- A purge overwrites the evidence and empties the write-ahead log. While
+  another process reads the log, the next write after it ends does that.
+- A network file system, another owner, a mode that lets others in and a
+  directory in which others can write are refused. A full disk and a failed
+  write stop the Hub.
+- A recovery reads at most 512 MiB of missing payloads into memory.
+
+These limits remain, as
+[ADR-0016](../../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-20--the-recovery-log-is-a-sqlite-file-by-default-v113)
+states:
+
+- The log shares a disk with the database. It survives a crash, a power cut and
+  a damaged or restored database. Losing the disk loses both, and a new
+  instance must be provisioned.
+- A snapshot of the whole disk or virtual machine takes back both files and the
+  identity of each. Nothing detects that, so never start a Hub from one.
+- The Hub's account can rewrite the log. Agents must run where they cannot open
+  it.
+- A disk that hangs also hangs the Hub.
 
 ## Other engines
 

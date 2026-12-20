@@ -38,7 +38,7 @@ the `jig` plugin ([ADR-0001](../docs/adr/ADR-0001-bun-typescript-toolchain.md)).
 |---|---|---|
 | [DelegatedMerge/Policy.lean](JigFormal/DelegatedMerge/Policy.lean) | [ADR-0030](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md), `merge-policy.ts` and `merge-policy-checks.ts` of the dispatcher in the released plugin on `main` | Admission requires unpaused host, certified pinned head, same-repo default branch, zero unresolved threads, no hold or HITL labels, readable tracker/files, no protected or workflow paths, trusted required checks, reviewer check pass, and fail-closed ambiguous app-check ordering |
 | [DelegatedMerge/Journal.lean](JigFormal/DelegatedMerge/Journal.lean) | `merge-journal.ts`, `merge-pause.ts` and `tick-merge.ts` of the dispatcher in the released plugin on `main` | No second arm while pending; sent or crashed targets are permanently fenced across restarts and operator stop-file removal; failed `merge.pause` writes keep the host blocked; attempts stay bounded at 3 in total (the first attempt plus two retries); `refused` and `mismatch` never coexist under the act lock; interlock releases only after an acknowledged stop |
-| [DrivePr/LeaseFencing.lean](JigFormal/DrivePr/LeaseFencing.lean) | [liveness.ts](../plugin/shared/liveness.ts), [lease-records.ts](../plugin/skills/drive-pr/scripts/lib/state/lease-records.ts), [lease-tree.ts](../plugin/skills/drive-pr/scripts/lib/state/lease-tree.ts), [lease-admission.ts](../plugin/skills/drive-pr/scripts/lib/state/lease-admission.ts), [lease-fence.ts](../plugin/skills/drive-pr/scripts/lib/state/lease-fence.ts), [stop-ownership.ts](../plugin/skills/drive-pr/scripts/lib/state/stop-ownership.ts) | Stored generation and revision values stay below the model's next counters (a bound, not strict monotonicity; production tree revisions are random equality tokens); superseded and regressed generations fail `sameAdmission`; dead verdicts are always stale while unexpired foreign/unreadable verdicts fail closed; live foreign trees block claims (atomic in the model only: production claims the tree first and compensates on refusal); `rollbackTreeLease` never clobbers a later sibling's revision; the named-PR `refuseLiveRivals` subset of `assertRemoteMutationAllowed` refuses any live rival (the all-PR scan, database-instance check and lock hold are not modeled) without trusting `isRecycledPid`; `isRecycledPid` requires strictly earlier valid ISO timestamps; operator stops, with the ledger enabled, require actor-matching published ownership (clone and takeover checks are assumed, and `DRIVE_PR_LEDGER=off` stops are outside the proof); claim transitions model write-producing claims by identified callers, with the no-write fast path and sessionless deferral outside the model, and `isRecycledPid` assumes its timestamps are parsed valid tokens |
+| [DrivePr/LeaseFencing.lean](JigFormal/DrivePr/LeaseFencing.lean) | [liveness.ts](../plugin/shared/liveness.ts), [lease-records.ts](../packages/harness/src/skills/drive-pr/lib/state/lease-records.ts), [lease-tree.ts](../packages/harness/src/skills/drive-pr/lib/state/lease-tree.ts), [lease-admission.ts](../packages/harness/src/skills/drive-pr/lib/state/lease-admission.ts), [lease-fence.ts](../packages/harness/src/skills/drive-pr/lib/state/lease-fence.ts), [stop-ownership.ts](../packages/harness/src/skills/drive-pr/lib/state/stop-ownership.ts) | Stored generation and revision values stay below the model's next counters (a bound, not strict monotonicity; production tree revisions are random equality tokens); superseded and regressed generations fail `sameAdmission`; dead verdicts are always stale while unexpired foreign/unreadable verdicts fail closed; live foreign trees block claims (atomic in the model only: production claims the tree first and compensates on refusal); `rollbackTreeLease` never clobbers a later sibling's revision; the named-PR `refuseLiveRivals` subset of `assertRemoteMutationAllowed` refuses any live rival (the all-PR scan, database-instance check and lock hold are not modeled) without trusting `isRecycledPid`; `isRecycledPid` requires strictly earlier valid ISO timestamps; operator stops, with the ledger enabled, require actor-matching published ownership (clone and takeover checks are assumed, and `DRIVE_PR_LEDGER=off` stops are outside the proof); claim transitions model write-producing claims by identified callers, with the no-write fast path and sessionless deferral outside the model, and `isRecycledPid` assumes its timestamps are parsed valid tokens |
 | [ParkSettlement/ExpiryFence.lean](JigFormal/ParkSettlement/ExpiryFence.lean) | [design/plan.md §42](../design/plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line) | Pending expiry activates only after the compatibility fence is on and in-flight legacy writers drain; at most one terminal outcome per occurrence; immutable atomic fence winner; occurrence-bound answer isolation; crash recovery preserves authoritative shared state |
 | [ParkSettlement/GrantRevocation.lean](JigFormal/ParkSettlement/GrantRevocation.lean) | [design/plan.md §42](../design/plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line) | Stale revision confirmations, superseded handshake generations, and retired authority instances are always rejected; expired laptop grants hide all rows (including offline); expired hub grants hide all hub-backed rows; every visible row satisfies live dual-authority scope and expiry |
 | [ParkSettlement/AuthorityEpoch.lean](JigFormal/ParkSettlement/AuthorityEpoch.lean) | [design/plan.md §42](../design/plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line), [design/dispatch-dashboard.md](../design/dispatch-dashboard.md#the-source-feed-from-a-host-to-a-dashboard) | An attestation recording an older epoch than the current one (`att.epoch ≤ s.currentEpoch`) is rejected after a handoff, and the replay check binds its host to that epoch's authority record; delayed replay of accepted settlements survives arbitrary later handoffs; accepted settlements are unique and never replaced; incomplete reads, scope invalidations, `history-pending`, and `history-exhausted` never settle an occurrence |
@@ -138,7 +138,8 @@ bun test ./tools/formal/
 
 With [elan](https://lean-lang.org/install/) installed, compile all proofs and
 verify that [vectors/delegated-merge.json](vectors/delegated-merge.json),
-[vectors/drive-pr-lease.json](vectors/drive-pr-lease.json) and
+[vectors/drive-pr-lease.json](vectors/drive-pr-lease.json),
+[vectors/hub-revocation.json](vectors/hub-revocation.json) and
 [vectors/hub-admission.json](vectors/hub-admission.json) are fresh:
 
 ```sh
@@ -182,11 +183,14 @@ bash tools/formal/check-quint.sh
 
 ## Replaying the same cases through every layer
 
-No Hub request handler exists yet, so the recorded cases cannot be replayed
-through one. The joined gate replays them through what does exist: the
-test-only contract subject (the independent contract cases' stand-in on the
-test-only route skeleton) and the real SQLite storage, recovered over a
-controlled clock with a controlled in-memory host and network peer.
+The branch serves host enrollment and viewer identity, webhooks and
+private intake, offers, claims, leases, effect reservation, consumption
+and settlement, work results, and scoped viewer reads and commands,
+including retry.
+The joined gate replays its cases through the test-only contract subject
+and real SQLite storage, recovered over a controlled clock with an
+in-memory host and network peer. The [coverage map](../design/hub-controllers/coverage.md)
+tracks the remaining handler replay evidence.
 
 ```sh
 bun tools/formal/check-hub-replay.ts            # the gate
@@ -232,11 +236,16 @@ at that step, and stops the case there:
 | Receipt withheld | After a revocation or a lease expiry, the Hub still issues the receipt of an admission it committed before. | Refuses to sign it. The host sees a lost reply. |
 | Settlement refused after revocation | A burn attestation still settles the effect of a host whose grant is revoked, and the effect can still escalate. | Refuses `grant-stale`, since a settlement or an escalation must present the host's enabled grant. The effect keeps its exclusive target, and the host can settle it once it has a new grant. |
 
-The second boundary records a disagreement that is still open. Only a host can
-escalate, and an administrator resolves only an escalated effect, so an effect
-whose host never gets a new grant keeps its target for good. The protocol
-catalog does not list `grant-stale` as an answer to either, so the work
-that builds reconciliation
+The second boundary concerns a grant disabled on its own. The separate
+`host-revocation` stage replays [Lean's revocation trace](vectors/hub-revocation.json)
+against an enrolled host. The [model](JigFormal/HubAdmission/Revocation.lean)
+applies revocation to each independent target. The administrator revokes
+the host with one launch reserved and another possibly started. Both
+escalate together. The replay compares both states and the held targets after
+each administrator resolution, with no further host action.
+
+For a disabled grant alone, the protocol catalog does not list `grant-stale` as
+an answer to host settlement or escalation, so the work that builds reconciliation
 ([#3560](https://github.com/jig-harness/jig/issues/3560)) decides whether the
 model or storage changes. Until then the gate pins what storage does now.
 

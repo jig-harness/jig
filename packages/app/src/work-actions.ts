@@ -4,15 +4,21 @@ import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { h } from "./dom.ts";
 import { HubActions } from "./hub-actions.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
-import { dispatchFault, type PersonalWrites } from "./personal-write.ts";
+import {
+  dispatchFault,
+  hostedIssue,
+  type PersonalWrites,
+} from "./personal-write.ts";
 import { SendPanel } from "./send-panel.ts";
 
 /** Whether dispatch belongs on this row at all: an issue nobody has started. */
-export function isDispatchable(row: ViewerRowUpdate): boolean {
+function isDispatchable(row: ViewerRowUpdate): boolean {
   return (
     row.issueKey !== undefined &&
     row.prNumber === undefined &&
-    (row.workflowState === "queued" || row.workflowState === "backlogged")
+    (hostedIssue(row)
+      ? row.state === "waiting"
+      : row.workflowState === "queued" || row.workflowState === "backlogged")
   );
 }
 
@@ -38,18 +44,26 @@ export class WorkActions {
     const offered =
       row !== undefined &&
       subject !== undefined &&
+      state.view?.listed === undefined &&
       (isDispatchable(row) || this.#writes.outcome(subject) !== undefined);
     this.#dispatch.update(
       offered
         ? {
             subject,
-            key: JSON.stringify([row.evidenceRevision, state.scopeEpoch]),
-            repo: row.issueRef?.namespace ?? row.repoId,
+            key: JSON.stringify([
+              row.evidenceRevision,
+              state.scopeEpoch,
+              state.authority?.githubPickupLabel,
+            ]),
+            repo: hostedIssue(row)
+              ? row.repoId
+              : (row.issueRef?.namespace ?? row.repoId),
             fault: dispatchFault(row, state),
             action: "Dispatch",
             prepare: (signal) => this.#writes.prepareDispatch(row, signal),
-            pending:
-              "The tracker has the assignment. No host has reported starting it.",
+            pending: hostedIssue(row)
+              ? "GitHub has the pickup label. The Hub still needs to evaluate it."
+              : "The tracker has the assignment. No host has reported starting it.",
           }
         : undefined,
     );

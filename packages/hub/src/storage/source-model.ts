@@ -7,6 +7,8 @@ import type {
   TrackerObservation,
 } from "@jig/protocol/contract";
 
+import type { PullReadinessFacts } from "../core/pull-readiness.ts";
+
 export type SourceTrust = "connector" | "trusted";
 export type SourceCoverage = "complete" | "partial" | "unknown";
 
@@ -73,6 +75,10 @@ export interface TrustedReadCommit {
    * read find none. */
   readonly reads: readonly TrustedRead[];
   readonly links?: readonly LinkAssertion[];
+  readonly pullReadiness?: PullReadinessFacts;
+  /** When the first thing this read rests on expires. An approval it confirms
+   * lives no longer than that, nor than ten minutes from its observation. */
+  readonly evidenceExpiresAtMs?: number;
 }
 
 /** A direct read that proved an item absent of which no row is kept. */
@@ -148,6 +154,27 @@ export interface SourceItemApproval {
   readonly observedAtMs: number;
   /** Null unless a trusted read confirmed the decision for this comparison. */
   readonly expiresAtMs: number | null;
+}
+
+/** The comparison and requirements an approval is about to be used for. */
+export interface ApprovalUse extends SourceItemRef {
+  readonly headSha: string;
+  readonly baseSha: string;
+  readonly baseRef: string;
+  /** Null when the forge reported none. */
+  readonly requirementsDigest: string | null;
+  /** The Hub's clock at the moment of use. */
+  readonly nowMs: number;
+}
+
+/** A confirmed decision that is still evidence for exactly one use. */
+export interface LiveApproval
+  extends Omit<ApprovalUse, "nowMs" | keyof SourceItemRef> {
+  readonly decision: string;
+  readonly coverage: SourceCoverage;
+  readonly sourceRevision: number;
+  readonly observedAtMs: number;
+  readonly expiresAtMs: number;
 }
 
 export interface SourceItemView extends SourceItemRef {
@@ -240,6 +267,8 @@ export interface InventoryScan {
   readonly scope: InventoryScope;
   readonly scanBoundaryId: string;
   readonly grantRevision: number;
+  /** The connector's host that may fill it. Null for the Hub's own scan. */
+  readonly issuedTo: string | null;
   /** Every item decided before the scan started has a lower evidence revision. */
   readonly baselineEvidenceRevision: number;
   readonly issuedAtMs: number;
@@ -248,7 +277,13 @@ export interface InventoryScan {
   readonly totalPages: number | null;
   readonly complete: boolean;
   readonly completedAtMs: number | null;
+  /** What is left to do to the rows a complete scan missed. One write takes a
+   * bounded part, and `settleInventoryScan` does the rest. */
+  readonly settling: InventorySettling | null;
 }
+
+/** Mark the missed rows, or remove them as a signed snapshot says. */
+export type InventorySettling = "mark" | "remove";
 
 export interface InventoryPage {
   readonly partition: string;
@@ -263,6 +298,23 @@ export interface InventoryPage {
    * issue, or the decimal number of a pull. */
   readonly presentIds: readonly string[];
   readonly nowMs: number;
+}
+
+export interface ConnectorScanStart extends Omit<InventoryScanStart, "nowMs"> {
+  /** The source and scope as the grant names them, for the reply. */
+  readonly source: {
+    readonly sourceInstanceId: string;
+    readonly scope: string;
+  };
+}
+
+export interface ConnectorInventoryPage extends Omit<InventoryPage, "nowMs"> {
+  /** What the provider signed about the whole enumeration. The caller has
+   * verified the signature, so the rows it leaves out are gone. */
+  readonly snapshot?: {
+    readonly baselineEvidenceRevision: number;
+    readonly pageChainDigest: string;
+  };
 }
 
 /** A row a complete scan did not see. Only a direct read can confirm it. */

@@ -4,7 +4,7 @@ import {
   type ForgeObservation,
   isApprovalEvidence,
 } from "@jig/protocol/contract";
-import { sql } from "drizzle-orm/sql";
+import { sql, type SQL } from "drizzle-orm/sql";
 import {
   first,
   HubStorageError,
@@ -19,11 +19,16 @@ import { canonicalJson, parseStoredJson } from "./records.ts";
 
 const MEBIBYTE = 1024 * 1024;
 
-/** Who reports a batch, and when the Hub received it. */
-export interface BatchReporter {
+/** The retained approval pages of a source partition, as one batch sees them. */
+export interface ApprovalPages {
+  readonly tx: Queries;
+  readonly partition: string;
   /** Incomplete approval histories count against this credential. */
   readonly credentialId: string;
+  /** When the Hub received the batch. */
   readonly recordedAtMs: number;
+  /** What the batch may still release, in bytes of the recovery log. */
+  releasable: number;
 }
 
 /** What one credential may hold of histories the Hub cannot use yet. */
@@ -31,6 +36,40 @@ const PULL_BOUND = { pages: 1024, bytes: 8 * MEBIBYTE };
 const PARTITION_BOUND = { pages: 4096, bytes: 32 * MEBIBYTE };
 /** A page whose snapshot did not complete in this time is abandoned. */
 const ABANDONED_AFTER_MS = 86_400_000;
+/**
+ * The recovery log keeps every released page in the entry of the batch that
+ * released it, and an entry past the log's own limit pauses the Hub. This
+ * leaves room beside it for the events of the histories the batch completes.
+ */
+const BATCH_RELEASE_BYTES = 16 * MEBIBYTE;
+/** A released row as the log keeps it: JSON text within JSON text. The empty
+ * string makes SQLite quote its own JSON again. */
+const LOGGED_BYTES = sql.raw("octet_length(json_quote(json_quote(body)||''))");
+
+export function approvalPages(
+  tx: Queries,
+  partition: string,
+  reporter: Pick<ApprovalPages, "credentialId" | "recordedAtMs">,
+): ApprovalPages {
+  return { tx, partition, ...reporter, releasable: BATCH_RELEASE_BYTES };
+}
+
+/** Release the oldest of these pages that the batch may still release. A later
+ * batch releases the rest. */
+function release(pages: ApprovalPages, which: SQL) {
+  const { tx, partition } = pages;
+  const released = tx.all<{ size: bigint }>(sql`DELETE FROM event_record
+  WHERE p=${partition} AND family='connector-slice' AND (entity,revision) IN (
+    SELECT entity,revision FROM (
+      SELECT entity,revision,
+        SUM(${LOGGED_BYTES}) OVER (ORDER BY occurred_ms,entity,revision) AS total
+      FROM event_record
+      WHERE p=${partition} AND family='connector-slice' AND ${which})
+    WHERE total<=${pages.releasable})
+  RETURNING ${LOGGED_BYTES} AS size`);
+  for (const { size } of released)
+    pages.releasable -= storedInteger(size, "released page", 1);
+}
 
 function invalid(): never {
   throw new HubStorageError(
@@ -107,13 +146,13 @@ function generation(tx: Queries, partition: string, entity: string) {
 }
 
 function assemble(
-  tx: Queries,
-  partition: string,
+  pages: ApprovalPages,
   entity: string,
   observation: ForgeObservation,
   repositoryId: string,
   evidence: ApprovalEvidence,
 ) {
+  const { tx, partition } = pages;
   const snapshot = evidence.historySnapshot;
   if (!snapshot) return invalid();
   // A delayed page may complete the current snapshot only when no connector
@@ -130,19 +169,20 @@ function assemble(
     start,
   );
   if (fence !== undefined && fence < latest) {
-    tx.run(sql`DELETE FROM event_record
-    WHERE p=${partition} AND family='connector-slice' AND entity=${entity}
-    AND json_extract(body,'$.sourceRevision')<${fence}`);
+    release(
+      pages,
+      sql`entity=${entity} AND json_extract(body,'$.sourceRevision')<${fence}`,
+    );
     return;
   }
-  const pages = tx
+  const slices = tx
     .all<{ body: string }>(
       sql`SELECT body FROM event_record
   WHERE p=${partition} AND family='connector-slice' AND entity=${entity}
   ORDER BY revision LIMIT 1024`,
     )
     .map(({ body }) => readPage(body));
-  const events = pages.flatMap(({ evidence: { events } }) => events);
+  const events = slices.flatMap(({ evidence: { events } }) => events);
   const source = {
     forgeId: observation.sourceInstanceId,
     repoId: repositoryId,
@@ -152,10 +192,10 @@ function assemble(
   const digest = `sha256:${createHash("sha256").update(canonical).digest("hex")}`;
   if (digest !== snapshot.snapshotDigest) invalid();
   if (fence !== undefined) {
-    releaseSnapshot(tx, partition, entity);
+    releaseSnapshot(pages, entity);
     return;
   }
-  const observedAtMs = Math.max(...pages.map((page) => page.observedAtMs));
+  const observedAtMs = Math.max(...slices.map((page) => page.observedAtMs));
   if (
     !recordConnectorApprovals(tx, partition, {
       ...observation,
@@ -164,12 +204,24 @@ function assemble(
     })
   )
     invalid();
-  releaseSnapshot(tx, partition, entity);
+  releaseSnapshot(pages, entity);
 }
 
-function releaseSnapshot(tx: Queries, partition: string, entity: string) {
-  tx.run(sql`DELETE FROM event_record
-  WHERE p=${partition} AND family='connector-slice' AND entity=${entity}`);
+function releaseSnapshot(pages: ApprovalPages, entity: string) {
+  release(pages, sql`entity=${entity}`);
+}
+
+/** Whether the batch may still release this whole snapshot. */
+function releasable(
+  { tx, partition, releasable }: ApprovalPages,
+  entity: string,
+) {
+  const logged = first<{ bytes: bigint }>(
+    tx,
+    sql`SELECT SUM(${LOGGED_BYTES}) AS bytes FROM event_record
+    WHERE p=${partition} AND family='connector-slice' AND entity=${entity}`,
+  );
+  return storedInteger(logged?.bytes, "logged pages", 1) <= releasable;
 }
 
 /**
@@ -177,34 +229,31 @@ function releaseSnapshot(tx: Queries, partition: string, entity: string) {
  * Every retained page is older than it, so only its own history can continue.
  */
 export function releaseSupersededPages(
-  tx: Queries,
-  partition: string,
+  pages: ApprovalPages,
   { prNumber, approvalEvidence }: ForgeObservation,
 ) {
   const current = approvalEvidence?.historySnapshot?.snapshotDigest ?? "";
   // The entity starts with the pull number followed by a comma. The next ASCII
   // character bounds that exact prefix in the primary index.
-  tx.run(sql`DELETE FROM event_record
-  WHERE p=${partition} AND family='connector-slice'
-  AND entity>=${`[${prNumber},`} AND entity<${`[${prNumber}-`}
-  AND json_extract(entity,'$[1]')<>${current}`);
+  release(
+    pages,
+    sql`entity>=${`[${prNumber},`} AND entity<${`[${prNumber}-`}
+    AND json_extract(entity,'$[1]')<>${current}`,
+  );
 }
 
 /**
- * Release every page abandoned by `recordedAtMs`. Run this before retaining a
- * batch's pages: a leftover page could otherwise refuse each later report of
- * its history. Each page ages by itself, so that newer pages of its snapshot do
- * not keep it, and from the Hub's receipt of it, since a connector may deliver
- * a page long after it observed it.
+ * Release the pages abandoned before this batch, of one snapshot or of all.
+ * Each page ages by itself, so that newer pages of its snapshot do not keep it,
+ * and from the Hub's receipt of it, since a connector may deliver a page long
+ * after it observed it.
  */
-export function releaseAbandonedPages(
-  tx: Queries,
-  partition: string,
-  recordedAtMs: number,
-) {
-  tx.run(sql`DELETE FROM event_record
-  WHERE p=${partition} AND family='connector-slice'
-  AND occurred_ms<${recordedAtMs - ABANDONED_AFTER_MS}`);
+export function releaseAbandonedPages(pages: ApprovalPages, entity?: string) {
+  const abandoned = sql`occurred_ms<${pages.recordedAtMs - ABANDONED_AFTER_MS}`;
+  release(
+    pages,
+    entity === undefined ? abandoned : sql`entity=${entity} AND ${abandoned}`,
+  );
 }
 
 function fits(
@@ -225,7 +274,8 @@ function fits(
  * Keep each credential's most recently received snapshots that fit its bounds
  * and release the others.
  */
-export function boundApprovalPages(tx: Queries, partition: string) {
+export function boundApprovalPages(pages: ApprovalPages) {
+  const { tx, partition } = pages;
   const snapshots = tx.all<{
     entity: string;
     pull: bigint;
@@ -251,7 +301,7 @@ export function boundApprovalPages(tx: Queries, partition: string) {
       used.set(partitionKey, inPartition);
       used.set(pullKey, inPull);
     } else {
-      releaseSnapshot(tx, partition, entity);
+      releaseSnapshot(pages, entity);
     }
   }
 }
@@ -292,12 +342,11 @@ function retainedPages(
 // another's. Neither commit is part of the digest or of the pages' binding: a
 // push leaves an unchanged history valid.
 export function recordApprovalSlice(
-  tx: Queries,
-  partition: string,
-  { credentialId, recordedAtMs }: BatchReporter,
+  pages: ApprovalPages,
   observation: ForgeObservation,
   repositoryId: string,
-): boolean {
+) {
+  const { tx, partition, credentialId, recordedAtMs } = pages;
   const evidence = observation.approvalEvidence;
   const snapshot = evidence?.historySnapshot;
   if (
@@ -315,6 +364,8 @@ export function recordApprovalSlice(
   const binding = canonicalJson([totalPages, comparison(evidence)]);
   const { sourceRevision, observedAtMs } = observation;
   const body = canonicalJson({ evidence, sourceRevision, observedAtMs });
+  // A leftover page could otherwise refuse each later report of its history.
+  releaseAbandonedPages(pages, entity);
   const retained = retainedPages(
     tx,
     partition,
@@ -324,11 +375,13 @@ export function recordApprovalSlice(
     evidence,
     sourceRevision,
   );
-  if (retained === undefined) return false;
+  if (retained === undefined) return;
   tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
  VALUES (${partition},'connector-slice',${entity},${page + 1},${binding},${recordedAtMs},${body})
  ON CONFLICT(p,family,entity,revision) DO UPDATE SET body=excluded.body,occurred_ms=excluded.occurred_ms`);
-  if (retained + 1 === totalPages)
-    assemble(tx, partition, entity, observation, repositoryId, evidence);
-  return true;
+  // A complete history this batch may not release stays as it is, with its
+  // observations partial, until one of its pages arrives again or it is
+  // abandoned.
+  if (retained + 1 === totalPages && releasable(pages, entity))
+    assemble(pages, entity, observation, repositoryId, evidence);
 }

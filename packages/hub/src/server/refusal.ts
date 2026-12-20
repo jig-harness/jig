@@ -3,6 +3,10 @@ import type { Failure } from "./outcome.ts";
 const REFUSALS = {
   "invalid-request": [400, "The request is invalid"],
   "cursor-invalid": [400, "The page cursor does not match this request"],
+  "invalid-cursor": [
+    400,
+    "The feed cursor is not one this Hub gave the caller",
+  ],
   "digest-mismatch": [400, "The body does not match Content-Digest"],
   unauthorized: [401, "The caller is not authenticated"],
   "token-revoked": [401, "The viewer token has expired or been revoked"],
@@ -10,6 +14,10 @@ const REFUSALS = {
   "signature-expired": [401, "The signature timing window has passed"],
   "signature-invalid": [401, "The request signature is invalid"],
   "nonce-reused": [401, "The request nonce has already been used"],
+  "effect-forbidden": [
+    403,
+    "The current evidence or device does not permit this",
+  ],
   "outside-scope": [403, "The caller lacks access to this operation"],
   "grant-stale": [403, "The enabled grant changed before reply emission"],
   "grant-changed": [403, "The viewer grant changed during the request"],
@@ -23,11 +31,25 @@ const REFUSALS = {
     409,
     "The source revision conflicts with existing evidence",
   ],
+  "scan-boundary-expired": [409, "The inventory scan boundary has expired"],
   "incarnation-fenced": [409, "The caller incarnation is not active"],
-  "lease-expired": [409, "The lease lapsed before reply emission"],
-  "host-conflict": [409, "The host or its key is already enrolled"],
+  "lease-lost": [409, "The caller does not hold this lease"],
+  "lease-expired": [409, "The lease has lapsed"],
+  "offer-expired": [409, "The offer has expired, was claimed or was withdrawn"],
+  "budget-exhausted": [409, "The work has no remaining retry budget"],
+  "work-stopped": [409, "The work is held or stopped"],
+  "attempt-closed": [409, "The attempt is closed"],
+  "exclusivity-held": [409, "Another attempt holds a target of this work"],
+  "host-conflict": [
+    409,
+    "The host, its key or a source it reports is already enrolled",
+  ],
   "key-reused": [409, "The idempotency key names a different request"],
   "already-consumed": [409, "The admission has been consumed"],
+  "reconciliation-proof-invalid": [
+    409,
+    "The report does not prove the outcome of this effect",
+  ],
   "payload-too-large": [413, "The request body exceeds the allowed size"],
   "version-incompatible": [
     426,
@@ -71,8 +93,16 @@ export class RequestRefusal extends Error {
   override name = "RequestRefusal";
   readonly failure: RequestFailure;
 
-  constructor(code: RefusalCode, retryMs?: number, cause?: unknown) {
-    const failure = requestFailure(code, retryMs, cause);
+  constructor(
+    code: RefusalCode,
+    retryMs?: number,
+    cause?: unknown,
+    reason?: string,
+  ) {
+    const failure = {
+      ...requestFailure(code, retryMs, cause),
+      ...(reason === undefined ? {} : { reason }),
+    };
     super(failure.reason, cause === undefined ? undefined : { cause });
     this.failure = failure;
   }

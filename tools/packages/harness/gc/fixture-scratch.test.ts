@@ -17,21 +17,19 @@ import {
   reapOwnedIdentities,
 } from "../../../../lib/test-reap-children.ts";
 import { Defect } from "../../../../plugin/shared/outcome.ts";
-import { writeScratchOwner } from "../../../../plugin/shared/scratch-owner.ts";
+import { writeScratchOwner } from "../../../../packages/harness/src/shared/scratch-owner.ts";
 import { scratchKind } from "../../../../packages/harness/src/gc/kinds/scratch.ts";
 import { runCollection } from "../../../../packages/harness/src/gc/runner.ts";
 
 const registration = resolve(
   import.meta.dir,
-  "../../../../plugin/shared/test-fixture-registry.ts",
+  "../../../../packages/harness/src/shared/test-fixture-registry.ts",
 );
 
 function parseReadyPid(path: string): number | null {
   if (!existsSync(path)) return null;
   try {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as {
-      pid?: unknown;
-    };
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as { pid?: unknown };
     return typeof parsed.pid === "number" &&
       Number.isInteger(parsed.pid) &&
       parsed.pid > 0
@@ -138,15 +136,9 @@ test.skipIf(
       const child = Bun.spawn([process.execPath, "-e", source], {
         stdout: "ignore", stderr: "ignore", env: { ...process.env },
       });
-      const deadline = performance.now() + 10000;
-      for (;;) {
-        try {
-          const parsed = JSON.parse(await Bun.file(${JSON.stringify(ready)}).text());
-          if (typeof parsed?.pid === "number" && Number.isInteger(parsed.pid) && parsed.pid > 0) break;
-        } catch {
-          // The child has not finished writing the readiness record yet.
-        }
-        if (performance.now() >= deadline) {
+      const deadline = Date.now() + 10000;
+      while (!(await Bun.file(${JSON.stringify(ready)}).exists())) {
+        if (Date.now() >= deadline) {
           child.kill();
           throw new Error("fixture child did not acknowledge its registration");
         }
@@ -254,7 +246,7 @@ async function expectExitedLegacyOwnerUnverified(
       process.execPath,
       "-e",
       `
-        const { writeScratchOwner } = await import(${JSON.stringify(resolve(import.meta.dir, "../../../../plugin/shared/scratch-owner.ts"))});
+        const { writeScratchOwner } = await import(${JSON.stringify(resolve(import.meta.dir, "../../../../packages/harness/src/shared/scratch-owner.ts"))});
         writeScratchOwner(${JSON.stringify(ownerScope)});
       `,
     ],

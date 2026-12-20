@@ -39,7 +39,7 @@ definitions and verified accepted and rejected message fixtures. It refines
 | `schemas/*.schema.json` | Complete strict Draft 2020-12 JSON Schemas derived 1-to-1 from the blueprint |
 | `fixtures/accepted/` and `fixtures/rejected/` | Concrete valid and hostile message fixtures checked against `schemas/*.schema.json` and `traces.md` by [`tools/design/verify-hub-protocol.ts`](../../tools/design/verify-hub-protocol.ts) |
 | [page-admission-cases.json](page-admission-cases.json) | Regression cases for [review page admission](ordering-and-recovery.md#review-page-admission), each decided at `effect.reserve` and again at `effect.consume` by the [reference model](../../tools/design/hub-page-admission.ts) |
-| [contract-inputs.json](contract-inputs.json) | The [contract input set](../../GLOSSARY.md#contract-input-set): every contract input above except this map and the set itself, with its digest and the recorded deferrals, conflicts and regressions, checked by the [contract freeze gate](../../GLOSSARY.md#contract-freeze-gate) |
+| [contract-inputs.json](contract-inputs.json) | The [contract input set](../../GLOSSARY.md#contract-input-set): the reviewed inventory, decisions and required regressions. [Recorded digests](../hub-contract-digests) pin each source file and the decisions for the [contract freeze gate](../../GLOSSARY.md#contract-freeze-gate) |
 
 ## Four-listener topology
 
@@ -368,6 +368,8 @@ forges, trackers and third-party readers already depend on:
 | Outbound workflow webhooks and signed delivery callbacks | `later` | `OP-EXT-03`–`OP-EXT-04` | Post-cutover extension |
 | Shared account slot pools (`slot-pools-v1`) | `later` | `OP-EXT-05`–`OP-EXT-07` | Managed mode supersedes offline starts (`F[h]`/`G[h]`) |
 | Enterprise IdP human sign-in (GitHub OAuth / OIDC) and host self-enrollment | `later` | `OP-EXT-08`–`OP-EXT-11` | Aligned with `RFC 9421` + `recoveryEpoch` + dual-fingerprint confirmation |
+| A person's dashboard merge wish, withdrawal and status | `later` | `OP-VIEW-16`–`OP-VIEW-18` | Browser only, as specified in [merge-from-dashboard.md](../merge-from-dashboard.md) |
+| The merge check | `later` | `OP-WORK-11` | Worker handoff, as specified in [merge-from-dashboard.md](../merge-from-dashboard.md) |
 | Agent inbox and outbox context messages | `later` | `OP-EXT-12`–`OP-EXT-13` | Context-only; never grants authority |
 | Advanced analytics comparison queries and paged JSON Lines exports | `later` | `OP-EXT-14` | Pinned revision set, cutoff and `grantRevision` |
 | Hierarchical teams (teams containing teams, read-only `"scoped"` manager visibility, point-in-time attribution, IdP/SCIM/GitHub Teams sync) | `later` | `OP-EXT-15` | Cutover keeps three minimal future-proofing hooks below; zero teams tables or routes ship at cutover |
@@ -385,7 +387,9 @@ can be added post-cutover without breaking clients:
 
 1. **Closed read-versus-mutate viewer `capabilities[]`.** `viewer.hello`
    (`OP-VIEW-01`) returns a closed list of granted capability tokens
-   (`work.read`, `health.read`, `fleet.read`, `work.operate`, `fleet.admin`).
+   (`work.read`, `health.read`, `fleet.read`, `work.operate`, `fleet.admin`, `work.merge`).
+   Only a human with a recorded forge login may hold `work.merge`, and the
+   Hub exposes it to their dashboard session.
    Operator mutation endpoints (`OP-VIEW-09`–`OP-VIEW-12`) enforce
    `work.operate`, while central host configuration (`OP-EXT-18`) and host
    ownership/team reassignment (`OP-EXT-19`) enforce `fleet.admin` (plus

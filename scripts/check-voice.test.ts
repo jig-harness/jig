@@ -14,7 +14,7 @@ import {
   lint,
   MAX_WORDS as LINTER_MAX_WORDS,
   pySplit,
-} from "../plugin/skills/decide/scripts/ste-lint/ste-lint.ts";
+} from "../packages/harness/src/skills/decide/ste-lint/ste-lint.ts";
 import {
   MAX_WORDS,
   sentences,

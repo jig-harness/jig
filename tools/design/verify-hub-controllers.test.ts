@@ -118,6 +118,23 @@ function copyRoot(): string {
   return dir;
 }
 
+/** A preload that answers for the import scan of the shipped files. */
+function withoutImportScan(): string {
+  const dir = mkdtempSync(join(tmpdir(), "jig-hub-controllers-"));
+  temps.push(dir);
+  const path = join(dir, "preload.ts");
+  const scan = join(ROOT, "tools/design/hub-controllers/isolation.ts");
+  writeFileSync(
+    path,
+    `import { mock } from "bun:test";
+mock.module(${JSON.stringify(scan)}, () => ({
+  isolationIssues: () => ({ files: 0, issues: [] }),
+}));
+`,
+  );
+  return path;
+}
+
 /** The map's lines, changed by `edit`, in a copy of the tree. */
 function changedMap(edit: (lines: string[]) => string[]): string {
   const dir = copyRoot();
@@ -255,7 +272,10 @@ describe("the coverage map", () => {
   test("names a case, proof or replay that is claimed but does not exist", () => {
     expect(
       issuesOf(changedRow("OP-ID-02", withCell(9, "`claim-phantom`"))),
-    ).toEqual(["OP-ID-02: claims case claim-phantom, which does not exist"]);
+    ).toEqual([
+      "OP-ID-02: claims case claim-phantom, which does not exist",
+      "OP-ID-02: case join-echoes-challenge exists, but the row does not claim it",
+    ]);
     expect(
       issuesOf(changedRow("OP-ID-02", withCell(10, "lean: hub-admission"))),
     ).toEqual([
@@ -657,6 +677,47 @@ describe("the check", () => {
     expect([...report.exercised].sort()).toEqual(expected);
     expect(new Set(report.exercised).size).toBe(report.exercised.length);
     expect(report.counts.requests).toBeGreaterThan(0);
+    expect(report.owedCases).toEqual([]);
+    expect(report.caseExceptions).toEqual([
+      "OP-VIEW-06 feed.watch: CLI JSON Lines output; snapshot and changes carry the Hub traffic",
+    ]);
+  });
+
+  test("a partial maintenance delivery case does not discharge its coverage row", () => {
+    const dir = copyRoot();
+    const path = join(
+      dir,
+      "design/hub-contract-cases/cases/owner-duty-deliveries.json",
+    );
+    const file = JSON.parse(readFileSync(path, "utf8"));
+    const c = file.cases.find(
+      (entry: { id: string }) =>
+        entry.id === "maintenance-delivers-all-duty-kinds",
+    );
+    c.expect.reply.payload.events = c.expect.reply.payload.events.slice(0, 1);
+    writeFileSync(path, JSON.stringify(file));
+    expect(issuesOf(dir)).toContain(
+      "maintenance-delivers-all-duty-kinds: missing expected deliveries for duty.maintenance: followup-settle, progress-review, conflict-rate-refresh, release-tag",
+    );
+  });
+
+  test("a merged batch cannot owe a cutover Hub case", async () => {
+    const report = await verifyHubControllers({
+      root: changedMap((lines) =>
+        lines.map((line) =>
+          line.startsWith("| M5 |")
+            ? line.replace(/ open \|$/u, " merged |")
+            : line.replace("`owner-lease-rejects-contributor`", "owed"),
+        ),
+      ),
+    });
+    expect(report.failures).toContain(
+      "OP-HOST-09 owner.lease.acquire: merged batch M5 still owes independent contract cases",
+    );
+    expect(report.failures).not.toContain(
+      "OP-EFF-05 merge.delegate: merged batch M5 still owes independent contract cases",
+    );
+    expect(report.owedCases).toContain("M5 OP-HOST-09 owner.lease.acquire");
   });
 
   test("reports OP-EFF-05 misfiled as a Hub endpoint and a retired route claimed", async () => {
@@ -767,7 +828,11 @@ describe("the check", () => {
       errorOk: (message) => (message as { kind?: unknown }).kind === "error",
     };
     const rig: Rig = {
-      signatures: inventory.signatures,
+      // This rig holds no samples, so it leaves out deferred operations whose
+      // request schema is already designed: probing one needs a sample.
+      signatures: inventory.signatures.filter(
+        (s) => s.status !== "deferred" || s.requestSchemaRef === undefined,
+      ),
       bindings: {},
       samples: new Map(),
       codec,
@@ -784,17 +849,24 @@ describe("the check", () => {
     ]);
   });
 
-  test("exits 0 on the tree, 1 on a broken copy and 2 on a usage error", () => {
-    const run = (...args: string[]) =>
-      Bun.spawnSync(["bun", SCRIPT, ...args], {
-        cwd: ROOT,
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-    const ok = run();
+  const run = (flags: string[], ...args: string[]) =>
+    Bun.spawnSync(["bun", ...flags, SCRIPT, ...args], {
+      cwd: ROOT,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+  test("exits 0 on the tree", () => {
+    const ok = run([]);
     expectSpawnExit(ok, 0);
     expect(ok.stdout.toString()).toContain("hub controllers: OK");
+  });
+
+  test("exits 1 on a broken copy", () => {
     const broken = run(
+      // The import scan reads this checkout whatever `--root` says, so the
+      // run on the tree covers it.
+      ["--preload", withoutImportScan()],
       "--root",
       changedMap((lines) =>
         lines.filter((l) => !l.startsWith(rowStart("OP-HOST-04"))),
@@ -805,6 +877,9 @@ describe("the check", () => {
       "OP-HOST-04: missing from the map (omission)",
     );
     expect(broken.stderr.toString()).toContain("first failure after");
-    expectSpawnExit(run("--bogus"), 2);
+  });
+
+  test("exits 2 on a usage error", () => {
+    expectSpawnExit(run([], "--bogus"), 2);
   });
 });

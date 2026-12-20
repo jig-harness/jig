@@ -5,6 +5,7 @@ import {
   type ListenerStorageConfig,
   verifyStored,
 } from "./connection.ts";
+import { inspectDatabase } from "./origin.ts";
 import { migrateHub } from "./schema.ts";
 import { HUB_SCHEMA_VERSION } from "./version.ts";
 
@@ -28,6 +29,14 @@ export function isProvisioned(databasePath: string): boolean {
       )
       .get() && db.query("SELECT 1 FROM instance_root WHERE singleton=1").get(),
   );
+}
+
+/** Whether no Hub has ever served from this database, so it holds nothing that
+ * a recovery log would have to repeat. */
+export function isUnused(databasePath: string): boolean {
+  if (inspectDatabase(databasePath).progress.fence > 0) return false;
+  using db = new Database(databasePath, { readonly: true });
+  return !db.query("SELECT 1 FROM partition_head WHERE applied_seq>0").get();
 }
 
 function schemaVersion(databasePath: string): number {
@@ -63,7 +72,7 @@ export function provision(config: ListenerStorageConfig) {
     } else if (
       !db
         .query(
-          "SELECT 1 FROM instance_root WHERE singleton=1 AND instance_id=? AND generation=? AND manifest_digest=?",
+          "SELECT 1 FROM instance_root WHERE singleton=1 AND instance_id=? AND generation>=? AND manifest_digest=?",
         )
         .get(instanceId, generation, manifestDigest)
     ) {
@@ -72,17 +81,27 @@ export function provision(config: ListenerStorageConfig) {
   }).immediate();
 }
 
+function rootState(db: Database) {
+  const [quarantineEndsAtMs, authorityGeneration] = (
+    db
+      .query(
+        "SELECT quarantine_until,generation FROM instance_root WHERE singleton=1",
+      )
+      .values()[0] ?? []
+  ).map(Number);
+  return {
+    quarantineEndsAtMs: quarantineEndsAtMs ?? Number.NaN,
+    authorityGeneration: authorityGeneration ?? Number.NaN,
+  };
+}
+
 export function startupSnapshot(db: Database) {
   return db
     .transaction(() => ({
       schemaVersion: Number(
         db.query("PRAGMA main.user_version").values()[0]?.[0],
       ),
-      quarantineEndsAtMs: Number(
-        db
-          .query("SELECT quarantine_until FROM instance_root WHERE singleton=1")
-          .values()[0]?.[0],
-      ),
+      ...rootState(db),
       partitions: db
         .query<
           { p: string; applied_seq: bigint; entry_digest: string | null },

@@ -40,7 +40,7 @@
 #             exists on some machines only (a worktree root), so a missing one
 #             is not a finding
 #   read_by   the skills that read the field (CONFIGURATION.md's "Read by");
-#             `gc` names the collector (`jig.ts gc`) and `evidence` the
+#             `gc` names the collector (the harness's `jig gc`) and `evidence` the
 #             shared evidence record (`shared/evidence.ts`)
 #   repository_only  true for a field that describes one repository: the user
 #             file refuses it (CONFIGURATION.md § Configuration layers)
@@ -213,6 +213,7 @@ strict:
   - routing
   - routing.raise
   - verify
+  - workspace
 
 # Sections and fields whose `null` a skill refuses rather than reading it as
 # not set: a higher layer's `null` there would otherwise put a lower layer's
@@ -623,6 +624,21 @@ fields:
     read_by: [dispatch]
     repository_only: true
     since: 0.367.0
+
+  workspace.setup:
+    type: list
+    items: command
+    read_by: [dispatch]
+    repository_only: true
+    since: next
+  workspace.setup_timeout_minutes:
+    type: integer
+    min: 1
+    max: 60
+    default: 5
+    read_by: [dispatch]
+    repository_only: true
+    since: next
 
   gates.command:
     type: command

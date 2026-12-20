@@ -3,8 +3,9 @@
 // tokens its tool reported.
 import type { AgentEnd } from "./agent.ts";
 import { classifyAntigravityFailure } from "./antigravity.ts";
-import { collectArtifacts } from "./artifacts.ts";
+import { collectArtifacts, isDiscarded } from "./artifacts.ts";
 import { CONTENT_CHECKS, ORDER_KINDS, proposalPayload } from "./orders.ts";
+import { isolationRefusal, signInsOf } from "./isolation.ts";
 import { fileBelow } from "./paths.ts";
 import type { Prepared } from "./prepare.ts";
 import type { Order } from "./protocol.ts";
@@ -25,6 +26,7 @@ function usageOf(
   tool: InstalledTool,
   end: AgentEnd,
   startedAtMs: number,
+  secrets: readonly string[],
 ): Outcome<unknown> {
   const { provider, usage } = TOOLS[tool.id];
   const models = usage(end.stdout, order.payload.execution.model);
@@ -33,6 +35,10 @@ function usageOf(
       "dependency-unavailable",
       `${tool.id} reported no token usage, which a proposal must carry`,
     );
+  if (
+    models.some(({ model }) => secrets.some((secret) => model.includes(secret)))
+  )
+    return refuse("internal-defect", "the agent's usage held its sign-in");
   const endedAtMs = Math.max(now(), startedAtMs);
   const total = (pick: "input" | "output") =>
     models.reduce((sum, one) => sum + one[pick], 0);
@@ -59,6 +65,8 @@ function usageOf(
 
 /** Tool-level execution failure before reading result files. */
 function endProblem(toolId: InstalledTool["id"], end: AgentEnd) {
+  const notIsolated = isolationRefusal(toolId, end);
+  if (notIsolated !== undefined) return notIsolated;
   if (toolId === "antigravity") {
     const failure = classifyAntigravityFailure(end);
     if (failure !== undefined) return failure;
@@ -70,7 +78,7 @@ function endProblem(toolId: InstalledTool["id"], end: AgentEnd) {
     );
   if (end.code !== 0)
     return refuse(
-      "internal-defect",
+      "dependency-unavailable",
       `${toolId} ended with ${end.signal ?? `exit code ${end.code}`}`,
     );
   return undefined;
@@ -120,7 +128,10 @@ export function proposalOf(
       most: RESULT_BYTES,
     },
   );
-  if (!body.ok) return refuse("internal-defect", body.reason);
+  if (!body.ok) return refuse("proposal-mismatch", body.reason);
+  const secrets = signInsOf(prepared.tool.id, process.env);
+  if (isDiscarded(prepared.outputDir, body.value, secrets))
+    return refuse("internal-defect", "the agent's result held its sign-in");
   const proposal = parseResult(
     body.value.toString("utf8"),
     Object.keys(fields) as ResultField[],
@@ -133,9 +144,10 @@ export function proposalOf(
     proposal.value.artifacts,
     artifacts,
     CONTENT_CHECKS,
+    secrets,
   );
   if (!made.ok) return made;
-  const usage = usageOf(order, prepared.tool, end, startedAtMs);
+  const usage = usageOf(order, prepared.tool, end, startedAtMs, secrets);
   return usage.ok
     ? proposalPayload(
         order,

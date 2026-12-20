@@ -1,0 +1,221 @@
+// Scope: what an attempt's worktree needs before its agent starts, because the
+// agent has no network. The repository's owner lists the commands (setup.ts);
+// without a list the dependencies are installed from the lockfile alone, with
+// no script of the repository or of a package. The files that the commands
+// work on belong to the repository, and an agent may have written them. So
+// they run in an isolation of their own: it holds the system's programs, the
+// worktree and an empty home, reaches the registries it may reach, and nothing
+// else of this host or its network.
+import { spawn } from "node:child_process";
+import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
+import { ProgramFailed } from "./process.ts";
+import { openRegistryGateway, RELAY } from "./registry-gateway.ts";
+import { registriesOf, type Setup } from "./setup.ts";
+
+const HOME = "setup-home";
+/** Where an isolated agent finds programs too, so both use the same ones. */
+const PROGRAMS = ["/usr/local/bin", "/usr/bin"];
+/** What a system program needs to start, name a user and check a certificate.
+ * The agent sees all of it too. */
+const SYSTEM = [
+  ...["/usr", "/bin", "/lib", "/lib64"],
+  ...["/etc/alternatives", "/etc/group", "/etc/ld.so.cache"],
+  ...["/etc/localtime", "/etc/nsswitch.conf", "/etc/passwd", "/etc/ssl/certs"],
+];
+/** Inside: this program's runtime, and the way to the registries. */
+const RUNTIME = "/run/jig/runtime";
+const WAY = "/run/jig/registries";
+const SHELL_NOT_FOUND = 127;
+const SAID_BYTES = 16 * 1024;
+const SAID_LINES = 12;
+const SAID_LENGTH = 1_000;
+
+interface PackageManager {
+  readonly program: string;
+  /** A repository with one of these at its top is this package manager's. */
+  readonly lockfiles: readonly string[];
+  /** Installs what the lockfile names, as copies, and runs no script. */
+  readonly install: string;
+}
+
+/** What of this host the commands may use. */
+export interface Allowed {
+  readonly programs?: readonly string[];
+  /** Registries the host's owner added, as `host:port`. */
+  readonly registries?: readonly string[];
+}
+
+const PACKAGE_MANAGERS: readonly PackageManager[] = [
+  {
+    program: "bun",
+    lockfiles: ["bun.lock", "bun.lockb"],
+    install:
+      "bun install --frozen-lockfile --ignore-scripts --backend=copyfile --no-progress",
+  },
+];
+
+const isFile = (path: string): boolean =>
+  lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+
+/** Remove a directory that a program filled. A package manager may leave
+ * directories that nobody can write to. */
+export function removeTree(path: string): void {
+  const open = (directory: string) => {
+    chmodSync(directory, 0o700);
+    for (const entry of readdirSync(directory, { withFileTypes: true }))
+      if (entry.isDirectory()) open(join(directory, entry.name));
+  };
+  try {
+    rmSync(path, { recursive: true, force: true });
+  } catch {
+    open(path);
+    rmSync(path, { recursive: true, force: true });
+  }
+}
+
+/** The arguments that run a shell command, with no variable of this process. */
+const isolated = (
+  command: string,
+  workspace: string,
+  home: string,
+  way: string,
+  programs: readonly string[],
+): string[] => [
+  ...["--unshare-all", "--unshare-user", "--disable-userns"],
+  ...["--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv"],
+  ...[...SYSTEM, ...programs].flatMap((path) => ["--ro-bind-try", path, path]),
+  ...["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"],
+  ...["--ro-bind", process.execPath, RUNTIME, "--ro-bind", way, WAY],
+  ...["--bind", workspace, workspace, "--bind", home, "/home/setup"],
+  // It says where the repository is, and the harness follows it outside.
+  ...["--ro-bind-try", join(workspace, ".git"), join(workspace, ".git")],
+  ...["--setenv", "HOME", "/home/setup"],
+  ...["--setenv", "PATH", programs.join(":")],
+  // Away from the worktree, whose settings could load code into the runtime.
+  ...["--chdir", "/", "--", RUNTIME, "--config=/dev/null", "--no-env-file"],
+  ...["--no-install", "-e", RELAY, WAY, workspace, "/bin/sh", "-c", command],
+];
+
+/** The last lines of what a command printed, as a journal can hold them. */
+function lastLines(printed: Buffer): string {
+  const lines = stripVTControlCharacters(printed.toString("utf8"))
+    .split(/[\r\n]+/)
+    .map((line) => line.replace(/\p{Cc}/gu, " ").trimEnd())
+    .filter(Boolean);
+  return lines.slice(-SAID_LINES).join("\n").slice(-SAID_LENGTH);
+}
+
+/** The program a shell, or Bun running a package's script, did not find. */
+const missingProgram = (said: string): string | undefined =>
+  /^(?:.*: )?(\S+): (?:command )?not found$/m.exec(said)?.[1] ??
+  /: command not found: (\S+)$/m.exec(said)?.[1];
+
+/** Run bubblewrap to its end, and return its exit code and its last lines. */
+async function runIsolated(args: readonly string[], signal: AbortSignal) {
+  if (signal.aborted) return { code: null, said: "" };
+  const child = spawn("/usr/bin/bwrap", args, {
+    // What is inside can read the variables bubblewrap itself started with.
+    env: {},
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let printed = Buffer.alloc(0);
+  const keep = (chunk: Buffer) => {
+    printed = Buffer.concat([printed, chunk]).subarray(-SAID_BYTES);
+  };
+  child.stdout.on("data", keep);
+  child.stderr.on("data", keep);
+  const { promise, resolve } = Promise.withResolvers<number | null>();
+  child.on("error", (error) => {
+    keep(Buffer.from(error.message));
+    resolve(null);
+  });
+  // Not its exit: until its output closes, something inside may still write.
+  child.on("close", resolve);
+  const kill = () => child.kill("SIGKILL");
+  signal.addEventListener("abort", kill, { once: true });
+  try {
+    const code = await promise;
+    return { code, said: lastLines(printed) };
+  } finally {
+    signal.removeEventListener("abort", kill);
+  }
+}
+
+/** The steps of a workspace: the owner's, or the install that a lockfile asks
+ * for when the base commit and the worktree both have it. */
+function stepsOf(workspace: string, { commands, lockfiles }: Setup) {
+  if (commands)
+    return commands.map((command, index) => ({
+      command,
+      name: `Setup command ${index + 1} of ${commands.length}, "${command.slice(0, 200)}",`,
+    }));
+  const here = (name: string) =>
+    lockfiles.includes(name) && isFile(join(workspace, name));
+  return PACKAGE_MANAGERS.filter((each) => each.lockfiles.some(here)).map(
+    ({ install, program }) => ({
+      command: install,
+      name: `The dependencies were not installed: ${program}`,
+    }),
+  );
+}
+
+/** Open the way to the registries. Without one the work is given back. */
+async function openWay(registries: readonly string[]) {
+  try {
+    return await openRegistryGateway(registries);
+  } catch (error) {
+    throw new ProgramFailed(
+      `The way to the registries did not open: ${String(error)}`,
+    );
+  }
+}
+
+/** Prepare `workspace` as `setup` says. Throws ProgramFailed, with the last
+ * lines of the command, when that fails. `root` is the attempt's. */
+export async function prepareWorkspace(
+  root: string,
+  workspace: string,
+  setup: Setup,
+  signal: AbortSignal,
+  { programs = PROGRAMS, registries: added = [] }: Allowed = {},
+): Promise<void> {
+  const steps = stepsOf(workspace, setup);
+  if (steps.length === 0) return;
+  // Another attempt must not get what this repository's files put there.
+  const home = join(root, HOME);
+  mkdirSync(home, { mode: 0o700 });
+  const late = AbortSignal.timeout(setup.minutes * 60_000);
+  const ended = AbortSignal.any([signal, late]);
+  try {
+    using gateway = await openWay([...registriesOf(setup.lockfiles), ...added]);
+    for (const { command, name } of steps) {
+      const { code, said } = await runIsolated(
+        isolated(command, workspace, home, gateway.path, programs),
+        ended,
+      );
+      const lines = said && `\n${said}`;
+      if (signal.aborted) throw new ProgramFailed(`${name} was stopped`);
+      if (late.aborted)
+        throw new ProgramFailed(
+          `${name} still ran when the ${setup.minutes} minutes for the setup were over${lines}`,
+        );
+      if (code === 0) continue;
+      const missing = code === SHELL_NOT_FOUND && missingProgram(said);
+      // A path is the repository's own, not a program of this host.
+      const where = missing && !missing.includes("/");
+      throw new ProgramFailed(
+        where
+          ? `${name} failed: ${missing}: not found on this host, in ${programs.join(" or ")}${lines}`
+          : `${name} failed with exit code ${code}${lines}`,
+      );
+    }
+  } finally {
+    try {
+      removeTree(home);
+    } catch {
+      // It goes with the attempt, whose end reports what it cannot remove.
+    }
+  }
+}

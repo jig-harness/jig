@@ -1,0 +1,119 @@
+// Scope: what the publisher needs of the host's effect ledger. The ledger asks
+// the hub to admit an effect, writes the spent marker before it hands it over,
+// and tells the hub how it ended. It hands each effect over at most once.
+import type { EffectReconcileRequest } from "@jig/protocol/contract";
+
+type Reported = EffectReconcileRequest["payload"];
+export type AppliedProof = Extract<
+  Reported,
+  { resolution: "confirmed-applied" }
+>["appliedProof"];
+export type RefusalProof = Extract<
+  Reported,
+  { resolution: "definite-refusal" }
+>["refusalProof"];
+
+/** The attempt as the last claim or renewal described it. */
+export interface AttemptLease {
+  readonly workId: string;
+  readonly attempt: number;
+  readonly leaseId: string;
+  readonly grantRevision: number;
+  readonly evidenceRevision: number;
+}
+
+export type PublishEffect =
+  | {
+      readonly effectKind: "git.push";
+      readonly target: {
+        readonly repo: string;
+        readonly branch: string;
+        /** Where the branch is now, or null when it must not exist. */
+        readonly expectedHeadSha: string | null;
+        readonly expectedNewHeadSha: string;
+        readonly publicationDecisionId?: string;
+        readonly patchDigest: string;
+        readonly bindingAuthorityGeneration: number;
+      };
+    }
+  | {
+      readonly effectKind: "forge.write";
+      readonly target: {
+        readonly action: "pr-open";
+        readonly repo: string;
+        readonly baseBranch: string;
+        readonly headBranch: string;
+        readonly titleDigest: string;
+        readonly bodyDigest: string;
+        readonly bindingAuthorityGeneration: number;
+      };
+    }
+  | {
+      readonly effectKind: "forge.write";
+      readonly target: ThreadTarget;
+    }
+  | {
+      readonly effectKind: "tracker.write";
+      readonly target: TrackerTarget;
+    };
+
+/** One answer to a review thread. */
+export interface ThreadTarget {
+  readonly action: "reply-thread" | "resolve-thread";
+  readonly repo: string;
+  readonly prNumber: number;
+  readonly threadId: string;
+  readonly threadRevision: number;
+  readonly bodyDigest: string;
+  readonly publicationDecisionId?: string;
+  readonly bindingAuthorityGeneration: number;
+}
+
+/** One thing that a follow-up writes to the issue of its merge. */
+export type TrackerTarget = {
+  /** The forge and the number of the issue, as the hub names them. */
+  readonly sourceInstanceId: string;
+  readonly itemId: string;
+  readonly bindingAuthorityGeneration: number;
+} & (
+  | {
+      readonly action: "create-followup";
+      readonly titleDigest: string;
+      readonly bodyDigest: string;
+    }
+  | { readonly action: "comment"; readonly bodyDigest: string }
+  | {
+      readonly action: "state-transition";
+      readonly targetState: "closed";
+      readonly bodyDigest: string;
+    }
+);
+
+export type HandedOver =
+  | { readonly applied: AppliedProof }
+  | { readonly refused: RefusalProof };
+
+export type EffectOutcome =
+  | {
+      readonly state: "applied" | "refused" | "absent" | "running";
+      readonly proof: object;
+      /** The hub has recorded this outcome. */
+      readonly reported: boolean;
+    }
+  | {
+      readonly state: "not-started" | "uncertain";
+      readonly code: string;
+      readonly reported: boolean;
+    }
+  | { readonly state: "waiting-for-person"; readonly tries: number };
+
+export interface PublisherEffects {
+  /** Make one effect of the attempt. A repeated call returns what is known of
+   * the first one and hands nothing over again. If `handOver` throws, nobody
+   * knows how it ended. */
+  perform(
+    lease: AttemptLease,
+    effect: PublishEffect,
+    handOver: () => Promise<HandedOver>,
+  ): Promise<EffectOutcome>;
+}

@@ -1,7 +1,7 @@
 // Scope: who a request on `feed` or `auth` speaks for: a person behind the
 // trusted front, a browser session, or a scoped CLI or MCP token. Each one is
 // bound to this Hub instance and to the viewer's current grant.
-import { createHash, createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
   createRecoveredViewerDirectory,
   viewerDecisionFailure,
@@ -13,6 +13,7 @@ import {
   tokenProblem,
 } from "../core/viewer/authority.ts";
 import {
+  type BearerViewerAccess,
   type LiveViewerGrant,
   refuse,
   succeed,
@@ -24,7 +25,7 @@ import { createViewerTokens } from "../core/viewer/tokens.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { HubAuth, ViewerPrincipal } from "../server/types.ts";
 import type { StoredSession } from "../storage/index.ts";
-import { type IdentityContext, secretHash } from "./context.ts";
+import { derivedKey, type IdentityContext, secretHash } from "./context.ts";
 import { viewerRefusal, viewerValue } from "./refusals.ts";
 import { frontPrincipal } from "./viewer-names.ts";
 
@@ -34,24 +35,6 @@ const SESSION_LIFETIME = 12 * 3_600_000;
 const SIGN_OUT = new Set(["/auth/logout", "/auth/logout-all"]);
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
-
-/** A secret of this instance for one purpose. A second instance derives
- * another one, even from the same signing key. */
-function derivedKey(
-  { instance, signingKey }: IdentityContext,
-  purpose: "csrf" | "cursor",
-) {
-  const secret = signingKey.export({ type: "pkcs8", format: "der" });
-  return new Uint8Array(
-    hkdfSync(
-      "sha256",
-      secret,
-      instance.instanceId,
-      `jig-viewer-${purpose}`,
-      32,
-    ),
-  );
-}
 
 /** Admit a viewer's change only under the grant it was prepared with. A grant
  * that was revoked and given again has a higher revision. */
@@ -93,10 +76,10 @@ export async function viewerSessions(context: IdentityContext) {
   const { instanceId } = instance;
   const directory = createRecoveredViewerDirectory(hub);
   const authority = createViewerAuthority(instanceId, directory, now);
-  const csrfKey = derivedKey(context, "csrf");
+  const csrfKey = derivedKey(context, "viewer-csrf");
   const cursorKey = await crypto.subtle.importKey(
     "raw",
-    derivedKey(context, "cursor"),
+    derivedKey(context, "viewer-cursor"),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign", "verify"],
@@ -119,6 +102,7 @@ export async function viewerSessions(context: IdentityContext) {
     const access: ViewerAccess = {
       instanceId,
       audience: "browser",
+      ...(grant.forgeLogin ? { forgeLogin: grant.forgeLogin } : {}),
       principalId,
       principalKind,
       grantRevision,
@@ -176,11 +160,34 @@ export async function viewerSessions(context: IdentityContext) {
     },
   };
 
+  /** The same viewer, by the same proof, under the grant as it is now. */
+  async function accessNow(
+    access: ViewerAccess,
+    signal: AbortSignal,
+  ): Promise<ViewerResult<ViewerAccess>> {
+    if ("tokenHash" in access)
+      return await authority.renew(access as BearerViewerAccess, signal);
+    const grant = directory.currentGrant(access.principalId);
+    if (!grant.ok) return grant;
+    if (access.sessionHash === undefined)
+      return succeed((await browser(grant.value, now())).session.access);
+    const session = hub.findSession(access.sessionHash);
+    if (!session)
+      return refuse("unauthorized", "The browser session has ended.");
+    const { signedInAtMs } = session;
+    return succeed(
+      (await browser(grant.value, signedInAtMs, session)).session.access,
+    );
+  }
+
   return {
     auth,
     directory,
     tokens: createViewerTokens(instanceId, directory, cursorKey, now),
     verifyAccess: accessCheck(context, directory),
+    accessNow,
+    /** The secret of this instance for the cursors of the feed and the list. */
+    feedKey: derivedKey(context, "viewer-feed"),
 
     /** Open a browser session for a person whose sign-in was just verified. */
     async openSession(principalId: string) {

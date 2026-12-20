@@ -2,13 +2,14 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
 import {
@@ -78,6 +79,20 @@ describe.skipIf(
     expect(artifactProblems(dir).join("\n")).toContain(
       "missing files: main.js",
     );
+  });
+
+  test("an installed harness cannot import a plugin module", () => {
+    const dir = artifact(
+      undefined,
+      'await import("../plugin/shared/runtime.ts");',
+      {
+        ...MANIFEST,
+        name: "@jig/harness",
+      },
+    );
+    expect(
+      artifactProblems(dir, { expectedPackage: "@jig/harness" }).join("\n"),
+    ).toContain("imports ../plugin/shared/runtime.ts");
   });
 
   test("a third-party import is rejected; a built-in is not", () => {
@@ -396,7 +411,7 @@ describe.skipIf(
     expect(installAndRun(dir, root).problems.join("\n")).toMatch(/spawnSync/);
   });
 
-  test("the harness alone may import what starts a program, and nothing else more", () => {
+  test("the harness and the dispatcher alone may import what starts a program, and nothing else more", () => {
     const problems = (name: unknown, program: string): string =>
       artifactProblems(
         artifact(undefined, program, { ...MANIFEST, name }),
@@ -405,18 +420,18 @@ describe.skipIf(
       'import { spawn } from "node:child_process";\nconsole.log(typeof spawn);\n';
     const loads = 'console.log(typeof require("child_process").spawn);\n';
     for (const program of [starts, loads]) {
-      expect(problems("@jig/harness", program)).toBe("");
+      for (const name of ["@jig/harness", "@jig/dispatcher"])
+        expect(problems(name, program)).toBe("");
       for (const name of [
         "@jig/probe",
         "@jig/hub",
-        "@jig/dispatcher",
         "@jig/harness-2",
         "constructor",
         undefined,
       ])
         expect(problems(name, program)).toContain("child_process; only these");
     }
-    for (const module of ["node:net", "node:http", "node:vm", "bun:ffi"])
+    for (const module of ["node:http2", "node:dgram", "node:vm", "bun:ffi"])
       expect(
         problems(
           "@jig/harness",
@@ -426,19 +441,30 @@ describe.skipIf(
     expect(EXTRA_MODULES.get("@jig/harness")?.modules).toEqual(
       expect.arrayContaining(["async_hooks", "bun:sqlite"]),
     );
-    // The Hub may hold a listening socket; the harness may not.
-    expect(
-      problems(
-        "@jig/hub",
-        'import { createServer } from "node:net";\nconsole.log(createServer);\n',
-      ),
-    ).not.toContain("imports node:net");
-    expect(
-      problems(
-        "@jig/harness",
-        'import { createServer } from "node:net";\nconsole.log(createServer);\n',
-      ),
-    ).toContain("imports node:net");
+    // The Hub holds its listening sockets, the harness an isolated agent's way
+    // to its model, and the dispatcher an isolated install's way to the public
+    // registry; no other package may open one.
+    const listens =
+      'import { createServer } from "node:net";\nconsole.log(createServer);\n';
+    for (const name of ["@jig/hub", "@jig/harness", "@jig/dispatcher"])
+      expect(problems(name, listens)).not.toContain("imports node:net");
+    for (const name of ["@jig/probe", "@jig/front"])
+      expect(problems(name, listens)).toContain("imports node:net");
+    // In these two, the one file that is that way.
+    for (const [name, only, module] of [
+      ["harness", "model-gateway.ts", "net"],
+      ["harness", "codex-gateway.ts", "https?"],
+      ["dispatcher", "host/registry-gateway.ts", "net"],
+    ] as const) {
+      const sources = resolve(import.meta.dir, `../../packages/${name}/src`);
+      const users = [...new Bun.Glob("**/*.ts").scanSync(sources)].filter(
+        (file) =>
+          new RegExp(`from ["'](?:node:)?${module}["']`).test(
+            readFileSync(join(sources, file), "utf8"),
+          ),
+      );
+      expect(users).toEqual([only]);
+    }
     for (const { modules, reason } of EXTRA_MODULES.values()) {
       expect(modules.length).toBeGreaterThan(0);
       expect(reason).not.toBe("");

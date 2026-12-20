@@ -122,9 +122,7 @@ export async function readCoordinator(ownerUrl: string) {
   }
 }
 
-export async function withProgram(
-  check: (hub: Awaited<ReturnType<typeof install>>) => Promise<void>,
-) {
+export async function withProgram(check: (hub: Program) => Promise<void>) {
   const cwd = mkdtempSync(join(tmpdir(), "jig-hub-program-"));
   try {
     await check(await install(cwd));
@@ -157,6 +155,8 @@ function logRows(stderr: string): LogRow[] {
     .filter((line) => line !== "")
     .map((line) => JSON.parse(line));
 }
+
+export type Program = Awaited<ReturnType<typeof install>>;
 
 async function install(cwd: string) {
   await prepareProtocol();
@@ -253,6 +253,27 @@ async function install(cwd: string) {
     } else expectSpawnExit(result, 0, action);
     return output;
   }
+  /** Run a command to its end while this process goes on, as a server that the
+   * command asks must. */
+  async function runBeside(
+    action: string,
+    { overrides, preload, env: added }: ServeOptions = {},
+  ) {
+    const child = Bun.spawn(command(action, overrides, preload), {
+      cwd,
+      env: { ...env, ...added },
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 60_000,
+    });
+    const [stdout, stderr, exitCode] = await Promise.all([
+      child.stdout.text(),
+      child.stderr.text(),
+      child.exited,
+    ]);
+    expect(stdout + stderr).not.toMatch(/PRIVATE KEY|postgres:\/\//);
+    return { stdout, stderr, exitCode };
+  }
   async function serve(
     walk: (
       listeners: Record<"auth" | "feed" | "host" | "webhooks", string>,
@@ -298,7 +319,10 @@ async function install(cwd: string) {
         return logRows(await errors);
       }
       child.kill("SIGTERM");
-      const exitCode = await within(child.exited, config.shutdownMs);
+      // The child enforces its shutdown budget after receiving SIGTERM.
+      // A 2.2 s scheduling stall reproduced a false timeout. Allow the
+      // parent another 3 s to observe delivery and exit on a busy runner.
+      const exitCode = await within(child.exited, config.shutdownMs + 3_000);
       if (exitCode === undefined)
         throw new HubFixtureError("Hub shutdown exceeded its deadline");
       const stderr = await errors;
@@ -323,13 +347,19 @@ async function install(cwd: string) {
     }
   }
   /** The installed programs of one host that trusts this Hub's key. */
-  const enrollment = (hubUrl: string) =>
-    enrollmentPrograms(cwd, env, clock.preload, {
-      instanceId: config.instanceId,
-      hubUrl: new URL(hubUrl).origin,
-      hubKeyFingerprint,
-    });
-  return { cwd, config, run, serve, enrollment, clock, signIn };
+  const enrollment = (hubUrl: string, repository?: string) =>
+    enrollmentPrograms(
+      cwd,
+      env,
+      clock.preload,
+      {
+        instanceId: config.instanceId,
+        hubUrl: new URL(hubUrl).origin,
+        hubKeyFingerprint,
+      },
+      repository,
+    );
+  return { cwd, config, run, runBeside, serve, enrollment, clock, signIn };
 }
 
 /** The wall clock of the installed programs, set from outside them: a preload

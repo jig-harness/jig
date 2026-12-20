@@ -41,6 +41,10 @@ import {
   type TrustedRead,
   type TrustedReadCommit,
 } from "./source-model.ts";
+import {
+  recordPullReadiness,
+  withholdPullReadiness,
+} from "./pull-readiness.ts";
 import { projectChecks, projectObservation } from "./source-projection.ts";
 import { readRow } from "./source-row.ts";
 import {
@@ -48,9 +52,12 @@ import {
   checkSourcePartition,
   observationEntity,
   type RecordedObservation,
+  sourceEvidenceMatches,
   sourceKeys,
   type SourceObservation,
   sourceOperations,
+  startedEvidenceMatches,
+  type SourcePosition,
 } from "./source.ts";
 
 const MAX_READS = 100;
@@ -202,10 +209,14 @@ interface StoredAnswer {
   readonly delta: string;
 }
 
-function bindingOf(read: TrustedRead) {
+function bindingOf(
+  read: TrustedRead,
+  { evidenceExpiresAtMs }: TrustedReadCommit,
+) {
   return {
     repositoryId:
       read.kind === "tracker" ? (read.verifiedRepositoryId ?? null) : null,
+    ...(evidenceExpiresAtMs === undefined ? {} : { evidenceExpiresAtMs }),
   };
 }
 
@@ -288,11 +299,20 @@ function answeredBefore(
   return newest?.at != null && sourceUpdatedAtMs < Number(newest.at);
 }
 
+/** A delayed read of the same head cannot undo a later failed observation. */
+function overtakenReadiness(tx: Queries, read: TrustedReadCommit): boolean {
+  if (!read.pullReadiness) return false;
+  const observed = read.reads[0]?.observation.observedAtMs ?? 0;
+  const gap = latestGap(tx, read.captured);
+  return !!gap?.open && gap.observedAtMs > observed;
+}
+
 /** Commit every answer, the links and one work obligation in one decision. */
 function commitRead(
   tx: Queries,
   input: TrustedReadCommit,
   entities: ReadonlySet<string>,
+  now: (() => number) | undefined,
 ) {
   const { captured, coverage, reads, links = [], sourceUpdatedAtMs } = input;
   const { partition, target, watermark } = captured;
@@ -322,7 +342,7 @@ function commitRead(
   else
     for (const [index, { observation }] of answers.entries()) {
       const read = reads[index];
-      if (read) projectObservation(tx, observation, bindingOf(read));
+      if (read) projectObservation(tx, observation, bindingOf(read, input));
     }
   replaceAssertions(
     tx,
@@ -335,6 +355,7 @@ function commitRead(
     },
     links,
   );
+  recordPullReadiness(tx, input, now);
   closeGap(tx, captured, observedAtMs);
   addInvalidation(tx, partition, target, delta);
 }
@@ -366,10 +387,43 @@ function gapBody(body: Readonly<Record<string, unknown>>): GapBody {
   };
 }
 
-function latestGap(db: Queries, { partition, target }: SourceTarget) {
+export function latestGap(db: Queries, { partition, target }: SourceTarget) {
   const event = latestEvent(db, partition, "coverage-gap", target);
   return event && { ...gapBody(event.body), observedAtMs: event.occurredAtMs };
 }
+
+/** A failed read can hide a hold or a closed issue. Feed offers can resume
+ * after a complete read confirms the same facts. Other offers require the
+ * source position they were recorded with. */
+export const offerEvidenceMatches = (
+  tx: Queries,
+  input: SourcePosition,
+  feedOffer = false,
+) =>
+  (feedOffer ? startedEvidenceMatches : sourceEvidenceMatches)(tx, input) &&
+  !latestGap(tx, input)?.open;
+
+/** Whether the Hub read this item after everything it heard of it. */
+export function readUpToDate(db: Queries, item: SourceTarget): boolean {
+  const watermark = latestWatermark(db, item);
+  return watermark > 0 && offerEvidenceMatches(db, { ...item, watermark });
+}
+
+/** Whether a dependency of the issue is not known to be closed. A delivery
+ * since the last read can have opened it again. */
+export const pickupBlocked = (tx: Queries, inputs: readonly SourceTarget[]) =>
+  inputs.some(({ partition, target }) =>
+    tx
+      .all<SourceTarget & { state: string | null }>(
+        sql`SELECT e.peer_p AS partition,e.peer AS target,b.source_state AS state
+          FROM item_edge AS e
+          LEFT JOIN source_item AS b ON b.p=e.peer_p AND b.item=e.peer
+          WHERE e.p=${partition} AND e.item=${target} AND e.relation='blocked-by'`,
+      )
+      .some(
+        ({ state, ...peer }) => state !== "closed" || !readUpToDate(tx, peer),
+      ),
+  );
 
 function appendGap(
   tx: Queries,
@@ -411,10 +465,10 @@ export function closeGap(
  * told. The invalidation is trusted, so nothing is left to refresh. */
 export function settleAbsence(
   tx: Queries,
-  { captured, verifiedAtMs }: TrustedAbsence,
+  { partition, target }: SourceTarget,
+  verifiedAtMs: number,
 ) {
-  const { partition, target } = captured;
-  closeGap(tx, captured, verifiedAtMs);
+  closeGap(tx, { partition, target }, verifiedAtMs);
   addInvalidation(
     tx,
     partition,
@@ -451,6 +505,7 @@ const openGap = (alias: string) =>
 export function sourceReadOperations<Result>(
   db: Queries,
   mutate: Mutate<Result>,
+  now?: () => number,
 ) {
   return {
     /** Take the target's fence before reading its source. */
@@ -467,13 +522,16 @@ export function sourceReadOperations<Result>(
     recordTrustedRead(input: TrustedReadCommit): Result {
       const read = { ...input, captured: checkedCapture(input.captured) };
       safeInteger(read.sourceUpdatedAtMs, "source update time");
+      if (read.evidenceExpiresAtMs !== undefined)
+        safeInteger(read.evidenceExpiresAtMs, "evidence expiry");
       const entities = checkAnswers(read);
       checkLinks(read.reads, read.links ?? []);
       return mutate(read.captured.partition, [], (tx) => {
         if (latestWatermark(tx, read.captured) !== read.captured.watermark)
           return refuse("stale-evidence");
-        if (answeredBefore(tx, read)) return refuse("stale-evidence");
-        commitRead(tx, read, entities);
+        if (answeredBefore(tx, read) || overtakenReadiness(tx, read))
+          return refuse("stale-evidence");
+        commitRead(tx, read, entities, now);
         return changed;
       });
     },
@@ -489,7 +547,7 @@ export function sourceReadOperations<Result>(
         if (latestWatermark(tx, captured) !== captured.watermark)
           return refuse("stale-evidence");
         if (readRow(tx, partition, target)) return refuse("revision-conflict");
-        settleAbsence(tx, { captured, verifiedAtMs });
+        settleAbsence(tx, captured, verifiedAtMs);
         return changed;
       });
     },
@@ -571,6 +629,7 @@ export function sourceReadOperations<Result>(
           confirmedAt(tx, target),
         );
         if (repeated || known > observedAtMs) return unchanged;
+        withholdPullReadiness(tx, target);
         appendGap(
           tx,
           target,

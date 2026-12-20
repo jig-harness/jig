@@ -17,10 +17,12 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  renameSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import {
@@ -41,6 +43,7 @@ import {
 } from "./antigravity-fixture.ts";
 import {
   Dispatcher,
+  guardsOf,
   handshake,
   HEAD,
   isAlive,
@@ -74,7 +77,26 @@ describe.skipIf(
   let installed: Home;
 
   beforeAll(async () => {
-    suite = await startSuite();
+    suite = await startSuite({
+      editHarness: (bundle) =>
+        bundle.replace(
+          /^(#![^\n]*\n)?/,
+          (firstLine) => `${firstLine}
+{
+  const clock = process.env.JIG_TEST_AGY_CLOCK;
+  if (clock) {
+    const read = require("node:fs").readFileSync;
+    Temporal.Now.instant = () => {
+      const { at, resumeAt } = JSON.parse(read(clock, "utf8"));
+      return Temporal.Instant.fromEpochMilliseconds(
+        at + (resumeAt === undefined ? 0 : Date.now() - resumeAt)
+      );
+    };
+  }
+}
+`,
+        ),
+    });
     agyDir = join(suite.scratch, "agy-fixture");
     mkdirSync(agyDir, { recursive: true, mode: 0o700 });
     agyProgram = writeAgyWrapper(agyDir);
@@ -86,7 +108,7 @@ describe.skipIf(
       ...manifest,
       sequence: 2,
       tools: [
-        lockedTool("codex", suite.pluginRoot),
+        lockedTool("claude-code", suite.pluginRoot),
         lockedTool("antigravity", suite.pluginRoot),
       ],
     }));
@@ -679,26 +701,49 @@ describe.skipIf(
       stays: "until killed",
     });
     const timeoutAttempt = newAttempt(suite, "agy-timeout");
+    const clock = join(agyDir, "deadline-clock");
+    const startedAt = Temporal.Now.instant().epochMilliseconds;
+    // Keep the real five-second per-probe cap while the order clock is frozen.
+    const deadlineAtMs = startedAt + 5_000;
+    writeFileSync(clock, JSON.stringify({ at: startedAt }));
     const dTimeout = new Dispatcher(
       suite,
       installed,
       timeoutAttempt.root,
-      agyExtra(),
+      agyExtra({ JIG_TEST_AGY_CLOCK: clock }),
     );
-    await dTimeout.send(handshake(installed, true));
-    await dTimeout.next();
-    await dTimeout.send(
-      reviewOrder(timeoutAttempt, {
-        deadlineAtMs: Temporal.Now.instant().epochMilliseconds + 700,
-      }),
-    );
-    const timeoutReply = await dTimeout.next();
-    expect(timeoutReply?.kind).toBe("worker.refused");
-    expect(timeoutReply?.payload).toMatchObject({
-      code: "deadline-passed",
-    });
-    await dTimeout.close();
-    await dTimeout.ended();
+    try {
+      await dTimeout.send(handshake(installed, true));
+      await dTimeout.next();
+      await dTimeout.send(reviewOrder(timeoutAttempt, { deadlineAtMs }));
+      const staying = () =>
+        readAgyLog(agyDir).find(
+          ({ event, child }) => event === "staying" && child !== undefined,
+        );
+      // The version and login probes each have a five-second bound. Leave
+      // room to observe the child after both probes and process setup.
+      await waitFor(() => staying() !== undefined, 12_000);
+      const running = staying();
+      if (!running)
+        throw new Error("the Antigravity agent did not signal launch");
+      expect([isAlive(running.pid), isAlive(running.child)]).toEqual([
+        true,
+        true,
+      ]);
+      // The order clock stands still through real preflight and launch. Only
+      // the agent's own signal lets the order expire. Cleanup uses real time.
+      writeFileSync(
+        `${clock}.next`,
+        JSON.stringify({ at: deadlineAtMs, resumeAt: Date.now() }),
+      );
+      renameSync(`${clock}.next`, clock);
+      const timeoutReply = await dTimeout.next();
+      expect(timeoutReply?.kind).toBe("worker.refused");
+      expect(timeoutReply?.payload).toMatchObject({ code: "deadline-passed" });
+    } finally {
+      await dTimeout.close();
+      await dTimeout.ended();
+    }
     await expectAgentGone("deadline");
 
     // Cancellation during preflight probe aborts promptly instead of blocking 5s.
@@ -739,6 +784,102 @@ describe.skipIf(
     expect(
       Temporal.Now.instant().epochMilliseconds - cancelStarted,
     ).toBeLessThan(3_000);
+  }, 30_000);
+
+  /** Waits for external progress up to the caller's observation bound. */
+  async function waitFor(
+    holds: () => boolean,
+    timeoutMs = 5_000,
+  ): Promise<void> {
+    const until = performance.now() + timeoutMs;
+    while (!holds() && performance.now() < until) await Bun.sleep(20);
+  }
+
+  /** A harness killed by force while its agent stays, after `first` acted on the harness. */
+  async function killedHarness(
+    name: string,
+    plan: { readonly outlivesHarness?: boolean },
+    first: (harness: number) => void = () => undefined,
+  ): Promise<{
+    readonly agent: number;
+    readonly settingsDir: string;
+    readonly clean: () => void;
+  }> {
+    planAgy(agyDir, {
+      version: "1.6.0",
+      signedIn: true,
+      stays: "until killed",
+      ...plan,
+    });
+    const attempt = newAttempt(suite, name);
+    const session = new Dispatcher(suite, installed, attempt.root, agyExtra());
+    await session.send(handshake(installed, true));
+    await session.next();
+    await session.send(reviewOrder(attempt));
+    const entry = (event: string) =>
+      readAgyLog(agyDir).find((line) => line.event === event);
+    await waitFor(() => entry("staying") !== undefined);
+    const args = entry("print")?.args as string[];
+    const settingsDir = dirname(args[args.indexOf("--settings") + 1] ?? "");
+    const { pid, child } = entry("staying") ?? {};
+    expect(basename(settingsDir)).toStartWith("jig-agent-");
+    expect(existsSync(settingsDir)).toBe(true);
+    first(session.pid);
+    await session.killed();
+    return {
+      agent: Number(pid),
+      settingsDir,
+      clean: () => {
+        for (const left of [pid, child].filter(isAlive))
+          process.kill(Number(left), "SIGKILL");
+        rmSync(settingsDir, { recursive: true, force: true });
+      },
+    };
+  }
+
+  test.each([
+    ["with the parent-death signal", false],
+    ["by its guard alone, without that signal", true],
+  ])(
+    "takes the agent, its child and its settings with a harness killed by force, %s",
+    async (_, outlivesHarness) => {
+      const { settingsDir, clean } = await killedHarness(
+        `agy-killed-${outlivesHarness}`,
+        { outlivesHarness },
+      );
+      try {
+        await expectAgentGone("killed harness");
+        await waitFor(() => !existsSync(settingsDir));
+        expect(existsSync(settingsDir)).toBe(false);
+      } finally {
+        clean();
+      }
+    },
+    30_000,
+  );
+
+  test("takes the agent with a harness killed by force after its guard", async () => {
+    const { agent, settingsDir, clean } = await killedHarness(
+      "agy-signal-alone",
+      {},
+      (harness) => {
+        const guards = guardsOf(harness);
+        expect(guards).toHaveLength(1);
+        for (const guard of guards) process.kill(guard, "SIGKILL");
+      },
+    );
+    try {
+      await waitFor(() => !isAlive(agent));
+      expect(isAlive(agent)).toBe(false);
+      // Nobody else was there to end anything.
+      expect(existsSync(settingsDir)).toBe(true);
+    } finally {
+      clean();
+      rmSync(join(dirname(installed.recordFile), "attempts"), {
+        recursive: true,
+        force: true,
+      });
+    }
   }, 30_000);
 
   test("demonstrates the normal @jig/dispatcher host entry point with a controlled fixture", async () => {

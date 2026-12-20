@@ -134,15 +134,11 @@ write to refuses the start until the person closes it.
 [Where the plugin keeps its records](../plugin/RECORDS.md#the-standalone-harness-installation)
 gives the form of the record and the manifest.
 
+An upgrade installs only the signed successor of the installed set.
+
 Still owed:
 
-- **The commands.** The [older launcher](../plugin/runtime/launcher.ts)
-  resolves back into the plugin. It still runs the `jig` command,
-  `jig doctor` and `jig upgrade`. Delete it once they have moved into the
-  harness, with the startup file `plugin/gc/bunfig.toml` that the launcher
-  copies on machines name.
-- **A release.** No `harness-v` release is published, and no skill starts
-  the harness yet.
+- **A release.** No `harness-v` release is published.
 - **The dispatcher's check.** Before claiming work, check the same
   selected harness against the dispatcher's work order and result
   versions and the chosen agent plugin's required operations. Hold the
@@ -624,7 +620,7 @@ excluding earlier writers, even when no historical data is needed.
 For installations switching from earlier automation, announce one outage
 with the operator and participating hosts.
 Before publication stop automatic updates, including agent marketplace
-updates, channel promotion and [scheduled upgrades](../plugin/README.md#automatic-updates).
+updates, channel promotion and [plugin updates](../plugin/README.md#automatic-updates).
 Retain a verified, pinned offline copy of the full release for revocation,
 draining and recovery. Keep the candidate isolated.
 
@@ -859,7 +855,7 @@ proceed in parallel where the table identifies separate tracks.
 | Step | Work and completion condition |
 | --- | --- |
 | Foundations | Land the reviewed designs and shared contract together. Then check [isolated package builds](hub-verification.md#how-to-build-and-release) and record [workflow parity](#proving-parity-before-the-cutover) cases in parallel. Include both clean startup and exclusion of overlapping writers. |
-| Evidence review | Verify the [capture boundaries and worked replay](#evidence-before-generating-validators) against the shared contract. Check summary-only and paged review responses. Record unsupported measurements and block any missing required workflow. Complete when the [contract freeze gate](../tools/design/verify-hub-freeze.ts) passes on a versioned [contract input set](hub-protocol/contract-inputs.json). |
+| Evidence review | Verify the [capture boundaries and worked replay](#evidence-before-generating-validators) against the shared contract. Check summary-only and paged review responses. Record unsupported measurements and block any missing required workflow. Complete when the [contract freeze gate](../tools/design/verify-hub-freeze.ts) passes and reports the [contract input set](hub-protocol/contract-inputs.json) snapshot identifier. |
 | Shared contracts | Generate validators and clients for each audience while independently modeling interleavings and proving the [safety rules](hub-verification.md#which-rules-to-prove). Replay those cases against each implementation as it arrives. |
 | Authority | Build SQLite decisions, the independent recovery log and replay controls alongside enrollment, grants and extraction of the standalone harness. Exercise recovery before accepting live state. |
 | Live state | Build source intake, Work and Merge projections and authorized feeds. Compare [read models](hub-storage/README.md#choosing-a-snapshot-representation) on both engines before settling the physical layout. In parallel capture the original measurements and attribution. |

@@ -44,10 +44,10 @@ twice; without that file the skill works on its defaults.
 
 ### Paths and working directory
 
-`${CLAUDE_SKILL_DIR}` in the commands below stands for the absolute path of the
-directory containing this `SKILL.md`. Claude Code fills it in. In any other
-harness, replace it with that path yourself before running a command: a shell
-would expand the unset variable to an empty string.
+`${CLAUDE_SKILL_DIR}` in the commands below stands for the absolute path of the directory containing this `SKILL.md`.
+Claude Code fills it in. In any other harness, replace it with that path yourself before running a command: a shell would expand the unset variable to an empty string.
+The scripts are in the [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness), which `runtime/standalone-harness.ts` finds and checks.
+When it exits `4` with `jig: version-incompatible:`, no script ran: report that message, which says how to repair the installation, and stop.
 
 Git 2.41 or newer is required: to reconstruct the automatic merge result
 without trusting already staged content, and to read every attribute from
@@ -107,12 +107,12 @@ from this side before they are regenerated.
 
 | Script | What it does | Exit codes |
 |--------|--------------|------------|
-| `bun "${CLAUDE_SKILL_DIR}/scripts/start-merge.ts" --base <base> [--remote <remote>] [--pr <number>] [--json]` | Merges `<remote>/<base>` into the checked-out branch, with the earlier base's merge base when the pull request's earlier base was squash- or rebase-merged into `<base>` (Step 1) | 0 merged and committed; 1 a step failed; 2 usage or not in a git work tree; 3 refused, nothing touched; 9 stopped on conflicts, the merge open |
-| `bun "${CLAUDE_SKILL_DIR}/scripts/conflict-map.ts" [--json] [--integration <side>]` | Maps the stopped operation and writes the snapshot. The integration side is `ours` or `theirs`; read-only otherwise | 0 mapped; 2 usage, not in a git work tree, or invalid configuration; 3 nothing in progress, or the stored snapshot is unreadable (it is never replaced) |
-| `bun "${CLAUDE_SKILL_DIR}/scripts/migration-plan.ts"` | Prints the migration sequence, renames and regeneration inputs as JSON from the current map and committed trees | 0 planned; 1 a sequence needs attention; 2 usage or invalid configuration; 3 nothing in progress or no current map |
-| `bun "${CLAUDE_SKILL_DIR}/scripts/record.ts" "<path>" <decision> [--reason "<reason>"] [--command "<command>"] [--dropped "<reason>"]` | Records one path's decision in the snapshot | 0 recorded; 2 usage (unknown path or decision, missing reason, no known regeneration command, or `regenerated` for a path that is not a lockfile or generated file); 3 nothing in progress, or no snapshot for this operation |
-| `bun "${CLAUDE_SKILL_DIR}/scripts/check-resolution.ts" [<output-option>]` | Verifies the resolution; prints the commit-message section. Output options are `--json`, `--message` and `--commit-message` | 0 passes; 1 problems; 2 usage or invalid configuration; 3 nothing in progress, or no snapshot for this operation; 4 needs a human (wins over 1) |
-| `bun "${CLAUDE_SKILL_DIR}/scripts/events.ts" [--json]` | Records the conflicts of the operation just concluded in the [live record](#the-live-record) | 0 recorded, already recorded, or nothing to record; 1 the record could not be written (the conclusion stands); 2 usage or not in a git work tree; 3 the operation is still in progress |
+| `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts start-merge --base <base> [--remote <remote>] [--pr <number>] [--json]` | Merges `<remote>/<base>` into the checked-out branch, with the earlier base's merge base when the pull request's earlier base was squash- or rebase-merged into `<base>` (Step 1) | 0 merged and committed; 1 a step failed; 2 usage or not in a git work tree; 3 refused, nothing touched; 9 stopped on conflicts, the merge open |
+| `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts conflict-map [--json] [--integration <side>]` | Maps the stopped operation and writes the snapshot. The integration side is `ours` or `theirs`; read-only otherwise | 0 mapped; 2 usage, not in a git work tree, or invalid configuration; 3 nothing in progress, or the stored snapshot is unreadable (it is never replaced) |
+| `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts migration-plan` | Prints the migration sequence, renames and regeneration inputs as JSON from the current map and committed trees | 0 planned; 1 a sequence needs attention; 2 usage or invalid configuration; 3 nothing in progress or no current map |
+| `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts record "<path>" <decision> [--reason "<reason>"] [--command "<command>"] [--dropped "<reason>"]` | Records one path's decision in the snapshot | 0 recorded; 2 usage (unknown path or decision, missing reason, no known regeneration command, or `regenerated` for a path that is not a lockfile or generated file); 3 nothing in progress, or no snapshot for this operation |
+| `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts check-resolution [<output-option>]` | Verifies the resolution; prints the commit-message section. Output options are `--json`, `--message` and `--commit-message` | 0 passes; 1 problems; 2 usage or invalid configuration; 3 nothing in progress, or no snapshot for this operation; 4 needs a human (wins over 1) |
+| `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts events [--json]` | Records the conflicts of the operation just concluded in the [live record](#the-live-record) | 0 recorded, already recorded, or nothing to record; 1 the record could not be written (the conclusion stands); 2 usage or not in a git work tree; 3 the operation is still in progress |
 
 ## Step 1: Start or find the operation
 
@@ -127,7 +127,7 @@ repository's git remote: `repository.remote`, else `origin`):
 
 ```bash
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git fetch <remote> <base>
-bun "${CLAUDE_SKILL_DIR}/../changelog/scripts/convert.ts" --base <remote>/<base> --dry-run
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog convert --base <remote>/<base> --dry-run
 ```
 
 When it prints `not configured` (the base did not turn the skill on) or
@@ -137,7 +137,7 @@ before merging, so those files cannot conflict and no resolution made to
 another file is thrown away:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../changelog/scripts/convert.ts" --base <remote>/<base>
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog convert --base <remote>/<base>
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git add -A
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git commit -m "chore(changelog): move the branch's changelog edits into a change note"
 ```
@@ -153,7 +153,7 @@ section in the markers:
 
 ```bash
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git fetch <remote> <base>
-bun "${CLAUDE_SKILL_DIR}/scripts/start-merge.ts" --base <base> --remote <remote>
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts start-merge --base <base> --remote <remote>
 ```
 
 It reads the pull request from `$DRIVE_PR_TARGET`, else the checked-out
@@ -184,7 +184,7 @@ invalidates the review state it tracks.
 Before you change any conflicted file:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/conflict-map.ts"
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts conflict-map
 ```
 
 It prints which operation stopped, each side's commit and role, the
@@ -235,7 +235,7 @@ sequenced SQL and metadata that Git merged cleanly as well as conflicted
 paths. Use an absolute scratch file outside the worktree for `<plan-file>`:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file "<plan-file>" --stdout-exit-code 1 -- bun "${CLAUDE_SKILL_DIR}/scripts/migration-plan.ts"
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file "<plan-file>" --stdout-exit-code 1 -- bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts migration-plan
 ```
 
 - **Sequenced database migration.** Apply each [migration plan](#apply-a-migration-plan)
@@ -334,9 +334,9 @@ destination and accepts verified new paths as part of the operation.
 ## Step 4: Record each decision
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/record.ts" src/a.ts combined --reason "kept the retry limit from main and this branch's new timeout option"
-bun "${CLAUDE_SKILL_DIR}/scripts/record.ts" src/b.ts theirs --reason "main already renamed the helper this branch edited; the edit moved to src/c.ts"
-bun "${CLAUDE_SKILL_DIR}/scripts/record.ts" bun.lock regenerated
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts record src/a.ts combined --reason "kept the retry limit from main and this branch's new timeout option"
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts record src/b.ts theirs --reason "main already renamed the helper this branch edited; the edit moved to src/c.ts"
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts record bun.lock regenerated
 ```
 
 | Decision | Meaning | Reason |
@@ -425,7 +425,7 @@ was written, move it aside and map again.
 ## Step 5: Check the resolution
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/check-resolution.ts"
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts check-resolution
 ```
 
 It fails (exit 1), listing each problem with its file and line, when:
@@ -465,7 +465,7 @@ It fails (exit 1), listing each problem with its file and line, when:
    so: the other side's lines under `ours` or `theirs`; anything under
    `rewritten` or `deleted` (reported, not failed; a deleted path reports
    every line either side added); and under `combined`, only lines
-   acknowledged with `bun "${CLAUDE_SKILL_DIR}/scripts/record.ts" "<path>" combined --dropped "<why>"`, which
+   acknowledged with `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts record "<path>" combined --dropped "<why>"`, which
    records the lines missing at that moment. An acknowledgement edited by
    hand counts only with a nonempty `why`. A side's own lines under
    its own decision always fail.
@@ -481,7 +481,7 @@ snapshots.
 
 Fix what it reports and run it again. Exit 4 means a path is recorded as
 `escalate`: go to Step 8. Exit 3 means the snapshot is missing or belongs to
-another operation: run `bun "${CLAUDE_SKILL_DIR}/scripts/conflict-map.ts"`,
+another operation: run `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts conflict-map`,
 then record again.
 
 ## Step 6: Validate
@@ -499,7 +499,7 @@ running the validation plan. The command compares the staged resolution with
 the pre-merge branch, so it also sees dependency inputs Git merged cleanly.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/dependency-install.ts"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr dependency-install
 ```
 
 Keep the JSON outcome for the resolution and round reports. Record each
@@ -513,11 +513,11 @@ Never conclude a merge that does not build. Run the repository's checks over
 the resolved tree:
 
 - inside a drive, the round's validation plan from drive-pr
-  (`bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/round-plan.ts"`), which
+  (`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr round-plan`), which
   covers the uncommitted tree: an open merge whose conflicts are all
   resolved is planned against the merge base its commit will have;
 - otherwise the repository's gate command, `gates.command`
-  (`bun "${CLAUDE_SKILL_DIR}/../fix-ci/scripts/consumer-config.ts"` prints
+  (`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill fix-ci consumer-config` prints
   it), or the checks its instruction file names.
 
 If a check fails because of the resolution, fix it, stage it, and run Step 5
@@ -530,10 +530,10 @@ plus the recorded section. `--commit-message` runs the check again and prints
 nothing unless it passes:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file conflict-message.txt -- bun "${CLAUDE_SKILL_DIR}/scripts/check-resolution.ts" --commit-message
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file conflict-message.txt -- bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts check-resolution --commit-message
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git commit -F conflict-message.txt
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git clean -f -- conflict-message.txt
-bun "${CLAUDE_SKILL_DIR}/scripts/events.ts"
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts events
 ```
 
 When Step 6 ran a dependency install, append its directory and command to
@@ -564,7 +564,7 @@ cannot be told is written without one.
 
 For a rebase, save each stop's section to a file of its own, numbered from
 `1` in stop order, so a later stop cannot replace an earlier one's:
-`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file conflict-section-1.txt -- bun "${CLAUDE_SKILL_DIR}/scripts/check-resolution.ts" --message`
+`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file conflict-section-1.txt -- bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts check-resolution --message`
 for the first stop, `conflict-section-2.txt` for the second, and so on.
 Before writing each one, confirm that no file of that name exists yet: if one
 does, it is not this run's, so stop and report it rather than overwrite it and
@@ -583,7 +583,7 @@ The concluding sequence above records merges, cherry-picks and reverts.
 For a rebase, run the recorder once its last stop has been continued:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/events.ts"
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts events
 ```
 
 It appends one event per conflicted path to the [live record](#the-live-record).
@@ -598,7 +598,7 @@ commits where the repository sets `pull_requests.commit_prefix`; it does
 nothing where it does not:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/commit-prefix.ts" [--branch <head branch>]
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr commit-prefix [--branch <head branch>]
 ```
 
 It rewords each unpushed commit that lacks the prefix, the merge commit and
@@ -733,7 +733,7 @@ each question.
   could not conclude, then record it before returning a nonzero exit:
 
   ```bash
-  bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/round-report.ts" .context/scratch/round-report.json
+  bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr round-report .context/scratch/round-report.json
   ```
 
   The driver checks for files the round created even if the pass already
@@ -921,12 +921,12 @@ Run it to see where a repository's merges keep conflicting and why, before
 deciding what to change; it is not part of resolving a conflict.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/history.ts"               # the last 30 days
-bun "${CLAUDE_SKILL_DIR}/scripts/history.ts" --days 90
-bun "${CLAUDE_SKILL_DIR}/scripts/history.ts" --since 2026-01-01 --until 2026-03-31
-bun "${CLAUDE_SKILL_DIR}/scripts/history.ts" --all --json
-bun "${CLAUDE_SKILL_DIR}/scripts/history.ts" --propose-serialize  # areas to serialize
-bun "${CLAUDE_SKILL_DIR}/scripts/history.ts" --rates --out <file>  # conflict rates per path
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts history               # the last 30 days
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts history --days 90
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts history --since 2026-01-01 --until 2026-03-31
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts history --all --json
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts history --propose-serialize  # areas to serialize
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts history --rates --out <file>  # conflict rates per path
 ```
 
 `--propose-serialize` prints, instead of the report, each area of the
@@ -1013,7 +1013,7 @@ the paths that conflicted in at least `resolve_conflicts.hotspot_min_merges`
 merges (3 by default); each cause's count and remedy; per week, the
 conflicted merges by cause; how often each cause was right when a sample of
 regions was checked by hand
-([references/cause-accuracy.json](references/cause-accuracy.json)); and its
+(`cause-accuracy.json` in the standalone harness); and its
 limits. It sees only merge commits that still exist: a conflict resolved
 during a rebase, a cherry-pick or a revert, or on a branch deleted after a
 squash merge, leaves nothing to replay (the [live record](#the-live-record)
@@ -1046,8 +1046,8 @@ skill, its cause as the finding's class. Write the report to a file outside
 the repository's tracked files (`<scratch>`), then pass it on:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file <scratch>/merge-conflicts.json -- bun "${CLAUDE_SKILL_DIR}/scripts/history.ts" --json
-bun "${CLAUDE_SKILL_DIR}/../reflect/scripts/reflect.ts" hotspots <scratch>/merge-conflicts.json
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file <scratch>/merge-conflicts.json -- bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts history --json
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill reflect reflect hotspots <scratch>/merge-conflicts.json
 ```
 
 Each hotspot becomes one finding in the worktree's reflection journal: the

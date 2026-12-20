@@ -28,6 +28,7 @@ export interface ReplyContext {
   readonly refusals: { waiting: number };
   readonly now: () => number;
   readonly onDefect: HubOptions["onDefect"];
+  readonly onWebhookRefusal?: HubOptions["onWebhookRefusal"];
 }
 
 export interface ReplyCorrelation {
@@ -141,6 +142,18 @@ export function frameRefusal(
   permitSigning = true,
 ): ReplyFrame {
   const traceId = replyTraceId(correlation);
+  if (listener === "webhooks") {
+    try {
+      context.onWebhookRefusal?.(refused.code, refused.status);
+    } catch (cause) {
+      reportDefect(context.onDefect, {
+        phase: "request",
+        listener,
+        traceId,
+        cause,
+      });
+    }
+  }
   if (refused.cause !== undefined) {
     reportDefect(context.onDefect, {
       phase: "request",
@@ -278,7 +291,7 @@ export async function guardHostFrame(
         boot: claim.payload.incarnation,
         grantRevision: claim.payload.grantRevision,
       }
-    : undefined;
+    : reply.grant;
   const late = () =>
     correlation.deadlineAtMs !== undefined &&
     context.now() >= correlation.deadlineAtMs;

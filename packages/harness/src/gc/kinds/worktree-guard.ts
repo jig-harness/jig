@@ -28,7 +28,7 @@ import {
   staleAdmissions,
   sweepLaunches,
   unreadableAdmissions,
-} from "../../../../../plugin/shared/orca-guard.ts";
+} from "../../shared/orca-guard.ts";
 import { ok, type Outcome } from "../../../../../plugin/shared/outcome.ts";
 import type { CollectionKind, Proof, Resource } from "../types.ts";
 import { removalAnswered, type StepOutcome } from "../worktree-removal.ts";

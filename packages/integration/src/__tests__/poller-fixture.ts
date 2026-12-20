@@ -70,6 +70,20 @@ export function read(wire: Wire, name: string) {
   return result.message;
 }
 
+export function refusal(
+  name: string,
+  replyTo: string | undefined,
+  code: string,
+): string {
+  return body(name, {
+    kind: "error",
+    v: 1,
+    id: "refusal",
+    ...(replyTo === undefined ? {} : { replyTo }),
+    payload: { code, reason: "private reason" },
+  });
+}
+
 export async function fixture(use: (options: PollOptions) => Promise<void>) {
   const dir = await mkdtemp(join(tmpdir(), "jig-integration-"));
   const checkpointPath = join(dir, "checkpoint.json");
@@ -81,7 +95,10 @@ export async function fixture(use: (options: PollOptions) => Promise<void>) {
         maxPages: 4,
         pageItems: 2,
         minReadIntervalMs: 1,
-        timeoutMs: 1000,
+        // Real checkpoint I/O and pacing can outlast 1 s on a busy runner.
+        // CI reached 1.66 s; 50 single-core contention runs with a 1.1 s
+        // acknowledgement stall peaked at 1.16 s after giving I/O headroom.
+        timeoutMs: 5000,
         maxSpend: 10,
       },
       source: {

@@ -19,14 +19,17 @@ import {
 } from "./source-facts.ts";
 import { itemLinks } from "./source-links.ts";
 import type {
+  ApprovalUse,
   BoundItems,
   BoundItemsQuery,
+  LiveApproval,
   SourceCoverage,
   SourceItemApproval,
+  SourceItemRef,
   SourceItemView,
   SourceLink,
 } from "./source-model.ts";
-import { checkSourcePartition } from "./source.ts";
+import { checkSourcePartition, observationEntity } from "./source.ts";
 import { decodeRow, type ItemRow, type StoredRow } from "./source-row.ts";
 
 const MAX_PAGE = 500;
@@ -218,8 +221,81 @@ function decodeItem(row: FacetedRow): SourceItemView {
   return viewOf(decodeRow(row), decodeFacets(row.facets));
 }
 
+/** The requirements a confirmed decision was reported under. */
+function requirementsOf(
+  db: Queries,
+  { partition, item }: SourceItemRef,
+  sourceRevision: number,
+): string | null {
+  const event = first<{ digest: string | null }>(
+    db,
+    sql`SELECT json_extract(body,'$.requirementsDigest') AS digest FROM event_record
+      WHERE p=${partition} AND family='approval' AND entity=${observationEntity("trusted", item)}
+        AND revision=${sourceRevision}`,
+  );
+  if (!event)
+    throw new HubStorageError(
+      "invalid-database",
+      "a confirmed approval has no evidence",
+    );
+  return event.digest;
+}
+
+/** The decision as it stands at `use.nowMs`, or undefined when it has expired,
+ * was never confirmed, or is about another comparison or requirement. */
+function approvalFor(
+  db: Queries,
+  use: ApprovalUse,
+  row: ItemRow,
+): LiveApproval | undefined {
+  const { headSha, baseSha, baseRef, requirementsDigest, nowMs } = use;
+  const approval = approvalOf(row);
+  if (
+    !approval ||
+    approval.expiresAtMs === null ||
+    approval.expiresAtMs <= nowMs ||
+    row.unverified ||
+    text(row, "head_sha") !== headSha ||
+    text(row, "base_sha") !== baseSha ||
+    approval.baseRef !== baseRef ||
+    requirementsOf(db, use, approval.sourceRevision) !== requirementsDigest
+  )
+    return undefined;
+  return {
+    ...approval,
+    expiresAtMs: approval.expiresAtMs,
+    headSha,
+    baseSha,
+    requirementsDigest,
+  };
+}
+
 export function sourceItemOperations(db: Queries) {
   return {
+    /** The confirmed approval to rest an emission on. Ask again each time one
+     * is about to be used: a decision that was live when it was read refuses
+     * `stale-evidence` once it expires, or when anything it was bound to moved.
+     * The refusal never says that no approval is required. */
+    liveApproval(
+      use: ApprovalUse,
+    ):
+      | { readonly ok: true; readonly value: LiveApproval }
+      | { readonly ok: false; readonly code: "stale-evidence" } {
+      const p = checkSourcePartition(use.partition);
+      const key = identifier(use.item);
+      safeInteger(use.nowMs, "nowMs");
+      return readQuery(() => {
+        const row = first<StoredRow>(
+          db,
+          sql`SELECT ${columns} FROM source_item AS i WHERE i.p=${p} AND i.item=${key}`,
+        );
+        const value = row && approvalFor(db, use, decodeRow(row));
+        return value
+          ? { ok: true, value }
+          : { ok: false, code: "stale-evidence" };
+      });
+    },
+
     sourceItem(partition: string, item: string): SourceItemView | undefined {
       const p = checkSourcePartition(partition);
       const key = identifier(item);

@@ -3,8 +3,8 @@ import { planOf, testsOf, wholeSuite } from "./area-validation-jig-fixture.ts";
 
 test("on Jig's catalog pruned site-sources do not trigger website for audit tests or sheet-kit, while website inputs still do", () => {
   for (const file of [
-    "plugin/skills/audit/__tests__/score.test.ts",
-    "plugin/skills/decide/scripts/sheet-kit/html.ts",
+    "tools/packages/harness/audit/score.test.ts",
+    "packages/harness/src/skills/decide/sheet-kit/html.ts",
   ]) {
     const plan = planOf(file);
     expect(plan.validation).toMatchObject({ profiles: ["area"] });
@@ -13,14 +13,14 @@ test("on Jig's catalog pruned site-sources do not trigger website for audit test
   expect(planOf("plugin/skills/audit/profiles.yaml").areas).toContain(
     "website",
   );
-  expect(planOf("plugin/skills/audit/scripts/lib/criteria.ts").areas).toContain(
-    "website",
-  );
+  expect(
+    planOf("packages/harness/src/skills/audit/lib/criteria.ts").areas,
+  ).toContain("website");
 });
 
 test("on Jig's catalog a test preload runs every shard and every separate suite", () => {
   const { matrix, areas } = planOf(
-    "plugin/skills/resolve-review-comments/__tests__/preload.ts",
+    "tools/packages/harness/resolve-review-comments/preload.ts",
   );
   expect(testsOf(matrix)).toEqual(wholeSuite);
   expect(areas).toEqual(expect.arrayContaining(["drive-pr", "website"]));

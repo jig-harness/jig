@@ -1,39 +1,119 @@
-// Scope: the agent program of the end-to-end suite. It stands where an agent
-// tool would, writes down how it was started in `log.jsonl` beside itself,
-// and then does what `plan.json` beside itself says: it leaves the named files
-// in the output directory, prints the named output, and ends, waits for a
-// signal, or ignores one.
+// Scope: the agent program of the end-to-end suites. It stands where an agent
+// tool would, says how it was started, and then does what the plan says: it
+// leaves the named files in the output directory, tries what an isolated
+// agent must not manage, prints the named output, and ends, waits for a
+// signal, or ignores one. A person's own run starts it through a script with
+// a directory for the plan and the log. A managed run starts it isolated,
+// where it reaches nothing but its model: there the suite's model server
+// holds both.
 import { spawn } from "node:child_process";
 import {
   appendFileSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
+import { connect } from "node:net";
 import { dirname, join } from "node:path";
+import { appServer } from "./codex-account.ts";
+
+/** Something an isolated agent tries: to read or list a path, run a program, signal a process, or connect. */
+export interface Try {
+  readonly read?: string;
+  readonly run?: readonly string[];
+  readonly signal?: number;
+  readonly connect?: { readonly path: string } | { readonly port: number };
+}
 
 /** What the suite plans: files by relative path, output, an exit code, and how long to stay. */
 export interface Plan {
   readonly files?: Readonly<Record<string, string>>;
   /** Files below the working directory to read and write down, by relative path. */
   readonly reads?: readonly string[];
+  readonly tries?: readonly Try[];
   readonly stdout?: string;
+  readonly stderr?: string;
   readonly exitCode?: number;
+  /** Ask the model once more at the end, which answers as the suite says. */
+  readonly asksLast?: boolean;
   /** Stay until a signal ends the program, or until it is killed. */
   readonly stays?: "until signalled" | "until killed";
   /** Leave a process in a session of its own that holds this program's output, with this program's environment or with none. */
   readonly leaves?: "a marked process" | "an unmarked process";
 }
 
-const here = process.argv[2] as string;
-const args = process.argv.slice(3);
-const log = (entry: Record<string, unknown>): void =>
-  appendFileSync(join(here, "log.jsonl"), `${JSON.stringify(entry)}\n`);
+type Entry = Record<string, unknown>;
+interface Suite {
+  plan(): Promise<Plan>;
+  log(entry: Entry): Promise<void>;
+}
+
+const inFiles = (here: string): Suite => ({
+  plan: () => Bun.file(join(here, "plan.json")).json(),
+  log: async (entry) =>
+    appendFileSync(join(here, "log.jsonl"), `${JSON.stringify(entry)}\n`),
+});
+
+/** One request to the model's address through the proxy the isolation gives; resolves to the answer's body. */
+function ask(path: string, body: string): Promise<string> {
+  const proxy = new URL(process.env.HTTPS_PROXY ?? "");
+  const { host } = new URL(process.env.ANTHROPIC_BASE_URL ?? "");
+  return new Promise((resolve, reject) => {
+    const socket = connect(Number(proxy.port), proxy.hostname);
+    let heard = "";
+    socket.on("error", reject);
+    socket.on("close", () =>
+      resolve(heard.slice(heard.lastIndexOf("\r\n\r\n") + 4)),
+    );
+    socket.once("data", () => {
+      socket.on("data", (chunk) => {
+        heard += chunk.toString();
+      });
+      socket.write(
+        `POST ${path} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`,
+      );
+    });
+    socket.write(`CONNECT ${host} HTTP/1.1\r\n\r\n`);
+  });
+}
+
+/** One request to the model as Codex makes it: to the address it was told, without a sign-in. The header says what the suite is asked. */
+async function askAsCodex(path: string, body: string): Promise<string> {
+  const told = process.argv.find((arg) => arg.includes("base_url")) ?? "";
+  const [, base = ""] = /base_url="([^"]+)"/.exec(told) ?? [];
+  const answer = await fetch(`${base}/responses`, {
+    method: "POST",
+    headers: { "x-codex-suite": path, authorization: "Bearer the-agents-own" },
+    // What Codex sends is always an object.
+    body: body === "" ? "{}" : body,
+  });
+  return answer.text();
+}
+
+const isCodex = process.argv[2] === "exec";
+const askModel = isCodex ? askAsCodex : ask;
+const atModel: Suite = {
+  plan: async () => JSON.parse(await askModel("/plan", "")),
+  log: async (entry) => {
+    await askModel("/log", JSON.stringify(entry));
+  },
+};
+
+const [, , first = "", ...rest] = process.argv;
+if (first === "app-server") {
+  await appServer(process.env.CODEX_HOME ?? "");
+  process.exit(0);
+}
+const isIsolated = !first.startsWith("/");
+const args = isIsolated ? [first, ...rest] : rest;
+const { plan: planned, log } = isIsolated ? atModel : inFiles(first);
 
 const isSkill = args.some((arg) => arg.includes("/jig:"));
 const input = isSkill ? "" : await Bun.stdin.text();
 const outputDir = args[args.indexOf("--add-dir") + 1] ?? "";
-log({
+await log({
   event: "started",
   pid: process.pid,
   cwd: process.cwd(),
@@ -43,45 +123,87 @@ log({
 });
 
 const STOP: NodeJS.Signals = "SIGTERM";
+/** A length of sleep no other process asks for, so that this one is found by it. */
+const ownSleep = (seconds: number): string =>
+  `${seconds}.${crypto.getRandomValues(new Uint32Array(1))[0]}`;
 
 /** Stays with a child of its own in its process group, until it is asked to end; or longer, when it ignores that. */
 async function stay(ignores: boolean): Promise<void> {
   const alive = setInterval(Boolean, 1_000);
-  const child = Bun.spawn([
-    process.execPath,
-    "-e",
-    "setInterval(Boolean, 1000)",
-  ]);
+  const sleep = ownSleep(1_000);
+  const child = spawn("/bin/sleep", [sleep], { stdio: "inherit" });
   child.unref();
-  await new Promise<void>((end) => {
+  const asked = new Promise<void>((end) => {
     process.on(STOP, () => {
-      log({ event: "asked to end" });
-      // Said again and again, so that a reader who is gone is noticed.
-      if (ignores) setInterval(() => console.error("still here"), 20);
-      else end();
+      void log({ event: "asked to end" }).then(() => {
+        // Said again and again, so that a reader who is gone is noticed.
+        if (ignores) setInterval(() => console.error("still here"), 20);
+        else end();
+      });
     });
-    log({ event: "staying", child: child.pid });
   });
+  await log({ event: "staying", child: child.pid, sleep });
+  await asked;
   clearInterval(alive);
 }
 
 /** Starts a process outside this program's group, which ends by itself only after half a minute. */
-function leave(env: NodeJS.ProcessEnv): void {
-  const left = spawn("/bin/sleep", ["30"], {
+async function leave(env: NodeJS.ProcessEnv): Promise<void> {
+  const sleep = ownSleep(30);
+  const left = spawn("/bin/sleep", [sleep], {
     detached: true,
     env,
     stdio: ["ignore", "inherit", "inherit"],
   });
   left.unref();
-  log({ event: "left", pid: left.pid });
+  await log({ event: "left", pid: left.pid, sleep });
 }
 
-const plan: Plan = await Bun.file(join(here, "plan.json")).json();
+function reached(to: NonNullable<Try["connect"]>): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket =
+      "path" in to ? connect(to.path) : connect(to.port, "127.0.0.1");
+    socket.once("error", reject);
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve("connected");
+    });
+  });
+}
+
+/** What came of one try: what it found, or why it failed. */
+async function tried({ read, run, signal, connect: to }: Try): Promise<Entry> {
+  try {
+    if (read !== undefined)
+      return {
+        found: statSync(read).isDirectory()
+          ? readdirSync(read).join()
+          : readFileSync(read, "utf8"),
+      };
+    if (signal !== undefined) return { found: process.kill(signal, "SIGKILL") };
+    if (to !== undefined) return { found: await reached(to) };
+    // An agent can drop every variable that holds git back.
+    const ran = Bun.spawnSync([...(run ?? [])], {
+      env: { PATH: process.env.PATH, HOME: process.env.HOME },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    return ran.exitCode === 0
+      ? { found: ran.stdout.toString() }
+      : { failed: ran.stderr.toString() };
+  } catch (error) {
+    return { failed: String(error) };
+  }
+}
+
+const plan = await planned();
+for (const one of plan.tries ?? [])
+  await log({ event: "tried", ...one, ...(await tried(one)) });
 for (const name of plan.reads ?? []) {
   try {
-    log({ event: "read", file: name, text: readFileSync(name, "utf8") });
+    await log({ event: "read", file: name, text: readFileSync(name, "utf8") });
   } catch (error) {
-    log({ event: "unreadable", file: name, error: String(error) });
+    await log({ event: "unreadable", file: name, error: String(error) });
   }
 }
 for (const [name, body] of Object.entries(plan.files ?? {})) {
@@ -89,7 +211,9 @@ for (const [name, body] of Object.entries(plan.files ?? {})) {
   writeFileSync(join(outputDir, name), body);
 }
 if (plan.leaves !== undefined)
-  leave(plan.leaves === "a marked process" ? process.env : {});
+  await leave(plan.leaves === "a marked process" ? process.env : {});
 if (plan.stays !== undefined) await stay(plan.stays === "until killed");
+if (plan.asksLast) await askModel("/answer", "");
+process.stderr.write(plan.stderr ?? "");
 process.stdout.write(plan.stdout ?? "");
 process.exitCode = plan.exitCode ?? 0;

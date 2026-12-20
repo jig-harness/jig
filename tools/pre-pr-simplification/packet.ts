@@ -14,16 +14,16 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { lensBrief } from "../../plugin/skills/review/scripts/lens-brief.ts";
+import { lensBrief } from "../../packages/harness/src/skills/review/lens-brief.ts";
 import {
   type Lens,
   parseLens,
-} from "../../plugin/shared/review-lenses/lens-file.ts";
+} from "../../packages/harness/src/shared/review-lenses/lens-file.ts";
 import {
   type LensConfig,
   type LensResult,
   selectLens,
-} from "../../plugin/shared/review-lenses/lens-selection.ts";
+} from "../../packages/harness/src/shared/review-lenses/lens-selection.ts";
 import type { ChangedFile } from "../blind-reading/diff.ts";
 import {
   type ContextFile,

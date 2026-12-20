@@ -10,7 +10,7 @@ import {
   MESSAGE_KINDS,
   OUTBOX_FIELDS,
   OUTBOX_STATUSES,
-} from "../../../plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts";
+} from "../../../packages/harness/src/skills/drive-pr/lib/state/mailbox-values.ts";
 import {
   type Chapter,
   type DataValue,
@@ -18,15 +18,14 @@ import {
   fromRows,
 } from "../chapter.ts";
 import { checkHeldPhrases } from "../held.ts";
-import { TERMINAL_STATES } from "../../../plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts";
+import { TERMINAL_STATES } from "../../../packages/harness/src/skills/drive-pr/lib/status/terminal-states.ts";
 import { flag, table } from "../markdown.ts";
 import {
   MAILBOX_MESSAGE_SHAPE,
   MAILBOX_OUTBOX_SHAPE,
-} from "../../../plugin/skills/drive-pr/scripts/lib/state/mailbox-shapes.ts";
+} from "../../../packages/harness/src/skills/drive-pr/lib/state/mailbox-shapes.ts";
 
-const SOURCE_FILE =
-  "plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts";
+const SOURCE_FILE = "harness:skills/drive-pr/lib/state/mailbox-values.ts";
 const OPERATIONAL_SECTION = "## The drive mailbox";
 
 /** The tables the chapter takes, with the kind each value is listed as. */

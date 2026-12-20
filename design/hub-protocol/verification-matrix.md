@@ -98,7 +98,7 @@ and model-check the following cross-operation invariants before cutover:
 
 ---
 
-## 3. Operation-by-operation verification matrix (96 operations)
+## 3. Operation-by-operation verification matrix
 
 ### Boundary 1: Identity, Epoch, Enrollment and Token Lifecycle (`OP-ID-01`..`OP-ID-14`)
 
@@ -132,7 +132,7 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-SRC-07` `ci.observed` | B | Schema + accepted fixtures | Batch limit (100); `provider`, `runId`, `runAttempt` binding; `sourceRevision` staleness ignore count; `ciProviders[]` grant enforcement (`ci.observed`) |
 | `OP-SRC-08` `intake.inventory` | A | Schema + accepted/rejected fixtures (Mode A `candidateDeletions[]` vs Mode B `providerSnapshotAttestation` `oneOf`, forbidding unsigned connector claims) | Hub-issued `scanBoundaryId` + `baselineEvidenceRevision` expiry (`409 scan-boundary-expired`); deletion requires contiguous pages `1..totalPages` with zero gaps, `complete: true`, and either Mode A Hub-executed direct source read (`OP-SRC-03`/`04`) over `candidateDeletions[]` recording internal `hubVerificationDigest` or Mode B Hub-derived deletion from a Hub-verified `providerSnapshotAttestation` (`providerSignature` over canonical `RFC 8785` snapshot with `completenessScope: "full-scope-complete"`, matching `pageChainDigest`, `1..totalPages`, `scanBoundaryId`, scope and live grant); unverified rows remain `stale-unverified` (`intake.inventory`) |
 
-### Boundary 3: Dashboard, CLI and MCP (`OP-VIEW-01`..`OP-VIEW-15`)
+### Boundary 3: Dashboard, CLI and MCP (`OP-VIEW-01`..`OP-VIEW-20`)
 
 | Operation ID and kind | Risk | Design-time check | Implementation-time verification |
 | --- | --- | --- | --- |
@@ -151,6 +151,11 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-VIEW-13` `request.show` | B | Schema + fixtures | Request status lifecycle (`recorded`/`applied`/`superseded`/`rejected`/`expired`) (`request.show`) |
 | `OP-VIEW-14` `browser.personal.write` | B | Catalog contract | Direct browser personal writes (`ADR-0019` / `ADR-0023`) remain client-attributed. Lose a response after send, check destination before any fresh decision and refuse automatic resend (`browser.personal.write`) |
 | `OP-VIEW-15` `host.capacity` | B | Schema + accepted/rejected fixtures (shared vs personal `oneOf`, `metrics24h` bounds) | Post-grant computation of workload-derived counts (`usedSlots`, `availableSlots`, `activeAttemptCount`, `unresolvedEffectCount`, `metrics24h`) for non-`all` viewers; keyset paging + grant-change check before emission (`host.capacity`) |
+| `OP-VIEW-16` `merge.wish` | D | Schema + accepted/rejected fixtures + catalog contract | Record a wish only from a person's own session with `work.merge`, at the head, base and revision shown. Refuse a protected change without its second look. End every wish of an earlier recovery epoch |
+| `OP-VIEW-17` `merge.withdraw` | D | Schema + fixture + catalog contract | Order withdrawal against `effect.consume` in one partition: exactly one of them wins, and a withdrawn wish never merges |
+| `OP-VIEW-18` `merge.show` | D | Schema + fixtures + catalog contract | Compute button, switch and waiting reasons from the same evaluation that admits the merge. Leave out pull requests the grant does not cover |
+| `OP-VIEW-19` `work.publication.decide` | A | Schema + signed host feed and recovered publisher integration | Bind the decision to one attempt and preview digest. Recheck the grant and decision before effect consumption and serialize against withdrawal. |
+| `OP-VIEW-20` `work.publication.show` | B | Schema + browser integration | Show the prepared preview only within the human viewer's scope. A revoked or expired decision grants no push. |
 
 ### Boundary 4: Hub and Dispatcher (`OP-HOST-01`..`OP-HOST-21`)
 
@@ -178,7 +183,7 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-HOST-20` `host.held-state` | A | Schema + fixtures + Trace 2 validated | Crash-recovery listing of active leases, pending reservations, and uncertain effects across prior incarnations |
 | `OP-HOST-21` `work.decline` | B | Schema + accepted fixtures (`connector-unapproved`) | Explicit offer decline (including `bundle-unavailable` and `connector-unapproved`) releases offer immediately for re-offer without waiting for 45s expiry |
 
-### Boundary 5: Plugin, Harness and Worker (`OP-WORK-01`..`OP-WORK-10`)
+### Boundary 5: Plugin, Harness and Worker (`OP-WORK-01`..`OP-WORK-11`)
 
 | Operation ID and kind | Risk | Design-time check | Implementation-time verification |
 | --- | --- | --- | --- |
@@ -192,6 +197,7 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-WORK-08` `worker.evidence.refresh` | C | Schema + fixtures | Refreshes snapshot or returns `worker.evidence.superseded` cleanly without leaking credentials |
 | `OP-WORK-09` `local.unmanaged.run` | B | Catalog contract + authority registry check | Require one of the verified unmanaged proofs of `OP-ID-11`. Reject bare `404`, limited visibility and unverifiable mode before any local publication |
 | `OP-WORK-10` `worker.cancel` | C | Schema + fixtures | Local `worker.cancel` stdio notice enforces `cleanupDeadlineAtMs` and clean subprocess termination on `work-stopped`/quarantine/outage |
+| `OP-WORK-11` `merge.check` | D | Schema + accepted/rejected fixtures + catalog contract | Bind the verdict to head and base, refuse an answer without findings for `block` or `unsure`, and prove the worker holds neither a write credential nor the network |
 
 ### Boundary 6: Consequential Actions (`OP-EFF-01`..`OP-EFF-09`)
 
@@ -205,7 +211,7 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-EFF-06` `authority.transfer` | A | Catalog contract + authority generation checks | Fenced authority transfer increments `authorityGeneration` and rejects prior-generation requests with `409 stale-generation` |
 | `OP-EFF-07` `grant.propagate` | A | Catalog contract | Quint concurrency model required. Directory closure gates new requests; work-partition commit orders consume vs disable; already-admitted effect preserves exclusivity until settled |
 | `OP-EFF-08` `effect.abandon` | A | Schema + fixtures | Conditional abandon fails with `409 already-consumed` if `effect.consume` committed first; cleanly frees reservation otherwise |
-| `OP-EFF-09` `effect.escalate` | A | Schema + fixtures + Trace 3 validated | Keeps `exclusivityHeld: true`, raises Inbox item, awaits Admin CLI `admin.effect.resolve` (`operator-resolved`) |
+| `OP-EFF-09` `effect.escalate` | A | Schema + fixtures + Trace 3 validated | Keeps `exclusivityHeld: true`, raises Inbox item, awaits a later `confirmed-applied` proof of the exact write, a `runtime-fence` of the launch, or Admin CLI `admin.effect.resolve` (`operator-resolved`) |
 
 ### Boundary 7: Extensions (`OP-EXT-01`..`OP-EXT-19`)
 

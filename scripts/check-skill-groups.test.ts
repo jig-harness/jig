@@ -34,21 +34,39 @@ function scratch(files: Record<string, string>): string {
   return dir;
 }
 
-const DRIVE = "plugin/skills/drive-pr/scripts/a.ts";
+const DRIVE = "packages/harness/src/skills/drive-pr/a.ts";
 const DO_ITEM = "plugin/skills/do-item/scripts/b.ts";
 const FOLLOWUP = "plugin/skills/followup/scripts/c.ts";
+const MOVED = "packages/harness/src/skills/decide/d.ts";
 const IMPORT_DO_ITEM =
-  'import { b } from "../../do-item/scripts/b.ts";\nexport const a = b;\n';
+  'import { b } from "../../../../../plugin/skills/do-item/scripts/b.ts";\nexport const a = b;\n';
 
 describe("where an importer sits", () => {
   test("names the group of a skill script, gc and budget, and shared code", () => {
     expect(placeOf(DRIVE)).toBe("drive-pr");
     expect(placeOf(DO_ITEM)).toBe(placeOf(FOLLOWUP));
+    expect(placeOf("packages/harness/src/skills/command.ts")).toBeNull();
     expect(placeOf("packages/harness/src/gc/plan.ts")).toBe("gc");
     expect(placeOf("packages/harness/src/budget/command.ts")).toBe("gc");
+    expect(placeOf("packages/harness/src/skills/do-item/lib/x.ts")).toBe(
+      placeOf(DO_ITEM),
+    );
+    expect(placeOf("packages/harness/src/skills/followup/marker.ts")).toBe(
+      placeOf(FOLLOWUP),
+    );
+    expect(placeOf("packages/harness/src/skills/fix-ci/scripts.ts")).toBe(
+      "delivery",
+    );
+    expect(placeOf("packages/harness/src/skills/run.ts")).toBeNull();
     expect(placeOf("plugin/shared/__tests__/x.test.ts")).toBe("shared");
-    expect(placeOf("plugin/skills/drive-pr/__tests__/x.test.ts")).toBeNull();
+    expect(placeOf("tools/drive-pr/__tests__/x.test.ts")).toBeNull();
     expect(placeOf("plugin/dispatch/a.ts")).toBeNull();
+  });
+
+  test("names the group of a skill whose scripts moved into the harness", () => {
+    expect(placeOf(MOVED)).toBe("planning");
+    expect(placeOf("packages/harness/src/skills/run.ts")).toBeNull();
+    expect(placeOf("tools/packages/harness/decide/a.test.ts")).toBeNull();
   });
 
   test("lists each skill in one group only", () => {
@@ -75,7 +93,7 @@ describe("the edges", () => {
         { from: DRIVE, to: "plugin/shared/proc.ts", line: 1 },
         { from: "plugin/dispatch/a.ts", to: DRIVE, line: 1 },
         {
-          from: "plugin/skills/drive-pr/__tests__/a.test.ts",
+          from: "tools/drive-pr/__tests__/a.test.ts",
           to: DO_ITEM,
           line: 1,
         },
@@ -90,12 +108,12 @@ describe("the edges", () => {
       { from: DRIVE, to: "plugin/skills/do-item/__tests__/b.test.ts", line: 2 },
       {
         from: "plugin/shared/__tests__/a.test.ts",
-        to: "plugin/skills/drive-pr/__tests__/fixtures.ts",
+        to: "plugin/skills/do-item/__tests__/fixtures.ts",
         line: 3,
       },
     ]);
     expect(findings.map((f) => f.line)).toEqual([1, 2, 3]);
-    expect(findings[2]?.problem).toContain("a file of the drive-pr skill");
+    expect(findings[2]?.problem).toContain("a file of the do-item skill");
   });
 
   test("flags shared, gc and budget code that import any skill's scripts", () => {
@@ -111,6 +129,22 @@ describe("the edges", () => {
       },
     ]);
     expect(findings.map((f) => f.line)).toEqual([2, 3, 4, 5, 6]);
+  });
+
+  test("judges a moved skill's scripts like the ones in the plugin", () => {
+    const findings = judgeEdges([
+      { from: MOVED, to: DRIVE, line: 1 },
+      { from: DRIVE, to: MOVED, line: 2 },
+      { from: "plugin/shared/a.ts", to: MOVED, line: 3 },
+      {
+        from: MOVED,
+        to: "packages/harness/src/skills/audit/score.ts",
+        line: 4,
+      },
+      { from: "packages/harness/src/skills/run.ts", to: MOVED, line: 5 },
+    ]);
+    expect(findings.map((f) => f.line)).toEqual([1, 2, 3]);
+    expect(findings[1]?.problem).toContain("a script of the decide skill");
   });
 
   test("keeps the retiring group apart in both directions", () => {
@@ -157,6 +191,11 @@ describe("the group table", () => {
     expect(
       unnamedSkills([DRIVE, "plugin/skills/github-actions/SKILL.md"]),
     ).toEqual([]);
+    expect(
+      unnamedSkills(["packages/harness/src/skills/brand-new/x.ts", MOVED]).map(
+        (found) => found.file,
+      ),
+    ).toEqual(["packages/harness/src/skills/brand-new"]);
   });
 });
 
@@ -177,7 +216,7 @@ describe("the check", () => {
       { [DRIVE]: IMPORT_DO_ITEM, [DO_ITEM]: "export const b = 1;\n" },
       {
         [DRIVE]:
-          "export const a = await import(`../../do-item/scripts/b.ts`);\n",
+          "export const a = await import(`../../../../../plugin/skills/do-item/scripts/b.ts`);\n",
         [DO_ITEM]: "export const b = 1;\n",
       },
       {
@@ -187,12 +226,12 @@ describe("the check", () => {
       },
       {
         "plugin/shared/__tests__/a.test.ts":
-          'import { f } from "../../skills/drive-pr/__tests__/fixtures.ts";\nexport const g = f;\n',
-        "plugin/skills/drive-pr/__tests__/fixtures.ts": "export const f = 1;\n",
+          'import { f } from "../../skills/do-item/__tests__/fixtures.ts";\nexport const g = f;\n',
+        "plugin/skills/do-item/__tests__/fixtures.ts": "export const f = 1;\n",
       },
       {
         [DRIVE]:
-          'import { b } from "../../do-item/scripts/b.js";\nexport const a = b;\n',
+          'import { b } from "../../../../../plugin/skills/do-item/scripts/b.js";\nexport const a = b;\n',
         [DO_ITEM]: "export const b = 1;\n",
       },
       { "plugin/skills/brand-new/scripts/x.ts": "export const x = 1;\n" },

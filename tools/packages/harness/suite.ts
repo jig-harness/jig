@@ -23,11 +23,8 @@ import { git, isShipped } from "../../plugin/artifact.ts";
 import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import type { ReleaseManifest } from "../../../packages/harness/src/manifest.ts";
 import type { InstallationRecord } from "../../../packages/harness/src/record.ts";
-import {
-  TOOL_IDS,
-  type ToolId,
-  toolFor,
-} from "../../../packages/harness/src/tools.ts";
+import type { ToolId } from "../../../packages/harness/src/tools.ts";
+import { writeSignIn } from "./codex-account.ts";
 import {
   buildName,
   lockedTool,
@@ -81,6 +78,53 @@ export function startForge() {
   };
 }
 
+/**
+ * The model's address for isolated agents, which reach nothing else: it gives
+ * out the plan and remembers what they say.
+ */
+function startModel() {
+  const model = {
+    plan: "{}",
+    log: [] as Record<string, unknown>[],
+    /** What an agent's last question is answered with. */
+    answer: {
+      status: 200,
+      body: {} as unknown,
+      headers: {} as Record<string, string>,
+    },
+    /** The headers of every request Codex's way passed on. */
+    asked: [] as Record<string, string>[],
+  };
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const body = await request.text();
+      const { pathname } = new URL(request.url);
+      const fromCodex = pathname === "/codex/responses";
+      if (fromCodex) model.asked.push(Object.fromEntries(request.headers));
+      const what = fromCodex ? request.headers.get("x-codex-suite") : pathname;
+      if (what === "/log") model.log.push(JSON.parse(body));
+      if (what === "/answer")
+        return Response.json(model.answer.body, {
+          status: model.answer.status,
+          headers: model.answer.headers,
+        });
+      return new Response(model.plan);
+    },
+  });
+  return Object.assign(model, {
+    /** The same address as the harness is told of for Codex. */
+    codexUrl: `http://127.0.0.1:${server.port}/codex`,
+    // The agent of the suite speaks to it without the encryption the address promises.
+    url: `https://127.0.0.1:${server.port}`,
+    stop: () => server.stop(true),
+  });
+}
+
+/** The fake sign-in Claude Code is given; its startup records hold it. */
+export const SIGN_IN = "sign-in-of-the-suite";
+
 const REPOSITORY_PATH = `/repos/${REPOSITORY.owner}/${REPOSITORY.name}`;
 export const REGISTRY_PATH = `/repos/${REPOSITORY.owner}/.jig-hub-authority`;
 export const CONTENTS_PATH = `${REGISTRY_PATH}/contents`;
@@ -132,16 +176,41 @@ export function declare(forge: Forge, mode: "managed" | "unmanaged"): void {
 
 /**
  * A program that runs the suite's agent with `dir` as its place for the plan
- * and the log. It writes its process id down before anything else, so that an
- * agent stopped before its own program logged a line is still found.
+ * and the log.
  */
 function writeAgent(dir: string): string {
   const program = join(dir, "agent");
   writeFileSync(
     program,
-    `#!/bin/sh\necho "$$" >> '${join(dir, "pids")}'\nexec '${process.execPath}' --no-env-file --config=/dev/null '${AGENT_PROGRAM}' '${dir}' "$@"\n`,
+    `#!/bin/sh\nexec '${process.execPath}' --no-env-file --config=/dev/null '${AGENT_PROGRAM}' '${dir}' "$@"\n`,
   );
   chmodSync(program, 0o755);
+  return program;
+}
+
+/** The same agent as one program, for an isolation in which neither this repository nor its runtime is there. */
+function compileAgent(dir: string): string {
+  const program = join(dir, "isolated-agent");
+  const built = Bun.spawnSync(
+    [
+      process.execPath,
+      "build",
+      "--compile",
+      "--no-compile-autoload-dotenv",
+      "--no-compile-autoload-bunfig",
+      AGENT_PROGRAM,
+      "--outfile",
+      program,
+    ],
+    { cwd: dir, stdout: "pipe", stderr: "pipe" },
+  );
+  if (built.exitCode !== 0)
+    throw new ReleaseError(
+      `the agent did not compile: ${built.stderr.toString()}`,
+    );
+  // Codex is installed with these beside it, and refused without them.
+  for (const name of ["codex-code-mode-host", "codex-exec-server"])
+    writeFileSync(join(dir, name), "", { mode: 0o755 });
   return program;
 }
 
@@ -161,15 +230,24 @@ function writeDecoys(dir: string): void {
 
 const PLUGIN_PARTS = [
   "plugin/.claude-plugin",
+  "plugin/hooks",
   "plugin/runtime",
+  "plugin/shared/agent-harness/port.ts",
+  "plugin/shared/agent-harness/token-anatomy.ts",
+  "plugin/shared/skill-plugin-root.ts",
+  "plugin/shared/jig-home.ts",
+  "plugin/shared/outcome.ts",
+  "plugin/shared/review-lenses/lenses",
+  "plugin/shared/shapes.ts",
+  "plugin/skills/audit",
   "plugin/skills/do-item",
   "plugin/skills/drive-pr",
   "plugin/skills/followup",
 ];
 
 /** The parts of this repository's plugin the suite's workflows name, copied out of it. */
-function copyPlugin(to: string): void {
-  const files = git(ROOT, ["ls-files", "-z", "--", ...PLUGIN_PARTS])
+function copyPlugin(to: string, parts: readonly string[] = PLUGIN_PARTS): void {
+  const files = git(ROOT, ["ls-files", "-z", "--", ...parts])
     .split("\0")
     .filter((path) => isShipped(path) && existsSync(join(ROOT, path)));
   for (const path of files)
@@ -184,9 +262,13 @@ export interface Suite {
   readonly manifest: ReleaseManifest;
   readonly key: KeyObject;
   readonly pluginRoot: string;
+  readonly claudePluginRoot?: string;
   /** Where the agent's program, plan and log are. */
   readonly agentDir: string;
   readonly agent: string;
+  /** The agent's program for managed work, when the suite does any. */
+  readonly isolatedAgent: string | undefined;
+  readonly model: ReturnType<typeof startModel>;
   readonly checkout: string;
   readonly decoys: string;
   readonly git: string;
@@ -195,8 +277,16 @@ export interface Suite {
   stop(): void;
 }
 
-/** Builds everything once. */
-export async function startSuite(): Promise<Suite> {
+/** Builds everything once; `managed` adds what isolated agents need, `withClaudePlugin` gives Claude Code a whole plugin of its own. */
+export async function startSuite({
+  managed = false,
+  withClaudePlugin = false,
+  editHarness,
+}: {
+  managed?: boolean;
+  withClaudePlugin?: boolean;
+  editHarness?: (bundle: string) => string;
+} = {}): Promise<Suite> {
   const scratch = realpathSync.native(
     mkdtempSync(join(tmpdir(), "jig-harness-")),
   );
@@ -207,18 +297,21 @@ export async function startSuite(): Promise<Suite> {
   };
   const pluginRoot = at("plugin");
   copyPlugin(pluginRoot);
+  const claudePluginRoot = withClaudePlugin ? at("claude-plugin") : undefined;
+  if (claudePluginRoot !== undefined) copyPlugin(claudePluginRoot, ["plugin"]);
   const started = performance.now();
   const { privateKey: key } = generateKeyPairSync("ed25519");
   const release = at("release");
-  const codex = TOOL_IDS.find((id) => toolFor("gpt-6-codex") === id);
-  if (codex === undefined)
-    throw new ReleaseError("no installed tool runs the suite's model");
   const manifest = await makeRelease({
     root: ROOT,
     out: release,
     key,
     sequence: 3,
-    tools: [lockedTool(codex, pluginRoot)],
+    ...(editHarness && { edit: editHarness }),
+    tools: [
+      lockedTool("claude-code", claudePluginRoot ?? pluginRoot),
+      lockedTool("codex", pluginRoot),
+    ],
   });
   const buildMs = performance.now() - started;
   const agentDir = at("agent");
@@ -234,13 +327,18 @@ export async function startSuite(): Promise<Suite> {
     `https://${FORGE_HOST}/${REPOSITORY.owner}/${REPOSITORY.name}.git`,
   ]);
   const forge = startForge();
+  const model = startModel();
+  writeSignIn(at("codex-sign-in"));
   return {
+    isolatedAgent: managed ? compileAgent(agentDir) : undefined,
+    model,
     scratch,
     forge,
     release,
     manifest,
     key,
     pluginRoot,
+    ...(claudePluginRoot === undefined ? {} : { claudePluginRoot }),
     agentDir,
     agent,
     checkout,
@@ -249,6 +347,7 @@ export async function startSuite(): Promise<Suite> {
     buildMs,
     stop: () => {
       forge.stop();
+      model.stop();
       rmSync(scratch, { recursive: true, force: true });
     },
   };
@@ -260,6 +359,10 @@ export interface Ran {
   readonly stderr: string;
 }
 
+/** The directory of the suite's own Codex sign-in. */
+export const codexHome = (suite: Suite): string =>
+  join(suite.scratch, "codex-sign-in");
+
 /** The environment a person's shell would give, with nothing of this process's own. */
 export const homeEnv = (
   suite: Suite,
@@ -268,6 +371,16 @@ export const homeEnv = (
 ): Record<string, string> => ({
   HOME: home,
   PATH: suite.decoys,
+  // What a harness that is killed by force leaves behind goes with the suite.
+  TMPDIR: suite.scratch,
+  ...(suite.isolatedAgent === undefined
+    ? {}
+    : {
+        ANTHROPIC_BASE_URL: suite.model.url,
+        CLAUDE_CODE_OAUTH_TOKEN: SIGN_IN,
+        CODEX_HOME: codexHome(suite),
+        JIG_CODEX_URL: suite.model.codexUrl,
+      }),
   ...extra,
 });
 
@@ -326,7 +439,7 @@ export const installArgs = (
   suite: Suite,
   release: string,
   {
-    tools = ["codex"],
+    tools = ["claude-code"],
     forge = `${FORGE_HOST}=${suite.forge.apiBase}`,
     extra = [],
   }: InstalledWith = {},
@@ -340,7 +453,7 @@ export const installArgs = (
   suite.git,
   ...tools.flatMap((id) => [
     "--tool",
-    `${id}=${suite.pluginRoot},${suite.agent}`,
+    `${id}=${suite.pluginRoot},${suite.isolatedAgent ?? suite.agent}`,
   ]),
   "--forge",
   forge,

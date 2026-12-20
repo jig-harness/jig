@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
-import { canonicalDigest } from "../../packages/hub/src/storage/burn.ts";
+import { canonicalDigest } from "../../packages/protocol/src/effect-journal.ts";
 import {
   type HubRecoveryOptions,
   type RecoveredHubStorage,
@@ -75,8 +75,12 @@ test("a restore that stopped before its local commit cannot reopen without quara
   using active = restored.value;
   expect(await active.consumeEffect(consume)).toMatchObject({
     ok: false,
-    code: "quarantine-active",
+    code: "grant-stale",
   });
+  // The stopped restore took generation 2, so this one took the next.
+  expect(
+    await active.consumeEffect({ ...consume, authorityGeneration: 3 }),
+  ).toMatchObject({ ok: false, code: "quarantine-active" });
   using local = new Database(copy, { readonly: true });
   expect(
     local.query("SELECT quarantine_until FROM instance_root").get(),

@@ -11,6 +11,7 @@ import {
   GRAPHQL_URL,
   type SourceName,
 } from "../adapters/sources/graphql-transport.ts";
+import { createDeliveryLog } from "../adapters/sources/delivery-log.ts";
 import type { Fetch, HttpOptions } from "../adapters/sources/http.ts";
 import { createRegistryApi } from "../adapters/sources/registry-api.ts";
 import { createWindowBudget } from "../adapters/window-budget.ts";
@@ -19,6 +20,7 @@ import {
   createTimeTrust,
   type Deadline,
   type HubClock,
+  startDeadline,
 } from "../core/clock.ts";
 import {
   expireProbeLease,
@@ -27,22 +29,28 @@ import {
   runProbe,
 } from "../core/governed-call.ts";
 import { createSourceBindings } from "../core/source-bindings/service.ts";
+import type { ForgeReader } from "../effects/forge-reading.ts";
 import {
   configuredSource,
   createBindingScope,
   createBoundScope,
   createGithubReader,
   createInventoryScanner,
+  createIssueLister,
+  createPullLister,
   createLinearReader,
   createSourceRefresher,
   createWebhookHandlers,
   createWebhookVerifier,
+  type EnumeratedScan,
   type IntakeDefect,
   type SourceSchedule,
   startSourceSchedule,
 } from "../intake/index.ts";
+import { startDeliveryRepair } from "../intake/delivery-repair.ts";
 import type { HubAuth, HubHandlers } from "../server/types.ts";
-import type { RecoveredHubStorage } from "../storage/index.ts";
+import { type RecoveredHubStorage, repoPartition } from "../storage/index.ts";
+import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
 import {
   configuredSubjects,
@@ -65,6 +73,13 @@ export interface SourceIntakeOptions {
 export interface SourceIntake {
   readonly webhook: NonNullable<HubAuth["webhook"]>;
   readonly handlers: NonNullable<HubHandlers["webhooks"]>;
+  /** A connector reported a source: read soon what that left stale. */
+  wake(): void;
+  confirmMissing(scan: EnumeratedScan): void;
+  /** What a command needs to read one GitHub issue now. */
+  readonly issues?: IssueSource;
+  /** Reads a repository, when a GitHub source is configured. */
+  readonly forge?: ForgeReader;
   /** Start reading. The listeners must be open, so nothing runs for a Hub
    * that could not start. */
   start(): AsyncDisposable;
@@ -72,9 +87,10 @@ export interface SourceIntake {
 
 type SafeCheck = (input: { deadline: Deadline }) => Promise<ProbeSend>;
 
-const KEYS = {
+export const KEYS = {
   registry: "source-registry",
   github: "github-reads",
+  deliveries: "github-deliveries",
   linear: "linear-reads",
 } as const;
 
@@ -98,11 +114,13 @@ const PROBE_LEASE_MS = 15_000;
 const BACKOFF = { baseMs: 30_000, capMs: 900_000 } as const;
 const TIME_TRUST = { acceptedSkewMs: 5_000, settleMs: 60_000 } as const;
 
-function governance({
+export function governance({
   config,
   clock,
-  storage,
-}: SourceIntakeOptions): GovernedDependencies {
+  recoveryEpoch,
+}: Pick<SourceIntakeOptions, "config" | "clock"> & {
+  readonly recoveryEpoch: number;
+}): GovernedDependencies {
   const entry = (key: string, destination: string) => ({
     key,
     scopeId: key,
@@ -114,6 +132,7 @@ function governance({
   const registry = createRegistry([
     entry(KEYS.registry, "https://api.github.com"),
     entry(KEYS.github, GRAPHQL_URL.github),
+    entry(KEYS.deliveries, "https://api.github.com/app/hook/deliveries"),
     entry(KEYS.linear, GRAPHQL_URL.linear),
   ]);
   if (!registry.ok) throw new Refusal("invalid-configuration", registry);
@@ -122,15 +141,14 @@ function governance({
     clock,
     trust,
     registry: registry.value,
-    store: createMemoryBreakerStore({
-      recoveryEpoch: storage.fence.recoveryEpoch,
-    }),
+    store: createMemoryBreakerStore({ recoveryEpoch }),
     budget: createWindowBudget({
       clock,
       trust,
       perHour: {
         [KEYS.registry]: REGISTRY_CALLS_PER_HOUR,
         [KEYS.github]: config.github?.callsPerHour ?? 0,
+        [KEYS.deliveries]: 600,
         [KEYS.linear]: config.linear?.callsPerHour ?? 0,
       },
     }),
@@ -139,7 +157,7 @@ function governance({
 
 /** The registries that can bind a configured source: those the operator named,
  * and the conventional one of every other repository owner. */
-function bindings(
+export function bindings(
   { registries, github, checkpointKeys }: SourcesConfig,
   api: ConstructorParameters<typeof GitHubRefStore>[0]["api"],
   nowMs: () => number,
@@ -179,7 +197,8 @@ function bindings(
 export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const { config, secrets, instanceId, storage, clock, onDefect } = options;
   const nowMs = clock.wallMs;
-  const governed = governance(options);
+  const { recoveryEpoch } = storage.fence;
+  const governed = governance({ config, clock, recoveryEpoch });
   // A verification has no signal of its own, so a stop ends every request here.
   const stopping = new AbortController();
   const http: HttpOptions = {
@@ -232,16 +251,18 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     };
   };
   const { github, linear } = config;
+  const githubReader =
+    github &&
+    createGithubReader({
+      ...source("github", github.tokenFile),
+      forgeId: GITHUB_FORGE,
+      repositories: github.repositories,
+      comparisonFiles: true,
+      tracksReadiness: (repo, number) =>
+        storage.tracksPullReadiness(repo, number),
+    });
   const readers = [
-    ...(github === undefined
-      ? []
-      : [
-          createGithubReader({
-            ...source("github", github.tokenFile),
-            forgeId: GITHUB_FORGE,
-            repositories: github.repositories,
-          }),
-        ]),
+    ...(githubReader === undefined ? [] : [githubReader]),
     ...(linear === undefined
       ? []
       : [
@@ -269,11 +290,96 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     refresher,
   });
 
+  const lister =
+    githubReader &&
+    createIssueLister({
+      ...notice,
+      forgeId: GITHUB_FORGE,
+      reader: githubReader,
+      refresher,
+    });
+
+  const pulls =
+    github &&
+    createPullLister({
+      ...notice,
+      refresher,
+      targets(repositoryId) {
+        const repository = github.repositories.find(
+          (repo) => repo.repositoryId === repositoryId,
+        );
+        return repository
+          ? storage.pullsToRead(
+              repoPartition(GITHUB_FORGE, repositoryId),
+              `${repository.owner}/${repository.name}`,
+              nowMs(),
+            )
+          : [];
+      },
+    });
+
+  const appToken = secrets.githubAppToken;
+  const app = github?.app;
+  const repository = sources.find(
+    ({ subject }) => subject.kind === "repository",
+  );
+  const deliveryLog =
+    appToken &&
+    createDeliveryLog({
+      ...http,
+      governed,
+      key: KEYS.deliveries,
+      token: () => appToken(nowMs()),
+    });
+  if (deliveryLog) checks.push([KEYS.deliveries, deliveryLog.probe]);
+
+  function repair() {
+    if (!app || !deliveryLog || repository?.subject.kind !== "repository")
+      return undefined;
+    const { subject, scans } = repository;
+    const key = `${app.id}:${subject.repoId}`;
+    const refreshed = new Set<string>();
+    let nextScan = 0;
+    return startDeliveryRepair({
+      clock,
+      log: deliveryLog,
+      repositoryId: subject.repoId,
+      serving: () => storage.serving() && !storage.quarantine().active,
+      ready: async () => (await scope.check(subject)).kind === "served",
+      through: () => storage.deliveryRepairThrough(key),
+      advance: (through) => storage.recordDeliveryRepairThrough(key, through),
+      lastAttempt: (guid) => storage.deliveryAttempt(key, guid),
+      async reserveAttempt(guid) {
+        const decision = await storage.reserveDeliveryAttempt(key, guid);
+        return decision.ok && decision.changed;
+      },
+      async scanRepository(signal) {
+        for (const target of scans.slice(nextScan)) {
+          if (
+            (await scanner.scan({ ...target, signal, refreshOpen: refreshed }))
+              .kind !== "completed"
+          )
+            return false;
+          nextScan += 1;
+        }
+        nextScan = 0;
+        refreshed.clear();
+        return true;
+      },
+      onDefect,
+    });
+  }
+
   /** A held dependency is asked one cheap question once its wait is over. */
   async function recover(signal: AbortSignal): Promise<void> {
     const { coordinatorFenceToken } = storage.fence;
     for (const [key, send] of checks) {
-      await expireProbeLease(governed, key);
+      if (signal.aborted) return;
+      await expireProbeLease(
+        governed,
+        key,
+        startDeadline(clock, { allowancesMs: [PROBE_LEASE_MS], signal }),
+      );
       await runProbe(governed, {
         key,
         owner: instanceId,
@@ -292,9 +398,20 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     ...notice,
     scope,
     forgeId: GITHUB_FORGE,
+    ...(linear ? { linear } : {}),
   });
   return {
     webhook: createWebhookVerifier({ secrets, nowMs }),
+    ...(github === undefined
+      ? {}
+      : {
+          forge: createRegistryApi({
+            ...http,
+            governed,
+            key: KEYS.github,
+            token: () => readToken(github.tokenFile),
+          }).api,
+        }),
     handlers: {
       async github(request) {
         const reply = await intake.github(request);
@@ -307,6 +424,20 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         return reply;
       },
     },
+    wake: () => schedule?.wake(),
+    confirmMissing: (scan) => schedule?.confirmMissing(scan),
+    ...(github && githubReader
+      ? {
+          issues: {
+            forgeId: GITHUB_FORGE,
+            repositories: github.repositories,
+            scope,
+            refresher,
+            reader: githubReader,
+            pickupLabel: github.pickupLabel,
+          },
+        }
+      : {}),
     start() {
       schedule = startSourceSchedule({
         ...notice,
@@ -315,13 +446,19 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         scope,
         refresher,
         scanner,
+        ...(lister ? { lister } : {}),
+        ...(pulls ? { pulls } : {}),
         recover,
       });
       const started = schedule;
+      const repairing = repair();
       return {
         async [Symbol.asyncDispose]() {
           stopping.abort();
-          await started[Symbol.asyncDispose]();
+          await Promise.all([
+            started[Symbol.asyncDispose](),
+            repairing?.[Symbol.asyncDispose](),
+          ]);
         },
       };
     },

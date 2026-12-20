@@ -21,6 +21,8 @@ import {
   REPO_PARTITION,
   SECRETS,
   sourcesConfig,
+  TOKENS,
+  until,
 } from "./hub-sources-fixture.ts";
 import { LOCATION } from "./source-bindings/github-registry.ts";
 
@@ -63,6 +65,7 @@ async function open(
   });
   const defects: IntakeDefect[] = [];
   const added: string[] = [];
+  const sent: { url: string; method: string; credential: string | null }[] = [];
   // The recovered storage adds what the SQLite one leaves to its coordinator.
   const storage = {
     ...opened.storage,
@@ -84,6 +87,11 @@ async function open(
     storage,
     clock,
     fetch: (url, init) => {
+      sent.push({
+        url,
+        method: init.method ?? "GET",
+        credential: new Headers(init.headers).get("authorization"),
+      });
       if (options.silent) return unanswered(init.signal);
       const { host, pathname, search } = new URL(url);
       return fetch(
@@ -100,8 +108,10 @@ async function open(
     ...apis,
     db,
     clock,
+    storage,
     defects,
     added,
+    sent,
     intake,
     /** One verified delivery, as the listener hands it on. */
     deliver: (overrides: Record<string, unknown> = {}) => {
@@ -158,7 +168,13 @@ test("an owner without a configured registry is bound by the conventional one", 
     OWNER_TOKEN,
   );
   await using _running = hub.intake.start();
-  await hub.pass(() => hub.added.length === 2, 60_000);
+  // The initial binding starts immediately. Let its loopback requests finish
+  // without advancing the scripted clock that sets their deadlines.
+  await until(
+    "the initial source binding",
+    () => hub.added.length >= 2 || hub.defects.length > 0,
+    3_000,
+  );
   expect(hub.added).toEqual([REPO_PARTITION, ISSUE_PARTITION]);
   expect(hub.registry.fake.operations()).toContain(
     "GET repos/example-owner/.jig-hub-authority",
@@ -289,6 +305,33 @@ test("deliveries at one time share one verification of their source", async () =
   expect(sent).toBeLessThanOrEqual(20);
 });
 
+test("the owner's check reads a repository with the GitHub source's token, and only reads", async () => {
+  await using hub = await open();
+  const { forge } = hub.intake;
+  const bounds = {
+    path: "repos/example-owner/sample/pulls/7",
+    signal: new AbortController().signal,
+    deadlineAt: hub.clock.wallMs() + 10_000,
+  };
+  await forge?.rest(bounds);
+  expect(hub.sent).toEqual([
+    {
+      url: `https://api.github.com/${bounds.path}`,
+      method: "GET",
+      credential: `Bearer ${TOKENS.github}`,
+    },
+  ]);
+  expect(await forge?.rest({ ...bounds, method: "PATCH" })).toMatchObject({
+    ok: false,
+  });
+  expect(hub.sent).toHaveLength(1);
+  await using linearOnly = await open((sources) => ({
+    ...sources,
+    github: undefined,
+  }));
+  expect(linearOnly.intake.forge).toBeUndefined();
+});
+
 test("a conventional registry of another owner binds nothing", async () => {
   await using hub = await open(
     (sources) => ({
@@ -328,6 +371,51 @@ test("a delivery finds the partitions of its source, or is sent again", async ()
     "The Hub cannot verify its recovery state",
   );
   expect(paused.db.query("SELECT 1 FROM event_record").all()).toEqual([]);
+});
+
+test("deliveries and a connector's reports at one time become one read", async () => {
+  await using hub = await open();
+  await using _running = hub.intake.start();
+  const pulls = () => hub.asked.filter((name) => name === "JigPull").length;
+  await hub.deliver();
+  await hub.pass(() => hasRow(hub.db), 120_000);
+  await hub.pass(() => false, 60_000).catch(() => undefined);
+  const before = pulls();
+  // All three hints are durable before the reader wakes.
+  const observedAtMs = hub.clock.wallMs();
+  const report = (sourceRevision: number) =>
+    hub.storage.recordSourceObservation({
+      kind: "forge",
+      trust: "connector",
+      coverage: "unknown",
+      repositoryId: "1001",
+      observation: {
+        sourceInstanceId: "github.com",
+        repo: "example-owner/sample",
+        prNumber: 7,
+        sourceRevision,
+        observedAtMs,
+        headSha: "a".repeat(40),
+        baseSha: "b".repeat(40),
+        mergeableState: "unknown",
+        unresolvedThreadCount: 0,
+      },
+    });
+  expect(await report(1)).toMatchObject({ ok: true, changed: true });
+  expect(await report(2)).toMatchObject({ ok: true, changed: true });
+  expect(await hub.deliver({ action: "labeled" })).toMatchObject({
+    status: 202,
+  });
+  hub.intake.wake();
+  hub.intake.wake();
+  await hub.pass(() => pulls() > before, 60_000);
+  await hub.pass(() => false, 60_000).catch(() => undefined);
+  expect(pulls()).toBe(before + 1);
+  // A report the Hub already has is not news.
+  expect(await report(2)).toMatchObject({ ok: true, changed: false });
+  hub.intake.wake();
+  await hub.pass(() => false, 60_000).catch(() => undefined);
+  expect(pulls()).toBe(before + 1);
 });
 
 test("a source that comes back is asked one question, then read again", async () => {

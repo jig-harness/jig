@@ -24,10 +24,12 @@ table, comment and label the parts below share, where it lives, who writes
 it and what guards it.
 
 **How paths are written.** A path in the plugin is written in full from the
-plugin directory (`runtime/verbs.ts`,
-`skills/drive-pr/scripts/drive.ts`); once a section has given a file's full
+plugin directory (`runtime/standalone-harness.ts`), or prefixed with
+`harness:` (`harness:skills/drive-pr/drive.ts`); once a section has given a file's full
 path, or the folder a list of files sits in, it names those files by file
-name. A path in Jig's own repository outside
+name. A path starting with `harness:` is in the source of the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
+which runs that skill's scripts as `jig skill <skill> <script>`. A path in Jig's own repository outside
 the plugin starts with its top-level folder (`scripts/`, `modules/`,
 `website/`, `.claude/`), none of which the plugin has. A path starting with
 `~` or `.context/` is on the machine or in the working tree of the
@@ -47,7 +49,7 @@ records it does the same thing, and when a record is missing or unreadable
 it refuses or reports instead of guessing. Its state is a file on the
 machine or a record on the forge (the code host, GitHub today) that another
 script reads back. Examples: the gates, `jig gc`,
-`skills/drive-pr/scripts/drive.ts`, the tracker scripts, the release step.
+`harness:skills/drive-pr/drive.ts`, the tracker scripts, the release step.
 
 A **reasoned part** is a model session working from a skill's instructions.
 These are the reasoned parts Jig has:
@@ -63,7 +65,7 @@ These are the reasoned parts Jig has:
   `claude -p "/jig:drive-pr --bots-only <PR> <pass role>"`, the role
   saying it is one round of the running drive, not an arm. It triages, fixes,
   validates, commits and pushes (through
-  `skills/drive-pr/scripts/finish-round.ts`), then ends.
+  `harness:skills/drive-pr/finish-round.ts`), then ends.
 - **An implementer**: the agent `do-item` hands the change to, chosen by its
   [route](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), with read-only
   [scouts](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) sent ahead
@@ -79,11 +81,11 @@ These are the reasoned parts Jig has:
   settles.
 The two kinds meet in one pattern almost everywhere: **a model decides, and
 a script writes the record.** A pass chooses a thread's outcome;
-`skills/resolve-review-comments/scripts/reply-to-thread.ts` posts it, and
+`harness:skills/resolve-review-comments/reply-to-thread.ts` posts it, and
 refuses a reply that does not open with one of the outcome words unless
 the caller passes `--no-outcome`, which is for a reply that is not an
 outcome, such as a clarifying question. `do-item` decides to take an item;
-`skills/do-item/scripts/tracker.ts claim` writes the claim, and refuses an
+`do-item tracker claim` writes the claim, and refuses an
 item that someone else holds. So a model's decision reaches a shared record
 through a script that checks it.
 
@@ -91,8 +93,8 @@ What a model may change, and what only a script changes:
 
 | A model may change | Only a script changes |
 |--------------------|-----------------------|
-| the repository's code, tests and documents, on a branch | the drive's state, locks, leases and its ledger comment (`skills/drive-pr/scripts/drive.ts`, `skills/drive-pr/scripts/drive-state.ts`) |
-| a review reply's outcome and its reason (posted by a script that checks it) | the push of a drive's round (`skills/drive-pr/scripts/finish-round.ts`, `skills/drive-pr/scripts/guarded-push.ts`) |
+| the repository's code, tests and documents, on a branch | the drive's state, locks, leases and its ledger comment (`harness:skills/drive-pr/drive.ts`, `harness:skills/drive-pr/drive-state.ts`) |
+| a review reply's outcome and its reason (posted by a script that checks it) | the push of a drive's round (`harness:skills/drive-pr/finish-round.ts`, `harness:skills/drive-pr/guarded-push.ts`) |
 | a change note, a decision record, an issue body | the drive's mailbox, lease and ledger records |
 | an audit score where no probe decides | the follow-up marker, once claimed |
 | a directive in a drive's mailbox, from the session that armed it; an answer to a question a drive [parked](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), when the model is the person's own session | the changelog's release sections, the plugin version and the tags (the release step) |
@@ -108,8 +110,8 @@ lists the parts that only the instructions protect.
 **At run time, never by design.** In a repository that uses Jig, the
 programs that run with nobody at the keyboard are deterministic: the
 resource collection (`jig gc`, run by the standalone harness), the launcher the
-`jig` command runs (`runtime/launcher.ts`), and the drive's loop control
-(`skills/drive-pr/scripts/drive.ts`). They start sessions and read how they
+`jig` command runs (`runtime/standalone-harness.ts`), and the drive's loop control
+(`harness:skills/drive-pr/drive.ts`). They start sessions and read how they
 ended. The only reasoning is inside the sessions they start: a drive pass,
 a pickup's `do-item` session, a follow-up pass. Those sessions read
 Jig's `SKILL.md` files and run Jig's scripts, but what they write is the
@@ -134,20 +136,20 @@ development and shipped as a version.
 | Part | Deterministic owner | Reasoned users, and when | Failure noticed by | Asked to fix |
 |------|---------------------|--------------------------|--------------------|--------------|
 | [Gates](#gates-and-the-validation-plan) | `gates.command`; CI | implementer before the push; drive pass every round | the session that ran them; CI's required check | the session whose change failed them |
-| [Change areas](#gates-and-the-validation-plan) | `skills/change-areas/scripts/` | review, drive pass, fix-ci, through the plan | the session that read the plan (exit 2) | whoever maintains the catalog |
-| [`jig` command](#the-jig-command) | `jig.ts`, `runtime/verbs.ts`, `runtime/launcher.ts`, `runtime/upgrade.ts`, `runtime/scheduled-upgrade.ts`, `runtime/upgrade-record.ts`, `runtime/doctor.ts` | none | `jig doctor`; a person | a Jig change |
+| [Change areas](#gates-and-the-validation-plan) | `harness:skills/change-areas/` | review, drive pass, fix-ci, through the plan | the session that read the plan (exit 2) | whoever maintains the catalog |
+| [`jig` command](#the-jig-command) | the standalone harness (`install`, `upgrade`, `doctor`); `runtime/standalone-harness.ts` | none | `jig doctor`; a person | a Jig change |
 | [Resource collection](#resource-collection-jig-gc) | the standalone harness's `gc` | none | its receipts (`jig gc receipts`) | a person; a Jig change |
 | [Follow-up marker](#the-follow-up-marker) | `shared/records/forge-claims.ts`, `shared/records/shared-forge.ts` | the follow-up session | the follow-up session (exit 1, 2 or 3) | a person deletes or marks the marker |
-| [The drive](#the-drive-driver-locks-leases-ledger) | `skills/drive-pr/scripts/drive.ts` and its libraries | drive passes; the session that arms it | its exit state | a person, or a re-arm by hand |
-| [Steering a drive](#steering-a-running-drive-the-mailbox-and-the-ci-hold) | `skills/drive-pr/scripts/mailbox.ts`, `skills/drive-pr/scripts/ci-hold.ts` | the session that armed the drive; a person | `guarded-push.ts`'s exit 17; the drive's exit 18, 19 or 1 | the sender resumes the directive; a person removes a leftover label |
-| [Review threads](#review-threads-and-the-arbiter) | `skills/resolve-review-comments/scripts/` | drive pass; the arbiter | the pass (non-zero exit), then `drive.ts` | the next pass, or a person on a park |
-| [Review and lenses](#review-and-lenses) | `skills/review/scripts/` | review's semantic tier and lens reviewers | the reviewing session (exit 2) | the session, or the repository's lens owner |
-| [Tracker and forge](#the-tracker-and-the-forge) | `skills/do-item/scripts/tracker.ts` and its adapters; `gh` under deadlines | every skill that files, reads or claims | the calling session (exit 1 or 2, or the failure class's own, 5 to 11); the tick's report | a person (credentials); a Jig change (an adapter) |
+| [The drive](#the-drive-driver-locks-leases-ledger) | `harness:skills/drive-pr/drive.ts` and its libraries | drive passes; the session that arms it | its exit state | a person, or a re-arm by hand |
+| [Steering a drive](#steering-a-running-drive-the-mailbox-and-the-ci-hold) | `harness:skills/drive-pr/mailbox.ts`, `harness:skills/drive-pr/ci-hold.ts` | the session that armed the drive; a person | `guarded-push.ts`'s exit 17; the drive's exit 18, 19 or 1 | the sender resumes the directive; a person removes a leftover label |
+| [Review threads](#review-threads-and-the-arbiter) | `harness:skills/resolve-review-comments/` | drive pass; the arbiter | the pass (non-zero exit), then `drive.ts` | the next pass, or a person on a park |
+| [Review and lenses](#review-and-lenses) | `harness:skills/review/` | review's semantic tier and lens reviewers | the reviewing session (exit 2) | the session, or the repository's lens owner |
+| [Tracker and forge](#the-tracker-and-the-forge) | `do-item tracker` and its adapters; `gh` under deadlines | every skill that files, reads or claims | the calling session (exit 1 or 2, or the failure class's own, 5 to 11); the tick's report | a person (credentials); a Jig change (an adapter) |
 | [Pickup](#pickup-claim-routing-pull-request-plan-intent-chain) | `do-item`'s claim, routing, pull-request plan and intent chain scripts | the `do-item` session; its implementer | the `do-item` session | the session stops and says why; a person |
-| [Conflicts and CI repair](#conflicts-and-ci-repair) | `skills/resolve-conflicts/scripts/`, `skills/fix-ci/scripts/` | the drive's repair rounds; a person's session | the check before the merge concludes; CI | the pass or session repairing |
-| [Changelog and release](#the-changelog-and-the-release) | `skills/changelog/scripts/`, the release workflow | implementer writes the note; the pass keeps it true | the changelog check; the release run; the follow-up | the session that wrote the note; a person for the release |
+| [Conflicts and CI repair](#conflicts-and-ci-repair) | `harness:skills/resolve-conflicts/`, `harness:skills/fix-ci/` | the drive's repair rounds; a person's session | the check before the merge concludes; CI | the pass or session repairing |
+| [Changelog and release](#the-changelog-and-the-release) | `harness:skills/changelog/`, the release workflow | implementer writes the note; the pass keeps it true | the changelog check; the release run; the follow-up | the session that wrote the note; a person for the release |
 | [Hooks](#hooks) | `hooks/turn-budget-guard.ts` | every session (it acts on them) | the session (a hook error) | a Jig change |
-| [The audit](#the-audit-probes-and-judgement) | `skills/audit/scripts/` | the audit session's judgement | `record.ts check`; Jig's audit-fit gate | the audit session |
+| [The audit](#the-audit-probes-and-judgement) | `harness:skills/audit/` | the audit session's judgement | `record.ts check`; Jig's audit-fit gate | the audit session |
 | [Decisions, documents, reflection](#decisions-documents-and-reflection) | the `decide`, `adr`, `docs`, `reflect` and `review-reflections` scripts | the skills' sessions | the session (non-zero exit); the docs gates | the session; a person approves |
 | [The other skills](#the-other-skills) | each skill's `scripts/`, where it has one | the skill's session | the session | the session |
 | [Jig's own site and post-merge pass](#in-jigs-own-repository-the-site-and-the-post-merge-pass) | the site build and deploy workflow, `scripts/website-sync.ts` | follow-up and site-update sessions | the deploy run; the follow-up's website arm | the follow-up session, in a follow-up pull request |
@@ -162,10 +164,10 @@ development and shipped as a version.
   [validation plan](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md):
   `drive.validation_plan_command` reads the changed files and prints the
   checks they owe, and without one the plan is the gate command alone.
-  `skills/change-areas/scripts/resolve.ts` prints such a plan from the
+  `jig skill change-areas resolve` of the standalone harness prints such a plan from the
   repository's
   [change-area catalog](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
-  and `skills/change-areas/scripts/check.ts` checks the catalog itself. No
+  and its `check` checks the catalog itself. No
   state of its own beyond the catalog file. Refuses: a failing check fails
   the run; the catalog check exits 2 on a schema error.
 - **Reasoned.** The implementer runs the gates before the first push; a drive
@@ -183,75 +185,33 @@ development and shipped as a version.
 
 ### The `jig` command
 
-- **Deterministic.** `jig.ts` is one command-line parser over the verbs
-  `install`, `uninstall`, `upgrade` and `doctor` (`runtime/verbs.ts`); it
-  refuses a malformed command line with exit 2. `jig install` prints the
-  `jig` command first and writes it only with `--yes`: `~/.local/bin/jig`
-  (`runtime/path-command.ts`). The command runs a launcher copied under
-  `~/.local/state/jig/launcher/`. No job runs the plugin: collection's timer
-  belongs to the standalone harness, and no timer upgrades the plugin. At each
-  run the launcher reads the agent tool's local plugin registration and cache
-  for the installed plugin copy, falling back to `claude plugin list --json`
-  or `codex plugin list --json` when those local records are missing,
-  malformed or ambiguous. An update therefore reaches the command
-  without a new install (`runtime/launcher.ts`). It refuses to run a script that lives inside a git
-  checkout, which a worktree cleanup could remove. `jig upgrade --scheduled`
-  checks that the copy a plugin update has just installed is a released one
-  before it runs anything from it (`runtime/released-copy.ts`). It computes the
-  copy's git tree id, the hash git gives its file paths, git modes and bytes (the
-  bookkeeping entries Claude Code adds at the top, `.in_use` and
-  `.orphaned_at`, left out), and compares it with the clone of the `jig`
-  marketplace the agent tool that named the copy keeps: the copy must equal
-  the `plugin` tree of the clone's current commit, which is what the tool
-  installs from (a release channel commit, the tag a pin names, or `main` for
-  a machine that follows development), or the `plugin` tree of a commit in
-  the clone that records the copy's version in its `Jig-Version` trailer (a
-  full clone whose channel has moved past the installed version), unless a
-  `Jig-Withdrawn` trailer says a rollback took that version off the channel.
-  The version in the copy's manifest must be the one the tool reports
-  installed. Git reads the clone's own object store with every `GIT_*`
-  variable of the caller dropped, no system or user configuration, and no
-  fetch of a missing object. The check reads at most 20,000 entries and
-  256 MiB of the copy. A copy that fails is refused
-  with one of four stable reasons, and the upgrade is recorded as failed: `modified-copy` (the clone
-  holds a tree for the copy's version and this is not it), `no-release-record`
-  (the marketplace is registered from a local folder or is no git clone,
-  holds no plugin folder, has withdrawn the copy's version, or has moved to
-  another version and none of its newest 5000 commits records the copy's),
-  `loaded-in-place` (Claude Code loads the plugin from a local folder) or
-  `unverifiable` (the copy, the marketplace list or git could not be read).
-  The `jig` command a person runs is not checked. `jig upgrade` has each
-  agent tool update the plugin on the channel it follows
-  (`runtime/harness.ts`), printing each command first, then runs the newly
-  installed copy's `jig upgrade --jobs-only`, which refreshes the `jig`
-  command's launcher copy and script (`runtime/refresh.ts`). It writes nothing
-  where nothing differs. A tool that updates the plugin on its own
-  ([automatic updates](README.md#automatic-updates)) leaves the launcher
-  copy as it was.
-  `jig upgrade --scheduled` (`runtime/scheduled-upgrade.ts`) reads the user
-  file's `upgrade` setting, withholds the upgrade on a machine that opted
-  out, takes the interval under a file lock (`shared/file-lock.ts`) by
-  writing a stamp naming its process (`runtime/upgrade-stamp.ts`) unless the
-  latest one is younger than `upgrade.every` (an attempt whose process
-  died counting as a failed one) or names a process still running it, withholds it for a harness pinned to a tag or ref, skips
-  a plugin loaded in place from a local folder, and otherwise runs the same
-  update and refresh as `jig upgrade`. Jig installs no timer that runs it.
-  `jig doctor` (`runtime/doctor.ts`) checks Bun, the
-  agent tools, the plugin in each tool, the launcher copy, the latest
-  scheduled upgrade and the repository's configuration fit, and names a fix for
-  each failure; it changes nothing. The separately installed standalone
-  harness has a launcher of its own, `runtime/standalone-harness.ts`. It
-  checks that program against its installation record before every start and
-  refuses a mismatch with exit 4
-  ([how](README.md#the-standalone-harness)); no skill or job starts it yet.
+- **Deterministic.** The plugin has no `jig` command: `jig` is the standalone
+  harness's, one command-line parser over `install`, `uninstall`, `upgrade`,
+  `doctor`, `status`, `receipts`, `gc`, `budget` and the rest, which refuses a
+  malformed command line with exit 2. `jig install` records the signed set (harness program, release manifest,
+  trusted key, and for each agent tool its program and plugin tree) and, with
+  `--bun`, writes `~/.local/bin/jig`. The command runs a private launcher copy
+  under `~/.jig/harness/launcher/`: the closure of
+  `runtime/standalone-harness.ts`, which the harness carries inside it. At
+  every start the launcher checks the installation record, the signed manifest
+  and the program's bytes against each other and refuses a mismatch with exit
+  4 and how to reinstall ([how](README.md#the-standalone-harness)); it never
+  reads the plugin cache or a checkout. `jig upgrade` installs the signed
+  successor by the same verified, atomic path as `jig install`: the trusted
+  key comes from the record, the sequence must rise (or the release repeat as
+  a repair) and every plugin tree must equal the new manifest's, or the earlier
+  set stays in force. Each install and upgrade then refreshes the machine
+  files: the collection job, the `jig` command and the Codex turn-budget hook.
+  No timer upgrades anything. `jig doctor` checks the installed set, each
+  tool's program and plugin (including the copy the tool itself loads), Claude
+  Code's scoped installs, Bun, the `jig` command, the Codex hook, the collection job and the
+  repository's configuration fit, and names a fix for each failure; it changes
+  nothing.
 - **Reasoned.** None. A person installs, checks and upgrades; no session is
   involved.
-- **If it fails.** A command that cannot find the installed copy stops with a
-  message naming what to run, and `jig doctor` names the check that fails and its fix.
-  An installed copy that is refused fails the scheduled upgrade, and the fix is
-  what the refusal says: `jig upgrade`, or for a changed copy deleting it and
-  reinstalling the plugin through the agent tool. A person reads it.
-  A defect is a Jig change.
+- **If it fails.** A start whose installed set does not verify stops with exit
+  4, the reason and the reinstall instructions; the installed program's own
+  `doctor` names every check that fails and its fix. A person reads it. A defect is a Jig change.
 
 ### Resource collection (`jig gc`)
 
@@ -283,7 +243,7 @@ development and shipped as a version.
   [process identity](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
   (`shared/liveness.ts`): a collector removes the token when its record names
   this host and the host proves its process gone, and otherwise the refusal
-  names the creator and why it counts as gone, and `jig gc doctor` raises
+  names the creator and why it counts as gone, and `jig doctor gc` raises
   one host need for a person to inspect it.
 - **Reasoned.** None. Sessions only take part as owners: a scratch creator
   holds shared admission while it creates its folder (`shared/gc-lock.ts`).
@@ -318,15 +278,15 @@ its own records (ledger, lease, mailbox), described below.
 
 ### The drive: driver, locks, leases, ledger
 
-- **Deterministic.** `skills/drive-pr/scripts/drive.ts` is the loop
+- **Deterministic.** `harness:skills/drive-pr/drive.ts` is the loop
   control: it starts one pass per round, reads the result, and stops in
   exactly one [terminal state](skills/drive-pr/README.md#the-exit-states--what-you-do-now)
   with its exit code. Its machine state lives in one SQLite database per
   machine, `~/.local/state/jig/drive-pr/state.sqlite`
-  (`skills/drive-pr/scripts/lib/state/db.ts`, opened through
+  (`harness:skills/drive-pr/lib/state/db.ts`, opened through
   `shared/records/db.ts`), every row keyed by the clone: the verified head,
   parked and held items as one JSON document per pull request, the review
-  round record (`review_rounds`, `skills/drive-pr/scripts/lib/state/review-rounds.ts`),
+  round record (`review_rounds`, `harness:skills/drive-pr/lib/state/review-rounds.ts`),
   one row per head counted, which a hand-driven review loop counts into too,
   so the drive's rounds, its ledger and `current-round.ts` read one number, and
   the locks, [leases](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
@@ -347,27 +307,27 @@ its own records (ledger, lease, mailbox), described below.
   [takeover](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) (another
   driver claiming a drive whose driver has stopped answering) and stop, and its
   heartbeat every 3 minutes between them
-  (`skills/drive-pr/scripts/lib/state/ledger.ts`,
-  `skills/drive-pr/scripts/lib/state/ledger-forge.ts`); a ledger counts only
+  (`harness:skills/drive-pr/lib/state/ledger.ts`,
+  `harness:skills/drive-pr/lib/state/ledger-forge.ts`); a ledger counts only
   when the drive's own login or a verified repository writer wrote it.
   A takeover is a
   [forge claim](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
   read back and decided by `shared/records/forge-claims.ts`: per ledger
-  generation the earliest trusted claim wins, with the lease window the
+  generation the earliest trusted claim wins, with the [lease window](https://github.com/jig-harness/jig/blob/hub-1.0/GLOSSARY.md#lease-window) the
   winner's beat gives it as its lapse window. So is the merge-ready announcement
-  (`skills/drive-pr/scripts/announce-merge-ready.ts`, through
-  `skills/drive-pr/scripts/lib/announce.ts`): one per pull request and head,
+  (`harness:skills/drive-pr/announce-merge-ready.ts`, through
+  `harness:skills/drive-pr/lib/announce.ts`): one per pull request and head,
   posted only while the head's merge readiness holds, and of two the earlier
   stands and the later is withdrawn.
   A round's finish is one script,
-  `skills/drive-pr/scripts/finish-round.ts`, which sequences the CI hold,
-  the push (`skills/drive-pr/scripts/guarded-push.ts`, which re-checks the
+  `harness:skills/drive-pr/finish-round.ts`, which sequences the CI hold,
+  the push (`harness:skills/drive-pr/guarded-push.ts`, which re-checks the
   pull request is still open at the moment it pushes), the head-sync wait,
   and resolving each held thread. Refuses: a second drive of the same pull
   request from this clone (exit 11) or while the ledger names a running
   driver elsewhere (exit 13); a push while a thread on a touched file is not
   fully triaged (`finish-round.ts` exit 7); a post from a pass whose lease
-  was revoked (`skills/drive-pr/scripts/assert-post-allowed.ts`); a ledger
+  was revoked (`harness:skills/drive-pr/assert-post-allowed.ts`); a ledger
   version it cannot read (exit 1).
 - **Answers to parked decisions.** One parser reads whole-comment
   `approve` and `choose <option>` answers and their notes for re-arm. It uses each person's latest edit,
@@ -390,8 +350,8 @@ its own records (ledger, lease, mailbox), described below.
   ([drive-pr § Autonomy](skills/drive-pr/SKILL.md#autonomy-what-the-pass-decides-without-a-person)).
   It parks what only a person decides, and parks only under the registry's
   classes. It changes drive state only through
-  `skills/drive-pr/scripts/drive-state.ts`, behind its lease. The session
-  that arms a drive (`skills/drive-pr/scripts/arm-drive.ts`, from `do-item`
+  `harness:skills/drive-pr/drive-state.ts`, behind its lease. The session
+  that arms a drive (`harness:skills/drive-pr/arm-drive.ts`, from `do-item`
   or a person) decides when to start it.
 - **Boundary.** The drive never merges, approves or requests changes, and
   never resolves an accepted thread before its fix is verified on the
@@ -405,20 +365,21 @@ its own records (ledger, lease, mailbox), described below.
 - **Deterministic.** The
   [drive mailbox](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) is a
   pair of append-only files under `.context/drive-mailbox/`, written through
-  `skills/drive-pr/scripts/mailbox.ts`: any sender appends to the inbox, and
+  `harness:skills/drive-pr/mailbox.ts`: any sender appends to the inbox, and
   only the driver appends to the outbox. Its directives are enforced
   by scripts, not by the pass:
-  `hold-push` makes `skills/drive-pr/scripts/guarded-push.ts` refuse the push (exit 17, which a
-  later round recovers from), and `skills/drive-pr/scripts/push-hold-recheck.ts`,
+  `hold-push` makes `harness:skills/drive-pr/guarded-push.ts` refuse the push (exit 17, which a
+  later round recovers from), and `harness:skills/drive-pr/push-hold-recheck.ts`,
   where the repository runs it last in its pre-push hook, catches a hold
-  sent while that hook runs; `pause` holds the driver at its next check,
+  sent while that hook runs and re-proves the destination still unmanaged;
+  `pause` holds the driver at its next check,
   and ends it with exit 19 after `DRIVE_PR_PAUSE_MAX_SEC` (30 minutes by
   default); `stop` ends it at the next round boundary with exit 18. A `stop`
   may name a driver generation, the number each driver draws at its start,
-  prints and carries in its lock's claim (`skills/drive-pr/scripts/lib/state/mailbox-stop.ts`):
+  prints and carries in its lock's claim (`harness:skills/drive-pr/lib/state/mailbox-stop.ts`):
   it ends that driver alone, and a later driver ignores it; a `stop` naming
   none ends every later driver in the tree until `resume --target stop`.
-  `skills/drive-pr/scripts/drives.ts --stop` is a send of the same directive,
+  `harness:skills/drive-pr/drives.ts --stop` is a send of the same directive,
   addressed to the live driver's generation and marked `now`: the driver
   reads its mailbox for it every quarter second and cancels its active pass
   at once. The driver appends an `ack` of each directive it acted on to the
@@ -427,7 +388,7 @@ its own records (ledger, lease, mailbox), described below.
   [CI hold](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) is a label
   (`ci.hold_label`) the drive puts on the pull request between rounds so
   the repository's workflows skip their expensive jobs;
-  `skills/drive-pr/scripts/ci-hold.ts` adds and removes it, using the
+  `harness:skills/drive-pr/ci-hold.ts` adds and removes it, using the
   label's own timeline event as the proof that the drive, not someone
   else, made the change it undoes.
 - **Reasoned.** The session that armed a drive, or a person, sends a
@@ -444,7 +405,7 @@ its own records (ledger, lease, mailbox), described below.
 ### Review threads and the arbiter
 
 - **Deterministic.** The thread scripts in
-  `skills/resolve-review-comments/scripts/`: `list-unresolved-threads.ts`
+  `harness:skills/resolve-review-comments/`: `list-unresolved-threads.ts`
   reads them; `reply-to-thread.ts` posts a reply in the thread and refuses
   one that does not open with an outcome word, except under
   `--no-outcome`; `resolve-thread.ts` resolves a thread by its id;
@@ -462,12 +423,12 @@ its own records (ledger, lease, mailbox), described below.
   has verified write access or stronger on the repository
   (`shared/trusted-authors.ts`).
 - **If it fails.** The pass sees the script's non-zero exit and stops or
-  parks; `skills/drive-pr/scripts/drive.ts` reads the round's outcome. The next pass, or a person on
+  parks; `harness:skills/drive-pr/drive.ts` reads the round's outcome. The next pass, or a person on
   a park, carries it on.
 
 ### Review and lenses
 
-- **Deterministic.** `skills/review/scripts/`: `review.ts` sets up the
+- **Deterministic.** `harness:skills/review/`: `review.ts` sets up the
   review from the base branch's snapshot, so the change under review cannot
   rewrite the policy it is judged by; `effective-diff.ts` reads the diff
   with every git setting that could hide an edit fixed on the command line;
@@ -487,21 +448,21 @@ its own records (ledger, lease, mailbox), described below.
 ### The tracker and the forge
 
 - **Deterministic.** Almost every skill reaches the issue tracker through
-  `skills/do-item/scripts/tracker.ts` and the
+  `do-item tracker` and the
   [tracker interface](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
   behind it (`shared/tracker/`, with adapters for GitHub
-  Issues, Linear and Jira); `skills/do-item/scripts/get_issue.ts` and
-  `skills/do-item/scripts/list_comments.ts` read through the same interface.
+  Issues, Linear and Jira); `do-item get_issue` and
+  `do-item list_comments` read through the same interface.
   The forge is GitHub, reached through the signed-in `gh` client: each drive
   call goes through `ghCall` with a deadline
-  (`shared/drive/proc.ts`). Refuses: `get_issue.ts` exits 2 when the
-  tracker cannot be reached; `list_comments.ts` never prints a partial list.
+  (`shared/drive/proc.ts`). Refuses: `do-item get_issue` exits 2 when the
+  tracker cannot be reached; `do-item list_comments` never prints a partial list.
 - **Reasoned.** `file-issue`, `do-item`, `work-batch`, the deferral step and
   `reflect` decide what to file, label or comment; the scripts write it.
   `file-issue` checks labels against the repository's taxonomy
-  (`skills/file-issue/scripts/validate-labels.ts`) and asks a person first
+  (`harness:skills/file-issue/validate-labels.ts`) and asks a person first
   unless the autonomy level says otherwise
-  (`skills/file-issue/scripts/confirm-step.ts`).
+  (`harness:skills/file-issue/confirm-step.ts`).
   Every transport and every `ghCall` reports a failed call as one of the
   closed [failure classes](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
   (`shared/outbound/failure.ts`, the `gh` runs read once in
@@ -514,14 +475,14 @@ its own records (ledger, lease, mailbox), described below.
   call fails as `unauthorized` with "no Linear key configured" before it
   leaves, and the cost ledger keeps such calls under no credential, with no
   requests (`shared/outbound/missing-credential.ts`).
-- **If it fails.** The calling session sees exit 1 or 2, or `tracker.ts`'s
+- **If it fails.** The calling session sees exit 1 or 2, or `do-item tracker`'s
   exit for the failure class (5 to 11), and stops. `jig budget` and `jig doctor`
   name a missing key with its callers. A person fixes
   credentials or configuration; a missing adapter is a Jig change.
 
 ### Pickup: claim, routing, pull-request plan, intent chain
 
-- **Deterministic.** `skills/do-item/scripts/tracker.ts claim` starts an
+- **Deterministic.** `do-item tracker claim` starts an
   issue for the tracker identity: it refuses an item already in progress or
   assigned to someone else (exit 3) and, after writing, stands down when a
   re-read finds another assignee, no longer finds this identity assigned,
@@ -540,16 +501,16 @@ its own records (ledger, lease, mailbox), described below.
   the item. Two read-backs that each lag past the other's post can still
   both win.
   `work-batch` claims each issue of its
-  batch with the same command. `skills/do-item/scripts/determine_route.ts`
+  batch with the same command. `do-item determine_route`
   derives the implementer's agent, complexity tier, model and effort from
   the item's type, size and labels and the repository's `routing` rules,
   with the rule behind each
-  part. `skills/do-item/scripts/pr-plan.ts` applies the repository's
+  part. `do-item pr-plan` applies the repository's
   pull-request policy: the branch name, the base, the draft or ready state,
-  the size budget. `skills/do-item/scripts/intent-chain.ts` writes the item's
+  the size budget. `do-item intent-chain` writes the item's
   [intent chain](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
   under `.context/intent-chain/`, and
-  `skills/drive-pr/scripts/capture-intent-chain.ts` pins it to the pull
+  `harness:skills/drive-pr/capture-intent-chain.ts` pins it to the pull
   request once, when the drive is armed.
 - **Reasoned.** The `do-item` session reads the item, decides what to build,
   writes the change through its implementer, and reviews it. It follows the
@@ -559,11 +520,11 @@ its own records (ledger, lease, mailbox), described below.
 
 ### Conflicts and CI repair
 
-- **Deterministic.** `skills/resolve-conflicts/scripts/check-resolution.ts`
+- **Deterministic.** `harness:skills/resolve-conflicts/check-resolution.ts`
   fails a resolution while a path is unmerged or conflict markers remain;
-  `skills/resolve-conflicts/scripts/conflict-map.ts` names each side;
-  `skills/resolve-conflicts/scripts/record.ts` records the decisions.
-  `skills/fix-ci/scripts/parse-ci-log.ts` fetches a failed run's log, and a
+  `harness:skills/resolve-conflicts/conflict-map.ts` names each side;
+  `harness:skills/resolve-conflicts/record.ts` records the decisions.
+  `harness:skills/fix-ci/parse-ci-log.ts` fetches a failed run's log, and a
   failing commit status's through the repository's `ci.log_command`, and
   sorts their errors in the order to fix them. `shared/ci-infra.ts` reads the
   same log for a failure of the infrastructure rather than the code (a lost
@@ -583,12 +544,12 @@ its own records (ledger, lease, mailbox), described below.
   pull request adds a
   [change note](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) and
   never edits the changelog or the version; the check
-  (`skills/changelog/scripts/check.ts`) refuses a branch that adds to the
+  (`harness:skills/changelog/check.ts`) refuses a branch that adds to the
   changelog's open section or moves the version, and reads its settings from
   the base branch, so a branch cannot switch it off. After the merge, the
-  release step (`skills/changelog/scripts/release.ts`, run by the skill's
+  release step (`harness:skills/changelog/release.ts`, run by the skill's
   action in CI) writes the notes in, moves the version and deletes the
-  notes; `skills/changelog/scripts/tag.ts` plans the tags, which are created
+  notes; `harness:skills/changelog/tag.ts` plans the tags, which are created
   once the release commit's checks pass. In Jig, the release workflow's
   `push` job mints the App token and pushes the release commit, and its
   `tag-push` job mints a token to create the tags: `main`'s ruleset lets
@@ -601,15 +562,15 @@ its own records (ledger, lease, mailbox), described below.
 - **If it fails.** The changelog check fails the branch, and the session
   that wrote the note fixes it. A failed release run is seen by the
   follow-up pass (in Jig, its tagging arm reads
-  `skills/changelog/scripts/status.ts`), which reports it owed; a person
+  `harness:skills/changelog/status.ts`), which reports it owed; a person
   reruns or repairs it.
 
 ### Hooks
 
 - **Deterministic.** The plugin registers an
   [agent-runtime hook](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
-  (`hooks/hooks.json` for Claude Code; for Codex, an entry `jig upgrade`
-  writes into the Codex home): the turn-budget guard
+  (`hooks/hooks.json` for Claude Code; for Codex, an entry the harness's
+  `jig install` writes into the Codex home): the turn-budget guard
   (`hooks/turn-budget-guard.ts`),
   which counts turns before every tool call. It asks Claude Code to wrap up
   near its cap and reports the count for information on Codex. OpenCode
@@ -624,12 +585,12 @@ its own records (ledger, lease, mailbox), described below.
 
 ### The audit: probes and judgement
 
-- **Deterministic.** `skills/audit/scripts/score.ts` tests every criterion
+- **Deterministic.** `harness:skills/audit/score.ts` tests every criterion
   that has a probe against the tracked files and scores one whose
-  precondition is missing `absent`; `skills/audit/scripts/config-fit.ts`
+  precondition is missing `absent`; `harness:skills/audit/config-fit.ts`
   checks the repository's configuration against the schema and the
-  repository; `skills/audit/scripts/record.ts check` refuses a record with a
-  criterion unscored or without evidence; `skills/audit/scripts/report.ts`
+  repository; `harness:skills/audit/record.ts check` refuses a record with a
+  criterion unscored or without evidence; `harness:skills/audit/report.ts`
   renders the audit sheet. In Jig, a gate holds Jig's own record and
   configuration to the audit skill (`scripts/check-audit-fit.ts`).
 - **Reasoned.** The audit session scores every criterion no probe decides,
@@ -640,13 +601,13 @@ its own records (ledger, lease, mailbox), described below.
 
 ### Decisions, documents and reflection
 
-- **Deterministic.** `skills/decide/scripts/resolve-precedent.ts` searches
+- **Deterministic.** `harness:skills/decide/resolve-precedent.ts` searches
   the repository's decision records and settled policy before any ruling;
-  `skills/adr/scripts/validate-rules.ts` checks the rules derived from
-  decision records; the `docs` skill's gates (`skills/docs/scripts/`) check
+  `harness:skills/adr/validate-rules.ts` checks the rules derived from
+  decision records; the `docs` skill's gates (`harness:skills/docs/`) check
   frontmatter, the generated index, dates and review scars;
-  `skills/reflect/scripts/reflect.ts` and
-  `skills/review-reflections/scripts/review.ts` read and write the
+  `harness:skills/reflect/reflect.ts` and
+  `harness:skills/review-reflections/review.ts` read and write the
   reflection store.
 - **Reasoned.** `/jig:decide` rules or escalates; `/jig:adr` writes the
   record; `/jig:reflect` names each finding's class;
@@ -679,14 +640,14 @@ and fixes its call. What the script settles, and what the model decides:
 
 | Skill | Its scripts settle | The model decides |
 |-------|--------------------|-------------------|
-| [code-stats](skills/code-stats/README.md) | everything: `skills/code-stats/scripts/code-stats.ts` classifies every tracked file and counts its lines | nothing; a session only runs it and reads the result |
-| [descar](skills/descar/SKILL.md) | which subtrees to work first (`corpus-order.ts`), which lines read like history (`reading-list.ts`, a reading list, not a verdict), and which documents other open pull requests change (`open-pr-docs.ts`), all in `skills/descar/scripts/` | what to remove or rewrite in each document |
-| [explain](skills/explain/SKILL.md) | the sheet's rendering (`skills/explain/scripts/explainer-sheet/`) | what the explanation says and which sources it cites |
-| [red-team](skills/red-team/README.md) | the plan of personas, a fresh agent process per persona where the runtime has no subagents, checking what each reported, and the one report (`skills/red-team/scripts/red-team.ts`) | each persona's reading and findings |
-| [plan-epic](skills/plan-epic/README.md) | the read of the epic and its relations to the end, the lint, the priorities from one rule, the changeset and its approval digest, the writes in a fixed order with each target read again before it is written, and the rendered section (`skills/plan-epic/scripts/`) | which children are obsolete or duplicates, which order between two children is real, the lanes and the one-line intent, and showing the rows that need approval to a person |
-| [accept-epic](skills/accept-epic/README.md) | the read of the epic and every child to the end (a partial list is refused), the census, the child watermark, the description hash, the fetched integration commit, the status-page entries an epic names and whether they are still on that commit, the operator checks it owes, refusing a verdict those facts contradict or a reviewed snapshot that went stale, and the verdict comment with its `epic-acceptance-meta` envelope and last-line marker (`skills/accept-epic/scripts/`); the closure a person confirms afterwards, re-read and bound to the confirmation (`skills/do-item/scripts/epic-sweep.ts --close-accepted`, `--settle-followups`) | whether each acceptance criterion is met by what merged, which leftovers are follow-ups rather than missing scope, the verdict, and the gap sub-issues a rejection proposes for a person to approve |
-| [work-batch](skills/work-batch/README.md) | the proposed batch: solo-only issues and issues another person holds left out, the point budget filled in rank order (`skills/work-batch/scripts/candidates.ts`); each issue's claim (`skills/do-item/scripts/tracker.ts claim`) | whether the issues form one coherent change, and the change itself |
-| [design-brief-builder](skills/design-brief-builder/SKILL.md) | the returned bundle's landing and its browser check (`skills/design-brief-builder/scripts/handback.ts`, `browser.ts`) | the brief, and how the returned design is merged against the repository's fixes |
+| [code-stats](skills/code-stats/README.md) | everything: `harness:skills/code-stats/code-stats.ts` classifies every tracked file and counts its lines | nothing; a session only runs it and reads the result |
+| [descar](skills/descar/SKILL.md) | which subtrees to work first (`corpus-order.ts`), which lines read like history (`reading-list.ts`, a reading list, not a verdict), and which documents other open pull requests change (`open-pr-docs.ts`), all in `harness:skills/descar/` | what to remove or rewrite in each document |
+| [explain](skills/explain/SKILL.md) | the sheet's rendering (`harness:skills/explain/explainer-sheet/`) | what the explanation says and which sources it cites |
+| [red-team](skills/red-team/README.md) | the plan of personas, a fresh agent process per persona where the runtime has no subagents, checking what each reported, and the one report (`harness:skills/red-team/red-team.ts`) | each persona's reading and findings |
+| [plan-epic](skills/plan-epic/README.md) | the read of the epic and its relations to the end, the lint, the priorities from one rule, the changeset and its approval digest, the writes in a fixed order with each target read again before it is written, and the rendered section (`harness:skills/plan-epic/`) | which children are obsolete or duplicates, which order between two children is real, the lanes and the one-line intent, and showing the rows that need approval to a person |
+| [accept-epic](skills/accept-epic/README.md) | the read of the epic and every child to the end (a partial list is refused), the census, the child watermark, the description hash, the fetched integration commit, the status-page entries an epic names and whether they are still on that commit, the operator checks it owes, refusing a verdict those facts contradict or a reviewed snapshot that went stale, and the verdict comment with its `epic-acceptance-meta` envelope and last-line marker (`harness:skills/accept-epic/`); the closure a person confirms afterwards, re-read and bound to the confirmation (`harness:skills/do-item/epic-sweep.ts --close-accepted`, `--settle-followups`) | whether each acceptance criterion is met by what merged, which leftovers are follow-ups rather than missing scope, the verdict, and the gap sub-issues a rejection proposes for a person to approve |
+| [work-batch](skills/work-batch/README.md) | the proposed batch: solo-only issues and issues another person holds left out, the point budget filled in rank order (`harness:skills/work-batch/candidates.ts`); each issue's claim (`harness:skills/do-item/tracker.ts claim`) | whether the issues form one coherent change, and the change itself |
+| [design-brief-builder](skills/design-brief-builder/SKILL.md) | the returned bundle's landing and its browser check (`harness:skills/design-brief-builder/handback.ts`, `browser.ts`) | the brief, and how the returned design is merged against the repository's fixes |
 | [github-actions](skills/github-actions/SKILL.md), [programmatic-execution](skills/programmatic-execution/SKILL.md), [promote-memory](skills/promote-memory/SKILL.md) | none: they have no scripts of their own | all of it: the workflow review, the analysis script it writes, the lesson promoted |
 
 ## Where the boundary rests on instructions
@@ -722,8 +683,8 @@ stops a model. A team that runs passes unattended should know which:
   This rule covers shared forge claims, drive ledgers, finding and park
   answers, and a pickup's reuse of Scout Findings comments
   (`shared/trusted-authors.ts`, `shared/records/forge-claims.ts`,
-  `skills/drive-pr/scripts/lib/state/ledger.ts`,
-  `skills/do-item/scripts/select_scout_finding.ts`). Linear and Jira keep
+  `harness:skills/drive-pr/lib/state/ledger.ts`,
+  `do-item select_scout_finding`). Linear and Jira keep
   their workspace membership rule for Scout Findings. A pass using the same
   credential as a person, or holding the person's tracker credential, can still
   post a comment those scripts would trust. Only the instructions prohibit those actions.
@@ -741,7 +702,7 @@ stops a model. A team that runs passes unattended should know which:
 - **Closing an epic on its verdict.** `/jig:accept-epic` posts a verdict
   and never closes the epic, moves a tail or files an issue; a person
   confirms closure with a reply whose last line binds the scope input, the
-  verdict comment and what the closure moves, and `epic-sweep.ts
+  verdict comment and what the closure moves, and `do-item epic-sweep
   --close-accepted` closes only a clean `ACCEPT` re-read from the tracker and
   the integration branch (`--settle-followups` settles an
   `ACCEPT-WITH-FOLLOWUPS` and never closes). Where an unattended pass shares
@@ -752,7 +713,7 @@ stops a model. A team that runs passes unattended should know which:
   cannot create.
 - **Resolving a thread (direct mutation outside the hook and push verification
   are accepted risks).**
-  `skills/resolve-review-comments/scripts/resolve-thread.ts` refuses resolution
+  `shared/review-threads/resolve-thread.ts` refuses resolution
   without a reply from the resolving login after the last substantive reviewer
   comment (and when the owning pull request is closed, merged or unreadable).
   The drive's canonical transparent bot follow-up after that reply requires no
@@ -825,7 +786,7 @@ stops a model. A team that runs passes unattended should know which:
   against remotes the invocation may override. Installing the shims is
   load-bearing: when they cannot be installed, the driver refuses to spawn
   the pass rather than run it with the boundary silently disarmed. The
-  guarded push (`skills/drive-pr/scripts/guarded-push.ts`) owns its own Git
+  guarded push (`harness:skills/drive-pr/guarded-push.ts`) owns its own Git
   subprocess — invoking the real binary by absolute path
   (`realBinaryForAuthorizedCall`), so that one call bypasses the shims
   while each child it launches keeps the shimmed `PATH` — and arms the
@@ -904,18 +865,7 @@ stops a model. A team that runs passes unattended should know which:
   the new public commit is visible in the diff. A false advance can skip
   content updates, which a later update review or a reader of the site can
   spot. Jig accepts that risk.
-- **The installed copy.** The launcher refuses a plugin copy that does not
-  match a release (`runtime/launcher.ts`, `runtime/released-copy.ts`), which
-  holds against an edit to the copy alone. The marketplace clone it checks
-  against, the launcher's own copy, the job's definition and the `git` found
-  on the job's `PATH` are all under the same user's control, so a session that
-  changes those as well gets past the check; this is an accepted risk. A copy
-  whose marketplace moved past it without the plugin following (Claude Code's
-  clone is shallow) is refused as `no-release-record` until `jig upgrade` or
-  the agent tool's own update brings the two together again; the job's own
-  scheduled upgrade cannot repair it, because the check runs first. The check
-  runs once per launch and does not lock the copy: an edit made between the
-  hashing and Bun opening the files reaches that run, as does one made while
-  the job runs, since a job reads files from the copy after it starts (modules
-  it loads later, the skill scripts a tick starts). Only the next launch
-  refuses the copy. The `jig` command a person runs is not checked.
+- **The installed copy.** The standalone launcher verifies the signed
+  manifest, program and installation record on each start. Agents and the
+  launcher run as the same user, who also owns the local files and settings.
+  See [the installation checks](RECORDS.md#the-standalone-harness-installation).

@@ -88,42 +88,52 @@ areas:
     category: skill
     paths:
       - "plugin/skills/drive-pr/**"
+      - "packages/harness/src/skills/drive-pr/**"
+      - "tools/drive-pr/**"
       - "plugin/shared/drive/**"
+      - "packages/harness/src/shared/drive/**"
       - "tools/protocol/drive-exit-gate.ts"
       - "tools/protocol/chapters/drive-exits.ts"
     workspace: []
-    # Its scripts import the plugin's shared code and spawn the other two
-    # skills' scripts, and its tests run with the shared test preloads and
+    # Its scripts, which the standalone harness holds, import the plugin's
+    # shared code and run the other two skills' scripts, and its tests run with the shared test preloads and
     # the toolchain.
     impliedBy: [resolve-review-comments, do-item, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/drive-pr/"
+      ownTests: "bun run test ./tools/drive-pr/"
       separateSuite: true
       narrowReach: true
 
   resolve-review-comments:
     title: "resolve-review-comments skill"
     category: skill
-    paths: ["plugin/skills/resolve-review-comments/**", "plugin/shared/review-threads/**"]
+    paths: ["plugin/skills/resolve-review-comments/**", "packages/harness/src/skills/resolve-review-comments/**", "tools/packages/harness/resolve-review-comments/**", "packages/harness/src/shared/review-threads/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/resolve-review-comments/ ./plugin/shared/__tests__/"
+      ownTests: "bun run test ./tools/packages/harness/resolve-review-comments/ ./plugin/shared/__tests__/"
 
   do-item:
     title: "do-item skill"
     category: skill
-    paths: ["plugin/skills/do-item/**", "plugin/shared/pickup/**"]
+    paths:
+      [
+        "plugin/skills/do-item/**",
+        "packages/harness/src/skills/do-item/**",
+        "tools/packages/harness/do-item/**",
+        "plugin/shared/pickup/**",
+        "packages/harness/src/shared/pickup/**",
+      ]
     workspace: []
     impliedBy: [resolve-review-comments, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/do-item/ ./plugin/shared/__tests__/"
+      ownTests: "bun run test ./tools/packages/harness/do-item/ ./plugin/shared/__tests__/"
 
   # The plugin areas below add no CI job of their own: `website` and
   # `drive-pr` select one, as do `packages` and `formal` further down. No
@@ -131,8 +141,7 @@ areas:
   # gate set's test legs. Each lists the areas whose changes should also run
   # its own tests; a test that imports a changed file runs whether listed or
   # not (scripts/test-reach.ts). Top-level plugin code with no narrower area
-  # (such as `plugin/jig.ts`) is reached through `plugin` alone and falls
-  # back to the deepest profile.
+  # is reached through `plugin` alone and falls back to the deepest profile.
   gc:
     title: "Resource garbage collection (jig gc)"
     category: skill
@@ -158,18 +167,18 @@ areas:
   tracker:
     title: "The tracker interface and its adapters"
     category: library
-    paths: ["plugin/shared/tracker/**"]
+    paths: ["plugin/shared/tracker/**", "packages/harness/src/shared/tracker/**"]
     workspace: []
     impliedBy: [drive-pr, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/do-item/ ./plugin/shared/__tests__/"
+      ownTests: "bun run test ./tools/packages/harness/do-item/ ./plugin/shared/__tests__/"
 
   audit:
     title: "audit skill"
     category: skill
-    paths: ["plugin/skills/audit/**"]
+    paths: ["plugin/skills/audit/**", "packages/harness/src/skills/audit/**", "tools/packages/harness/audit/**"]
     workspace: []
     impliedBy:
       - decide
@@ -190,117 +199,117 @@ areas:
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/audit/ ./plugin/shared/__tests__/"
+      ownTests: "bun run test ./tools/packages/harness/audit/ ./plugin/shared/__tests__/"
 
   changelog:
     title: "changelog skill and releases"
     category: skill
-    paths: ["plugin/skills/changelog/**", "plugin/shared/changelog/**"]
+    paths: ["plugin/skills/changelog/**", "packages/harness/src/skills/changelog/**", "tools/packages/harness/changelog/**", "plugin/shared/changelog/**", "packages/harness/src/shared/changelog/**"]
     workspace: []
     impliedBy: [drive-pr, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/changelog/ ./plugin/shared/__tests__/"
+      ownTests: "bun run test ./tools/packages/harness/changelog/ ./plugin/shared/__tests__/"
 
   code-stats:
     title: "code-stats skill"
     category: skill
-    paths: ["plugin/skills/code-stats/**"]
+    paths: ["plugin/skills/code-stats/**", "packages/harness/src/skills/code-stats/**", "tools/packages/harness/code-stats/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/code-stats/ ./plugin/shared/__tests__/"
+      ownTests: "bun run test ./tools/packages/harness/code-stats/ ./plugin/shared/__tests__/"
 
   decide:
     title: "decide skill and its sheet"
     category: skill
-    paths: ["plugin/skills/decide/**"]
+    paths: ["plugin/skills/decide/**", "packages/harness/src/skills/decide/**", "tools/packages/harness/decide/**"]
     workspace: []
     impliedBy: [do-item, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/decide/ ./plugin/shared/__tests__/"
+      ownTests: "bun run test ./tools/packages/harness/decide/ ./plugin/shared/__tests__/"
 
   explain:
     title: "explain skill"
     category: skill
-    paths: ["plugin/skills/explain/**"]
+    paths: ["plugin/skills/explain/**", "packages/harness/src/skills/explain/**", "tools/packages/harness/explain/**"]
     workspace: []
     impliedBy: [decide, do-item, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/explain/ ./plugin/shared/__tests__/"
+      ownTests: "bun run test ./tools/packages/harness/explain/ ./plugin/shared/__tests__/"
 
   file-issue:
     title: "file-issue skill"
     category: skill
-    paths: ["plugin/skills/file-issue/**", "plugin/shared/taxonomy/**"]
+    paths: ["plugin/skills/file-issue/**", "packages/harness/src/skills/file-issue/**", "tools/packages/harness/file-issue/**", "plugin/shared/taxonomy/**", "packages/harness/src/shared/taxonomy/**"]
     workspace: []
     impliedBy: [do-item, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/file-issue/ ./plugin/shared/__tests__/"
+      ownTests: "bun run test ./tools/packages/harness/file-issue/ ./plugin/shared/__tests__/"
 
   reflect:
     title: "reflect and review-reflections skills"
     category: skill
-    paths: ["plugin/skills/reflect/**", "plugin/shared/reflection/**", "plugin/skills/review-reflections/**"]
+    paths: ["plugin/skills/reflect/**", "packages/harness/src/skills/reflect/**", "tools/packages/harness/reflect/**", "plugin/shared/reflection/**", "packages/harness/src/shared/reflection/**", "plugin/skills/review-reflections/**", "packages/harness/src/skills/review-reflections/**", "tools/packages/harness/review-reflections/**"]
     workspace: []
     impliedBy: [do-item, resolve-conflicts, drive-pr, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/reflect/ ./plugin/skills/review-reflections/ ./plugin/shared/__tests__/"
+      ownTests: "bun run test ./tools/packages/harness/reflect/ ./tools/packages/harness/review-reflections/ ./plugin/shared/__tests__/"
 
   resolve-conflicts:
     title: "resolve-conflicts skill"
     category: skill
-    paths: ["plugin/skills/resolve-conflicts/**", "plugin/shared/conflicts/**"]
+    paths: ["plugin/skills/resolve-conflicts/**", "packages/harness/src/skills/resolve-conflicts/**", "packages/harness/src/shared/conflicts/**", "tools/packages/harness/resolve-conflicts/**"]
     workspace: []
     impliedBy: [drive-pr, do-item, changelog, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/resolve-conflicts/ ./plugin/shared/__tests__/"
+      ownTests: "bun run test ./tools/packages/harness/resolve-conflicts/ ./plugin/shared/__tests__/"
 
   review:
     title: "review skill and its lenses"
     category: skill
-    paths: ["plugin/skills/review/**", "plugin/shared/review-lenses/**"]
+    paths: ["plugin/skills/review/**", "packages/harness/src/skills/review/**", "tools/packages/harness/review/**", "plugin/shared/review-lenses/**", "packages/harness/src/shared/review-lenses/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/review/ ./plugin/shared/__tests__/"
+      ownTests: "bun run test ./tools/packages/harness/review/ ./plugin/shared/__tests__/"
 
   work-batch:
     title: "work-batch skill"
     category: skill
-    paths: ["plugin/skills/work-batch/**"]
+    paths: ["plugin/skills/work-batch/**", "packages/harness/src/skills/work-batch/**", "tools/packages/harness/work-batch/**"]
     workspace: []
     impliedBy: [do-item, drive-pr, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/work-batch/ ./plugin/shared/__tests__/"
+      ownTests: "bun run test ./tools/packages/harness/work-batch/ ./plugin/shared/__tests__/"
 
   runtime:
-    title: "The jig command lifecycle runtime"
+    title: "The plugin launcher runtime"
     category: library
-    paths: ["plugin/runtime/**"]
+    paths: ["plugin/runtime/**", "packages/harness/src/plugin-tools/**", "tools/packages/harness/plugin-tools/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/runtime/"
+      ownTests: "bun run test ./plugin/runtime/ ./tools/packages/harness/plugin-tools/ ./tools/plugin/"
 
   hooks:
     title: "Plugin lifecycle hooks"
@@ -316,145 +325,167 @@ areas:
   plan-epic:
     title: "plan-epic skill"
     category: skill
-    paths: ["plugin/skills/plan-epic/**"]
+    paths: ["plugin/skills/plan-epic/**", "packages/harness/src/skills/plan-epic/**", "tools/packages/harness/plan-epic/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/plan-epic/"
+      ownTests: "bun run test ./tools/packages/harness/plan-epic/"
 
   accept-epic:
     title: "accept-epic skill"
     category: skill
-    paths: ["plugin/skills/accept-epic/**"]
+    paths: ["plugin/skills/accept-epic/**", "packages/harness/src/skills/accept-epic/**", "tools/packages/harness/accept-epic/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/accept-epic/"
+      ownTests: "bun run test ./tools/packages/harness/accept-epic/"
 
   docs-skill:
     title: "docs skill"
     category: skill
-    paths: ["plugin/skills/docs/**"]
+    paths: ["plugin/skills/docs/**", "packages/harness/src/skills/docs/**", "tools/packages/harness/docs/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/docs/"
+      ownTests: "bun run test ./tools/packages/harness/docs/"
+    generated:
+      - outputs:
+          - "tools/packages/harness/docs/fixtures/index/docs/INDEX.md"
+          - "tools/packages/harness/docs/fixtures/index/docs/.orphans.md"
+        source:
+          - "packages/harness/src/skills/docs/index/generate-index.ts"
+          - "tools/packages/harness/docs/fixtures/index/docs/**/*.md"
+          - ".config/jig.yaml"
+        command: "bun exec \"DOCS_DIR=tools/packages/harness/docs/fixtures/index/docs bun packages/harness/src/skills/docs/index/generate-index.ts\""
+        check: "bun exec \"DOCS_DIR=tools/packages/harness/docs/fixtures/index/docs bun packages/harness/src/skills/docs/index/generate-index.ts --check\""
+        parallel: true
+        notes: >-
+          The docs skill's index generator over its test fixture. One
+          generator writes both (Bun's shell sets the variable on every
+          operating system); the orphan report's date is sticky, so it changes
+          only when the report's content does.
 
   followup:
     title: "followup skill"
     category: skill
-    paths: ["plugin/skills/followup/**", "plugin/shared/followup/**"]
+    paths:
+      [
+        "plugin/skills/followup/**",
+        "packages/harness/src/skills/followup/**",
+        "tools/packages/harness/followup/**",
+        "packages/harness/src/shared/followup/**",
+      ]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/followup/"
+      ownTests: "bun run test ./tools/packages/harness/followup/"
 
   change-areas:
     title: "change-areas skill"
     category: skill
-    paths: ["plugin/skills/change-areas/**", "plugin/shared/change-areas/**"]
+    paths: ["plugin/skills/change-areas/**", "packages/harness/src/skills/change-areas/**", "tools/packages/harness/change-areas/**", "plugin/shared/change-areas/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/change-areas/"
+      ownTests: "bun run test ./tools/packages/harness/change-areas/"
 
   fix-ci:
     title: "fix-ci skill"
     category: skill
-    paths: ["plugin/skills/fix-ci/**"]
+    paths: ["plugin/skills/fix-ci/**", "packages/harness/src/skills/fix-ci/**", "tools/packages/harness/fix-ci/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/fix-ci/"
+      ownTests: "bun run test ./tools/packages/harness/fix-ci/"
 
   red-team:
     title: "red-team skill"
     category: skill
-    paths: ["plugin/skills/red-team/**"]
+    paths: ["plugin/skills/red-team/**", "packages/harness/src/skills/red-team/**", "tools/packages/harness/red-team/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/red-team/"
+      ownTests: "bun run test ./tools/packages/harness/red-team/"
 
   design-brief-builder:
     title: "design-brief-builder skill"
     category: skill
-    paths: ["plugin/skills/design-brief-builder/**"]
+    paths: ["plugin/skills/design-brief-builder/**", "packages/harness/src/skills/design-brief-builder/**", "tools/packages/harness/design-brief-builder/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/design-brief-builder/"
+      ownTests: "bun run test ./tools/packages/harness/design-brief-builder/"
 
   descar:
     title: "descar skill"
     category: skill
-    paths: ["plugin/skills/descar/**"]
+    paths: ["plugin/skills/descar/**", "packages/harness/src/skills/descar/**", "tools/packages/harness/descar/**"]
     workspace: []
     impliedBy: [shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/descar/"
+      ownTests: "bun run test ./tools/packages/harness/descar/"
 
   orchestrate:
     title: "orchestrate skill"
     category: skill
-    paths: ["plugin/skills/orchestrate/**"]
+    paths: ["plugin/skills/orchestrate/**", "packages/harness/src/skills/orchestrate/**", "tools/packages/harness/orchestrate/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/orchestrate/"
+      ownTests: "bun run test ./tools/packages/harness/orchestrate/"
 
   priorities:
     title: "priorities skill"
     category: skill
-    paths: ["plugin/skills/priorities/**"]
+    paths: ["plugin/skills/priorities/**", "packages/harness/src/skills/priorities/**", "tools/packages/harness/priorities/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/priorities/"
+      ownTests: "bun run test ./tools/packages/harness/priorities/"
 
   adr:
     title: "adr skill"
     category: skill
-    paths: ["plugin/skills/adr/**"]
+    paths: ["plugin/skills/adr/**", "packages/harness/src/skills/adr/**", "tools/packages/harness/adr/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/adr/"
+      ownTests: "bun run test ./tools/packages/harness/adr/"
 
   jig:
     title: "jig router skill"
     category: skill
-    paths: ["plugin/skills/jig/**"]
+    paths: ["plugin/skills/jig/**", "packages/harness/src/skills/jig/**", "tools/packages/harness/jig/**"]
     workspace: []
     impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/jig/"
+      ownTests: "bun run test ./tools/packages/harness/jig/"
 
   modules:
     title: "The practice modules: reference, templates and module pages"
@@ -481,13 +512,13 @@ areas:
           - "CHANGELOG.md"
           - ".config/jig.yaml"
           - "plugin/shared/changelog/consumer-actions.ts"
-          - "plugin/skills/changelog/scripts/consumer-actions-record.ts"
+          - "packages/harness/src/skills/changelog/consumer-actions-record.ts"
           - "plugin/shared/changelog/markdown-blocks.ts"
           - "plugin/shared/changelog/formats.ts"
           - "plugin/shared/changelog/config.ts"
           - "plugin/.claude-plugin/plugin.json"
-        command: "bun plugin/skills/changelog/scripts/consumer-actions-record.ts --write"
-        check: "bun plugin/skills/changelog/scripts/consumer-actions-record.ts --check"
+        command: "bun packages/harness/src/skills/changelog/consumer-actions-record.ts --write"
+        check: "bun packages/harness/src/skills/changelog/consumer-actions-record.ts --check"
         parallel: true
         notes: >-
           The consumer-actions record the plugin ships: every consumer action
@@ -505,26 +536,11 @@ areas:
         notes: >-
           The plugin installs only plugin/, so it carries byte copies of the
           root licence files; scripts/check-licences.ts compares them as well.
-      - outputs:
-          - "plugin/skills/docs/__tests__/fixtures/index/docs/INDEX.md"
-          - "plugin/skills/docs/__tests__/fixtures/index/docs/.orphans.md"
-        source:
-          - "plugin/skills/docs/scripts/index/generate-index.ts"
-          - "plugin/skills/docs/__tests__/fixtures/index/docs/**/*.md"
-          - ".config/jig.yaml"
-        command: "bun exec \"DOCS_DIR=plugin/skills/docs/__tests__/fixtures/index/docs bun plugin/skills/docs/scripts/index/generate-index.ts\""
-        check: "bun exec \"DOCS_DIR=plugin/skills/docs/__tests__/fixtures/index/docs bun plugin/skills/docs/scripts/index/generate-index.ts --check\""
-        parallel: true
-        notes: >-
-          The docs skill's index generator over its test fixture. One
-          generator writes both (Bun's shell sets the variable on every
-          operating system); the orphan report's date is sticky, so it changes
-          only when the report's content does.
 
   plugin-shared:
     title: "The plugin's shared code: what more than one skill imports"
     category: library
-    paths: ["plugin/shared/**"]
+    paths: ["plugin/shared/**", "packages/harness/src/shared/**", "tools/packages/harness/test-support/**"]
     workspace: []
     impliedBy: [shared-lib, toolchain]
     deployTier: plugin
@@ -587,7 +603,7 @@ areas:
     title: "How the audit scores: its scripts, criteria, schema and method"
     category: skill
     paths:
-      - "plugin/skills/audit/scripts/**"
+      - "packages/harness/src/skills/audit/**"
       - "plugin/skills/audit/config-schema.yaml"
       - "plugin/skills/audit/references/methodology.md"
       - "plugin/skills/audit/references/survey-prompts/**"
@@ -597,7 +613,7 @@ areas:
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/skills/audit/ ./plugin/shared/__tests__/"
+      ownTests: "bun run test ./tools/packages/harness/audit/ ./plugin/shared/__tests__/"
     reviewRisk: high
 
   shared-lib:
@@ -809,6 +825,17 @@ areas:
       profile: area
       ownTests: "bun run test ./tools/packages/ ./tools/design/"
 
+  package-front:
+    title: "Trusted front for a private network"
+    category: library
+    paths: ["packages/front/**"]
+    workspace: ["packages/front"]
+    impliedBy: [package-protocol, packages-shared]
+    deployTier: none
+    validation:
+      profile: area
+      ownTests: "bun run test ./tools/packages/ ./tools/design/"
+
   package-integration:
     title: "Stand-in integration runtime package"
     category: library
@@ -887,6 +914,8 @@ areas:
       - "tools/design/hub-storage-fixture.ts"
       - "tools/design/hub-storage-recovery-fixture.ts"
       - "tools/design/verify-hub-contract-cases.ts"
+      - "tools/packages/hub-enrollment-effects.ts"
+      - "tools/packages/hub-enrollment-fixture.ts"
       - "tools/packages/child.ts"
       - "lib/tree-root.ts"
       - "lib/bounded-shell.ts"
@@ -911,12 +940,13 @@ areas:
           - "formal/vectors/delegated-merge.json"
           - "formal/vectors/drive-pr-lease.json"
           - "formal/vectors/hub-admission.json"
+          - "formal/vectors/hub-revocation.json"
         source: ["formal/**", "tools/formal/check-formal.ts", "tools/formal/CheckObligations.lean"]
         command: "bun tools/formal/check-formal.ts --write"
         check: "bun tools/formal/check-formal.ts --check"
         notes: >-
           Compiled from the Lean 4 models under formal/ by Lake. The drive
-          lease suite and the hosted Hub admission suite replay their
+          lease suite and the hosted Hub admission and revocation suites replay their
           supported cases against the TypeScript implementations. The
           delegated-merge vectors are checked for freshness. Skips with a
           warning locally when lake is absent. CI enforces freshness with
@@ -947,7 +977,7 @@ areas:
         check: "bun tools/formal/generate-hub-replay.ts --check"
         notes: >-
           Digests of what the Quint restatement of the Lean model answers for
-          every recorded Lean case, refusals included. The input check runs
+          every recorded Lean admission case, refusals included. The input check runs
           without Quint and compares each digest with Lean's answer. The
           formal proof job also runs the pinned Quint and fails on any
           difference from Lean or from the fixture.
@@ -959,6 +989,7 @@ areas:
           - "formal/hub/index.json"
           - "formal/quint/replay/hubAdmission.qnt"
           - "formal/vectors/hub-admission.json"
+          - "formal/vectors/hub-revocation.json"
           - "packages/hub/src/storage/**"
           - "packages/protocol/src/bindings/**"
           - "tools/design/hub-contract/**"
@@ -996,8 +1027,9 @@ areas:
       - "design/hub-protocol/**"
       - "lib/**"
       - "plugin/shared/**"
-      - "plugin/skills/drive-pr/scripts/lib/**"
-      - "plugin/skills/resolve-review-comments/__tests__/preload.ts"
+      - "packages/harness/src/shared/**"
+      - "packages/harness/src/skills/drive-pr/lib/**"
+      - "tools/packages/harness/resolve-review-comments/preload.ts"
       - "modules/M14-testing-strategy/reference/tests-executed/**"
       - "scripts/test.ts"
       - "scripts/test-durations.ts"
@@ -1100,29 +1132,29 @@ areas:
           - "plugin/README.md"
           - "plugin/skills/do-item/SKILL.md"
           - "plugin/skills/drive-pr/SKILL.md"
-          - "plugin/skills/drive-pr/scripts/drive-status.ts"
-          - "plugin/shared/drive/outcome.ts"
-          - "plugin/skills/drive-pr/scripts/drive.ts"
-          - "plugin/skills/drive-pr/scripts/lib/driver/**"
-          - "plugin/skills/drive-pr/scripts/lib/state/lease.ts"
-          - "plugin/skills/drive-pr/scripts/lib/state/lease-model.ts"
-          - "plugin/skills/drive-pr/__tests__/terminal-states-consistency.ts"
-          - "plugin/skills/drive-pr/__tests__/terminal-states-ts-service.ts"
-          - "plugin/skills/drive-pr/__tests__/terminal-state-source-files.ts"
-          - "plugin/skills/drive-pr/__tests__/protocol-check.ts"
-          - "plugin/skills/drive-pr/__tests__/protocol-test.ts"
+          - "packages/harness/src/skills/drive-pr/drive-status.ts"
+          - "packages/harness/src/shared/drive/outcome.ts"
+          - "packages/harness/src/skills/drive-pr/drive.ts"
+          - "packages/harness/src/skills/drive-pr/lib/driver/**"
+          - "packages/harness/src/skills/drive-pr/lib/state/lease.ts"
+          - "packages/harness/src/skills/drive-pr/lib/state/lease-model.ts"
+          - "tools/drive-pr/__tests__/terminal-states-consistency.ts"
+          - "tools/drive-pr/__tests__/terminal-states-ts-service.ts"
+          - "tools/drive-pr/__tests__/terminal-state-source-files.ts"
+          - "tools/drive-pr/__tests__/protocol-check.ts"
+          - "tools/drive-pr/__tests__/protocol-test.ts"
           - "plugin/shared/acts.ts"
           - "plugin/shared/forge-logins.ts"
-          - "plugin/shared/orca-tabs.ts"
-          - "plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts"
-          - "plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts"
+          - "packages/harness/src/shared/orca-tabs.ts"
+          - "packages/harness/src/skills/drive-pr/lib/status/terminal-states.ts"
+          - "packages/harness/src/skills/drive-pr/lib/state/mailbox-values.ts"
           - "plugin/shared/pr-labels/projection.ts"
           - "plugin/shared/repo-commands.ts"
           - "plugin/shared/records/registry*.ts"
           - "plugin/shared/records/registry-machine-rows.json"
           - "plugin/shared/records/not-records.ts"
           - "plugin/shared/records/envelope.ts"
-          - "plugin/shared/reply-markers.ts"
+          - "packages/harness/src/shared/reply-markers.ts"
           - "plugin/shared/summary-answer-blocks.ts"
           - "plugin/shared/records/followup-values.ts"
           - "plugin/shared/records/writer.ts"
@@ -1160,11 +1192,11 @@ areas:
           - "plugin/shared/shapes.ts"
           - "plugin/shared/time.ts"
           - "plugin/shared/tracker/facets/facet-values.ts"
-          - "plugin/skills/drive-pr/scripts/lib/state/ledger-shapes.ts"
-          - "plugin/skills/drive-pr/scripts/lib/state/ledger-values.ts"
-          - "plugin/skills/drive-pr/scripts/lib/state/mailbox-shapes.ts"
-          - "plugin/skills/drive-pr/scripts/lib/state/mailbox-values.ts"
-          - "plugin/skills/drive-pr/scripts/lib/status/terminal-states.ts"
+          - "packages/harness/src/skills/drive-pr/lib/state/ledger-shapes.ts"
+          - "packages/harness/src/skills/drive-pr/lib/state/ledger-values.ts"
+          - "packages/harness/src/skills/drive-pr/lib/state/mailbox-shapes.ts"
+          - "packages/harness/src/skills/drive-pr/lib/state/mailbox-values.ts"
+          - "packages/harness/src/skills/drive-pr/lib/status/terminal-states.ts"
           - "plugin/shared/reflection/event-shapes.ts"
           - "plugin/shared/acts.ts"
           - "plugin/shared/decisions/answer-normalize.ts"
@@ -1382,7 +1414,7 @@ areas:
       - "plugin/skills/*/README.md"
       - "plugin/skills/audit/criteria/*.yaml"
       - "plugin/skills/audit/profiles.yaml"
-      - "plugin/skills/code-stats/scripts/**"
+      - "packages/harness/src/skills/code-stats/**"
       - ".config/jig.yaml"
       - "plugin/agents/*.md"
       - "tools/*/README.md"
@@ -1431,26 +1463,21 @@ areas:
           Root repository icons for multi-repo workspaces (Orca, Conductor and
           other ADEs) and Jig's own dispatch dashboard auto-detection, kept
           identical to the adaptive brand mark and touch icon under website/.
-      - outputs: ["design/hub-protocol/contract-inputs.json"]
+      - outputs: ["design/hub-contract-digests/.generated-tree"]
         source:
+          - "design/hub-contract-digests/**"
           - "design/hub-protocol/**"
-          - "design/hub-storage/**"
+          - "design/hub-storage/*.{md,sql}"
           - "design/hub-parity/**"
           - "tools/design/hub-freeze-inputs.ts"
           - "tools/design/hub-page-cases.ts"
           - "tools/design/hub-page-admission.ts"
         command: "bun tools/design/verify-hub-freeze.ts --write"
-        check: "bun tools/design/verify-hub-freeze.ts --check"
+        check: "bun tools/design/hub-freeze-inputs.ts"
         parallel: true
         notes: >-
-          The hosted hub's contract input set. People edit its decisions
-          (deferrals, unsupported measures, required workflows, conflicts,
-          page handoff); the command derives each input's digest, the page
-          regressions, the aggregate digest and the version, bumping the
-          version only when the aggregate changes. The check compares only
-          those derived fields; the freeze gate itself runs without flags.
-          JSON cannot carry a generated header, so its "$comment" field names
-          its generator; it is laid out as Biome formats JSON.
+          The digest tree records the decisions and every source file in the
+          contract input set. The freeze gate runs without flags.
       - outputs:
           - "design/prototypes/relay-website/builder/generated/catalog.js"
           - "design/prototypes/relay-website/builder/index.html"

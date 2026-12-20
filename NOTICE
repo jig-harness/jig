@@ -88,12 +88,17 @@ lib/vendor/js-yaml.LICENSE
   js-yaml 4.3.2, MIT License, Copyright (C) 2011-2015 by Vitaly Puzrin
 plugin/shared/vendor/optique.LICENSE
   Optique (@optique/core) 1.3.6, MIT License, Copyright 2025–2026 Hong Minhee
-plugin/skills/decide/scripts/ste-lint/LICENSE
+packages/harness/src/skills/decide/ste-lint/LICENSE
   ste-lint, MIT License, Copyright (c) 2026 Dustin Yuchen Teng
-plugin/skills/audit/scripts/report/lucide/LICENSE
+packages/harness/src/skills/audit/report/lucide/LICENSE
   Lucide icons, ISC License, Copyright (c) 2026 Lucide Icons and
   Contributors; the icons derived from Feather, MIT License, Copyright (c)
   2013-present Cole Bemis
+packages/app/src/license.third-party.txt
+  Manrope font, SIL Open Font License 1.1, Copyright 2018 The Manrope Project
+  Authors; Lucide icons (paths from lucide-react 1.66.0), ISC License,
+  Copyright (c) 2026 Lucide Icons and Contributors; the icons derived from
+  Feather, MIT License, Copyright (c) 2013-present Cole Bemis
 design/prototypes/dispatch-dashboard/vendor/lucide.LICENSE
   Lucide icons (lucide-react 1.66.0 paths inlined in the dispatch dashboard design
   prototype pages), ISC License, Copyright (c) 2026 Lucide Icons and

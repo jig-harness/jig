@@ -1,3 +1,4 @@
+import { endHeldWishes } from "./merge-wish-rows.ts";
 import { sql } from "drizzle-orm/sql";
 import {
   changed,
@@ -26,7 +27,19 @@ import {
   isSourcePartition,
   quarantined,
 } from "./records.ts";
-import { type SourcePosition, sourceEvidenceMatches } from "./source.ts";
+import { blockingControls } from "./controls-in-force.ts";
+import type { DriveRound } from "../drives/round.ts";
+import { roundHeld, roundRuns, roundStands } from "./drive-rounds.ts";
+import { type Followup, followupStands, issueControls } from "./followup.ts";
+import { retrySlotObstacle } from "./retry.ts";
+import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
+import {
+  type SourcePosition,
+  sourceEvidenceMatches,
+  startedEvidenceMatches,
+} from "./source.ts";
+
+export { blockingControls, controlInForce } from "./controls-in-force.ts";
 
 export type ExclusiveTarget =
   | {
@@ -132,7 +145,16 @@ export function targetKey(target: ExclusiveTarget): TargetKey {
   }
 }
 
-function offerBody(input: WorkOffer) {
+/** The stored body of an offer: its exclusive targets and source evidence. */
+export function offerBody(
+  input: Pick<WorkOffer, "targets" | "inputs"> & {
+    readonly automatic?: true;
+    /** The merge that a follow-up is bound to. */
+    readonly followup?: Followup;
+    /** What a repair of a pull request is bound to. */
+    readonly round?: DriveRound;
+  },
+) {
   if (!input.targets.length || !input.inputs.length)
     throw new HubStorageError(
       "invalid-input",
@@ -173,7 +195,14 @@ function offerBody(input: WorkOffer) {
       "invalid-input",
       "a work offer cannot repeat a target or source input",
     );
-  return { version: 1, targets, inputs } as const;
+  return {
+    version: 1,
+    targets,
+    inputs,
+    ...(input.automatic ? { automatic: true } : {}),
+    ...(input.followup ? { followup: input.followup } : {}),
+    ...(input.round ? { round: input.round } : {}),
+  } as const;
 }
 
 function storedTargetId(kind: string, id: unknown): id is string {
@@ -188,7 +217,32 @@ function storedTargetId(kind: string, id: unknown): id is string {
   return canonicalJson(parts) === id;
 }
 
-function decodeOffer(body: string): ReturnType<typeof offerBody> {
+function validOfferFields(body: object): boolean {
+  const kind =
+    "round" in body || "followup" in body || "automatic" in body ? 4 : 3;
+  return (
+    Object.keys(body).length === kind &&
+    (!("automatic" in body) || body.automatic === true) &&
+    (!("round" in body) ||
+      (typeof body.round === "object" && body.round !== null)) &&
+    (!("followup" in body) ||
+      (typeof body.followup === "object" && body.followup !== null))
+  );
+}
+
+const offerOptions = (
+  body: object,
+): {
+  readonly automatic?: true;
+  readonly round?: DriveRound;
+  readonly followup?: Followup;
+} => ({
+  ...("automatic" in body ? { automatic: true } : {}),
+  ...("round" in body ? { round: body.round as DriveRound } : {}),
+  ...("followup" in body ? { followup: body.followup as Followup } : {}),
+});
+
+export function decodeOffer(body: string): ReturnType<typeof offerBody> {
   const value = parseStoredJson(body);
   if (
     typeof value !== "object" ||
@@ -197,7 +251,7 @@ function decodeOffer(body: string): ReturnType<typeof offerBody> {
     !("targets" in value) ||
     !("inputs" in value) ||
     value.version !== 1 ||
-    Object.keys(value).length !== 3 ||
+    !validOfferFields(value) ||
     !Array.isArray(value.targets) ||
     !value.targets.length ||
     !value.targets.every(
@@ -264,7 +318,12 @@ function decodeOffer(body: string): ReturnType<typeof offerBody> {
       "invalid-database",
       "invalid stored Hub work offer",
     );
-  return { version: 1, targets, inputs };
+  return {
+    version: 1,
+    targets,
+    inputs,
+    ...offerOptions(value),
+  };
 }
 
 function getOffer(tx: Queries, offerId: string) {
@@ -273,33 +332,6 @@ function getOffer(tx: Queries, offerId: string) {
     sql`SELECT host_id,boot,work_id,grant_rev,evaluation,status,expires_ms,payload
     FROM offer WHERE p='work' AND offer_id=${identifier(offerId)}`,
   );
-}
-
-/** Matches a hold or stop still in force. A stop stays until a person releases
- * it. A hold also ends once the Hub clock reaches its deadline; without a
- * clock it stays until released. */
-export function controlInForce(nowMs?: number) {
-  const deadline = sql`json_extract(arguments,'$.args.holdUntilAtMs')`;
-  const held =
-    nowMs === undefined
-      ? sql`action='hold'`
-      : sql`action='hold' AND (${deadline} IS NULL OR ${deadline}>${nowMs})`;
-  return sql`disposition IS NULL AND (action='stop' OR (${held}))`;
-}
-
-/** The controls that block this work, including those aimed at its target. */
-export function blockingControls(
-  tx: Queries,
-  workId: string,
-  target: string,
-  nowMs?: number,
-): readonly ("hold" | "stop")[] {
-  return tx
-    .all<{ action: "hold" | "stop" }>(
-      sql`SELECT DISTINCT action FROM control_request WHERE p='work' AND target IN (${workId},${target})
-    AND ${controlInForce(nowMs)}`,
-    )
-    .map((row) => row.action);
 }
 
 function workBlocked(
@@ -344,23 +376,28 @@ function eligibleWork(
   );
 }
 
+/** The number the next claim of this work gives its attempt. */
+export function nextAttempt(tx: Queries, workId: string): number {
+  const previous = first<{ attempt_no: bigint }>(
+    tx,
+    sql`SELECT attempt_no FROM attempt WHERE p='work'
+    AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
+  );
+  return storedInteger(
+    (previous ? storedInteger(previous.attempt_no, "attempt.attempt_no") : 0) +
+      1,
+    "next attempt",
+    1,
+  );
+}
+
 function recordClaim(
   tx: Queries,
   input: WorkClaim,
   workId: string,
   targets: readonly TargetKey[],
 ) {
-  const previous = first<{ attempt_no: bigint }>(
-    tx,
-    sql`SELECT attempt_no FROM attempt WHERE p='work'
-    AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
-  );
-  const attemptNo = storedInteger(
-    (previous ? storedInteger(previous.attempt_no, "attempt.attempt_no") : 0) +
-      1,
-    "next attempt",
-    1,
-  );
+  const attemptNo = nextAttempt(tx, workId);
   tx.run(sql`INSERT INTO attempt(p,work_id,attempt_no,host_id,boot,generation,lease_id,expires_ms,granted_ms)
     SELECT 'work',${workId},${attemptNo},${input.hostId},${input.boot},generation,
       ${input.leaseId},${input.expiresAtMs},${input.nowMs} FROM instance_root WHERE singleton=1`);
@@ -376,6 +413,32 @@ function recordClaim(
   return attemptNo;
 }
 
+/** The feed records the target for both the first claim and claim replays. */
+export function offeredEventRow(tx: Queries, offerId: string) {
+  return first<{ delta: string; stream_seq: bigint }>(
+    tx,
+    sql`SELECT delta,stream_seq FROM stream_delta
+    WHERE p='work' AND audience='dispatcher' AND json_extract(delta,'$.offerId')=${identifier(offerId)}`,
+  );
+}
+
+/** Whether an offer still says what its source does. One of a round is decided
+ * again, so a newer read that changes nothing does not end it. One of a
+ * follow-up rests on a merge, which no later read changes. */
+export function offerStands(
+  tx: Queries,
+  workId: string,
+  { inputs, round, followup }: ReturnType<typeof decodeOffer>,
+  nowMs: number,
+  feedOffer = true,
+): boolean {
+  if (round) return roundStands(tx, workId, round, nowMs);
+  if (followup) return followupStands(tx, workId, followup, nowMs);
+  return inputs.every((position) =>
+    offerEvidenceMatches(tx, position, feedOffer),
+  );
+}
+
 function claim(
   tx: Queries,
   input: WorkClaim,
@@ -388,7 +451,8 @@ function claim(
   if (!offer) return refuse("work-unavailable");
   if (quarantined(tx, input.nowMs) || !hostGrantMatches(tx, "work", input))
     return refuse("grant-unavailable");
-  if (!body.inputs.every((position) => sourceEvidenceMatches(tx, position)))
+  const feedOffer = offeredEventRow(tx, input.offerId) !== undefined;
+  if (!offerStands(tx, offer.work_id, body, input.nowMs, feedOffer))
     return refuse("stale-evidence");
   if (!eligibleWork(tx, offer, clock)) return refuse("work-unavailable");
   if (
@@ -429,6 +493,10 @@ export function decideWorkClaim(tx: Queries, input: WorkClaim & ClaimEvidence) {
   const body = decodeOffer(offer.payload);
   if (body.inputs.some(({ partition }) => !readHead(tx, partition)))
     return refuse("missing-partition");
+  if (body.automatic && pickupBlocked(tx, body.inputs))
+    return refuse("stale-evidence");
+  // The pull request of an earlier attempt may have been merged since.
+  if (retrySlotObstacle(tx, offer.work_id)) return refuse("stale-evidence");
   return claim(tx, input, offer.payload, body, input, input.nowMs);
 }
 
@@ -450,15 +518,14 @@ export function currentAttemptEvidence(
     WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt}
       AND work_order.evidence_rev=${expectedRevision}`,
   );
-  return (
-    !!record &&
-    !workBlocked(tx, workId, record.target, nowMs) &&
-    decodeOffer(record.payload).inputs.every(
-      (position) =>
-        readHead(tx, position.partition) !== undefined &&
-        sourceEvidenceMatches(tx, position),
-    )
-  );
+  if (!record || workBlocked(tx, workId, record.target, nowMs)) return false;
+  const { inputs, round, followup } = decodeOffer(record.payload);
+  if (!inputs.every(({ partition }) => readHead(tx, partition) !== undefined))
+    return false;
+  if (round)
+    return !roundHeld(tx, workId) && roundRuns(tx, { workId, attempt, round });
+  if (followup) return !issueControls(tx, followup, nowMs).length;
+  return inputs.every((position) => startedEvidenceMatches(tx, position));
 }
 
 const ownerDrainMs = 60_000;
@@ -514,6 +581,15 @@ function recordEvaluation(
   return true;
 }
 
+/** Store a checked offer under its evaluation, in place of any earlier one. */
+export function insertOffer(tx: Queries, input: WorkOffer, payload: string) {
+  const { offerId, hostId, boot, workId, grantRevision } = input;
+  if (!recordEvaluation(tx, input, payload)) return refuse("stale-evidence");
+  tx.run(sql`INSERT INTO offer(p,offer_id,host_id,boot,work_id,grant_rev,evaluation,status,expires_ms,payload)
+    VALUES ('work',${offerId},${hostId},${boot},${workId},${grantRevision},${input.evaluation},'pending',${input.expiresAtMs},${payload})`);
+  return changed;
+}
+
 export function workOperations<Result>(
   db: Queries,
   mutate: Mutate<Result>,
@@ -554,11 +630,7 @@ export function workOperations<Result>(
             )
           )
             return refuse("stale-evidence");
-          if (!recordEvaluation(tx, input, payload))
-            return refuse("stale-evidence");
-          tx.run(sql`INSERT INTO offer(p,offer_id,host_id,boot,work_id,grant_rev,evaluation,status,expires_ms,payload)
-          VALUES ('work',${offerId},${hostId},${boot},${workId},${grantRevision},${evaluation},'pending',${expiresAtMs},${payload})`);
-          return changed;
+          return insertOffer(tx, input, payload);
         },
       );
     },
@@ -621,6 +693,7 @@ export function workOperations<Result>(
             : refuse("revision-conflict");
         tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments)
           VALUES ('work',${requestId},${target},${action},${actor},${revision},'{}')`);
+        endHeldWishes(tx, target, action);
         tx.run(sql`UPDATE offer SET status='invalidated' WHERE p='work' AND status='pending' AND work_id IN
           (SELECT work_id FROM work_order WHERE p='work' AND (work_id=${target} OR target=${target}))`);
         return changed;

@@ -1,81 +1,27 @@
 import { browser } from "@jig/protocol/bindings/browser";
+import { Activity } from "./activity.ts";
 import { CommandTokens } from "./command-tokens.ts";
 import { CredentialVault } from "./credential-vault.ts";
 import { CredentialsView } from "./credentials-view.ts";
 import { isPhone, PHONE_QUERY } from "./device.ts";
-import { button, choice, h, link } from "./dom.ts";
+import { h, link, timestamp } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
 import { FleetHealth } from "./fleet-health.ts";
-import { InboxView } from "./inbox-view.ts";
+import { Frame, QuickLinks, themeControl } from "./frame.ts";
+import { InboxView, unasked } from "./inbox-view.ts";
+import { Keyboard, LetterKeys } from "./keyboard.ts";
 import { type LiveState, LiveViewer } from "./live-viewer.ts";
 import { deviceUnlock } from "./local-unlock.ts";
+import { mergeStatus } from "./merge-evidence.ts";
 import { SearchPalette } from "./palette.ts";
 import { PersonalWrites } from "./personal-write.ts";
 import { ViewerProtocol } from "./protocol.ts";
 import { relayHref, relayRoute, type Section } from "./routes.ts";
+import { destinations } from "./shortcuts.ts";
+import { onWake } from "./wake.ts";
 import { WorkActions } from "./work-actions.ts";
 import { WorkDetail } from "./work-detail.ts";
 import { WorkList } from "./work-list.ts";
-
-function themeControl(signal: AbortSignal): HTMLElement {
-  const control = h(
-    "select",
-    "",
-    choice("system", "System"),
-    choice("light", "Light"),
-    choice("dark", "Dark"),
-  );
-  control.setAttribute("aria-label", "Theme");
-  const scheme = matchMedia("(prefers-color-scheme: dark)");
-  const url = new URL(location.href);
-  let saved: string | null = null;
-  try {
-    saved = localStorage.getItem("jig-theme");
-  } catch {
-    control.title = "Theme storage unavailable. Changes apply to this visit.";
-  }
-  const value = url.searchParams.get("theme") ?? saved;
-  control.value = value === "dark" || value === "light" ? value : "system";
-  const apply = () => {
-    document.documentElement.dataset.theme =
-      control.value === "system"
-        ? scheme.matches
-          ? "dark"
-          : "light"
-        : control.value;
-  };
-  control.addEventListener(
-    "change",
-    () => {
-      apply();
-      const current = new URL(location.href);
-      current.searchParams.delete("theme");
-      history.replaceState(history.state, "", current);
-      try {
-        localStorage.setItem("jig-theme", control.value);
-      } catch {
-        control.title = "Theme could only be saved for this visit.";
-      }
-    },
-    { signal },
-  );
-  scheme.addEventListener("change", apply, { signal });
-  apply();
-  return h("label", "theme-control", h("span", "", "Theme"), control);
-}
-
-const phaseText: Record<LiveState["phase"], string> = {
-  connecting: "Connecting",
-  "catching-up": "Syncing",
-  live: "Live",
-  offline: "Offline",
-  unavailable: "Access unavailable",
-};
-
-function current(linkNode: HTMLAnchorElement, selected: boolean): void {
-  if (selected) linkNode.setAttribute("aria-current", "page");
-  else linkNode.removeAttribute("aria-current");
-}
 
 /** This origin's storage, or one that keeps nothing where the browser blocks it. */
 function browserStorage(): Pick<Storage, "getItem" | "setItem" | "removeItem"> {
@@ -91,16 +37,48 @@ function browserStorage(): Pick<Storage, "getItem" | "setItem" | "removeItem"> {
 }
 
 const headings: Record<Section, readonly [title: string, hint: string]> = {
-  work: ["Work", "Issues and pull requests across your repositories."],
-  merge: ["Merge", "Pull requests with current or pending merge evidence."],
+  work: ["All work", "Across your repositories"],
+  merge: ["Ready to merge", "Choose a pull request to see what would change."],
   epic: ["Epic progress", "See progress and dependencies for an epic."],
-  inbox: ["Inbox", "Answer as yourself. Nothing is sent until you confirm it."],
-  health: [
-    "Fleet Health",
-    "Capacity, usage and holds on the hosts you can see.",
-  ],
+  inbox: ["Inbox", ""],
+  health: ["Factory health", "Capacity and holds you can see"],
   account: ["Account", "The accounts Relay acts with from this browser."],
 };
+
+const nothingToMerge = [
+  "Nothing to merge",
+  "No pull requests are ready. Follow their progress in Work.",
+] as const;
+
+/** Leaves a text that did not change alone, so nothing announces it again. */
+function setText(node: HTMLElement, text: string): void {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+function hostsOnline({ view, authority }: LiveState): string {
+  const hosts =
+    authority?.fleetScope === "all" ? view?.health.activeHosts : undefined;
+  return hosts === undefined
+    ? ""
+    : ` · ${hosts} ${hosts === 1 ? "host" : "hosts"} online`;
+}
+
+/** Rows that nobody confirms now are kept to read, and say how old they are. */
+function staleText({ current, view, confirmedAtMs }: LiveState) {
+  return view && !current && confirmedAtMs !== undefined
+    ? `What you see is from ${timestamp(confirmedAtMs).textContent} and may have changed.`
+    : undefined;
+}
+
+/** What a Hub without feeds shows instead, and what is missing. */
+function listText({ view }: LiveState): string {
+  const { listed = 0, rows } = view ?? {};
+  const part =
+    rows && rows.size < listed
+      ? `Showing the newest ${rows.size} of ${listed} items.`
+      : "Showing all open work.";
+  return `${part} Updated every few seconds. Search, Merge, Inbox and Health appear once this Hub serves its live feeds.`;
+}
 
 function mountRelay(
   root: HTMLElement,
@@ -109,6 +87,13 @@ function mountRelay(
   const lifetime = new AbortController();
   const signal = lifetime.signal;
   const narrow = matchMedia(PHONE_QUERY);
+  // Where styles.css puts an item on a page of its own, in the sections that
+  // otherwise show it beside its list.
+  const ownPage = new Map<Section, MediaQueryList>([
+    ["work", matchMedia("(max-width: 1050px)")],
+    ["merge", matchMedia("(max-width: 965px)")],
+    ["inbox", matchMedia("(max-width: 760px)")],
+  ]);
   const storage = browserStorage();
   const vault = new CredentialVault({
     storage,
@@ -117,46 +102,31 @@ function mountRelay(
     address: () => location,
   });
   const writes = new PersonalWrites(viewer, vault);
-  const brand = link("", "#work", "brand");
-  brand.setAttribute("aria-label", "Jig Relay home");
-  const mark = h("span", "brand-mark", h("i"), h("i"), h("i"), h("i"));
-  mark.setAttribute("aria-hidden", "true");
-  brand.append(mark, h("span", "", "Jig"));
-  const work = link("Work", "#work");
-  const merge = link("Merge", "#merge");
-  const health = link("Health", "#health");
-  const inbox = link("Inbox", "#inbox");
-  const account = link("Account", "#account");
-  const nav = h("nav", "relay-nav", work, merge, health, inbox, account);
-  nav.setAttribute("aria-label", "Relay");
-  const find = button("Search", "button search-button");
-  const platform = /Mac|iPhone|iPad/.test(navigator.platform);
-  const shortcut = h("kbd", "", platform ? "⌘ K" : "Ctrl K");
-  shortcut.setAttribute("aria-hidden", "true");
-  find.append(shortcut);
-  find.setAttribute("aria-keyshortcuts", "Control+k Meta+k");
-  const palette = new SearchPalette(viewer, find);
-  const phase = h("span", "connection");
-  phase.setAttribute("role", "status");
-  const header = h(
-    "header",
-    "app-bar",
-    h(
-      "div",
-      "app-strip",
-      brand,
-      nav,
-      h("div", "app-controls", phase, find, themeControl(signal)),
-    ),
-  );
+  const apple = /Mac|iPhone|iPad/.test(navigator.platform);
+  const frame = new Frame(themeControl(signal), apple ? "⌘ K" : "Ctrl K");
+  const { find } = frame;
+  const letters = new LetterKeys(storage);
+  /** A Hub without feeds has Work and no other list. */
+  const pages = () =>
+    Object.values(destinations).filter(
+      (page) =>
+        state.view?.listed === undefined ||
+        page === "work" ||
+        page === "account",
+    );
+  const palette = new SearchPalette(viewer, find, pages, letters);
   const skip = link("Skip to main content", "#relay-main", "skip-link");
-  const title = h("h1");
+  const heading = h("span", "");
+  const count = h("span", "heading-count");
+  const title = h("h1", "", heading, " ", count);
   title.tabIndex = -1;
   const guidance = h("p", "view-hint");
-  const queue = link("Work queue", "#work");
-  const epic = link("Epic progress", "#epic");
-  const sub = h("nav", "view-tabs", queue, epic);
-  sub.setAttribute("aria-label", "Work views");
+  const hint = h("span", "");
+  const gaps = h("span", "checking-text");
+  guidance.append(hint, gaps);
+  const quick = new QuickLinks();
+  const epics = link("Epic progress →", "#epic", "epic-entry");
+  const allWork = link("← All work", "#work", "epic-entry");
   const condition = h("p", "connection-detail");
   condition.setAttribute("role", "status");
   const detail = new WorkDetail(viewer, new WorkActions(viewer, writes));
@@ -165,10 +135,11 @@ function mountRelay(
   const main = h(
     "main",
     "app-main",
-    h("div", "page-heading", title, guidance),
-    sub,
+    allWork,
+    h("div", "page-heading", h("div", "", title, guidance), quick.root),
     condition,
     grid,
+    epics,
   );
   main.id = "relay-main";
   main.tabIndex = -1;
@@ -180,21 +151,24 @@ function mountRelay(
     },
     { signal },
   );
-  root.replaceChildren(skip, header, main, palette.root);
   let route = relayRoute(location.hash);
   let state = viewer.state;
   let content: { root?: HTMLElement; dispose(): void } | undefined;
   let refresh: () => void;
   let defaultSelection: string | undefined;
-  let autoSelect = route.section === "merge" && !route.workId;
+  let pickLabel: string | undefined;
+
+  /** Beside its list, the first item stands open without a choice. */
+  const opensFirst = () => ownPage.get(route.section)?.matches === false;
 
   function detailUpdate() {
     if (route.section === "inbox" || route.section === "account") return;
-    const fallback =
-      route.section === "merge" && autoSelect && !narrow.matches
-        ? defaultSelection
-        : undefined;
-    detail.update(state, route, fallback);
+    detail.update(
+      state,
+      route,
+      opensFirst() ? defaultSelection : undefined,
+      pickLabel,
+    );
   }
 
   function mountRecords(section: "work" | "merge" | "epic") {
@@ -205,23 +179,40 @@ function mountRelay(
       grid.replaceChildren(graph.root, detail.root);
       return;
     }
-    const list = new WorkList(viewer, section, (id) => {
-      if (defaultSelection === id) return;
+    const list = new WorkList(viewer, section, (id, label) => {
+      if (defaultSelection === id && pickLabel === label) return;
       defaultSelection = id;
+      pickLabel = label;
       detailUpdate();
     });
-    refresh = () => list.update(state, route.workId);
-    content = list;
-    grid.replaceChildren(list.root, detail.root);
+    if (section === "merge") {
+      refresh = () => list.update(state, route.workId, opensFirst());
+      content = list;
+      grid.replaceChildren(list.root, detail.root);
+      return;
+    }
+    const activity = new Activity(viewer);
+    refresh = () => {
+      activity.update(state);
+      list.update(state, route.workId, opensFirst());
+    };
+    content = {
+      dispose: () => {
+        activity.dispose();
+        list.dispose();
+      },
+    };
+    grid.replaceChildren(activity.root, list.root, detail.root);
   }
 
   function rebuild() {
     content?.dispose();
     detail.dispose();
     defaultSelection = undefined;
+    pickLabel = undefined;
     if (route.section === "inbox") {
       const view = new InboxView(state, writes);
-      refresh = () => view.update(state, route.workId);
+      refresh = () => view.update(state, route.workId, opensFirst());
       content = view;
       grid.replaceChildren(view.root, view.detail);
     } else if (route.section === "health") {
@@ -251,55 +242,98 @@ function mountRelay(
     } else mountRecords(route.section);
   }
 
-  function paintNavigation() {
-    const { section, workId } = route;
-    const inWork = section === "work" || section === "epic";
-    current(work, inWork);
-    current(merge, section === "merge");
-    current(health, section === "health");
-    current(inbox, section === "inbox");
-    current(account, section === "account");
-    current(queue, section === "work");
-    current(epic, section === "epic");
-    const record = inWork || section === "merge" ? workId : undefined;
-    work.href = relayHref("work", record);
-    merge.href = relayHref("merge", record);
-    const waiting = [...(state.view?.inbox.values() ?? [])].filter(
-      (item) =>
-        item.category === "needs-decision" &&
-        writes.outcome(writes.answerSubject(item))?.state !== "sent",
+  /** What waits for a person: questions asked, and work that says it needs a
+   * decision while the Hub sends no question for it. */
+  function decisions() {
+    const asked = [...(state.view?.inbox.values() ?? [])].filter(
+      (item) => item.category === "needs-decision",
+    );
+    const open = asked.filter(
+      (item) => writes.outcome(writes.answerSubject(item))?.state !== "sent",
     ).length;
-    const label = waiting ? `Inbox (${waiting})` : "Inbox";
-    if (inbox.textContent !== label) inbox.textContent = label;
-    const [name, summary] = headings[section];
-    if (title.textContent !== name) title.textContent = name;
-    sub.hidden = !inWork;
-    if (guidance.textContent !== summary) guidance.textContent = summary;
+    const others = unasked(state.view);
+    return {
+      open,
+      total: open + others.length,
+      at: open
+        ? relayHref("inbox")
+        : relayHref(others[0] ? "work" : "inbox", others[0]?.workId),
+    };
+  }
+
+  function paintTop() {
+    const { section, workId } = route;
+    const { view, phase } = state;
+    const listed = view?.listed !== undefined;
+    const waiting = decisions();
+    const pulls = [...(listed ? [] : (view?.rows.values() ?? []))]
+      .map((row) => mergeStatus(row, state.now))
+      .filter((status) => status !== undefined);
+    const ready = pulls.filter((status) => status === "ready").length;
+    frame.update({
+      section,
+      workId,
+      phase,
+      listed,
+      ready,
+      decisions: waiting.open,
+    });
+    quick.root.hidden = section !== "work" || listed || !view;
+    quick.update(ready, waiting.total, waiting.at);
+    epics.hidden = section !== "work" || listed;
+    allWork.hidden = section !== "epic";
+    main.dataset.section = section;
+    main.toggleAttribute("data-open", workId !== undefined);
+    paintHeading(section, ready, pulls.length);
+  }
+
+  function paintHeading(section: Section, ready: number, pulls: number) {
+    const { view } = state;
+    const merge = section === "merge" && view !== undefined;
+    const [name, summary] =
+      merge && !pulls ? nothingToMerge : headings[section];
+    const counted = merge && pulls ? String(ready) : "";
+    setText(heading, name);
+    setText(count, counted);
+    count.hidden = !counted;
+    setText(hint, summary + (section === "work" ? hostsOnline(state) : ""));
+    const gap =
+      section === "work" || section === "health"
+        ? " · Source coverage is partial"
+        : " Source coverage is partial.";
+    setText(gaps, view?.health.degradedSources.length ? gap : "");
+    guidance.hidden = !guidance.textContent;
   }
 
   function paint() {
-    paintNavigation();
-    const nextPhase = phaseText[state.phase];
-    if (phase.textContent !== nextPhase) phase.textContent = nextPhase;
-    phase.dataset.phase = state.phase;
-    const sourceCount = state.view?.health.degradedSources.length ?? 0;
-    const activeHosts =
-      state.authority?.fleetScope === "all"
-        ? state.view?.health.activeHosts
-        : undefined;
+    paintTop();
+    const listed = state.view?.listed;
+    const shown =
+      listed === undefined ||
+      route.section === "work" ||
+      route.section === "account";
+    grid.hidden = !shown;
+    const stale = staleText(state);
+    grid.toggleAttribute("data-stale", stale !== undefined);
     const message = [
       state.problem,
-      sourceCount ? "Source coverage is partial." : undefined,
-      activeHosts === undefined
-        ? undefined
-        : `${activeHosts} ${activeHosts === 1 ? "host" : "hosts"} online.`,
+      stale,
+      listed === undefined ? undefined : listText(state),
+      shown ? undefined : "This page needs them. Open Work instead.",
     ]
       .filter(Boolean)
       .join(" ");
     condition.hidden = !message;
-    if (condition.textContent !== message) condition.textContent = message;
+    setText(condition, message);
+    if (!shown) return;
     refresh();
     detailUpdate();
+  }
+
+  /** Beside its list an item scrolls on its own, and the next starts at its top. */
+  function showTop() {
+    const panel = grid.querySelector<HTMLElement>(".work-detail");
+    if (panel) panel.scrollTop = 0;
   }
 
   /** Credentials follow the last person and Hub seen, across a reconnect. */
@@ -309,6 +343,35 @@ function mountRelay(
       writes.bind(authority.principalKind === "human" ? authority : undefined);
   }
 
+  const keyboard = new Keyboard(
+    {
+      grid,
+      pages,
+      layout: () => {
+        const own = ownPage.get(route.section)?.matches;
+        return own === false
+          ? "split"
+          : own && route.workId
+            ? "detail"
+            : "list";
+      },
+      preview: (href) => {
+        history.replaceState(history.state, "", href);
+        route = relayRoute(href);
+        paint();
+        showTop();
+      },
+      open: (href) => {
+        location.hash = href;
+      },
+      find: () => {
+        if (!find.hidden) palette.open();
+      },
+    },
+    letters,
+    signal,
+  );
+  root.replaceChildren(skip, frame.root, main, palette.root, keyboard.root);
   rebuild();
   const unsubscribeVault = vault.subscribe(() => paint());
   const unsubscribeWrites = writes.subscribe(() => paint());
@@ -321,7 +384,6 @@ function mountRelay(
       const clear = relayHref(route.section);
       history.replaceState(history.state, "", clear);
       route = relayRoute(clear);
-      autoSelect = false;
       rebuild();
     }
     palette.update(
@@ -336,14 +398,25 @@ function mountRelay(
       const prior = route;
       route = relayRoute(location.hash);
       if (route.section !== prior.section || route.epicId !== prior.epicId) {
-        autoSelect = route.section === "merge" && !route.workId;
         rebuild();
-      } else if (prior.workId && !route.workId) autoSelect = false;
+        scrollTo(0, 0);
+      }
       paint();
+      const opener =
+        prior.workId && !route.workId && route.section === prior.section
+          ? [...grid.querySelectorAll<HTMLElement>("[data-focus]")].find(
+              ({ dataset }) => dataset.focus === prior.workId,
+            )
+          : undefined;
+      if (route.workId !== prior.workId) showTop();
       if (route.workId) {
         const panel = grid.querySelector<HTMLElement>(".work-detail");
         panel?.focus({ preventScroll: true });
-        if (narrow.matches) panel?.scrollIntoView({ block: "start" });
+        if (narrow.matches || ownPage.get(route.section)?.matches)
+          panel?.scrollIntoView({ block: "start" });
+      } else if (opener) {
+        // Back where the item was opened from, in a list that may be long.
+        opener.focus();
       } else if (
         route.section !== "health" ||
         !content?.root?.contains(document.activeElement)
@@ -354,21 +427,8 @@ function mountRelay(
     },
     { signal },
   );
-  window.addEventListener(
-    "keydown",
-    (event) => {
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        event.key.toLowerCase() === "k"
-      ) {
-        event.preventDefault();
-        palette.open();
-      }
-    },
-    { signal },
-  );
-  narrow.addEventListener("change", detailUpdate, { signal });
+  for (const query of [narrow, ...ownPage.values()])
+    query.addEventListener("change", paint, { signal });
   const syncConnection = () => {
     vault.check();
     viewer.setActive(
@@ -398,6 +458,10 @@ function mountRelay(
     { signal },
   );
   document.addEventListener("visibilitychange", syncConnection, { signal });
+  onWake(() => {
+    viewer.setActive(false);
+    syncConnection();
+  }, signal);
   document.addEventListener("freeze", leave, { signal });
   document.addEventListener("resume", back, { signal });
   syncConnection();

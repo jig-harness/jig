@@ -21,6 +21,7 @@ export interface ListenerStorageConfig {
 export type StorageRefusal =
   | "busy"
   | "recovery-paused"
+  | "deadline-passed"
   | "quarantine-active"
   | "key-reused"
   | "lease-expired"
@@ -31,6 +32,7 @@ export type StorageRefusal =
   | "lease-lost"
   | "reconciliation-proof-invalid"
   | "escalation-required"
+  | "effect-forbidden"
   | "proposal-mismatch"
   | "evidence-purged"
   | "not-found"
@@ -41,7 +43,17 @@ export type StorageRefusal =
   | "stale-evidence"
   | "scan-boundary-expired"
   | "grant-unavailable"
+  | "work-completed"
+  | "publication-unsettled"
+  | "retry-issue-closed"
+  | "retry-no-attempt"
+  | "retry-slot-available"
   | "work-unavailable"
+  | "work-held"
+  | "already-offered"
+  | "already-published"
+  | "attempts-exhausted"
+  | "already-claimed"
   | "lease-unavailable"
   | "person-required"
   | "rate-limited"
@@ -238,7 +250,9 @@ function verifyDatabase(
   if (
     !root ||
     root.instance_id !== pin.instanceId ||
-    safeInteger(root.generation, "instance_root.generation", 1) !==
+    // Each restore moves the stored generation past the provisioned one. The
+    // recovery compares it with the independent log.
+    safeInteger(root.generation, "instance_root.generation", 1) <
       pin.generation ||
     root.manifest_digest !== pin.manifestDigest
   )

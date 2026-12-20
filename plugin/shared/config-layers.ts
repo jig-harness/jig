@@ -77,6 +77,9 @@ export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
   "gc.scratch_prefixes",
   "gc.regenerable_paths",
   "gc.verified_files",
+  // The hosted Hub's dispatcher reads its section from the base commit alone.
+  "workspace.setup",
+  "workspace.setup_timeout_minutes",
   // The Ready predicate reads the list from the default branch alone.
   "pull_requests.trusted_automation",
   "pull_requests.merge.mode",

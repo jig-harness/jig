@@ -1,0 +1,123 @@
+// Scope: the directory of one attempt: a worktree of the bound repository at
+// the offered commit with its dependencies, an empty place for what the agent
+// leaves, and the frozen snapshots of the evidence. The harness checks all
+// three again.
+import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  isWorkerSnapshotFile,
+  type WorkerSnapshotFile,
+} from "@jig/protocol/worker-files";
+import { prepareWorkspace, removeTree } from "./dependencies.ts";
+import type { Grant } from "./hub.ts";
+import { ProgramFailed, runTool } from "./process.ts";
+import { readSetup } from "./setup.ts";
+import type { Offer } from "./slot.ts";
+
+const GIT_MS = 300_000;
+export const WORKSPACE = "workspace";
+export const OUTPUT = "output";
+
+const sha256 = (text: string) =>
+  `sha256:${createHash("sha256").update(text).digest("hex")}`;
+
+/** The digest of a clean checkout: canonical JSON, so the names are in order. */
+export const workspaceDigest = (repo: string, baseSha: string): string =>
+  sha256(
+    JSON.stringify({
+      baseSha,
+      dirtyTrackedFileHashes: [],
+      headSha: baseSha,
+      repo,
+    }),
+  );
+
+/** What an order's snapshot says of the work beside its identity. */
+export type Evidence = Pick<
+  WorkerSnapshotFile,
+  "tracker" | "pr" | "threads" | "failedChecks" | "followup"
+>;
+
+/** `registries` are those the host's owner added for the repository. */
+export function attemptWorkspace(
+  git: string,
+  clone: string,
+  root: string,
+  registries: readonly string[],
+) {
+  // A hook of the repository would run as this host, outside every boundary.
+  const inClone = (args: readonly string[], signal: AbortSignal) =>
+    runTool(git, ["-C", clone, "-c", "core.hooksPath=/dev/null", ...args], {
+      signal,
+      timeoutMs: GIT_MS,
+    });
+
+  /** Have a commit in the clone, from its origin if it must be. */
+  async function have(sha: string, signal: AbortSignal) {
+    try {
+      await inClone(["cat-file", "-e", `${sha}^{commit}`], signal);
+    } catch (error) {
+      if (!(error instanceof ProgramFailed) || signal.aborted) throw error;
+      await inClone(["fetch", "--no-tags", "origin", sha], signal);
+    }
+  }
+
+  return {
+    /** Check out `sha` and prepare it. How is the word of `base`, the base
+     * commit the order names, and never of `sha` when that is another one. */
+    async create(
+      { sha, base }: { sha: string; base: string },
+      signal: AbortSignal,
+    ): Promise<void> {
+      mkdirSync(join(root, OUTPUT), { recursive: true, mode: 0o700 });
+      mkdirSync(join(root, "snapshots"), { mode: 0o700 });
+      await have(sha, signal);
+      if (base !== sha) await have(base, signal);
+      const setup = await readSetup(inClone, base, signal);
+      const at = join(root, WORKSPACE);
+      await inClone(["worktree", "add", "--detach", at, sha], signal);
+      await prepareWorkspace(root, at, setup, signal, { registries });
+    },
+
+    /** Freeze what the evidence says now, and how an order names the file. */
+    freeze(
+      name: string,
+      offer: Offer,
+      grant: Grant,
+      evidence: Evidence,
+      now: number,
+    ) {
+      const snapshot: WorkerSnapshotFile = {
+        snapshotId: sha256(`${grant.leaseId}:${name}`).slice(7, 39),
+        workId: grant.workId,
+        repo: offer.repo,
+        evidenceRevision: grant.evidenceRevision,
+        authorityGeneration: grant.authorityGeneration,
+        observedAtMs: now,
+        ...evidence,
+      };
+      if (!isWorkerSnapshotFile(snapshot))
+        throw new ProgramFailed(
+          "The evidence does not fit a worker's snapshot",
+        );
+      const body = JSON.stringify(snapshot);
+      const snapshotRef = `snapshots/${name}.json`;
+      writeFileSync(join(root, snapshotRef), body, { flag: "wx", mode: 0o444 });
+      const delivery = {
+        mode: "file-ref" as const,
+        snapshotDigest: sha256(body),
+        evidenceRevision: grant.evidenceRevision,
+        snapshotRef,
+      };
+      return { snapshot, delivery };
+    },
+
+    async remove(): Promise<void> {
+      removeTree(root);
+      await inClone(["worktree", "prune"], AbortSignal.timeout(GIT_MS));
+    },
+  };
+}
+
+export type Workspace = ReturnType<typeof attemptWorkspace>;

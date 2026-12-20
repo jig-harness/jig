@@ -105,20 +105,28 @@ the checkout. Add negative type checks per audience, inspect bundle
 inputs, and run signed and browser replays against installed artifacts.
 The trial runs separately from that proposed gate.
 
-Keep SQLite for the hub at cutover. For the independent
-[recovery log](hub-storage/anchor.sql), one candidate for teams already
-operating databases is a dedicated PostgreSQL service outside the hub
-machine, backup and administrator boundary. A second file on the same
-host cannot protect against machine loss. The PostgreSQL option costs
-a primary and a standby, independent storage and monitoring, and a
-network round trip plus standby flush while the decision lock is held.
-Losing the required standby stalls new decisions. A small installation
-can instead use another independent append service that proves the
-same atomic comparison, fencing, durable acknowledgement and recovery
-guarantees. Require that protection before enabling consequential
-automation. Standalone harness use stays independent of it.
+Keep SQLite for the hub at cutover. By default the independent
+[recovery log](hub-storage/anchor.sql) will be a second SQLite file on
+the same machine
+([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-20--the-recovery-log-is-a-sqlite-file-by-default-v113)).
+It is designed to survive crashes, power cuts and a damaged or restored
+database. Losing the disk requires provisioning a new instance until
+there is a synchronous copy on another disk. Never start a Hub from a
+whole-disk or virtual-machine snapshot.
+
+A team already operating databases can use a dedicated PostgreSQL
+service outside the hub machine, backup and administrator boundary.
+That costs a primary and a standby, independent storage and monitoring,
+and a network round trip plus standby flush while the decision lock is
+held. Losing the required standby stalls new decisions. Any other append
+service must prove the same atomic comparison, fencing, durable
+acknowledgement and recovery guarantees. Standalone harness use stays
+independent of the log.
 
 ## Production prerequisites
+
+These apply to a log on a PostgreSQL service. The default file follows
+the rules in the ADR above.
 
 Use a separate operator identity for restore and promotion. Give the
 hub only bounded append and read operations through the recovery

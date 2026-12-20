@@ -1,6 +1,7 @@
 // Scope: the `sources` part of the configuration file: which repositories and
 // teams the Hub reads, the registries that bind them, and the files that hold
 // each source's secrets. A problem names the field, never its value.
+import { createPrivateKey, sign } from "node:crypto";
 import {
   type ConfiguredRegistry,
   parseRegistryConfiguration,
@@ -10,16 +11,17 @@ import {
   checkpointKeysProblem,
 } from "../core/source-bindings/signing.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
+import type { ConnectorRepository } from "../identity/connector-grant.ts";
 import type { GithubRepository } from "../intake/github-reader.ts";
-import { ConfigurationError, exact, path } from "./fields.ts";
+import { contractId, exact, fail, forgeName, list, path } from "./fields.ts";
+import { HOLD_LABEL } from "./issue-offers.ts";
 import { readSecretFile } from "./secret-file.ts";
 
 /** The one forge a registry and a repository can be on. */
 export const GITHUB_FORGE = "github.com";
 
-/** A stable ID as the contract carries it: at most 128 characters. */
-const CONTRACT_ID = /^[A-Za-z0-9._-]{1,128}$/;
-const FORGE_NAME = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
+/** A label as the Hub stores it: one line without spaces around it. */
+const LABEL = /^(?=.{1,64}$)[^\s\p{Cc}](?:[^\p{Cc}]*[^\s\p{Cc}])?$/u;
 /** Every source adds to the time a verified binding is reused. */
 const MAX_SUBJECTS = 50;
 const MAX_CHECKPOINT_KEYS = 50;
@@ -46,43 +48,14 @@ export interface SourcesConfig {
   readonly registryTokenFile: string;
   readonly github?: SourceAccess & {
     readonly repositories: readonly GithubRepository[];
+    /** An open issue with this label may be offered without a command. */
+    readonly pickupLabel?: string;
+    readonly app?: { readonly id: string; readonly privateKeyFile: string };
   };
   readonly linear?: SourceAccess & {
     readonly organizationId: string;
     readonly teamIds: readonly string[];
   };
-}
-
-function fail(problem: string): never {
-  throw new ConfigurationError(problem);
-}
-
-function contractId(value: unknown, field: string): string {
-  return typeof value === "string" && CONTRACT_ID.test(value)
-    ? value
-    : fail(`Invalid ${field}`);
-}
-
-function forgeName(value: unknown, field: string): string {
-  return typeof value === "string" && FORGE_NAME.test(value)
-    ? value
-    : fail(`Invalid ${field}`);
-}
-
-/** A list of `1..most` members, no two of which `identify` names alike. */
-function list<Item>(
-  value: unknown,
-  field: string,
-  most: number,
-  read: (item: unknown) => Item,
-  identify: (item: Item) => string,
-): readonly Item[] {
-  if (!Array.isArray(value) || value.length === 0 || value.length > most)
-    return fail(`Invalid ${field}`);
-  const items = value.map(read);
-  if (new Set(items.map(identify)).size !== items.length)
-    return fail(`Repeated entry in ${field}`);
-  return items;
 }
 
 const same = (value: string) => value;
@@ -111,25 +84,55 @@ function access(input: Record<string, unknown>): SourceAccess {
 }
 
 function repository(value: unknown): GithubRepository {
-  exact(value, ["owner", "ownerId", "name", "repositoryId"]);
+  const { baseBranch, ...fields } = Object(value) as Record<string, unknown>;
+  exact(fields, ["owner", "ownerId", "name", "repositoryId"]);
+  if (baseBranch !== undefined && typeof baseBranch !== "string")
+    fail("Invalid repository baseBranch");
   return {
-    owner: forgeName(value.owner, "repository owner"),
-    ownerId: contractId(value.ownerId, "repository ownerId"),
-    name: forgeName(value.name, "repository name"),
-    repositoryId: contractId(value.repositoryId, "repositoryId"),
+    owner: forgeName(fields.owner, "repository owner"),
+    ownerId: contractId(fields.ownerId, "repository ownerId"),
+    name: forgeName(fields.name, "repository name"),
+    repositoryId: contractId(fields.repositoryId, "repositoryId"),
+    ...(baseBranch === undefined ? {} : { baseBranch }),
   };
 }
 
+function labelName(value: unknown): string {
+  return typeof value === "string" && LABEL.test(value) && value !== HOLD_LABEL
+    ? value
+    : fail("Invalid pickupLabel");
+}
+
+function githubApp(value: unknown) {
+  exact(value, ["id", "privateKeyFile"]);
+  if (typeof value.id !== "string" || !/^[1-9][0-9]{0,15}$/.test(value.id))
+    return fail("Invalid GitHub App id");
+  return { id: value.id, privateKeyFile: path(value.privateKeyFile) };
+}
+
 function githubSource(value: unknown) {
-  exact(value, [...ACCESS, "repositories"]);
+  const { pickupLabel, app, ...source } = Object(value) as Record<
+    string,
+    unknown
+  >;
+  exact(source, [...ACCESS, "repositories"]);
   const repositories = list(
-    value.repositories,
+    source.repositories,
     "repositories",
     MAX_SUBJECTS,
     repository,
     ({ repositoryId }) => repositoryId,
   );
-  return { ...access(value), repositories };
+  if (app !== undefined && repositories.length !== 1)
+    return fail("GitHub delivery repair requires one repository");
+  return {
+    ...access(source),
+    repositories,
+    ...(app === undefined ? {} : { app: githubApp(app) }),
+    ...(pickupLabel === undefined
+      ? {}
+      : { pickupLabel: labelName(pickupLabel) }),
+  };
 }
 
 function linearSource(value: unknown) {
@@ -247,9 +250,21 @@ export function configuredSubjects({
   ];
 }
 
+/** The repositories the Hub reads itself, as a connector's grant names them. */
+export const readRepositories = (
+  config: SourcesConfig | undefined,
+): readonly ConnectorRepository[] =>
+  (config?.github?.repositories ?? []).map(({ owner, name, repositoryId }) => ({
+    sourceInstanceId: GITHUB_FORGE,
+    repositoryId,
+    name: `${owner}/${name}`,
+    formerNames: [],
+  }));
+
 export interface SourceSecrets {
   readonly github: readonly string[];
   readonly linear: readonly string[];
+  readonly githubAppToken?: (nowMs: number) => string;
 }
 
 /** A credential as its file holds it now. */
@@ -265,6 +280,24 @@ function webhookSecret(file: string): string {
     : fail("Invalid webhook secret");
 }
 
+/** Mint the short-lived App credential, separate from the repository token. */
+function appToken({
+  id,
+  privateKeyFile,
+}: NonNullable<NonNullable<SourcesConfig["github"]>["app"]>) {
+  const key = createPrivateKey(readSecretFile(privateKeyFile));
+  if (key.asymmetricKeyType !== "rsa")
+    return fail("Invalid GitHub App private key");
+  const encode = (value: object) =>
+    Buffer.from(JSON.stringify(value)).toString("base64url");
+  const header = encode({ alg: "RS256", typ: "JWT" });
+  return (nowMs: number) => {
+    const now = Math.floor(nowMs / 1000);
+    const input = `${header}.${encode({ iss: id, iat: now - 60, exp: now + 540 })}`;
+    return `${input}.${sign("sha256", Buffer.from(input), key).toString("base64url")}`;
+  };
+}
+
 /** Read the webhook secrets, and prove that every token can be read. */
 export function readSourceSecrets(config: SourcesConfig): SourceSecrets {
   const { github, linear, registryTokenFile } = config;
@@ -274,6 +307,9 @@ export function readSourceSecrets(config: SourcesConfig): SourceSecrets {
   ])
     readToken(file);
   return {
+    ...(github?.app === undefined
+      ? {}
+      : { githubAppToken: appToken(github.app) }),
     github: (github?.webhookSecretFiles ?? []).map(webhookSecret),
     linear: (linear?.webhookSecretFiles ?? []).map(webhookSecret),
   };

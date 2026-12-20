@@ -36,7 +36,7 @@ runs, what it hands over to.
 |-------|--------------|-----------|------------|
 | [file-issue](skills/file-issue/README.md) | Files a new tracker issue from a discussion, or plans an existing one (re-labels it, splits it into sub-issues, records its relations): writes a durable issue body, derives the labels from the change's areas or its description, checks them against the repository's label taxonomy, and searches for a duplicate before anything is written; sweeps the open issues for one filed without a type, a priority or a size, and moves those facets from one store to another | `/jig:file-issue` | Writes through [do-item](skills/do-item/SKILL.md)'s tracker scripts, and files what do-item and [work-batch](skills/work-batch/README.md) later pick up; derives labels from [change-areas](skills/change-areas/README.md); holds the label-taxonomy lint and the label validator |
 | [plan-epic](skills/plan-epic/README.md) | Orders an epic's sub-issues and keeps that order current: reads the epic and its children through the tracker interface, records each real dependency as the tracker's own `blocks` relation, derives priorities from one rule, and writes the epic's plan section with its `execution-plan-v1` block; run again when the epic's shape moves, it applies the mechanical changes on its own and asks one approval for the changes that need judgment; ranks every open epic by plan health (`sweep`) | `/jig:plan-epic` | Reads and writes only through [do-item](skills/do-item/SKILL.md)'s tracker port; writes the block that do-item reads; takes its filed children from [file-issue](skills/file-issue/README.md) and its batch candidates from [work-batch](skills/work-batch/README.md) |
-| [accept-epic](skills/accept-epic/README.md) | Reviews a finished epic with fresh context against its designed scope and records an `ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT` verdict: its script reads the epic and every child, binds the verdict to a child watermark, the description's hash and the integration commit, checks the epic's status-page entries and operator checks, and refuses a verdict those facts contradict; it never closes the epic, moves a tail or files an issue | `/jig:accept-epic` | Reads through [do-item](skills/do-item/SKILL.md)'s tracker port; its verdict is what do-item's epic sweep closes on (`epic-sweep.ts --close-accepted`, `--settle-followups`) under a person's confirmation |
+| [accept-epic](skills/accept-epic/README.md) | Reviews a finished epic with fresh context against its designed scope and records an `ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT` verdict: its script reads the epic and every child, binds the verdict to a child watermark, the description's hash and the integration commit, checks the epic's status-page entries and operator checks, and refuses a verdict those facts contradict; it never closes the epic, moves a tail or files an issue | `/jig:accept-epic` | Reads through [do-item](skills/do-item/SKILL.md)'s tracker port; its verdict is what do-item's epic sweep closes on (`do-item epic-sweep --close-accepted`, `--settle-followups`) under a person's confirmation |
 | [do-item](skills/do-item/SKILL.md) | Picks up one work item from its tracker adapter, routes it to the right agent, implements it, opens a pull request as the repository's pull-request policy says and starts `drive-pr` on it | `/jig:do-item` | Starts [drive-pr](skills/drive-pr/README.md) on the pull request it opens; runs its own pre-pull-request review in the same tiers as [review](skills/review/SKILL.md), plus each review skill its declared gates name; escalates a dilemma to [decide](skills/decide/SKILL.md) |
 | [work-batch](skills/work-batch/README.md) | Groups several small, independent issues from one area of the code into one pull request, one commit each: proposes a ranked batch within a point budget, holds back every issue a sensitivity flag makes solo-only, claims the batch, opens the pull request and drives it once; after the merge, closes out every issue in it | `/jig:work-batch` | The batched form of [do-item](skills/do-item/SKILL.md), whose batch check suggests it; opens the pull request under do-item's pull-request policy and starts [drive-pr](skills/drive-pr/README.md) on it |
 | [drive-pr](skills/drive-pr/README.md) | Runs a pull request's review rounds unattended until it reaches one named end state (converged, waiting on a human, conflicting, …); each round is a fresh agent process, so a long drive never depends on one session surviving | `/jig:drive-pr` | Started by [do-item](skills/do-item/SKILL.md); runs [resolve-review-comments](skills/resolve-review-comments/README.md) every review round; calls [resolve-conflicts](skills/resolve-conflicts/SKILL.md) when the branch conflicts; repairs red CI in its own repair round, with the repository's CI-repair skill if it has one |
@@ -120,99 +120,105 @@ Contents: [set up from an agent session](#set-up-from-an-agent-session) ·
 
 ## The `jig` command
 
-The plugin ships `jig`, a command line that keeps the plugin itself installed,
-current and checked: `jig install` and `jig uninstall` put the command on
-`PATH` and take it off, `jig upgrade` updates the plugin, and `jig doctor`
-checks the machine. The machine tools `jig gc` (resource collection) and
-`jig budget` (what the outbound calls and each provider account spent) are
-commands of the [standalone harness](#the-standalone-harness), not of this
-line, and so is the dispatcher; see
-[machine resource collection](#machine-resource-collection).
-The first install runs
-from the installed plugin copy, with trusted Bun startup, and puts `jig` on
-`PATH`:
+The plugin ships no `jig` command. `jig` is the command of the
+[standalone harness](#the-standalone-harness), installed once on a machine:
+it installs, upgrades and checks the tested set of the harness and the plugin
+for each agent tool, and runs the machine tools. `jig install` records the
+set, `jig upgrade` replaces it with the next signed one, `jig uninstall`
+removes what Jig put on the machine except the harness's own folder, and
+`jig doctor` checks it. `jig gc`
+(resource collection) and `jig budget` (what the outbound calls and each
+provider account spent) run from the harness too;
+see [machine resource collection](#machine-resource-collection).
 
 ```sh
-bun --no-env-file --config=<plugin>/runtime/bunfig.toml <plugin>/jig.ts install --yes
-```
-
-Replace `<plugin>` with the absolute installed plugin path (`claude plugin
-list --json` names it). After that, from any repository:
-
-```sh
-jig install   [--no-upgrade] [--yes]
+jig install   --release <folder> --trust-key <file> --git <absolute path>
+              [--gh <absolute path>] [--tool <id>=<plugin root>,<program>]...
+              [--forge <host>=<api base>]... [--dependencies <name>]...
+              [--bun <absolute path>]
+jig upgrade   --release <folder> [--tool <id>=<plugin root>,<program>]... [--bun <absolute path>] [--json]
 jig uninstall [--machine] [--yes]
-jig upgrade   [--claude | --codex] [--channel latest|stable] [--source <marketplace>] [--jobs-only] [--json]
-jig upgrade   --scheduled [--claude-program=<path>] [--codex-program=<path>]
-jig doctor    [--json]
+jig doctor    [--json] [COMPONENT...]
+jig status    [--json] [COMPONENT...]
+jig receipts  COMPONENT [DATE|RUN-ID]
 ```
 
-- **`jig install`** previews, and with `--yes` writes, the `jig` command,
-  `~/.local/bin/jig` (`jig.cmd` on Windows), and says so when that directory
-  is not on `PATH`. It schedules nothing. `--no-upgrade` opts the machine out
-  of automatic plugin updates, writing `upgrade.enabled: false` to the user
-  file (`~/.jig/jig.yaml`).
-- **`jig uninstall`** previews, and with `--yes` and `--machine` removes, the
-  `jig` command and the Codex hook.
-- **`jig upgrade`** updates the plugin in Claude Code and Codex, whichever
-  is on `PATH`, to the newest release of the [channel](#release-channels)
-  each follows, and installs it in one that lacks it (following `stable`,
-  unless `--channel latest` says otherwise). Then the installed plugin copy,
-  now the new release, refreshes the `jig` command's launcher copy and
-  script, so a change to the launcher in a release reaches it. Nothing is
-  written where nothing differs. Every command
-  that changes state is printed before it runs (read-only queries, such as
-  a version or a plugin list, are not), and `--json` prints what became of each
-  harness and the command. In Claude Code it also refreshes each project- and
-  local-scope install of the plugin from its directory, once per repository,
-  and removes from Claude Code's install record each whose directory no
-  longer exists. Claude Code's update reaches one install per repository
-  whichever worktree it runs in, so an install it cannot reach (it refreshed
-  another directory, or another worktree of the repository is current) is
-  refreshed in the install record itself, pointed at the user-scope
-  install's version, and reported as `rewritten`; one it cannot bring there
-  safely it leaves as it was, saying why, and the upgrade then exits 1. `--jobs-only`
-  refreshes the command without updating the plugin, for after a tool updated it on its own. Each tool
-  command is limited to `JIG_SETUP_TIMEOUT_SECONDS` (default 300).
-  No timer runs an upgrade: run `jig upgrade` by hand, or put
-  `jig upgrade --scheduled` on a schedule of your own; it prints one line of JSON.
-- **`jig doctor`** checks the machine and the repository it runs in, and
-  names the command that fixes each failure: Bun's version against the one
-  Jig tests; `claude` and `codex` resolving outside every git checkout;
-  the plugin in
-  each harness and the channel it follows; every project- and local-scope
-  install of it in Claude Code, with its directory and version, failing
-  one older than the user-scope install or whose directory is gone; the
-  `jig` command's launcher
-  copy;
-  the latest scheduled upgrade, which fails while that upgrade failed,
-  naming it and the agent tool's error; and the audit's
-  [configuration fit](skills/audit/README.md#what-it-does) of the
-  repository, offline (the audit itself also reads the forge and the
-  tracker). Outside a repository that check is skipped. It exits 1 when
-  any check fails; `--json` prints every check. This checks installation and
-  configuration, not individual drives. For a stopped driver or stranded CI
-  hold, use the
+No harness release is published yet. Until one is, this plugin version gives a
+machine no `jig` command: stay on the earlier plugin release if you need one,
+or remove what that release left (below). Once there is a release, the first
+install runs through the standalone launcher
+([the command](RECORDS.md#the-standalone-harness-installation)); every later
+one can use `jig`.
+
+- **`jig install`** records the signed set. It refuses (exit 4) a plugin copy
+  that is not the tested one, and never updates a plugin itself. With
+  `--bun <absolute path>` (outside every checkout) it also writes the `jig` command, `~/.local/bin/jig` (`jig.cmd` on
+  Windows), and says so when that directory is not on `PATH`. A file at that
+  path that Jig did not write is never replaced or removed: install refuses
+  before it changes anything else. Every install and upgrade then refreshes
+  the machine files: the collection job, the `jig` command when one Jig wrote
+  is there (keeping the Bun it names), and the Codex turn-budget hook when
+  Codex is among the tools. The set is in force by then: a failure there is
+  reported on standard error, `jig install` still exits 0 and `jig upgrade`
+  exits 1 (`--json` lists it under `jobs`).
+- **`jig upgrade`** installs the signed successor of the installed set. It
+  never updates a plugin. First bring each agent tool to the plugin version
+  the release was tested with (`tools[].pluginVersion` in its
+  `manifest.json`), then name the folder the tool now loads, with one
+  `--tool <id>=<plugin root>,<program>` for each tool. Without `--tool` the
+  recorded folder is checked, which is right only when the plugin did not
+  change. It refuses (exit 4, with how to reinstall) when the installed set does not
+  verify, takes the trusted key and the tools from the installation record,
+  and replaces the record only after the signature, the sequence, the
+  program's digest and every plugin tree match the new manifest. An
+  interruption before the record changes leaves the earlier set. After
+  the record changes, repeat the upgrade with the same release to finish
+  refreshing the machine files. A plugin that a marketplace
+  update changed under it is not the tested one: the upgrade exits 4 and the
+  earlier set stays in force. No timer runs an upgrade; run it by hand.
+- **`jig uninstall --machine`** previews removing the collection job and its
+  entries, the `jig` command with its launcher copies and the Codex hook; add
+  `--yes` to remove them. Run under another `JIG_HOME`, it leaves what the
+  default home installed. The installed harness folder stays, and it is named. To take one repository out of
+  collection, run `jig gc install --uninstall --repo <path> --yes`.
+- **`jig doctor`** checks the installed set and the machine, each check
+  passing, failing, warning or skipped with the command that fixes it: the
+  installation record, the signed manifest and the program; each tool's
+  program and plugin, and the active copy where the tool can list it; Claude
+  Code's project- and local-scope installs of the plugin; the wrapper's Bun
+  path, without executing it;
+  the `jig` command and its launcher copy; the Codex hook's entry and files;
+  the collection job, the program it runs and its registry; and the audit's
+  [configuration fit](skills/audit/README.md#what-it-does) of the repository,
+  offline (skipped outside one). It exits 4 when the installed set is not the
+  tested one, 1 when only another check fails, and `--json` prints every
+  check. This checks installation and configuration, not individual drives.
+  For a stopped driver or stranded CI hold, use the
   [drive doctor](skills/drive-pr/README.md#recovering-a-stranded-ci-hold).
-  Collection's own checks are the standalone harness's `jig gc doctor`.
+- **`jig status`** and **`jig receipts`** show the collection job (when it
+  last ran and what it came to) and its receipts.
 
-The `jig` command runs a launcher from its own copy
-under `~/.local/state/jig/launcher/`: at each run it reads the agent tool's
-local plugin registration and cache for the installed copy, falling back to
-`claude plugin list --json` or `codex plugin list --json` when those records
-cannot decide, and runs that copy. A plugin update therefore reaches `jig`
-without a new install. It runs in your shell's environment, recording only
-the paths of Bun and the agent tools, so run `jig install` again after
-moving either. A file at `~/.local/bin/jig` that `jig install` did not
-write is never replaced or removed.
+The `jig` command runs a launcher the harness keeps private to the user under
+`~/.jig/harness/launcher/`, never the plugin cache or a checkout. At each run
+the launcher verifies the record, the manifest and the program, so a stale or
+changed harness stops `jig <anything>` with exit 4 and how to reinstall
+(`jig doctor` too: for every check, run the program itself,
+`~/.jig/harness/<digest>/jig doctor`). It refuses from a directory above the
+record, such as the home directory.
 
-This `jig` refuses `gc`: collection belongs to the standalone harness. A
-collection timer an earlier plugin wrote therefore fails; installing the
-harness moves it to the harness's program. Without a harness, remove the
-timer with `systemctl --user disable --now jig-gc.timer` (systemd),
-`launchctl bootout gui/$(id -u)/dev.jig.gc` and then
+The plugin's automatic updates, and the `upgrade:` section of the user file,
+are gone: a scheduled upgrade resumes only through the signed successor
+sequence. A collection timer and a `jig` command an earlier plugin wrote fail
+until the harness is installed with `--bun`, which replaces both. Without a
+harness, delete `~/.local/bin/jig` if it holds the line
+`jig: written by jig install`, and remove the timer with `systemctl --user disable --now jig-gc.timer`
+(systemd), `launchctl bootout gui/$(id -u)/dev.jig.gc` and then
 `rm ~/Library/LaunchAgents/dev.jig.gc.plist` (launchd), or by deleting the
-`jig-gc` line with `crontab -e`.
+`jig-gc` line with `crontab -e`. Remove the Codex budget hook too, since nothing
+moves it to a later plugin copy: delete the `PreToolUse` entry that names
+`codex-turn-budget-guard.ts` from `$CODEX_HOME/hooks.json` (`~/.codex` by
+default), then `~/.local/state/jig/hooks/`. Codex sessions then have no budget
+warning until the harness is installed.
 
 `jig --help` (or `jig help <command>`) lists every command and its options,
 and `jig completion bash`, `zsh`, `fish`, `pwsh` or `nu` prints a completion
@@ -222,16 +228,27 @@ script for that shell.
 
 The [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
 is a `jig` program installed once on the machine, apart from the plugin and
-with releases of its own. It is meant to take over the local work the plugin's
-scripts do today, so that the copy each agent tool keeps of the plugin can stay
-small. No release of it is published yet and no skill starts it, so there is
-nothing to install. The plugin carries the launcher that will start it:
+with releases of its own. It takes over the local work of the plugin's scripts,
+so that the copy each agent tool keeps of the plugin can stay small. These
+skills need it, because their scripts are in it: `do-item`, `drive-pr`, `followup`,
+`resolve-review-comments`, `resolve-conflicts`, `review`, `fix-ci`, `change-areas`, `changelog`,
+`reflect`, `review-reflections` and the planning, audit and authoring skills.
+Keep using the earlier plugin release until
+a compatible signed harness release is available. The release manifest
+identifies the plugin trees tested with that harness. Install that set before
+switching the plugin and run `jig doctor` to verify it. The plugin carries
+the launcher that starts the harness:
 
 ```sh
 bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
   <plugin>/runtime/standalone-harness.ts [--operation <operation,...>] -- <harness arguments...>
 ```
 
+- **How a skill runs a script.** The harness arguments
+  `skill <skill> <script> [arguments...]` run one script of a skill and return
+  its exit code. Before a script publishes anything, the harness proves that
+  the repositories it writes to are not managed by a hub, and otherwise refuses
+  with `authority-unverified`.
 - **How it finds the program.** Through the installation record the harness's
   installer writes, `~/.jig/harness/installation.json` (`JIG_HOME` moves
   `~/.jig`). It never looks on `PATH`, in a checkout or in the plugin cache,
@@ -267,13 +284,24 @@ bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
   system's error code, such as `EACCES` for a missing permission. The launcher
   exits `2` when its own options are wrong and `11` on a fault of its own.
 
+A skill text runs one of a skill's scripts with
+`skill [--cwd <directory>] <skill> <script> [arguments...]` after the launcher.
+A script that only reads needs the installed harness and a checkout, and no
+proof about the repository. Before one publishes
+anything (a push, a comment, a label, a tracker write), the harness reads
+GitHub again and goes on only when every repository the write reaches is shown
+to be managed by no [hub](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md).
+Otherwise it refuses with `authority-unverified` and sends nothing. Linear, Jira
+and GitHub project boards cannot be shown unmanaged yet, so writes to them are
+always refused; reads work
+([what counts as proof](https://github.com/jig-harness/jig/blob/main/packages/README.md#without-a-hub)).
+
 [The standalone harness installation](RECORDS.md#the-standalone-harness-installation)
 gives the form of the record and the manifest, and each check.
 
-This is not the launcher that the [`jig` command](#the-jig-command) runs
-(`runtime/launcher.ts`), which runs the installed plugin's own code. That
-one goes once the `jig` command, `jig doctor`, `jig upgrade` and the
-dispatcher have moved into the harness.
+The `jig` command runs a private copy of this same launcher and its imports.
+A merge to the program branch leaves existing releases and installed jobs in
+place. Switch manually when a compatible signed harness is published.
 
 ## Machine resource collection
 
@@ -379,6 +407,7 @@ open; the guide lists the evidence it needs.
 |------|---------|------------|
 | **Claude Code** and/or a **Codex CLI** with plugin support | Claude Code 2.1.292 or later for the one-step install below (older: the two-step install), and 2.1.285 or later for a drive's [long background commands](skills/drive-pr/README.md#the-background-time-limit). Codex: tested with 0.159 | Every skill. Either tool is enough; install for each one you use |
 | **[Bun](https://bun.sh)** on `PATH` | The version in [mise.toml](https://github.com/jig-harness/jig/blob/main/mise.toml), which Jig tests; an older Bun may lack an API a script uses | Every skill's scripts, which are TypeScript run by Bun. The repository being worked on needs no Bun of its own |
+| **The [standalone harness](#the-standalone-harness)** | The one the plugin was released with | `do-item`, `drive-pr`, `followup` and the review and delivery skills listed above |
 | **git** | 2.36 or later (`--path-format` for absolute paths and `git worktree list -z`; `resolve-conflicts` needs 2.41, to reconstruct automatic merge results and read attributes from the index with `--attr-source`, and its history report 2.43, or 2.45 in a partial clone) | Every skill that reads the repository |
 | **GitHub CLI** (`gh`), signed in with access to the repositories you work on | 2.48 or later (`gh api --slurp`) | Every skill that works on pull requests. Jig supports GitHub as its only forge ([extending](EXTENDING.md#forge-github)) |
 | **The `gh-stack` extension** | Any | Only `pull_requests.stacking: native` |
@@ -389,7 +418,8 @@ on the command it lacks. The `resolve-conflicts` history report is the
 exception: it checks git's version first, and refuses an older git, or a
 partial clone on a git that cannot be kept from fetching.
 
-- **macOS, Linux and Windows, including PowerShell.** Skill commands use
+- **macOS, Linux and Windows, including PowerShell.** On Windows the launcher
+  refuses to start the standalone harness for now, so skills that use it cannot run their scripts there. Skill commands use
   Bun with plain arguments. Shell composition and generated input are handled
   inside scripts; commands that read generated text take a file argument.
   Git Bash is optional for the skills' own commands. A consumer's configured
@@ -431,18 +461,17 @@ codex plugin add jig@jig
 
 **Both at once**, from a checkout of this repository (it installs for each tool
 it finds on `PATH`, following `stable` unless `--channel latest` says
-otherwise, and updates when already installed). Once
-[the `jig` command](#the-jig-command) is on `PATH`, `jig upgrade` does the
-same and more:
+otherwise, and updates when already installed), before the standalone
+harness is installed:
 
 ```sh
 bun tools/plugin/setup.ts
 bun tools/plugin/setup.ts --channel latest
 ```
 
-**Check** what is installed: `jig doctor` reports the plugin in each tool
-and the channel it follows, beside its other checks, and exits 1 when one
-fails. Without the `jig` command, the tools list their plugins:
+**Check** what is installed: `jig doctor` checks the tested set, including
+the plugin each tool loads, and exits non-zero when one check fails
+([the `jig` command](#the-jig-command)). The tools list their plugins:
 
 ```sh
 claude plugin list        # shows jig@jig, enabled
@@ -454,14 +483,14 @@ scope (`claude plugin install --scope project`), alongside the user-scope
 install above. Where both exist, Claude Code (2.1.311) loads the user-scope
 copy, but `claude plugin update jig@jig` without `--scope` updates the most
 specific one, so a forgotten project-scope copy falls behind unseen.
-`jig doctor` lists each and fails one older than the user-scope install or
-left behind by a deleted directory; `jig upgrade` refreshes or removes them.
+`jig doctor` lists each, fails one that is older than the user-scope copy or
+whose directory is gone, and names the
+`claude plugin uninstall jig@jig --scope <scope>` command that removes it, to
+run in that directory.
 `claude plugin update --scope project` updates the first install of the
 repository its directory belongs to, not that worktree's own, so where
-several worktrees of one repository hold an install, `jig upgrade` runs it
-once for the repository and refreshes the others in Claude Code's install
-record. Configuration directories that share one plugins directory share
-that record: after the first upgrade, the others find every install current.
+several worktrees of one repository hold an install, remove the ones you
+do not use.
 
 Start a **new** session afterwards. Sessions that were already open load the
 plugin after `/reload-plugins` (Claude Code) or a restart (Codex).
@@ -609,9 +638,10 @@ committed: no copy of the skill, no install script, no generated files.
    [EXTENDING.md](EXTENDING.md).
    Fields a skill does not read are ignored, so other tooling can share the
    file. Check it by running the skill's first step from the repository:
-   `bun <plugin>/skills/resolve-review-comments/scripts/consumer-config.ts`
+   `jig skill resolve-review-comments consumer-config` (the
+   [standalone harness](#the-standalone-harness)'s command)
    prints the values or says what is missing, and
-   `bun <plugin>/skills/audit/scripts/config-fit.ts` checks every field
+   `bun <plugin>/runtime/standalone-harness.ts -- skill audit config-fit` checks every field
    against the plugin's schema and the repository (misspelt or deprecated
    fields, commands and paths that do not exist, required checks that never
    run).
@@ -623,7 +653,7 @@ committed: no copy of the skill, no install script, no generated files.
    [those fields](CONFIGURATION.md#a-hosts-opt-in-to-bypass). The
    [configuration layers](CONFIGURATION.md#configuration-layers) section
    explains the order, and
-   `bun <plugin>/skills/resolve-review-comments/scripts/jig-config.ts` shows
+   `jig skill resolve-review-comments jig-config` shows
    which layer set each value.
 
 2. **Tell agents and people where the skill comes from.** Add a short section
@@ -669,7 +699,8 @@ committed: no copy of the skill, no install script, no generated files.
    (`"permissions": { "allow": ["Bash(pnpm *)"] }` in `.claude/settings.json`)
    or approve it when asked.
 
-The skills find each other beside themselves in the plugin: `drive-pr` runs
+The skills find each other beside themselves in the plugin, or through the
+standalone harness where it holds the scripts: `drive-pr` runs
 `resolve-review-comments` for each round, and `do-item` starts `drive-pr`.
 One exception: when the repository keeps its own copy of `drive-pr` in
 `.claude/skills/drive-pr`, the review skill uses that copy instead of the
@@ -861,10 +892,10 @@ explain:
 Every field, with its default and the detection behind it, is in the
 [configuration reference](CONFIGURATION.md#procedure-skills).
 
-`decide` and `explain` render with one shared sheet kit, which lives in
-`decide`; `decide` also checks the prose of a decision request with a
+`decide` and `explain` render with one shared sheet kit, which the
+`decide` scripts hold; `decide` also checks the prose of a decision request with a
 Simplified Technical English linter, a TypeScript port of a third-party tool
-(see its [README](skills/decide/scripts/ste-lint/README.md)).
+(see its [README](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/decide/ste-lint/README.md)).
 
 `review` finds the decision rules through `adr`'s locator, and `fix-ci` runs
 its validation plan through `drive-pr`'s round planner, so the plugin keeps
@@ -882,15 +913,15 @@ them together.
   skips a plugin's hooks until their current definition and the plugin's
   contents are trusted (`/hooks`), and asks again whenever a release changes
   any file of the plugin, so the Codex plugin ships none
-  (`.codex-plugin/plugin.json` names an empty hooks file). `jig upgrade`
-  registers the guard in `$CODEX_HOME/hooks.json` (`~/.codex` by default)
-  instead, as one `PreToolUse` entry whose command never changes: it runs
+  (`.codex-plugin/plugin.json` names an empty hooks file). The harness's `jig install` and
+  `jig upgrade` register the guard in `$CODEX_HOME/hooks.json` (`~/.codex` by default)
+  instead (from the default Jig home, not from another `JIG_HOME`), as one `PreToolUse` entry whose command never changes: it runs
   `~/.local/state/jig/hooks/<home key>/codex-turn-budget-guard.ts` (one directory per Codex home, started with Bun's environment files and checkout configuration off), which runs the guard
   of the installed plugin copy. Codex trusts a hook there by its definition
   alone, so approve it once with `/hooks` and every later release keeps that
   approval. Another Codex home (an account's own) gets the entry when
-  `jig upgrade --codex` runs with `CODEX_HOME` set to it, and a host that
-  rewrites that file loses the entry until the next upgrade writes it again.
+  `jig install` or `jig upgrade` runs with `CODEX_HOME` set to it, and a host
+  that rewrites that file loses the entry until the next one writes it again.
   `jig uninstall --machine --yes` removes the entry and the shim. The guard
   counts distinct response ids from Codex token usage records, resets at each
   task-start event, and reports the count near the configured budget. Codex
@@ -942,7 +973,7 @@ them together.
 
 Normally only the agent runs a skill's scripts. When a repository's own code
 also needs them (for example a sibling skill that imports a shared module, a
-status board that runs `await-round.ts`, or a dashboard that asks
+status board, or a dashboard that asks
 `work-batch`'s `candidates.ts --eligibility` which issues may be batched), it
 must find the installed copy,
 because the repository holds none. Look in this order and fail
@@ -968,12 +999,13 @@ Paths inside the cache change with each release, so never store them.
 ## Update, pin or remove
 
 - **Update** to the newest version of the channel the machine follows:
-  `jig upgrade`, which also refreshes the `jig` command
-  ([the `jig` command](#the-jig-command)), or by hand
   `claude plugin marketplace update jig && claude plugin update jig@jig --scope user`
   and `codex plugin marketplace upgrade jig && codex plugin add jig@jig`.
   A tool installs a version only when the plugin's `version` changes, up or
-  down (see [release](#releases)). To update without asking, see
+  down (see [release](#releases)). On a machine with the standalone harness,
+  update to the version the next harness release was tested with, then run
+  [`jig upgrade`](#the-jig-command); until then `jig doctor` says the copy is
+  not the tested one. To update without asking, see
   [automatic updates](#automatic-updates).
 - **Pin** a machine to one version: add the marketplace at its tag,
   `claude plugin install jig --marketplace https://github.com/jig-harness/jig.git#v0.3.0`,
@@ -987,8 +1019,8 @@ Paths inside the cache change with each release, so never store them.
   the source. It receives each version as soon as its release commit lands,
   before that commit's gates have passed, along with the development files.
   It is for working on Jig; every other machine follows a
-  [channel](#release-channels). `jig upgrade` says so on a machine that
-  follows `main`.
+  [channel](#release-channels). `tools/plugin/setup.ts` says so on a machine
+  that follows `main`.
 - **Remove**: `claude plugin uninstall jig@jig` and
   `codex plugin remove jig@jig` (add
   `claude plugin marketplace remove jig --scope user` /
@@ -1057,24 +1089,20 @@ codex plugin marketplace add https://github.com/jig-harness/jig.git --ref latest
 codex plugin add jig@jig
 ```
 
-`jig upgrade --channel latest` (or `stable`) on a machine registered at the
-other channel stops and prints the removal command for each tool. Switch one
-tool at a time (`--claude`, then `--codex`): run its removal command, then
-`jig upgrade --claude --channel latest`, which installs it again. The `jig`
-command runs the plugin copy a tool names, so it needs one tool that still
-has the plugin; with neither, install with the commands above, or with
-`bun tools/plugin/setup.ts --channel latest` from a checkout.
+`bun tools/plugin/setup.ts --channel latest` (or `stable`) on a machine
+registered at the other channel stops and prints the removal command for each
+tool. Switch one tool at a time (`--claude`, then `--codex`): run its removal
+command, then `bun tools/plugin/setup.ts --claude --channel latest`, which
+installs it again.
 
 ### Automatic updates
 
-- **No timer upgrades the plugin.** `jig upgrade` by hand updates it, on the
-  channel each tool follows, then refreshes the `jig` command's launcher copy
-  and script from the new release. A machine [pinned](#update-pin-or-remove)
-  to a tag receives nothing. `jig install --no-upgrade`, or `upgrade: off` in
-  the user file, records the opt-out
-  ([CONFIGURATION.md](CONFIGURATION.md#upgrade-user-file-only)). A machine
-  stays on the tools' own updates below, `jig upgrade`, or
-  `bun tools/plugin/setup.ts` from a checkout.
+- **No timer upgrades the plugin.** Scheduled upgrades resume only through
+  the signed successor sequence. A machine [pinned](#update-pin-or-remove) to
+  a tag receives nothing. A tool's own updates (below) or
+  `bun tools/plugin/setup.ts` from a checkout move a plugin copy off the
+  tested one, which `jig doctor` answers with exit 4: leave them off on a
+  machine with the standalone harness.
 - **Claude Code** updates a marketplace added from a Git address only when
   asked, unless auto-update is on for it: `/plugin` → **Marketplaces** →
   `jig` → **Enable auto-update**. On `stable`, turn it on: updates are few,
@@ -1082,12 +1110,8 @@ has the plugin; with neither, install with the commands above, or with
   versions a day; turn it on if you want each one as it ships.
 - **Codex** refreshes a Git marketplace on
   `codex plugin marketplace upgrade jig`, then installs the new version on
-  `codex plugin add jig@jig`. `jig upgrade` runs both; run it on a
-  schedule if you want updates without asking.
-- **The `jig` command** runs a launcher copied out of the plugin, which an
-  update a tool makes on its own does not refresh. `jig upgrade` refreshes
-  it after its own update, and `jig upgrade --jobs-only` after one a tool
-  made; `jig doctor` says when a copy differs from the installed plugin's.
+  `codex plugin add jig@jig`; run both on a schedule if you want updates
+  without asking.
 
 A session keeps the version it started with; a new session uses the update.
 
@@ -1109,8 +1133,8 @@ runs as you:
 
 ## Troubleshooting
 
-- **The skill is not in the `/` menu.** Run `jig doctor`
-  (or `claude plugin list` / `codex plugin list`). If it is installed, the
+- **The skill is not in the `/` menu.** Run `claude plugin list` /
+  `codex plugin list` (or `jig doctor`). If it is installed, the
   session started before the install: run `/reload-plugins` (Claude Code) or
   start a new session.
 - **Install fails with a "repository not found" error.** The address is
@@ -1118,13 +1142,16 @@ runs as you:
   Check with `git ls-remote https://github.com/jig-harness/jig.git`, which
   needs no login. If the error names the ref, check the channel's name: the
   channels are `stable` and `latest`.
-- **A scheduled job fails, or stops with "Cannot find the installed jig
-  plugin".** Run `jig doctor`: it names the check that fails (an agent
-  tool on `PATH` inside a git checkout, a Bun or agent tool the job names
-  that has moved, a launcher copy older than the installed plugin, the last
-  run's exit) and the command that fixes it.
-- **"Already added from a different source"**, or `jig upgrade` saying the
-  marketplace is registered elsewhere: the machine follows another channel
+- **The `jig` command stops with exit 4.** Its launcher could not verify the
+  installed set, and its first line says why. Where it is only the directory
+  you are in, change to a repository. Otherwise install the tested set again,
+  as it says; `~/.jig/harness/<digest>/jig doctor`, the program itself, lists
+  every check.
+- **"Cannot find the installed jig plugin"**, from `jig` or the collection
+  job: an earlier plugin release wrote that command or job. See
+  [the `jig` command](#the-jig-command) for replacing or removing it.
+- **"Already added from a different source"**, or `tools/plugin/setup.ts`
+  saying the marketplace is registered elsewhere: the machine follows another channel
   or address. See [switching channels](#release-channels).
 - **"Jig configuration not found"** — the agent is working in a
   repository that has not [configured](#configure-a-repository) the skill, or
@@ -1160,7 +1187,7 @@ plugin/skills/<name>/scripts/            the scripts the skills run
 plugin/shared/                           code more than one skill's scripts import
 plugin/agents/<name>.md                  agents Claude Code loads (Codex: see Codex notes)
 plugin/hooks/hooks.json                  the agent-runtime hooks Claude Code registers
-plugin/hooks/codex-hooks.json            the Codex plugin's hooks file, empty: jig upgrade registers Codex's
+plugin/hooks/codex-hooks.json            the Codex plugin's hooks file, empty: the harness registers Codex's
 plugin/hooks/<name>.ts                   the hook scripts, each tested in hooks/__tests__/
 ```
 
@@ -1243,8 +1270,8 @@ ignored without a notice, so each of them has to be moved by hand:
 
 **On each machine**, for both tools:
 
-1. Stop the drives running there (`bun <drive-pr skill>/scripts/drives.ts`
-   lists them; [Call a skill's scripts](#call-a-skills-scripts-from-repository-code)
+1. Stop the drives running there (the old plugin's
+   `jig skill drive-pr drives` lists them; [Call a skill's scripts](#call-a-skills-scripts-from-repository-code)
    says where a skill's folder is). A running drive keeps the code it started
    with, and removing the old plugin deletes the scripts it calls.
 2. From a checkout of this repository, run `bun tools/plugin/setup.ts`. It

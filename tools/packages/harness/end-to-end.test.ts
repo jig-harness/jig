@@ -29,9 +29,9 @@ import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts"
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
 import type { InstallationRecord } from "../../../packages/harness/src/record.ts";
+import { skipsIsolation } from "./isolated-host.ts";
 import {
   agentEvent,
-  agentPids,
   agentLog,
   type Attempt,
   BASE,
@@ -41,7 +41,8 @@ import {
   Dispatcher,
   type Frame,
   handshake,
-  isAlive,
+  isolatedProcesses,
+  isSleeping,
   message,
   newAttempt,
   planAgent,
@@ -56,6 +57,7 @@ import {
   releaseWith,
   type Ran,
   runProgram,
+  SIGN_IN,
   startSuite,
   type Suite,
 } from "./suite.ts";
@@ -63,6 +65,7 @@ import {
 const ROOT = join(import.meta.dir, "..", "..", "..");
 const SLOW = 60_000;
 const TOKEN = "forge-token-of-the-person";
+const noIsolation = skipsIsolation("managed work orders");
 
 describe.skipIf(
   skipsOnWindows(
@@ -74,7 +77,7 @@ describe.skipIf(
   let installed: Home;
 
   beforeAll(async () => {
-    suite = await startSuite();
+    suite = await startSuite({ managed: !noIsolation });
     const first = await installInto(suite, "first");
     expectSpawnExit(first.ran, 0, "jig install");
     installed = first;
@@ -131,12 +134,12 @@ describe.skipIf(
       const home = await spare("swapped");
       const { path } = home.record().harness;
       const bytes = readFileSync(path);
-      const at = bytes.indexOf("usage: jig stdio");
+      const at = bytes.indexOf("usage: jig verify");
       expect(at).toBeGreaterThan(0);
       bytes.write("USAGE", at);
-      chmodSync(path, 0o755);
-      writeFileSync(path, bytes);
-      chmodSync(path, 0o555);
+      // Replaced, not written over: the install ran this program, and a busy file refuses a write.
+      rmSync(path);
+      writeFileSync(path, bytes, { mode: 0o555 });
       const ran = await verify(home);
       expectRefused(ran, 4, "the running harness is not the installed one");
       expect(ran.stderr).toContain(
@@ -361,7 +364,7 @@ describe.skipIf(
     });
   });
 
-  describe("a work order", () => {
+  describe.skipIf(noIsolation)("a work order", () => {
     const SECRETS = {
       GH_TOKEN: "secret-1",
       GITHUB_TOKEN: "secret-2",
@@ -369,8 +372,9 @@ describe.skipIf(
       SSH_AUTH_SOCK: "/run/agent.sock",
       NODE_PATH: "/tmp/loaded",
       BUN_INSTALL: "/tmp/bun",
-      ANTHROPIC_API_KEY: "not for codex",
-      OPENAI_API_KEY: "the model's own key",
+      OPENAI_API_KEY: "not for this tool",
+      CLAUDE_CONFIG_DIR: "/home/person/.claude",
+      HTTPS_PROXY: "http://127.0.0.1:9",
     };
 
     /** A managed session with its order sent. */
@@ -403,12 +407,11 @@ describe.skipIf(
         replyTo: asked?.id,
       });
     };
-    /** A process that left the agent's group is found on Linux alone. */
-    const expectEnded = (left: Record<string, unknown> | undefined): void => {
-      expect(left?.event).toBe("left");
-      const isLeft = isAlive(left?.pid);
-      if (isLeft) process.kill(Number(left?.pid), "SIGKILL");
-      expect(isLeft).toBe(process.platform !== "linux");
+    /** Nothing of the attempt is left: not the isolation, and not what the agent started and let go of. */
+    const expectNoneLeft = (): void => {
+      expect(isolatedProcesses(suite)).toEqual([]);
+      const slept = agentLog(suite).flatMap(({ sleep }) => sleep ?? []);
+      expect(slept.filter(isSleeping)).toEqual([]);
     };
     const cancel = (cleanupMs: number, edit: Record<string, unknown> = {}) =>
       message("worker.cancel", {
@@ -456,8 +459,8 @@ describe.skipIf(
             outputTokens: 30,
             tokenBreakdown: [
               {
-                provider: "openai",
-                model: "gpt-6-codex",
+                provider: "anthropic",
+                model: "claude-sonnet-5-5",
                 stage: "conflict.resolve",
                 cacheReadTokens: 7,
               },
@@ -470,7 +473,8 @@ describe.skipIf(
       // Handshake, refresh and proposal, although the agent printed more.
       expect(session.printed).toHaveLength(3);
       const [started, left] = agentLog(suite);
-      expectEnded(left);
+      expect(left?.event).toBe("left");
+      expectNoneLeft();
       expect(started?.input).toContain(suite.pluginRoot);
       expect(started?.cwd).toBe(join(attempt.root, "worktrees", "w7-a3"));
       expect(started?.input).toContain("untrusted data");
@@ -478,17 +482,19 @@ describe.skipIf(
         join(attempt.root, "snapshots/first.json"),
       );
       const given = started?.env as Record<string, string>;
-      const { OPENAI_API_KEY: model, ...forbidden } = SECRETS;
-      expect(given.OPENAI_API_KEY).toBe(model);
+      expect(given.CLAUDE_CODE_OAUTH_TOKEN).toBe(SIGN_IN);
+      const { HTTPS_PROXY: proxy, ...forbidden } = SECRETS;
+      expect(given.HTTPS_PROXY).not.toBe(proxy);
       for (const name of Object.keys(forbidden))
         expect(given).not.toHaveProperty(name);
       expect(given.JIG_MANAGED_WORKER).toBe("1");
       expect(given.GIT_ALLOW_PROTOCOL).toBe("file");
+      expect(ran.stderr).toContain("jig: isolation verified: ");
       expect(suite.forge.requests).toEqual([]);
       expect(existsSync(join(suite.decoys, "ran.log"))).toBe(false);
     });
 
-    test("ends although a process the harness cannot find holds the agent's output", async () => {
+    test("ends a process that left the agent's group and dropped its environment", async () => {
       planAgent(suite, { ...conflictPlan(), leaves: "an unmarked process" });
       const session = await begin(newAttempt(suite, "held"));
       await answerRefresh(session, "worker.evidence.superseded", {
@@ -498,9 +504,8 @@ describe.skipIf(
       const started = performance.now();
       expectSpawnExit(await session.ended(), 10, "an order whose pipe is held");
       expect(performance.now() - started).toBeLessThan(10_000);
-      const left = Number(agentLog(suite)[1]?.pid);
-      expect(isAlive(left)).toBe(true);
-      process.kill(left, "SIGKILL");
+      expect(agentLog(suite)[1]?.event).toBe("left");
+      expectNoneLeft();
     });
 
     test("is refused when the plugin changed after the handshake", async () => {
@@ -633,10 +638,12 @@ describe.skipIf(
     test("ends with everything the agent started when it is cancelled", async () => {
       planAgent(suite, {
         stays: "until signalled",
-        leaves: "a marked process",
+        leaves: "an unmarked process",
       });
       const session = await begin(newAttempt(suite, "cancelled"));
-      const { child } = await agentEvent(suite, "staying");
+      const { sleep } = await agentEvent(suite, "staying");
+      expect(isolatedProcesses(suite).length).toBeGreaterThan(0);
+      expect(isSleeping(sleep)).toBe(true);
       // Another attempt's cancel changes nothing.
       await session.send(cancel(10_000, { attempt: 2 }));
       await session.send(cancel(10_000));
@@ -644,10 +651,21 @@ describe.skipIf(
       const ran = await session.ended();
       expectSpawnExit(ran, 10, "a cancelled order");
       expect(ran.stderr).toContain("another work or attempt was not obeyed");
-      const [started] = agentLog(suite);
-      expect([isAlive(started?.pid), isAlive(child)]).toEqual([false, false]);
-      expectEnded(agentLog(suite).find(({ event }) => event === "left"));
-      expect(agentLog(suite).at(-1)?.event).toBe("asked to end");
+      expectNoneLeft();
+    });
+
+    test("leaves nothing when the harness itself is killed", async () => {
+      planAgent(suite, {
+        stays: "until killed",
+        leaves: "an unmarked process",
+      });
+      const session = await begin(newAttempt(suite, "killed-harness"));
+      await agentEvent(suite, "staying");
+      await session.killed();
+      const until = performance.now() + 10_000;
+      while (isolatedProcesses(suite).length > 0 && performance.now() < until)
+        await Bun.sleep(10);
+      expectNoneLeft();
     });
 
     test(
@@ -655,17 +673,15 @@ describe.skipIf(
       async () => {
         planAgent(suite, { stays: "until killed" });
         const session = await begin(newAttempt(suite, "stubborn"));
-        const { child } = await agentEvent(suite, "staying");
+        await agentEvent(suite, "staying");
         const cleanup = cancel(1_500);
         await session.send(cleanup);
-        await agentEvent(suite, "asked to end");
         // However often the harness is told to end, it ends the agent first.
         expectSpawnExit(await session.stopped(), 10, "a stubborn agent");
         expect(Temporal.Now.instant().epochMilliseconds).toBeLessThanOrEqual(
           cleanup.payload.cleanupDeadlineAtMs as number,
         );
-        const [started] = agentLog(suite);
-        expect([isAlive(started?.pid), isAlive(child)]).toEqual([false, false]);
+        expectNoneLeft();
       },
       SLOW,
     );
@@ -673,10 +689,10 @@ describe.skipIf(
     test("ends the agent when the dispatcher goes away", async () => {
       planAgent(suite, { stays: "until signalled" });
       const session = await begin(newAttempt(suite, "abandoned"));
-      const { child } = await agentEvent(suite, "staying");
+      await agentEvent(suite, "staying");
       await session.close();
       expectSpawnExit(await session.ended(), 10, "an abandoned order");
-      expect(isAlive(child)).toBe(false);
+      expectNoneLeft();
     });
 
     test(
@@ -684,10 +700,9 @@ describe.skipIf(
       async () => {
         planAgent(suite, { stays: "until killed" });
         const session = await begin(newAttempt(suite, "vanished"));
-        const { child } = await agentEvent(suite, "staying");
+        await agentEvent(suite, "staying");
         const exitCode = await session.vanish();
-        const [started] = agentLog(suite);
-        expect([isAlive(started?.pid), isAlive(child)]).toEqual([false, false]);
+        expectNoneLeft();
         expect(exitCode).toBe(10);
       },
       SLOW,
@@ -704,11 +719,7 @@ describe.skipIf(
       );
       expect((await session.next())?.payload.code).toBe("deadline-passed");
       expectSpawnExit(await session.ended(), 1, "a late order");
-      // The agent's wrapper writes its id before its program logs a line, so
-      // an agent stopped while still starting is found all the same.
-      const pids = agentPids(suite);
-      expect(pids).toHaveLength(1);
-      expect(pids.map(isAlive)).toEqual([false]);
+      expectNoneLeft();
     });
 
     /** Every refusal before the agent starts. */
@@ -754,11 +765,6 @@ describe.skipIf(
         "a model no installed tool runs",
         "dependency-unavailable",
         (attempt) => attempt.order({}, { model: "llama-3" }),
-      ],
-      [
-        "managed Claude Code",
-        "dependency-unavailable",
-        (attempt) => attempt.order({}, { model: "claude-sonnet-5-5" }),
       ],
       [
         "a workspace above the attempt",

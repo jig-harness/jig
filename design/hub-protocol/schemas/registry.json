@@ -754,6 +754,62 @@
       ]
     },
     {
+      "opId": "OP-VIEW-19",
+      "kind": "work.publication.decide",
+      "route": "POST /feed/work/publication/decide",
+      "audience": "feed",
+      "direction": "client-to-hub",
+      "version": 1,
+      "scope": "cutover",
+      "idempotencyClass": "keyed-replay",
+      "requestKind": "work.publication.decide",
+      "requestSchemaRef": "viewer.schema.json#/$defs/publicationDecideRequest",
+      "replyKind": "request.recorded",
+      "replySchemaRef": "viewer.schema.json#/$defs/requestRecordedReply",
+      "bindings": [
+        {
+          "route": "POST /feed/work/publication/decide",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/work/publication/decide",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "opId": "OP-VIEW-20",
+      "kind": "work.publication.show",
+      "route": "POST /feed/work/publication/show",
+      "audience": "feed",
+      "direction": "client-to-hub",
+      "version": 1,
+      "scope": "cutover",
+      "idempotencyClass": "read-idempotent",
+      "requestKind": "work.publication.show",
+      "requestSchemaRef": "viewer.schema.json#/$defs/publicationShowRequest",
+      "replyKind": "work.publication.status",
+      "replySchemaRef": "viewer.schema.json#/$defs/publicationShowReply",
+      "bindings": [
+        {
+          "route": "POST /feed/work/publication/show",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/work/publication/show",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        }
+      ]
+    },
+    {
       "opId": "OP-VIEW-09",
       "kind": "work.retry",
       "route": "POST /feed/requests/retry",
@@ -1002,6 +1058,10 @@
         {
           "kind": "duty.offered",
           "schemaRef": "host.schema.json#/$defs/dutyOfferedEvent"
+        },
+        {
+          "kind": "work.publication.approved",
+          "schemaRef": "host.schema.json#/$defs/workPublicationApprovedEvent"
         },
         {
           "kind": "work.stopped",
@@ -1887,6 +1947,102 @@
           "version": 1
         }
       ]
+    },
+    {
+      "opId": "OP-VIEW-16",
+      "kind": "merge.wish",
+      "route": "POST /feed/merge/wish",
+      "audience": "feed",
+      "direction": "client-to-hub",
+      "version": 1,
+      "scope": "later",
+      "requestKind": "merge.wish",
+      "replyKind": "request.recorded",
+      "idempotencyClass": "keyed-replay",
+      "requestSchemaRef": "viewer.schema.json#/$defs/mergeWishRequest",
+      "replySchemaRef": "viewer.schema.json#/$defs/requestRecordedReply",
+      "bindings": [
+        {
+          "route": "POST /feed/merge/wish",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/merge/wish",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "opId": "OP-VIEW-17",
+      "kind": "merge.withdraw",
+      "route": "POST /feed/merge/withdraw",
+      "audience": "feed",
+      "direction": "client-to-hub",
+      "version": 1,
+      "scope": "later",
+      "requestKind": "merge.withdraw",
+      "replyKind": "request.recorded",
+      "idempotencyClass": "keyed-replay",
+      "requestSchemaRef": "viewer.schema.json#/$defs/mergeWithdrawRequest",
+      "replySchemaRef": "viewer.schema.json#/$defs/requestRecordedReply",
+      "bindings": [
+        {
+          "route": "POST /feed/merge/withdraw",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/merge/withdraw",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "opId": "OP-VIEW-18",
+      "kind": "merge.show",
+      "route": "POST /feed/merge/show",
+      "audience": "feed",
+      "direction": "client-to-hub",
+      "version": 1,
+      "scope": "later",
+      "requestKind": "merge.show",
+      "replyKind": "merge.status",
+      "idempotencyClass": "read-idempotent",
+      "requestSchemaRef": "viewer.schema.json#/$defs/mergeShowRequest",
+      "replySchemaRef": "viewer.schema.json#/$defs/mergeStatusReply",
+      "bindings": [
+        {
+          "route": "POST /feed/merge/show",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/merge/show",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "opId": "OP-WORK-11",
+      "kind": "merge.check",
+      "route": "stdio",
+      "audience": "local",
+      "direction": "dispatcher-to-worker",
+      "version": 1,
+      "scope": "later",
+      "idempotencyClass": "local-one-use-handoff",
+      "requestSchemaRef": "worker.schema.json#/$defs/mergeCheckOrder",
+      "replySchemaRef": "worker.schema.json#/$defs/mergeCheckProposedReply"
     }
   ]
 }

@@ -1,13 +1,19 @@
 // Scope: what keeps the intake of a running Hub moving. One loop binds the
 // sources and lets held dependencies recover. Each partition has a loop of its
 // own that finishes notices and reads what deliveries left stale, and each scan
-// has one too, so a busy source holds up no other. No loop runs a pass beside
+// and each listing of a repository's open issues has one too, so a busy source holds up no other. No loop runs a pass beside
 // itself, and a stop ends them all between two steps.
 import type { HubClock } from "../core/clock.ts";
+import { inventoryTarget, trackerPartition } from "../storage/index.ts";
 import type { ConfiguredSource, ScanTarget } from "./bound-scope.ts";
 import { faultKind, type OnDefect } from "./defect.ts";
 import { notifyWork, type WorkNotice } from "./drain.ts";
-import type { ScanRequest, ScanResult } from "./inventory-scan.ts";
+import type {
+  EnumeratedScan,
+  ScanRequest,
+  ScanResult,
+} from "./inventory-scan.ts";
+import type { IssueLister } from "./issue-listing.ts";
 import type { SourceRefresher } from "./refresh.ts";
 import type { SourceScope } from "./scope.ts";
 import { subjectPartition } from "./targets.ts";
@@ -17,15 +23,23 @@ export interface ScheduleOptions extends WorkNotice {
   readonly sources: readonly ConfiguredSource[];
   readonly scope: SourceScope;
   readonly refresher: SourceRefresher;
-  readonly scanner: { scan(request: ScanRequest): Promise<ScanResult> };
+  readonly scanner: {
+    scan(request: ScanRequest): Promise<ScanResult>;
+    confirmMissing(scan: EnumeratedScan): Promise<void>;
+  };
+  /** Lists the open issues of a repository, when a source is one. */
+  readonly lister?: IssueLister;
+  readonly pulls?: IssueLister;
   /** Let each held dependency try its recovery check, if that is due. */
   readonly recover: (signal: AbortSignal) => Promise<void>;
   readonly onDefect: OnDefect;
 }
 
 export interface SourceSchedule extends AsyncDisposable {
-  /** A delivery was recorded: read what is stale soon. */
+  /** A delivery or a report was recorded: read what is stale soon. */
   wake(): void;
+  /** A connector listed a whole scope: ask about the rows it missed. */
+  confirmMissing(scan: EnumeratedScan): void;
 }
 
 /** Deliveries for one item within this time lead to one more read of it. */
@@ -34,6 +48,10 @@ const COLLAPSE_MS = 10_000;
 const IDLE_MS = 30_000;
 const PASS_READS = 100;
 const SCAN_MS = 3_600_000;
+/** An issue whose delivery was lost is known after this long. */
+const LIST_MS = 300_000;
+/** Poll checks and threads even when a pull’s update time stays the same. */
+const PULL_MS = 90_000;
 /** When a source that could not be bound or scanned is asked again. */
 const RETRY_MS = 300_000;
 /** How many sources are asked about at one time. Each check takes a registry
@@ -160,7 +178,13 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     const startedAtMs = clock.monotonicMs();
     let dueAtMs = startedAtMs + RETRY_MS;
     await step(partition, async () => {
-      const result = await scanner.scan({ partition, scope, signal });
+      const result = await scanner.scan({
+        partition,
+        scope,
+        signal,
+        // The listing finds new issues. Only this finds a pull no delivery named.
+        ...(scope.kind === "pulls" ? { readOpen: true } : {}),
+      });
       if (result.kind === "completed") dueAtMs = startedAtMs + SCAN_MS;
       else if (result.kind === "refused")
         onDefect({ stage: "refresh", partition, cause: result.code });
@@ -187,11 +211,47 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     }
   }
 
+  /** List the open issues of a repository once. Answers how long to wait. */
+  async function listOnce(
+    lister: IssueLister,
+    { partition, repositoryId }: { partition: string; repositoryId: string },
+    interval: number,
+  ): Promise<number> {
+    const due = clock.monotonicMs() + interval;
+    let hold = 0;
+    await step(partition, async () => {
+      const { holdUntilAtMs } = await lister.list(repositoryId, signal);
+      if (holdUntilAtMs !== null) hold = holdUntilAtMs - options.nowMs();
+    });
+    return Math.min(Math.max(0, due - clock.monotonicMs(), hold), SCAN_MS);
+  }
+
+  async function listLoop(
+    source: ConfiguredSource,
+    lister: IssueLister | undefined,
+    interval: number,
+  ): Promise<void> {
+    const { subject } = source;
+    if (!lister || subject.kind !== "repository") return;
+    const listed = {
+      partition: trackerPartition(subject.forgeId),
+      repositoryId: subject.repoId,
+    };
+    while (!signal.aborted) {
+      const wait = unbound.has(source)
+        ? IDLE_MS
+        : await listOnce(lister, listed, interval);
+      await clock.sleep(wait, signal);
+    }
+  }
+
   /** The loops of one source need its partitions, so its check comes first. */
   async function sourceLoops(source: ConfiguredSource): Promise<void> {
     await checked.get(source)?.promise;
-    await Promise.all(
-      source.scans.flatMap((target) => {
+    await Promise.all([
+      listLoop(source, options.lister, LIST_MS),
+      listLoop(source, options.pulls, PULL_MS),
+      ...source.scans.flatMap((target) => {
         const { partition } = target;
         // Sources on one tracker share a partition, which one loop serves.
         const alarm = read.has(partition) ? undefined : alarms.get(partition);
@@ -201,7 +261,7 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
           ...(alarm === undefined ? [] : [refreshLoop(partition, alarm)]),
         ];
       }),
-    );
+    ]);
   }
 
   async function run(): Promise<void> {
@@ -209,13 +269,41 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   }
 
   const running = run();
+  /** The last scan a connector completed of each scope, until its turn. */
+  const listed = new Map<string, EnumeratedScan>();
+  let confirming: Promise<void> | undefined;
+
+  /** Ask about one scan at a time, so that many of them share what the source
+   * allows with the deliveries. */
+  async function confirmListed(): Promise<void> {
+    for (const [scope, scan] of listed) {
+      if (signal.aborted) return;
+      listed.delete(scope);
+      await step(scan.partition, () =>
+        scanner.confirmMissing({ ...scan, signal }),
+      );
+    }
+    confirming = undefined;
+  }
+
   return {
+    confirmMissing(scan) {
+      if (signal.aborted) return;
+      // A later scan of the scope asks about the same rows and more.
+      const scope = JSON.stringify([
+        scan.partition,
+        inventoryTarget(scan.scope),
+      ]);
+      listed.delete(scope);
+      listed.set(scope, scan);
+      confirming ??= confirmListed();
+    },
     wake() {
       for (const alarm of alarms.values()) alarm.wake();
     },
     async [Symbol.asyncDispose]() {
       stopping.abort();
-      await running;
+      await Promise.all([running, confirming]);
     },
   };
 }

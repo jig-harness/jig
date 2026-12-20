@@ -17,8 +17,11 @@ import type {
 
 export type SourceEventFamily =
   | "connector-hint"
+  | "connector-dispute"
   | "trusted-confirmation"
   | "coverage-gap"
+  | "pull-readiness"
+  | "pull-settlement"
   | "link"
   | "inventory-scan"
   | "inventory-page"

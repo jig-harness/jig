@@ -209,6 +209,9 @@ test.skipIf(!postgres)(
           for (const [path, text] of [
             ["/", "<title>Relay"],
             ["/styles.css", "{"],
+            ["/favicon.svg", "<svg"],
+            ["/license.third-party.txt", "SIL Open Font License"],
+            ["/manrope.ttf", "glyf"],
             ["/relay.js", "function"],
           ] as const) {
             const asset = await sendRequest(new URL(auth), {
@@ -547,6 +550,11 @@ test.skipIf(!postgres)(
           payload: { code: "stale-recovery-epoch" },
         });
         await enrollment(host).host("status");
+        const { authorityGeneration } = openEnrollmentState(
+          join(dirname(databasePath), "state"),
+          config.instanceId,
+        ).current();
+        expect(authorityGeneration).toBe(2);
       });
 
       // Record one decision, then put back a backup that misses it.

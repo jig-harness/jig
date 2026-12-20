@@ -2945,7 +2945,7 @@ mechanically, so it rests on a wall record for interactive sessions:
   session id at launch and passes it with the launch where the vendor
   accepts one (Claude Code's `--session-id`), as the drive's quota
   adapters do for a pass (`prepareQuotaSpawn` in
-  `plugin/skills/drive-pr/scripts/lib/quota/`), and keeps it on the launch
+  `packages/harness/src/skills/drive-pr/lib/quota/`), and keeps it on the launch
   record. While the session runs, the tick reads that session's own record
   through the same adapters (`detectQuotaBlock`), against the account's
   configuration directory. A wall it finds is written to the account's
@@ -2994,7 +2994,7 @@ question) is a notification to a person.
 
 The dispatcher is machine tooling in the plugin, beside
 [resource collection](../packages/harness/src/gc/README.md): `plugin/dispatch/`, reached
-as `jig dispatch` through `plugin/jig.ts`, so it runs wherever the plugin
+as `jig dispatch`, so it runs wherever the plugin
 is installed rather than from a checkout of Jig. It is never a skill a
 session runs. Its values are split as configuration always is:
 

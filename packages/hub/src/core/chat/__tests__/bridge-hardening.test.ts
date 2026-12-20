@@ -52,7 +52,6 @@ function setupHarness() {
         activeAttempt: 1,
         held: false,
         humanStopped: false,
-        remainingRetries: 3,
       },
     ],
     [
@@ -63,7 +62,6 @@ function setupHarness() {
         activeAttempt: 1,
         held: false,
         humanStopped: false,
-        remainingRetries: 3,
       },
     ],
   ]);

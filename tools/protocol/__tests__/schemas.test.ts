@@ -15,7 +15,7 @@ import {
   readEpicAcceptClaim,
   readEpicAcceptanceMeta,
   readEpicAcceptRequest,
-} from "../../../plugin/shared/epic-closure.ts";
+} from "../../../packages/harness/src/shared/epic-closure.ts";
 import { parseRule } from "../../../plugin/shared/rule-matcher.ts";
 import { s } from "../../../plugin/shared/shapes.ts";
 import {
@@ -25,22 +25,22 @@ import {
 import {
   claimBody,
   readClaim,
-} from "../../../plugin/shared/records/forge-claims.ts";
+} from "../../../packages/harness/src/shared/records/forge-claims.ts";
 import {
   FOLLOWUP_CLAIM,
   manualClaim,
-} from "../../../plugin/shared/records/followup-claims.ts";
+} from "../../../packages/harness/src/shared/records/followup-claims.ts";
 import { tickClaim } from "../../../plugin/shared/__tests__/followup-marker-fixtures.ts";
 import {
   announcementDraft,
   headMarker,
   MERGE_READY,
-} from "../../../plugin/skills/drive-pr/scripts/lib/announce.ts";
+} from "../../../packages/harness/src/skills/drive-pr/lib/announce.ts";
 import {
   claimMarkerBody,
   claimOutcomeBody,
-} from "../../../plugin/shared/pickup/claim-marker.ts";
-import { answerComment } from "../../../plugin/skills/drive-pr/scripts/lib/answer-comment.ts";
+} from "../../../packages/harness/src/shared/pickup/claim-marker.ts";
+import { answerComment } from "../../../packages/harness/src/skills/drive-pr/lib/answer-comment.ts";
 import {
   parseInboxMessage,
   appendNote,
@@ -48,26 +48,29 @@ import {
   appendOutboxRecord,
   inboxPath,
   outboxPath,
-} from "../../../plugin/skills/drive-pr/scripts/lib/state/mailbox.ts";
+} from "../../../packages/harness/src/skills/drive-pr/lib/state/mailbox.ts";
 import {
   ledgerFromState,
   renderLedger,
   parseLedger,
   renderClaim,
   TAKEOVER_CLAIM,
-} from "../../../plugin/skills/drive-pr/scripts/lib/state/ledger.ts";
-import { freshState } from "../../../plugin/skills/drive-pr/scripts/lib/state/schema.ts";
+} from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger.ts";
+import { freshState } from "../../../packages/harness/src/skills/drive-pr/lib/state/schema.ts";
 import {
   carriedBody,
   linkBody,
   markerOf,
-} from "../../../plugin/shared/tracker/github/attachments.ts";
-import { eventText, newId } from "../../../plugin/shared/reflection/events.ts";
-import { sampleFinding } from "../../../plugin/skills/reflect/scripts/store-contract.ts";
+} from "../../../packages/harness/src/shared/tracker/github/attachments.ts";
+import {
+  eventText,
+  newId,
+} from "../../../packages/harness/src/shared/reflection/events.ts";
+import { sampleFinding } from "../../../packages/harness/src/skills/reflect/store-contract.ts";
 import {
   commentsFor,
   recordsIn,
-} from "../../../plugin/skills/reflect/scripts/lib/github/model.ts";
+} from "../../../packages/harness/src/skills/reflect/lib/github/model.ts";
 import {
   checkParkedDecision,
   isParkedDecision,
@@ -76,8 +79,8 @@ import {
   frameStationDecision,
   type StationFacts,
 } from "../../../plugin/shared/decisions/station.ts";
-import { advisoryDecision } from "../../../plugin/skills/drive-pr/scripts/lib/ci-special-checks.ts";
-import { cancelledCiDecision } from "../../../plugin/skills/drive-pr/scripts/lib/cancelled-recovery-live.ts";
+import { advisoryDecision } from "../../../packages/harness/src/skills/drive-pr/lib/ci-special-checks.ts";
+import { cancelledCiDecision } from "../../../packages/harness/src/skills/drive-pr/lib/cancelled-recovery-live.ts";
 import { CHAPTERS } from "../chapters.ts";
 import { schemaFile, schemaOf } from "../chapter.ts";
 import {

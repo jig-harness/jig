@@ -53,6 +53,9 @@ export const DEFAULT_AFTER_VERSION_TIMEOUT_SEC = 1800;
 /** Total seconds for all package installs before validating one base merge. */
 export const DEPENDENCY_INSTALL_TIMEOUT_SECONDS = 1200;
 
+/** Seconds all commands of `workspace.setup` may take together, unless `workspace.setup_timeout_minutes` says otherwise. */
+export const DEFAULT_SETUP_TIMEOUT_SEC = 300;
+
 /** How long a caller lets one run take, and the environment variable or setting that changes it. */
 export interface CommandDeadline {
   readonly seconds: number;
@@ -143,6 +146,24 @@ export const REPO_COMMANDS = {
     meaning:
       "Overrides the frozen dependency install command for a recognized lockfile. A drive round reads overrides from its trusted policy.",
   },
+  "workspace.setup": {
+    runBy: ["dispatch"],
+    shell: true,
+    given:
+      "Nothing on standard input. Each command runs with `/bin/sh` from the top of an attempt's new worktree, in order, before its agent starts. It finds the system's programs, the worktree and an empty home directory that the commands share, and reaches only the package registries of the repository's lockfiles and those the host allows. No variable, file or sign-in of the host's user is there, and no Git repository.",
+    answers:
+      "Exit 0 once the worktree is prepared. Any other exit, or a list that runs past its deadline, starts no agent and gives the work back.",
+    commandStore: false,
+    deadline: {
+      seconds: DEFAULT_SETUP_TIMEOUT_SEC,
+      changedBy: "workspace.setup_timeout_minutes",
+    },
+    exits: {
+      127: "The shell did not find a program. The host's journal names it when the command's output does.",
+    },
+    meaning:
+      "Prepares the worktree of an agent that the hosted Hub's dispatcher starts, in place of the install it derives from the lockfile. It is read from the base commit that the work order names.",
+  },
   "ci.log_command": {
     runBy: ["fix-ci"],
     shell: true,
@@ -165,7 +186,7 @@ export const REPO_COMMANDS = {
     runBy: ["do-item", "work-batch", "dispatch"],
     shell: true,
     given:
-      "The item's JSON, as `get_issue.ts` prints it, on standard input. It runs from the repository root before a claim takes its lock or writes anything.",
+      "The item's JSON, as `do-item get_issue` prints it, on standard input. It runs from the repository root before a claim takes its lock or writes anything.",
     answers: "Exit 0 lets the claim go on.",
     commandStore: true,
     deadline: {
@@ -182,7 +203,7 @@ export const REPO_COMMANDS = {
     runBy: ["followup"],
     shell: true,
     given:
-      "The follow-up's merge facts as one JSON object on standard input (`followup.ts facts` prints the same object). Each entry's `check_command` runs from the repository root, as the integration branch's configuration names it.",
+      "The follow-up's merge facts as one JSON object on standard input (`followup followup facts` prints the same object). Each entry's `check_command` runs from the repository root, as the integration branch's configuration names it.",
     answers: `Exit 0 and one verdict JSON object on standard output, \`{"verdict": "owed"|"not-owed"|"pending"|"unread", "items": [...], "evidence": "..."}\`, at most ${REPO_COMMAND_MAX_OUTPUT_BYTES / 1024} KiB. A run past its deadline, any other exit, or output that is not such an object records the arm \`unread\` with the reason, never \`not-owed\`.`,
     commandStore: true,
     deadline: {

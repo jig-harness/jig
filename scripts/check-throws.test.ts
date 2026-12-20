@@ -34,7 +34,9 @@ describe("scope", () => {
     expect(inScope("packages/harness/src/gc/vendor/x.ts")).toBe(false);
     expect(inScope("packages/harness/src/gc/scheduler/x.ts")).toBe(false);
     expect(inScope("plugin/shared/proc.ts")).toBe(false);
-    expect(inScope("plugin/skills/drive-pr/scripts/drive.ts")).toBe(false);
+    expect(inScope("packages/harness/src/skills/drive-pr/drive.ts")).toBe(
+      false,
+    );
   });
 });
 

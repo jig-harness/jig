@@ -1,5 +1,6 @@
 // Scope: the trusted GitHub reader (OP-SRC-03): pull requests, issues and the
 // checks of a commit, each bound to the repository's stable ID.
+import { changedFiles, COMPARE_OPERATION } from "./github-changed-files.ts";
 import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import { repoPartition, trackerPartition } from "../storage/records.ts";
@@ -11,15 +12,28 @@ import {
   commitFacts,
   type GithubContext,
   issueFacts,
+  issueLabels,
   pullFacts,
 } from "./github-facts.ts";
 import {
+  BASE_QUERY,
   COMMIT_QUERY,
   ISSUE_QUERY,
   ISSUES_QUERY,
+  OPEN_ISSUES_QUERY,
+  OPEN_PULLS_QUERY,
   PULL_QUERY,
+  PULL_COMPARISON_QUERY,
+  PULL_READINESS_QUERY,
   PULLS_QUERY,
+  REPAIR_ISSUES_QUERY,
 } from "./github-queries.ts";
+import {
+  againstBaseTip,
+  comparisonMoved,
+  readReadiness,
+  reviewPoints,
+} from "./github-readiness.ts";
 import {
   answerErrors,
   below,
@@ -47,7 +61,13 @@ import {
   scopeNamespace,
   targetNamespace,
 } from "./targets.ts";
-import { itemNumber, type Json, stableId } from "./values.ts";
+import {
+  commitSha,
+  instantMs,
+  itemNumber,
+  type Json,
+  stableId,
+} from "./values.ts";
 
 /** One repository this reader may ask about. Its IDs decide; its name only
  * addresses the query and may go out of date. */
@@ -56,11 +76,14 @@ export interface GithubRepository {
   readonly ownerId: string;
   readonly owner: string;
   readonly name: string;
+  readonly baseBranch?: string;
 }
 
 export interface GithubReaderOptions extends GovernedSource {
   readonly forgeId: string;
   readonly repositories: readonly GithubRepository[];
+  readonly comparisonFiles?: boolean;
+  readonly tracksReadiness?: (repo: string, number: number) => boolean;
 }
 
 /** The most pages one item may take before its read counts as incomplete. */
@@ -71,6 +94,7 @@ type Found = {
   readonly item: Json;
   readonly repo: string;
   readonly partial: boolean;
+  readonly policy: unknown;
 };
 type Located = Found | Extract<TargetAnswer, { readonly kind: "absent" }>;
 
@@ -96,6 +120,9 @@ interface Sought {
   readonly value: string | number;
 }
 
+/** Where a pull's answer holds the policy file of its base commit. */
+const POLICY_FILE = ["repository", "pullRequest", "baseRef", "target", "file"];
+
 /**
  * Find one item. Only an answer that shows the expected repository and says
  * that the item does not exist makes it absent. Any other error on the way to
@@ -108,14 +135,25 @@ function locate(
 ): ReadOutcome<Located> {
   const enclosing = visible(answer, repository);
   if (!enclosing) return unread("not-visible");
-  const errors = answerErrors(answer);
+  // GitHub reports a file that the commit does not hold as an error. That is a
+  // whole answer: the base has no policy of its own.
+  const errors = answerErrors(answer).filter(
+    (error) => !missing(error, POLICY_FILE),
+  );
   const path = ["repository", field];
   const found = object(enclosing[field]);
   if (found) {
     const repo = String(enclosing.nameWithOwner).toLowerCase();
     const item = withoutFailed(found, errors, path);
+    const policyFile = object(object(item.baseRef)?.target)?.file;
     return item[id] === value && errors.every((error) => below(error, path))
-      ? ok({ kind: "item", item, repo, partial: errors.length > 0 })
+      ? ok({
+          kind: "item",
+          item,
+          repo,
+          partial: errors.length > 0,
+          policy: policyFile === null ? null : object(policyFile)?.object,
+        })
       : unread("invalid-reply");
   }
   if (enclosing[field] !== null) return unread("invalid-reply");
@@ -147,6 +185,7 @@ interface Session {
   readonly forgeId: string;
   readonly repository: GithubRepository;
   readonly pages: PageReader;
+  readonly comparisonFiles: boolean;
 }
 
 const address = ({ owner, name }: GithubRepository) => ({ owner, name });
@@ -204,16 +243,77 @@ class PullRead {
   readonly threads = new Gathered();
   readonly timeline = new Gathered();
   #compared: string | undefined;
+  #partial = false;
+  #multiplePages = false;
+  #readiness: ReturnType<typeof readReadiness> | undefined;
+  #readinessSnapshot: string | undefined;
 
-  /** Take one page. Answers why the pages are no whole, if they are not. */
-  take(pull: Json): CoverageGapReason | undefined {
+  readonly #managed: boolean;
+
+  constructor(managed: boolean) {
+    this.#managed = managed;
+  }
+
+  #compareReadiness(pull: Json, policy: unknown): boolean {
+    if (comparisonMoved(pull)) return false;
+    const readiness = readReadiness(pull, policy);
+    const { threadsComplete: _threadsComplete, ...sameAcrossPages } = readiness;
+    const snapshot = JSON.stringify([
+      sameAcrossPages,
+      pull.isDraft,
+      pull.state,
+      pull.reviewDecision,
+    ]);
+    this.#readinessSnapshot ??= snapshot;
+    this.#readiness = readiness;
+    return snapshot === this.#readinessSnapshot;
+  }
+
+  /** The page as this read compares it. */
+  compared(found: Found): Found {
+    return this.#managed
+      ? { ...found, item: againstBaseTip(found.item) }
+      : found;
+  }
+
+  /** Take one page. Answers why the pages are not whole, if they are not. */
+  take({ item: pull, partial, policy }: Found): CoverageGapReason | undefined {
     const compared = comparison(pull);
+    this.#multiplePages = this.#compared !== undefined;
     this.#compared ??= compared;
     if (compared !== this.#compared) return "source-moved";
+    if (this.#managed && !this.#compareReadiness(pull, policy))
+      return "source-moved";
+    this.#partial ||= partial;
     return this.threads.add(pull.reviewThreads) &&
       this.timeline.add(pull.timelineItems)
       ? undefined
       : "incomplete-read";
+  }
+
+  finish(session: Session, found: Found): ReadOutcome<TargetAnswer> {
+    const facts = pullFacts(
+      {
+        pull: found.item,
+        threads: this.threads.nodes,
+        timeline: this.timeline.nodes,
+      },
+      factContext(session, { ...found, partial: this.#partial }),
+    );
+    if (!facts) return unread("invalid-reply");
+    return ok(
+      this.#readiness
+        ? {
+            ...facts,
+            pullReadiness: {
+              ...this.#readiness,
+              points: reviewPoints(found.item, this.threads.nodes),
+              threadsComplete:
+                !this.#multiplePages && this.#readiness.threadsComplete,
+            },
+          }
+        : facts,
+    );
   }
 
   get done(): boolean {
@@ -221,13 +321,88 @@ class PullRead {
   }
 }
 
+function pullReadFailure(reason: CoverageGapReason, managed: boolean) {
+  const answer = unread(reason);
+  return reason === "source-moved" && managed
+    ? {
+        ...answer,
+        failure: { ...answer.failure, retireReadiness: true as const },
+      }
+    : answer;
+}
+
+async function withChangedFiles(
+  session: Session,
+  number: number,
+  found: Found,
+  answer: ReadOutcome<TargetAnswer>,
+): Promise<ReadOutcome<TargetAnswer>> {
+  if (
+    !answer.ok ||
+    answer.value.kind !== "found" ||
+    !answer.value.pullReadiness ||
+    found.item.state !== "OPEN"
+  )
+    return answer;
+  const headSha = commitSha(found.item.headRefOid);
+  const baseSha = commitSha(found.item.baseRefOid);
+  if (!headSha || !baseSha) return pullReadFailure("source-moved", true);
+  const files = await session.pages.page({
+    operation: COMPARE_OPERATION,
+    query: "",
+    variables: { ...address(session.repository), base: baseSha, head: headSha },
+  });
+  const inventory = files.ok
+    ? changedFiles(files.value.data, { headSha, baseSha })
+    : null;
+  if (inventory) {
+    const current = await seek(
+      session,
+      {
+        operation: "JigPullComparison",
+        query: PULL_COMPARISON_QUERY,
+        variables: { number },
+      },
+      { field: "pullRequest", id: "number", value: number },
+    );
+    if (
+      !current.ok ||
+      current.value.kind !== "item" ||
+      current.value.partial ||
+      current.value.item.state !== "OPEN" ||
+      comparisonMoved(againstBaseTip(current.value.item)) ||
+      comparison(againstBaseTip(current.value.item)) !== comparison(found.item)
+    )
+      return pullReadFailure("source-moved", true);
+  }
+  return ok({
+    ...answer.value,
+    pullReadiness: { ...answer.value.pullReadiness, changedFiles: inventory },
+  });
+}
+
+function finishPull(
+  session: Session,
+  number: number,
+  found: Found,
+  read: PullRead,
+  managed: boolean,
+) {
+  const answer = read.finish(session, found);
+  return managed && session.comparisonFiles
+    ? withChangedFiles(session, number, found, answer)
+    : answer;
+}
+
 async function readPull(
   session: Session,
   number: number,
+  managed: boolean,
 ): Promise<ReadOutcome<TargetAnswer>> {
-  const read = new PullRead();
+  const operation = managed ? "JigPullReadiness" : "JigPull";
+  const query = managed ? PULL_READINESS_QUERY : PULL_QUERY;
+  const read = new PullRead(managed);
   const { threads, timeline } = read;
-  let partial = false;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const variables = {
       number,
@@ -236,28 +411,19 @@ async function readPull(
     };
     const located = await seek(
       session,
-      { operation: "JigPull", query: PULL_QUERY, variables },
+      { operation, query, variables },
       { field: "pullRequest", id: "number", value: number },
     );
     if (!located.ok) return located;
     // A pull that disappears between two pages settles nothing.
     if (located.value.kind === "absent")
-      return page === 0 ? ok(located.value) : unread("source-moved");
-    const pull = located.value.item;
-    // An error on any page is a part of the pull that this read did not see.
-    partial ||= located.value.partial;
-    const broken = read.take(pull);
-    if (broken) return unread(broken);
-    if (read.done) {
-      const gathered = {
-        pull,
-        threads: threads.nodes,
-        timeline: timeline.nodes,
-      };
-      const context = factContext(session, { ...located.value, partial });
-      const facts = pullFacts(gathered, context);
-      return facts ? ok(facts) : unread("invalid-reply");
-    }
+      return page === 0
+        ? ok(located.value)
+        : pullReadFailure("source-moved", managed);
+    const found = read.compared(located.value);
+    const broken = read.take(found);
+    if (broken) return pullReadFailure(broken, managed);
+    if (read.done) return finishPull(session, number, found, read, managed);
   }
   return unread("incomplete-read");
 }
@@ -312,10 +478,18 @@ function checksOf(commit: Json): readonly unknown[] | undefined {
 async function readTarget(
   session: Session,
   parsed: ParsedTarget,
+  tracksReadiness: GithubReaderOptions["tracksReadiness"],
 ): Promise<ReadOutcome<TargetAnswer>> {
   switch (parsed.kind) {
     case "pull":
-      return await readPull(session, parsed.prNumber);
+      return await readPull(
+        session,
+        parsed.prNumber,
+        tracksReadiness?.(
+          `${session.repository.owner}/${session.repository.name}`,
+          parsed.prNumber,
+        ) ?? false,
+      );
     case "commit":
       return await readCommit(session, parsed.headSha);
     case "issue":
@@ -328,12 +502,26 @@ const LISTS = {
   issues: { operation: "JigIssues", query: ISSUES_QUERY, field: "issues" },
 } as const;
 
+const OPEN_LISTS = {
+  pulls: {
+    operation: "JigOpenPulls",
+    query: OPEN_PULLS_QUERY,
+    field: "pullRequests",
+  },
+  issues: {
+    operation: "JigRepairIssues",
+    query: REPAIR_ISSUES_QUERY,
+    field: "issues",
+  },
+} as const;
+
 async function listItems(
   { pages, repository }: Session,
   kind: InventoryScope["kind"],
   cursor: string | null,
+  openOnly = false,
 ): Promise<ReadOutcome<InventoryAnswer>> {
-  const { operation, query, field } = LISTS[kind];
+  const { operation, query, field } = (openOnly ? OPEN_LISTS : LISTS)[kind];
   const variables = { ...address(repository), cursor };
   const answer = await pages.page({ operation, query, variables });
   if (!answer.ok) return answer;
@@ -353,7 +541,143 @@ async function listItems(
     : unread("incomplete-read");
 }
 
-export function createGithubReader(options: GithubReaderOptions): SourceReader {
+/** One page of the open issues of a repository, newest change first. */
+export interface ListedIssues {
+  readonly issues: readonly {
+    readonly itemId: string;
+    readonly updatedAtMs: number;
+    /** All its labels, or null when the source did not list them all. */
+    readonly labels: readonly string[] | null;
+  }[];
+  readonly next: string | null;
+}
+
+export interface ManagedBase {
+  readonly baseBranch: string;
+  readonly baseSha: string;
+}
+
+export interface GithubReader extends SourceReader {
+  openIssues(
+    repositoryId: string,
+    cursor: string | null,
+    signal?: AbortSignal,
+  ): Promise<ReadOutcome<ListedIssues>>;
+  /** The name and tip of the managed or default branch. */
+  base(
+    repository: GithubRepository,
+    signal?: AbortSignal,
+  ): Promise<ReadOutcome<ManagedBase>>;
+}
+
+function listedIssue(node: unknown) {
+  const issue = object(node);
+  const number = itemNumber(issue?.number);
+  const updatedAtMs = instantMs(issue?.updatedAt);
+  return !issue || number === undefined || updatedAtMs === undefined
+    ? []
+    : [
+        {
+          itemId: String(number),
+          updatedAtMs,
+          labels: issueLabels(issue) ?? null,
+        },
+      ];
+}
+
+async function listOpenIssues(
+  { pages, repository }: Session,
+  cursor: string | null,
+): Promise<ReadOutcome<ListedIssues>> {
+  const answer = await pages.page({
+    operation: "JigOpenIssues",
+    query: OPEN_ISSUES_QUERY,
+    variables: { ...address(repository), cursor },
+  });
+  if (!answer.ok) return answer;
+  const enclosing = visible(answer.value, repository);
+  if (!enclosing) return unread("not-visible");
+  const nodes = nodesOf(enclosing.issues);
+  const next = nextCursor(enclosing.issues);
+  const issues = nodes?.flatMap(listedIssue);
+  // An issue this answer hides would look closed.
+  return issues &&
+    issues.length === nodes?.length &&
+    next !== undefined &&
+    answerErrors(answer.value).length === 0
+    ? ok({ issues, next })
+    : unread("incomplete-read");
+}
+
+const SHA = /^[a-f0-9]{40}$/;
+
+/** An integration branch cannot be a branch the publisher may write. */
+function baseProblem(branch: string): string | undefined {
+  if (
+    !branch ||
+    branch.length > 255 ||
+    branch.startsWith("-") ||
+    branch === "HEAD" ||
+    branch.includes("..") ||
+    branch.includes("@{") ||
+    /[\s~^:?*[\\\p{Cc}]/u.test(branch) ||
+    branch.endsWith(".") ||
+    branch
+      .split("/")
+      .some((part) => !part || part.startsWith(".") || part.endsWith(".lock"))
+  )
+    return "The managed base has an invalid branch name.";
+  if (branch === "jig" || branch.startsWith("jig/issue-"))
+    return "The managed base is reserved for managed work.";
+  return undefined;
+}
+
+async function readBase({
+  pages,
+  repository,
+}: Session): Promise<ReadOutcome<ManagedBase>> {
+  const configured = repository.baseBranch;
+  const invalid =
+    configured === undefined ? undefined : baseProblem(configured);
+  if (invalid) return unread("invalid-reply", null, invalid);
+  const variables = {
+    ...address(repository),
+    ref: `refs/heads/${configured ?? "HEAD"}`,
+  };
+  const answer = await pages.page({
+    operation: "JigBase",
+    query: BASE_QUERY,
+    variables,
+  });
+  if (!answer.ok) return answer;
+  const found = visible(answer.value, repository);
+  if (!found || answerErrors(answer.value).length) return unread("not-visible");
+  return baseAt(found, configured);
+}
+
+function baseAt(
+  found: Json,
+  configured: string | undefined,
+): ReadOutcome<ManagedBase> {
+  const defaultRef = object(found.defaultBranchRef);
+  const branch = configured ?? defaultRef?.name;
+  if (typeof branch !== "string") return unread("invalid-reply");
+  const problem = baseProblem(branch);
+  if (problem) return unread("invalid-reply", null, problem);
+  if (configured !== undefined && found.ref === null)
+    return unread(
+      "not-visible",
+      null,
+      `The managed base branch ${branch.length > 120 ? `${branch.slice(0, 120)}…` : branch} does not exist.`,
+    );
+  const ref = configured === undefined ? defaultRef : object(found.ref);
+  const sha = object(ref?.target)?.oid;
+  return typeof sha === "string" && SHA.test(sha)
+    ? ok({ baseBranch: branch, baseSha: sha })
+    : unread("invalid-reply");
+}
+
+export function createGithubReader(options: GithubReaderOptions): GithubReader {
   const { forgeId, repositories } = options;
   const issues = trackerPartition(forgeId);
   const byId = new Map(
@@ -381,6 +705,7 @@ export function createGithubReader(options: GithubReaderOptions): SourceReader {
     forgeId,
     repository,
     pages: startRead(options, subject(repository), signal),
+    comparisonFiles: options.comparisonFiles === true,
   });
 
   return {
@@ -395,13 +720,29 @@ export function createGithubReader(options: GithubReaderOptions): SourceReader {
         targetNamespace(target),
       );
       return parsed && repository
-        ? await readTarget(open(repository, signal), parsed)
+        ? await readTarget(
+            open(repository, signal),
+            parsed,
+            options.tracksReadiness,
+          )
         : unread("outside-scope");
     },
-    async list(partition, scope, cursor, signal) {
+    async openIssues(repositoryId, cursor, signal) {
+      const repository = byId.get(repositoryId);
+      return repository
+        ? await listOpenIssues(open(repository, signal), cursor)
+        : unread("outside-scope");
+    },
+    base: (repository, signal) => readBase(open(repository, signal)),
+    async list(partition, scope, cursor, signal, openOnly) {
       const repository = repositoryOf(partition, scopeNamespace(scope));
       return repository
-        ? await listItems(open(repository, signal), scope.kind, cursor)
+        ? await listItems(
+            open(repository, signal),
+            scope.kind,
+            cursor,
+            openOnly,
+          )
         : unread("outside-scope");
     },
   };

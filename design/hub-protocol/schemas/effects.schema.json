@@ -165,6 +165,9 @@
         },
         "bindingAuthorityGeneration": {
           "$ref": "common.schema.json#/$defs/posSeq"
+        },
+        "publicationDecisionId": {
+          "$ref": "common.schema.json#/$defs/idToken"
         }
       }
     },
@@ -206,7 +209,6 @@
     },
     "forgePrWriteTarget": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "action",
         "repo",
@@ -216,7 +218,6 @@
       ],
       "properties": {
         "action": {
-          "type": "string",
           "enum": [
             "pr-ready",
             "comment",
@@ -224,7 +225,8 @@
             "resolve-thread",
             "label-set",
             "release-tag"
-          ]
+          ],
+          "type": "string"
         },
         "repo": {
           "$ref": "common.schema.json#/$defs/repoSlug"
@@ -245,8 +247,12 @@
         },
         "threadRevision": {
           "$ref": "common.schema.json#/$defs/posSeq"
+        },
+        "publicationDecisionId": {
+          "$ref": "common.schema.json#/$defs/idToken"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "forgeRerunChecksTarget": {
       "type": "object",
@@ -1373,6 +1379,25 @@
             "forgeRecordId": {
               "$ref": "common.schema.json#/$defs/subjectId"
             },
+            "pullRequest": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["repo", "baseBranch", "headBranch", "headCommitSha"],
+              "properties": {
+                "repo": {
+                  "$ref": "common.schema.json#/$defs/repoSlug"
+                },
+                "baseBranch": {
+                  "$ref": "common.schema.json#/$defs/branchName"
+                },
+                "headBranch": {
+                  "$ref": "common.schema.json#/$defs/branchName"
+                },
+                "headCommitSha": {
+                  "$ref": "common.schema.json#/$defs/gitSha40"
+                }
+              }
+            },
             "observedAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             }
@@ -2046,7 +2071,6 @@
               "required": [
                 "idempotencyKey",
                 "reservationId",
-                "invocationId",
                 "resolution",
                 "operatorId",
                 "decision",

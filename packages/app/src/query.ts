@@ -7,14 +7,11 @@ import type {
 } from "@jig/protocol/contract";
 import type { LiveState } from "./live-viewer.ts";
 
-const repoPattern = "[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+";
-const pull = new RegExp(`^(?:(${repoPattern})#|#?)([0-9]{1,8})$`);
-
+/** What a person typed, as the Hub's filter. A number goes as it is, because
+ * the Hub knows whether it is a pull request or an issue. */
 export function lookupFilter(value: string): WorkListFilter {
   const query = value.trim().slice(0, 128);
   if (!query) return {};
-  const reference = pullFilter(query);
-  if (reference) return reference;
   for (const [prefix, field] of [
     ["issue:", "issueKeys"],
     ["epic:", "epicIds"],
@@ -86,6 +83,21 @@ export const defaultSort: readonly WorkListSortSpec[] = [
   { field: "updatedAtMs", direction: "desc" },
 ];
 
+/** The orders a person picks by name. Any other is made under Filters. */
+export const namedOrders = [
+  ["Priority first", defaultSort],
+  ["Newest update", [{ field: "updatedAtMs", direction: "desc" }]],
+  ["Oldest update", [{ field: "updatedAtMs", direction: "asc" }]],
+] as const satisfies readonly [string, readonly WorkListSortSpec[]][];
+
+/** The repositories of the work this viewer can see now. */
+export function visibleRepositories(state: LiveState): string[] {
+  const rows = [...(state.view?.rows.values() ?? [])];
+  return [...new Set(rows.map(({ repoId }) => repoId))].sort((a, b) =>
+    a.localeCompare(b),
+  );
+}
+
 export function withTieBreak(
   sort: readonly WorkListSortSpec[],
 ): WorkListSortSpec[] {
@@ -138,9 +150,12 @@ export function displayHost(
   row: ViewerRowUpdate,
   hosts: ReadonlyMap<string, string>,
 ): string {
-  if (row.hostId === null) return "Unclaimed";
-  if (row.hostId === undefined) return "Host unavailable";
-  return hosts.get(row.hostId) ?? "Host unavailable";
+  if (row.hostId === null)
+    return row.state === "closed" || row.state === "merged"
+      ? ""
+      : "Nobody has taken this yet";
+  if (row.hostId === undefined) return "";
+  return hosts.get(row.hostId) ?? "On a host";
 }
 
 export class KeysetPages {
@@ -167,22 +182,4 @@ export class KeysetPages {
   reset(): void {
     this.#starts = [undefined];
   }
-}
-
-function pullFilter(query: string): WorkListFilter | undefined {
-  const reference = pull.exec(query);
-  if (reference) {
-    const prNumber = Number(reference[2]);
-    if (prNumber > 0) {
-      return {
-        pullRefs: [
-          {
-            prNumber,
-            ...(reference[1] ? { repoId: reference[1].toLowerCase() } : {}),
-          },
-        ],
-      };
-    }
-  }
-  return undefined;
 }

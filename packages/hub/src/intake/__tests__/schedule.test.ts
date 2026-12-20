@@ -5,6 +5,7 @@ import {
 } from "../../core/__tests__/scripted-clock.ts";
 import { type ConfiguredSource, configuredSource } from "../bound-scope.ts";
 import type { ScanResult } from "../inventory-scan.ts";
+import type { ListingResult } from "../issue-listing.ts";
 import { type ScheduleOptions, startSourceSchedule } from "../schedule.ts";
 
 const MINUTE_MS = 60_000;
@@ -32,7 +33,9 @@ async function open(
     read?: (partition: string) => Promise<void>;
     scan?: (partition: string, clock: ScriptedClock) => Promise<ScanResult>;
     check?: (repoId: string) => Promise<void>;
+    list?: (clock: ScriptedClock) => ListingResult;
     sources?: ConfiguredSource[];
+    confirm?: (scanBoundaryId: string) => Promise<void>;
   } = {},
 ) {
   const clock = createScriptedClock();
@@ -63,6 +66,16 @@ async function open(
         note(`scan ${partition}`);
         return (await parts.scan?.(partition, clock)) ?? COMPLETED;
       },
+      async confirmMissing({ scanBoundaryId }: { scanBoundaryId: string }) {
+        note(`confirm ${scanBoundaryId}`);
+        await parts.confirm?.(scanBoundaryId);
+      },
+    },
+    lister: {
+      async list(repositoryId: string) {
+        note(`list ${repositoryId}`);
+        return parts.list?.(clock) ?? { read: 0, holdUntilAtMs: null };
+      },
     },
     recover: () => Promise.resolve(),
     onDefect: ({ cause }: { cause: string }) => note(`defect ${cause}`),
@@ -88,6 +101,39 @@ test("a partition whose reads take long holds up no other", async () => {
   expect(times(`read ${partitionOf(BUSY)}`)).toEqual([0]);
   expect(times(`read ${partitionOf(QUIET)}`)).toEqual([0, 15_000]);
   held.resolve();
+  await schedule[Symbol.asyncDispose]();
+});
+
+test("connectors' scans are asked about one at a time, the last of each scope", async () => {
+  const held = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  let asked = 0;
+  const { clock, schedule, times } = await open({
+    confirm: () => held[asked++]?.promise ?? Promise.resolve(),
+  });
+  const list = (scanBoundaryId: string, namespace: string) =>
+    schedule.confirmMissing({
+      partition: "tracker:linear",
+      scope: { kind: "issues", namespace },
+      scanBoundaryId,
+      grantRevision: 1,
+      pages: 1,
+    });
+  for (const id of ["first", "second", "third"]) list(id, "team");
+  list("other", "support");
+  const done = async () => {
+    await clock.advance(0);
+    return ["first", "second", "third", "other"].filter(
+      (id) => times(`confirm ${id}`).length > 0,
+    );
+  };
+  expect(await done()).toEqual(["first"]);
+  held[0]?.resolve();
+  expect(await done()).toEqual(["first", "third"]);
+  held[1]?.resolve();
+  expect(await done()).toEqual(["first", "third", "other"]);
+  // The next one starts again after a rest.
+  list("second", "team");
+  expect(await done()).toHaveLength(4);
   await schedule[Symbol.asyncDispose]();
 });
 
@@ -187,4 +233,31 @@ test("a scan that stopped waits for the hold its source named", async () => {
   const stopped = schedule[Symbol.asyncDispose]();
   await clock.advance(4 * MINUTE_MS);
   await stopped;
+});
+
+test("the open issues of each repository are listed every five minutes", async () => {
+  const { clock, schedule, times } = await open();
+  await clock.advance(10 * MINUTE_MS);
+  const at = [0, 5 * MINUTE_MS, 10 * MINUTE_MS];
+  expect(times("list busy")).toEqual(at);
+  expect(times("list quiet")).toEqual(at);
+  await schedule[Symbol.asyncDispose]();
+});
+
+test("a listing that stopped waits for the hold its source named, for an hour at most", async () => {
+  for (const [held, next] of [
+    [1, 5],
+    [20, 20],
+    [600, 60],
+  ] as const) {
+    const { clock, schedule, times } = await open({
+      list: ({ wallMs }) => ({
+        read: 0,
+        holdUntilAtMs: wallMs() + held * MINUTE_MS,
+      }),
+    });
+    await clock.advance(next * MINUTE_MS);
+    expect(times("list busy")).toEqual([0, next * MINUTE_MS]);
+    await schedule[Symbol.asyncDispose]();
+  }
 });

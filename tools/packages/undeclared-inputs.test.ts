@@ -21,7 +21,10 @@ import { copyWorkspace } from "./scratch-workspace.ts";
 
 const root = join(import.meta.dirname, "..", "..");
 const appFiles = [
+  "favicon.svg",
+  "license.third-party.txt",
   "main.js",
+  "manrope.ttf",
   "package.json",
   "relay.html",
   "relay.js",

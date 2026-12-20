@@ -27,6 +27,15 @@ manifest folder, `.claude-plugin/plugin.json` or `.codex-plugin/plugin.json`;
 with no manifest either, say the version is unknown and read the default
 branch).
 
+A `skill …` command runs in the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
+exit `4` with a message from the launcher means that the harness is not
+installed or not verified, and nothing ran: report it, with the remedy it names.
+
+Before each write to the tracker the harness proves again that no hub manages
+the repository. `authority-unverified` means that this write was not sent:
+stop, report what was written before it, and do not send it another way.
+
 ## Where the reference is
 
 Read the copy that is installed, not the one on GitHub's `main`: it
@@ -39,12 +48,12 @@ version's tag, `https://github.com/jig-harness/jig/blob/v<version>/…`.
 | Which skill fits this task, and what comes after it                   | `<plugin>/README.md`: the skills tables, grouped by stage, with a "Works with" column for what starts each skill and what it hands on                                  |
 | How one skill works                                                   | `<plugin>/skills/<name>/SKILL.md`, and its `README.md` where it has one                                                                                                |
 | Where a value comes from, its default, which skill reads it           | `<plugin>/CONFIGURATION.md`; the values are the user file `~/.jig/jig.yaml`, the repository's `.config/jig.yaml` and `JIG__<SECTION>__<FIELD>` variables, highest last |
-| Which version is installed                                            | `jig doctor`, which reports the plugin in each tool and the channel it follows; or `version` in `<plugin>/.claude-plugin/plugin.json` (or `.codex-plugin/plugin.json`) |
+| Which version is installed                                            | `jig doctor`, which checks the installed set and each tool's plugin; or `version` in `<plugin>/.claude-plugin/plugin.json` (or `.codex-plugin/plugin.json`) |
 | What a version changed                                                | `CHANGELOG.md` at the version's tag                                                                                                                                    |
 | What a practice module says (M0, M7, …) or what a term means          | `modules/` and `GLOSSARY.md` at the version's tag                                                                                                                      |
 | The `jig` command, and the machine tools (`jig gc`, `jig budget`)     | `<plugin>/README.md`: "The `jig` command" (install, upgrade, doctor), then the sections named after each tool                                                  |
 | A skill missing, a configuration error, old behaviour after an update | `jig doctor`, which names the command that fixes each failure, then `<plugin>/README.md`, section "Troubleshooting"                                                    |
-| Where a piece of work stands, and what waits on a person              | The drive ledger comment on its pull request, and `bun <plugin>/skills/drive-pr/scripts/drives.ts` for the drives of this clone                                        |
+| Where a piece of work stands, and what waits on a person              | The drive ledger comment on its pull request, and `bun <plugin>/runtime/standalone-harness.ts -- skill drive-pr drives` for the drives of this clone                                        |
 
 ## Which skill
 
@@ -87,7 +96,7 @@ configuration is valid by `CONFIGURATION.md`. Otherwise it goes elsewhere:
 | A configuration error (the message names the field and where it was set)               | Fix the configuration in the repository                                                                |
 | The repository's own gate, test or code failing                                        | The repository's own tracker                                                                           |
 | A tool the README's "Requirements" lists is missing                                    | Install it                                                                                             |
-| A plugin copy that is out of date, a scheduled job that does not run                   | `jig doctor` suggests the fix, `jig upgrade` updates the plugin; a crash its receipts show is a bug    |
+| A plugin copy that is out of date, a scheduled job that does not run                   | `jig doctor` suggests the fix (the harness's `jig install` and `jig upgrade` check the plugin, and never update it); a crash its receipts show is a bug |
 | A lesson about how the instructions, skills or gates fit this repository, not a defect | `/jig:reflect`, where the configuration has a `reflection` section                                     |
 | A question, or an idea not yet a defect                                                | [Discussions](https://github.com/jig-harness/jig/discussions)                                          |
 | A security vulnerability                                                               | A [private advisory](https://github.com/jig-harness/jig/security/advisories/new), never a public issue |
@@ -111,7 +120,7 @@ filing is publishing: a person confirms every report before it is filed.
 2. **Look for it** among Jig's issues, open and closed:
 
    ```sh
-   bun "${CLAUDE_SKILL_DIR}/scripts/report-bug.ts" search "<skill> <words of the symptom>"
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill jig report-bug search "<skill> <words of the symptom>"
    ```
 
    When an issue already describes it, say so and offer to add the new
@@ -126,7 +135,7 @@ filing is publishing: a person confirms every report before it is filed.
 4. **Draft it**, one line, each value in quotes:
 
    ```sh
-   bun "${CLAUDE_SKILL_DIR}/scripts/report-bug.ts" draft --skill "<name>" --symptom "<what went wrong, one line>" --what "<file from step 1>" --expected "<what should have happened>" --channel "<stable, latest, tag, main or local>" --out "<draft file>"
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill jig report-bug draft --skill "<name>" --symptom "<what went wrong, one line>" --what "<file from step 1>" --expected "<what should have happened>" --channel "<stable, latest, tag, main or local>" --out "<draft file>"
    ```
 
    Add `--last-working "<version>"` when it worked before, and
@@ -151,7 +160,7 @@ filing is publishing: a person confirms every report before it is filed.
 7. **File it** once the person agrees:
 
    ```sh
-   bun "${CLAUDE_SKILL_DIR}/scripts/report-bug.ts" file "<draft file>"
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill jig report-bug file "<draft file>"
    ```
 
    It prints the new issue's address; report it. The issue is created with

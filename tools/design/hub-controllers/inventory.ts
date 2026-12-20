@@ -59,8 +59,13 @@ export function expectedFor(s: Signature, ev: Evidence): Expected {
   };
 }
 
+const WATCH_CASE_EXCEPTION =
+  "exception: CLI JSON Lines output; snapshot and changes carry the Hub traffic";
+
 function casesCell(s: Signature, cases: readonly string[]): string {
   if (cases.length > 0) return cases.map((id) => `\`${id}\``).join(", ");
+  if (s.opId === "OP-VIEW-06" && s.status === "cutover")
+    return WATCH_CASE_EXCEPTION;
   return s.boundary === "hub" && s.status === "cutover" ? "owed" : "n/a";
 }
 
@@ -266,6 +271,28 @@ function batchTableIssues(coverage: Coverage): string[] {
   return [...twice, ...unused];
 }
 
+/** Cases are due when a batch finishes. Partial batches still report their backlog. */
+export function owedCaseRows(coverage: Coverage): CoverageRow[] {
+  return coverage.rows.filter(
+    (row) =>
+      row.boundary === "hub" &&
+      row.status === "cutover" &&
+      row.cases === "owed",
+  );
+}
+
+function mergedCaseIssues(coverage: Coverage): string[] {
+  const merged = new Set(
+    coverage.batches.filter((batch) => batch.merged).map((batch) => batch.id),
+  );
+  return owedCaseRows(coverage)
+    .filter((row) => merged.has(row.batch))
+    .map(
+      (row) =>
+        `${rowKey(row.id, row.name)}: merged batch ${row.batch} still owes independent contract cases`,
+    );
+}
+
 export interface Inventory {
   readonly signatures: readonly Signature[];
   readonly coverage: Coverage;
@@ -298,7 +325,7 @@ export function readInventory(root: string): Inventory {
         `${row.id} ${row.name}: row names no registry signature (extra row)`,
       );
   for (const key of duplicates) issues.push(`${key}: duplicate row`);
-  issues.push(...batchTableIssues(coverage));
+  issues.push(...batchTableIssues(coverage), ...mergedCaseIssues(coverage));
   return { signatures, coverage, evidence, issues };
 }
 

@@ -1,11 +1,17 @@
 // Scope: what every identity operation of one Hub instance works with.
-import { createHash, createPublicKey, type KeyObject } from "node:crypto";
+import {
+  createHash,
+  createPublicKey,
+  hkdfSync,
+  type KeyObject,
+} from "node:crypto";
 import {
   type JoinGrant,
   keyFingerprint,
   signJoinGrant,
   wirePublicKey,
 } from "@jig/protocol/host-proof";
+import type { ForgeReader } from "../effects/forge-reading.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import type {
   JoinApproval,
@@ -24,8 +30,13 @@ export interface HubIdentityOptions {
   readonly signingKey: KeyObject;
   readonly dashboardOrigin: string;
   readonly now: () => number;
+  /** Where the Hub reads what became of a push or a pull request. */
+  readonly forge?: ForgeReader;
   /** What the trusted front sends with each request it verified. */
   readonly frontSecret?: string;
+  /** The configured GitHub label that requests evaluation of an open issue. */
+  readonly githubPickupLabel?: string | undefined;
+  readonly dashboardApprovalHosts?: readonly string[];
   /** Cryptographically random bytes for names, codes and secrets. */
   readonly random: (size: number) => Buffer;
 }
@@ -46,6 +57,18 @@ export function identityContext(options: HubIdentityOptions): IdentityContext {
 
 export const secretHash = (secret: string) =>
   createHash("sha256").update(secret).digest("hex");
+
+/** A secret of this instance for one purpose. A second instance derives
+ * another one, even from the same signing key. */
+export function derivedKey(
+  { instance, signingKey }: Pick<HubIdentityOptions, "instance" | "signingKey">,
+  purpose: "viewer-csrf" | "viewer-cursor" | "viewer-feed" | "host-cursor",
+) {
+  const secret = signingKey.export({ type: "pkcs8", format: "der" });
+  return new Uint8Array(
+    hkdfSync("sha256", secret, instance.instanceId, `jig-${purpose}`, 32),
+  );
+}
 
 /** The signed grant of an approved join. The join's stored terms decide every
  * byte, so each poll returns the same token and nothing secret is kept. */

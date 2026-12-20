@@ -23,14 +23,18 @@
     "lib/cli.ts",
     "lib/files.ts",
     "lib/record.ts",
+    "lib/retry/**",
     "lib/tree-root.ts",
     "lib/bounded-shell.ts",
     "plugin/shared/guards.ts",
     "plugin/shared/outcome.ts",
     "plugin/shared/yaml.ts",
     "plugin/shared/vendor/js-yaml.mjs",
+    "plugin/.claude-plugin/**",
+    "plugin/runtime/**",
     "plugin/shared/**",
-    "plugin/skills/drive-pr/scripts/**"
+    "plugin/skills/audit/**",
+    "plugin/skills/red-team/references/**"
   ],
   "globalEnv": ["JIG_PACKAGES_PLATFORM"],
   "tasks": {

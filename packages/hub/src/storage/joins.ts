@@ -14,11 +14,13 @@ import {
 import {
   insertCredential,
   insertEvent,
+  type JoinApproval,
   keyIsEnrolled,
   openJoins,
   readEnrollment,
   readEnrollments,
   readJoin,
+  sourceIsReported,
   type StoredJoin,
   writeEnrollment,
 } from "./enrollment-records.ts";
@@ -84,8 +86,11 @@ function scopeWithin(scope: HostScope, allowed: HostScope): boolean {
 /** The checks that approval and redemption both make. */
 function enrollmentConflict(
   tx: Queries,
-  hostId: string,
-  generation: number,
+  {
+    hostId,
+    generation,
+    scope,
+  }: Pick<JoinApproval, "hostId" | "generation" | "scope">,
   keyFingerprint: string,
   nowMs: number,
 ) {
@@ -97,7 +102,8 @@ function enrollmentConflict(
     (prior ? prior.generation + 1 : 1) !== generation ||
     prior?.status === "active" ||
     active.length >= MAX_HOSTS ||
-    keyIsEnrolled(tx, keyFingerprint, nowMs)
+    keyIsEnrolled(tx, keyFingerprint, nowMs) ||
+    sourceIsReported(tx, hostId, scope, nowMs)
   );
 }
 
@@ -126,7 +132,14 @@ function approvalOf(
     : { hostId: input.newHostId, generation: 1 };
   if (!identity) return refuse("not-found");
   const { hostId, generation } = identity;
-  if (enrollmentConflict(tx, hostId, generation, join.keyFingerprint, nowMs))
+  if (
+    enrollmentConflict(
+      tx,
+      { hostId, generation, scope },
+      join.keyFingerprint,
+      nowMs,
+    )
+  )
     return refuse("host-conflict");
   return {
     ...changed,
@@ -317,7 +330,7 @@ export function joinOperations(
         const { hostId, generation, ownerEligible, scope } = approval;
         const { keyFingerprint, publicKey, role, hostKind, totalSlots, label } =
           join;
-        if (enrollmentConflict(tx, hostId, generation, keyFingerprint, nowMs))
+        if (enrollmentConflict(tx, approval, keyFingerprint, nowMs))
           return refuse("host-conflict");
         if (
           first(

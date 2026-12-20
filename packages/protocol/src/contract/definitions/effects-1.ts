@@ -81,6 +81,9 @@ export const effectsPart1 = {
       branch: Type.Ref("common.schema.json#/$defs/branchName"),
       expectedHeadSha: Type.Ref("common.schema.json#/$defs/nullableGitSha40"),
       expectedNewHeadSha: Type.Ref("common.schema.json#/$defs/gitSha40"),
+      publicationDecisionId: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/idToken"),
+      ),
       patchDigest: Type.Ref("common.schema.json#/$defs/sha256Digest"),
       bindingAuthorityGeneration: Type.Ref("common.schema.json#/$defs/posSeq"),
     },
@@ -118,6 +121,9 @@ export const effectsPart1 = {
       threadId: Type.Optional(Type.Ref("common.schema.json#/$defs/subjectId")),
       threadRevision: Type.Optional(
         Type.Ref("common.schema.json#/$defs/posSeq"),
+      ),
+      publicationDecisionId: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/idToken"),
       ),
     },
     { additionalProperties: false },
@@ -623,6 +629,17 @@ export const effectsPart1 = {
       {
         kind: Type.Literal("forge-write-applied"),
         forgeRecordId: Type.Ref("common.schema.json#/$defs/subjectId"),
+        pullRequest: Type.Optional(
+          Type.Object(
+            {
+              repo: Type.Ref("common.schema.json#/$defs/repoSlug"),
+              baseBranch: Type.Ref("common.schema.json#/$defs/branchName"),
+              headBranch: Type.Ref("common.schema.json#/$defs/branchName"),
+              headCommitSha: Type.Ref("common.schema.json#/$defs/gitSha40"),
+            },
+            { additionalProperties: false },
+          ),
+        ),
         observedAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
       },
       { additionalProperties: false },

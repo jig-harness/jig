@@ -2,12 +2,81 @@
 // declaration of design/hub-protocol/schemas/common.schema.json.
 import { Type } from "typebox";
 import { type ContractDocument, OneOf, OpaqueMap } from "../portable.ts";
+import { commonMerge } from "./common-merge.ts";
 
 export const common: ContractDocument = {
   file: "common.schema.json",
   id: "https://jig-harness.dev/design/hub-protocol/schemas/common.schema.json",
   title: "Hosted Hub Protocol Common Definitions",
   definitions: {
+    publicationPreview: Type.Object(
+      {
+        digest: Type.Ref("#/$defs/sha256Digest"),
+        commit: Type.Ref("#/$defs/gitSha40"),
+        title: Type.String({ minLength: 1, maxLength: 256 }),
+        body: Type.String({ maxLength: 8192 }),
+        files: Type.Array(Type.String({ minLength: 1, maxLength: 512 }), {
+          maxItems: 50,
+          uniqueItems: true,
+        }),
+        protectedFiles: Type.Array(
+          Type.String({ minLength: 1, maxLength: 512 }),
+          {
+            maxItems: 50,
+            uniqueItems: true,
+          },
+        ),
+        diff: Type.Optional(Type.String({ maxLength: 24576 })),
+        round: Type.Optional(
+          Type.Object(
+            {
+              prNumber: Type.Integer({ minimum: 1, maximum: 99999999 }),
+              headSha: Type.Ref("#/$defs/gitSha40"),
+              baseSha: Type.Ref("#/$defs/gitSha40"),
+              baseBranch: Type.Ref("#/$defs/branchName"),
+              patchDigest: Type.Optional(Type.Ref("#/$defs/sha256Digest")),
+              conflict: Type.Optional(
+                Type.Object(
+                  {
+                    outside: Type.Array(
+                      Type.String({ minLength: 1, maxLength: 512 }),
+                      { maxItems: 50, uniqueItems: true },
+                    ),
+                    files: Type.Array(
+                      Type.Object(
+                        {
+                          path: Type.String({ minLength: 1, maxLength: 512 }),
+                          side: Type.Optional(
+                            Type.Enum(["base", "branch"], { type: "string" }),
+                          ),
+                        },
+                        { additionalProperties: false },
+                      ),
+                      { maxItems: 50 },
+                    ),
+                  },
+                  { additionalProperties: false },
+                ),
+              ),
+              replies: Type.Array(
+                Type.Object(
+                  {
+                    threadId: Type.Ref("#/$defs/subjectId"),
+                    threadRevision: Type.Ref("#/$defs/posSeq"),
+                    body: Type.String({ minLength: 1, maxLength: 16448 }),
+                    resolve: Type.Boolean(),
+                  },
+                  { additionalProperties: false },
+                ),
+                { maxItems: 50 },
+              ),
+            },
+            { additionalProperties: false },
+          ),
+        ),
+      },
+      { additionalProperties: false },
+    ),
     idToken: Type.String({
       minLength: 1,
       maxLength: 128,
@@ -438,7 +507,14 @@ export const common: ContractDocument = {
       { type: "string" },
     ),
     viewerCapability: Type.Enum(
-      ["work.read", "health.read", "fleet.read", "work.operate", "fleet.admin"],
+      [
+        "work.read",
+        "health.read",
+        "fleet.read",
+        "work.operate",
+        "fleet.admin",
+        "work.merge",
+      ],
       { type: "string" },
     ),
     actorAttribution: Type.Object(
@@ -650,5 +726,6 @@ export const common: ContractDocument = {
       },
       { additionalProperties: false },
     ),
+    ...commonMerge,
   },
 };

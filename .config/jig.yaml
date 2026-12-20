@@ -44,6 +44,14 @@ dispatch:
   adopt:
     enabled: true
     authors: [liqweed, ophir-docomply]
+workspace:
+  # How the hosted Hub's dispatcher prepares an agent's worktree: the agent has
+  # no network, and `bun check` needs the generated protocol modules. A host
+  # installs the harness with `--dependencies node_modules --dependencies
+  # generated`, the directories these leave (packages/hub/README.md).
+  setup:
+    - bun install --frozen-lockfile --ignore-scripts --backend=copyfile --no-progress
+    - bun packages/protocol/scripts/generate.ts
 design_brief:
   # Where finished design bundles land, one folder per flow, and what the
   # design-handback landing check needs. The browser script finds the
@@ -198,6 +206,31 @@ do_item:
       "area:work-batch": work-batch
       "area:modules": modules
 pull_requests:
+  merge:
+    protected_paths:
+      - ".github/**"
+      - "plugin/hooks/**"
+      - "hooks/**"
+      - "plugin/shared/orca-workspace/hooks.ts"
+      - "tools/orca/hooks.ts"
+      - "plugin/dispatch/**/*credential*.ts"
+      - "plugin/dispatch/**/*provider*.ts"
+      - "plugin/dispatch/**/*account*.ts"
+      - "plugin/dispatch/lib/machine-local.ts"
+      - "plugin/dispatch/**/merge-*.ts"
+      - "plugin/dispatch/lib/tick-merge.ts"
+      - "plugin/shared/**/*credential*.ts"
+      - "plugin/shared/outbound/github-app-jwt.ts"
+      - "plugin/shared/*config*.ts"
+      - "plugin/shared/agent-harness/**"
+      - "plugin/hub/**"
+      # Where the code named above lives since it left the plugin.
+      - "packages/hub/**"
+      - "packages/front/**"
+      - "packages/dispatcher/**"
+      - "packages/harness/src/shared/orca-workspace/hooks.ts"
+      - "packages/harness/src/shared/**/*config*.ts"
+      - "packages/harness/src/shared/**/*credential*.ts"
   # One pull request per change, with main as the default base. A person merges.
   stacking: none
   # The hosted-hub program's items branch from and open against its
@@ -263,6 +296,11 @@ changelog:
         - plugin/skills/audit/config-schema.yaml
       from: "since: next"
       to: "since: {version}"
+resolve_conflicts:
+  generated:
+    - paths: ["design/hub-contract-digests/**"]
+      command: "bun tools/design/verify-hub-freeze.ts --write"
+
 followup:
   # What a merge into Jig owes beyond the plugin's core arms (tracker,
   # deferred findings, out-of-tree steps, release, scaffolding, live

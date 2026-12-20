@@ -20,7 +20,7 @@ import { sha256 } from "../canonical.ts";
 import type { History } from "../history.ts";
 
 const ROOT = join(import.meta.dir, "..", "..", "..");
-const RESOLVER = "plugin/skills/change-areas/scripts/lib";
+const RESOLVER = "plugin/shared/change-areas";
 const CATALOG_LIB = "plugin/shared/change-areas";
 
 /** The files that decide which tests a change selects, and the code they import. */

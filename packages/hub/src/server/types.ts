@@ -3,6 +3,7 @@ import type { KeyObject } from "node:crypto";
 import type { ViewerSession } from "../core/viewer/ports.ts";
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
 import type { RecoveryCheckpoint } from "../recovery-log/port.ts";
+import type { RefusalCode } from "./refusal.ts";
 import type { Failure, Outcome } from "./outcome.ts";
 
 type Awaitable<T> = T | Promise<T>;
@@ -192,6 +193,7 @@ export interface HubAuth {
 }
 
 export interface HubRequest extends HubRateLimitRequest {
+  readonly computerBrowser?: boolean;
   readonly query: string;
   readonly recoveryEpoch: number;
   /** The delivery ID a webhook source put in a header. No signature covers it,
@@ -204,6 +206,13 @@ export interface HubRequest extends HubRateLimitRequest {
 export interface HubReply {
   readonly status: number;
   readonly message: unknown;
+  /** The grant a host's reply rests on. The reply is signed only while it
+   * holds. */
+  readonly grant?: {
+    readonly hostId: string;
+    readonly boot: string;
+    readonly grantRevision: number;
+  };
   /** Tell the browser to drop its session cookie. */
   readonly clearSession?: true;
 }
@@ -216,6 +225,7 @@ export type HubHandlers = Partial<
 /** Capacities for authenticated execution lanes, and the busy retry delay. */
 export interface HubLanes {
   readonly normal?: number;
+  readonly viewer?: number;
   readonly renew?: number;
   readonly ack?: number;
   readonly effect?: number;
@@ -258,6 +268,8 @@ export interface HubOptions {
   readonly handlers?: HubHandlers;
   readonly lanes?: HubLanes;
   readonly now?: () => number;
+  /** Counts closed codes from the webhook listener, including before admission. */
+  readonly onWebhookRefusal?: (code: RefusalCode, status: number) => void;
   /** Receives original errors through the supervisor's private diagnostic channel. */
   readonly onDefect?: (event: HubDefect) => Awaitable<void>;
 }

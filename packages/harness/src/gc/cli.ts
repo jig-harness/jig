@@ -96,7 +96,7 @@ async function executeRun(options: Options): Promise<number> {
   return receipt.exitStatus;
 }
 /** Prints every receipt's path, that day's, or the run with that id. */
-function showReceipts(query: string | undefined): number {
+export function showReceipts(query: string | undefined): number {
   if (query !== undefined && !RECEIPT_QUERY.test(query))
     throw new ExitError(
       USAGE_EXIT,
@@ -226,9 +226,5 @@ async function collect(options: Options): Promise<number> {
 export async function gcMain(args: GcArguments, host: Host): Promise<number> {
   if (args.action === "receipts") return showReceipts(args.query);
   if (args.action === "install") return installJob(args, host);
-  if (args.action === "status" || args.action === "doctor") {
-    const { gcDoctor, gcStatus } = await import("./status.ts");
-    return args.action === "status" ? gcStatus(args.json) : gcDoctor(args.json);
-  }
   return collect(runOptions(args));
 }

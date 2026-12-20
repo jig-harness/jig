@@ -6,6 +6,9 @@ export type Lane = Exclude<keyof HubLanes, "retryMs">;
 
 const DEFAULT_CAPACITY: Record<Lane, number> = {
   normal: 32,
+  // A viewer's poll is held for up to 30 seconds. Its own lane keeps it from
+  // taking a place that a host needs.
+  viewer: 128,
   renew: 8,
   ack: 8,
   effect: 8,
@@ -16,6 +19,7 @@ const DEFAULT_CAPACITY: Record<Lane, number> = {
 
 export const REQUEST_DEADLINE_MS: Record<Lane, number> = {
   normal: 40_000,
+  viewer: 40_000,
   renew: 2_000,
   ack: 2_000,
   effect: 5_000,
@@ -30,7 +34,7 @@ export function laneFor(
   challenge: boolean,
 ): Lane {
   if (listener === "webhooks") return "webhooks";
-  if (listener !== "host") return "normal";
+  if (listener !== "host") return "viewer";
   if (challenge) return "challenge";
   if (path === "/v1/lease/renew" || path === "/v1/lease/release")
     return "renew";

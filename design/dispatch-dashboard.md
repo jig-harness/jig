@@ -582,7 +582,8 @@ row's state badge and detail pane.
 
 `do-item` and `work-batch` write a `pickup-progress` record on the machine
 that runs the session, through a script called at each phase boundary
-(`plugin/skills/do-item/scripts/progress.ts`, best-effort, exit 0). Its
+(`plugin/skills/do-item/scripts/progress.ts`, best-effort, exit 0, in the
+frozen release that retained the dispatcher). Its
 phases follow the skill's steps: claimed, scouting, implementing, gate
 review, validating, pre-PR review, PR opened, armed. Its waits are a
 person's input, a suggested batch, a pattern stop and "cannot tell". The
@@ -1673,7 +1674,7 @@ before that step is built.
 
 ### Where it lives
 
-`jig dashboard` is `plugin/dashboard/`, registered in `plugin/jig.ts`: `jig dashboard` serves
+`jig dashboard` is `plugin/dashboard/`, a command of `jig`: `jig dashboard` serves
 the page on loopback and prints its address. The page grows from `main`'s release
 (`plugin/dispatch/dashboard-page/`), and from stage 2
 `jig dispatch dashboard` starts the same server, read-only, on loopback.

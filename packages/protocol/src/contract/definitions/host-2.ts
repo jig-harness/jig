@@ -3,6 +3,27 @@
 import { Type } from "typebox";
 import { OneOf } from "../portable.ts";
 
+const resultDetails = {
+  artifactDigests: Type.Optional(
+    Type.Array(Type.Ref("#/$defs/workResultArtifactDigest"), {
+      maxItems: 32,
+    }),
+  ),
+  runEvidence: Type.Optional(Type.Ref("#/$defs/runEvidence")),
+  executionMeta: Type.Optional(Type.Ref("#/$defs/workResultExecutionMeta")),
+  usage: Type.Optional(Type.Ref("common.schema.json#/$defs/usageMetrics")),
+  actorAttribution: Type.Optional(
+    Type.Ref("common.schema.json#/$defs/actorAttribution"),
+  ),
+  learningSignals: Type.Optional(
+    Type.Array(Type.Ref("common.schema.json#/$defs/learningSignal"), {
+      maxItems: 20,
+    }),
+  ),
+  summary: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
+  completedAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
+};
+
 export const hostPart2 = {
   hostHeldStateReply: Type.Object(
     {
@@ -479,24 +500,11 @@ export const hostPart2 = {
       patchDigest: Type.Optional(
         Type.Ref("common.schema.json#/$defs/sha256Digest"),
       ),
-      artifactDigests: Type.Optional(
-        Type.Array(Type.Ref("#/$defs/workResultArtifactDigest"), {
-          maxItems: 32,
-        }),
+      approvalId: Type.Optional(Type.String({ pattern: "^[a-f0-9]{24}$" })),
+      publicationPreview: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/publicationPreview"),
       ),
-      runEvidence: Type.Optional(Type.Ref("#/$defs/runEvidence")),
-      executionMeta: Type.Optional(Type.Ref("#/$defs/workResultExecutionMeta")),
-      usage: Type.Optional(Type.Ref("common.schema.json#/$defs/usageMetrics")),
-      actorAttribution: Type.Optional(
-        Type.Ref("common.schema.json#/$defs/actorAttribution"),
-      ),
-      learningSignals: Type.Optional(
-        Type.Array(Type.Ref("common.schema.json#/$defs/learningSignal"), {
-          maxItems: 20,
-        }),
-      ),
-      summary: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
-      completedAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
+      ...resultDetails,
     },
     { additionalProperties: false },
   ),
@@ -510,28 +518,12 @@ export const hostPart2 = {
       outcome: Type.Enum(["completed", "refused", "failed", "aborted"], {
         type: "string",
       }),
+      roundComparisonMoved: Type.Optional(Type.Literal(true)),
       evidenceRevision: Type.Ref("common.schema.json#/$defs/posSeq"),
       patchDigest: Type.Optional(
         Type.Ref("common.schema.json#/$defs/sha256Digest"),
       ),
-      artifactDigests: Type.Optional(
-        Type.Array(Type.Ref("#/$defs/workResultArtifactDigest"), {
-          maxItems: 32,
-        }),
-      ),
-      runEvidence: Type.Optional(Type.Ref("#/$defs/runEvidence")),
-      executionMeta: Type.Optional(Type.Ref("#/$defs/workResultExecutionMeta")),
-      usage: Type.Optional(Type.Ref("common.schema.json#/$defs/usageMetrics")),
-      actorAttribution: Type.Optional(
-        Type.Ref("common.schema.json#/$defs/actorAttribution"),
-      ),
-      learningSignals: Type.Optional(
-        Type.Array(Type.Ref("common.schema.json#/$defs/learningSignal"), {
-          maxItems: 20,
-        }),
-      ),
-      summary: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
-      completedAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
+      ...resultDetails,
     },
     { additionalProperties: false },
   ),

@@ -126,9 +126,9 @@ comment, file an issue, change its fields and labels, search this team's
 issues, read and add relations between issues and remove a `blocks` one,
 list the labels an issue can
 carry, attach a file to an issue and list, read or remove its attachments
-(`tracker.ts attach`, `attachments` and `fetch-attachment`, in the form each
-adapter below says), read whether an item is open (`tracker.ts issue-states`, which M4's
-scheduled [deferral check](https://github.com/jig-harness/jig/blob/main/plugin/skills/docs/scripts/deferral-references/README.md)
+(`do-item tracker attach`, `attachments` and `fetch-attachment`, in the form each
+adapter below says), read whether an item is open (`do-item tracker issue-states`, which M4's
+scheduled [deferral check](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/docs/deferral-references/README.md)
 uses), and the reads that delivery metrics and batch proposals need. Every
 issue it reads and writes carries its
 [issue facets](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), its
@@ -139,7 +139,7 @@ by facet, one read lists the open issues not yet started that lack one
 (`incompleteIssues`, which lists the started ones instead when asked),
 another reads every open issue with its facets (`openPopulation`, which
 the move between stores reads through a tracker of each store), and
-another reports where each is kept (`facetStores`, `tracker.ts
+another reports where each is kept (`facetStores`, `do-item tracker
 facet-stores`); they take their caller's cancellation signal and deadline,
 and start no further request or page once either stops them. Every filing
 through `openTracker` is checked inside `createIssue`: one without a type,
@@ -149,14 +149,14 @@ interface refuses it among the labels a filing or a change adds. Labels
 and projects are given by name and a parent by its key; the adapter resolves
 each to exactly one tracker resource or refuses before writing. A skill's
 procedure runs the issue operations as commands of
-[`do-item/scripts/tracker.ts`](skills/do-item/scripts/tracker.ts). States
+`do-item tracker`. States
 are named by canonical keys (`in_progress`, `in_review`, …) that
 `issue_tracker.states` maps to the tracker's own names.
 
 **Implementations.**
 
 - **GitHub Issues** (`github`, the default for `issue_tracker.adapter`;
-  [`github/`](shared/tracker/github/tracker.ts)), the
+  [`github/`](https://github.com/jig-harness/jig/blob/hub-1.0/packages/harness/src/shared/tracker/github/tracker.ts)), the
   issues of one repository (`issue_tracker.github.repository`, else the
   git remote's, `repository.remote`). It uses the signed-in `gh` command-line client. Keys
   are `#<n>`; a key of another repository (a sub-issue or a blocker may live
@@ -185,7 +185,7 @@ are named by canonical keys (`in_progress`, `in_review`, …) that
     `relatesTo`), so no relationship is kept as text. Earlier versions wrote
     a marked comment for `related`; the adapter still reads those, from
     comments by people who can write to the repository (the same rule makes a
-    comment trusted), until `tracker.ts migrate-relations` has converted
+    comment trusted), until `do-item tracker migrate-relations` has converted
     them;
   - the reports read the repository's issue list rather than GitHub's
     search, which returns at most 1,000 matches; text search for duplicates
@@ -196,7 +196,7 @@ are named by canonical keys (`in_progress`, `in_review`, …) that
   - GitHub Issues has no API to upload a file to an issue, and the adapter
     publishes nothing outside the issue, so an attachment is a comment that
     opens with a marker line naming the file
-    ([`github/attachments.ts`](shared/tracker/github/attachments.ts)):
+    ([`github/attachments.ts`](https://github.com/jig-harness/jig/blob/hub-1.0/packages/harness/src/shared/tracker/github/attachments.ts)):
     a text file whose comment fits GitHub's limit of 65,536 characters is
     carried in it, in a collapsed block a reader saves as the file
     (`form: comment`); given the address of a copy already hosted (`url`),
@@ -208,14 +208,14 @@ are named by canonical keys (`in_progress`, `in_review`, …) that
     attachment, and one changed since it was written reads as changed, never
     as the file.
 
-- **Linear** ([`linear.ts`](shared/tracker/linear.ts)),
+- **Linear** ([`linear.ts`](https://github.com/jig-harness/jig/blob/hub-1.0/packages/harness/src/shared/tracker/linear.ts)),
   the adapter `issue_tracker.adapter: linear` selects. It reads `LINEAR_API_KEY` or
   `LINEAR_API_TOKEN`, or uses a signed-in `linear` command-line client.
   Keys are `<TEAM>-<n>`, with the team from `issue_tracker.team`. Priority
   is Linear's priority field; type is labels; size is labels, or the
   issue's estimate where `issue_tracker.facets.size` names the native store,
   the sizes mapped onto the team's estimate scale
-  ([`linear-facets.ts`](shared/tracker/linear-facets.ts)),
+  ([`linear-facets.ts`](https://github.com/jig-harness/jig/blob/hub-1.0/packages/harness/src/shared/tracker/linear-facets.ts)),
   read once with the first read that needs it and refused where estimates
   are off or the scale has fewer points than the sizes. A file is uploaded
   to Linear's own file store (`fileUpload`, then the bytes, then
@@ -223,9 +223,9 @@ are named by canonical keys (`in_progress`, `in_review`, …) that
   kept in the attachment's metadata; reading one back needs the API key,
   since Linear serves its uploads only to a signed-in request. Any other
   attachment (a pull request's, say) is a link
-  ([`linear-attachments.ts`](shared/tracker/linear-attachments.ts)).
+  ([`linear-attachments.ts`](https://github.com/jig-harness/jig/blob/hub-1.0/packages/harness/src/shared/tracker/linear-attachments.ts)).
 
-- **Jira Cloud** ([`jira/`](shared/tracker/jira/tracker.ts)),
+- **Jira Cloud** ([`jira/`](https://github.com/jig-harness/jig/blob/hub-1.0/packages/harness/src/shared/tracker/jira/tracker.ts)),
   the adapter `issue_tracker.adapter: jira` selects: the issues of one
   project on one site (`issue_tracker.team` is the project key,
   `issue_tracker.jira.site` the site). It uses Jira's REST API version 3,
@@ -234,7 +234,7 @@ are named by canonical keys (`in_progress`, `in_review`, …) that
   scopes (`JIRA_BEARER_TOKEN`, or one `JIRA_TOKEN_COMMAND` prints), or with
   `JIRA_EMAIL` and `JIRA_API_TOKEN`, an Atlassian account's email address
   and an API token made for it
-  ([`credential.ts`](shared/tracker/jira/credential.ts)),
+  ([`credential.ts`](https://github.com/jig-harness/jig/blob/hub-1.0/packages/harness/src/shared/tracker/jira/credential.ts)),
   and converts text between Markdown
   and ADF (Atlassian Document Format), the rich-text form Jira stores. Keys
   are `<PROJECT>-<n>`. How the interface's vocabulary maps onto Jira:
@@ -257,7 +257,7 @@ are named by canonical keys (`in_progress`, `in_review`, …) that
     one with another priority reads as none;
   - type is labels, the issue type, or a custom field, and size labels or a
     custom field, as `issue_tracker.facets` names them
-    ([`jira/facets.ts`](shared/tracker/jira/facets.ts)):
+    ([`jira/facets.ts`](https://github.com/jig-harness/jig/blob/hub-1.0/packages/harness/src/shared/tracker/jira/facets.ts)):
     a custom field, named by its name or its id, is read in the request that
     reads the issue and written in the one that files or changes it, the
     field's presence on the create or edit screen of the issue's type and an
@@ -298,7 +298,7 @@ are named by canonical keys (`in_progress`, `in_review`, …) that
     account made it, not a guest, that can be assigned issues in the
     project; an app's account, Jira Automation's own included, never is;
   - a file is uploaded to the issue as a Jira attachment
-    ([`jira/attachments.ts`](shared/tracker/jira/attachments.ts)).
+    ([`jira/attachments.ts`](https://github.com/jig-harness/jig/blob/hub-1.0/packages/harness/src/shared/tracker/jira/attachments.ts)).
     Jira keeps an attachment's file name and no title or subtitle, so the
     file name stands as its title, and a site with attachments turned off
     refuses the upload.
@@ -306,7 +306,7 @@ are named by canonical keys (`in_progress`, `in_review`, …) that
 **To add one.** Implement the `Tracker` interface in a module beside
 `linear.ts` (the facets an adapter keeps in the tracker's own fields are its
 own to read and write; it passes its tracker through `withFacets` in
-[`facets/tracker.ts`](shared/tracker/facets/tracker.ts),
+[`facets/tracker.ts`](https://github.com/jig-harness/jig/blob/hub-1.0/packages/harness/src/shared/tracker/facets/tracker.ts),
 which keeps every other facet in labels, and adds a row for each facet to
 `ADAPTER_FACET_STORES` in
 [`facets/facet-values.ts`](shared/tracker/facets/facet-values.ts),
@@ -314,7 +314,7 @@ saying for each store what it is on that tracker or why it is refused, from
 which the Protocol's [tracker facets chapter](protocol/tracker-facets.md)
 is generated),
 register it in `ADAPTERS` in
-[`index.ts`](shared/tracker/index.ts), give its key
+[`index.ts`](https://github.com/jig-harness/jig/blob/hub-1.0/packages/harness/src/shared/tracker/index.ts), give its key
 shape an entry in [`keys.ts`](shared/tracker/keys.ts),
 add its name to `issue_tracker.adapter`'s values in the audit's
 [configuration schema](skills/audit/config-schema.yaml) and in

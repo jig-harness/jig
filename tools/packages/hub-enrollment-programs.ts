@@ -5,10 +5,19 @@
 import { expect } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { HostScope } from "../../packages/protocol/src/contract/entry.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { within } from "./hub-server-inbox.ts";
 
+/** What a host asks for when it joins. */
+export interface JoinAs {
+  readonly role: "dispatcher" | "integration";
+  readonly label: string;
+  readonly scope: HostScope;
+}
+
+const LABEL = "runner \u009b31m\u202e\u{e0041}";
 /** A child's output as lines, read as they arrive. */
 async function* lines(output: ReadableStream<Uint8Array>) {
   const decoder = new TextDecoder();
@@ -21,13 +30,13 @@ async function* lines(output: ReadableStream<Uint8Array>) {
 }
 
 const VIEWER = "front:alice@example.com";
-const LABEL = "runner \u009b31m\u202e\u{e0041}";
 
 export function enrollmentPrograms(
   cwd: string,
   env: Record<string, string>,
   preload: readonly string[],
   hub: { instanceId: string; hubUrl: string; hubKeyFingerprint: string },
+  repository = "sample/widgets",
 ) {
   const command = (program: string, args: string[]) => [
     process.execPath,
@@ -37,6 +46,11 @@ export function enrollmentPrograms(
     `${program}/main.js`,
     ...args,
   ];
+  const runner: JoinAs = {
+    role: "dispatcher",
+    label: LABEL,
+    scope: { repositories: [repository], queues: ["default"] },
+  };
   const hostArguments = ["--instance", hub.instanceId, "--state", "state"];
 
   async function run(program: string, args: string[], code = 0) {
@@ -66,21 +80,20 @@ export function enrollmentPrograms(
   const host = (name: string, args: string[] = [], code?: number) =>
     run("dispatcher", [name, ...hostArguments, ...args], code);
 
-  const joinArguments = [
+  const joinArguments = ({ role, label }: JoinAs) => [
     "--hub",
     hub.hubUrl,
     "--fingerprint",
     hub.hubKeyFingerprint,
+    "--role",
+    role,
     "--label",
-    LABEL,
+    label,
     "--scope",
     "scope.json",
   ];
-  const writeScope = () =>
-    writeFileSync(
-      join(cwd, "scope.json"),
-      JSON.stringify({ repositories: ["sample/widgets"], queues: ["default"] }),
-    );
+  const writeScope = (scope: HostScope) =>
+    writeFileSync(join(cwd, "scope.json"), JSON.stringify(scope));
 
   const writeViewer = () =>
     writeFileSync(
@@ -92,10 +105,10 @@ export function enrollmentPrograms(
     );
 
   /** Join as a person does it: read the host's screen, approve on the server. */
-  async function join_() {
-    writeScope();
+  async function join_(as = runner) {
+    writeScope(as.scope);
     const child = Bun.spawn(
-      command("dispatcher", ["join", ...hostArguments, ...joinArguments]),
+      command("dispatcher", ["join", ...hostArguments, ...joinArguments(as)]),
       { cwd, env, stdout: "pipe", stderr: "pipe", timeout: 30_000 },
     );
     const errors = child.stderr.text();
@@ -115,7 +128,7 @@ export function enrollmentPrograms(
           keyFingerprint,
           "--encryption-key-fingerprint",
           notice.encryptionKeyFingerprint,
-          "--owner-eligible",
+          ...(as.role === "dispatcher" ? ["--owner-eligible"] : []),
         ],
         code,
       );
@@ -133,6 +146,12 @@ export function enrollmentPrograms(
     });
     return joined as { hostId: string };
   }
+
+  /** Change what an enrolled host may do, as the administrator does it. */
+  const grant = (hostId: string, scope: HostScope) => {
+    writeScope(scope);
+    return administer(["grant", hostId, "--scope", "scope.json"]);
+  };
 
   /** The whole life of one enrollment, through the installed programs alone. */
   async function walk() {
@@ -201,12 +220,12 @@ export function enrollmentPrograms(
   };
   /** The first line a host's join prints when the Hub refuses it. */
   const refusedJoin = () => {
-    writeScope();
-    return host("join", joinArguments, 1);
+    writeScope(runner.scope);
+    return host("join", joinArguments(runner), 1);
   };
   /** While the Hub admits nothing new, its administrator reads and revokes. */
   async function refusedGrants() {
-    writeScope();
+    writeScope(runner.scope);
     writeViewer();
     const digest = `sha256:${"0".repeat(64)}`;
     for (const command of [
@@ -238,6 +257,7 @@ export function enrollmentPrograms(
   }
   return {
     administer,
+    grant,
     host,
     join: join_,
     refusedJoin,
@@ -245,5 +265,6 @@ export function enrollmentPrograms(
     allowViewer,
     walk,
     walkViewer,
+    enrollmentFile: join(cwd, "state", `${hub.instanceId}.json`),
   };
 }

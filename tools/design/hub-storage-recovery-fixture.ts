@@ -6,7 +6,7 @@ import {
   journalGenesis,
   journalLinkDigest,
   type JournalLinkFields,
-} from "../../packages/hub/src/storage/burn.ts";
+} from "../../packages/protocol/src/effect-journal.ts";
 import type { LocalBurnAttestation } from "../../packages/protocol/src/contract/entry.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import * as storage from "../../packages/hub/src/storage/index.ts";
@@ -22,6 +22,11 @@ import {
 import { openLocalRecoveryAnchor } from "../packages/recovery-log/local-anchor.ts";
 import { join } from "node:path";
 import { strict as assert } from "node:assert";
+
+/** The separate writer must load, recover both SQLite stores and append before
+ * acknowledging. CI exceeded 5 s; a loaded run with a 5.2 s startup stall
+ * exercises the same acknowledgement and cleanup path. */
+export const CONFIRMED_APPEND_WAIT_MS = 10_000;
 
 export const initial = {
   instanceId: "sample",
@@ -127,6 +132,18 @@ export const target = {
   bindingAuthorityGeneration: 1,
 } as const;
 
+/** An effect that one attempt may have under way beside its launch. */
+export const otherEffect = {
+  effectKind: "forge.write",
+  target: {
+    action: "comment",
+    repo: "owner/repo",
+    prNumber: 1,
+    bodyDigest: target.workspaceDigest,
+    bindingAuthorityGeneration: 1,
+  },
+} as const;
+
 export async function reserveLaunch(
   hub: storage.RecoveredHubStorage,
   lifetimeMs?: number,
@@ -146,7 +163,10 @@ export async function reserveClaimed(
     effectKind: "launch",
     workId: claim.workId,
     attempt: 1,
-    target,
+    target: {
+      ...target,
+      bindingAuthorityGeneration: claim.authorityGeneration,
+    },
   } as const;
   expect(
     await hub.reserveEffect({

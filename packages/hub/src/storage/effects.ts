@@ -1,3 +1,6 @@
+import { approvedPublication } from "./publication-record.ts";
+import { currentRoundComparison } from "./publication-round.ts";
+import { digestBytes } from "../recovery-log/integrity.ts";
 import {
   type EffectAdmittedReply,
   type EffectTarget,
@@ -9,6 +12,10 @@ import {
   isPrMergeTarget,
   isTrackerWriteTarget,
 } from "@jig/protocol/contract";
+import {
+  effectDigest as digestOf,
+  type JournalIdentity,
+} from "@jig/protocol/effect-journal";
 import { sql } from "drizzle-orm/sql";
 import {
   failure,
@@ -16,12 +23,7 @@ import {
   validDigest,
 } from "../recovery-log/integrity.ts";
 import type { RecoveryResult } from "../recovery-log/port.ts";
-import {
-  advanceBurnTip,
-  canonicalDigest,
-  type JournalIdentity,
-  verifyJournalExtension,
-} from "./burn.ts";
+import { advanceBurnTip, verifyJournalExtension } from "./burn.ts";
 import {
   changed,
   first,
@@ -34,6 +36,13 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { assigned, roundOfAttempt } from "./drive-rounds.ts";
+import {
+  isTrackerWrite,
+  sameTrackerWrite,
+  withinFollowup,
+} from "./followup.ts";
+import { madeEffect } from "./publication.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
   canonicalJson,
@@ -65,13 +74,14 @@ export interface EffectAttempt extends CheckedHost {
 }
 
 export interface EffectReservation extends EffectAttempt, KeyedRequest {
-  /** Identifiers, deadlines and canonical resource IDs resolved by the authenticated caller. */
+  /** Identifiers and deadlines resolved by the authenticated caller. */
   readonly reservationId: string;
   readonly evidenceDeadlineAtMs: number;
   readonly effectKind: EffectKind;
   readonly effectDigest: string;
   readonly target: EffectTarget;
-  readonly exclusiveTargets: readonly ExclusiveTarget[];
+  /** What the effect holds. Without it, everything its attempt claimed. */
+  readonly exclusiveTargets?: readonly ExclusiveTarget[];
 }
 
 export interface ConsumeEffect extends EffectAttempt {
@@ -105,6 +115,8 @@ interface StoredEffect {
   readonly boot: string;
   readonly evidence_rev: bigint;
   readonly evidence_deadline_ms: bigint;
+  readonly evidence: string;
+  readonly consumed_ms: bigint | null;
   readonly consume_anchor_seq: bigint | null;
   readonly burn_retry_seq: bigint | null;
   readonly burn_retry_digest: string | null;
@@ -114,11 +126,27 @@ export function storedEffect(db: Queries, reservation: string) {
   return first<StoredEffect>(
     db,
     sql`
-    SELECT e.work_id,e.attempt_no,e.status,e.invocation,e.effect_kind,e.digest,e.target_body,e.expires_ms,a.host_id,a.boot,
+    SELECT e.work_id,e.attempt_no,e.status,e.invocation,e.effect_kind,e.digest,e.target_body,e.expires_ms,e.evidence,e.consumed_ms,a.host_id,a.boot,
       r.evidence_rev,r.evidence_deadline_ms,r.consume_anchor_seq,r.burn_retry_seq,r.burn_retry_digest
     FROM effect AS e JOIN attempt AS a ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
     JOIN effect_recovery AS r ON r.p=e.p AND r.reservation=e.reservation
     WHERE e.p='work' AND e.reservation=${reservation}`,
+  );
+}
+
+/** Whether the enrollment that made this effect has ended, by a revocation or
+ * because the host left. The same host may be enrolled again since, under a
+ * later revision of its grant. */
+export function enrollmentEnded(
+  db: Queries,
+  { host_id, work_id, attempt_no }: StoredEffect,
+): boolean {
+  return !!first(
+    db,
+    sql`SELECT 1 FROM attempt_recovery AS r JOIN event_record AS ended
+      ON ended.p='directory' AND ended.family='revocation' AND ended.entity=${host_id}
+        AND ended.revision>r.grant_rev
+      WHERE r.p='work' AND r.work_id=${work_id} AND r.attempt_no=${attempt_no} LIMIT 1`,
   );
 }
 
@@ -170,11 +198,7 @@ function hexIdentity(value: string) {
 function targetMatchesKind(kind: EffectKind, target: EffectTarget): boolean {
   switch (kind) {
     case "launch":
-      return (
-        isLaunchTarget(target) &&
-        target.workflow !== "owner.duty" &&
-        target.workflow !== "review.respond"
-      );
+      return isLaunchTarget(target) && target.workflow !== "owner.duty";
     case "git.push":
       return isGitPushTarget(target);
     case "forge.write":
@@ -257,6 +281,7 @@ function checkAdmissionTarget(
   input: ConsumeEffect,
   effect: StoredEffect,
   current: Extract<ReturnType<typeof readyAttempt>, { ok: true }>["attempt"],
+  verifiedHosts: readonly string[],
 ) {
   const { reservationId, workId, attempt, authorityGeneration } = input;
   if (
@@ -291,6 +316,14 @@ function checkAdmissionTarget(
       current.proposal === null)
   )
     return conflict("proposal-mismatch");
+  // What is said about a change rests on the proposal the Hub has recorded.
+  if (
+    (threadWrite(target) || effect.effect_kind === "tracker.write") &&
+    current.proposal === null
+  )
+    return conflict("proposal-mismatch");
+  if (!publicationMatches(tx, current.proposal, target, input, verifiedHosts))
+    return conflict("proposal-mismatch");
   return undefined;
 }
 
@@ -324,6 +357,236 @@ function consumeJournal(
   return { ok: true, tip: proof.tip, links: proof.links } as const;
 }
 
+interface ClaimedTarget {
+  readonly kind: string;
+  readonly id: string;
+  readonly reservation: string | null;
+}
+
+/** What the attempt claimed, and which effect holds each part of it. A
+ * reservation nobody consumed in time holds nothing, so it is closed here. */
+function claimedTargets(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  nowMs: number,
+): readonly ClaimedTarget[] {
+  const expired = sql`SELECT reservation FROM effect WHERE p='work' AND work_id=${workId}
+    AND attempt_no=${attempt} AND status='reserved' AND expires_ms<=${nowMs}`;
+  tx.run(
+    sql`UPDATE exclusive_target SET reservation=NULL WHERE p='work' AND reservation IN (${expired})`,
+  );
+  tx.run(
+    sql`UPDATE effect SET status='abandoned' WHERE p='work' AND reservation IN (${expired})`,
+  );
+  return tx.all<ClaimedTarget>(
+    sql`SELECT resource_kind AS kind,resource_id AS id,reservation FROM exclusive_target
+      WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`,
+  );
+}
+
+/** An attempt writes only to a branch it claimed. */
+function withinClaim(
+  claimed: readonly ClaimedTarget[],
+  target: EffectTarget,
+): boolean {
+  const branch =
+    "branch" in target
+      ? target.branch
+      : "headBranch" in target
+        ? target.headBranch
+        : undefined;
+  const refs = claimed
+    .filter(({ kind }) => kind === "branch")
+    .map(({ id }) => (parseStoredJson(id) as readonly unknown[]).at(-1));
+  return branch === undefined || refs.includes(`refs/heads/${branch}`);
+}
+
+/** An attempt writes only to the repository it was offered, whatever else its
+ * host may reach. An offer that no feed announced names no repository. */
+function withinOffer(
+  tx: Queries,
+  { workId, attempt, target }: EffectReservation,
+): boolean {
+  if (!("repo" in target)) return true;
+  const offered = first<{ repo: string; base: string | null }>(
+    tx,
+    sql`SELECT json_extract(s.delta,'$.repo') AS repo,
+      json_extract(s.delta,'$.target.baseBranch') AS base FROM attempt_recovery AS r
+      JOIN stream_delta AS s ON s.p=r.p AND s.audience='dispatcher'
+        AND json_extract(s.delta,'$.offerId')=r.offer_id
+      WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt}`,
+  );
+  if (!offered) return true;
+  if (offered.repo !== target.repo.toLowerCase()) return false;
+  const { base } = offered;
+  if (base === null) return true;
+  if (opensPullRequest(target))
+    return target.baseBranch === base && target.headBranch !== base;
+  return !("branch" in target) || target.branch !== base;
+}
+
+const threadWrite = (target: EffectTarget) =>
+  "action" in target &&
+  (target.action === "reply-thread" || target.action === "resolve-thread")
+    ? target
+    : undefined;
+
+function publicationMatches(
+  tx: Queries,
+  proposal: string | null,
+  target: EffectTarget,
+  input: EffectAttempt,
+  verifiedHosts: readonly string[],
+): boolean {
+  const decision =
+    "publicationDecisionId" in target && target.publicationDecisionId;
+  if (!decision) return true;
+  const preview = approvedPublication(
+    tx,
+    proposal,
+    decision,
+    input,
+    verifiedHosts,
+  );
+  if (!preview) return false;
+  if (isGitPushTarget(target)) {
+    const round = preview.round;
+    return (
+      target.expectedNewHeadSha === preview.commit &&
+      (!round ||
+        (target.expectedHeadSha === round.headSha &&
+          target.patchDigest === round.patchDigest &&
+          currentRoundComparison(tx, input.workId, round)))
+    );
+  }
+  const thread = threadWrite(target);
+  const round = preview.round;
+  if (!thread || !round || thread.prNumber !== round.prNumber) return false;
+  if (
+    !currentRoundComparison(tx, input.workId, round) &&
+    !currentRoundComparison(tx, input.workId, round, preview.commit)
+  )
+    return false;
+  return round.replies.some(
+    (reply) =>
+      reply.threadId === thread.threadId &&
+      reply.threadRevision === thread.threadRevision &&
+      (thread.action === "reply-thread" || reply.resolve) &&
+      digestBytes(new TextEncoder().encode(reply.body)) === thread.bodyDigest,
+  );
+}
+
+/** A round moves its branch from the head it is bound to, and writes only to
+ * the threads it was given. No other attempt writes to a thread or launches a
+ * review: the round's own list is the complete one this Hub has read. */
+function withinRound(
+  tx: Queries,
+  { workId, attempt, target, effectKind }: EffectReservation,
+): boolean {
+  const round = roundOfAttempt(tx, workId, attempt);
+  if ("workflow" in target)
+    return round
+      ? target.workflow === round.task
+      : target.workflow !== "review.respond";
+  const thread = threadWrite(target);
+  if (!round) return !thread;
+  if (effectKind === "git.push" && "expectedHeadSha" in target)
+    return target.expectedHeadSha === round.headSha;
+  if (
+    thread?.prNumber !== round.prNumber ||
+    !assigned(round, thread.threadId, thread.threadRevision)
+  )
+    return false;
+  return (
+    thread.action === "reply-thread" ||
+    !!first(
+      tx,
+      sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+        AND json_extract(target_body,'$.action')='reply-thread'
+        AND json_extract(target_body,'$.threadId')=${thread.threadId} AND ${madeEffect}`,
+    )
+  );
+}
+
+export const opensPullRequest = (
+  target: EffectTarget,
+): target is Extract<EffectTarget, { action: "pr-open" }> =>
+  "action" in target && target.action === "pr-open";
+
+/** Matches the effects that count as this one, whatever their content. */
+function sameEffect(
+  effectKind: EffectReservation["effectKind"],
+  target: EffectTarget,
+) {
+  if (effectKind === "launch") return sql`effect_kind='launch'`;
+  if (opensPullRequest(target))
+    return sql`json_extract(target_body,'$.action')='pr-open'`;
+  const thread = threadWrite(target);
+  if (thread)
+    return sql`json_extract(target_body,'$.action')=${thread.action}
+      AND json_extract(target_body,'$.threadId')=${thread.threadId}`;
+  if ("expectedHeadSha" in target && target.expectedHeadSha)
+    return sql`effect_kind='git.push'`;
+  return isTrackerWrite(target)
+    ? sql`(effect_kind='tracker.write' AND ${sameTrackerWrite(target)})`
+    : sql`0`;
+}
+
+/** One attempt launches once, opens one pull request, moves an existing branch
+ * once, replies once to a thread, and comments once on the issue of its merge
+ * and closes it once, whatever their content, and never repeats the very effect
+ * it already made. One still under way counts, whichever targets it holds. A
+ * runtime fence proves the worker can no longer run, so a later launch needs a
+ * new attempt. A write that the owner found was never made may be asked for
+ * again. */
+function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
+  const { workId, attempt, effectKind, effectDigest, target } = request;
+  return !!first(
+    tx,
+    sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+      AND status NOT IN ('abandoned','definite-refusal')
+      AND (status<>'confirmed-absent' OR json_extract(evidence,'$.absenceEvidence.kind')='runtime-fence')
+      AND (status<>'operator-resolved' OR json_extract(evidence,'$.operatorDecision.decision')<>'absent')
+      AND (digest=${effectDigest} OR ${sameEffect(effectKind, target)}) LIMIT 1`,
+  );
+}
+
+/** What the owner found never made may be asked for again exactly as it was
+ * approved. Until it is made, the attempt may ask for no other of its kind, so
+ * a mistaken owner cannot let the host make something different. */
+function replacesAnother(tx: Queries, request: EffectReservation): boolean {
+  const { workId, attempt, effectKind, effectDigest, target } = request;
+  const action = "action" in target ? target.action : null;
+  const thread = threadWrite(target)?.threadId ?? null;
+  return !!first(
+    tx,
+    sql`SELECT 1 FROM effect AS missing WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+      AND effect_kind=${effectKind} AND json_extract(target_body,'$.action') IS ${action}
+      AND json_extract(target_body,'$.threadId') IS ${thread}
+      AND ${isTrackerWrite(target) ? sameTrackerWrite(target) : sql`1`}
+      AND status='operator-resolved' AND json_extract(evidence,'$.operatorDecision.decision')='absent'
+      AND digest<>${effectDigest} AND NOT EXISTS (
+        SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+          AND digest=missing.digest AND ${madeEffect}) LIMIT 1`,
+  );
+}
+
+/** The commit that this work last pushed to a branch, as far as it is proved. */
+export function pushedHead(
+  tx: Queries,
+  workId: string,
+  { repo, headBranch }: { readonly repo: string; readonly headBranch: string },
+): string | undefined {
+  return first<{ head: string }>(
+    tx,
+    sql`SELECT json_extract(target_body,'$.expectedNewHeadSha') AS head FROM effect
+      WHERE p='work' AND work_id=${workId} AND effect_kind='git.push' AND ${madeEffect}
+      AND json_extract(target_body,'$.repo')=${repo} AND json_extract(target_body,'$.branch')=${headBranch}
+      ORDER BY consumed_ms DESC LIMIT 1`,
+  )?.head;
+}
+
 type SignUnderFence = <T>(
   emit: () => T,
   host?: Omit<CheckedHost, "nowMs">,
@@ -338,7 +601,10 @@ export function effectOperations(
 ) {
   const issuable = new WeakSet<AdmissionReceipt>();
   return {
-    reserveEffect(request: EffectReservation) {
+    reserveEffect(
+      request: EffectReservation,
+      verifiedHosts: readonly string[] = [],
+    ) {
       validateAttempt(request);
       const {
         workId,
@@ -358,18 +624,18 @@ export function effectOperations(
       if (
         !targetMatchesKind(effectKind, target) ||
         target.bindingAuthorityGeneration !== authorityGeneration ||
-        effectDigest !==
-          canonicalDigest({ effectKind, workId, attempt, target })
+        effectDigest !== digestOf({ effectKind, workId, attempt, target })
       )
         throw new HubStorageError(
           "invalid-input",
           "invalid effect target or digest",
         );
-      const targets = request.exclusiveTargets.map(targetKey);
+      const asked = request.exclusiveTargets?.map(targetKey);
       if (
-        !targets.length ||
-        new Set(targets.map(({ kind, id }) => canonicalJson([kind, id])))
-          .size !== targets.length
+        asked &&
+        (!asked.length ||
+          new Set(asked.map(({ kind, id }) => canonicalJson([kind, id])))
+            .size !== asked.length)
       )
         throw new HubStorageError(
           "invalid-input",
@@ -404,27 +670,55 @@ export function effectOperations(
             return replayReservation(checked.replay.outcome);
           const current = readyAttempt(tx, input);
           if (!current.ok) return current;
+          if (
+            !publicationMatches(
+              tx,
+              current.attempt.proposal,
+              target,
+              input,
+              verifiedHosts,
+            )
+          )
+            return conflict("proposal-mismatch");
           const expiresAtMs = Math.min(
             nowMs + 60_000,
             storedInteger(current.attempt.expires_ms, "lease expiry"),
             evidenceDeadlineAtMs,
           );
           if (expiresAtMs <= nowMs) return conflict("lease-lost");
+          const claimed = claimedTargets(tx, workId, attempt, nowMs);
           if (
+            !withinClaim(claimed, target) ||
+            !withinOffer(tx, request) ||
+            !withinRound(tx, request) ||
+            !withinFollowup(tx, workId, attempt, target)
+          )
+            return conflict("effect-forbidden");
+          const targets = asked ?? claimed;
+          if (
+            !targets.length ||
             first(
               tx,
               sql`SELECT 1 FROM effect WHERE p='work' AND reservation=${reservationId}`,
             ) ||
             targets.some(
               ({ kind, id }) =>
-                !first(
-                  tx,
-                  sql`SELECT 1 FROM exclusive_target WHERE p='work' AND resource_kind=${kind}
-            AND resource_id=${id} AND work_id=${workId} AND attempt_no=${attempt} AND reservation IS NULL`,
+                !claimed.some(
+                  (held) =>
+                    held.kind === kind &&
+                    held.id === id &&
+                    held.reservation === null,
                 ),
             )
           )
             return conflict("exclusive-target-conflict");
+          if (
+            alreadyAsked(tx, request) ||
+            replacesAnother(tx, request) ||
+            // Its proof names the pushed commit, so without one it never settles.
+            (opensPullRequest(target) && !pushedHead(tx, workId, target))
+          )
+            return conflict("effect-forbidden");
           tx.run(sql`INSERT INTO effect(p,reservation,work_id,attempt_no,effect_kind,target_body,digest,expires_ms,status,evidence)
           VALUES ('work',${reservationId},${workId},${attempt},${effectKind},${body},${effectDigest},${expiresAtMs},'reserved','{}')`);
           tx.run(sql`INSERT INTO effect_recovery (p,reservation,evidence_rev,evidence_deadline_ms)
@@ -443,7 +737,10 @@ export function effectOperations(
         { retryKey: identity.key },
       );
     },
-    async consumeEffect(request: ConsumeEffect) {
+    async consumeEffect(
+      request: ConsumeEffect,
+      verifiedHosts: readonly string[] = [],
+    ) {
       validateAttempt(request);
       const {
         id,
@@ -477,6 +774,7 @@ export function effectOperations(
           input,
           effect,
           current.attempt,
+          verifiedHosts,
         );
         if (targetRefusal) return targetRefusal;
         const proof = consumeJournal(tx, journal, input);
@@ -587,8 +885,9 @@ function effectTargetIsValid(
     target.bindingAuthorityGeneration !== generation
   )
     return false;
+  const known = target as EffectTarget;
   return (
-    targetMatchesKind(kind, target as EffectTarget) &&
-    digest === canonicalDigest({ effectKind: kind, workId, attempt, target })
+    targetMatchesKind(kind, known) &&
+    digest === digestOf({ effectKind: kind, workId, attempt, target: known })
   );
 }

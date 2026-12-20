@@ -18,6 +18,7 @@ import type {
   SourceCoverage,
   SourceTarget,
   TrustedRead,
+  TrustedReadCommit,
 } from "../storage/source-model.ts";
 import { faultKind } from "./defect.ts";
 import type { SourceScope } from "./scope.ts";
@@ -72,6 +73,8 @@ export interface ReadHold {
   readonly holdUntilAtMs: number | null;
   /** What broke, for the supervisor, when the reason alone does not say it. */
   readonly cause?: string;
+  /** A moved comparison has a published readiness that may need withdrawing. */
+  readonly retireReadiness?: true;
 }
 export type ReadOutcome<Value> = Outcome<Value, CoverageGapReason, ReadHold>;
 
@@ -83,6 +86,7 @@ export type TargetAnswer =
       readonly coverage: SourceCoverage;
       readonly reads: readonly TrustedRead[];
       readonly links: readonly LinkAssertion[];
+      readonly pullReadiness?: TrustedReadCommit["pullReadiness"];
     }
   /** The answer shows the enclosing repository or team, and not the item. */
   | { readonly kind: "absent"; readonly authorityGeneration: number };
@@ -113,6 +117,7 @@ export interface SourceReader {
     scope: InventoryScope,
     cursor: string | null,
     signal?: AbortSignal,
+    openOnly?: boolean,
   ): Promise<ReadOutcome<InventoryAnswer>>;
 }
 

@@ -1,0 +1,374 @@
+// Scope: what the eligibility evaluator knows of each issue marked for pickup,
+// read at one moment, and what it decided about the ones it does not offer.
+// Offers themselves are recorded in `offers.ts`, with the same record.
+import { sql } from "drizzle-orm/sql";
+import {
+  changed,
+  first,
+  HubStorageError,
+  identifier,
+  type Queries,
+  readQuery,
+  safeInteger,
+  storedIdentifier,
+  storedInteger,
+  unchanged,
+} from "./connection.ts";
+import { claimable, type PendingOffer, type PickupRecord } from "./offers.ts";
+import {
+  canonicalJson,
+  type CheckedHost,
+  hostGrantMatches,
+  parseStoredJson,
+  type QuarantineState,
+  quarantineState,
+} from "./records.ts";
+import { readPosition } from "./recover.ts";
+import type { RecoveryMutation } from "./recovered.ts";
+import { sourceItemOperations } from "./source-items.ts";
+import type { SourceItemRef, SourceItemView } from "./source-model.ts";
+import { latestWatermark, readUpToDate } from "./source-reads.ts";
+import { checkSourcePartition } from "./source.ts";
+import { controlInForce } from "./work.ts";
+
+export interface PickupQuery {
+  readonly partition: string;
+  /** The stable IDs of the repositories to look in. */
+  readonly repositoryIds: readonly string[];
+  /** The label that marks an issue for pickup. */
+  readonly label: string;
+  readonly workIdOf: (item: string) => string;
+  readonly host?: Omit<CheckedHost, "nowMs">;
+}
+
+export interface PickupBlocker extends SourceItemRef {
+  /** Undefined when the Hub never read it. */
+  readonly state: string | null | undefined;
+}
+
+export interface PickupIssue {
+  readonly item: SourceItemView;
+  readonly workId: string;
+  readonly target: string;
+  readonly watermark: number;
+  /** Its newest evidence is a trusted read. */
+  readonly current: boolean;
+  readonly blockers: readonly PickupBlocker[];
+  readonly stopped: boolean;
+  /** A hold in force, and when the last one ends. */
+  readonly hold?: { readonly untilMs: number | null };
+  /** 0 before the first evaluation. */
+  readonly evaluation: number;
+  readonly remaining?: number;
+  readonly record: PickupRecord;
+  /** An offer its host can still claim. */
+  readonly offer?: {
+    readonly offerId: string;
+    readonly evaluation: number;
+    readonly expiresAtMs: number;
+  };
+  readonly attempt?: {
+    readonly attempt: number;
+    readonly leaseId: string;
+    readonly expiresAtMs: number;
+  };
+}
+
+export interface PickupWork {
+  readonly nowMs: number;
+  readonly quarantine: QuarantineState;
+  /** The named host runs with its current grant. */
+  readonly hostReady: boolean;
+  readonly issues: readonly PickupIssue[];
+}
+
+export interface KeptPickup
+  extends Pick<
+    PickupIssue,
+    "workId" | "target" | "watermark" | "evaluation" | "record"
+  > {
+  /** An offer that its issue no longer allows. */
+  readonly withdrawn?: string;
+}
+
+function decodeRecord(body: string): PickupRecord {
+  const value = parseStoredJson(body);
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid stored pickup record",
+    );
+  return value;
+}
+
+function blockersOf(
+  db: Queries,
+  { partition, item }: SourceItemRef,
+): readonly PickupBlocker[] {
+  return db
+    .all<{
+      partition: string;
+      item: string;
+      state: string | null;
+      known: bigint;
+    }>(
+      sql`SELECT DISTINCT e.peer_p AS partition,e.peer AS item,b.source_state AS state,
+          b.item IS NOT NULL AS known
+        FROM item_edge AS e LEFT JOIN source_item AS b ON b.p=e.peer_p AND b.item=e.peer
+        WHERE e.p=${partition} AND e.item=${item} AND e.relation='blocked-by'
+        ORDER BY e.peer_p,e.peer`,
+    )
+    .map(({ known, state, ...peer }) => ({
+      ...peer,
+      state: known ? state : undefined,
+    }));
+}
+
+function controlsOf(
+  db: Queries,
+  workId: string,
+  target: string,
+  nowMs: number,
+): Pick<PickupIssue, "stopped" | "hold"> {
+  const controls = db.all<{ action: string; until: bigint | null }>(
+    sql`SELECT action,json_extract(arguments,'$.args.holdUntilAtMs') AS until
+      FROM control_request WHERE p='work' AND target IN (${workId},${target})
+      AND ${controlInForce(nowMs)}`,
+  );
+  const holds = controls.filter(({ action }) => action === "hold");
+  const ends = holds.flatMap(({ until }) =>
+    until === null ? [] : [storedInteger(until, "hold deadline")],
+  );
+  return {
+    stopped: holds.length < controls.length,
+    ...(holds.length === 0
+      ? {}
+      : {
+          hold: {
+            untilMs: ends.length < holds.length ? null : Math.max(...ends),
+          },
+        }),
+  };
+}
+
+function openOffer(
+  db: Queries,
+  workId: string,
+  nowMs: number,
+): Pick<PickupIssue, "offer"> {
+  const offer = db
+    .all<
+      PendingOffer & {
+        offer_id: string;
+        evaluation: bigint;
+        expires_ms: bigint;
+      }
+    >(
+      sql`SELECT offer_id,evaluation,expires_ms,host_id,boot,grant_rev,payload FROM offer
+        WHERE p='work' AND work_id=${workId} AND status='pending' AND expires_ms>${nowMs}`,
+    )
+    .find((pending) => claimable(db, pending, nowMs));
+  return offer
+    ? {
+        offer: {
+          offerId: offer.offer_id,
+          evaluation: storedInteger(offer.evaluation, "offer.evaluation", 1),
+          expiresAtMs: storedInteger(offer.expires_ms, "offer.expires_ms"),
+        },
+      }
+    : {};
+}
+
+function openAttempt(
+  db: Queries,
+  workId: string,
+): Pick<PickupIssue, "attempt"> {
+  const attempt = first<{
+    attempt_no: bigint;
+    lease_id: string;
+    expires_ms: bigint;
+  }>(
+    db,
+    sql`SELECT attempt_no,lease_id,expires_ms FROM attempt
+      WHERE p='work' AND work_id=${workId} AND terminal IS NULL`,
+  );
+  return attempt
+    ? {
+        attempt: {
+          attempt: storedInteger(attempt.attempt_no, "attempt.attempt_no", 1),
+          leaseId: attempt.lease_id,
+          expiresAtMs: storedInteger(attempt.expires_ms, "attempt.expires_ms"),
+        },
+      }
+    : {};
+}
+
+function evaluationOf(
+  db: Queries,
+  workId: string,
+): Pick<PickupIssue, "evaluation" | "remaining" | "record"> {
+  const work = first<{
+    evaluation: bigint;
+    remaining: bigint;
+    eligibility: string;
+  }>(
+    db,
+    sql`SELECT evaluation,remaining,eligibility FROM work_order
+      WHERE p='work' AND work_id=${workId}`,
+  );
+  return work
+    ? {
+        evaluation: storedInteger(work.evaluation, "work_order.evaluation", 1),
+        remaining: storedInteger(work.remaining, "work_order.remaining"),
+        record: decodeRecord(work.eligibility),
+      }
+    : { evaluation: 0, record: {} };
+}
+
+/** Keep one record, and end the offer it withdraws, unless the issue has had
+ * another generation since. Whether anything changed. */
+function keep(tx: Queries, kept: KeptPickup): boolean {
+  const { workId, target, watermark, evaluation, withdrawn } = kept;
+  const stored = first<{ eligibility: string; evaluation: bigint }>(
+    tx,
+    sql`SELECT eligibility,evaluation FROM work_order WHERE p='work' AND work_id=${workId}`,
+  );
+  if (stored && stored.evaluation !== BigInt(evaluation)) return false;
+  const manual = stored && decodeRecord(stored.eligibility).dispatchBaseRefusal;
+  const record = canonicalJson({
+    ...(manual ? { dispatchBaseRefusal: manual } : {}),
+    ...kept.record,
+  });
+  if (!stored)
+    tx.run(sql`INSERT INTO work_order (p,work_id,target,evidence_rev,evaluation,remaining,eligibility)
+      VALUES ('work',${workId},${target},${watermark},1,1,${record})`);
+  else if (stored.eligibility !== record)
+    tx.run(
+      sql`UPDATE work_order SET eligibility=${record} WHERE p='work' AND work_id=${workId}`,
+    );
+  if (withdrawn !== undefined)
+    tx.run(sql`UPDATE offer SET status='invalidated'
+      WHERE p='work' AND offer_id=${withdrawn} AND status='pending'`);
+  return stored?.eligibility !== record || withdrawn !== undefined;
+}
+
+export function pickupOperations(
+  mutate: RecoveryMutation,
+  read: Queries,
+  now: () => number,
+) {
+  const { sourceItem } = sourceItemOperations(read);
+
+  function issueOf(
+    { partition, workIdOf }: PickupQuery,
+    item: string,
+    nowMs: number,
+  ): PickupIssue {
+    const view = sourceItem(partition, item);
+    if (!view)
+      throw new HubStorageError(
+        "invalid-database",
+        "a label without its issue",
+      );
+    const workId = identifier(workIdOf(item));
+    const target = canonicalJson([partition, item]);
+    const watermark = latestWatermark(read, { partition, target: item });
+    return {
+      item: view,
+      workId,
+      target,
+      watermark,
+      current: readUpToDate(read, { partition, target: item }),
+      blockers: blockersOf(read, { partition, item }),
+      ...controlsOf(read, workId, target, nowMs),
+      ...evaluationOf(read, workId),
+      ...openOffer(read, workId, nowMs),
+      ...openAttempt(read, workId),
+    };
+  }
+
+  return {
+    /** A number that rises with every decision of this Hub. */
+    decisions: () =>
+      readQuery(() =>
+        storedInteger(readPosition(read)?.serial ?? 0, "recovery serial"),
+      ),
+
+    /** The open issues with the label, and everything that decides whether one
+     * may start, all read at one moment. */
+    pickupWork(query: PickupQuery): PickupWork {
+      const p = checkSourcePartition(query.partition);
+      const repositories = JSON.stringify(query.repositoryIds.map(identifier));
+      const { label, host } = query;
+      return readQuery(() => {
+        const nowMs = safeInteger(now(), "Hub clock");
+        return {
+          nowMs,
+          quarantine: quarantineState(read, nowMs),
+          hostReady:
+            host !== undefined &&
+            hostGrantMatches(read, "work", { ...host, nowMs }),
+          issues: read
+            .all<{ item: string }>(
+              sql`SELECT i.item FROM item_facet AS f
+                JOIN source_item AS i ON i.p=f.p AND i.item=f.item
+                WHERE f.p=${p} AND f.facet='issue-label' AND f.value_text=${label}
+                  AND i.source_kind='issue' AND i.source_state='open'
+                  AND json_extract(i.item,'$[0]') IN (SELECT value FROM json_each(${repositories}))
+                ORDER BY i.item`,
+            )
+            .map(({ item }) => issueOf(query, storedIdentifier(item), nowMs)),
+        };
+      });
+    },
+
+    keepDispatchBaseRefusal(
+      { workId, target }: Pick<KeptPickup, "workId" | "target">,
+      source: { partition: string; target: string },
+      watermark: number,
+      reason: string,
+    ) {
+      return mutate("work", [source.partition], (tx) => {
+        if (latestWatermark(tx, source) !== watermark) return unchanged;
+        const { evaluation, record } = evaluationOf(tx, workId);
+        return keep(tx, {
+          workId,
+          target,
+          watermark,
+          evaluation,
+          record: { ...record, dispatchBaseRefusal: reason },
+        })
+          ? changed
+          : unchanged;
+      });
+    },
+
+    /** Keep what one evaluation says of the issues it did not offer now. An
+     * issue it does not name is not up for pickup, so it keeps no record. */
+    keepPickups(kept: readonly KeptPickup[], offered: readonly string[]) {
+      for (const { workId, target, watermark } of kept) {
+        identifier(workId);
+        identifier(target);
+        safeInteger(watermark, "work evidence revision", 1);
+      }
+      const named = JSON.stringify([
+        ...kept.map(({ workId }) => workId),
+        ...offered,
+      ]);
+      const dropped = sql`p='work' AND json_remove(eligibility,'$.dispatchBaseRefusal')<>'{}'
+        AND work_id NOT IN (SELECT value FROM json_each(${named}))`;
+      return mutate("work", [], (tx) => {
+        const moved = kept.map((pickup) => keep(tx, pickup)).includes(true);
+        const gone = first(
+          tx,
+          sql`SELECT 1 FROM work_order WHERE ${dropped} LIMIT 1`,
+        );
+        if (gone)
+          tx.run(sql`UPDATE work_order SET eligibility=CASE WHEN json_type(eligibility,'$.dispatchBaseRefusal') IS NULL
+            THEN '{}' ELSE '' || json_object('dispatchBaseRefusal',json_extract(eligibility,'$.dispatchBaseRefusal')) END
+            WHERE ${dropped}`);
+        return moved || gone ? changed : unchanged;
+      });
+    },
+  };
+}

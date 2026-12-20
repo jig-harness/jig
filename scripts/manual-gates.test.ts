@@ -80,11 +80,11 @@ function fixture(deepest?: string, firstProfileName?: string) {
   }
   if (firstProfileName !== undefined) firstProfile(root, firstProfileName);
   put(root, "README.md", "old");
-  put(root, "plugin/jig.ts");
+  put(root, "plugin/gc/bunfig.toml");
   put(root, "scripts/example.test.ts");
   put(root, "tools/herdr/example.test.ts");
   put(root, "tools/formal/example.test.ts");
-  put(root, "plugin/skills/drive-pr/example.test.ts");
+  put(root, "tools/drive-pr/example.test.ts");
   put(root, "bunfig.toml", '[test]\npreload = ["./scripts/common.ts"]\n');
   put(root, "scripts/common.ts", 'import "./preloaded";');
   put(root, "scripts/preloaded.ts");
@@ -135,7 +135,7 @@ test("manual gates include branch commits, staged deletions, edits and untracked
   git(root, "commit", "-qm", "tool");
   git(root, "rm", "-q", "scripts/example.test.ts");
   put(root, "README.md", "changed");
-  put(root, "plugin/skills/drive-pr/new.ts");
+  put(root, "tools/drive-pr/new.ts");
   const run = gateRun(false, undefined, root, {
     JIG_LAUNCH: "drive-pr 42 driver 1",
   });
@@ -145,12 +145,12 @@ test("manual gates include branch commits, staged deletions, edits and untracked
   expect(names(run)).toContain("bun run build");
   const tests = testNames(run);
   expect(tests).toHaveLength(1);
-  // The drive-pr change implies the formal area, whose own tests sort among
-  // the tools area's.
+  // The drive-pr change implies the formal area; both areas' own tests sort
+  // among the tools area's.
   expect(tests).toEqual([
     [
-      "bun run test ./plugin/skills/drive-pr/ ./scripts/",
-      ...[...TOOLS_TESTS, "./tools/formal/"].sort(),
+      "bun run test ./scripts/",
+      ...[...TOOLS_TESTS, "./tools/drive-pr/", "./tools/formal/"].sort(),
     ].join(" "),
   ]);
 });
@@ -238,15 +238,15 @@ test("the touched area's suites run once, even with nested directories", () => {
   const tools =
     /^( {2}tools:\n(?:(?! {2}\S).*\n)*? {6}ownTests:)[^\n]*(?:\n {8,}[^\n]*)*/m;
   expect(text).toMatch(tools);
-  // ./tools/ encloses the procedures suite, and the catalog rejects an own-test
+  // ./tools/ encloses two separate suites, and the catalog rejects an own-test
   // directory overlapping another area's separate suite, so the fixture runs
-  // that suite with the rest.
-  const procedures =
-    /^( {2}tools-procedures:\n(?:(?! {2}\S).*\n)*?) {6}separateSuite: true\n/m;
-  expect(text).toMatch(procedures);
+  // those suites with the rest.
+  const separate =
+    /^( {2}(?:tools-procedures|drive-pr):\n(?:(?! {2}\S).*\n)*?) {6}separateSuite: true\n(?: {6}narrowReach: true\n)?/gm;
+  expect(text.match(separate)).toHaveLength(2);
   writeFileSync(
     path,
-    text.replace(tools, '$1 "bun run test ./tools/"').replace(procedures, "$1"),
+    text.replace(tools, '$1 "bun run test ./tools/"').replace(separate, "$1"),
   );
   git(root, "commit", "-qam", "nest the tools tests");
   git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
@@ -339,7 +339,7 @@ test("a tested area whose profile is the shallowest still runs its own suite", (
 
 test("editing a broad plugin file without own tests runs the full manual gates", () => {
   const root = fixture();
-  put(root, "plugin/jig.ts", "export const edited = true;\n");
+  put(root, "plugin/gc/bunfig.toml", "export const edited = true;\n");
   const run = gateRun(false, undefined, root, {});
   full(run);
   expect(testNames(run)).toHaveLength(1);
@@ -428,7 +428,7 @@ test("manual scoping respects explicit modes, CI, and a dispatched opt-out", () 
 
 test("explicit separate-suite exclusion cannot accidentally run the full suite", () => {
   const root = fixture();
-  put(root, "plugin/skills/drive-pr/new.ts");
+  put(root, "tools/drive-pr/new.ts");
   const run = gateRun(false, undefined, root, {
     JIG_GATES_SKIP_SEPARATE_SUITES: "1",
   });

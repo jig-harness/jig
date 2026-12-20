@@ -17,24 +17,42 @@ import { join } from "node:path";
 import type {
   HostClock,
   HubPin,
-} from "../../packages/dispatcher/src/enrollment/hub-client.ts";
+} from "../../packages/protocol/src/hub-client.ts";
 import {
   joinHub,
   type JoinRequest,
 } from "../../packages/dispatcher/src/enrollment/join.ts";
 import { hostLifecycle } from "../../packages/dispatcher/src/enrollment/lifecycle.ts";
-import {
-  type Enrollment,
-  openEnrollmentState,
-} from "../../packages/dispatcher/src/enrollment/state.ts";
+import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
+import type { Enrollment } from "../../packages/protocol/src/enrollment-file.ts";
+import { createSystemClock } from "../../packages/hub/src/adapters/system-clock.ts";
+import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
+import type { HubIdentityOptions } from "../../packages/hub/src/identity/context.ts";
 import { createHubIdentity } from "../../packages/hub/src/identity/index.ts";
+import type { IntakeDefect } from "../../packages/hub/src/intake/index.ts";
+import {
+  type ConnectorIntakeOptions,
+  connectConnectors,
+} from "../../packages/hub/src/program/connectors.ts";
+import { hostFeed } from "../../packages/hub/src/offers/feed.ts";
 import {
   EMPTY_RECOVERY_CHECKPOINT,
   type HostedRecoveryLog,
 } from "../../packages/hub/src/recovery-log/port.ts";
 import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
-import { recoverHubStorage } from "../../packages/hub/src/storage/index.ts";
+import type { HubHandler } from "../../packages/hub/src/server/types.ts";
+import {
+  type HubRecoveryOptions,
+  type RecoveredHubStorage,
+  recoverHubStorage,
+} from "../../packages/hub/src/storage/index.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
+import { publicationActions } from "../../packages/hub/src/viewer/publication-actions.ts";
+import { feedReads } from "../../packages/hub/src/viewer/feed-reads.ts";
+import {
+  workReadHandlers,
+  type WorkReadOptions,
+} from "../../packages/hub/src/viewer/work-reads.ts";
 import {
   keyFingerprint,
   type SignedComponents,
@@ -95,11 +113,37 @@ export async function openHub(
   instanceId: string,
   options: {
     readonly seed?: string;
+    readonly dashboardApprovalHosts?: readonly string[];
     readonly signingKey?: KeyObject;
     readonly hostPackage?: string;
+    readonly recovery?: Pick<HubRecoveryOptions, "log" | "coordinator">;
+    readonly offeredTarget?: Parameters<
+      typeof createHubIdentity
+    >[0]["offeredTarget"];
+    /** Overrides the live feed when a test scripts offer delivery. */
+    readonly feed?: HubHandler;
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
+    /** What the configuration says about connectors, and the Hub's readers. */
+    readonly connectors?: Partial<
+      Pick<ConnectorIntakeOptions, "config" | "sources" | "clock">
+    >;
+    /** The repositories bound to this Hub. */
+    readonly repositories?: WorkReadOptions["repositories"];
+    /** What the Hub reads of GitHub when an owner decides an effect. */
+    readonly forge?: HubIdentityOptions["forge"];
+    /** The address people open, when a test needs another than `ORIGIN`. */
+    readonly dashboardOrigin?: string;
+    readonly merge?: Omit<
+      NonNullable<Parameters<typeof createHubIdentity>[0]["merge"]>,
+      "repositories"
+    >;
+    /** The page's files, as the Hub loads them from the built app. */
+    readonly relay?: ReadonlyMap<string, Uint8Array>;
+    /** The label that makes this Hub offer an issue by itself. */
+    readonly githubPickupLabel?: string;
   } = {},
 ) {
+  const { dashboardOrigin = ORIGIN } = options;
   const config = {
     databasePath: join(scratch.directory, `${instanceId}.sqlite`),
     instance: { instanceId, generation: 1, manifestDigest: MANIFEST },
@@ -118,27 +162,75 @@ export async function openHub(
     port = 0,
     reason: "reconcile" | "restore" = "reconcile",
   ) {
-    const fence = await anchor.readCoordinator(instanceId);
+    const coordinator = options.recovery?.coordinator ?? anchor;
+    const fence = await coordinator.readCoordinator(instanceId);
     assert(fence.ok);
     const recovered = await recoverHubStorage(config, {
-      log: options.wrapLog?.(anchor) ?? anchor,
-      coordinator: anchor,
+      log: options.recovery?.log ?? options.wrapLog?.(anchor) ?? anchor,
+      coordinator,
       expectedFence: fence.value,
       reason,
       now: scratch.clock.now,
     });
-    assert(recovered.ok);
+    assert(recovered.ok, JSON.stringify(recovered));
     const hub = recovered.value;
     assert((await hub.resumeGrants()).ok);
-    const identity = await createHubIdentity({
+    const repositories = options.repositories ?? [];
+    const { repositoryOf } = createRecoveredWorkProjection({
+      storage: hub,
+      repositories,
+      now: scratch.clock.now,
+    });
+    const identityOptions = {
       hub,
       instance: config.instance,
       signingKey,
-      dashboardOrigin: ORIGIN,
+      dashboardOrigin,
       now: scratch.clock.now,
       frontSecret: FRONT_SECRET,
+      ...(options.forge ? { forge: options.forge } : {}),
       random,
+      ...(options.dashboardApprovalHosts
+        ? { dashboardApprovalHosts: options.dashboardApprovalHosts }
+        : {}),
+      ...(options.repositories ? { repositoryOf } : {}),
+      offeredTarget: options.offeredTarget ?? hub.offeredTarget,
+      merge: {
+        repositories,
+        ...options.merge,
+      },
+      githubPickupLabel: options.githubPickupLabel,
+    };
+    const identity = await createHubIdentity(identityOptions);
+    const hostOffers = hostFeed(identityOptions);
+    const defects: IntakeDefect[] = [];
+    const connectors = connectConnectors({
+      config: { repositories: [], snapshotKeys: [] },
+      sources: undefined,
+      clock: { ...createSystemClock(), wallMs: scratch.clock.now },
+      ...options.connectors,
+      storage: hub,
+      onDefect: (defect) => defects.push(defect),
     });
+    const views = {
+      hub,
+      viewers: identity.viewers,
+      repositories,
+      now: scratch.clock.now,
+    };
+    const feed = feedReads(views);
+    const viewReads = {
+      ...workReadHandlers(views),
+      ...feed.handlers,
+      ...(options.dashboardApprovalHosts
+        ? publicationActions({
+            ...views,
+            repositoryOf,
+            generation: config.instance.generation,
+            verifiedHosts: options.dashboardApprovalHosts,
+          })
+        : {}),
+    };
     const head = EMPTY_RECOVERY_CHECKPOINT;
     const started = await startHub({
       instanceId,
@@ -163,29 +255,54 @@ export async function openHub(
         auth: listener,
       },
       authMode: "both",
-      dashboardOrigin: ORIGIN,
+      dashboardOrigin,
       signingKey,
+      ...(options.relay ? { relay: options.relay } : {}),
       authority: hub,
       auth: identity.auth,
-      handlers: identity.handlers,
+      handlers: {
+        ...identity.handlers,
+        host: {
+          ...identity.handlers.host,
+          ...hostOffers.handlers,
+          ...connectors.handlers,
+          ...(options.feed ? { "host.feed": options.feed } : {}),
+        },
+        feed: { ...identity.handlers.feed, ...viewReads },
+        auth: { ...identity.handlers.auth, ...viewReads },
+      },
       onDefect: ({ cause }) => {
         console.error(cause);
       },
       now: scratch.clock.now,
     });
     assert(started.ok, JSON.stringify(started));
-    return { hub, identity, server: started.value };
+    const notices = connectors.start();
+    return {
+      hub,
+      identity,
+      hostOffers,
+      feed,
+      server: started.value,
+      notices,
+      defects,
+    };
   }
 
   let running = await start();
   async function stop() {
-    await running.server.stop(0);
-    running.hub[Symbol.dispose]();
+    running.hostOffers.stop();
+    running.feed[Symbol.dispose]();
+    await running.server.stop(1_000);
+    await running.notices[Symbol.asyncDispose]();
+    assert.deepEqual(running.defects, []);
+    if (options.recovery) await running.hub.stop();
+    else running.hub[Symbol.dispose]();
   }
   return {
     config,
     anchor,
-    get hub() {
+    get hub(): RecoveredHubStorage {
       return running.hub;
     },
     get admin() {
@@ -193,6 +310,9 @@ export async function openHub(
     },
     get handlers() {
       return running.identity.handlers;
+    },
+    get feed() {
+      return running.feed;
     },
     get viewers() {
       return running.identity.viewers;
@@ -212,10 +332,10 @@ export async function openHub(
     async restart(
       port = 0,
       reason?: "reconcile" | "restore",
-      whileStopped?: () => void,
+      whileStopped?: () => void | Promise<void>,
     ) {
       await stop();
-      whileStopped?.();
+      await whileStopped?.();
       running = await start(port, reason);
     },
     async [Symbol.asyncDispose]() {
@@ -309,14 +429,19 @@ export const hello = (previousIncarnation?: string) => ({
 });
 
 /** A host with its own private directory and the program's own client. */
-export function openHost(scratch: Scratch, hub: TestHub, name = "host") {
+export function openHost(
+  scratch: Scratch,
+  hub: TestHub,
+  name = "host",
+  hostPackage = HOST_PACKAGE,
+) {
   const state = openEnrollmentState(
     join(scratch.directory, name),
     hub.pin.instanceId,
   );
   return {
     state,
-    ...hostLifecycle(state, HOST_PACKAGE, scratch.clock),
+    ...hostLifecycle(state, hostPackage, scratch.clock),
     /** Join and let the administrator approve what the host displays. */
     join: (
       asked: JoinRequest = request,

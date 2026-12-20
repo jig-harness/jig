@@ -30,7 +30,7 @@ when to sweep and how much to keep.
 
 This is the design of [plan.md](plan.md) item 24. Existing collectors
 each hold part of the contract below:
-[`reap-state.ts`](../plugin/skills/drive-pr/scripts/reap-state.ts)
+[`reap-state.ts`](../packages/harness/src/skills/drive-pr/reap-state.ts)
 retires `drive-pr`'s own state on a lifecycle predicate, the
 [namespace reaper](../modules/M12-parallel-agent-ergonomics/reference/worktree-namespace/README.md)
 drops per-worktree data namespaces report-first, and

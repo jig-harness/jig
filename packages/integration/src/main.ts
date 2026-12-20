@@ -2,9 +2,16 @@ import { readFileSync } from "node:fs";
 import { MESSAGE_KINDS, PROTOCOL_VERSION } from "@jig/protocol";
 import { integration, runSteps } from "@jig/protocol/bindings/integration";
 
+export { createHubTransport } from "./hub-transport.ts";
+export type { HubTransportOptions } from "./hub-transport.ts";
 export { pollFailureOf } from "./intake.ts";
 export { poll } from "./poller.ts";
-export type { PollLimits, PollOptions, PollResult } from "./poller.ts";
+export type {
+  PollLimits,
+  PollOptions,
+  PollRepair,
+  PollResult,
+} from "./poller.ts";
 export type {
   InventoryPage,
   ObservationPage,

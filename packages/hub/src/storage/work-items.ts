@@ -1,0 +1,412 @@
+// Scope: source items as work: each with its order, newest attempt, live offer
+// and the holds and stops in force. A read names the repositories it may see
+// first; an item outside them is found no more than one that does not exist.
+import { sql } from "drizzle-orm/sql";
+import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
+import { roundState, type RoundView } from "./drive-rounds.ts";
+import { type FollowupState, followupState } from "./followup.ts";
+import {
+  matchesOpeningBase,
+  openedPulls,
+  type PublicationWithApproval,
+  publicationOf,
+} from "./publication.ts";
+import { pullJudgment } from "./pull-readiness.ts";
+import { type Settlement, settlementOf } from "./pull-settlement.ts";
+import { keptEvents } from "./source-history.ts";
+import { sourceItemOperations } from "./source-items.ts";
+import { itemLinks } from "./source-links.ts";
+import type {
+  SourceItemRef,
+  SourceItemView,
+  SourceLink,
+} from "./source-model.ts";
+import { blockingControls } from "./work.ts";
+import { sourceItemOf, workIdOf } from "./work-id.ts";
+
+export interface WorkAttempt {
+  readonly number: number;
+  readonly hostId: string;
+  readonly leaseExpiresAtMs: number;
+  /** How it ended, or null while it is open. */
+  readonly terminal: string | null;
+  /** Absent until it has a result. */
+  readonly publication?: PublicationWithApproval;
+}
+
+export interface WorkItem {
+  readonly workId: string;
+  readonly item: SourceItemView;
+  /** Open at its source, or with an open attempt. */
+  readonly open: boolean;
+  /** The newest of the item's own change and its newest attempt's start. */
+  readonly changedAtMs: number;
+  /** Absent until the item is first considered for an offer. */
+  readonly order?: {
+    readonly baseRefusal?: string;
+    readonly evidenceRevision: number;
+    readonly remaining: number;
+  };
+  readonly attempt?: WorkAttempt;
+  /** When the offer that a host may still claim ends. */
+  readonly offeredUntilMs?: number;
+  readonly baseChanged?: true;
+  readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
+  readonly controls: readonly ("hold" | "stop")[];
+  /** The newest pull request that an attempt opened, once it has ended: this
+   * item itself, or the one this issue led to. */
+  readonly settled?: SettledPull;
+  /** Only for a pull request that the Hub's own work opened. */
+  readonly repair?: RoundView;
+}
+
+export interface SettledPull {
+  readonly prNumber: number;
+  readonly settlement: Settlement;
+  /** Only after a merge. */
+  readonly followup?: FollowupState["kind"];
+}
+
+/** A link of an item, to a peer the read may see. */
+export type LinkedItem = Omit<SourceLink, "peer"> & {
+  readonly peer: SourceItemView;
+};
+
+/** A peer that the Hub knows of only because an attempt opened the pull
+ * request. Whoever may not see the attempt's host may not learn it. */
+export interface PublishedLink {
+  readonly peer: SourceItemView;
+  readonly hostId: string;
+  /** The pull request's repository as the host named it. */
+  readonly repoId: string;
+}
+
+export interface LinkedItems {
+  readonly links: readonly LinkedItem[];
+  /** Whether a blocker is left out, because the read may not see it. */
+  readonly unseenBlocker: boolean;
+  readonly published: readonly PublishedLink[];
+}
+
+export interface WorkItems {
+  readonly items: readonly WorkItem[];
+  /** Items the read may see over every page. */
+  readonly total: number;
+  /** The highest evidence revision among those items, or 0 for none. It moves
+   * only with what the read may see. */
+  readonly revision: number;
+}
+
+const within = (repositoryIds: readonly string[]) =>
+  sql`i.repo IN (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))`;
+
+/** When the source last changed the item, or when the Hub last heard of it if
+ * the source gave no time. */
+const changedMs = sql`(SELECT MAX(COALESCE(NULLIF(json_extract(e.body,'$.sourceUpdatedAtMs'),0),e.occurred_ms))
+  FROM event_record AS e WHERE e.p=i.p AND e.entity=i.item
+    AND e.family IN ('trusted-confirmation','connector-hint'))`;
+
+const isOpen = sql`(i.closed_ms IS NULL AND i.source_state IS NOT 'closed' AND i.source_state IS NOT 'merged'
+  AND i.workflow IS NOT 'done' AND i.workflow IS NOT 'cancelled')`;
+
+export function workItemOperations(db: Queries, now: () => number) {
+  const { sourceItem } = sourceItemOperations(db);
+
+  function newestAttempt(workId: string) {
+    const row = first<{
+      attempt_no: bigint;
+      host_id: string;
+      expires_ms: bigint;
+      granted_ms: bigint;
+      terminal: string | null;
+      proposal: string | null;
+      generation: bigint;
+    }>(
+      db,
+      sql`SELECT attempt_no,host_id,expires_ms,granted_ms,terminal,proposal,
+        (SELECT generation FROM instance_root WHERE singleton=1) AS generation FROM attempt
+        WHERE p='work' AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
+    );
+    if (!row) return undefined;
+    const number = storedInteger(row.attempt_no, "attempt.attempt_no", 1);
+    const publication = publicationOf(
+      db,
+      workId,
+      number,
+      row.proposal,
+      now(),
+      storedInteger(row.generation, "authority generation", 1),
+    );
+    return {
+      grantedAtMs: storedInteger(row.granted_ms, "attempt.granted_ms"),
+      attempt: {
+        number,
+        hostId: row.host_id,
+        leaseExpiresAtMs: storedInteger(row.expires_ms, "attempt.expires_ms"),
+        terminal: row.terminal,
+        ...(publication ? { publication } : {}),
+      },
+    };
+  }
+
+  function offeredUntil(workId: string, nowMs: number): number | undefined {
+    const row = first<{ expires_ms: bigint }>(
+      db,
+      sql`SELECT expires_ms FROM offer WHERE p='work' AND work_id=${workId}
+        AND status='pending' AND expires_ms>${nowMs} ORDER BY expires_ms DESC LIMIT 1`,
+    );
+    return row && storedInteger(row.expires_ms, "offer.expires_ms");
+  }
+
+  function orderOf(workId: string) {
+    const row = first<{
+      target: string;
+      evidence_rev: bigint;
+      remaining: bigint;
+      base_refusal: string | null;
+    }>(
+      db,
+      sql`SELECT target,evidence_rev,remaining,
+        coalesce(json_extract(eligibility,'$.baseRefusal'),json_extract(eligibility,'$.dispatchBaseRefusal')) AS base_refusal FROM work_order WHERE p='work' AND work_id=${workId}`,
+    );
+    if (!row) return undefined;
+    return {
+      target: row.target,
+      order: {
+        ...(row.base_refusal ? { baseRefusal: row.base_refusal } : {}),
+        evidenceRevision: storedInteger(
+          row.evidence_rev,
+          "work_order.evidence_rev",
+          1,
+        ),
+        remaining: storedInteger(row.remaining, "work_order.remaining"),
+      },
+    };
+  }
+
+  function settledPull(
+    ref: SourceItemRef,
+    nowMs: number,
+  ): SettledPull | undefined {
+    const pullId = openedPulls(db, ref).at(-1)?.pullId;
+    const pull = pullId === undefined ? undefined : sourceItemOf(pullId);
+    const settlement = pull && settlementOf(db, pull);
+    if (!pullId || !settlement || settlement.outcome === "reopened")
+      return undefined;
+    const followup = followupState(db, pullId, nowMs)?.kind;
+    return {
+      prNumber: Number(pullId.split(":").at(-1)),
+      settlement,
+      ...(followup ? { followup } : {}),
+    };
+  }
+
+  function load(
+    workId: string,
+    ref: SourceItemRef,
+    sourceChangedMs: number,
+    sourceOpen: boolean,
+  ): WorkItem | undefined {
+    const item = sourceItem(ref.partition, ref.item);
+    if (!item) return undefined;
+    const nowMs = now();
+    const ordered = orderOf(workId);
+    const newest = newestAttempt(workId);
+    const offeredUntilMs = offeredUntil(workId, nowMs);
+    const judgment = pullJudgment(db, item, nowMs);
+    const settled = settledPull(ref, nowMs);
+    const repair = roundState(db, workId, nowMs);
+    const baseChanged =
+      item.kind === "pull" &&
+      item.approval &&
+      !matchesOpeningBase(db, ref, item.approval.baseRef);
+    return {
+      workId,
+      item,
+      open: sourceOpen || newest?.attempt.terminal === null,
+      changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
+      ...(judgment ? { pullJudgment: judgment } : {}),
+      ...(baseChanged ? { baseChanged: true as const } : {}),
+      ...(settled ? { settled } : {}),
+      ...(repair
+        ? {
+            repair: {
+              rounds: repair.rounds,
+              decision: repair.decision,
+              ...(repair.newest ? { newest: repair.newest } : {}),
+            },
+          }
+        : {}),
+      ...(ordered ? { order: ordered.order } : {}),
+      ...(newest ? { attempt: newest.attempt } : {}),
+      ...(offeredUntilMs === undefined ? {} : { offeredUntilMs }),
+      controls: blockingControls(db, workId, ordered?.target ?? workId, nowMs),
+    };
+  }
+
+  /** The work ID and last change of every item that is open at its source or
+   * has an open attempt, and of those that closed since then, newest first. */
+  function candidates(
+    repositoryIds: readonly string[],
+    closedSinceMs?: number,
+  ) {
+    if (!repositoryIds.length) return [];
+    const started = new Map(
+      db
+        .all<{ work_id: string; granted_ms: bigint; open: bigint }>(
+          sql`SELECT work_id,MAX(granted_ms) AS granted_ms,MAX(terminal IS NULL) AS open
+            FROM attempt WHERE p='work' GROUP BY work_id`,
+        )
+        .map((row) => [row.work_id, row]),
+    );
+    const running = [...started.values()]
+      .filter(({ open }) => open === 1n)
+      .map(({ work_id }) => sourceItemOf(work_id))
+      .filter((ref) => ref !== undefined)
+      .map(({ partition, item }) => [partition, item]);
+    return db
+      .all<{
+        p: string;
+        item: string;
+        evidence_rev: bigint;
+        changed: bigint | null;
+        open: bigint;
+      }>(
+        sql`SELECT i.p,i.item,i.evidence_rev,${changedMs} AS changed,${isOpen} AS open FROM source_item AS i
+          WHERE ${within(repositoryIds)} AND (${isOpen} OR i.closed_ms>=${closedSinceMs ?? null} OR (i.p,i.item) IN
+            (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]')
+              FROM json_each(${JSON.stringify(running)})))`,
+      )
+      .flatMap(({ p, item, evidence_rev, changed, open }) => {
+        const ref = { partition: p, item };
+        const workId = workIdOf(ref);
+        if (workId === undefined) return [];
+        const sourceChangedMs = storedInteger(changed ?? 0, "item change");
+        const grantedMs = started.get(workId)?.granted_ms ?? 0;
+        const changedAtMs = Math.max(sourceChangedMs, Number(grantedMs));
+        const revision = storedInteger(
+          evidence_rev,
+          "source_item.evidence_rev",
+          1,
+        );
+        const sourceOpen = open === 1n;
+        return [
+          { ref, workId, revision, sourceChangedMs, changedAtMs, sourceOpen },
+        ];
+      })
+      .sort(
+        (a, b) =>
+          b.changedAtMs - a.changedAtMs || (a.workId < b.workId ? -1 : 1),
+      );
+  }
+
+  return {
+    /** One item as work, while it belongs to one of these repositories. */
+    workItem(
+      workId: string,
+      repositoryIds: readonly string[],
+    ): WorkItem | undefined {
+      const ref = sourceItemOf(workId);
+      if (!ref) return undefined;
+      return readQuery(() => {
+        const found = first<{ changed: bigint | null; open: bigint }>(
+          db,
+          sql`SELECT ${changedMs} AS changed,${isOpen} AS open FROM source_item AS i
+            WHERE i.p=${ref.partition} AND i.item=${ref.item} AND ${within(repositoryIds)}`,
+        );
+        return (
+          found &&
+          load(
+            workId,
+            ref,
+            storedInteger(found.changed ?? 0, "item change"),
+            found.open === 1n,
+          )
+        );
+      });
+    },
+
+    /** The newest open work of these repositories, with what closed at its
+     * source since `closedSinceMs` if that is given. */
+    openWorkItems(
+      repositoryIds: readonly string[],
+      limit: number,
+      closedSinceMs?: number,
+    ): WorkItems {
+      return readQuery(() => {
+        const found = candidates(repositoryIds, closedSinceMs);
+        return {
+          items: found
+            .slice(0, limit)
+            .map(({ workId, ref, sourceChangedMs, sourceOpen }) =>
+              load(workId, ref, sourceChangedMs, sourceOpen),
+            )
+            .filter((item) => item !== undefined),
+          total: found.length,
+          revision: found.reduce(
+            (highest, { revision }) => Math.max(highest, revision),
+            0,
+          ),
+        };
+      });
+    },
+
+    /** The links of an item to peers in these repositories. */
+    linkedItems(
+      { partition, item }: SourceItemRef,
+      repositoryIds: readonly string[],
+    ): LinkedItems {
+      return readQuery(() => {
+        const links: LinkedItem[] = [];
+        let unseenBlocker = false;
+        for (const link of itemLinks(db, partition, item)) {
+          const peer = sourceItem(link.peer.partition, link.peer.item);
+          if (peer?.repositoryId && repositoryIds.includes(peer.repositoryId))
+            links.push({ ...link, peer });
+          else if (
+            link.relation === "blocked-by" &&
+            link.direction !== "incoming"
+          )
+            unseenBlocker = true;
+        }
+        const ref = { partition, item };
+        const id = workIdOf(ref);
+        const published = openedPulls(db, ref).flatMap(
+          ({ workId, pullId, hostId, repoId }): PublishedLink[] => {
+            const other = sourceItemOf(id === pullId ? workId : pullId);
+            const peer = other && sourceItem(other.partition, other.item);
+            return peer?.repositoryId &&
+              repositoryIds.includes(peer.repositoryId)
+              ? [{ peer, hostId, repoId }]
+              : [];
+          },
+        );
+        return { links, unseenBlocker, published };
+      });
+    },
+
+    /** The approval events kept for a pull request, oldest first. They are not
+     * `whole` once one that its current report names has been trimmed. */
+    approvalEvents({ partition, item }: SourceItemRef) {
+      return readQuery(() => {
+        const kept = keptEvents(
+          db,
+          { partition, target: item },
+          "forge-history",
+        );
+        const reported = db.all<{ event_id: string }>(
+          sql`SELECT json_extract(e.value,'$.eventId') AS event_id
+            FROM (SELECT details FROM observation WHERE p=${partition} AND source='forge'
+              AND event_id=${`trusted:${item}`} ORDER BY revision DESC LIMIT 1) AS o,
+            json_each(o.details,'$.observation.approvalEvidence.events') AS e`,
+        );
+        return {
+          events: [...kept.values()]
+            .filter((event) => !("eventKind" in event))
+            .sort((a, b) => a.occurredAtMs - b.occurredAtMs),
+          whole: reported.every(({ event_id }) => kept.has(event_id)),
+        };
+      });
+    },
+  };
+}

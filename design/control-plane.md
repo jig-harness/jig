@@ -115,7 +115,7 @@ These rules keep each level whole:
 | A drive pass polls the forge while it waits for checks | The change feed wakes it when its pull request moves, and it reads only the kinds that moved where its waiting cache can reuse the report it held | Whole, from the first wave ([The change feed](#the-change-feed)); the reads themselves stay the drive's |
 | One host per person has its own dashboard | One view of every host, phone included | Whole, from the first wave |
 | Nobody learns that a host stopped | The silent-host notice | Whole from the claims wave; without a hub, a host's tick can send its own heartbeat to an external monitor ([A stopped host, noticed](#a-stopped-host-noticed)) |
-| A dead host's drive waits | Its grant lapses and the hub names the one host that takes it over | Partly: the takeover still posts the forge's own claim, admitted by the heartbeat's own lease window, minutes long; the hub stops two hosts racing for it. Once a drive reads the hub's lease, a lapsed lease is proposed to admit it directly, unless the drive ledger shows a beat since it lapsed |
+| A dead host's drive waits | Its grant lapses and the hub names the one host that takes it over | Partly: the takeover still posts the forge's own claim, admitted by the heartbeat's own [lease window](../GLOSSARY.md#lease-window), minutes long; the hub stops two hosts racing for it. Once a drive reads the hub's lease, a lapsed lease is proposed to admit it directly, unless the drive ledger shows a beat since it lapsed |
 | A dead host's follow-up waits | Named in the stopped-host notice | Partly: a person resumes it, since a follow-up's marker has no takeover path |
 | Pickups run from one host per repository | A claim before the session opens | Partly: best effort; the tracker claim inside `do-item` stays the fence, and the double-claim watch the backstop |
 
@@ -1596,7 +1596,7 @@ This describes the original packaging. The [hosted hub proposal](hosted-hub.md#w
 separates the hub and dispatcher release from the local harness and
 agent plugin. Package locations below refer to the earlier layout.
 
-`jig hub` is `plugin/hub/`, registered in `plugin/jig.ts` beside `dispatch`,
+`jig hub` is `plugin/hub/`, a command of `jig` beside `dispatch`,
 `gc`, `ask` and `send`, and released with the plugin. The portability
 gate covers `plugin/hub/core/` and `plugin/hub/storage/`. The process
 adapter lives in `plugin/hub/process/`. `jig install hub` installs the

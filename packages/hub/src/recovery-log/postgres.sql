@@ -47,7 +47,9 @@ SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   active public.coordinator%ROWTYPE;
   head public.anchor_head%ROWTYPE;
+  prior public.recovery_entry%ROWTYPE;
   stored bytea;
+  prior_payload text;
   next_seq bigint;
   next_digest text;
 BEGIN
@@ -67,6 +69,29 @@ BEGIN
   IF NOT FOUND THEN RETURN 'unknown-head'; END IF;
   IF head.seq IS DISTINCT FROM prior_seq OR head.digest IS DISTINCT FROM prior_digest THEN
     RETURN 'checkpoint-mismatch';
+  END IF;
+  -- Nothing is appended over a lost or changed entry, so a Hub that serves
+  -- pauses at its next decision.
+  IF prior_seq > 0 THEN
+    SELECT * INTO prior FROM public.recovery_entry
+      WHERE instance_id = for_instance AND p = partition_key AND seq = prior_seq;
+    IF NOT FOUND OR prior.entry_digest IS DISTINCT FROM prior_digest THEN RETURN 'history-gap'; END IF;
+    SELECT 'sha256:' || encode(sha256(convert_to(
+      string_agg(octet_length(convert_to(field, 'UTF8'))::text || ':' || field, '' ORDER BY ordinal),
+      'UTF8'
+    )), 'hex') INTO next_digest
+    FROM unnest(ARRAY[
+      'jig-recovery-entry-v1', for_instance, partition_key, prior.coordinator_fence_token::text,
+      prior.seq::text, prior.prev_seq::text, prior.prev_digest, prior.version::text,
+      prior.op_id, coalesce('s' || prior.retry_key, 'n'), prior.payload_digest, prior.decided_transition
+    ]) WITH ORDINALITY AS fields(field, ordinal);
+    IF next_digest IS DISTINCT FROM prior.entry_digest THEN RETURN 'history-gap'; END IF;
+    prior_payload := prior.payload_digest;
+    SELECT bytes INTO stored FROM public.recovery_payload WHERE instance_id = for_instance AND digest = prior_payload;
+    IF NOT FOUND THEN RETURN 'payload-missing'; END IF;
+    IF prior_payload IS DISTINCT FROM 'sha256:' || encode(sha256(stored), 'hex') THEN
+      RETURN 'payload-digest-mismatch';
+    END IF;
   END IF;
 
   SELECT bytes INTO stored FROM public.recovery_payload WHERE instance_id = for_instance AND digest = body_digest;
@@ -230,16 +255,18 @@ BEGIN
 END
 $$;
 
+-- A restore names the authority generation it moves to. Null reconciles.
 CREATE FUNCTION public.recovery_advance_fence(
-  for_instance text, fence_token bigint, epoch bigint, restoring boolean
+  for_instance text, fence_token bigint, epoch bigint, restored_generation bigint
 ) RETURNS text LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   active public.coordinator%ROWTYPE;
+  restoring boolean := restored_generation IS NOT NULL;
 BEGIN
   IF NOT public.recovery_write_ready() THEN RETURN 'unavailable'; END IF;
-  IF restoring IS NULL OR fence_token >= 9007199254740991
-      OR (restoring AND epoch >= 9007199254740991) THEN
+  IF fence_token >= 9007199254740991 OR (restoring AND (
+      epoch >= 9007199254740991 OR restored_generation NOT BETWEEN 2 AND 9007199254740991)) THEN
     RETURN 'invalid-input';
   END IF;
   SELECT * INTO active FROM public.coordinator WHERE instance_id = for_instance FOR UPDATE;
@@ -247,9 +274,17 @@ BEGIN
   IF active.coordinator_fence_token IS DISTINCT FROM fence_token OR active.recovery_epoch IS DISTINCT FROM epoch THEN
     RETURN 'stale-fence';
   END IF;
+  IF EXISTS (SELECT 1 FROM public.authority_advance WHERE instance_id = for_instance
+      AND authority_generation >= restored_generation) THEN
+    RETURN 'invalid-input';
+  END IF;
   UPDATE public.coordinator
     SET coordinator_fence_token = fence_token + 1, recovery_epoch = epoch + restoring::integer
     WHERE instance_id = for_instance;
+  IF restoring THEN
+    INSERT INTO public.authority_advance
+      VALUES (for_instance, restored_generation, fence_token + 1, epoch + 1);
+  END IF;
   RETURN 'ok';
 END
 $$;
@@ -262,6 +297,6 @@ REVOKE ALL ON FUNCTION public.recovery_store_evidence(text, bigint, bigint, text
 REVOKE ALL ON FUNCTION public.recovery_purge_evidence(text, bigint, bigint, text, bigint) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.recovery_add_partition(text, bigint, bigint, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.recovery_record_run(text, bigint, bigint, bigint) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.recovery_advance_fence(text, bigint, bigint, boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.recovery_advance_fence(text, bigint, bigint, bigint) FROM PUBLIC;
 
 COMMIT;

@@ -21,6 +21,7 @@ import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { repoFiles } from "../lib/files.ts";
 import { isRecord } from "../lib/record.ts";
 import { load } from "../lib/vendor/js-yaml.mjs";
+import { requiredRetryCases } from "../tools/packages/hub-retry-cases.ts";
 import { planChange, validDocument } from "./change-areas.ts";
 import { gateRun, SKIP_PACKAGES_ENV } from "./gates.ts";
 import { fileReader, runnableTests } from "./test-reach.ts";
@@ -47,9 +48,7 @@ test("root test discovery leaves package replay tests to the package gate", () =
 
 test("change-area planning selects packages for package and toolchain edits, not docs", () => {
   const doc = validDocument(ROOT);
-  const tracked = repoFiles(ROOT);
-  const read = fileReader(ROOT);
-  for (const file of [
+  const packageChanges = [
     "packages/app/src/display.ts",
     "packages/protocol/src/index.ts",
     "packages/boundaries.json",
@@ -57,15 +56,27 @@ test("change-area planning selects packages for package and toolchain edits, not
     "package.json",
     "bun.lock",
     "lib/cli.ts",
-  ]) {
-    const planned = planChange([file], doc, tracked, read);
-    expect(planned.areas).toContain("packages");
-  }
-  for (const file of [
+  ];
+  const otherChanges = [
     "design/plan.md",
     "README.md",
     "plugin/skills/audit/SKILL.md",
-  ]) {
+  ];
+  // Use the live catalog with a representative inventory. Each plan walks
+  // its inventory, and each path here needs an independent selection.
+  const tracked = [
+    ...packageChanges,
+    ...otherChanges,
+    "bunfig.toml",
+    "scripts/test.ts",
+    "tools/packages/hub-viewer-cli.test.ts",
+  ];
+  const read = fileReader(ROOT);
+  for (const file of packageChanges) {
+    const planned = planChange([file], doc, tracked, read);
+    expect(planned.areas).toContain("packages");
+  }
+  for (const file of otherChanges) {
     const planned = planChange([file], doc, tracked, read);
     expect(planned.areas).not.toContain("packages");
   }
@@ -372,7 +383,8 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
   expect(script).toContain("pipefail");
   // The files share one database.
   expect(script).toContain("bun run test --parallel=1 ");
-  expect(script).toContain('grep -q "^(pass) $walk \\["');
+  // The whole line, so a longer name does not stand in for one that is gone.
+  expect(script).toContain('grep -qE "^\\(pass\\) $walk \\[[0-9.]+ms\\]$"');
   for (const [file, name] of [
     [
       "hub-program.test.ts",
@@ -381,6 +393,62 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
     [
       "hub-sources-program.test.ts",
       "take signed deliveries on the installed Hub, read their items and hold what it cannot read",
+    ],
+    [
+      "hub-connector-program.test.ts",
+      "take an enrolled connector's reports on the installed Hub, and nothing its grant does not cover",
+    ],
+    [
+      "hub-dispatch-program.test.ts",
+      "offer one issue to the enrolled host on the installed Hub, also after a restart",
+    ],
+    [
+      "hub-sources-program.test.ts",
+      "read the bound repository's work with the installed client and no host",
+    ],
+    [
+      "first-run.test.ts",
+      "take an issue from dispatch to one draft pull request, and then the next issue",
+    ],
+    [
+      "first-run.test.ts",
+      "do nothing twice when the Hub, the dispatcher or the harness is killed",
+    ],
+    [
+      "after-merge.test.ts",
+      "settle a merge once and follow it up, also when nobody told the Hub",
+    ],
+    [
+      "after-merge.test.ts",
+      "write nothing twice when the host dies, and nothing after a stop or a revert",
+    ],
+    [
+      "after-merge.test.ts",
+      "leave the issue of a pull request closed without a merge to a person",
+    ],
+    [
+      "repair-rounds.test.ts",
+      "answer a review and repair the checks, one bounded round after the other",
+    ],
+    [
+      "repair-rounds.test.ts",
+      "repair a pull request once when the Hub or the dispatcher is killed",
+    ],
+    [
+      "repair-rounds.test.ts",
+      "resolve a conflict with the base in one merge commit, and never an outdated one",
+    ],
+    [
+      "repair-rounds.test.ts",
+      "resolve a conflict once when the Hub or the dispatcher is killed",
+    ],
+    [
+      "repair-rounds.test.ts",
+      "end a round when its pull request is merged, and follow the merge up",
+    ],
+    [
+      "hub-merge-readiness.test.ts",
+      "a Hub restart keeps the comparison and original readiness expiry",
     ],
   ] as const) {
     expect(script).toContain(`./tools/packages/${file}`);
@@ -444,6 +512,57 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
   const image = (steps[setup]?.env as Record<string, string> | undefined)
     ?.HUB_POSTGRES_VERSION;
   expect(image).toMatch(/^[0-9][0-9.]*-alpine@sha256:[0-9a-f]{64}$/);
+});
+
+test("the retry PostgreSQL gate rejects a missing, skipped or failed case", () => {
+  const workflow = load(
+    readFileSync(join(ROOT, ".github/workflows/gates.yml"), "utf8"),
+  ) as {
+    jobs: {
+      packages: { steps: { run?: string; "continue-on-error"?: boolean }[] };
+    };
+  };
+  const retry = workflow.jobs.packages.steps.find(({ run }) =>
+    run?.includes("hub-retry.out"),
+  );
+  expect(retry).toBeDefined();
+  expect(retry?.["continue-on-error"]).toBeUndefined();
+  const run = retry?.run ?? "";
+  expect(run).toContain('"${JIG_HUB_POSTGRES_TEST_URL:?');
+  expect(run).toContain("bun run test ./tools/packages/hub-retry.test.ts");
+  expect(run).toContain("pipefail");
+  const command = 'bun tools/packages/hub-retry-cases.ts "$report"';
+  expect(run.split("\n")).toContain(command);
+  const check = run.slice(run.indexOf(command));
+  const passed = requiredRetryCases.map((name) => `(pass) ${name} [1.25ms]`);
+  for (const [cases, status] of [
+    [passed, 0],
+    [passed.slice(1), 1],
+    [[...passed.slice(1), "(pass) extra case [1.25ms]"], 1],
+    [[...passed, "(skip) extra case"], 1],
+    [[...passed, "(fail) extra case [1.25ms]"], 1],
+  ] as const) {
+    const dir = mkdtempSync(join(tmpdir(), "jig-hub-retry-"));
+    try {
+      const report = join(dir, "hub-retry.out");
+      writeFileSync(report, `${cases.join("\n")}\n`);
+      const result = Bun.spawnSync(["bash", "-e", "-c", check], {
+        cwd: ROOT,
+        env: { ...process.env, report },
+      });
+      expectSpawnExit(
+        {
+          exitCode: result.exitCode,
+          stdout: result.stdout.toString(),
+          stderr: result.stderr.toString(),
+        },
+        status,
+        "PostgreSQL retry report check",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
 });
 
 /** Runs the step's check of its own output, without the tests themselves. */

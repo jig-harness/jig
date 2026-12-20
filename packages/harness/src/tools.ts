@@ -10,6 +10,7 @@ import {
   antigravityUsage,
   isAntigravityOrchestrator,
 } from "./antigravity.ts";
+import { MODEL_PORT } from "./model-gateway.ts";
 import { type Parsed, parseJson, whole, type Fields, fields } from "./shape.ts";
 
 /** What one model used, as the tool reported it. */
@@ -41,14 +42,31 @@ interface SkillLaunch {
   readonly interactive: boolean;
 }
 
+/**
+ * How managed work runs on a tool in this release: in the isolation the
+ * harness builds and checks at each start, on the host as it is for a tool
+ * that confines itself, or not at all.
+ */
+type Managed =
+  | {
+      readonly on: "isolation";
+      /** The variables of `account` that sign the tool in, one of them needed; none when the harness adds the sign-in outside. */
+      readonly signIn: readonly string[];
+      /** Programs the tool starts and cannot work without, in its program's own directory. */
+      readonly helpers?: readonly string[];
+      /** Settings every run gets as variables. */
+      readonly settings: Readonly<Record<string, string>>;
+    }
+  | { readonly on: "the host" }
+  | { readonly on: "nothing"; readonly reason: string };
+
 interface Tool {
   readonly provider: string;
   /** The whole name of a model this tool runs. */
   readonly models: RegExp;
   /** The variables that carry the tool's own account, and nothing of a forge or tracker. */
   readonly account: readonly string[];
-  /** Whether managed work may be started on this tool in this release. */
-  readonly managed: boolean;
+  readonly managed: Managed;
   /** Whether the prompt is passed on standard input (default true) or as a CLI flag. */
   readonly promptOnStdin?: boolean | undefined;
   /** Restrict managed orders to read-only proposals without code patches or workspace edits. */
@@ -61,6 +79,8 @@ interface Tool {
     dirs: readonly string[],
     env: Readonly<Record<string, string | undefined>>,
   ) => readonly string[];
+  /** The status the model's service refused the run with, where the tool's output says one. */
+  readonly refusedWith?: (stdout: string) => number | undefined;
   /** The tokens used, read from the tool's output; undefined when it says none. */
   readonly usage: (
     stdout: string,
@@ -123,6 +143,9 @@ function perModel(table: unknown): readonly ModelUsage[] | undefined {
   return read.length > 0 && read.length === entries.length ? read : undefined;
 }
 
+/** The most turns one managed Claude Code order takes; its deadline ends it too. */
+const MOST_TURNS = 200;
+
 /** The person's own files Claude Code takes variables from, the older name of its state file included. */
 function claudeFiles(
   env: Readonly<Record<string, string | undefined>>,
@@ -136,20 +159,33 @@ function claudeFiles(
   ];
 }
 
+/** The model as Codex is told of it: the address inside the isolation, which asks for no sign-in. */
+const CODEX_PROVIDER = `model_providers.jig={name="jig",base_url="http://127.0.0.1:${MODEL_PORT}",wire_api="responses"}`;
+
 const TABLE = {
   "claude-code": {
     provider: "anthropic",
     models: /^claude-[a-z0-9.-]{1,64}$/,
+    // Not the person's configuration directory: it holds their sessions and
+    // the sign-ins of other services.
     account: [
-      "CLAUDE_CONFIG_DIR",
       "CLAUDE_CODE_OAUTH_TOKEN",
       "ANTHROPIC_API_KEY",
       "ANTHROPIC_AUTH_TOKEN",
       "ANTHROPIC_BASE_URL",
     ],
-    // Managed Claude Code orders stay unavailable until the real CLI's
-    // settings and hook boundary is verified in isolation.
-    managed: false,
+    managed: {
+      on: "isolation",
+      signIn: [
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+      ],
+      settings: {
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+        DISABLE_AUTOUPDATER: "1",
+      },
+    },
     // No settings file and no MCP server of the host or the checkout applies:
     // either could bring a hook or a connector that writes.
     order: (launch) => [
@@ -159,6 +195,8 @@ const TABLE = {
       "--model",
       launch.model,
       ...(launch.effort === undefined ? [] : ["--effort", launch.effort]),
+      "--max-turns",
+      String(MOST_TURNS),
       "--no-session-persistence",
       "--strict-mcp-config",
       "--setting-sources",
@@ -185,6 +223,12 @@ const TABLE = {
         join(dir, ".claude", "settings.local.json"),
       ]),
     ],
+    refusedWith: (stdout) =>
+      lastLine(stdout, (line) =>
+        line.type === "result"
+          ? held(tokens(line.api_error_status, "status"))
+          : undefined,
+      ),
     usage: (stdout, model) =>
       lastLine(stdout, (line) => {
         if (line.type !== "result") return undefined;
@@ -203,27 +247,42 @@ const TABLE = {
   codex: {
     provider: "openai",
     models: /^(?:gpt-|o[0-9]|codex-)[a-z0-9.-]{0,64}$/,
-    account: [
-      "CODEX_HOME",
-      "CODEX_API_KEY",
-      "OPENAI_API_KEY",
-      "OPENAI_BASE_URL",
-    ],
-    managed: true,
+    // Nothing: the harness adds the sign-in outside (codex-gateway.ts). A
+    // ChatGPT account opens more than its model, so the agent never has it.
+    account: [],
+    managed: {
+      on: "isolation",
+      signIn: [],
+      // Codex starts its commands through the first, and without it ends as
+      // if all went well.
+      helpers: ["codex-code-mode-host", "codex-exec-server"],
+      settings: {},
+    },
     // No `skill`: Codex takes no plugin folder for one run, so it could
     // follow another installed copy of the skill, or none.
     // No configuration and no rule of the host applies. Codex reads a
     // checkout's own configuration only when the host's says it is trusted,
     // so without the host's the checkout's does not apply either. An MCP
     // table given with `-c` would be added to theirs and remove nothing.
+    // The checkout's instructions and skills are left out too: of a pull
+    // request's head they are not the repository owner's word, and the prompt
+    // says which to read. Codex's own sandbox needs a namespace inside the isolation, which
+    // allows none, so the isolation is the boundary and that sandbox is off.
     order: (launch) => [
       "exec",
       "--json",
       "--ephemeral",
       "--ignore-user-config",
       "--ignore-rules",
-      "--sandbox",
-      "workspace-write",
+      // A release that no longer knows one of the settings below must not run
+      // without it.
+      "--strict-config",
+      "--dangerously-bypass-approvals-and-sandbox",
+      ...["--disable", "apps", "--disable", "plugins"],
+      ...["-c", "project_doc_max_bytes=0"],
+      ...["-c", "skills.include_instructions=false"],
+      ...["-c", 'web_search="disabled"'],
+      ...["-c", 'model_provider="jig"', "-c", CODEX_PROVIDER],
       "--cd",
       launch.workspace,
       "--add-dir",
@@ -255,7 +314,7 @@ const TABLE = {
     // Only the named user's isolated profile path is carried; API keys and
     // gateway/ADC variables stay excluded so billing routes never cross.
     account: [ANTIGRAVITY_PROFILE_ENV],
-    managed: true,
+    managed: { on: "the host" },
     promptOnStdin: false,
     readOnly: true,
     order: (launch) => [
@@ -289,6 +348,12 @@ export type ToolId = keyof typeof TABLE;
 
 export const TOOLS: Readonly<Record<ToolId, Tool>> = TABLE;
 export const TOOL_IDS = Object.keys(TABLE) as readonly ToolId[];
+
+/** What a tool that runs isolated is given there, or undefined for a tool that does not. */
+export function isolatedTool(id: ToolId) {
+  const { managed } = TOOLS[id];
+  return managed.on === "isolation" ? managed : undefined;
+}
 
 /** The tool that runs `model`. */
 export const toolFor = (model: string): ToolId | undefined =>

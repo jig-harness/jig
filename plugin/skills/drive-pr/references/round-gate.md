@@ -75,7 +75,7 @@ Then:
   using the shared helper:
 
   ```bash
-  bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../do-item/scripts/resolve-role.ts" ci_repair "<runtime>" <stage>
+  bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../shared/pickup/resolve-role.ts" ci_repair "<runtime>" <stage>
   ```
 
   Substitute `<stage>` only when the trusted pass context supplies one;
@@ -97,7 +97,7 @@ Then:
   Read the logs of the runs
   `$DRIVE_PR_ROUND_FAILED_RUNS` names and of the statuses
   `$DRIVE_PR_ROUND_FAILED_STATUSES` names:
-  `bun "<skill-dir>/../fix-ci/scripts/parse-ci-log.ts" --pr <PR>`
+  `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill fix-ci parse-ci-log --pr <PR>`
   reads both, a status's log through the repository's `ci.log_command`
   (run in a copy of the default branch's files, never this pull request's
   checkout). A
@@ -140,7 +140,7 @@ Then:
   fix CI. Work in this order:
   1. Compare the earlier attempts with the failure: read the driver log and the
      commits the previous repair passes pushed or left (`git log`,
-     `bun "<skill-dir>/scripts/drive-state.ts" get`), then the logs of the
+     `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state get`), then the logs of the
      runs and statuses the variables name, as `ci-repair` reads them. Say what
      each attempt assumed and why the failure survived it.
   2. Track the recurring cause as one tracker issue through
@@ -190,7 +190,7 @@ Then:
   missing, so write it even when the repair needs a person: say so in
   `diagnosis` and push nothing.
 
-- **`conflict-resolve`** — run § 5's `bun "<skill-dir>/scripts/base-sync.ts" --json`.
+- **`conflict-resolve`** — run § 5's `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr base-sync --json`.
   It merges an advanced base after a successful fetch, even on a clean tree, as
   [`/jig:resolve-conflicts`](../../resolve-conflicts/SKILL.md) Step 1 makes that
   merge: the branch's own changelog edits are converted and committed where the
@@ -264,7 +264,7 @@ required for a verdict or pass continue on their existing schedule.
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/scripts/drive-status.ts" [PR] --json --once --bump-attempt
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-status [PR] --json --once --bump-attempt
 ```
 
 Proceed only on exit `0`. Anything else is the answer for *this* gate's own
@@ -485,8 +485,8 @@ The script is still called directly for the jobs a gate on one PR cannot do:
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/scripts/reconcile-replied-threads.ts" [PR] [--dry-run]
-bun "<skill-dir>/scripts/reconcile-replied-threads.ts" --all-open --bots-only
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr reconcile-replied-threads [PR] [--dry-run]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr reconcile-replied-threads --all-open --bots-only
 ```
 
 `--all-open` sweeps every open PR in one call, which is the answer to a PR
@@ -524,8 +524,8 @@ that key's accepting verdict in the current review round.
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/scripts/portable.ts" enumerate-threads [PR] [--bots-only]
-bun "<skill-dir>/scripts/portable.ts" enumerate-summary [PR]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr portable enumerate-threads [PR] [--bots-only]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr portable enumerate-summary [PR]
 ```
 
 Ensure Bun is on `PATH` before invoking the commands. Each operation runs its
@@ -642,7 +642,7 @@ comment is actually about before trusting it.
 decorates the pull request with check-run annotations instead of threads
 (SonarQube Cloud) creates neither a thread nor a summary finding. List them
 every round with
-`bun "<skill-dir>/../resolve-review-comments/scripts/list-scanner-annotations.ts" <PR>` and work each
+`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments list-scanner-annotations <PR>` and work each
 as `/jig:resolve-review-comments` § 3 "Scanner annotations" says: fix the ones
 accepted in the same commit as the round's other fixes, and report the rest in
 § 8. Only exit `0` reads the scanner's findings as complete: report the

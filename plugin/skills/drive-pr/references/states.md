@@ -13,9 +13,12 @@ How the drive's scripts run, how a draft is driven and marked Ready, what each e
 
 **exact** — Use the documented runtime forms; the invocation syntax and script contracts are fixed.
 
-Every script under `scripts/` is TypeScript run by Bun. Lead every script
-invocation with `bun`, including nested commands and the pass given to a
-launcher. Do not rely on a script's shebang. Forge and repository operations
+The scripts are TypeScript in the source of the standalone harness
+(`harness:skills/drive-pr/`), which holds them compiled with the Bun runtime
+they run on. Start each one through the plugin's launcher,
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr <script>`,
+including in nested commands; `--cwd <directory>` before `drive-pr` runs it
+in another tree. Lead every command with `bun`. Forge and repository operations
 use `gh` and `git`; process snapshots use the runtime's platform helpers.
 
 On Windows, install Git for Windows; these commands run in native PowerShell
@@ -126,7 +129,7 @@ consumer polling `--json` for one of these states will never see it there.
 | `CI_REPAIR_SPENT` | 21 | The diagnosing CI-repair session could not complete the repair on the failing head. Once the CI-repair passes per head and failing check (`drive.ci_repair_rounds`; `DRIVE_PR_CI_REPAIR_ROUNDS` for one run) are spent, the drive starts one `ci-diagnose` session on that head; this is the stop when that session pushes no repair. The handoff carries its diagnosis and the tracker issue it names, when it recorded them. A re-arm on the same head stops here again at once, unless an answer has removed the park its diagnosis named; a new head starts with a fresh budget. Under `jig dispatch` a stop with a diagnosis on the current head is a person's, and one without is re-driven once per head commit. With repair disabled (`0`), or a verdict that names no failing check, the stop stays `1` |
 | `CI_INFRA_PERSISTED` | 23 | The review converged, and every failing check on the head failed on the infrastructure (a lost runner, or a setup step's network failure, with no code diagnostic) through the drive's re-runs and head moves (`DRIVE_PR_CI_INFRA_RERUNS` per head and `DRIVE_PR_CI_INFRA_HEAD_MOVES` per drive, default 2 each). No CI-repair pass was spent and nothing in the code needs repair. Under `jig dispatch` the dispatcher re-drives it after a backoff that doubles with each consecutive such stop, and tells a person once the stops outlast its re-drives |
 | `FORGE_RATE_LIMITED` | 24 | A read of the drive met the forge's spent rate limit for its credential: the report names the reset (`rateLimit.until`), and nothing more is sent before it. Never `INDETERMINATE`. `drive.ts` waits for a reset within `DRIVE_PR_RATE_LIMIT_WAIT` seconds (default 30 minutes) and goes on, during attach, between rounds and during the converged CI watch; past that it stops with this exit, the reset recorded on its stop, and under `jig dispatch` the dispatcher re-drives it after the reset, on any account, without a person |
-| `TAKEN_OVER` | 20 | Another clone took the drive over: a takeover claim in force, newer than this driver's own, was on the PR at a ledger beat or a round boundary, and the driver ended its running pass and started no other; or this driver's own `--take-over` claim lost to a rival's earlier claim on the same ledger generation. `drive.ts` only. That clone drives now; do not re-arm beside it ([§ Picking up a stopped drive](running.md#picking-up-a-stopped-drive)) |
+| `TAKEN_OVER` | 20 | Another clone took the drive over: a takeover claim in force, newer than this driver's own, was on the PR at a [ledger beat](https://github.com/jig-harness/jig/blob/hub-1.0/GLOSSARY.md#ledger-beat) or a round boundary, and the driver ended its running pass and started no other; or this driver's own `--take-over` claim lost to a rival's earlier claim on the same ledger generation. `drive.ts` only. That clone drives now; do not re-arm beside it ([§ Picking up a stopped drive](running.md#picking-up-a-stopped-drive)) |
 
 When the driver passes through the status probe's exit, its log, handoff and
 ledger record the probe's state and reason. A pull-request read skipped
@@ -148,7 +151,7 @@ stop's one-line reason as its comment, the park's question first among them;
 on a card still unread, the reason is appended to the comment a person has
 not read yet. A converged drive, a closed pull request, a stop a person asked
 for and a drive another driver holds move nothing
-(`scripts/lib/driver/orca-card.ts`). Outside Orca nothing is called, and an
+(`harness:skills/drive-pr/lib/driver/orca-card.ts`). Outside Orca nothing is called, and an
 Orca failure only warns; the exit is the stop's own either way.
 
 `CONVERGED` on a PR that is **still an unmarked draft** is not returned as-is:
@@ -249,7 +252,7 @@ died left, or anyone else added) is adopted: `ensure` records its newest
 `labeled` event as the drive's own and prints `adopted` on retries too.
 Adoption needs no check runs; release captures its own watermark. The push goes
 ahead under it. A person stops a running drive with
-`bun "<skill-dir>/scripts/drives.ts" --stop <PR>`.
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives --stop <PR>`.
 The dispatcher's `jig:hold` label prevents new launches and re-arms;
 the CI hold label only saves CI.
 The repository's synchronize workflows are expected to honour the label: they

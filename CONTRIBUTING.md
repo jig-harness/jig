@@ -225,7 +225,7 @@ sub-issues, and a pull request that builds one says `Part of #<epic>` or
 
 A maintainer files with `/jig:file-issue`, which checks the labels against
 the taxonomy before it writes, or from a script with
-`bun "$plugin_dir/skills/do-item/scripts/tracker.ts" create` (`plugin_dir`
+`bun --no-env-file --config="$plugin_dir/runtime/bunfig.toml" "$plugin_dir/runtime/standalone-harness.ts" skill do-item tracker create` (`plugin_dir`
 as below), the issue as JSON on standard input with its `type`, `priority`
 and `size`. Both write through the tracker interface, which refuses an
 issue without a type, a priority or a size (an epic needs no size), naming
@@ -252,8 +252,8 @@ check the taxonomy and a set of proposed labels:
 
 ```sh
 plugin_dir=/absolute/path/to/installed/jig/plugin
-bun "$plugin_dir/skills/file-issue/scripts/check-label-taxonomy.ts"
-bun "$plugin_dir/skills/file-issue/scripts/validate-labels.ts" --check-tracker "<label>" "<another-label>"
+bun --no-env-file --config="$plugin_dir/runtime/bunfig.toml" "$plugin_dir/runtime/standalone-harness.ts" -- skill file-issue check-label-taxonomy
+bun --no-env-file --config="$plugin_dir/runtime/bunfig.toml" "$plugin_dir/runtime/standalone-harness.ts" -- skill file-issue validate-labels --check-tracker "<label>" "<another-label>"
 ```
 
 Replace the label placeholders with the intended labels. The first checks
@@ -282,8 +282,8 @@ What a part is held to follows from who writes it and who runs it:
 
 | Kind of code | Written by | Read or run at run time by | Held to |
 |--------------|------------|----------------------------|---------|
-| Loop control and machine tools: `packages/harness/src/gc/`, `plugin/skills/drive-pr/scripts/` and the gates | models, during development | scripts only | the test rules in [AGENTS.md](AGENTS.md) (a test seen to fail before its pass is trusted); for `drive-pr`, a deadline on every outbound call ([plugin/AGENTS.md](plugin/AGENTS.md#changing-drive-pr)); and the safety contracts the [mechanism map](plugin/MECHANISMS.md) states for each subsystem, such as keeping a resource whose identity cannot be read |
-| Skill instructions: `SKILL.md`, references, lens files, the arbiter's definition | models and people, during development | models: a skill's description every session, its `SKILL.md` when the skill runs, a reference when `SKILL.md` sends the agent there | the context budget; for skill files, the skill-authoring counts [the ratchet](#the-ratchet) keeps from growing (the arbiter's definition, `plugin/agents/review-arbiter.md`, is not a skill file and is outside them); and, for `drive-pr` alone, tests that its scripts' exit codes and its prose agree (`plugin/skills/drive-pr/__tests__/terminal-states*.test.ts`) |
+| Loop control and machine tools: `packages/harness/src/gc/`, `packages/harness/src/skills/drive-pr/` and the gates | models, during development | scripts only | the test rules in [AGENTS.md](AGENTS.md) (a test seen to fail before its pass is trusted); for `drive-pr`, a deadline on every outbound call ([plugin/AGENTS.md](plugin/AGENTS.md#changing-drive-pr)); and the safety contracts the [mechanism map](plugin/MECHANISMS.md) states for each subsystem, such as keeping a resource whose identity cannot be read |
+| Skill instructions: `SKILL.md`, references, lens files, the arbiter's definition | models and people, during development | models: a skill's description every session, its `SKILL.md` when the skill runs, a reference when `SKILL.md` sends the agent there | the context budget; for skill files, the skill-authoring counts [the ratchet](#the-ratchet) keeps from growing (the arbiter's definition, `plugin/agents/review-arbiter.md`, is not a skill file and is outside them); and, for `drive-pr` alone, tests that its scripts' exit codes and its prose agree (`tools/drive-pr/__tests__/terminal-states*.test.ts`) |
 | A consuming repository's own code and records | models, at run time | that repository's gates and reviewers | that repository's gates, review rounds, and a person's merge |
 
 ## Toolchain
@@ -940,6 +940,11 @@ work as part of the plugin:
 
 - **Location:** `plugin/skills/<name>/SKILL.md`, with `name: <name>` in its
   frontmatter. Supporting files sit beside it (`scripts/`, `references/`).
+  The scripts of the delivery skills are in the standalone harness instead,
+  `packages/harness/src/skills/<name>/` with their tests in
+  `tools/packages/harness/<name>/`
+  ([packages/README.md](packages/README.md#the-skills-scripts)): a new one
+  gets its name in that directory's `scripts.ts`.
   Code more than one skill uses lives in `plugin/shared/` and is imported by
   relative path ([plugin/AGENTS.md](plugin/AGENTS.md)).
 - **Assets from a module:** a template or a gate the skill uses moves in from
@@ -987,9 +992,10 @@ work as part of the plugin:
   every [configuration layer](plugin/CONFIGURATION.md#configuration-layers); never
   parse `.config/jig.yaml` directly, or the user file and the environment are
   silently skipped. A procedure whose agent reads a value itself tells it to
-  run `plugin/skills/resolve-review-comments/scripts/jig-config.ts <field>`,
-  reached from the skill by its sibling path, not to open the file. Fail with a clear message when a required value is
-  missing, and accept older files. Never bake a repository's values into
+  run `jig skill resolve-review-comments jig-config <field>` through the
+  plugin's `plugin/runtime/standalone-harness.ts`, not to open the file. Fail
+  with a clear message when a required value is missing, and accept older
+  files. Never bake a repository's values into
   `SKILL.md`.
 - **Dependencies:** the plugin cache has no `node_modules`. Use Bun's
   built-ins (its own APIs and the `node:` modules it provides), or vendor a
@@ -1068,50 +1074,26 @@ repository.
 
 ### Plugin runtime and launcher contract
 
-The plugin's `jig` command has the verbs `install`, `uninstall`, `upgrade` and
-`doctor` (`plugin/runtime/verbs.ts`), and launcher code lives in
-`plugin/runtime/`. `jig gc` and `jig budget` are commands of the standalone
-harness (`packages/harness/src/gc/`, `packages/harness/src/budget/`), with
-the scheduler code that installs collection's timer in
-`packages/harness/src/gc/scheduler/`.
+The plugin ships no `jig` command and no `jig.ts`. The `jig` command, and with
+it `install`, `uninstall`, `upgrade`, `doctor`, `status`, `receipts`, `gc` and
+`budget`, belong to the standalone harness
+(`packages/harness/src/`), including the scheduler code that installs
+collection's timer (`packages/harness/src/gc/scheduler/`) and the Codex
+turn-budget hook's registration. The plugin's launcher lives in `plugin/runtime/`:
 
-The folder holds these launchers, and neither imports the other:
-
-- `plugin/runtime/launcher.ts` finds the installed plugin copy and runs that
-  copy's `jig.ts`. The `jig` command, `jig doctor`, `jig upgrade` and
-  the dispatcher's jobs all start through it, and it is deleted once they have
-  moved into the standalone harness. The contracts below are its.
 - `plugin/runtime/standalone-harness.ts` starts the
   [standalone harness](GLOSSARY.md#standalone-harness), the separately
   installed `jig` program, and runs nothing from the plugin. It and its
   `standalone-harness-*.ts` parts import only `node:` modules and small
-  `plugin/shared/` helpers, never anything from `packages/`. Every uncertain
-  case is a refusal with exit `4`. The harness's installer writes
+  `plugin/shared/` helpers, never anything from `packages/`; the harness
+  carries their text (its `launcher` files) and writes it as the `jig`
+  command's private launcher, and a test fails when that list differs from
+  the launcher's import closure. Every uncertain case is a refusal with exit
+  `4`. The harness's installer writes
   [the files it reads](plugin/RECORDS.md#the-standalone-harness-installation),
   so a change to their form changes both sides and that page together.
-
-The `jig` command, and a timer an earlier plugin wrote, execute copies of
-`plugin/runtime/launcher.ts` (and `plugin/runtime/released-copy.ts`, which
-imports only `node:` modules, listed with the launcher in `LAUNCHER_FILES`)
-that earlier releases wrote, so the following cross-release contracts keep
-their place and meaning:
-
-- `plugin/jig.ts`, the startup file `plugin/gc/bunfig.toml` that released
-  launcher copies name (this repository's launcher names
-  `plugin/runtime/bunfig.toml`), and the command lines of `install`,
-  `uninstall`, `upgrade` and `doctor`. A host whose timer an
-  earlier plugin wrote replaces it once with `jig gc install --yes` from the
-  installed harness.
-- `jig upgrade --jobs-only --json` and its `jobs` list (the old release's
-  `jig upgrade` invokes the new release's copy).
-- `jig upgrade --scheduled [--claude-program=<path>] [--codex-program=<path>]`
-  prints one JSON object with `outcome`, `detail` and `at`
-  (`plugin/runtime/upgrade-record.ts`) as its last line: a launcher copy from
-  an earlier release runs it before its timer's job. This repository's
-  launcher starts no upgrade and runs no job.
-- `jig upgrade --jobs-only` reads `JIG_UPGRADE_SCHEDULED=1` as a timer's
-  refresh, and the launcher drops `JIG_LAUNCHER_ROLE`, which the `jig` command
-  scripts of earlier releases set.
+A host whose command and timer an earlier plugin wrote can replace both by
+installing a published harness with `--bun <absolute path>`.
 
 ## Releasing the plugin
 

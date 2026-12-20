@@ -2,14 +2,16 @@
 // set, then at most one work order. Standard output carries frames and
 // nothing else; a person reads standard error.
 import { realpathSync } from "node:fs";
+import { attemptsDir } from "./attempts.ts";
 import { HANDSHAKE_BYTES } from "./frames.ts";
-import { type Arrival, Inbox } from "./inbox.ts";
+import { type Arrival, Inbox, STOPS } from "./inbox.ts";
 import {
   type Installed,
   managedProblem,
   type Place,
   readInstalled,
 } from "./installed.ts";
+import { settleLeftovers } from "./leftovers.ts";
 import { operationProblem, PROTOCOL } from "./manifest.ts";
 import { isOrder, ORDER_KINDS } from "./orders.ts";
 import {
@@ -31,6 +33,10 @@ import {
 } from "./refusal.ts";
 import { takeStdout, type WriteFrame } from "./stdout.ts";
 import { runOrder } from "./work.ts";
+
+const say = (line: string): void => {
+  process.stderr.write(`jig: ${line}\n`);
+};
 
 /** The first frame must come this soon. */
 const HANDSHAKE_MS = 2_000;
@@ -111,6 +117,11 @@ async function shakeHands(
     };
   const installed = verifiedSet(first.value.payload, place);
   if (!installed.ok) return { ...installed, replyTo: id };
+  // Nothing new starts beside what an earlier attempt left.
+  const leftover = first.value.payload.managedMode
+    ? await settleLeftovers(attemptsDir(place.recordPath), say)
+    : undefined;
+  if (leftover !== undefined) return { ...leftover, replyTo: id };
   const body = replyBody(HANDSHAKE, HANDSHAKE, id, {
     harnessDigest: installed.value.record.harness.digest,
     protocolVersion: PROTOCOL,
@@ -156,7 +167,8 @@ async function converse(
     inbox,
     write,
     root: realpathSync.native(place.caller.cwd),
-    say: (line) => process.stderr.write(`jig: ${line}\n`),
+    attemptsDir: attemptsDir(place.recordPath),
+    say,
   });
   if (typeof end !== "number") return fail(write, end.broken, order.id);
   return trailingExit(inbox, order) ?? end;
@@ -199,6 +211,9 @@ export async function stdio(place: Place): Promise<number> {
   try {
     return await converse(inbox, write, place);
   } finally {
+    // The process ends right after this: a stop that comes now may not put
+    // its own exit code in place of the session's.
+    for (const stop of STOPS) process.on(stop, Boolean);
     inbox.close();
   }
 }

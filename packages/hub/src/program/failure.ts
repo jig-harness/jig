@@ -1,14 +1,19 @@
 import type { Failure, HubStartupFailureCode } from "../server.ts";
+import type { LogFaultCode, RecoveryLogFault } from "../recovery-log/sqlite.ts";
 import { ForeignInstance } from "../storage/connection.ts";
 
 type Code =
   | HubStartupFailureCode
+  | LogFaultCode
+  | "log-foreign"
+  | "log-older"
   | "unprovisioned-database"
   | "storage-unavailable"
   | "foreign-database"
   | "relay-incompatible"
   | "recovery-unavailable"
   | "restore-required"
+  | "registry-unavailable"
   | "backup-exists"
   | "hub-unreachable"
   | "insecure-secret-file";
@@ -18,6 +23,35 @@ const restoreHint =
 
 const unsafeHint =
   "this database and the recovery log disagree, or the log is damaged. Stop the Hub, put a backup of this Hub at databasePath, then run: main.js restore <configuration>";
+
+const registryHint =
+  "the binding of a configured source could not be read from its registry, so nothing was restored and the Hub stays closed. The lines above name each source. Make its registry reachable, replace the token in registryTokenFile, or take the source out of the configuration. That token only has to read: a restore needs no registry-write credential. Then run again: main.js restore <configuration>";
+
+const newHub =
+  'No command repairs or replaces it: set up a new Hub, as the README\'s section "After the recovery log is lost" says';
+
+/** What happened to a recovery log in a file, and what to do next. */
+const logHints: Readonly<Record<LogFaultCode, string>> = {
+  "log-missing":
+    "there is no recovery log. For a new Hub, run: main.js provision <configuration>. If this Hub had one, correct recoveryLogPath or mount its disk, and start again. A lost log cannot be made again",
+  "log-exists":
+    "another command made this recovery log just now. Run again: main.js provision <configuration>",
+  "log-leftovers":
+    "this file is left from a recovery log that is gone. If the log was only moved, put its directory back. Otherwise move this file away, and run again: main.js provision <configuration>",
+  "log-invalid": `this is not a recovery log, or it is damaged. Correct recoveryLogPath. If this is the Hub's log, stop. ${newHub}`,
+  "log-moved":
+    "this recovery log was made at another path and only works there. Name the original in recoveryLogPath, or move its whole directory back",
+  "log-replaced": `the recovery log is not as the Hub left it. It was copied back, moved, given another mode or owner, or changed by another program. ${newHub}`,
+  "log-insecure": `only the account that runs the Hub may own and open the recovery log, and only it or root may write in its directory. Run this as the account that provisioned the log, or correct the directory. If the log's own mode or owner was changed: ${newHub}`,
+  "log-on-network":
+    "the recovery log is on a network or FUSE file system, whose locks cannot be trusted. Name a path on a local disk in recoveryLogPath, and run: main.js provision <configuration>",
+  "log-busy":
+    "another process holds the recovery log. Stop the other Hub or program, and run this again",
+  "log-full":
+    "the disk of the recovery log is full. No acknowledged decision is lost. Free more space than the file that ends in -wal takes, and run this again",
+  "log-unavailable":
+    "the recovery log cannot be read or written. Check the disk, the directory and their permissions, and run this again",
+};
 
 // Keep the original error for diagnosis. Only closed codes and the server's
 // fixed bind description may cross the command boundary.
@@ -32,6 +66,34 @@ export class Refusal extends Error {
   }
   static unsafe(cause?: unknown) {
     return new Refusal("recovery-unsafe", cause, unsafeHint);
+  }
+  static log(fault: RecoveryLogFault, cause: unknown = fault) {
+    const { code, path } = fault;
+    return new Refusal(code, cause, `${path}: ${logHints[code]}`);
+  }
+  static lostLog(path: string) {
+    return new Refusal(
+      "log-missing",
+      undefined,
+      `${path}: there is no recovery log, and the database holds decisions that a new one would forget. Correct recoveryLogPath or mount its disk. If the log is lost: ${newHub}`,
+    );
+  }
+  static foreignLog(path: string) {
+    return new Refusal(
+      "log-foreign",
+      undefined,
+      `${path}: this recovery log belongs to another Hub. Correct recoveryLogPath or instanceId`,
+    );
+  }
+  static olderLog(path: string) {
+    return new Refusal(
+      "log-older",
+      undefined,
+      `${path}: this recovery log is older than the database, so it misses decisions, and restore would refuse it too. Correct recoveryLogPath. If this is the Hub's log: ${newHub}`,
+    );
+  }
+  static registry() {
+    return new Refusal("registry-unavailable", undefined, registryHint);
   }
   static listener(failure: Failure<HubStartupFailureCode>) {
     // bind() constructs this reason solely from a HubListener. Never

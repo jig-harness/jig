@@ -1,0 +1,150 @@
+{
+  "given": {
+    "viewers": {
+      "v1": {
+        "grantRevision": 11,
+        "grantExpiresAtMs": 1765901400000,
+        "scopeDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "read": ["sandbox/app"],
+        "fleet": [],
+        "capabilities": ["work.read"]
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "receipt-existence-hidden-without-fleet-scope",
+      "title": "Repository access and fleet.read do not reveal a receipt from an invisible host.",
+      "operation": {
+        "opId": "OP-VIEW-07",
+        "kind": "feed.receipt.get",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["skill:operator"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-07--feedreceiptget-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "viewers": {
+          "v1": {
+            "grantRevision": 11,
+            "grantExpiresAtMs": 1765901400000,
+            "scopeDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "read": ["sandbox/app"],
+            "fleet": [],
+            "capabilities": ["work.read", "fleet.read"]
+          }
+        },
+        "receipts": {
+          "receipt-7": {
+            "workId": "w7",
+            "repoId": "sandbox/app",
+            "hostId": "22222222222222222222222222222222",
+            "attempt": 1,
+            "outcome": "completed",
+            "recordedAtMs": 1765900500000
+          }
+        }
+      },
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "cli"
+      },
+      "request": {
+        "body": {
+          "kind": "receipt.get",
+          "v": 1,
+          "id": "receipt-existence-hidden-without-fleet-scope",
+          "payload": {
+            "workId": "w7",
+            "receiptId": "receipt-7"
+          }
+        }
+      },
+      "expect": {
+        "status": 404,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "receipt-existence-hidden-without-fleet-scope",
+          "payload": {
+            "code": "not-found",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["upstream.read"]
+      }
+    },
+    {
+      "id": "thread-existence-hidden-outside-repo",
+      "title": "Knowing a thread ID cannot disclose a thread on work outside the viewer repository grant.",
+      "operation": {
+        "opId": "OP-VIEW-08",
+        "kind": "feed.thread.get",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["skill:operator"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-08--feedthreadget-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "threads": {
+          "thread-7": {
+            "workId": "w7",
+            "repoId": "sandbox/private",
+            "threadRevision": 2,
+            "resolved": false
+          }
+        }
+      },
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "cli"
+      },
+      "request": {
+        "body": {
+          "kind": "thread.get",
+          "v": 1,
+          "id": "thread-existence-hidden-outside-repo",
+          "payload": {
+            "workId": "w7",
+            "threadId": "thread-7"
+          }
+        }
+      },
+      "expect": {
+        "status": 404,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "thread-existence-hidden-outside-repo",
+          "payload": {
+            "code": "not-found",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["upstream.read"]
+      }
+    }
+  ]
+}

@@ -10,7 +10,7 @@
 - [Execution Plan pickup contract](#execution-plan-pickup-contract)
 
 `plan.json` is everything `/jig:plan-epic` cannot derive mechanically. The
-parser (`scripts/lib/plan.ts`) is strict: an unknown key, a malformed issue
+parser ([`plan.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/plan-epic/lib/plan.ts)) is strict: an unknown key, a malformed issue
 key or a missing reason is an error, never ignored. Issue keys are the keys of
 any tracker: `ENG-12` on Linear and Jira, `#12` on GitHub Issues.
 
@@ -252,7 +252,7 @@ A child the epic's designed scope does not need can leave for a follow-up epic
 The epic's description embeds one fenced JSON block, named by
 `do_item.execution_plan_block` (`execution-plan-v1` by default), under the
 `## Execution Plan` heading. Its format module holds the reader and the writer
-together: [`shared/pickup/execution-plan.ts`](../../../shared/pickup/execution-plan.ts).
+together: [`shared/pickup/execution-plan.ts`](https://github.com/jig-harness/jig/blob/hub-1.0/packages/harness/src/shared/pickup/execution-plan.ts).
 The writer checks that the reader accepts what it emits before anything is
 written to a tracker, and the reader refuses any field it does not know.
 
