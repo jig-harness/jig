@@ -90,7 +90,7 @@ function idleState(
   if (controls.includes("hold")) return "waiting";
   if (work.offeredUntilMs !== undefined) return "queued";
   if (hostVisible && isPublished(work)) return "waiting";
-  return order?.remaining === 0 ? "blocked" : "waiting";
+  return order?.remaining === 0 || order?.baseRefusal ? "blocked" : "waiting";
 }
 
 export function controlText(work: WorkItem, nowMs: number): string[] {

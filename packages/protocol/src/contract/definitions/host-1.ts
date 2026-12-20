@@ -16,6 +16,10 @@ export const hostPart1 = {
           }),
         ),
         baseSha: Type.Ref("common.schema.json#/$defs/gitSha40"),
+        // Offers recorded by earlier Hubs have only the commit.
+        baseBranch: Type.Optional(
+          Type.Ref("common.schema.json#/$defs/branchName"),
+        ),
       },
       { additionalProperties: false },
     ),
@@ -26,6 +30,10 @@ export const hostPart1 = {
         branch: Type.Ref("common.schema.json#/$defs/branchName"),
         headSha: Type.Ref("common.schema.json#/$defs/gitSha40"),
         baseSha: Type.Ref("common.schema.json#/$defs/gitSha40"),
+        // Offers recorded by earlier Hubs have only the commit.
+        baseBranch: Type.Optional(
+          Type.Ref("common.schema.json#/$defs/branchName"),
+        ),
         failedCheckCount: Type.Optional(
           Type.Integer({ minimum: 0, maximum: 64 }),
         ),

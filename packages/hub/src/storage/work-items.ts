@@ -5,7 +5,12 @@ import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { roundState, type RoundView } from "./drive-rounds.ts";
 import { pullJudgment } from "./pull-readiness.ts";
-import { openedPulls, type Publication, publicationOf } from "./publication.ts";
+import {
+  matchesOpeningBase,
+  openedPulls,
+  type Publication,
+  publicationOf,
+} from "./publication.ts";
 import { keptEvents } from "./source-history.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { itemLinks } from "./source-links.ts";
@@ -36,12 +41,14 @@ export interface WorkItem {
   readonly changedAtMs: number;
   /** Absent until the item is first considered for an offer. */
   readonly order?: {
+    readonly baseRefusal?: string;
     readonly evidenceRevision: number;
     readonly remaining: number;
   };
   readonly attempt?: WorkAttempt;
   /** When the offer that a host may still claim ends. */
   readonly offeredUntilMs?: number;
+  readonly baseChanged?: true;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   readonly controls: readonly ("hold" | "stop")[];
   /** Only for a pull request that the Hub's own work opened. */
@@ -135,14 +142,17 @@ export function workItemOperations(db: Queries, now: () => number) {
       target: string;
       evidence_rev: bigint;
       remaining: bigint;
+      base_refusal: string | null;
     }>(
       db,
-      sql`SELECT target,evidence_rev,remaining FROM work_order WHERE p='work' AND work_id=${workId}`,
+      sql`SELECT target,evidence_rev,remaining,
+        coalesce(json_extract(eligibility,'$.baseRefusal'),json_extract(eligibility,'$.dispatchBaseRefusal')) AS base_refusal FROM work_order WHERE p='work' AND work_id=${workId}`,
     );
     if (!row) return undefined;
     return {
       target: row.target,
       order: {
+        ...(row.base_refusal ? { baseRefusal: row.base_refusal } : {}),
         evidenceRevision: storedInteger(
           row.evidence_rev,
           "work_order.evidence_rev",
@@ -167,12 +177,17 @@ export function workItemOperations(db: Queries, now: () => number) {
     const offeredUntilMs = offeredUntil(workId, nowMs);
     const judgment = pullJudgment(db, item, nowMs);
     const repair = roundState(db, workId, nowMs);
+    const baseChanged =
+      item.kind === "pull" &&
+      item.approval &&
+      !matchesOpeningBase(db, ref, item.approval.baseRef);
     return {
       workId,
       item,
       open: sourceOpen || newest?.attempt.terminal === null,
       changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
       ...(judgment ? { pullJudgment: judgment } : {}),
+      ...(baseChanged ? { baseChanged: true as const } : {}),
       ...(repair
         ? { repair: { rounds: repair.rounds, decision: repair.decision } }
         : {}),

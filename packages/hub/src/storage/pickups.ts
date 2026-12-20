@@ -229,12 +229,16 @@ function evaluationOf(
  * another generation since. Whether anything changed. */
 function keep(tx: Queries, kept: KeptPickup): boolean {
   const { workId, target, watermark, evaluation, withdrawn } = kept;
-  const record = canonicalJson(kept.record);
   const stored = first<{ eligibility: string; evaluation: bigint }>(
     tx,
     sql`SELECT eligibility,evaluation FROM work_order WHERE p='work' AND work_id=${workId}`,
   );
   if (stored && stored.evaluation !== BigInt(evaluation)) return false;
+  const manual = stored && decodeRecord(stored.eligibility).dispatchBaseRefusal;
+  const record = canonicalJson({
+    ...(manual ? { dispatchBaseRefusal: manual } : {}),
+    ...kept.record,
+  });
   if (!stored)
     tx.run(sql`INSERT INTO work_order (p,work_id,target,evidence_rev,evaluation,remaining,eligibility)
       VALUES ('work',${workId},${target},${watermark},1,1,${record})`);
@@ -318,6 +322,27 @@ export function pickupOperations(
       });
     },
 
+    keepDispatchBaseRefusal(
+      { workId, target }: Pick<KeptPickup, "workId" | "target">,
+      source: { partition: string; target: string },
+      watermark: number,
+      reason: string,
+    ) {
+      return mutate("work", [source.partition], (tx) => {
+        if (latestWatermark(tx, source) !== watermark) return unchanged;
+        const { evaluation, record } = evaluationOf(tx, workId);
+        return keep(tx, {
+          workId,
+          target,
+          watermark,
+          evaluation,
+          record: { ...record, dispatchBaseRefusal: reason },
+        })
+          ? changed
+          : unchanged;
+      });
+    },
+
     /** Keep what one evaluation says of the issues it did not offer now. An
      * issue it does not name is not up for pickup, so it keeps no record. */
     keepPickups(kept: readonly KeptPickup[], offered: readonly string[]) {
@@ -330,7 +355,7 @@ export function pickupOperations(
         ...kept.map(({ workId }) => workId),
         ...offered,
       ]);
-      const dropped = sql`p='work' AND eligibility<>'{}'
+      const dropped = sql`p='work' AND json_remove(eligibility,'$.dispatchBaseRefusal')<>'{}'
         AND work_id NOT IN (SELECT value FROM json_each(${named}))`;
       return mutate("work", [], (tx) => {
         const moved = kept.map((pickup) => keep(tx, pickup)).includes(true);
@@ -339,7 +364,9 @@ export function pickupOperations(
           sql`SELECT 1 FROM work_order WHERE ${dropped} LIMIT 1`,
         );
         if (gone)
-          tx.run(sql`UPDATE work_order SET eligibility='{}' WHERE ${dropped}`);
+          tx.run(sql`UPDATE work_order SET eligibility=CASE WHEN json_type(eligibility,'$.dispatchBaseRefusal') IS NULL
+            THEN '{}' ELSE json_object('dispatchBaseRefusal',json_extract(eligibility,'$.dispatchBaseRefusal')) END
+            WHERE ${dropped}`);
         return moved || gone ? changed : unchanged;
       });
     },

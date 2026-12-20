@@ -45,6 +45,7 @@ export {
   type GithubReader,
   type GithubReaderOptions,
   type GithubRepository,
+  type ManagedBase,
 } from "./github-reader.ts";
 export {
   createIssueLister,

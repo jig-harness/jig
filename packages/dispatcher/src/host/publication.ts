@@ -32,12 +32,13 @@ function claimOf({ offer, grant }: Finished) {
     repo: offer.repo,
   };
   if (target.targetKind === "pickup")
-    return { ...claim, baseSha: target.baseSha };
+    return { ...claim, baseSha: target.baseSha, baseBranch: target.baseBranch };
   const round = roundOf(offer)?.target;
   return (
     round && {
       ...claim,
       baseSha: round.headSha,
+      baseBranch: round.baseBranch,
       round: { prNumber: round.prNumber, branch: round.branch },
     }
   );

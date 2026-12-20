@@ -297,9 +297,12 @@ export function createPublisher(options: PublisherOptions) {
     const { patch, replies } = readRound(claim, proposal, files);
     const { git, forge } = places(repo);
     requireOwnBranch(branch);
-    const baseBranch = await forge.defaultBranch();
-    if (branch === baseBranch)
-      throw person("The round's branch is the default branch");
+    const defaultBranch = await forge.defaultBranch();
+    const baseBranch = claim.baseBranch ?? defaultBranch;
+    if (branch === baseBranch || branch === defaultBranch)
+      throw person("The round's branch is a base branch");
+    if (claim.baseBranch !== undefined)
+      await forge.requireBase(prNumber, branch, baseBranch);
     await git.prepare(branch, baseSha, true);
     const preparedAtMs = now();
     const title = roundTitle(claim, "threadOutcomes" in proposal);
@@ -336,10 +339,11 @@ export function createPublisher(options: PublisherOptions) {
     if (round) return await prepareRound(request, round, publication);
     const { patch, title, body } = readProposal(claim, proposal, files);
     const { git, forge } = places(repo);
-    const baseBranch = await forge.defaultBranch();
+    const defaultBranch = await forge.defaultBranch();
+    const baseBranch = claim.baseBranch ?? defaultBranch;
     const branch = attemptBranch(claim.workId, claim.attempt);
-    if (branch === baseBranch)
-      throw person("The attempt's branch is the default branch");
+    if (branch === baseBranch || branch === defaultBranch)
+      throw person("The attempt's branch is a base branch");
     await git.prepare(baseBranch, baseSha, false);
     const preparedAtMs = now();
     const made = await git.commit({

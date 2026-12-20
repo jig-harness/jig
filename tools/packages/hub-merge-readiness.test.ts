@@ -50,17 +50,24 @@ const threads = (resolved: readonly boolean[] = [], next?: string) => ({
   totalCount: resolved.length + (next ? 1 : 0),
 });
 
-const pull = (more: Record<string, unknown> = {}) =>
-  pullData({
+const pull = ({
+  baseRef = { target: { oid: BASE } },
+  ...more
+}: {
+  baseRef?: { target: { oid: string } } | null;
+  [key: string]: unknown;
+} = {}) => ({
+  ...pullData({
     reviewDecision: null,
     reviewThreads: threads(),
     mergeable: "MERGEABLE",
     headRef: {
       target: { oid: HEAD, statusCheckRollup: { contexts: list([check()]) } },
     },
-    baseRef: { target: { oid: BASE } },
     ...more,
-  });
+  }),
+  baseRef,
+});
 
 function check(conclusion = "SUCCESS", databaseId = 12) {
   return {
@@ -80,20 +87,32 @@ function check(conclusion = "SUCCESS", databaseId = 12) {
   };
 }
 
-function answer(pullRequest: unknown, configuredPolicy = policy): Response {
+function answer(
+  pullRequest: ReturnType<typeof pull> | null,
+  configuredPolicy = policy,
+): Response {
   return Response.json({
     data: {
       repository: {
         databaseId: Number(repository.repositoryId),
         owner: { databaseId: Number(repository.ownerId) },
         nameWithOwner: slug,
-        policy: {
-          __typename: "Blob",
-          oid: "c".repeat(40),
-          text: configuredPolicy,
-          isTruncated: false,
+        pullRequest: pullRequest && {
+          ...pullRequest,
+          baseRef: pullRequest.baseRef && {
+            target: {
+              oid: pullRequest.baseRef.target.oid,
+              file: {
+                object: {
+                  __typename: "Blob",
+                  oid: "c".repeat(40),
+                  text: configuredPolicy,
+                  isTruncated: false,
+                },
+              },
+            },
+          },
         },
-        pullRequest,
       },
     },
   });
@@ -142,7 +161,7 @@ async function setup() {
         "reviewDecision",
         "headRefOid",
         "baseRefOid",
-        "HEAD:.config/jig.yaml",
+        'file(path: ".config/jig.yaml")',
       ])
         expect(query).toContain(required);
       requests += 1;

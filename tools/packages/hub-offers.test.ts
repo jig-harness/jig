@@ -59,6 +59,7 @@ test("a dispatched issue reaches its host once, also after the Hub restarts", as
     offerId: expect.stringMatching(/^[a-f0-9]{32}$/),
     hostId,
     title: "Sample issue",
+    baseBranch: "main",
     baseSha: BASE,
   });
   const first = await feed.poll(empty.cursor);
@@ -71,7 +72,12 @@ test("a dispatched issue reaches its host once, also after the Hub restarts", as
         workId: WORK_ID,
         repo: REPO,
         actionKind: "pickup",
-        target: { targetKind: "pickup", itemId: "12", baseSha: BASE },
+        target: {
+          targetKind: "pickup",
+          itemId: "12",
+          baseSha: BASE,
+          baseBranch: "main",
+        },
         evaluationGeneration: 1,
         offerExpiresAtMs: scratch.clock.now() + OFFER_MS,
       },

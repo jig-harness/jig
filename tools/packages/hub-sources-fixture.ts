@@ -181,11 +181,15 @@ interface SourceState {
   issue: Record<string, unknown>;
   /** The head of the default branch, where that is not the sample's. */
   base?: string;
+  branches?: Record<string, string>;
 }
 
 /** What each source query answers while a source works. */
 const ANSWERS: Readonly<
-  Record<string, (state: SourceState, variables: { number?: number }) => object>
+  Record<
+    string,
+    (state: SourceState, variables: { number?: number; ref?: string }) => object
+  >
 > = {
   JigPull: () => repositoryAnswer({ pullRequest: pullData() }),
   JigPulls: () =>
@@ -193,9 +197,13 @@ const ANSWERS: Readonly<
       pullRequests: { nodes: [{ number: 7 }], pageInfo: noMore },
     }),
   JigIssue: ({ issue }) => repositoryAnswer({ issue: issueData(issue) }),
-  JigBase: ({ base = pullData().baseRefOid }) =>
+  JigBase: ({ base = pullData().baseRefOid, branches }, { ref }) =>
     repositoryAnswer({
-      defaultBranchRef: { target: { oid: base } },
+      defaultBranchRef: { name: "main", target: { oid: base } },
+      ref:
+        ref && branches?.[ref.replace(/^refs\/heads\//, "")]
+          ? { target: { oid: branches[ref.replace(/^refs\/heads\//, "")] } }
+          : null,
     }),
   JigOpenIssues: ({ issue }) =>
     repositoryAnswer({
@@ -333,8 +341,17 @@ export async function openSources(instanceId: string) {
         text: "ci:\n  required_checks: [gates]\n",
         isTruncated: false,
       };
-      answers.JigPullReadiness = () =>
-        repositoryAnswer({ policy, pullRequest: pullData(read()) });
+      answers.JigPullReadiness = () => {
+        const pull = pullData(read());
+        return repositoryAnswer({
+          pullRequest: {
+            ...pull,
+            baseRef: {
+              target: { oid: pull.baseRefOid, file: { object: policy } },
+            },
+          },
+        });
+      };
       answers.JigPulls = () =>
         repositoryAnswer({
           pullRequests: {

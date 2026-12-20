@@ -26,6 +26,9 @@
             },
             "baseSha": {
               "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "baseBranch": {
+              "$ref": "common.schema.json#/$defs/branchName"
             }
           }
         },
@@ -56,6 +59,9 @@
             },
             "baseSha": {
               "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "baseBranch": {
+              "$ref": "common.schema.json#/$defs/branchName"
             },
             "failedCheckCount": {
               "type": "integer",

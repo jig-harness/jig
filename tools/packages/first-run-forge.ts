@@ -115,6 +115,15 @@ export function openForge(root: string, repo: string, token: string) {
   async function rest(request: Request, path: string, search: string) {
     if (path === `/repos/${repo}`)
       return Response.json({ full_name: repo, default_branch: "main" });
+    const number =
+      path.startsWith(`/repos/${repo}/pulls/`) &&
+      Number(path.split("/").at(-1));
+    if (number) {
+      const pull = state.pulls.find((pull) => pull.number === number);
+      return pull
+        ? Response.json(shown(pull))
+        : Response.json({}, { status: 404 });
+    }
     if (path !== `/repos/${repo}/pulls`)
       return Response.json({}, { status: 404 });
     if (request.method === "GET") {
@@ -173,6 +182,14 @@ export function openForge(root: string, repo: string, token: string) {
       const patch = `${git(own, "diff")}\n`;
       git(own, "checkout", "--quiet", "--", "README.md");
       return patch;
+    },
+    fork(branch: string, text: string) {
+      const own = at("main");
+      writeFileSync(join(own, "README.md"), text);
+      git(own, "add", "README.md");
+      git(own, "commit", "--quiet", "-m", "integration base");
+      git(own, "push", "--quiet", "origin", `HEAD:refs/heads/${branch}`);
+      return git(own, "rev-parse", "HEAD");
     },
     /** Somebody else's commit on a branch. Nobody is told of it. */
     commit(branch: string, text: string, path = "NOTES.md") {
