@@ -34,6 +34,17 @@ function isKeptEvent(value: unknown): value is HistoryEvent {
   );
 }
 
+function decodeKeptEvent(details: string): HistoryEvent {
+  const stored = parseStoredJson(details);
+  const event =
+    typeof stored === "object" && stored !== null && "event" in stored
+      ? stored.event
+      : undefined;
+  if (!isKeptEvent(event))
+    throw new HubStorageError("invalid-database", "invalid stored event");
+  return event;
+}
+
 /** Each event kept for a target, at its highest revision. */
 export function keptEvents(
   tx: Queries,
@@ -109,7 +120,9 @@ export function contradictsConfirmedHistory(
         AND source=${source} AND event_id=${canonicalJson([target, event.eventId])}
         ORDER BY revision DESC LIMIT 1`,
     );
-    return row !== undefined && contradicts(decodeKeptEvent(row.details), event);
+    return (
+      row !== undefined && contradicts(decodeKeptEvent(row.details), event)
+    );
   });
 }
 
