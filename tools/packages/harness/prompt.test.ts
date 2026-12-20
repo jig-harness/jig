@@ -46,9 +46,10 @@ describe("how an agent is told to work", () => {
     "an order of %s asks for tests and checks only when it changes code",
     (kind) => {
       const asks = (prompt: string) =>
-        ["see it fail without your change", "each command with its result"].map(
-          (part) => prompt.includes(part),
-        );
+        [
+          "without your change and see it fail",
+          "each command with its result",
+        ].map((part) => prompt.includes(part));
       const changes = CHANGES.includes(kind);
       expect(asks(told(kind))).toEqual([changes, changes]);
       expect(asks(told(kind, "do-item", { readOnly: true }))).toEqual([
