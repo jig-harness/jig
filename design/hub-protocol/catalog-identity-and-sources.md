@@ -603,7 +603,7 @@ read supplies neither a merge target nor a way to submit a review.
   Enforce the [observation deadline](../hub-storage/evidence.md#pull-request-approvals)
   at emission. Never reconstruct the decision from
   requests, review counts, threads, checks or an unverified connector report.
-- **Jig.** Read the [existing readiness rules](../../plugin/skills/drive-pr/scripts/lib/merge-ready.ts).
+- **Jig.** Read the [existing readiness rules](../../packages/harness/src/skills/drive-pr/lib/merge-ready.ts).
   Report a qualifying person's effective approval of this exact head in
   `humanHeadApproval`. Verify identity and repository association before
   reporting `present`, and require complete current visibility for `missing`.

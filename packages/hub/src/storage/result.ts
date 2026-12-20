@@ -46,6 +46,7 @@ interface ReportedAttempt {
   readonly generation: bigint;
   readonly terminal: string | null;
   readonly target: string;
+  readonly evidence_rev: bigint;
 }
 
 function replayedReceipt(value: unknown): WorkResultReceipt {
@@ -108,6 +109,9 @@ function recordProposal(tx: Queries, result: WorkResult, nowMs: number) {
     version: 1,
     evidenceRevision: result.evidenceRevision,
     recordedAtMs: nowMs,
+    ...("approvalId" in result && result.approvalId
+      ? { approvalId: result.approvalId }
+      : {}),
   });
   tx.run(sql`UPDATE attempt SET patch_digest=${result.patchDigest ?? null},proposal=${proposal}
     WHERE p='work' AND work_id=${result.workId} AND attempt_no=${result.attempt}`);
@@ -157,9 +161,10 @@ export function resultOperations(mutate: RecoveryMutation, now: () => number) {
     /**
      * Record what a host reports of its attempt. The host may have restarted,
      * lost its lease or been stopped since: the report is still kept, and a
-     * closed attempt stays as it was closed. Recording a proposal permits
-     * nothing by itself, because every effect checks the lease, the evidence
-     * and the controls again.
+     * closed attempt stays as it was closed. Only a report on other evidence
+     * than its open attempt was claimed on is refused and not kept. Recording a
+     * proposal permits nothing by itself, because every effect checks the
+     * lease, the evidence and the controls again.
      */
     recordWorkResult(request: HostWorkResult) {
       checkResult(request);
@@ -186,15 +191,22 @@ export function resultOperations(mutate: RecoveryMutation, now: () => number) {
             return { ...unchanged, value: replayedReceipt(replay.outcome) };
           const stored = first<ReportedAttempt>(
             tx,
-            sql`SELECT a.host_id,a.lease_id,a.generation,a.terminal,w.target FROM attempt AS a
+            sql`SELECT a.host_id,a.lease_id,a.generation,a.terminal,w.target,w.evidence_rev FROM attempt AS a
               JOIN work_order AS w ON w.p=a.p AND w.work_id=a.work_id
               WHERE a.p='work' AND a.work_id=${workId} AND a.attempt_no=${attempt}`,
           );
           if (!stored) return refuse("not-found");
           if (stored.host_id !== hostId) return refuse("outside-scope");
           if (stored.lease_id !== leaseId) return conflict("lease-lost");
-          keepReport(tx, hostId, stored, result, nowMs);
           const open = stored.terminal === null;
+          // The work gets no other evidence while its attempt is open.
+          if (
+            open &&
+            storedInteger(stored.evidence_rev, "work evidence revision", 1) !==
+              result.evidenceRevision
+          )
+            return refuse("stale-evidence");
+          keepReport(tx, hostId, stored, result, nowMs);
           if (open && resultKind === "proposal")
             recordProposal(tx, result, nowMs);
           if (open && resultKind === "terminal")

@@ -252,8 +252,8 @@ check the taxonomy and a set of proposed labels:
 
 ```sh
 plugin_dir=/absolute/path/to/installed/jig/plugin
-bun "$plugin_dir/skills/file-issue/scripts/check-label-taxonomy.ts"
-bun "$plugin_dir/skills/file-issue/scripts/validate-labels.ts" --check-tracker "<label>" "<another-label>"
+bun --no-env-file --config="$plugin_dir/runtime/bunfig.toml" "$plugin_dir/runtime/standalone-harness.ts" -- skill file-issue check-label-taxonomy
+bun --no-env-file --config="$plugin_dir/runtime/bunfig.toml" "$plugin_dir/runtime/standalone-harness.ts" -- skill file-issue validate-labels --check-tracker "<label>" "<another-label>"
 ```
 
 Replace the label placeholders with the intended labels. The first checks
@@ -282,8 +282,8 @@ What a part is held to follows from who writes it and who runs it:
 
 | Kind of code | Written by | Read or run at run time by | Held to |
 |--------------|------------|----------------------------|---------|
-| Loop control and machine tools: `packages/harness/src/gc/`, `plugin/skills/drive-pr/scripts/` and the gates | models, during development | scripts only | the test rules in [AGENTS.md](AGENTS.md) (a test seen to fail before its pass is trusted); for `drive-pr`, a deadline on every outbound call ([plugin/AGENTS.md](plugin/AGENTS.md#changing-drive-pr)); and the safety contracts the [mechanism map](plugin/MECHANISMS.md) states for each subsystem, such as keeping a resource whose identity cannot be read |
-| Skill instructions: `SKILL.md`, references, lens files, the arbiter's definition | models and people, during development | models: a skill's description every session, its `SKILL.md` when the skill runs, a reference when `SKILL.md` sends the agent there | the context budget; for skill files, the skill-authoring counts [the ratchet](#the-ratchet) keeps from growing (the arbiter's definition, `plugin/agents/review-arbiter.md`, is not a skill file and is outside them); and, for `drive-pr` alone, tests that its scripts' exit codes and its prose agree (`plugin/skills/drive-pr/__tests__/terminal-states*.test.ts`) |
+| Loop control and machine tools: `packages/harness/src/gc/`, `packages/harness/src/skills/drive-pr/` and the gates | models, during development | scripts only | the test rules in [AGENTS.md](AGENTS.md) (a test seen to fail before its pass is trusted); for `drive-pr`, a deadline on every outbound call ([plugin/AGENTS.md](plugin/AGENTS.md#changing-drive-pr)); and the safety contracts the [mechanism map](plugin/MECHANISMS.md) states for each subsystem, such as keeping a resource whose identity cannot be read |
+| Skill instructions: `SKILL.md`, references, lens files, the arbiter's definition | models and people, during development | models: a skill's description every session, its `SKILL.md` when the skill runs, a reference when `SKILL.md` sends the agent there | the context budget; for skill files, the skill-authoring counts [the ratchet](#the-ratchet) keeps from growing (the arbiter's definition, `plugin/agents/review-arbiter.md`, is not a skill file and is outside them); and, for `drive-pr` alone, tests that its scripts' exit codes and its prose agree (`tools/drive-pr/__tests__/terminal-states*.test.ts`) |
 | A consuming repository's own code and records | models, at run time | that repository's gates and reviewers | that repository's gates, review rounds, and a person's merge |
 
 ## Toolchain

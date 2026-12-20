@@ -128,7 +128,7 @@ list the labels an issue can
 carry, attach a file to an issue and list, read or remove its attachments
 (`do-item tracker attach`, `attachments` and `fetch-attachment`, in the form each
 adapter below says), read whether an item is open (`do-item tracker issue-states`, which M4's
-scheduled [deferral check](https://github.com/jig-harness/jig/blob/main/plugin/skills/docs/scripts/deferral-references/README.md)
+scheduled [deferral check](https://github.com/jig-harness/jig/blob/main/packages/harness/src/skills/docs/deferral-references/README.md)
 uses), and the reads that delivery metrics and batch proposals need. Every
 issue it reads and writes carries its
 [issue facets](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), its

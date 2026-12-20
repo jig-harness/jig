@@ -1,0 +1,409 @@
+{
+  "given": {
+    "hosts": {
+      "11111111111111111111111111111111": {
+        "grantRevision": 11,
+        "grantExpiresAtMs": 1765901400000,
+        "repos": ["sandbox/app"],
+        "incarnation": "boot-2"
+      }
+    },
+    "integrationGrants": {
+      "11111111111111111111111111111111-tracker": {
+        "hostId": "11111111111111111111111111111111",
+        "sourceInstanceId": "tracker-test",
+        "scope": "queue-a",
+        "factFamilies": ["tracker", "inventory"],
+        "providers": []
+      },
+      "11111111111111111111111111111111-forge": {
+        "hostId": "11111111111111111111111111111111",
+        "sourceInstanceId": "forge-test",
+        "scope": "sandbox/app",
+        "factFamilies": ["forge", "ci"],
+        "providers": ["github-actions"]
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "tracker-equal-revision-cannot-replace-facts",
+      "title": "Different issue facts at an equal source revision are refused without writing any observation or invalidation.",
+      "operation": {
+        "opId": "OP-SRC-05",
+        "kind": "tracker.observed",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["dispatcher:tracker-claims"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-src-05--trackerobserved-v-1",
+      "catches": ["transaction"],
+      "clockMs": 1765900500000,
+      "given": {
+        "sourceFacts": {
+          "tracker-test/queue-a/issue-7": {
+            "sourceInstanceId": "tracker-test",
+            "namespace": "queue-a",
+            "itemId": "issue-7",
+            "sourceRevision": 18,
+            "observedAtMs": 1765900500000,
+            "state": "open",
+            "title": "Current title"
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2,
+        "role": "integration"
+      },
+      "request": {
+        "body": {
+          "kind": "tracker.observed",
+          "v": 1,
+          "id": "tracker-equal-revision-cannot-replace-facts",
+          "payload": {
+            "idempotencyKey": "report-tracker",
+            "observations": [
+              {
+                "namespace": "queue-a",
+                "sourceInstanceId": "tracker-test",
+                "itemId": "issue-7",
+                "sourceRevision": 18,
+                "observedAtMs": 1765900500000,
+                "state": "open",
+                "title": "Conflicting title"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "tracker-equal-revision-cannot-replace-facts",
+          "payload": {
+            "code": "stale-revision",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["source.invalidate", "recovery-log.append"]
+      }
+    },
+    {
+      "id": "forge-report-cannot-cross-repository",
+      "title": "A connector with forge capability cannot report a pull request in another repository.",
+      "operation": {
+        "opId": "OP-SRC-06",
+        "kind": "forge.observed",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["dispatcher:forge-claims"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-src-06--forgeobserved-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {},
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2,
+        "role": "integration"
+      },
+      "request": {
+        "body": {
+          "kind": "forge.observed",
+          "v": 1,
+          "id": "forge-report-cannot-cross-repository",
+          "payload": {
+            "idempotencyKey": "report-forge",
+            "observations": [
+              {
+                "sourceInstanceId": "forge-test",
+                "repo": "sandbox/private",
+                "sourceRevision": 18,
+                "observedAtMs": 1765900500000,
+                "prNumber": 7,
+                "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "mergeableState": "clean",
+                "unresolvedThreadCount": 0
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "forge-report-cannot-cross-repository",
+          "payload": {
+            "code": "outside-scope",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": [
+          "source.invalidate",
+          "recovery-log.append",
+          "effect.admit"
+        ]
+      }
+    },
+    {
+      "id": "ci-report-requires-granted-provider",
+      "title": "Granting CI for a repository and source does not authorize an unlisted CI provider.",
+      "operation": {
+        "opId": "OP-SRC-07",
+        "kind": "ci.observed",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:fix-ci", "skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-src-07--ciobserved-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {},
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2,
+        "role": "integration"
+      },
+      "request": {
+        "body": {
+          "kind": "ci.observed",
+          "v": 1,
+          "id": "ci-report-requires-granted-provider",
+          "payload": {
+            "idempotencyKey": "report-ci",
+            "observations": [
+              {
+                "sourceInstanceId": "forge-test",
+                "repo": "sandbox/app",
+                "sourceRevision": 18,
+                "observedAtMs": 1765900500000,
+                "provider": "jenkins",
+                "runId": "run-7",
+                "runAttempt": 1,
+                "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "checkName": "build",
+                "status": "passed"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "ci-report-requires-granted-provider",
+          "payload": {
+            "code": "outside-scope",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": [
+          "source.invalidate",
+          "recovery-log.append",
+          "effect.admit"
+        ]
+      }
+    },
+    {
+      "id": "inventory-start-pins-baseline",
+      "title": "The inventory boundary pins the Hub revision at start and expires after 15 minutes.",
+      "operation": {
+        "opId": "OP-SRC-08",
+        "kind": "intake.inventory.start",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["dispatcher:tracker-claims", "dispatcher:forge-claims"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-src-08--intakeinventory-v-1",
+      "catches": ["field-type"],
+      "clockMs": 1765900500000,
+      "given": {
+        "sourceRevisions": {
+          "tracker-test/queue-a": {
+            "revision": 17
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2,
+        "role": "integration"
+      },
+      "request": {
+        "body": {
+          "kind": "intake.inventory.start",
+          "v": 1,
+          "id": "inventory-start-pins-baseline",
+          "payload": {
+            "idempotencyKey": "start-scan",
+            "sourceInstanceId": "tracker-test",
+            "scope": "queue-a",
+            "factFamily": "tracker"
+          }
+        },
+        "route": "POST /v1/intake/inventory/start"
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "intake.inventory.boundary",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "inventory-start-pins-baseline",
+          "payload": {
+            "scanBoundaryId": {
+              "$pattern": "^[a-f0-9]{32}$",
+              "$as": "scan"
+            },
+            "sourceInstanceId": "tracker-test",
+            "scope": "queue-a",
+            "grantRevision": 11,
+            "baselineEvidenceRevision": 17,
+            "issuedAtMs": 1765900500000,
+            "expiresAtMs": 1765901400000,
+            "maxPageItems": 500
+          }
+        },
+        "state": {
+          "scans/start-scan": {
+            "scanBoundaryId": {
+              "$pattern": "^[a-f0-9]{32}$",
+              "$as": "scan"
+            },
+            "sourceInstanceId": "tracker-test",
+            "scope": "queue-a",
+            "factFamily": "tracker",
+            "grantRevision": 11,
+            "baselineEvidenceRevision": 17,
+            "expiresAtMs": 1765901400000
+          }
+        },
+        "effects": [],
+        "forbidden": ["source.delete"]
+      }
+    },
+    {
+      "id": "inventory-final-page-cannot-skip-page-one",
+      "title": "A final inventory page with a gap commits neither the missing chain nor a deletion.",
+      "operation": {
+        "opId": "OP-SRC-08",
+        "kind": "intake.inventory",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["dispatcher:tracker-claims", "dispatcher:forge-claims"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-src-08--intakeinventory-v-1",
+      "catches": ["transaction"],
+      "clockMs": 1765900500000,
+      "given": {
+        "scans": {
+          "start-scan": {
+            "scanBoundaryId": "55555555555555555555555555555555",
+            "sourceInstanceId": "tracker-test",
+            "scope": "queue-a",
+            "factFamily": "tracker",
+            "grantRevision": 11,
+            "baselineEvidenceRevision": 17,
+            "expiresAtMs": 1765901400000
+          }
+        },
+        "sourceFacts": {
+          "tracker-test/queue-a/issue-8": {
+            "sourceInstanceId": "tracker-test",
+            "namespace": "queue-a",
+            "itemId": "issue-8",
+            "sourceRevision": 18,
+            "observedAtMs": 1765900500000,
+            "state": "open",
+            "title": "Current title"
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "boot-2",
+        "grantRevision": 11,
+        "recoveryEpoch": 2,
+        "role": "integration"
+      },
+      "request": {
+        "body": {
+          "kind": "intake.inventory.submit",
+          "v": 1,
+          "id": "inventory-final-page-cannot-skip-page-one",
+          "payload": {
+            "idempotencyKey": "submit-scan",
+            "scanBoundaryId": "55555555555555555555555555555555",
+            "grantRevision": 11,
+            "pageSeq": 2,
+            "totalPages": 2,
+            "complete": true,
+            "consistencyMode": "individually-confirmed",
+            "presentIds": ["issue-7"],
+            "snapshotToken": "snapshot-model"
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "inventory-final-page-cannot-skip-page-one",
+          "payload": {
+            "code": "stale-revision",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["source.delete", "recovery-log.append"]
+      }
+    }
+  ]
+}

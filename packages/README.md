@@ -58,8 +58,8 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   ([how it is checked](../tools/packages/README.md#inputs)).
 - Each consumer builds a self-contained artifact in `dist/`: one bundle
   (`main.js`, with the protocol inlined) and a manifest (`package.json`) with
-  no scripts and no dependencies. The app also builds `relay.html`, `relay.js`
-  and `styles.css` for the Hub to serve together on the viewer origin. Run
+  no scripts and no dependencies. The app also builds `favicon.svg`,
+  `relay.html`, `relay.js` and `styles.css` for the Hub to serve together on the viewer origin. Run
   `bun run --cwd packages/app build` from the repository root to produce
   them. Only those browser files belong on the viewer origin. Keep `main.js`
   for the installed binding checks. The install test copies the artifact to a fresh
@@ -418,7 +418,7 @@ bun --no-env-file --config="$plugin/runtime/bunfig.toml" \
 `--tool claude-code` after `run` names the agent tool. The workflows are
 `do-item`, `drive-pr`, `followup`, `resolve-review-comments`,
 `resolve-conflicts`, `review`, `fix-ci`, `change-areas`, `changelog`,
-`reflect` and `review-reflections`. Codex skill runs are
+`reflect`, `review-reflections` and the planning, audit and authoring skills. Codex skill runs are
 refused (`effect-forbidden`): Codex takes no plugin folder for one run, so
 nothing shows which copy of the skill it would follow. A plugin or an agent
 program that is not the tested one is named on standard error and does not stop
@@ -444,19 +444,21 @@ beforehand is proven not to be managed by a hub:
   the tool is given the canonical address, not the person's text. A pull
   request GitHub does not show refuses, because GitHub answers 404 for what a
   token cannot read;
-- for `do-item`, which writes to the checkout and takes free text: every
-  address in it, `owner/repo#N` anywhere, and `acme/app` as an argument of its
+- for `do-item` and the skills that start from an item or from words
+  (`plan-epic`, `accept-epic`, `work-batch`, `file-issue`, `decide`, `explain`
+  and `jig`), which take free text: every address in it, `owner/repo#N` anywhere, and `acme/app` as an argument of its
   own. An address that names no repository on public GitHub refuses the run.
   Numbers in the text are no targets, except a number on its own (`12`, `#12`),
   which is the item and must answer when read as an issue of the checkout's one
-  repository. Text in which `and/or` should stay a word goes in one argument
-  with the rest of the sentence;
-- for `resolve-review-comments`, the one pull request it may be told, in the
-  same forms and of the checkout's own repository; it takes `--bots-only` and
-  `--dry-run`. Without one it works on the checkout's branch;
-- for the other workflows, which work on what the checkout holds: an address,
-  `owner/repo#N`, `#N`, `--pr N` or `--pr=N` in the arguments. Their other
-  arguments are files, branches and options, handed over as written;
+  repository. The number after an option that counts (`work-batch`'s `--budget`
+  and `--limit`) does not name a target. Pass text as one argument;
+- for `resolve-review-comments`, an optional pull request of the checkout’s
+  repository and the `--bots-only` and `--dry-run` flags;
+- for a skill that works on the checkout itself (`audit`, `priorities`, `adr`,
+  `docs`, `code-stats`, `descar`, `design-brief-builder`, `red-team` and
+  `orchestrate`, and the other review and delivery workflows): every address in the arguments, `owner/repo#N` anywhere, and
+  the checkout's pull requests named as `#N` or `--pr N`. The rest are the
+  skill's own words, files, branches and options;
 - for a named repository that the person's
   [`clones`](../plugin/CONFIGURATION.md#clones-user-file-only) setting maps to
   a clone, that clone's remotes and configuration;
@@ -546,9 +548,8 @@ is made again on fresh reads. The run refuses if anything differs: a
 repository's ID, owner or default branch, or the repository a fork was made
 from. What a moved script publishes later is proven
 [once more, before each write](#the-skills-scripts). The scripts still in the
-plugin (`drive-pr` and the planning skills, until they move) make no such
-check, and neither does a command the agent runs by itself, such as the
-`git push` and `gh pr create` a skill text gives.
+plugin make
+no such check, and neither does a command the agent runs by itself.
 
 The run hands what it proved to the scripts it leads to (`JIG_LOCAL_RUN_PROOF`),
 so a repository whose owner, name, registry, default branch or parent changed
@@ -594,7 +595,33 @@ Some things are **not** proven:
   [known gap](hub/src/core/source-bindings/README.md#left-out) of the
   verification itself.
 
-**From a skill**, `jig run --request` reads one request, one line on standard
+### The skills' scripts
+
+`jig skill <skill> <script> [arguments...]` runs one script of a skill in the
+current checkout, with the arguments, output and exit codes the script defines.
+The skills' texts start their scripts this way, through the plugin's launcher,
+and a script that starts another one does too. Each skill has a table of its
+scripts (`src/skills/<skill>/scripts.ts`). A script or a skill that is not in
+one refuses.
+
+A script that only reads needs no hub and no proof. Before each act that a
+script publishes (a GitHub write over the API or with `gh`, a `git push`, a
+write to another tracker), the harness proves again, on fresh reads, that no
+hub manages the repositories the act names, the ones its node IDs belong to and
+the checkout's own. After `jig run` each must also be the repository that was
+proven when the run started. When that cannot be shown, the act is refused as
+`authority-unverified` and is not sent. What the script published before stays,
+and the script reports it. A write to Linear or Jira is always refused, because
+nothing yet ties their namespaces to a registry. A write to a GitHub Projects
+board is also refused until the board has its own authority proof.
+
+Jig's own checks and workflows run the same source files with Bun, in a
+checkout, with no harness installed. There is no proof in that form; it is how
+Jig's repository works on itself, and no plugin text uses it.
+
+### Requests from a skill
+
+`jig run --request` reads one request, one line on standard
 input, which ends with a newline and comes within two seconds:
 
 ```json
@@ -935,9 +962,7 @@ owes `typecheck`, `build` and `install-test`, and an internal package owes
 entry lifts one. Each package may read only its own
 directory, those of the workspace packages it declares and the repository
 folders its `package.json` lists in `bundledSources` (`harness` bundles
-the plugin's shared code, its manifest and the scripts of `drive-pr` and `adr`
-that its own call, the one source of code the skills also load; a bundled
-source must exist, lie outside `packages/`
+the plugin’s shared code and manifest, audit data and review personas; a bundled source must exist, lie outside `packages/`
 and have a `globalDependencies` glob in `turbo.json`): a build or
 typecheck fails on any file it reads outside them (or on a git-ignored file
 the key does not hold, except an output of a package's `generate` task), and a

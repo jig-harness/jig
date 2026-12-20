@@ -89,13 +89,19 @@ export function feedReads({
     access: ViewerAccess,
     signal: AbortSignal,
   ): Promise<ViewerAccess> {
+    checkServing();
     await checkAuthority(hub, signal);
     const renewed = viewerValue(await viewers.accessNow(access, signal));
+    checkServing();
     if (renewed.grantExpiresAtMs <= now())
       throw new RequestRefusal("grant-stale");
     if (!renewed.capabilities.includes("work.read"))
       throw new RequestRefusal("outside-scope");
     return renewed;
+  }
+
+  function checkServing(): void {
+    if (ended.signal.aborted) throw new RequestRefusal("recovery-paused");
   }
 
   /** Wait until there is something to tell, the wait is over, or the Hub stops
@@ -172,7 +178,7 @@ export function feedReads({
         }
       },
     },
-    /** Answer every held poll now, and hold none from here on. */
+    /** Refuse held polls so they cannot confirm rows as the Hub stops. */
     [Symbol.dispose]: () => ended.abort(),
   };
 }

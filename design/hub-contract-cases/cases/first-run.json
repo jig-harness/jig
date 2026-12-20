@@ -1,0 +1,794 @@
+{
+  "given": {
+    "hosts": {
+      "11111111111111111111111111111111": {
+        "grantRevision": 11,
+        "grantExpiresAtMs": 1765910000000,
+        "incarnation": "inc-1",
+        "repos": ["sandbox/app"]
+      }
+    },
+    "viewers": {
+      "v1": {
+        "grantRevision": 11,
+        "grantExpiresAtMs": 1765910000000,
+        "read": ["sandbox/app"],
+        "operate": ["sandbox/app"],
+        "fleet": ["11111111111111111111111111111111"],
+        "scopeDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "offer-outside-host-scope",
+      "title": "A current host grant cannot see an offer from another repository.",
+      "operation": {
+        "opId": "OP-HOST-01",
+        "kind": "host.feed",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:do-item", "skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-01--hostfeed-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "feed": {
+          "4": {
+            "kind": "work.offered",
+            "v": 1,
+            "id": "offer-event",
+            "payload": {
+              "streamSeq": 4,
+              "offerId": "77777777777777777777777777777777",
+              "workId": "w7",
+              "repo": "sandbox/private",
+              "actionKind": "pickup",
+              "target": {
+                "targetKind": "pickup",
+                "itemId": "7",
+                "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              },
+              "evidenceRevision": 81,
+              "evaluationGeneration": 12,
+              "grantRevision": 11,
+              "offerExpiresAtMs": 1765910000000
+            }
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "host.feed",
+          "v": 1,
+          "id": "offer-outside-host-scope",
+          "payload": {
+            "cursor": null,
+            "waitMs": 0
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "host.batch",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "offer-outside-host-scope",
+          "payload": {
+            "cursor": null,
+            "grantRevision": 11,
+            "grantExpiresAtMs": 1765910000000,
+            "serverTimeMs": 1765900500000,
+            "events": []
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["launch"]
+      }
+    },
+    {
+      "id": "renew-stopped-and-live",
+      "title": "A stopped lease stays stopped while the next lease in the batch renews.",
+      "operation": {
+        "opId": "OP-HOST-05",
+        "kind": "lease.renew",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:do-item", "skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-05--leaserenew-v-1",
+      "catches": ["field-type"],
+      "clockMs": 1765900500000,
+      "given": {
+        "leases": {
+          "33333333333333333333333333333333": {
+            "hostId": "11111111111111111111111111111111",
+            "incarnation": "inc-1",
+            "workId": "w7",
+            "attempt": 1,
+            "expiresAtMs": 1765900560000
+          },
+          "44444444444444444444444444444444": {
+            "hostId": "11111111111111111111111111111111",
+            "incarnation": "inc-1",
+            "workId": "w8",
+            "attempt": 1,
+            "expiresAtMs": 1765900560000
+          }
+        },
+        "work": {
+          "w7": {
+            "repo": "sandbox/app",
+            "evidenceRevision": 81,
+            "evaluationGeneration": 12,
+            "stopReason": "owner stop"
+          },
+          "w8": {
+            "repo": "sandbox/app",
+            "evidenceRevision": 81,
+            "evaluationGeneration": 12
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "lease.renew",
+          "v": 1,
+          "id": "renew-stopped-and-live",
+          "payload": {
+            "leases": [
+              {
+                "leaseId": "33333333333333333333333333333333",
+                "workId": "w7",
+                "attempt": 1
+              },
+              {
+                "leaseId": "44444444444444444444444444444444",
+                "workId": "w8",
+                "attempt": 1
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "lease.renewed",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "renew-stopped-and-live",
+          "payload": {
+            "serverTimeMs": 1765900500000,
+            "results": [
+              {
+                "leaseId": "33333333333333333333333333333333",
+                "status": "work-stopped",
+                "stopReason": "owner stop"
+              },
+              {
+                "leaseId": "44444444444444444444444444444444",
+                "status": "renewed",
+                "leaseExpiresAtMs": 1765900800000
+              }
+            ]
+          }
+        },
+        "state": {
+          "leases/44444444444444444444444444444444": {
+            "hostId": "11111111111111111111111111111111",
+            "incarnation": "inc-1",
+            "workId": "w8",
+            "attempt": 1,
+            "expiresAtMs": 1765900800000
+          }
+        },
+        "effects": [
+          {
+            "kind": "recovery-log.append",
+            "entry": "lease-renewed",
+            "workId": "w8"
+          }
+        ],
+        "forbidden": ["launch"]
+      }
+    },
+    {
+      "id": "release-retains-unsettled-effect",
+      "title": "Releasing an attempt with a possibly sent effect leaves that effect exclusively owned.",
+      "operation": {
+        "opId": "OP-HOST-06",
+        "kind": "lease.release",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:do-item", "skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-06--leaserelease-v-1",
+      "catches": ["field-type"],
+      "clockMs": 1765900500000,
+      "given": {
+        "leases": {
+          "33333333333333333333333333333333": {
+            "hostId": "11111111111111111111111111111111",
+            "incarnation": "inc-1",
+            "workId": "w7",
+            "attempt": 1,
+            "expiresAtMs": 1765900560000
+          }
+        },
+        "reservations": {
+          "55555555555555555555555555555555": {
+            "workId": "w7",
+            "attempt": 1,
+            "hostId": "11111111111111111111111111111111",
+            "invocationId": "66666666666666666666666666666666",
+            "state": "possibly-sent",
+            "target": {
+              "expectedNewHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "lease.release",
+          "v": 1,
+          "id": "release-retains-unsettled-effect",
+          "payload": {
+            "idempotencyKey": "release-w7",
+            "leaseId": "33333333333333333333333333333333",
+            "workId": "w7",
+            "attempt": 1,
+            "reason": "stopped"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "lease.released",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "release-retains-unsettled-effect",
+          "payload": {
+            "leaseId": "33333333333333333333333333333333",
+            "releasedAtMs": 1765900500000,
+            "exclusivityStillHeld": true
+          }
+        },
+        "state": {
+          "leases/33333333333333333333333333333333": {
+            "hostId": "11111111111111111111111111111111",
+            "incarnation": "inc-1",
+            "workId": "w7",
+            "attempt": 1,
+            "expiresAtMs": 1765900560000,
+            "releasedAtMs": 1765900500000
+          }
+        },
+        "effects": [
+          {
+            "kind": "recovery-log.append",
+            "entry": "lease-released",
+            "workId": "w7"
+          }
+        ],
+        "forbidden": ["launch", "exclusivity.release"]
+      }
+    },
+    {
+      "id": "reserve-stale-evidence-is-atomic",
+      "title": "A stale-evidence launch reservation cannot take exclusivity or append a decision.",
+      "operation": {
+        "opId": "OP-EFF-01",
+        "kind": "effect.reserve",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:do-item", "skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-effects-and-extensions.md#op-eff-01--effectreserve-v-1",
+      "catches": ["transaction"],
+      "clockMs": 1765900500000,
+      "given": {
+        "work": {
+          "w7": {
+            "repo": "sandbox/app",
+            "evidenceRevision": 81,
+            "evaluationGeneration": 12
+          }
+        },
+        "leases": {
+          "33333333333333333333333333333333": {
+            "hostId": "11111111111111111111111111111111",
+            "incarnation": "inc-1",
+            "workId": "w7",
+            "attempt": 1,
+            "expiresAtMs": 1765900560000
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "effect.reserve",
+          "v": 1,
+          "id": "reserve-stale-evidence-is-atomic",
+          "payload": {
+            "idempotencyKey": "reserve-w7",
+            "workId": "w7",
+            "attempt": 1,
+            "leaseId": "33333333333333333333333333333333",
+            "grantRevision": 11,
+            "expectedEvidenceRevision": 80,
+            "effectKind": "launch",
+            "effectDigest": "sha256:dd14e4410855583ca105c23db92d55d3031c6650bef6a7a82d8efad6ea2b6763",
+            "target": {
+              "workflow": "pickup",
+              "model": "claude-test",
+              "workspaceDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "bindingAuthorityGeneration": 3
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "reply": {
+          "kind": "effect.refused",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "reserve-stale-evidence-is-atomic",
+          "payload": {
+            "workId": "w7",
+            "attempt": 1,
+            "expectedEvidenceRevision": 80,
+            "currentEvidenceRevision": 81,
+            "code": "stale-revision"
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "launch", "send"]
+      }
+    },
+    {
+      "id": "settle-wrong-push-head",
+      "title": "A successful push of a different SHA does not settle the effect or free its target.",
+      "operation": {
+        "opId": "OP-EFF-04",
+        "kind": "effect.reconcile",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:do-item", "skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-effects-and-extensions.md#op-eff-04--effectreconcile-v-1",
+      "catches": ["transaction"],
+      "clockMs": 1765900500000,
+      "given": {
+        "reservations": {
+          "55555555555555555555555555555555": {
+            "workId": "w7",
+            "attempt": 1,
+            "hostId": "11111111111111111111111111111111",
+            "invocationId": "66666666666666666666666666666666",
+            "state": "possibly-sent",
+            "target": {
+              "expectedNewHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "effect.reconcile",
+          "v": 1,
+          "id": "settle-wrong-push-head",
+          "payload": {
+            "idempotencyKey": "settle-w7",
+            "reservationId": "55555555555555555555555555555555",
+            "invocationId": "66666666666666666666666666666666",
+            "resolution": "confirmed-applied",
+            "appliedProof": {
+              "kind": "git-push-applied",
+              "observedCommitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "observedAtMs": 1765900500000
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "settle-wrong-push-head",
+          "payload": {
+            "code": "reconciliation-proof-invalid",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "exclusivity.release"]
+      }
+    },
+    {
+      "id": "result-foreign-lease",
+      "title": "A host cannot durably record a proposal against a lease owned by a peer.",
+      "operation": {
+        "opId": "OP-HOST-07",
+        "kind": "work.result",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:do-item", "skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-07--workresult-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "leases": {
+          "33333333333333333333333333333333": {
+            "hostId": "22222222222222222222222222222222",
+            "incarnation": "inc-1",
+            "workId": "w7",
+            "attempt": 1,
+            "expiresAtMs": 1765900560000
+          }
+        },
+        "work": {
+          "w7": {
+            "repo": "sandbox/app",
+            "evidenceRevision": 81,
+            "evaluationGeneration": 12
+          }
+        }
+      },
+      "caller": {
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1",
+        "grantRevision": 11,
+        "recoveryEpoch": 2
+      },
+      "request": {
+        "body": {
+          "kind": "work.result",
+          "v": 1,
+          "id": "result-foreign-lease",
+          "payload": {
+            "idempotencyKey": "propose-w7",
+            "workId": "w7",
+            "attempt": 1,
+            "leaseId": "33333333333333333333333333333333",
+            "resultKind": "proposal",
+            "outcome": "proposed",
+            "evidenceRevision": 81,
+            "completedAtMs": 1765900500000,
+            "patchDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "result-foreign-lease",
+          "payload": {
+            "code": "outside-scope",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "publication"]
+      }
+    },
+    {
+      "id": "stop-service-cannot-stop-drive",
+      "title": "A service principal with work.operate cannot issue a durable human drive stop.",
+      "operation": {
+        "opId": "OP-VIEW-12",
+        "kind": "work.stop",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["skill:operator"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-12--workstop-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "work": {
+          "w7": {
+            "repo": "sandbox/app",
+            "evidenceRevision": 81,
+            "evaluationGeneration": 12
+          }
+        }
+      },
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "service",
+        "grantRevision": 11,
+        "via": "cli"
+      },
+      "request": {
+        "body": {
+          "kind": "work.stop",
+          "v": 1,
+          "id": "stop-service-cannot-stop-drive",
+          "payload": {
+            "scope": "drive",
+            "workId": "w7",
+            "idempotencyKey": "stop-w7",
+            "reason": "owner stop"
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "stop-service-cannot-stop-drive",
+          "payload": {
+            "code": "outside-scope",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "host.feed"]
+      }
+    },
+    {
+      "id": "release-service-cannot-clear-human-stop",
+      "title": "A service principal cannot clear an existing human stop.",
+      "operation": {
+        "opId": "OP-VIEW-11",
+        "kind": "work.release",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["skill:operator"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-11--workrelease-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "work": {
+          "w7": {
+            "repo": "sandbox/app",
+            "evidenceRevision": 81,
+            "evaluationGeneration": 12,
+            "stopReason": "owner stop"
+          }
+        }
+      },
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "service",
+        "grantRevision": 11,
+        "via": "cli"
+      },
+      "request": {
+        "body": {
+          "kind": "work.release",
+          "v": 1,
+          "id": "release-service-cannot-clear-human-stop",
+          "payload": {
+            "workId": "w7",
+            "expectedEvidenceRevision": 81,
+            "idempotencyKey": "resume-w7"
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "release-service-cannot-clear-human-stop",
+          "payload": {
+            "code": "outside-scope",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "host.feed", "launch"]
+      }
+    },
+    {
+      "id": "list-hides-foreign-host-count",
+      "title": "A host filter outside fleet scope reveals neither its work nor a total.",
+      "operation": {
+        "opId": "OP-VIEW-04",
+        "kind": "work.list",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["skill:operator"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-04--worklist-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "work": {
+          "w7": {
+            "repo": "sandbox/app",
+            "evidenceRevision": 81,
+            "evaluationGeneration": 12,
+            "hostId": "22222222222222222222222222222222",
+            "view": {
+              "workId": "w7"
+            }
+          }
+        }
+      },
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "cli"
+      },
+      "request": {
+        "body": {
+          "kind": "work.list",
+          "v": 1,
+          "id": "list-hides-foreign-host-count",
+          "payload": {
+            "limit": 2,
+            "filter": {
+              "hostIds": ["22222222222222222222222222222222"]
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "work.list",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "list-hides-foreign-host-count",
+          "payload": {
+            "items": [],
+            "page": {
+              "limit": 2,
+              "nextCursor": null,
+              "hasMore": false,
+              "watermarkRevision": 0,
+              "totalEstimate": 0
+            },
+            "grantRevision": 11,
+            "grantExpiresAtMs": 1765910000000,
+            "scopeDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "serverTimeMs": 1765900500000
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["upstream.read"]
+      }
+    },
+    {
+      "id": "show-hides-foreign-work",
+      "title": "A work ID in another repository is indistinguishable from an unknown work ID.",
+      "operation": {
+        "opId": "OP-VIEW-05",
+        "kind": "work.show",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["skill:operator"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-05--workshow-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "work": {
+          "w7": {
+            "repo": "sandbox/private",
+            "evidenceRevision": 81,
+            "evaluationGeneration": 12
+          }
+        }
+      },
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "cli"
+      },
+      "request": {
+        "body": {
+          "kind": "work.show",
+          "v": 1,
+          "id": "show-hides-foreign-work",
+          "payload": {
+            "workId": "w7"
+          }
+        }
+      },
+      "expect": {
+        "status": 404,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "show-hides-foreign-work",
+          "payload": {
+            "code": "not-found",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["upstream.read"]
+      }
+    }
+  ]
+}

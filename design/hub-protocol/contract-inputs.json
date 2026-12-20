@@ -1,7 +1,7 @@
 {
   "$comment": "The contract input set: the reconciled inputs the shared contracts are generated from, with the decisions recorded beside them. Edit the decisions; `bun tools/design/verify-hub-freeze.ts --write` derives the digests, regressions, aggregate digest and version.",
-  "version": 20,
-  "aggregateDigest": "bed983a2369b15c0baeae99a7b5590ac0f2779fbf6986e94b0075ee230c882ed",
+  "version": 23,
+  "aggregateDigest": "8ca57d4bcb83b8199395fb290067d4a4e32fba16f5eeb444a8527b3e5c23f21a",
   "inputs": [
     {
       "path": "design/hub-parity/cases",
@@ -31,12 +31,12 @@
     {
       "path": "design/hub-protocol/catalog-host-and-worker.md",
       "role": "catalog",
-      "sha256": "24818a6e01b99282a35243fed7e1c55db43cc1431589a96882d91ea7a9727c65"
+      "sha256": "9c487057f10ee31a92ebe2db9cbae6253066ac6d3dc94ed7d0952b0af56f413a"
     },
     {
       "path": "design/hub-protocol/catalog-identity-and-sources.md",
       "role": "catalog",
-      "sha256": "7b63082ce3b0cdc2190a8305fb0d7d12afaa4014e2bd556dcff06ab014545a92"
+      "sha256": "d1a1cc01c804ddbbaeb6364ce3495079f3d25306a02455be5698e2b4c740ed6c"
     },
     {
       "path": "design/hub-protocol/catalog.md",
@@ -46,17 +46,17 @@
     {
       "path": "design/hub-protocol/dashboard-ux-inputs.md",
       "role": "dashboard handoff",
-      "sha256": "d3d6c1e830d23abe31d0ca55afc34427da3fb169d84abc892c6d54d28d7fb587"
+      "sha256": "18f4fd89b88cf85f83729b63a10ba8c875c76ea0cfe6663188df79a48175ebdf"
     },
     {
       "path": "design/hub-protocol/fixtures",
       "role": "examples",
-      "sha256": "ed7807eb6ea344a9bcfb83ae1ff2a9f9c3908367e3d3fdd6da8a7311d090d107"
+      "sha256": "be5ea46d090f4adef3b2cebcf612fc5b2ff9ba31bdc3497553505f3321b10899"
     },
     {
       "path": "design/hub-protocol/ordering-and-recovery.md",
       "role": "recovery and admission rules",
-      "sha256": "14b08a153746dbd409dd27bd6db0f9c76066d68d98736606c7482629e5b1f5c1"
+      "sha256": "9c8e20b7ffee76f8f1f2e881cce8263829cae2e91e6f4b431076ee9b557f8fd3"
     },
     {
       "path": "design/hub-protocol/page-admission-cases.json",
@@ -66,7 +66,7 @@
     {
       "path": "design/hub-protocol/schemas",
       "role": "schemas and operation registry",
-      "sha256": "c6aacbd7b7b359f0cc4e7a1f902373ac8e11519c3beb952c3e00369218bd90c7"
+      "sha256": "d626c415312c99efefa5df00772dee6a83f8ff390bc90cca537b17d7575d3d7a"
     },
     {
       "path": "design/hub-protocol/traces.md",

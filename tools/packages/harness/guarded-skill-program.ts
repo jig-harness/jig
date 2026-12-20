@@ -2,27 +2,44 @@
 // (`OP-ID-11`) reading the strict fake GitHub in place of the public one. The
 // checkout is proven unmanaged first, as at the launch of a run; with
 // `JIG_TEST_BECOMES_MANAGED` set it is managed from then on, before the script
-// does anything.
-import { Defect } from "../../../plugin/shared/outcome.ts";
+// does anything; with `JIG_TEST_MANAGED_AFTER` it lets that many publications
+// through first; with `JIG_TEST_MANAGES_WHEN_FILE` naming a path it becomes
+// managed from the first proof made after that file exists, so a fixture can
+// change authority while a process runs. A script the script starts runs
+// through this program too (`JIG_TEST_SKILL_PROGRAM`).
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import { unmanagedGuard } from "../../../packages/harness/src/local/publication.ts";
+import { Defect } from "../../../plugin/shared/outcome.ts";
+import { guardPublications } from "../../../plugin/shared/outbound/publication.ts";
 import {
   runScript,
   scriptCall,
 } from "../../../packages/harness/src/skills/run.ts";
-import { guardPublications } from "../../../plugin/shared/outbound/publication.ts";
 import { seed } from "../source-bindings/github-registry.ts";
 import { Estate, records, UNMANAGED } from "./github-estate.ts";
 
+process.env.JIG_TEST_SKILL_PROGRAM = import.meta.path;
+
 const estate = new Estate();
 estate.repository("widgets", 1002);
-estate.nodes = [
-  { __typename: "Issue", repository: { nameWithOwner: "acme/app" } },
-];
+estate.nodes = (ids) =>
+  ids.map(() => ({
+    __typename: "Issue",
+    repository: { nameWithOwner: "acme/app" },
+  }));
 const trees = await records(UNMANAGED, { authorityGeneration: 2 });
 const registry = estate.registry(trees.slice(0, 2));
 const home = process.env.HOME ?? "";
+const managesWhen = process.env.JIG_TEST_MANAGES_WHEN_FILE ?? "";
+let launched = false;
+let managed = false;
+const becomeManaged = (): void => {
+  if (managed) return;
+  managed = true;
+  seed(registry, trees.slice(2), registry.refs.get("refs/heads/main") ?? null);
+};
 const guard = unmanagedGuard(
   {
     place: {
@@ -37,10 +54,14 @@ const guard = unmanagedGuard(
         record: { programs: { git: unshimmedGit() ?? "git" } },
       } as never,
     }),
-    admission: () => ({
-      ok: true,
-      value: { github: estate.github(), registries: [] },
-    }),
+    admission: () => {
+      if (launched && managesWhen !== "" && existsSync(managesWhen))
+        becomeManaged();
+      return {
+        ok: true,
+        value: { github: estate.github(), registries: [] },
+      };
+    },
   },
   (line) => console.error(line),
 );
@@ -50,11 +71,33 @@ const launch = await guard({
   repositories: ["acme/app"],
   nodes: [],
 });
-if (launch !== null) throw new Defect("the fixture is not unmanaged at launch");
-if (process.env.JIG_TEST_BECOMES_MANAGED !== undefined)
-  seed(registry, trees.slice(2), registry.refs.get("refs/heads/main") ?? null);
+if (launch !== null)
+  throw new Defect(`the fixture is not unmanaged at launch: ${launch.reason}`);
+launched = true;
+if (process.env.JIG_TEST_BECOMES_MANAGED !== undefined) becomeManaged();
 
-guardPublications(guard);
-const call = await scriptCall(process.argv.slice(2));
+// `skill` is the harness's own command word, as a script's child names it.
+const command = process.argv.slice(process.argv[2] === "skill" ? 3 : 2);
+if (command[0] === "--cwd") {
+  const [, cwd] = command.splice(0, 2);
+  if (cwd === undefined) throw new Defect("--cwd requires a directory");
+  process.chdir(cwd);
+}
+const { JIG_TEST_MANAGED_AFTER: after } = process.env;
+let asked = 0;
+
+guardPublications((publication) => {
+  if (after !== undefined && asked === Number(after)) becomeManaged();
+  asked += 1;
+  // The fake GitHub has one owner, so a report about Jig itself is proven as
+  // one to its repository.
+  return guard({
+    ...publication,
+    repositories: publication.repositories.map((name) =>
+      name === "jig-harness/jig" ? "acme/app" : name,
+    ),
+  });
+});
+const call = await scriptCall(command);
 if (!call.ok) throw new Defect(call.reason);
 process.exitCode = await runScript(call.value);

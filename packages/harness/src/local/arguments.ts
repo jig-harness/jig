@@ -122,13 +122,19 @@ function pullTarget(
 
 /** The repositories free text names, and the item a number on its own is. */
 function itemTargets(
+  workflow: WorkflowName,
   args: readonly string[],
   own: readonly Remote[],
   hosts: readonly string[],
 ): Outcome<Named> {
   const named = argumentTargets(args, hosts, [GITHUB]);
   if (!named.ok) return named;
-  const numbers = args.flatMap((argument) => NUMBER.exec(argument)?.[1] ?? []);
+  const { counts = [] }: Workflow = WORKFLOWS[workflow];
+  const numbers = args.flatMap((argument, at) =>
+    counts.includes(args[at - 1] ?? "")
+      ? []
+      : (NUMBER.exec(argument)?.[1] ?? []),
+  );
   if (numbers.length === 0) return ok({ args, targets: named.value });
   const repository = checkoutRepository(own);
   return repository.ok
@@ -200,7 +206,7 @@ export function namedBy(
     case "pull":
       return pullTarget(workflow, args, own);
     case "item":
-      return itemTargets(args, own, hosts);
+      return itemTargets(workflow, args, own, hosts);
     case "checkout":
       return checkoutArguments(args, own, hosts);
   }

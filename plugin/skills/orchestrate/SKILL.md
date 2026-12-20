@@ -68,11 +68,16 @@ here-string piped in, after `$OutputEncoding = [Text.UTF8Encoding]::new()` so
 the text arrives as UTF-8):
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/notebook.ts" open "<topic>"
-bun "${CLAUDE_SKILL_DIR}/scripts/notebook.ts" state "<topic>"
-bun "${CLAUDE_SKILL_DIR}/scripts/notebook.ts" journal "<topic>"
-bun "${CLAUDE_SKILL_DIR}/scripts/notebook.ts" list
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill orchestrate notebook open "<topic>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill orchestrate notebook state "<topic>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill orchestrate notebook journal "<topic>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill orchestrate notebook list
 ```
+
+A `skill …` command runs in the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
+exit `4` with a message from the launcher means that the harness is not
+installed or not verified, and nothing ran: report it, with the remedy it names.
 
 `open` creates a new topic's folder and prints the folder, the resume prompt
 for each agent tool, the journal's days and `state.md`. `state` replaces
@@ -159,7 +164,7 @@ started. Read the identity through the shared configuration reader; never
 invent an identity or start command:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config dispatch.identity --json
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config dispatch.identity --json
 ```
 
 `${CLAUDE_SKILL_DIR}` means the directory holding this file. Claude Code

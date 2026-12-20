@@ -1,0 +1,217 @@
+{
+  "given": {
+    "viewers": {
+      "v1": {
+        "grantRevision": 11,
+        "grantExpiresAtMs": 1765910000000,
+        "read": ["sandbox/app"],
+        "operate": ["sandbox/app"],
+        "fleet": ["11111111111111111111111111111111"],
+        "scopeDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "retry-replay-returns-original-receipt",
+      "title": "An exact retry replay returns the original receipt even after the evidence changes.",
+      "operation": {
+        "opId": "OP-VIEW-09",
+        "kind": "work.retry",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["skill:operator"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-09--workretry-v-1",
+      "catches": ["refusal"],
+      "clockMs": 1765900500000,
+      "given": {
+        "work": {
+          "w7": {
+            "repo": "sandbox/app",
+            "evidenceRevision": 81,
+            "evaluationGeneration": 12
+          }
+        },
+        "requests": {
+          "retry-w7": {
+            "requestId": "request-retry-1",
+            "requestRevision": 1,
+            "recordedAtMs": 1765900499000,
+            "request": {
+              "workId": "w7",
+              "expectedEvidenceRevision": 80,
+              "idempotencyKey": "retry-w7"
+            },
+            "viewerId": "v1"
+          }
+        }
+      },
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "cli"
+      },
+      "request": {
+        "body": {
+          "kind": "work.retry",
+          "v": 1,
+          "id": "retry-replay-returns-original-receipt",
+          "payload": {
+            "workId": "w7",
+            "expectedEvidenceRevision": 80,
+            "idempotencyKey": "retry-w7"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "request.recorded",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "retry-replay-returns-original-receipt",
+          "payload": {
+            "requestId": "request-retry-1",
+            "requestRevision": 1,
+            "recordedAtMs": 1765900499000,
+            "state": "recorded",
+            "grantRevision": 11,
+            "grantExpiresAtMs": 1765910000000,
+            "serverTimeMs": 1765900500000
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "launch"]
+      }
+    },
+    {
+      "id": "request-show-loses-repo-access",
+      "title": "A former caller who lost repository read access cannot see an old receipt.",
+      "operation": {
+        "opId": "OP-VIEW-13",
+        "kind": "request.show",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["skill:operator"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-13--requestshow-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "requests": {
+          "retry-w7": {
+            "requestId": "request-retry-1",
+            "requestRevision": 1,
+            "recordedAtMs": 1765900499000,
+            "repo": "sandbox/private",
+            "viewerId": "v1"
+          }
+        }
+      },
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "cli"
+      },
+      "request": {
+        "body": {
+          "kind": "request.show",
+          "v": 1,
+          "id": "request-show-loses-repo-access",
+          "payload": {
+            "requestId": "request-retry-1"
+          }
+        }
+      },
+      "expect": {
+        "status": 404,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "request-show-loses-repo-access",
+          "payload": {
+            "code": "not-found",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": []
+      }
+    },
+    {
+      "id": "capacity-hides-hosts-outside-fleet",
+      "title": "Fleet access without visible hosts does not disclose peer host existence.",
+      "operation": {
+        "opId": "OP-VIEW-15",
+        "kind": "host.capacity",
+        "version": 1,
+        "audience": "feed"
+      },
+      "workflows": ["cli:dispatch capacity"],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-15--hostcapacity-v-1",
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {
+        "fleet": {
+          "22222222222222222222222222222222": {
+            "hostId": "22222222222222222222222222222222"
+          }
+        }
+      },
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "cli"
+      },
+      "request": {
+        "body": {
+          "kind": "host.capacity",
+          "v": 1,
+          "id": "capacity-hides-hosts-outside-fleet",
+          "payload": {}
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "host.capacity",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "capacity-hides-hosts-outside-fleet",
+          "payload": {
+            "items": [],
+            "page": {
+              "limit": 50,
+              "nextCursor": null,
+              "hasMore": false,
+              "watermarkRevision": 0,
+              "totalEstimate": 0
+            },
+            "grantRevision": 11,
+            "grantExpiresAtMs": 1765910000000,
+            "scopeDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "serverTimeMs": 1765900500000
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": []
+      }
+    }
+  ]
+}

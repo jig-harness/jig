@@ -69,7 +69,7 @@ Contents: [the file](#the-file) ·
   prints every field set in any layer, its value and the file or variable
   that set it (`jig-config.ts review` narrows it to one section, `--json`
   for a script);
-  `bun <plugin>/skills/audit/scripts/config-fit.ts` checks the repository's
+  `bun <plugin>/runtime/standalone-harness.ts -- skill audit config-fit` checks the repository's
   file against the plugin's machine-readable
   [schema](skills/audit/config-schema.yaml) and against the repository:
   unknown, refused, deprecated and mistyped fields, commands and paths that do
@@ -1500,7 +1500,7 @@ closing an epic requires an accepting acceptance verdict or a recorded waiver.
 The team key comes from `issue_tracker.team` and the change-area catalog from
 `drive.change_areas_catalog`. The signal lifecycle and what a diagnosis
 comment looks like are described in the header of
-`skills/drive-pr/scripts/fleet-health.ts`.
+`harness:skills/drive-pr/fleet-health.ts`.
 
 ## `verify`
 

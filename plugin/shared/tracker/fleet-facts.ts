@@ -1,5 +1,5 @@
 /**
- * The data shapes the fleet metrics read (`../../drive-pr/scripts/lib/fleet-health.ts`
+ * The data shapes the fleet metrics read (`harness:skills/drive-pr/lib/fleet-health.ts`
  * and the projections under it): windows, issues with their parent chains,
  * epic activity, debt-ledger issues and labelled epic states.
  */

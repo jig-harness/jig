@@ -25,7 +25,7 @@
 # leave it out and say so with the numbers. A rule is measured the same
 # way over the threads that name it; a rule whose threads do not name it
 # cannot be measured on this record and stays comment-only.
-# plugin/skills/drive-pr/scripts/loop-metrics.ts --json totals outcomes over
+# packages/harness/src/skills/drive-pr/loop-metrics.ts --json totals outcomes over
 # all reviewers together, so it cannot give one reviewer's count. The person
 # who proposes the promotion measures it and records the numbers in that pull
 # request; making a reviewer blocking is a person's decision.
@@ -55,7 +55,7 @@ exclude_pathspecs:
 high_risk_path_patterns:
   - source: '^plugin/\.claude-plugin/'
   - source: '^plugin/\.codex-plugin/'
-  - source: '^plugin/skills/audit/scripts/'
+  - source: '^packages/harness/src/skills/audit/'
   - source: '^plugin/skills/audit/config-schema\.yaml$'
   - source: '^plugin/skills/audit/references/methodology\.md$'
   - source: '^plugin/skills/audit/references/survey-prompts/'

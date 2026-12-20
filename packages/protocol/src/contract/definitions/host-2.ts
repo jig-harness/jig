@@ -479,6 +479,7 @@ export const hostPart2 = {
       patchDigest: Type.Optional(
         Type.Ref("common.schema.json#/$defs/sha256Digest"),
       ),
+      approvalId: Type.Optional(Type.String({ pattern: "^[a-f0-9]{24}$" })),
       artifactDigests: Type.Optional(
         Type.Array(Type.Ref("#/$defs/workResultArtifactDigest"), {
           maxItems: 32,

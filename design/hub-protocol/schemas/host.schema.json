@@ -2703,6 +2703,10 @@
         "patchDigest": {
           "$ref": "common.schema.json#/$defs/sha256Digest"
         },
+        "approvalId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{24}$"
+        },
         "artifactDigests": {
           "type": "array",
           "maxItems": 32,

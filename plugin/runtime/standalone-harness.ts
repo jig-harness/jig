@@ -100,6 +100,26 @@ export interface LaunchPlace {
   handshakeMs?: number;
 }
 
+/** Bind skill scripts to the verified plugin when the launcher can identify it. */
+function bindSkillPlugin(
+  args: readonly string[],
+  root: string | undefined,
+  env: NodeJS.ProcessEnv,
+): Outcome<undefined, "version-incompatible"> {
+  if (args[0] !== "skill") return ok(undefined);
+  if (root !== undefined) {
+    env[SKILL_PLUGIN_ROOT] = root;
+    return ok(undefined);
+  }
+  const skill = args[1] === "--cwd" ? args[3] : args[1];
+  return skill === "audit"
+    ? failed(
+        "version-incompatible",
+        "install the harness for this plugin before running its audit",
+      )
+    : ok(undefined);
+}
+
 /** Checks the harness, asks it to confirm itself and runs it: its exit code, or why it was not run. */
 export async function launch(
   request: LaunchRequest,
@@ -122,8 +142,8 @@ export async function launch(
   }
   const harness = verifyHarness(named, required, place.env, place.cwd);
   if (!harness.ok) return harness;
-  if (args[0] === "skill" && harness.value.pluginRoot !== undefined)
-    session.env[SKILL_PLUGIN_ROOT] = harness.value.pluginRoot;
+  const plugin = bindSkillPlugin(args, harness.value.pluginRoot, session.env);
+  if (!plugin.ok) return plugin;
   const ready = await handshake(harness.value, session);
   return ready.ok ? invoke(harness.value, args, session) : ready;
 }

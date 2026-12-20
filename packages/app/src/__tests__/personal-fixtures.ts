@@ -299,6 +299,8 @@ export async function writesFixture(page: Partial<PageConditions> = {}) {
     authority: hello,
     view,
     phase: "live",
+    confirmedAtMs: NOW,
+    current: true,
     problem: undefined,
     diagnostic: undefined,
     dataVersion: 1,

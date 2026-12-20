@@ -5,7 +5,7 @@ set of reviewed inputs. Tests produced by the same generator would share
 its mistakes: if the generator gets a field's type or a refusal wrong, a
 test derived from it expects the same wrong answer and passes. These
 cases are written by hand instead, from the protocol and workflow
-documents, before any handler exists. Each one says what a caller sends,
+documents, before consulting the corresponding handler. Each one says what a caller sends,
 what the hub must answer, how its state must change and which effects
 must not happen, so a handler that answers wrongly, changes the wrong
 state or starts something it should not fails its case.
@@ -28,9 +28,9 @@ from, beneath the case's own records.
 | `workflows` | The [inventoried workflows](../hub-parity/workflows.json) that rely on it, as listed for the operation in the [operation-to-workflow mapping](operation-workflows.json). |
 | `source` | The document and heading the expectation was written from. |
 | `given`, `clockMs` | The hub's state before the request, as tables of records, and the controlled clock. |
-| `caller`, `request` | Who sends it (the authenticated identity) and the message, with a route only when the registry lists none. |
+| `caller`, `request` | Who sends it and the message. A route selects a suboperation or names a retired endpoint. Webhook calls carry the native body and assume the authentication layer has supplied its verification result. |
 | `expect.status`, `expect.reply` | The answer: every field, its value and its type. A value the hub chooses is matched by `{ "$type": … }` or `{ "$pattern": … }`; adding `"$as": "<name>"` requires every value matched under that name to be the same, so a reply and the record it describes carry one identifier. |
-| `expect.state` | Every record the request changes, as `table/key` and the record afterwards. Any other change fails. |
+| `expect.state` | Every record the request changes, as `table/key` and the record afterwards. Any other change fails. A stored hex digest can be matched against the SHA-256 of an earlier bound string using `{ "$sha256Of": "name" }`. |
 | `expect.effects`, `expect.forbidden` | The effects in order (recovery-log appends, feed events), and the effect kinds that must never happen. |
 | `catches` | The deliberate faults this case must catch. |
 
@@ -61,7 +61,10 @@ subject. Each change is one rule broken in one place:
 | `grant` | Authorize on any enabled grant, whatever its revision or scope (the stale-launch race in [how to replay a failure](../hub-verification.md#how-to-replay-a-failure)). | Claims, consumes and holds under a superseded grant or outside the caller's scope. |
 | `field-type` | Write integer counters in replies as decimal strings. | Every reply that carries a counter. |
 | `refusal` | Skip the replay guard. | A second consume of one reservation, a reused key, a repeated claim or hold. |
-| `transaction` | Apply a decision's writes before its last check and keep them when that check refuses. | Every refusal on a stale evidence revision. |
+| `transaction` | Apply a decision's writes before its last check and keep them when that check refuses. | Refused writes on stale evidence, a missing scan page or an already consumed reservation. |
+| `protocol` | Ignore the viewer's offered protocol versions. | A hello without a supported version. |
+| `cursor` | Permit a host checkpoint to rewind or send the commit cursor in a partial viewer batch. | A delayed acknowledgment and an intermediate batch part. |
+| `exclusivity` | Release the reservation's lock on escalation. | An uncertain write after lease expiry. |
 
 The verifier runs every case against the subject with each fault switched
 on, fails when a case that names the fault still meets its expectation
@@ -70,12 +73,10 @@ fault is named by no case.
 
 ## The subject
 
-No hub handler exists yet, so a small
-[stand-in subject](../../tools/design/hub-contract/stand-in.ts) answers the
-routes the cases call, following the catalog's rules, and carries the
-fault switches. It shows the cases catch each fault before anything is
-built. The stand-in's handlers (epoch, claim, consume and hold) are
-mounted through the [test-only route skeleton](../hub-controllers/README.md),
+A [stand-in subject](../../tools/design/hub-contract/stand-in.ts) answers
+from the catalog's rules and carries the fault switches. Its handlers,
+including the [cutover decisions](../../tools/design/hub-contract/cutover-subject.ts),
+are mounted through the [test-only route skeleton](../hub-controllers/README.md),
 which is the subject: a route the registry does not list, such as a retired
 legacy route, answers `not-found` because nothing is registered there. For
 the cases the skeleton routes by the registry and checks that a reply's kind
@@ -91,6 +92,12 @@ judge stay unchanged.
 bun tools/design/verify-hub-contract-cases.ts
 bun test tools/design/verify-hub-contract-cases.test.ts
 ```
+
+Owner duty cases poll `host.feed` and name the duty signature in their
+operation. The verifier checks the request and batch against the feed schema
+and requires the expected batch to contain the named duty. The maintenance
+case checks all five maintenance deliveries in the schema. Each case checks
+which offers actually reach the host.
 
 The command checks each case's mapping (operation, version, audience,
 workflows against the [operation-to-workflow mapping](operation-workflows.json)

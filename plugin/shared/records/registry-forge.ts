@@ -24,7 +24,7 @@ const MERGE_READY_KEY = /^merge-ready:[0-9a-f]{7,64}$/;
 /** A sent answer's key: the parked item it answers, on the pull request its comment is on. */
 const ANSWER_KEY = /^answer:\S+$/;
 
-const DRIVE = "skills/drive-pr/scripts/";
+const DRIVE = "harness:skills/drive-pr/";
 const STATE = `${DRIVE}lib/state/`;
 const RRC = "harness:skills/resolve-review-comments/";
 const REFLECT = "harness:skills/reflect/";
@@ -230,7 +230,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "plan-epic-move-record",
     medium: "tracker",
-    owner: "skills/plan-epic/scripts/lib/move.ts",
+    owner: "harness:skills/plan-epic/lib/move.ts",
     at: "marked comments on an epic, naming the child that is leaving it",
     markers: ["plan-epic:move"],
     version: 0,
@@ -328,7 +328,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "issue-fields-sweep",
     medium: "tracker",
-    owner: "skills/file-issue/scripts/lib/sweep.ts",
+    owner: "harness:skills/file-issue/lib/sweep.ts",
     at: "a comment on an issue the weekly sweep found incomplete, naming what it lacks",
     markers: ["jig:issue-fields"],
     version: 0,

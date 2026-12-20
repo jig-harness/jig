@@ -14,8 +14,8 @@
   "bundledSources": [
     "plugin/.claude-plugin",
     "plugin/shared",
-    "plugin/skills/adr/scripts",
-    "plugin/skills/drive-pr/scripts"
+    "plugin/skills/audit",
+    "plugin/skills/red-team/references"
   ],
   "scripts": {
     "typecheck": "bun ../../tools/packages/task.ts typecheck",

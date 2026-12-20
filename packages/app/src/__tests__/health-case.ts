@@ -99,6 +99,8 @@ export function setup(
       inbox: new Map(),
     },
     phase: "live",
+    confirmedAtMs: NOW,
+    current: true,
     problem: undefined,
     diagnostic: undefined,
     dataVersion: 1,

@@ -16,13 +16,21 @@ const quoted = (argument: string) =>
     .replaceAll("%", "%%")
     .replaceAll("$", "$$$$")}"`;
 
-export const hostUnit = (command: readonly string[]): string => `[Unit]
+/** A path as `EnvironmentFile=` reads it, which takes no quotes. */
+const bare = (path: string) => path.replaceAll("%", "%%");
+
+/** `signInFile` holds the agent's sign-in as `NAME=value`. */
+export const hostUnit = (
+  command: readonly string[],
+  signInFile: string,
+): string => `[Unit]
 Description=Jig dispatcher
 Wants=network-online.target
 After=network-online.target
 
 [Service]
 Environment=${IN_UNIT}=1
+EnvironmentFile=-${bare(signInFile)}
 ExecStart=${command.map(quoted).join(" ")}
 # The dispatcher is asked to end and ends its agent in order. Everything that
 # is left in the unit after it, or after the time below, is killed.
