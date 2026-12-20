@@ -62,6 +62,15 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   The harness is the one package whose bundle may import `node:child_process`
   at all, because it starts the agent tools
   ([how the check allows it](../tools/packages/README.md#the-install-test)).
+- Relay sends a person's answer or assignment from the browser straight to
+  GitHub ([ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)).
+  `app/src/github.ts` is its only door there, and `relay.html`'s content
+  security policy allows no other outside address. Serve the page over HTTPS,
+  or from loopback on a desktop, or it sends nothing. Send it with
+  `Content-Security-Policy: frame-ancestors 'none'`: a page cannot forbid its
+  own framing, and another site could otherwise lay it under a click. The app
+  writes the answer record itself, since a package cannot import `plugin/`;
+  `tools/packages/relay-answer-record.test.ts` keeps it equal to the plugin's.
 - The dispatcher's `src/handlers/route-work-order.ts` and
   `src/handlers/admit-antigravity-workload.ts` are pure handlers. Their proof
   mappings are the obligations `dispatcher.route-work-order` and
