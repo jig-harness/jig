@@ -496,6 +496,19 @@ describe("findings", () => {
     }
   });
 
+  test("an owner in the harness is a file of a local skill's scripts", () => {
+    const dir = scratch({
+      "plugin/a.ts": "",
+      "packages/harness/src/main.ts": "",
+      "packages/harness/src/skills/do-item/a.ts": "",
+    });
+    const faults = (owner: string) =>
+      findings(dir, [], [{ ...kind, markers: [], owner }], []);
+    expect(faults("harness:do-item/a.ts")).toEqual([]);
+    for (const owner of ["harness:../main.ts", "harness:do-item/gone.ts"])
+      expect(faults(owner)).toHaveLength(1);
+  });
+
   test("a registry entry the code no longer names, and an owner that is gone", () => {
     const found = findings(
       dir,

@@ -88,7 +88,7 @@ here reaches every repository at once.
   reuse per-tick results before sending, and states its measured single-request cost in the pull request.
 - **Skills call each other by sibling path** (`../<skill>/scripts/…`), never
   through a path in the consumer repository. The scripts of `do-item` and
-  `followup` are in `packages/harness/src/skills/`: start them with
+  `followup` run in the standalone harness: start them with
   `runtime/standalone-harness.ts` or `skillArgv` (`shared/skill-program.ts`).
 - **A runtime-specific capability names its fallback**
   ([M0](../modules/M0-instruction-architecture/README.md#invariant)).

@@ -372,9 +372,14 @@ function nameNamed(
   );
 }
 
+/** How the registry writes an owner in the harness, since `plugin/` names no workspace package. */
+const IN_HARNESS = "harness:";
+
 /** The repository path of a kind's owner, which the registry writes from `plugin/` unless it is a harness script. */
 const ownerPath = (owner: string): string =>
-  owner.startsWith(SKILL_SCRIPTS) ? owner : `plugin/${owner}`;
+  owner.startsWith(IN_HARNESS)
+    ? `${SKILL_SCRIPTS}${owner.slice(IN_HARNESS.length)}`
+    : `plugin/${owner}`;
 
 /** A regular owning file, with lexical and real paths contained in its place. */
 function ownerFault(root: string, owner: string): string | null {
@@ -391,7 +396,7 @@ function ownerFault(root: string, owner: string): string | null {
     const path = ownerPath(owner);
     const place = resolve(
       root,
-      path.startsWith(SKILL_SCRIPTS) ? SKILL_SCRIPTS : "plugin",
+      owner.startsWith(IN_HARNESS) ? SKILL_SCRIPTS : "plugin",
     );
     const file = resolve(root, path);
     return inside(place, file) &&

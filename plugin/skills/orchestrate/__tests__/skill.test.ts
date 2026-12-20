@@ -239,10 +239,17 @@ describe("orchestrate's contract", () => {
     const argv = (line.match(/"[^"]*"|\S+/g) ?? []).map((word) =>
       word.replaceAll('"', ""),
     );
-    expect(argv.slice(0, 3).join(" "), line).toMatch(
-      /^bun \$\{CLAUDE_SKILL_DIR\}\/\.\.\/do-item\/scripts\/tracker\.ts start$/,
+    const start = argv.indexOf("skill");
+    expect(argv[start - 1], line).toBe(
+      "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts",
     );
-    const parsed = await readArguments(argv.slice(3), async () => "");
+    expect(argv.slice(start, start + 4)).toEqual([
+      "skill",
+      "do-item",
+      "tracker",
+      "start",
+    ]);
+    const parsed = await readArguments(argv.slice(start + 4), async () => "");
     expect(parsed.supplied).toEqual(["<KEY>", "<KEY>"]);
   });
 });
