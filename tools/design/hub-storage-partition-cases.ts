@@ -8,6 +8,7 @@ import {
   type HostedRecoveryLog,
   type RecoveryCoordinatorPort,
 } from "../../packages/hub/src/recovery-log/port.ts";
+import { compareBytes } from "../../packages/hub/src/storage/connection.ts";
 import * as storage from "../../packages/hub/src/storage/index.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
 import {
@@ -80,12 +81,14 @@ export async function expectPartitions(
   store: PartitionLog,
   extra: readonly string[],
 ) {
-  const expected = [...bootstrap, ...extra].sort();
+  const expected = [...bootstrap, ...extra].sort(compareBytes);
   const local = rows(config.databasePath, "SELECT p FROM partition_head");
-  expect((local as { p: string }[]).map(({ p }) => p).sort()).toEqual(expected);
+  expect(
+    (local as { p: string }[]).map(({ p }) => p).sort(compareBytes),
+  ).toEqual(expected);
   const anchored = await store.log.readPartitions(await fence(store));
   if (!anchored.ok) assert.fail(anchored.code);
-  expect([...anchored.value].sort()).toEqual(expected);
+  expect([...anchored.value].sort(compareBytes)).toEqual(expected);
 }
 
 async function decide(hub: storage.RecoveredHubStorage) {
