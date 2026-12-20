@@ -365,7 +365,7 @@ export function pickupOperations(
         );
         if (gone)
           tx.run(sql`UPDATE work_order SET eligibility=CASE WHEN json_type(eligibility,'$.dispatchBaseRefusal') IS NULL
-            THEN '{}' ELSE json_object('dispatchBaseRefusal',json_extract(eligibility,'$.dispatchBaseRefusal')) END
+            THEN '{}' ELSE '' || json_object('dispatchBaseRefusal',json_extract(eligibility,'$.dispatchBaseRefusal')) END
             WHERE ${dropped}`);
         return moved || gone ? changed : unchanged;
       });

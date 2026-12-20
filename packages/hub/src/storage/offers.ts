@@ -260,7 +260,8 @@ function decide(tx: Queries, terms: OfferTerms, nowMs: number): Decision {
     tx.run(sql`UPDATE work_order SET eligibility=${canonicalJson(record)}
       WHERE p='work' AND work_id=${workId}`);
   } else {
-    tx.run(sql`UPDATE work_order SET eligibility=json_remove(eligibility,'$.dispatchBaseRefusal','$.baseRefusal')
+    // The prefix makes the value text again, which is all a row may hold.
+    tx.run(sql`UPDATE work_order SET eligibility='' || json_remove(eligibility,'$.dispatchBaseRefusal','$.baseRefusal')
       WHERE p='work' AND work_id=${workId} AND (json_type(eligibility,'$.dispatchBaseRefusal') IS NOT NULL
         OR json_type(eligibility,'$.baseRefusal') IS NOT NULL)`);
   }

@@ -89,9 +89,11 @@ function check(conclusion = "SUCCESS", databaseId = 12) {
 
 function answer(
   pullRequest: ReturnType<typeof pull> | null,
-  configuredPolicy = policy,
+  configuredPolicy: string | null = policy,
+  errors?: readonly object[],
 ): Response {
   return Response.json({
+    ...(errors ? { errors } : {}),
     data: {
       repository: {
         databaseId: Number(repository.repositoryId),
@@ -102,14 +104,17 @@ function answer(
           baseRef: pullRequest.baseRef && {
             target: {
               oid: pullRequest.baseRef.target.oid,
-              file: {
-                object: {
-                  __typename: "Blob",
-                  oid: "c".repeat(40),
-                  text: configuredPolicy,
-                  isTruncated: false,
-                },
-              },
+              file:
+                configuredPolicy === null
+                  ? null
+                  : {
+                      object: {
+                        __typename: "Blob",
+                        oid: "c".repeat(40),
+                        text: configuredPolicy,
+                        isTruncated: false,
+                      },
+                    },
             },
           },
         },
@@ -296,6 +301,22 @@ test.skipIf(!postgresAddress)(
       mergeTarget: { headSha: NEXT_HEAD },
       ciStatus: "queued",
     });
+  },
+);
+
+test.skipIf(!postgresAddress)(
+  "a base branch without a policy file is read whole",
+  async () => {
+    await using run = await setup();
+    const path = ["repository", "pullRequest", "baseRef", "target", "file"];
+    const unanswered = (type: string) => () =>
+      answer(pull(), null, [{ type, path }]);
+    // GitHub reports a path that the commit does not hold as an error.
+    run.setReply(unanswered("NOT_FOUND"));
+    await establishReady(run);
+    run.setReply(unanswered("FORBIDDEN"));
+    await run.read();
+    expect(run.row()?.mergeReadiness).not.toBe("ready");
   },
 );
 

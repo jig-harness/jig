@@ -340,6 +340,28 @@ test("a listing preserves an hour-old attempt until its pickup label is withdraw
   expect((await feed.poll(null)).events).toEqual([]);
 });
 
+test("an issue refused for its base is offered once the base can be read", async () => {
+  await using offers = await openOffers();
+  const { reads, hub, dispatch } = offers;
+  await offers.join();
+  const kept = () =>
+    hub.hub.workItem(WORK_ID, [String(REPO_ID)])?.order?.baseRefusal;
+  reads.answer("JigBase", () => baseAnswer(null));
+  await expect(dispatch()).rejects.toMatchObject({ code: "source-unread" });
+  expect(kept()).toContain("managed base branch");
+
+  // The evaluator says the same of a labelled issue, and then no more.
+  await listPickup(offers, [PICKUP_LABEL], "2026-12-16T13:00:00Z");
+  await evaluate(offers);
+  await listPickup(offers, [], "2026-12-16T14:00:00Z");
+  await evaluate(offers);
+  expect(kept()).toContain("managed base branch");
+
+  reads.answer("JigBase", () => baseAnswer());
+  expect(await dispatch()).toMatchObject({ baseBranch: "main" });
+  expect(kept()).toBeUndefined();
+});
+
 test("completed work and exhausted work are not offered again", async () => {
   for (const [outcome, code] of [
     ["completed", "work-completed"],

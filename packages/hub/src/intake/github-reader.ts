@@ -109,6 +109,9 @@ interface Sought {
   readonly value: string | number;
 }
 
+/** Where a pull's answer holds the policy file of its base commit. */
+const POLICY_FILE = ["repository", "pullRequest", "baseRef", "target", "file"];
+
 /**
  * Find one item. Only an answer that shows the expected repository and says
  * that the item does not exist makes it absent. Any other error on the way to
@@ -121,7 +124,11 @@ function locate(
 ): ReadOutcome<Located> {
   const enclosing = visible(answer, repository);
   if (!enclosing) return unread("not-visible");
-  const errors = answerErrors(answer);
+  // GitHub reports a file that the commit does not hold as an error. That is a
+  // whole answer: the base has no policy of its own.
+  const errors = answerErrors(answer).filter(
+    (error) => !missing(error, POLICY_FILE),
+  );
   const path = ["repository", field];
   const found = object(enclosing[field]);
   if (found) {
