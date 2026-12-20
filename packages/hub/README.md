@@ -1167,6 +1167,13 @@ it once, suspend the installation on GitHub, start the service, and resume it.
 The host's own `gh`, which reads an offered issue, keeps its sign-in. No timer
 renews that.
 
+The Hub and the dispatcher may run as `systemctl --user` units of one account.
+The renewal stays a system unit all the same, because every program of that
+account could read a key that a user unit can. For the same reason give the
+Hub no key of an App that may write: each of an App's keys has all of its
+permissions, whatever the renewed tokens are limited to. A script that reads a
+renewed file itself must take the first line only.
+
 ### Receiving webhooks
 
 `createWebhookVerifier` returns the `webhook` adapter for `startHub`'s `auth`.
