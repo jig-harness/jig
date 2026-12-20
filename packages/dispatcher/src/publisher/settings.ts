@@ -10,6 +10,7 @@ import {
 import { isAbsolute } from "node:path";
 import {
   endsWithin,
+  LAST_USE_MS,
   parseToken,
   type StoredToken,
 } from "@jig/protocol/token-file";
@@ -158,7 +159,7 @@ export function storedToken(path: string): StoredToken {
 }
 
 /** The token, if it is good for `forMs` longer. */
-export function readToken(path: string, forMs = 0): string {
+function readToken(path: string, forMs = 0): string {
   const stored = storedToken(path);
   if (endsWithin(stored, forMs))
     throw new SettingsProblem(
@@ -166,3 +167,14 @@ export function readToken(path: string, forMs = 0): string {
     );
   return stored.token;
 }
+
+/** How the publisher uses its token file. */
+export const tokenUse = {
+  /** The token, while it has not ended. */
+  now: (path: string) => readToken(path),
+  /** A token is renewed at any moment, and its file costs no request. */
+  pace: (error: unknown): "steady" | "growing" =>
+    error instanceof SettingsProblem ? "steady" : "growing",
+  /** The token, if it lasts long enough for a write to begin. */
+  toStart: (path: string) => readToken(path, LAST_USE_MS),
+};

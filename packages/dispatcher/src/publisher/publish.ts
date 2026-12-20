@@ -18,7 +18,6 @@ import type {
   ThreadTarget,
 } from "./effects.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
-import { LAST_USE_MS } from "@jig/protocol/token-file";
 import { previewOf } from "./dashboard-preview.ts";
 import {
   makeWrite,
@@ -54,8 +53,8 @@ import {
 } from "./publications.ts";
 import {
   type PublisherSettings,
-  readToken,
   SettingsProblem,
+  tokenUse,
 } from "./settings.ts";
 import {
   githubThreads,
@@ -252,7 +251,7 @@ const OUTCOMES = {
 export function createPublisher(options: PublisherOptions) {
   const { instanceId, directory, settings, effects, now, sleep } = options;
   const publications = openPublications(directory);
-  const token = () => readToken(settings.tokenFile);
+  const token = () => tokenUse.now(settings.tokenFile);
   const places = (repo: string) => ({
     git: gitRepository(
       repositoryDirectory(directory, repo),
@@ -308,9 +307,7 @@ export function createPublisher(options: PublisherOptions) {
           } catch (error) {
             const cause = causeOf(error);
             if (!cause) throw error;
-            // A token is renewed at any moment, and its file costs no request.
-            const isOurs = error instanceof SettingsProblem;
-            await wait(cause, isOurs ? "steady" : "growing");
+            await wait(cause, tokenUse.pace(error));
           }
         }
       },
@@ -571,11 +568,8 @@ export function createPublisher(options: PublisherOptions) {
     const { signal } = request;
     for (let moved = 0; moved < STALE_TRIES; ) {
       if (await unobstructed(work)) moved = 0;
-      await pause.answered(async () => {
-        await look();
-        // Looking can take minutes, and nothing after this may wait.
-        readToken(settings.tokenFile, LAST_USE_MS);
-      });
+      await pause.answered(look);
+      await pause.answered(async () => tokenUse.toStart(settings.tokenFile));
       if (signal.aborted) throw new Interrupted();
       const outcome = await effects.perform(request.lease(), effect, () => {
         if (signal.aborted) throw new Interrupted();
