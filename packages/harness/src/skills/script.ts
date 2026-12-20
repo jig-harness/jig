@@ -18,6 +18,6 @@ export type Scripts = Readonly<Record<string, Script>>;
 
 /** The entry of a script whose `main` takes the arguments after its name. */
 export const given =
-  (main: (args: string[]) => Promise<number>): Run =>
-  () =>
+  (main: (args: string[]) => number | Promise<number>): Run =>
+  async () =>
     main(process.argv.slice(2));

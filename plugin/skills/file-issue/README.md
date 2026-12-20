@@ -75,7 +75,7 @@ the repository configured.
    uses. Commit it as `label-taxonomy.yaml` at the root, or anywhere with
    `issue_tracker.taxonomy` pointing at it.
 2. Make sure every label in it exists in the tracker, once and under exactly
-   that name: compare the taxonomy with what the `available-labels` operation of `tracker.ts`
+   that name: compare the taxonomy with what the `available-labels` operation of `do-item tracker`
    (in the `do-item` skill) lists. the `--check-tracker` mode of `validate-labels.ts`
    checks only the labels of the set it is given, so it finds a missing
    label when an issue first uses it, not before. A value of an open
@@ -412,7 +412,7 @@ The body is written for a reader who arrives after the code has moved
 | `scripts/check-label-taxonomy.ts` | The taxonomy lint |
 | `scripts/validate-labels.ts` | The label validator |
 | `scripts/check-fields.ts` | The weekly sweep and the move between stores |
-| `../do-item/scripts/tracker.ts` | The start operation queues a filed issue for the factory identity or a served person after the tracker's creation window |
+| `do-item tracker` | The start operation queues a filed issue for the factory identity or a served person after the tracker's creation window |
 | `scripts/lib/sweep.ts` | The sweep's reads, moves and bounds |
 | `scripts/lib/move.ts`, `scripts/lib/move-record.ts` | The move's phases and its record |
 | `scripts/lib/pace.ts` | How the sweep and the move pace their writes and report a failure |

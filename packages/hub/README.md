@@ -307,13 +307,44 @@ offer. The host follows the new cursor until a batch is empty, and has then seen
 every offer it can still claim. The protocol's subsequent `host.resync`
 operation is still pending.
 
-The [offer suite](../../tools/packages/hub-offers.test.ts) covers dispatch refusals
-and each way an offer ends. The
-[installed walkthrough](../../tools/packages/hub-dispatch-program.test.ts)
-enrolls a host and offers it an issue through the installed programs. The test
-sends signed feed and claim requests after restarting the Hub.
+### Offers without the command
 
-Not yet there: offers made without the command, a choice between several hosts,
+With `pickupLabel` in the [GitHub source](#configuring-the-sources), the
+Hub offers issues by itself. Put the label on an open issue to let the Hub start
+it. Anyone who can label an issue of the repository can start an agent on it.
+
+The Hub evaluates all labelled issues after each of its decisions, such as a
+webhook, a read of an issue, a claim or a hold, and when a stored deadline
+passes. No timer picks work. The
+[evaluator](src/core/eligibility/index.ts) offers an issue to the one enrolled
+host unless one of these holds it:
+
+- the label `jig:hold`, or a hold or stop recorded in the Hub;
+- an issue that blocks it on GitHub and is still open. A blocking issue in a
+  repository the Hub does not read counts as open;
+- a delivery the Hub has not read yet, or more labels or blocking issues than
+  one read shows;
+- an open offer, a running attempt, or an attempt that already ended. The Hub
+  starts an issue once;
+- the recovery quarantine, a binding that is not verified, or a host that is not
+  connected, is not the only one, or has no grant for the repository.
+
+The Hub stores each offer with its generation, and for each issue that waits,
+the reasons. An answer about an earlier generation records nothing. Both
+outlive a restart. An offer that nobody claims is replaced after ten minutes
+by a new one on the newest commit. When a blocking issue opens again, the Hub
+withdraws its own open offer; the offer of a `dispatch` command stays.
+
+The [offer suite](../../tools/packages/hub-offers.test.ts) covers dispatch refusals
+and each way an offer ends, and the
+[pickup suite](../../tools/packages/hub-pickups.test.ts) the offers without the
+command. The
+[installed walkthrough](../../tools/packages/hub-dispatch-program.test.ts)
+enrolls a host and offers it an issue both ways through the installed programs.
+The test sends signed feed and claim requests after restarting the Hub.
+
+Not yet there: a choice between several hosts, fair turns between repositories,
+overlap with open pull requests, batches of small issues, red-base holds,
 feed events other than `work.offered`, and `host.ack` and `host.resync`.
 
 ## Run work on a host
@@ -746,6 +777,10 @@ the Hub reads only the other.
   hour of its clock. Verifying the bindings has its own budget of 4,500. A
   restart starts the hour again. After a jump of the clock the next hour starts
   only when its time can be trusted.
+- **`pickupLabel`** is optional and stands in `github`. An open issue with this
+  label is [offered without a command](#offers-without-the-command). It is
+  compared exactly, has at most 64 characters, and cannot be `jig:hold`.
+  Without it only `dispatch` makes offers.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 

@@ -84,6 +84,12 @@ export function startDeadline(
 export type WaitEnd = "elapsed" | "aborted" | "deadline";
 
 /**
+ * The longest single delay a signed 32-bit platform timer accepts without
+ * overflowing and firing at once (`2^31 - 1` ms, ~24.85 days).
+ */
+export const MAX_SLEEP_MS = 2_147_483_647;
+
+/**
  * The longest one sleep may last without rechecking the deadline: a wall-clock
  * step must end a bounded wait on the next wake, and no platform timer is
  * notified of one.
@@ -158,9 +164,8 @@ export function createTimeTrust(
       if (!validOptions) return failed("time-untrusted");
       const wall = clock.wallMs();
       const mono = clock.monotonicMs();
-      const wallOk = validWall(wall);
-      if (!validMono(mono)) {
-        // An invalid elapsed reading cannot be measured against a step:
+      if (!validMono(mono) || !validWall(wall)) {
+        // An invalid reading cannot establish or be compared to a baseline:
         // fail closed and settle the anomaly on the next valid reading.
         settleAfterInvalid = true;
         return failed("time-untrusted");
@@ -174,11 +179,11 @@ export function createTimeTrust(
         return failed("time-untrusted");
       }
       const skew = Math.abs(wall - lastWall - (mono - lastMono));
-      if (!wallOk || skew > options.acceptedSkewMs)
+      if (!(skew <= options.acceptedSkewMs))
         untrustedUntilMono = mono + options.settleMs;
       lastWall = wall;
       lastMono = mono;
-      if (!wallOk || mono < untrustedUntilMono || skew > options.acceptedSkewMs)
+      if (mono < untrustedUntilMono || !(skew <= options.acceptedSkewMs))
         return failed("time-untrusted");
       return ok(true);
     },
