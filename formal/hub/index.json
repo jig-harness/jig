@@ -2223,11 +2223,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "d1bb99f31986743c2c6b133f68bf99ee5c4fe426020e486c9fb1a36afc3f490f",
+      "specSha256": "113c258afd54d07c5a6ab25f74127d96377785c09590659e85d56d37f2169684",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
-      "unchangedReason": "Nothing serves these operations yet; the build that adds them decides whether a model covers withdrawal against sending."
+      "unchangedReason": "This deferred operation remains unbound. The build will define an effect contract for dashboard authority."
     },
     {
       "id": "OP-VIEW-17",
@@ -2362,11 +2362,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "bde113cbd8883ea92d62251d65217b03ceb57bb09648654484e13826e2b52dab",
+      "specSha256": "6076228dfc7aaccc97104aae9834eee949fd7cfb869d6fd37c656dc6a9b7c58d",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
-      "unchangedReason": "The deferred operation remains unbound. The build that binds it must extend work.result."
+      "unchangedReason": "The deferred operation remains unbound. Binding it requires a host action kind and an optional work.result verdict."
     }
   ]
 }

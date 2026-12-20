@@ -170,8 +170,8 @@ the person's forge login on record. Both are checked again before sending.
    agent answers and that attempt ends.
 2. **Send.** The Hub offers `merge.send`, which starts no agent. The host's
    trusted publisher reads the pull request again, then reserves and consumes
-   `pr.merge` ([`OP-EFF-05`](hub-protocol/catalog-effects-and-extensions.md)),
-   pinned to the head the person saw, or a head the Hub has confirmed Jig
+   a dashboard-authorized merge effect pinned to the head the person saw, or
+   a head the Hub has confirmed Jig
    pushed under a live switch. Before sending, the publisher must still match
    that head. Each consumed effect is sent at most once. A moved head,
    conflict or failed required check blocks the send. The wish follows the
@@ -182,6 +182,15 @@ the person's forge login on record. Both are checked again before sending.
    merging there and asks for a person. A confirmed forge refusal can return
    a switch to waiting for a fresh decision, with the three-refusal limit above.
 4. **Follow up.** The usual follow-up runs, as after any merge.
+
+**Admission.** The publisher build defines a dashboard-authorized effect
+contract on `effect.reserve`, `effect.consume` and `effect.reconcile`. The
+Hub admits it only against a live wish, the requester's current authority,
+the exact comparison and fresh readiness. A protected-path press requires
+the current acknowledgement and the allowed device. Publisher identity
+reuse requires the explicit opt-in and its one-host, one-owner limits.
+[`merge.delegate`](hub-protocol/catalog-effects-and-extensions.md#op-eff-05--mergedelegate-v-1)
+keeps ADR-0030's dedicated App and protected-path exclusions for delegated merges.
 
 **Several at once.** One merge in flight per base branch: single presses
 first, then the oldest wish. After each merge the next pull request is read
