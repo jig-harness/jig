@@ -22,7 +22,7 @@ program reads the canonical value and never parses the place it is kept.
 
 These answers carry the facets:
 
-- **An issue**, as `do-item`'s `do-item get_issue` prints it,
+- **An issue**, as `do-item get_issue` prints it,
   holds `type` and `size`, each a value or `null` for none, and `priority`,
   a number from the table below.
 - **`do-item tracker facet-stores`** prints, for each facet, its store and why

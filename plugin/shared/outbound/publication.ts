@@ -15,6 +15,7 @@
  */
 import { failed, type Failure } from "../outcome.ts";
 import { apiRoute } from "./gh-route.ts";
+import { dropped } from "../dropped.ts";
 import { writesOrStreams } from "./graphql-document.ts";
 
 /** What is about to be published, as far as the request itself says. */
@@ -60,9 +61,11 @@ export async function publicationRefusal(
   try {
     return await guard(publication);
   } catch (error) {
+    dropped(error, "the publication is refused in its place");
+    const kind = error instanceof Error ? error.name : "unknown error";
     return failed(
       AUTHORITY_UNVERIFIED,
-      `${AUTHORITY_UNVERIFIED}: ${publication.act} was not sent, because whether it may be could not be established`,
+      `${AUTHORITY_UNVERIFIED}: ${publication.act} was not sent, because whether it may be could not be established (${kind})`,
       error,
     ).failure;
   }
@@ -116,21 +119,21 @@ const READS: ReadonlySet<string> = new Set([
   "workflow view",
 ]);
 
-/** The value of the first of `names` in `args`, as `--name value`, `--name=value` or `-Xvalue`. */
-function flagValue(
+/** Every value `args` gives one of `names`, as `--name value`, `--name=value` or `-Xvalue`. */
+function flagValues(
   args: readonly string[],
   names: readonly string[],
-): string | undefined {
-  for (const [at, arg] of args.entries()) {
+): string[] {
+  const found: string[] = [];
+  for (const [at, arg] of args.entries())
     for (const name of names) {
-      if (arg === name) return args[at + 1] ?? "";
-      if (name.startsWith("--") && arg.startsWith(`${name}=`))
-        return arg.slice(name.length + 1);
-      if (!name.startsWith("--") && arg.length > 2 && arg.startsWith(name))
-        return arg.slice(name.length).replace(/^=/, "");
+      if (arg === name) found.push(args[at + 1] ?? "");
+      else if (name.startsWith("--") && arg.startsWith(`${name}=`))
+        found.push(arg.slice(name.length + 1));
+      else if (!name.startsWith("--") && arg.length > 2 && arg.startsWith(name))
+        found.push(arg.slice(name.length).replace(/^=/, ""));
     }
-  }
-  return undefined;
+  return found;
 }
 
 const FIELD_FLAGS = ["-f", "-F", "--raw-field", "--field"] as const;
@@ -184,7 +187,10 @@ export function graphqlPublication(
   about: Pick<Publication, "system" | "act" | "repositories">,
 ): Publication | null {
   if (!writesOrStreams(document)) return null;
-  return { ...about, nodes: [...nodesIn(variables), ...inlineNodes(document)] };
+  const nodes = [...nodesIn(variables), ...inlineNodes(document)];
+  return nodes.length === 0 && about.repositories.length === 0
+    ? { ...about, nodes, unreadable: "it names nothing that it writes to" }
+    : { ...about, nodes };
 }
 
 /** What a `gh api graphql` run publishes, its document read from the fields or the input. */
@@ -203,7 +209,7 @@ function ghGraphql(
     nodes: [],
     unreadable: why,
   });
-  const input = flagValue(args, ["--input"]);
+  const input = flagValues(args, ["--input"]).at(-1);
   if (input !== undefined) {
     if (input !== "-" || stdin === undefined)
       return unreadable("its document is in a file");
@@ -252,13 +258,26 @@ function ghCommandPublication(
   };
 }
 
-/** The method a `gh api` run sends: the one it names, else POST when it has a field or an input. */
+/** The method a `gh api` run sends: the one it names (a write, when it names several), else POST when it has a field or an input. */
 function apiMethod(args: readonly string[]): string {
   const hasBody =
-    fieldsOf(args).length > 0 || flagValue(args, ["--input"]) !== undefined;
-  const named = flagValue(args, ["-X", "--method"]);
-  return (named ?? (hasBody ? "POST" : "GET")).toUpperCase();
+    fieldsOf(args).length > 0 || flagValues(args, ["--input"]).length > 0;
+  const named = flagValues(args, ["-X", "--method"]).map((method) =>
+    method.toUpperCase(),
+  );
+  return (
+    named.find((method) => !READ_METHODS.has(method)) ??
+    named[0] ??
+    (hasBody ? "POST" : "GET")
+  );
 }
+
+const READ_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
+
+/** Whether a `gh` run only prints its help or its version: the word ends it and is no option's value. */
+const onlyDescribes = (args: readonly string[]): boolean =>
+  ["--help", "--version"].includes(args.at(-1) ?? "") &&
+  !args.at(-2)?.startsWith("-");
 
 /** What a `gh` run with `args` publishes, or `null` when it only reads. */
 function ghPublication(
@@ -270,15 +289,17 @@ function ghPublication(
     (arg, at) =>
       !arg.startsWith("-") && !["-R", "--repo"].includes(args[at - 1] ?? ""),
   );
-  if (command === "" || args.includes("--help")) return null;
-  const named = [flagValue(args, ["-R", "--repo"]), env.GH_REPO].find(Boolean);
-  const repositories = named === undefined ? [] : [named];
+  if (command === "" || onlyDescribes(args)) return null;
+  const named = flagValues(args, ["-R", "--repo"]);
+  const repositories = [
+    ...(named.length > 0 ? named : [env.GH_REPO ?? ""]),
+  ].filter((repository) => repository !== "");
   if (args[0] !== "api")
     return ghCommandPublication([command, sub], args, repositories);
   const route = apiRoute(args);
   if (route === "graphql") return ghGraphql(args, stdin, repositories);
   const method = apiMethod(args);
-  return method === "GET" || method === "HEAD"
+  return READ_METHODS.has(method)
     ? null
     : restPublication(method, route, repositories, "gh api");
 }
@@ -291,17 +312,20 @@ export function restPublication(
   act = "GitHub",
 ): Publication {
   const [, owner, name] = /^\/?repos\/([^/?]+)\/([^/?]+)/.exec(route) ?? [];
-  // gh fills `{owner}/{repo}` from GH_REPO or the checkout.
-  const named =
-    owner === undefined || name === undefined || owner.startsWith("{")
-      ? []
-      : [`${owner}/${name}`];
-  return {
+  const about = {
     system: "github",
     act: `${act} ${method.toUpperCase()}`,
-    repositories: [...repositories, ...named],
     nodes: [],
-  };
+  } as const;
+  if (owner === undefined || name === undefined)
+    return {
+      ...about,
+      repositories,
+      unreadable: "its route names no repository",
+    };
+  // gh fills `{owner}/{repo}` from GH_REPO or the checkout.
+  const named = owner.startsWith("{") ? [] : [`${owner}/${name}`];
+  return { ...about, repositories: [...repositories, ...named] };
 }
 
 /** git's own options that take their value as the next argument. */
@@ -327,7 +351,8 @@ const PUSH_VALUED = new Set([
 const movesRemotes = (option: string, value: string): boolean =>
   /^--(?:git-dir|work-tree|namespace)/.test(option) ||
   // A setting given for this run can name another address for a remote.
-  (option === "-c" && /^(?:remote|url|branch)\./i.test(value));
+  (["-c", "--config-env"].includes(option) &&
+    /^(?:remote|url|branch|include|includeif)\./i.test(value));
 
 /** git's own options before its command: where the command stands, the folders they enter and whether they move its remotes. */
 function gitOptions(args: readonly string[]) {
@@ -351,16 +376,35 @@ function pushDestination(args: readonly string[]): string | undefined {
     if (!arg.startsWith("-")) return arg;
     if (PUSH_VALUED.has(arg)) at += 1;
   }
-  return flagValue(
-    args.filter((arg) => arg.startsWith("--repo")),
-    ["--repo"],
-  );
+  return flagValues(args, ["--repo"]).at(-1);
+}
+
+/** The git commands that publish, and those that do when `push` is their own command. */
+const PUSHES: ReadonlySet<string> = new Set(["push", "send-pack"]);
+const PUSH_WITHIN: ReadonlySet<string> = new Set(["lfs", "subtree"]);
+
+/** Why a git run can publish in a way this module does not read, or nothing. */
+function unreadPush(args: readonly string[], at: number): string | undefined {
+  if (PUSH_WITHIN.has(args[at] ?? "") && args.slice(at + 1).includes("push"))
+    return "it pushes through another git command";
+  return args.slice(0, at).some((arg) => /^alias\./i.test(arg))
+    ? "its own options give a git command another name"
+    : undefined;
 }
 
 /** What a `git` run with `args` publishes: a push, and nothing else. */
 function gitPublication(args: readonly string[]): Publication | null {
   const { at, directories, moved } = gitOptions(args);
-  if (!["push", "send-pack"].includes(args[at] ?? "")) return null;
+  const unread = unreadPush(args, at);
+  if (unread !== undefined)
+    return {
+      system: "git",
+      act: "git push",
+      repositories: [],
+      nodes: [],
+      unreadable: unread,
+    };
+  if (!PUSHES.has(args[at] ?? "")) return null;
   const destination = pushDestination(args.slice(at + 1));
   return {
     system: "git",

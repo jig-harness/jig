@@ -28,7 +28,9 @@ the plan without anyone noticing.
 containing this `SKILL.md`. Claude Code fills it in. In any other harness,
 replace it with that path yourself before running a command: a shell would
 expand the unset variable to an empty string. Sibling skills are reached the
-same way, e.g. `do-item tracker`.
+same way. `do-item tracker` names a script of the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness),
+which the plugin's launcher runs as the commands below do.
 
 Run every command from the root of the repository the epic belongs to; the
 scripts find the repository, its tracker and its configuration from the working

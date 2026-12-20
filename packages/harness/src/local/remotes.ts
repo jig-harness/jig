@@ -139,17 +139,26 @@ function directAddresses(
       .map(({ value }) => value)
       .filter((value) => value !== "." && !remotes.includes(value)),
   );
-  if (direct.size === 0) return ok([]);
+  return rewritten(program, cwd, [...direct]);
+}
+
+/** Addresses given in place of a remote's name, after git's rewriting of them. */
+function rewritten(
+  program: Git,
+  cwd: string,
+  given: readonly string[],
+): Outcome<readonly string[]> {
+  if (given.length === 0) return ok([]);
   // Git shows how it rewrites such an address for fetching only.
   const forPush = settings(program, cwd, "^url[.].*[.]pushinsteadof$");
   if (!forPush.ok) return forPush;
   if (forPush.value.length > 0)
     return refuse(
       "authority-unverified",
-      "a branch of this checkout names a remote by address while url.<base>.pushInsteadOf is set, so where it publishes cannot be read",
+      "a push or a branch of this checkout names a remote by address while url.<base>.pushInsteadOf is set, so where it publishes cannot be read",
     );
   const found: string[] = [];
-  for (const address of direct) {
+  for (const address of given) {
     const used = git(program, cwd, ["ls-remote", "--get-url", "--", address]);
     if (!used.ok) return used;
     found.push(...lines(used.value));
@@ -259,7 +268,7 @@ export function pushRemotes(
   if (!named.ok) return named;
   const used = lines(named.value).includes(destination)
     ? addressesOf(program, cwd, destination)
-    : ok([destination]);
+    : rewritten(program, cwd, [destination]);
   if (!used.ok) return used;
   const found = used.value.map(remoteOf);
   return found.length > 0 && found.every((remote) => remote !== undefined)

@@ -10,7 +10,15 @@ import { MANAGED_MARK, personEnv } from "../agent-env.ts";
 import type { Place } from "../installed.ts";
 import { installedGuard } from "../local/publication.ts";
 import { admissionFor } from "../local/run.ts";
-import { exitCodeOf, guidance, type Refusal, refuse } from "../refusal.ts";
+import {
+  errorName,
+  exitCodeOf,
+  guidance,
+  ok,
+  type Outcome,
+  type Refusal,
+  refuse,
+} from "../refusal.ts";
 import type { Scripts } from "./script.ts";
 import "./self.ts";
 
@@ -33,13 +41,18 @@ const names = (table: object): string => Object.keys(table).sort().join(", ");
 const USAGE =
   "usage: jig skill [--cwd <directory>] <skill> <script> [arguments...]";
 
-/** The arguments after `--cwd <directory>`, with this process moved there; `undefined` when it cannot be. */
-function moved(args: readonly string[]): readonly string[] | undefined {
-  if (args[0] !== "--cwd") return args;
+/** The arguments after `--cwd <directory>`, with this process moved there. */
+function moved(args: readonly string[]): Outcome<readonly string[]> {
+  if (args[0] !== "--cwd") return ok(args);
   const entered = attempt("invalid-request", "--cwd", () =>
     process.chdir(args[1] ?? ""),
   );
-  return entered.ok ? args.slice(2) : undefined;
+  return entered.ok
+    ? ok(args.slice(2))
+    : refuse(
+        "invalid-request",
+        `${USAGE}; that directory cannot be entered (${errorName(entered.failure.cause)})`,
+      );
 }
 
 /** Runs the script the arguments name and returns its exit code. */
@@ -52,11 +65,8 @@ export async function runSkill(
       refuse("effect-forbidden", "a managed worker runs no local script"),
     );
   const command = moved(args);
-  if (command === undefined)
-    return refused(
-      refuse("invalid-request", `${USAGE}; that directory cannot be entered`),
-    );
-  const [skill = "", script = "", ...rest] = command;
+  if (!command.ok) return refused(command);
+  const [skill = "", script = "", ...rest] = command.value;
   if (!Object.hasOwn(SKILLS, skill))
     return refused(
       refuse("invalid-request", `${USAGE}; the skills are ${names(SKILLS)}`),

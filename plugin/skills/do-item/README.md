@@ -288,7 +288,8 @@ tracker in the repository's `.config/jig.yaml`: `issue_tracker.adapter`, and
 on Linear `issue_tracker.team`. The complete
 procedure and configuration fields are in [SKILL.md](SKILL.md).
 
-The instructions run in Bash on macOS and Linux, and PowerShell on Windows.
+The instructions run in Bash on macOS and Linux. On Windows the launcher
+refuses to start the standalone harness, and so this skill's scripts, for now.
 Make Bun, Git and GitHub CLI available to the command tool. Codex substitutes
 the installed skill's absolute path for `${CLAUDE_SKILL_DIR}` before running a command. Generated
 JSON and comment bodies are read from files, so no Git Bash utilities are needed.
@@ -310,8 +311,7 @@ and an unreadable tracker answer. Its JSON `reason` distinguishes `not-found`
 (with key and team suggestions) from `read-failed` (the tracker failure,
 without those suggestions).
 
-Native Windows tests cover the pickup scripts and the drive's process
-helpers. The complete interactive Windows smoke test — pick an item,
+Native Windows tests cover the drive's process helpers. The complete interactive Windows smoke test — pick an item,
 open its draft pull request, arm a drive, finish a pass and stop the drive —
 is still pending. Automated component coverage does not establish that
 interactive flow.

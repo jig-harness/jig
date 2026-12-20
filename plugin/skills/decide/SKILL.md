@@ -73,8 +73,9 @@ time. Every one is optional.
 Reads of an issue, posted comments and attached sheets go through the
 tracker scripts of `/jig:do-item`, whose adapter `issue_tracker.adapter`
 selects; they work on every adapter. A harness with a native integration for
-the same tracker may use it for a read or a comment instead; the Linear forms
-are given as the adapter example.
+the same tracker may use it for a read or a comment instead, but never after a
+script form answered `authority-unverified`; the Linear forms are given as the
+adapter example.
 
 | Operation | Script form | Adapter example: Linear (MCP) |
 |-----------|-------------|-------------------------------|

@@ -270,13 +270,15 @@ bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
 
 A skill text runs one of a skill's scripts with
 `skill [--cwd <directory>] <skill> <script> [arguments...]` after the launcher.
-A script that only reads needs no more than a checkout. Before one publishes
+A script that only reads needs the installed harness and a checkout, and no
+proof about the repository. Before one publishes
 anything (a push, a comment, a label, a tracker write), the harness reads
 GitHub again and goes on only when every repository the write reaches is shown
 to be managed by no [hub](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md).
 Otherwise it refuses with `authority-unverified` and sends nothing. Linear, Jira
 and GitHub project boards cannot be shown unmanaged yet, so writes to them are
-always refused; reads work.
+always refused; reads work
+([what counts as proof](https://github.com/jig-harness/jig/blob/main/packages/README.md#without-a-hub)).
 
 [The standalone harness installation](RECORDS.md#the-standalone-harness-installation)
 gives the form of the record and the manifest, and each check.
@@ -390,7 +392,7 @@ open; the guide lists the evidence it needs.
 |------|---------|------------|
 | **Claude Code** and/or a **Codex CLI** with plugin support | Claude Code 2.1.292 or later for the one-step install below (older: the two-step install), and 2.1.285 or later for a drive's [long background commands](skills/drive-pr/README.md#the-background-time-limit). Codex: tested with 0.159 | Every skill. Either tool is enough; install for each one you use |
 | **[Bun](https://bun.sh)** on `PATH` | The version in [mise.toml](https://github.com/jig-harness/jig/blob/main/mise.toml), which Jig tests; an older Bun may lack an API a script uses | Every skill's scripts, which are TypeScript run by Bun. The repository being worked on needs no Bun of its own |
-| **The [standalone harness](#the-standalone-harness)** | The one the plugin was released with | `do-item` and `followup`, and what other skills ask of their scripts: tracker reads and writes, and opening a pull request under the policy |
+| **The [standalone harness](#the-standalone-harness)** | The one the plugin was released with | `do-item` and `followup`, and what other skills ask of their scripts: tracker reads and writes (`drive-pr`'s check for a step a person must do, before it arms, is one), and opening a pull request under the policy |
 | **git** | 2.36 or later (`--path-format` for absolute paths and `git worktree list -z`; `resolve-conflicts` needs 2.41, to reconstruct automatic merge results and read attributes from the index with `--attr-source`, and its history report 2.43, or 2.45 in a partial clone) | Every skill that reads the repository |
 | **GitHub CLI** (`gh`), signed in with access to the repositories you work on | 2.48 or later (`gh api --slurp`) | Every skill that works on pull requests. Jig supports GitHub as its only forge ([extending](EXTENDING.md#forge-github)) |
 | **The `gh-stack` extension** | Any | Only `pull_requests.stacking: native` |
@@ -401,7 +403,9 @@ on the command it lacks. The `resolve-conflicts` history report is the
 exception: it checks git's version first, and refuses an older git, or a
 partial clone on a git that cannot be kept from fetching.
 
-- **macOS, Linux and Windows, including PowerShell.** Skill commands use
+- **macOS, Linux and Windows, including PowerShell.** On Windows the launcher
+  refuses to start the standalone harness for now, so `do-item`, `followup` and
+  every step that uses their scripts do not run there. Skill commands use
   Bun with plain arguments. Shell composition and generated input are handled
   inside scripts; commands that read generated text take a file argument.
   Git Bash is optional for the skills' own commands. A consumer's configured

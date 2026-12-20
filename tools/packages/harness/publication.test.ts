@@ -318,6 +318,25 @@ describe("what the publication writes to is proven, not only the checkout", () =
       ).toMatch(REFUSED);
   });
 
+  test("a repository the caller's own environment names", async () => {
+    await other();
+    install({ GH_REPO: "acme/other" });
+    expect(await runs(["gh", "pr", "comment", "3"])).toMatch(REFUSED);
+  });
+
+  test("an address git rewrites before it pushes", async () => {
+    await other();
+    install();
+    const typed = "https://github.com/acme/elsewhere";
+    const push = ["git", "push", `${typed}.git`, "HEAD"];
+    const base = "url.https://github.com/acme/other";
+    git(dir, ["config", `${base}.insteadOf`, typed]);
+    expect(await runs(push)).toMatch(REFUSED);
+    git(dir, ["config", "--unset", `${base}.insteadOf`]);
+    git(dir, ["config", `${base}.pushInsteadOf`, typed]);
+    expect(await runs(push)).toContain("pushInsteadOf is set");
+  });
+
   test("the tree a drive names", async () => {
     await other();
     install({
@@ -358,6 +377,11 @@ describe("what cannot be told is refused", () => {
       ["gh", "api", "graphql", "--input", "body.json"],
       ["git", "-c", "remote.origin.url=https://x.example/a/b", "push"],
       ["git", "push", "/srv/mirror.git"],
+      ["git", "-c", "alias.p=push", "p"],
+      ["git", "lfs", "push", "origin", "main"],
+      ["git", "subtree", "push", "--prefix=a", "origin", "main"],
+      ["gh", "api", "graphql", "-f", `query=${MUTATION}`, "-f", "i=PRRT_1"],
+      ["gh", "api", "repositories/1002/issues", "-f", "title=x"],
     ])
       expect(await runs(argv)).toMatch(REFUSED);
   });
@@ -453,6 +477,25 @@ describe("which commands publish", () => {
       expect(publishes("gh", "api", route, ...more)?.repositories).toEqual([
         "acme/app",
       ]);
+  });
+
+  test("help and a version are read, and not when they are an option's value", () => {
+    expect(publishes("gh", "stack", "--version")).toBeNull();
+    expect(publishes("gh", "pr", "comment", "--help")).toBeNull();
+    expect(
+      publishes("gh", "pr", "comment", "3", "--body", "--help"),
+    ).not.toBeNull();
+  });
+
+  test("a method or a repository given twice hides nothing", () => {
+    expect(
+      publishes("gh", "api", "-XGET", "-XDELETE", "repos/acme/app/labels/x")
+        ?.act,
+    ).toBe("gh api DELETE");
+    expect(
+      publishes("gh", "pr", "close", "3", "-R", "acme/app", "-R", "acme/other")
+        ?.repositories,
+    ).toEqual(["acme/app", "acme/other"]);
   });
 
   test("an ID that is no thing written to is left out", () => {

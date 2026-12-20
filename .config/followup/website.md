@@ -19,8 +19,9 @@ gh run list --workflow website.yml --commit <range.head> --json databaseId,statu
 ```
 
 - Not started or still running: read the newest such run first, as the
-  skill says for a deploy that has not finished
-  (`jig skill followup followup deploy-run <databaseId>`).
+  skill says for a deploy that has not finished (the follow-up skill's
+  `followup followup deploy-run <databaseId>`, started through the launcher as
+  that skill's other commands are).
   - `moving`: `pending`, with the run's link (in a dispatched pass, in
     `--arm` as well), until it ends.
   - `stuck`: the deploy queue is held and the run cannot start. Record the

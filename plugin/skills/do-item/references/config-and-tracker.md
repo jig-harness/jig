@@ -111,7 +111,8 @@ form is the row of this table it belongs to, and on Jira its script form.
 The harness refuses a write (`authority-unverified`) unless it can prove the
 target unmanaged. It can do that for GitHub Issues without a project board
 only: nothing ties a Linear team, a Jira project or a board to a registry yet,
-so there the script forms read and every write is refused.
+so there the script forms read and every write is refused. A native write is
+never a way round that refusal: stop and report it.
 
 An issue key is `ENG-123` on Linear and Jira, where `issue_tracker.team`
 names the prefix, and `#123` on GitHub Issues, an issue of the configured repository;
@@ -138,6 +139,11 @@ gives them:
 | `9` | `unauthorized`: the credential is missing, expired or refused | Fix the credential ([Error handling](#error-handling)) |
 | `10` | `not-found`: the item does not exist or is not visible | Check the key |
 | `11` | `invalid`: the tracker refused the request as malformed | Report it: the request is the defect |
+
+The launcher has exits of its own, each with a `jig: …` line on standard error
+and no output: `4` with `version-incompatible` (the harness is missing or is
+not the tested one), `2` (its options are wrong) and `11` (a fault). No script
+ran: report the line.
 
 A read the tracker did not answer, or answered with a fault, was already
 sent once more inside the call; a write never is.

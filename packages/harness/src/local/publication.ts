@@ -41,7 +41,7 @@ const unverified = (problem: string): Refusal =>
 
 /** The variables a moved script's own caller sets to say which tree and pull request a drive works on; what they name is proven, not refused. */
 const DRIVES = ["DRIVE_PR_WORKTREE", "DRIVE_PR_TARGET"];
-/** The repository a script names for one gh run, which is proven as the act's own. */
+/** The repository a script names for one gh run, or the caller for every one, which is proven as the act's own. */
 const NAMES_REPOSITORY = "GH_REPO";
 
 /** A repository an act names, as `owner/name` or `host/owner/name`. */
@@ -143,7 +143,14 @@ class Publisher {
     const cwd = resolve(this.#at.place.caller.cwd, act.cwd ?? ".");
     const admission = this.#at.admission(installed, cwd, env);
     if (!admission.ok) return admission;
-    const named = await this.#namedBy(act, admission.value);
+    // gh writes there when the act itself names no repository.
+    const inherited = env[NAMES_REPOSITORY];
+    const named = await this.#namedBy(
+      inherited === undefined || inherited === ""
+        ? act
+        : { ...act, repositories: [...act.repositories, inherited] },
+      admission.value,
+    );
     if (!named.ok) return named;
     const seen = () =>
       targetsOf(act, named.value, installed.record.programs.git, cwd, env);

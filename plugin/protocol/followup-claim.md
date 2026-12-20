@@ -12,10 +12,10 @@ themselves as the winner and both act, so a follow-up command's effect outside
 the pull request must be safe to repeat. A [dispatcher](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s
 [tick](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) posts one
 before it starts the follow-up's session; a follow-up a person runs posts one
-through the follow-up skill's marker command (`marker.ts claim`). The
+through the follow-up skill's marker command (`followup marker claim`). The
 follow-up reads the markers to know which merges are followed up, how each
 ended and what to tell a person, and a repository's own follow-up command
-reads them through `marker.ts check` before each act outside the pull
+reads them through `followup marker check` before each act outside the pull
 request.
 
 The marker is a comment on the merged pull request that opens with
@@ -33,7 +33,7 @@ its own, so it never fails the read and is never the reader's own claim, but
 it is weighed for the one follow-up like a trusted marker, so no other
 credential runs a follow-up beside it or again after it. Of the markers the
 rule weighs, the earlier comment wins, and the later run stops before it
-acts (`marker.ts` exits `3`). A pull request has one follow-up, so
+acts (`followup marker` exits `3`). A pull request has one follow-up, so
 a marker whose record does not read still claims it, and holds
 against every later one until a person settles it, by marking it done or
 deleting it. A marker whose outcome is not one listed here for its run, or
@@ -48,7 +48,7 @@ second line is `jig dispatch follow-up · record: <id>` for a tick or
 person's run.
 
 How a follow-up command claims, checks and ends its marker with
-`marker.ts`: [the follow-up skill](../skills/followup/SKILL.md). The runs and their outcomes, for a program in any language:
+`followup marker`: [the follow-up skill](../skills/followup/SKILL.md). The runs and their outcomes, for a program in any language:
 [data/followup-claim.json](data/followup-claim.json), whose `field` entries
 also give each payload field's type and the runs whose markers carry it;
 the JSON Schemas below publish the claim and result forms those records use.

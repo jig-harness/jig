@@ -435,8 +435,8 @@ export async function intentChainSection(
     return [
       ...head,
       isPin
-        ? `_The PR capture pin \`.context/${INTENT_CHAIN_SUBDIR}/${basename(file)}\` has no arm line on its first line, so it was not written by \`intent-chain.ts\`. Verify that the pickup source belongs to this PR, then run \`bun <skill-dir>/scripts/capture-intent-chain.ts ${/^[0-9]+$/.test(pr) ? pr : "<PR>"} --pickup <pickupId>\` using the token retained from that pickup to replace it. Triage against the PR and its linked issue meanwhile, and say so in the narrative._`
-        : `_\`.context/${INTENT_CHAIN_SUBDIR}/\` has no arm line on its first line, so it was not written by \`intent-chain.ts\` — rewrite it via \`/do-item\` Step 3.5. Triage against the PR and its linked issue meanwhile, and say so in the narrative._`,
+        ? `_The PR capture pin \`.context/${INTENT_CHAIN_SUBDIR}/${basename(file)}\` has no arm line on its first line, so it was not written by \`do-item intent-chain\`. Verify that the pickup source belongs to this PR, then run \`bun <skill-dir>/scripts/capture-intent-chain.ts ${/^[0-9]+$/.test(pr) ? pr : "<PR>"} --pickup <pickupId>\` using the token retained from that pickup to replace it. Triage against the PR and its linked issue meanwhile, and say so in the narrative._`
+        : `_\`.context/${INTENT_CHAIN_SUBDIR}/\` has no arm line on its first line, so it was not written by \`do-item intent-chain\` — rewrite it via \`/do-item\` Step 3.5. Triage against the PR and its linked issue meanwhile, and say so in the narrative._`,
     ];
   }
   if ((forced ?? armLine?.[1]) === "off") {

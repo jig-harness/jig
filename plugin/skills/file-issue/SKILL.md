@@ -31,8 +31,8 @@ taxonomy, priority and category set at creation. The human page is
 the directory containing this `SKILL.md`. Claude Code fills it in. In any
 other harness, replace it with that path yourself before running a command:
 a shell would expand the unset variable to an empty string. Sibling skills
-are reached the same way, e.g.
-`do-item tracker`.
+are reached the same way. `do-item tracker` names a script of the [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness),
+which the plugin's launcher runs as the commands below do.
 
 Run every command from the root of the repository the issue belongs to.
 Never `cd` into the skill directory: the scripts find the repository and its

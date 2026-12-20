@@ -19,8 +19,9 @@ procedures live one hop away under `references/`, linked from the step that
 needs them. This skill implements
 [M9 — Tasks & memory](https://github.com/jig-harness/jig/blob/main/modules/M9-tasks-memory/README.md)
 and [M7 — PR lifecycle & review](https://github.com/jig-harness/jig/blob/main/modules/M7-pr-lifecycle-review/README.md).
-The human's page is [README.md](README.md). Run commands in Bash or PowerShell
-with Bun, Git, and GitHub CLI available, leading every TypeScript script
+The human's page is [README.md](README.md). Run commands in Bash (on
+Windows the launcher refuses to start this skill's scripts for
+now) with Bun, Git, and GitHub CLI available, leading every TypeScript script
 command with `bun`. Write generated bodies and JSON through the file-writing
 tool and pass their paths as arguments.
 
@@ -33,13 +34,18 @@ would expand the unset variable to an empty string. The reference files under
 `references/` write the same directory as `<skill-dir>`. Sibling skills are
 reached the same way, e.g. `${CLAUDE_SKILL_DIR}/../drive-pr/scripts/drive.ts`.
 
-This skill's own scripts are in the standalone harness, the separately
+This skill's own scripts are in the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness), the separately
 installed `jig`. `do-item tracker` below names one of them; the plugin's
 launcher runs it:
 `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker <arguments>`.
 Right before it publishes, a script proves again that the repository is
 unmanaged (no hosted hub runs its work). On `authority-unverified` nothing was
-written: stop and report the reason; never publish the same thing another way.
+written: stop and report the reason; never publish the same thing another way,
+a native tracker integration included. When the launcher cannot start the
+harness, it prints `jig: version-incompatible: …` and exits `4`, and no script
+ran: that is neither a claim's stand-down nor a reason to use the native
+transport. Stop and report what it printed.
 
 Run every command from the root of the repository the issue belongs to. Never
 `cd` into the skill directory: the scripts find the repository and its

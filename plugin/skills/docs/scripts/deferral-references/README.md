@@ -142,7 +142,9 @@ line, and prints a JSON object from each key to `open`, `closed` or
 could not be reached"; the second is the provider failing, not a state. The
 [mappings](https://github.com/jig-harness/jig/blob/main/modules/M4-docs-governance/mappings.md#deferral-references) give one per tracker. Jig's
 own tracker interface has one: the `issue-states` command of `do-item tracker` in the
-[`do-item` skill](../../../do-item/README.md).
+[`do-item` skill](../../../do-item/README.md). A CI job, which has no installed
+standalone harness, runs the same command from a checkout of Jig, as the
+mappings say.
 
 **The decision** is made per deferral, not per citation. A deferral fails when
 **none** of the items it names is open. A block that cites a closed item as

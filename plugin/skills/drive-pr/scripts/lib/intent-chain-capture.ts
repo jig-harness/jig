@@ -211,7 +211,7 @@ export function captureIntentChain(input: CaptureInput): CaptureResult {
 
   if (!input.pickupId) {
     return skip(
-      "a new pin requires --pickup <token> from the intended intent-chain.ts invocation; mutable item aliases and .current are never capture sources",
+      "a new pin requires --pickup <token> from the intended do-item intent-chain run; mutable item aliases and .current are never capture sources",
     );
   }
   let pickup: ReturnType<typeof readPickup>;

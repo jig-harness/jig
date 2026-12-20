@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { runningCompiled } from "../../../../plugin/shared/bun-child.ts";
 import { readRecord } from "../installed.ts";
 import { jigHome, recordPath } from "../record.ts";
+import { guidance } from "../refusal.ts";
 
 /** The installed plugin's skills, or undefined where the shared code finds them beside itself. */
 export function pluginSkills(): string | undefined {
@@ -13,6 +14,7 @@ export function pluginSkills(): string | undefined {
     cwd: process.cwd(),
     uid: process.getuid?.(),
   });
+  if (!record.ok) process.stderr.write(guidance(record));
   const root = record.ok ? record.value.tools[0]?.pluginRoot : undefined;
   // No record names no plugin: nothing in it can answer a skill name.
   return join(root ?? "/nonexistent", "skills");

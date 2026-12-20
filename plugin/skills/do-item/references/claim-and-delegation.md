@@ -202,7 +202,9 @@ in the JSON, its reason on stderr: that command runs inside `claim`, before
 the lock, so nothing here calls it); or, with `do_item.claim_marker`, another
 claim's marker is earlier, or this claim's own could not be posted and read
 back (`"why": "marker"`). Exit `4` is a stand-down: the claim was written, and
-reading the issue back showed another claim landed first. On `3` or `4`, stop
+reading the issue back showed another claim landed first. (The launcher's own
+`4`, with `jig: version-incompatible: …` and no JSON, means no claim was
+tried.) On `3` or `4`, stop
 the pickup and report the reason it printed; never start the item beside
 another session. A stand-down with `"recovery": "unresolved"` leaves the
 item's current state untouched, which a person may have changed during

@@ -31,8 +31,9 @@ page is [README.md](README.md); the policy and its reasons are in
 containing this `SKILL.md`. Claude Code fills it in. In any other harness,
 replace it with that path yourself before running a command: a shell would
 expand the unset variable to an empty string. Sibling skills are reached the
-same way. `do-item tracker` names a script of the standalone harness, which the
-plugin's launcher runs as the commands below do.
+same way. `do-item tracker` names a script of the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness),
+which the plugin's launcher runs as the commands below do.
 
 Run every command from the root of the repository the issues belong to.
 Never `cd` into the skill directory: the scripts find the repository and its
@@ -273,7 +274,7 @@ the release in step 4 restores them. Then, for each:
    not perform its guards.
 
    On exit `3` (someone already holds it) or `4` (another claim landed
-   first), stop the batch, release the issues already claimed in this loop
+   first, or the launcher says `version-incompatible` and tried none), stop the batch, release the issues already claimed in this loop
    (step 4's release, which preserves concurrent changes) and report the
    refused claim. A fixed served batch cannot safely continue after one of
    its members changes.

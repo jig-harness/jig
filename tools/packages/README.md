@@ -145,7 +145,7 @@ are checked, not what a test reads by path.
 
 `bundledSources` is the one declared exception to "only its own directory": a
 list of repository folders (the harness lists `plugin/shared` and
-`plugin/skills/drive-pr/scripts`) whose code the package bundles from its single
+the scripts folders of the skills it runs code of) whose code the package bundles from its single
 source, where the skills load it too. A listed folder must exist, lie outside
 `packages/`, and have a glob in `packages/turbo.json`'s `globalDependencies`,
 which the cache policy check requires. The input digest, the typecheck and the

@@ -33,7 +33,8 @@ a shell would expand the unset variable to an empty string. `<plugin>` is
 from the repository's root, in the session that drove the pull request when
 there is one: the facts are still in its context.
 
-This skill's scripts, like `do-item`'s, are in the standalone harness, the
+This skill's scripts, like `do-item`'s, are in the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness), the
 separately installed `jig`, and the plugin's launcher runs them as the commands
 below do. `followup followup` is the protocol: it reads the facts, lists the arms, records
 each verdict in a per-run ledger under `.context/scratch/followup/`, checks

@@ -240,8 +240,8 @@ describe("orchestrate's contract", () => {
       word.replaceAll('"', ""),
     );
     const start = argv.indexOf("skill");
-    expect(argv[start - 1], line).toBe(
-      "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts",
+    expect(argv[start - 1], line).toMatch(
+      /^\$\{CLAUDE_SKILL_DIR\}\/\.\.\/\.\.\/runtime\/standalone-harness\.ts$/,
     );
     expect(argv.slice(start, start + 4)).toEqual([
       "skill",

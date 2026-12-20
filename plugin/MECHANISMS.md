@@ -243,7 +243,8 @@ development and shipped as a version.
   harness has a launcher of its own, `runtime/standalone-harness.ts`. It
   checks that program against its installation record before every start and
   refuses a mismatch with exit 4
-  ([how](README.md#the-standalone-harness)); no skill or job starts it yet.
+  ([how](README.md#the-standalone-harness)). The scripts of `do-item` and
+  `followup` start through it.
 - **Reasoned.** None. A person installs, checks and upgrades; no session is
   involved.
 - **If it fails.** A command that cannot find the installed copy stops with a
