@@ -24,6 +24,7 @@ import {
   PULL_QUERY,
   PULL_READINESS_QUERY,
   PULLS_QUERY,
+  REPAIR_ISSUES_QUERY,
 } from "./github-queries.ts";
 import {
   againstBaseTip,
@@ -424,8 +425,8 @@ const OPEN_LISTS = {
     field: "pullRequests",
   },
   issues: {
-    operation: "JigOpenIssues",
-    query: OPEN_ISSUES_QUERY,
+    operation: "JigRepairIssues",
+    query: REPAIR_ISSUES_QUERY,
     field: "issues",
   },
 } as const;

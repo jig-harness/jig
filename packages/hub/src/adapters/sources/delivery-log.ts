@@ -98,14 +98,20 @@ export function createDeliveryLog(
     });
   }
 
-  function call(url: string, signal: AbortSignal, post = false) {
+  function call(
+    url: string,
+    signal: AbortSignal,
+    beforePost?: () => Promise<boolean>,
+  ) {
     return governedCall(governed, {
       key,
       cost: 1,
       deadline: startDeadline(clock, { allowancesMs: [5_000], signal }),
       requestId: requestId(),
       send: async ({ deadline }) => {
-        const answer = await send(url, deadline, post);
+        if (beforePost && !(await beforePost()))
+          return { kind: "refused", code: "cancelled" };
+        const answer = await send(url, deadline, beforePost !== undefined);
         return answer.kind === "remote-failure"
           ? { ...answer, exhausted: true }
           : answer;
@@ -137,8 +143,11 @@ export function createDeliveryLog(
       }
       return ok({ entries, next });
     },
-    redeliver: (id: number, signal: AbortSignal) =>
-      call(`${URL_OF_LOG}/${id}/attempts`, signal, true),
+    redeliver: (
+      id: number,
+      signal: AbortSignal,
+      reserve: () => Promise<boolean>,
+    ) => call(`${URL_OF_LOG}/${id}/attempts`, signal, reserve),
     probe: async ({ deadline }: { deadline: Deadline }) =>
       probeResult(await send(`${URL_OF_LOG}?per_page=1`, deadline)),
   };

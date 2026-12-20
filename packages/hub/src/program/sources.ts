@@ -337,6 +337,8 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       return undefined;
     const { subject, scans } = repository;
     const key = `${app.id}:${subject.repoId}`;
+    const refreshed = new Set<string>();
+    let nextScan = 0;
     return startDeliveryRepair({
       clock,
       log: deliveryLog,
@@ -345,14 +347,22 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       ready: async () => (await scope.check(subject)).kind === "served",
       through: () => storage.deliveryRepairThrough(key),
       advance: (through) => storage.recordDeliveryRepairThrough(key, through),
+      lastAttempt: (guid) => storage.deliveryAttempt(key, guid),
+      async reserveAttempt(guid) {
+        const decision = await storage.reserveDeliveryAttempt(key, guid);
+        return decision.ok && decision.changed;
+      },
       async scanRepository(signal) {
-        for (const target of scans) {
+        for (const target of scans.slice(nextScan)) {
           if (
-            (await scanner.scan({ ...target, signal, refreshOpen: true }))
+            (await scanner.scan({ ...target, signal, refreshOpen: refreshed }))
               .kind !== "completed"
           )
             return false;
+          nextScan += 1;
         }
+        nextScan = 0;
+        refreshed.clear();
         return true;
       },
       onDefect,

@@ -33,6 +33,16 @@ export const EVENT_FAMILIES = {
     writers: ["OP-SRC-03", "OP-SRC-04", "OP-EXT-01", "OP-EXT-03"],
     readers: ["OP-ID-12"],
   },
+  "delivery-attempt": {
+    name: "delivery-attempt",
+    entity:
+      "GitHub App, repository and delivery identifier, in the work partition, with the attempt count as the revision",
+    binding: "The work partition",
+    body: "Empty",
+    bodyFields: [],
+    writers: ["OP-SRC-01"],
+    readers: ["OP-SRC-01"],
+  },
   "delivery-repair": {
     name: "delivery-repair",
     entity:

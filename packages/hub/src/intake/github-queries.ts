@@ -161,3 +161,9 @@ export const OPEN_PULLS_QUERY = listQuery(
   "JigOpenPulls",
   "pullRequests(first: 100, after: $cursor, states: OPEN, orderBy: {field: CREATED_AT, direction: ASC})",
 );
+
+/** A repair scan's cursor stays in creation order as open issues are edited. */
+export const REPAIR_ISSUES_QUERY = listQuery(
+  "JigRepairIssues",
+  "issues(first: 100, after: $cursor, states: OPEN, orderBy: {field: CREATED_AT, direction: ASC})",
+);

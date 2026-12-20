@@ -4,6 +4,10 @@ import type {
   DeliveryEntry,
   DeliveryLog,
 } from "../adapters/sources/delivery-log.ts";
+import {
+  DELIVERY_ATTEMPT_LIMIT,
+  type DeliveryAttempt,
+} from "../storage/delivery-repair.ts";
 import type { HubClock } from "../core/clock.ts";
 import type { OnDefect } from "./defect.ts";
 import { faultKind } from "./defect.ts";
@@ -16,6 +20,7 @@ const CHECKPOINT_MS = 300_000;
 const MAX_PAGES = 10;
 const MAX_REDELIVERIES = 50;
 const SEND_SPACING_MS = 250;
+const OUTCOME_WAIT_MS = 60_000;
 
 interface RepairOptions {
   readonly clock: HubClock;
@@ -25,6 +30,8 @@ interface RepairOptions {
   readonly serving: () => boolean;
   readonly through: () => number | undefined;
   readonly advance: (through: number) => Promise<{ readonly ok: boolean }>;
+  readonly lastAttempt: (guid: string) => DeliveryAttempt;
+  readonly reserveAttempt: (guid: string) => Promise<boolean>;
   readonly scanRepository: (signal: AbortSignal) => Promise<boolean>;
   readonly onDefect: OnDefect;
 }
@@ -36,7 +43,7 @@ const retryable = (status: number) =>
   status === 429 ||
   status >= 500;
 
-type Failure = { newest: DeliveryEntry; attempts: number };
+type Failure = { newest: DeliveryEntry; attempts: number; oldEnough: boolean };
 
 function collect(
   entries: readonly DeliveryEntry[],
@@ -46,24 +53,74 @@ function collect(
   const successful = new Set<string>();
   const failed = new Map<string, Failure>();
   for (const entry of entries) {
-    if (entry.repositoryId !== repositoryId) continue;
+    if (entry.repositoryId !== undefined && entry.repositoryId !== repositoryId)
+      continue;
     if (entry.status >= 200 && entry.status < 300) successful.add(entry.guid);
     const previous = failed.get(entry.guid);
-    if (!previous)
+    if (previous) {
+      previous.attempts += Number(entry.redelivery);
+      previous.oldEnough ||= entry.at <= cutoff;
+    } else {
       failed.set(entry.guid, {
         newest: entry,
         attempts: Number(entry.redelivery),
+        oldEnough: entry.at <= cutoff,
       });
-    else previous.attempts += Number(entry.redelivery);
+    }
   }
   return [...failed.values()]
     .filter(
-      ({ newest }) =>
-        newest.at <= cutoff &&
-        !successful.has(newest.guid) &&
-        retryable(newest.status),
+      ({ newest, oldEnough }) => oldEnough && !successful.has(newest.guid),
     )
     .reverse();
+}
+
+function toRetry(
+  failures: readonly Failure[],
+  now: number,
+  lastAttempt: RepairOptions["lastAttempt"],
+) {
+  const pending: Failure[] = [];
+  let waiting = false;
+  for (const failure of failures) {
+    const { newest, attempts } = failure;
+    if (newest.repositoryId === undefined || !retryable(newest.status))
+      continue;
+    const { count, sentAt } = lastAttempt(newest.guid);
+    if (now - Math.max(sentAt, newest.at) < OUTCOME_WAIT_MS) waiting = true;
+    else if (Math.max(count, attempts) < DELIVERY_ATTEMPT_LIMIT)
+      pending.push(failure);
+  }
+  return { pending, waiting };
+}
+
+function gapOf(
+  since: number,
+  floor: number,
+  capped: boolean,
+  failures: number,
+) {
+  if (since < floor) return "delivery-log-expired";
+  if (capped) return "delivery-log-page-limit";
+  return failures > 0 ? "redelivery-failed" : undefined;
+}
+
+/** Add a page without counting an overlapping delivery twice or accepting
+ * a page that would make the cutoff unsafe. */
+function appendPage(
+  entries: DeliveryEntry[],
+  seen: Set<number>,
+  page: readonly DeliveryEntry[],
+  since: number,
+) {
+  for (const entry of page) {
+    if (seen.has(entry.id)) continue;
+    if (entry.at > (entries.at(-1)?.at ?? Infinity)) return "invalid";
+    if (entry.at < since) return "reached";
+    seen.add(entry.id);
+    entries.push(entry);
+  }
+  return "more";
 }
 
 export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
@@ -79,24 +136,18 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
     const entries: DeliveryEntry[] = [];
     const seen = new Set<number>();
     let cursor: string | null = null;
-    let lastAt = Infinity;
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const result = await log.list(cursor, signal);
       if (!result.ok) {
         report(result.failure.code);
         return { waitMs: result.failure.waitMs };
       }
-      for (const entry of result.value.entries) {
-        if (seen.has(entry.id)) continue;
-        if (entry.at > lastAt) {
-          report("unordered-delivery-log");
-          return { waitMs: null };
-        }
-        if (entry.at < since) return { entries, capped: false };
-        lastAt = entry.at;
-        seen.add(entry.id);
-        entries.push(entry);
+      const pageEnd = appendPage(entries, seen, result.value.entries, since);
+      if (pageEnd === "invalid") {
+        report("unordered-delivery-log");
+        return { waitMs: null };
       }
+      if (pageEnd === "reached") return { entries, capped: false };
       cursor = result.value.next;
       if (cursor === null) return { entries, capped: false };
     }
@@ -108,7 +159,9 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
   ): Promise<number | null> {
     for (const { newest } of pending.slice(0, MAX_REDELIVERIES)) {
       if (signal.aborted || !serving()) break;
-      const answer = await log.redeliver(newest.id, signal);
+      const answer = await log.redeliver(newest.id, signal, () =>
+        options.reserveAttempt(newest.guid),
+      );
       if (!answer.ok) {
         report(answer.failure.code);
         return answer.failure.waitMs;
@@ -129,10 +182,15 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
 
   /** Advance only after both parts of the inventory are read, if the log
    * could not account for the whole interval. */
+  let scanThrough: number | undefined;
+
   async function finish(cutoff: number, gap: string | undefined) {
     if (gap !== undefined) {
       report(gap);
+      scanThrough ??= cutoff;
       if (!(await options.scanRepository(signal))) return;
+      cutoff = scanThrough;
+      scanThrough = undefined;
     }
     if (!signal.aborted && serving()) {
       if (!(await options.advance(cutoff)).ok)
@@ -150,19 +208,23 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
     const page = await readLog(Math.max(since, floor));
     if (!("entries" in page)) return page.waitMs;
     const failures = collect(page.entries, repositoryId, cutoff);
-    const pending = failures.filter(({ attempts }) => attempts < 3);
+    const { pending, waiting } = toRetry(failures, now, options.lastAttempt);
     if (pending.length > 0) return await redeliver(pending);
+    if (waiting) return null;
 
-    const gap =
-      since < floor
-        ? "delivery-log-expired"
-        : page.capped
-          ? "delivery-log-page-limit"
-          : failures.length > 0
-            ? "redelivery-failed"
-            : undefined;
-    if (gap !== undefined || cutoff - since >= CHECKPOINT_MS)
-      await finish(cutoff, gap);
+    const gap = gapOf(since, floor, page.capped, failures.length);
+    if (
+      gap !== undefined ||
+      scanThrough !== undefined ||
+      cutoff - since >= CHECKPOINT_MS
+    )
+      await finish(
+        cutoff,
+        gap ??
+          (scanThrough === undefined
+            ? undefined
+            : "delivery-gap-scan-incomplete"),
+      );
     return null;
   }
 

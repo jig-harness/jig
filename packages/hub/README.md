@@ -935,8 +935,8 @@ the Hub reads only the other.
   only when its time can be trusted.
 - **`app`** enables GitHub delivery repair for one configured repository.
   Set `sources.github.app.id` to the App ID as a string and
-  `sources.github.app.privateKeyFile` to the absolute path of its private RSA
-  key file. The Hub loads the key at startup and mints short-lived App tokens.
+  `sources.github.app.privateKeyFile` to the absolute path of the private
+  key file downloaded from GitHub. The Hub loads the key at startup and mints short-lived App tokens.
   Keep the repository read credential in `tokenFile`.
 - **`pickupLabel`** is optional and stands in `github`. An open issue with this
   label is [offered without a command](#offers-without-the-command). It is
@@ -966,13 +966,15 @@ It pads the cutoff by 30 seconds for new log entries to settle and records
 the reconciled position in recovered storage. Each pass reads up to ten
 pages of 100 entries and asks for up to 50 retries, with 600 requests per
 hour across listing, retries and breaker probes. It retries only transient
-failures from the configured repository. A successful response to a retry
-request still needs a successful delivery in the log. A repeated webhook
+failures from the configured repository. The Hub records each attempt before making the request. It gives GitHub a
+minute to show its outcome before trying again, up to three attempts.
+A successful response to a retry request still needs a successful delivery
+in the log. A repeated webhook
 body shares its durable identity with the original. Delivery payloads
 request a fresh read of their target.
 
 Three days is the GitHub retention limit. If the checkpoint is older, the
-page limit leaves a gap, or three logged redeliveries still fail, the Hub
+page limit leaves a gap, or a delivery cannot be redelivered successfully, the Hub
 logs the gap and reads the open issues and pulls using the inventory scanner.
 It advances the checkpoint after both scans finish. This restores current
 facts after expiry. Only deliveries GitHub still keeps can be replayed.

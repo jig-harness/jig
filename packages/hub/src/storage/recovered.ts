@@ -448,7 +448,10 @@ export async function recoverHubStorage(
   const directory = directoryOperations(read, mutate, now);
   const intake = Object.assign(
     directory,
-    sourceOperations(read, mutate),
+    Object.assign(
+      sourceOperations(read, mutate),
+      deliveryRepairOperations(read, mutate, now),
+    ),
     hostOperations(mutate, now),
   );
   const sources = Object.assign(
@@ -533,11 +536,7 @@ export async function recoverHubStorage(
   return success(
     Object.assign(
       connectors,
-      Object.assign(
-        decisions,
-        effects,
-        Object.assign(measured, deliveryRepairOperations(read, mutate, now)),
-      ),
+      Object.assign(decisions, effects, measured),
       hosts,
       {
         addPartition: writer.addPartition,

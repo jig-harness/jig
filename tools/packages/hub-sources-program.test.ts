@@ -750,6 +750,9 @@ function appDeliveryLog(now: () => number) {
         { headers },
       );
     },
+    dropQueued() {
+      sent = posts.length;
+    },
     async sendQueued(send: (delivery: Delivery) => Promise<number>) {
       while (sent < posts.length) {
         const original = entries[(posts[sent++] ?? 0) - 1];
@@ -909,6 +912,40 @@ test.skipIf(!postgres)(
           40_000,
         );
       }, start);
+
+      // Three accepted requests vanish without appearing in GitHub's log.
+      // Each Hub start can spend only the unspent attempts for this GUID.
+      const lastThrough = through() ?? 0;
+      const dropped = gitHub.posts.length;
+      gitHub.add(issueDelivery("2026-12-12T00:00:00Z"), 503);
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        clock.set(3 * 3_600_000 + 120_000 + attempt * 61_000);
+        await serve(
+          async () => {
+            await until(
+              "one further attempt without an outcome",
+              () => gitHub.posts.length === dropped + attempt,
+            );
+            expect(through()).toBe(lastThrough);
+          },
+          { ...start, crash: true },
+        );
+        gitHub.dropQueued();
+      }
+      clock.set(3 * 3_600_000 + 370_000);
+      const lostOutcome = await serve(async () => {
+        await until(
+          "repository read after the exhausted retries",
+          () => (through() ?? 0) > lastThrough,
+        );
+        expect(gitHub.posts.length).toBe(dropped + 3);
+      }, start);
+      expect(
+        lostOutcome.some(
+          ({ event, fields }) =>
+            event === "hub.source" && fields.fault === "redelivery-failed",
+        ),
+      ).toBe(true);
 
       // Nothing in the three-day log covers this gap. A full read must discover
       // facts for both open issues and open pulls using the installed program.

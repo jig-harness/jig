@@ -39,7 +39,7 @@ export interface ScanRequest {
   readonly scope: InventoryScope;
   readonly signal?: AbortSignal;
   /** Reconcile an open GitHub inventory and read its current facts. */
-  readonly refreshOpen?: boolean;
+  readonly refreshOpen?: Set<string>;
 }
 
 export type ScanResult =
@@ -157,17 +157,20 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     request: ScanRequest,
     ids: readonly string[],
   ): Promise<Stopped | undefined> {
-    const { partition, scope, signal } = request;
+    const { partition, scope, signal, refreshOpen } = request;
+    if (!refreshOpen) return undefined;
     for (const id of ids) {
       if (signal?.aborted) return { kind: "interrupted", reason: "cancelled" };
       const target =
         scope.kind === "pulls"
           ? pullTarget(Number(id))
           : issueTarget(scope.namespace, id);
+      if (refreshOpen.has(target)) continue;
       const result = await refresher.refresh({ partition, target }, signal);
       if (result.kind === "refused") return await ended(request, result.code);
       if (result.kind === "unread")
         return await interrupted(request, result.reason, result.holdUntilAtMs);
+      refreshOpen.add(target);
     }
     return undefined;
   }
@@ -187,7 +190,7 @@ export function createInventoryScanner(options: InventoryScanOptions) {
         scope,
         cursor,
         signal,
-        refreshOpen,
+        refreshOpen !== undefined,
       );
       if (!page.ok) {
         const { code, holdUntilAtMs, cause } = page.failure;
@@ -196,10 +199,8 @@ export function createInventoryScanner(options: InventoryScanOptions) {
         return await interrupted(request, code, holdUntilAtMs);
       }
       const { authorityGeneration, presentIds, next } = page.value;
-      if (refreshOpen) {
-        const stopped = await refreshPresent(request, presentIds);
-        if (stopped) return stopped;
-      }
+      const stopped = await refreshPresent(request, presentIds);
+      if (stopped) return stopped;
       const decision = await storage.recordInventoryPage({
         partition,
         scanBoundaryId,
@@ -243,6 +244,7 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     { item, target }: InventoryCandidate,
   ): Promise<boolean | Stopped> {
     const { partition, signal } = request;
+    if (request.refreshOpen?.has(target)) return false;
     const captured = await storage.captureSourceTarget({ partition, target });
     const answer = await reader.read({ partition, target }, signal);
     if (!answer.ok || answer.value.kind === "found")
@@ -284,6 +286,7 @@ export function createInventoryScanner(options: InventoryScanOptions) {
           return { ...(await interrupted(request, "cancelled")), deleted };
         const gone = await confirm(request, reader, enumerated, candidate);
         if (typeof gone !== "boolean") return { ...gone, deleted };
+        request.refreshOpen?.add(candidate.target);
         (gone ? deleted : kept).push(candidate.item);
       }
       if (candidates.length < CANDIDATE_PAGE)

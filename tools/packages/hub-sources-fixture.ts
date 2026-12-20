@@ -209,6 +209,10 @@ const ANSWERS: Readonly<
         pageInfo: noMore,
       },
     }),
+  JigRepairIssues: ({ issue }) =>
+    repositoryAnswer({
+      issues: { nodes: [issueData(issue)], pageInfo: noMore },
+    }),
   JigIssues: () =>
     repositoryAnswer({ issues: { nodes: [], pageInfo: noMore } }),
   JigCommit: () =>
@@ -349,6 +353,7 @@ export async function openSources(
       const all = issues.map(issueData);
       answers.JigOpenIssues = () =>
         repositoryAnswer({ issues: { nodes: all, pageInfo: noMore } });
+      answers.JigRepairIssues = answers.JigOpenIssues;
       answers.JigIssue = (_state, { number }) =>
         repositoryAnswer({
           issue: all.find((issue) => issue.number === number) ?? null,
