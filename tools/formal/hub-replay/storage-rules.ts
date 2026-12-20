@@ -20,8 +20,9 @@ const owed = (issue: number, reason: string) =>
 
 /** How storage handles each operation of the model. */
 export const STORAGE_OPERATIONS = {
-  "grant.revoke": { mode: "answered" },
-  "grant.issue": { mode: "answered" },
+  // The directory and the work partition each append a grant change.
+  "grant.revoke": { mode: "answered", appends: 2 },
+  "grant.issue": { mode: "answered", appends: 2 },
   "host.hello": owed(
     OWED_SESSIONS,
     "host sessions and incarnations have no storage operation",
@@ -178,7 +179,7 @@ const STORAGE_EVIDENCE = new Set([
 
 /** A refused step does nothing outside the served state. */
 const NO_EFFECTS = {
-  logAppended: false,
+  logAppends: 0,
   receipts: 0,
   handoffs: 0,
   launches: 0,

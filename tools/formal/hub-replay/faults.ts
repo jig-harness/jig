@@ -14,8 +14,15 @@
 
 import type { Fault as ContractFault } from "../../design/hub-contract/cases.ts";
 import type { HubControl } from "../hub-admission-types.ts";
-import { type ReplayCase, safeCaseFor } from "./cases.ts";
-import { type Difference, type Facet, modelDisagreement } from "./compare.ts";
+import { canonicalJson, type ReplayCase, safeCaseFor } from "./cases.ts";
+import {
+  type DecisionFacet,
+  decisionFacet,
+  type Difference,
+  type Facet,
+  modelDisagreement,
+} from "./compare.ts";
+import { withoutFields } from "./fields.ts";
 import { type Replacement, buildMutatedStorage } from "./mutated-storage.ts";
 import { storageSubject } from "./storage-subject.ts";
 import { replayCase, type ReplaySubject, type SubjectRun } from "./subject.ts";
@@ -93,8 +100,8 @@ export interface ContractFaultSpec {
   case: string;
   step: number;
   facet: Facet;
-  /** The decision kind the faulty stand-in gives there. */
-  decision: string;
+  /** What the faulty stand-in answers there. */
+  decision: DecisionFacet;
 }
 
 /** Where each behavioural fault of the contract stand-in must show. */
@@ -103,23 +110,23 @@ export const CONTRACT_FAULTS: Record<"grant" | "refusal", ContractFaultSpec> = {
     case: "widened_grant_live_lease",
     step: 3,
     facet: "decision",
-    decision: "admitted",
+    decision: { kind: "admitted", invocation: 7 },
   },
   refusal: {
     case: "competing_attempts",
     step: 4,
     facet: "decision",
-    decision: "admitted",
+    decision: { kind: "admitted", invocation: 8 },
   },
 };
 
 export type FaultLayer = "model" | "contract" | "storage";
 
-/** Where a fault must show, and the decision kind it must produce there. */
+/** Where a fault must show, and the answer it must produce there. */
 export interface ExpectedCatch {
   step: number;
   facets: Facet[];
-  decision: string;
+  decision: DecisionFacet;
 }
 
 export interface FaultResult {
@@ -142,6 +149,7 @@ const at = (step: number) => `step ${step}`;
 function judge(
   run: SubjectRun,
   expected: ExpectedCatch,
+  gaps: ReplaySubject["fieldGaps"],
 ): Difference | { reason: string } {
   const first = run.steps.find((s) => s.differences.length > 0);
   if (first === undefined)
@@ -157,11 +165,14 @@ function judge(
     return {
       reason: `no compared difference on ${expected.facets.join("/")} at ${at(expected.step)}`,
     };
-  const answered = first.observed.decision?.kind;
-  return answered === expected.decision
+  const produced = canonicalJson(
+    withoutFields({ decision: expected.decision }, gaps).decision,
+  );
+  const answered = canonicalJson(first.observed.decision);
+  return answered === produced
     ? difference
     : {
-        reason: `the answer at ${at(expected.step)} is ${answered}, not the ${expected.decision} the fault produces`,
+        reason: `the answer at ${at(expected.step)} is ${answered}, not the ${produced} the fault produces`,
       };
 }
 
@@ -171,11 +182,17 @@ function controlCatch(
   safe: ReplayCase,
 ): ExpectedCatch | undefined {
   const found = modelDisagreement(control, safe);
-  const decision = control.steps[found?.step ?? -1]?.decision.kind;
-  return found && decision ? { ...found, decision } : undefined;
+  const decision = control.steps[found?.step ?? -1]?.decision;
+  return found && decision
+    ? { ...found, decision: decisionFacet(decision) }
+    : undefined;
 }
 
-const NOWHERE: ExpectedCatch = { step: -1, facets: [], decision: "none" };
+const NOWHERE: ExpectedCatch = {
+  step: -1,
+  facets: [],
+  decision: { kind: "none" },
+};
 
 export function modelFaults(cases: readonly ReplayCase[]): FaultResult[] {
   return cases
@@ -199,6 +216,7 @@ async function guarded(
   layer: FaultLayer,
   safe: ReplayCase,
   expected: ExpectedCatch,
+  gaps: ReplaySubject["fieldGaps"],
   run: () => Promise<{ faulty: SubjectRun; clean: SubjectRun }>,
 ): Promise<FaultResult> {
   const base = { fault, layer, case: safe.name, expected };
@@ -221,7 +239,7 @@ async function guarded(
         run: faulty,
         clean,
       };
-    const found = judge(faulty, expected);
+    const found = judge(faulty, expected, gaps);
     return "reason" in found
       ? { ...base, caught: false, reason: found.reason, run: faulty, clean }
       : { ...base, caught: true, difference: found, run: faulty, clean };
@@ -249,6 +267,7 @@ export async function storageFaults(
       "storage",
       safe,
       expected,
+      clean.fieldGaps,
       async () => {
         const built = await buildMutatedStorage(root, spec.replacements);
         try {
@@ -291,11 +310,19 @@ export async function contractFaults(
       });
       continue;
     }
+    const clean = make([]);
     out.push(
-      await guarded(fault, "contract", safe, expected, async () => ({
-        faulty: await replayCase(make([fault as ContractFault]), safe),
-        clean: await replayCase(make([]), safe),
-      })),
+      await guarded(
+        fault,
+        "contract",
+        safe,
+        expected,
+        clean.fieldGaps,
+        async () => ({
+          faulty: await replayCase(make([fault as ContractFault]), safe),
+          clean: await replayCase(clean, safe),
+        }),
+      ),
     );
   }
   return out;

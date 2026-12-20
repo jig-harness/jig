@@ -36,7 +36,7 @@ import {
   type PeerCounts,
   type Reserved,
 } from "./host-peer.ts";
-import { hex, hostIdOf } from "./identifiers.ts";
+import { ATTEMPT_NO, hex, hostIdOf, workIdOf } from "./identifiers.ts";
 import { RecoveryLogCount } from "./recovery-log-count.ts";
 import { StorageReader } from "./storage-reader.ts";
 
@@ -47,8 +47,6 @@ export interface StorageModule {
   trackerPartition: typeof import("../../../packages/hub/src/storage/index.ts").trackerPartition;
 }
 
-/** Storage numbers an attempt per work order; each claim opens a new work order. */
-const ATTEMPT_NO = 1;
 const CLOCK_START = 200;
 const LEASE_MS = 700;
 const OFFER_MS = 500;
@@ -203,7 +201,7 @@ export class StorageWorld {
       that is not enabled, so a claim that presents one is sent without an
       offer: the claim is refused on its grant before its offer is read. */
   private async offer(host: number, attempt: number, grantRevision: number) {
-    const workId = `work-${attempt}`;
+    const workId = workIdOf(attempt);
     if (this.offered.has(workId)) return;
     if (this.grants.enabled(host) !== grantRevision) return;
     setUp(
@@ -277,7 +275,7 @@ export class StorageWorld {
     attempt: number,
     modelRevision: number,
   ) {
-    const workId = `work-${attempt}`;
+    const workId = workIdOf(attempt);
     const revision = this.grants.toStorage(host, modelRevision);
     const hostId = hostIdOf(host);
     const leaseId = `lease-${workId}`;
@@ -329,7 +327,7 @@ export class StorageWorld {
         ...known,
         grantRevision: this.grants.toStorage(host, modelRevision),
       };
-    const workId = `work-${attempt}`;
+    const workId = workIdOf(attempt);
     return {
       host,
       attempt,
@@ -504,7 +502,7 @@ export class StorageWorld {
   effectsSince({ counts, logEntries }: StepStart): EffectsFacet {
     const { receipts, handoffs, launches } = this.peer.counts;
     return {
-      logAppended: this.log.entries() > logEntries,
+      logAppends: this.log.entries() - logEntries,
       receipts: receipts - counts.receipts,
       handoffs: handoffs - counts.handoffs,
       launches: launches - counts.launches,

@@ -81,8 +81,8 @@ test.each([
       case: name,
       step,
       facet: "effects",
-      expected: { logAppended: true },
-      observed: { logAppended: false },
+      expected: { logAppends: 1 },
+      observed: { logAppends: 0 },
     });
   },
 );
@@ -448,7 +448,7 @@ test("storage must refuse a settlement after the revocation and take it after a 
   expect(refused.boundary?.name).toBe("settlement refused after revocation");
   expect(refused.steps.at(-1)?.observed).toMatchObject({
     decision: { kind: "refused", code: "grant-stale" },
-    effects: { logAppended: false },
+    effects: { logAppends: 0 },
   });
   expect(refused.steps.flatMap((s) => s.differences)).toEqual([]);
   const settled = await replay("settle_after_regrant");

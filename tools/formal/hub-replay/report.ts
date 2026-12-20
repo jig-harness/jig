@@ -2,6 +2,7 @@
 // projections and fields left out of the comparison, each fault and where
 // it was caught, the time of each stage, then every failure.
 
+import { canonicalJson } from "./cases.ts";
 import type { FaultResult } from "./faults.ts";
 import {
   type GateReport,
@@ -83,7 +84,7 @@ function stepLines(s: StepRecord): string[] {
     `  step ${s.index} ${s.op}: ${JSON.stringify(s.observed.decision)}${gaps}`,
     ...s.differences.map(
       (d) =>
-        `    DIFF ${d.facet}: expected ${JSON.stringify(d.expected)} observed ${JSON.stringify(d.observed)}`,
+        `    DIFF ${d.facet}: expected ${canonicalJson(d.expected)} observed ${canonicalJson(d.observed)}`,
     ),
   ];
 }

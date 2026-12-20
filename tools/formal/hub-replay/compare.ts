@@ -65,10 +65,10 @@ export interface DurableFacet {
   targetHeldBy?: number | null;
 }
 
-/** What this one step did outside the served state: whether it appended to
+/** What this one step did outside the served state: the entries it appended to
     the recovery log, the receipts issued, handoffs started and launches made. */
 export interface EffectsFacet {
-  logAppended: boolean;
+  logAppends: number;
   receipts: number;
   handoffs: number;
   launches: number;
@@ -185,7 +185,7 @@ const total = (
 function effectsFacet(step: ReplayStep, previous: StateSummary): EffectsFacet {
   const { state } = step;
   return {
-    logAppended: commitsDecision(step.event, step.decision),
+    logAppends: commitsDecision(step.event, step.decision) ? 1 : 0,
     receipts:
       total(state, (r) => r.receiptsIssued) -
       total(previous, (r) => r.receiptsIssued),
@@ -195,6 +195,14 @@ function effectsFacet(step: ReplayStep, previous: StateSummary): EffectsFacet {
       total(state, (r) => r.launches) - total(previous, (r) => r.launches),
   };
 }
+
+/** What a layer must still show after a step that changed nothing. */
+export const unchangedFrom = (
+  previous: StateSummary,
+): Pick<Facets, "state" | "durable"> => ({
+  state: stateFacet(previous),
+  durable: durableFacet(previous),
+});
 
 /** What the model says one step must look like, from the step and the state
     before it. */

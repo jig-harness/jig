@@ -36,13 +36,16 @@ export interface ReplayCase {
   steps: ReplayStep[];
 }
 
-/** Canonical JSON: object keys sorted at every depth, arrays in order. */
+/** Canonical JSON: object keys sorted at every depth, arrays in order. A number
+    JSON has no word for keeps its name, so it never reads as null. */
 export function canonicalJson(value: unknown): string {
   return JSON.stringify(sortKeys(value));
 }
 
 function sortKeys(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortKeys);
+  if (typeof value === "number" && !Number.isFinite(value))
+    return String(value);
   if (typeof value !== "object" || value === null) return value;
   return Object.fromEntries(
     Object.entries(value)
@@ -71,13 +74,25 @@ export function casesDigest(cases: readonly ReplayCase[]): string {
   );
 }
 
+/** The cases, when each has a name of its own: the archive, the recording and
+    the command that reproduces a case all find it by name. */
+export function distinctCases(cases: ReplayCase[]): ReplayCase[] {
+  const names = new Set<string>();
+  for (const { name } of cases) {
+    if (names.has(name))
+      throw new ReplayCaseError(`Two recorded cases are named ${name}`);
+    names.add(name);
+  }
+  return cases;
+}
+
 /** Scenarios first, then the seeded-fault controls, in file order. */
 export function loadReplayCasesSync(root: string): ReplayCase[] {
   const raw: unknown = JSON.parse(
     readFileSync(join(root, VECTORS_PATH), "utf8"),
   );
   const vectors = parseHubAdmissionVectors(raw);
-  return [
+  return distinctCases([
     ...vectors.scenarios.map((scenario) => ({
       name: scenario.name,
       fault: "none" as const,
@@ -90,7 +105,7 @@ export function loadReplayCasesSync(root: string): ReplayCase[] {
       initial: control.initial,
       steps: control.steps,
     })),
-  ];
+  ]);
 }
 
 export async function loadReplayCases(root: string): Promise<ReplayCase[]> {

@@ -21,6 +21,7 @@ import {
   expectedOf,
   FACETS,
   type Observed,
+  unchangedFrom,
 } from "./compare.ts";
 import {
   type FieldGap,
@@ -34,6 +35,8 @@ export type OperationRule =
       mode: "answered" | "driven" | "seeded";
       /** Facets this layer cannot observe for the operation. */
       unobserved?: readonly Facet[];
+      /** Recovery-log entries one committed decision takes; one unless said. */
+      appends?: number;
     }
   | { mode: "owed"; issue: number; reason: string };
 
@@ -45,7 +48,7 @@ export interface Owed {
 }
 
 /** A model step the layer is held to differently: the model accepts it and the
-    layer must refuse it, exactly as stated here. */
+    layer must refuse it, exactly as stated here, and change no record. */
 export interface Boundary {
   name: string;
   expected: Pick<Facets, "decision" | "effects">;
@@ -203,6 +206,15 @@ function stopBefore(
   return undefined;
 }
 
+/** What the layer must show at a step: the model's answer, or its declared
+    refusal over the records as they were. */
+function wantedAt({ step, previous, rule, boundary }: StepContext): Facets {
+  if (boundary) return { ...boundary.expected, ...unchangedFrom(previous) };
+  const { effects, ...rest } = expectedOf(step, previous);
+  const logAppends = effects.logAppends * (rule.appends ?? 1);
+  return { ...rest, effects: { ...effects, logAppends } };
+}
+
 /** Compare what the layer showed with the model and add it to the run. */
 function recordStep(
   run: SubjectRun,
@@ -210,10 +222,9 @@ function recordStep(
   context: StepContext,
   observed: Observed,
 ) {
-  const { index, step, previous, rule, boundary } = context;
-  const wanted: Partial<Facets> =
-    boundary?.expected ?? expectedOf(step, previous);
-  const expected = withoutFields(wanted, subject.fieldGaps);
+  const { index, step, rule, boundary } = context;
+  const wanted = wantedAt(context);
+  const expected = withoutFields<Partial<Facets>>(wanted, subject.fieldGaps);
   const at = `${run.case} step ${index}: ${subject.name}`;
   run.steps.push({
     index,

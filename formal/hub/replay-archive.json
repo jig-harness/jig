@@ -877,7 +877,7 @@
               "targetHeldBy": null
             },
             "effects": {
-              "logAppended": false,
+              "logAppends": 0,
               "receipts": 0,
               "handoffs": 0,
               "launches": 0
@@ -927,7 +927,7 @@
               "targetHeldBy": 0
             },
             "effects": {
-              "logAppended": true,
+              "logAppends": 1,
               "receipts": 0,
               "handoffs": 0,
               "launches": 0
@@ -1071,7 +1071,7 @@
               "targetHeldBy": null
             },
             "effects": {
-              "logAppended": false,
+              "logAppends": 0,
               "receipts": 0,
               "handoffs": 0,
               "launches": 0
@@ -1120,7 +1120,7 @@
               "targetHeldBy": 0
             },
             "effects": {
-              "logAppended": true,
+              "logAppends": 1,
               "receipts": 0,
               "handoffs": 0,
               "launches": 0
@@ -1315,7 +1315,7 @@
               "targetHeldBy": 0
             },
             "effects": {
-              "logAppended": false,
+              "logAppends": 0,
               "receipts": 0,
               "handoffs": 0,
               "launches": 0
@@ -1363,7 +1363,7 @@
               "targetHeldBy": null
             },
             "effects": {
-              "logAppended": true,
+              "logAppends": 1,
               "receipts": 0,
               "handoffs": 0,
               "launches": 0
@@ -1607,7 +1607,7 @@
               "targetHeldBy": 0
             },
             "effects": {
-              "logAppended": false,
+              "logAppends": 0,
               "receipts": 0,
               "handoffs": 0,
               "launches": 0
@@ -1653,7 +1653,7 @@
               "targetHeldBy": null
             },
             "effects": {
-              "logAppended": true,
+              "logAppends": 1,
               "receipts": 0,
               "handoffs": 0,
               "launches": 0
@@ -1816,7 +1816,7 @@
               ]
             },
             "effects": {
-              "logAppended": false,
+              "logAppends": 0,
               "receipts": 0,
               "handoffs": 0,
               "launches": 0
@@ -1862,7 +1862,7 @@
               ]
             },
             "effects": {
-              "logAppended": true,
+              "logAppends": 1,
               "receipts": 0,
               "handoffs": 0,
               "launches": 0
@@ -2006,7 +2006,7 @@
               ]
             },
             "effects": {
-              "logAppended": false,
+              "logAppends": 0,
               "receipts": 0,
               "handoffs": 0,
               "launches": 0
@@ -2056,7 +2056,7 @@
               ]
             },
             "effects": {
-              "logAppended": true,
+              "logAppends": 1,
               "receipts": 0,
               "handoffs": 0,
               "launches": 0
@@ -2273,7 +2273,7 @@
               "targetHeldBy": 0
             },
             "effects": {
-              "logAppended": false,
+              "logAppends": 0,
               "receipts": 0,
               "handoffs": 0,
               "launches": 0
@@ -2322,7 +2322,7 @@
               "targetHeldBy": 0
             },
             "effects": {
-              "logAppended": false,
+              "logAppends": 0,
               "receipts": 1,
               "handoffs": 0,
               "launches": 0
@@ -2601,7 +2601,7 @@
               "targetHeldBy": 0
             },
             "effects": {
-              "logAppended": false,
+              "logAppends": 0,
               "receipts": 0,
               "handoffs": 0,
               "launches": 0
@@ -2649,7 +2649,7 @@
               "targetHeldBy": 0
             },
             "effects": {
-              "logAppended": false,
+              "logAppends": 0,
               "receipts": 1,
               "handoffs": 0,
               "launches": 0
@@ -2904,7 +2904,7 @@
               "targetHeldBy": 0
             },
             "effects": {
-              "logAppended": false,
+              "logAppends": 0,
               "receipts": 0,
               "handoffs": 0,
               "launches": 0
@@ -2957,7 +2957,7 @@
               "targetHeldBy": 0
             },
             "effects": {
-              "logAppended": true,
+              "logAppends": 1,
               "receipts": 0,
               "handoffs": 0,
               "launches": 0
@@ -3193,7 +3193,7 @@
               "targetHeldBy": 0
             },
             "effects": {
-              "logAppended": false,
+              "logAppends": 0,
               "receipts": 0,
               "handoffs": 0,
               "launches": 0
@@ -3245,7 +3245,7 @@
               "targetHeldBy": null
             },
             "effects": {
-              "logAppended": true,
+              "logAppends": 1,
               "receipts": 0,
               "handoffs": 0,
               "launches": 0

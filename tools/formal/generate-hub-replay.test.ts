@@ -72,6 +72,16 @@ describe("the recorded Quint evidence", () => {
     );
   });
 
+  test("names a case recorded twice", () => {
+    const twice = copy();
+    const again = structuredClone(firstCase(twice));
+    again.steps = again.steps.map(() => "0".repeat(64));
+    twice.cases.push(again);
+    expect(evidenceProblems(root, twice)).toContain(
+      `The fixture holds ${again.name} twice.`,
+    );
+  });
+
   test("names a missing step", () => {
     const broken = copy();
     firstCase(broken).steps.pop();

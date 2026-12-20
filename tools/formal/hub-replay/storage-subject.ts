@@ -210,7 +210,6 @@ class StorageSession implements Session {
     const decision = await handler(world, ctx);
     world.assertNoFailure();
     const effects = world.effectsSince(start);
-    if (ctx.boundary) return { decision, effects };
     return {
       decision,
       state: world.reader.readState(hostsOf(ctx.step.state, ctx.step.event)),

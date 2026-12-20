@@ -1,7 +1,11 @@
 import { beforeAll, expect, test } from "bun:test";
 import * as storage from "../../packages/hub/src/storage/index.ts";
 import { archiveProblems } from "./hub-replay/archive.ts";
-import { loadReplayCases, type ReplayCase } from "./hub-replay/cases.ts";
+import {
+  distinctCases,
+  loadReplayCases,
+  type ReplayCase,
+} from "./hub-replay/cases.ts";
 import { compareStep, expectedOf } from "./hub-replay/compare.ts";
 import { contractSubject } from "./hub-replay/contract-subject.ts";
 import {
@@ -223,7 +227,7 @@ test("a fault that changes nothing is reported undetected", async () => {
       case: "successful_launch",
       step: 2,
       facet: "decision",
-      decision: "admitted",
+      decision: { kind: "admitted", invocation: 7 },
     },
   });
   expect(result[0]?.caught).toBe(false);
@@ -238,6 +242,15 @@ test("a mutated build that throws is not counted as caught", async () => {
   expect(results).toHaveLength(1);
   expect(results[0]?.caught).toBe(false);
   expect(results[0]?.reason).toContain("the run threw");
+});
+
+test("two cases of one name are refused, since a name reproduces one case", () => {
+  const [first] = cases;
+  if (!first) throw new Error("no cases");
+  expect(distinctCases(cases)).toEqual(cases);
+  expect(() => distinctCases([...cases, clone(first)])).toThrow(
+    `Two recorded cases are named ${first.name}`,
+  );
 });
 
 test("a replaced text must occur exactly once", () => {

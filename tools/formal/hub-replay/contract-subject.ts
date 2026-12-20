@@ -1,10 +1,10 @@
 // The test-only contract subject as a replay layer: the stand-in's handlers
 // mounted on the test-only route skeleton, the same subject the independent
 // contract cases run against. Only `work.claim` and `effect.consume` have a
-// route. Before each step the subject's records are written from the model's
-// state before that step (nothing carries over from an earlier answer), so
-// every answer is judged on the model's own premises. Operations without a
-// route are seeded or driven, and their facets are reported as not observed.
+// route. Operations without a route are seeded or driven: their effect on the
+// records is written from the model's state, and their facets are reported as
+// not observed. A claim or consume that follows another one answers from the
+// records the earlier answer left, so a write the subject loses shows.
 
 import { isRecord } from "../../../lib/record.ts";
 import { loadProtocol, type Fault } from "../../design/hub-contract/cases.ts";
@@ -30,12 +30,11 @@ import {
   CONTRACT_PROJECTIONS,
   contractOwed,
 } from "./contract-rules.ts";
+import { hex, hostIdOf as hostId, hostOf, unhex } from "./identifiers.ts";
 import type { ReplaySubject, Session, StepContext } from "./subject.ts";
 
 const NOW_MS = 1_765_900_000_000;
 const WORK = "w1";
-const hostId = (host: number) => String(host).repeat(32);
-const hex = (n: number) => n.toString(16).padStart(32, "0");
 const leaseHex = (id: number) => `1e${hex(id).slice(2)}`;
 const incarnationOf = (n: number) => `inc-${n}`;
 
@@ -100,6 +99,20 @@ export function seedState(previous: StateSummary, event?: HubEvent): HubState {
     reservations,
     proposals: {},
   };
+}
+
+/** The contract's records before an answered call. What the previous answer
+    wrote carries over; the offer and the work row are premises no route of the
+    subject writes, so they always come from the model. */
+export function stateBefore(
+  written: HubState | undefined,
+  previous: StateSummary,
+  event: HubEvent,
+): HubState {
+  const seeded = seedState(previous, event);
+  if (written === undefined) return seeded;
+  const { offers = {}, work = {} } = seeded;
+  return { ...written, offers, work };
 }
 
 /** The live offer a claim answers: bound to the claiming host and its current incarnation. */
@@ -216,7 +229,7 @@ function decisionOf(reply: unknown, ctx: StepContext): DecisionFacet {
   if (kind === "effect.admitted")
     return {
       kind: "admitted",
-      invocation: Number.parseInt(String(payload.invocationId), 16),
+      invocation: unhex(String(payload.invocationId)),
     };
   if (typeof payload.code !== "string" || payload.code === "internal-defect")
     throw new ReplayCaseError(
@@ -234,7 +247,7 @@ function effectsOf(effects: readonly { kind: string }[]): EffectsFacet {
       `The contract subject performed an effect: ${stray.kind}`,
     );
   return {
-    logAppended: effects.length > 0,
+    logAppends: effects.length,
     receipts: 0,
     handoffs: 0,
     launches: 0,
@@ -250,15 +263,19 @@ function grantOf(row: unknown): Revision | null {
     : "no readable host record";
 }
 
+/** A stored counter; NaN, which equals no number, for one kept as text. */
+const counterOf = (value: unknown) =>
+  typeof value === "number" ? value : Number.NaN;
+
 function readObserved(state: HubState, hosts: readonly number[]) {
   const lease = state.leases?.[WORK];
   const live = isRecord(lease) && Number(lease.expiresAtMs) > NOW_MS;
   const held = live
-    ? { attempt: Number(lease.attempt), host: Number(String(lease.hostId)[0]) }
+    ? { attempt: counterOf(lease.attempt), host: hostOf(String(lease.hostId)) }
     : null;
   const rows = Object.entries(state.reservations ?? {})
     .map(([key, value]) => ({
-      id: Number.parseInt(key, 16),
+      id: unhex(key),
       row: isRecord(value) ? value : {},
     }))
     .sort((a, b) => a.id - b.id);
@@ -280,11 +297,11 @@ function readObserved(state: HubState, hosts: readonly number[]) {
         id,
         state: String(row.state),
         invocation:
-          typeof row.invocationId === "string"
-            ? Number.parseInt(row.invocationId, 16)
-            : null,
-        attempt: Number(row.attempt),
-        host: Number(String(row.hostId)[0]),
+          row.invocationId === undefined
+            ? null
+            : unhex(String(row.invocationId)),
+        attempt: counterOf(row.attempt),
+        host: hostOf(String(row.hostId)),
         effectKind:
           row.effectKind === "pr.merge"
             ? "external-write"
@@ -297,6 +314,8 @@ function readObserved(state: HubState, hosts: readonly number[]) {
 class ContractSession implements Session {
   private readonly subject: ContractSubject;
   private readonly validate: (call: Call) => void;
+  /** The records the last answer left; none once another operation ran. */
+  private written: HubState | undefined;
 
   constructor(subject: ContractSubject, validate: (call: Call) => void) {
     this.subject = subject;
@@ -305,17 +324,21 @@ class ContractSession implements Session {
 
   async act(ctx: StepContext): Promise<Observed> {
     const { event } = ctx.step;
-    if (ctx.rule.mode !== "answered") return {};
+    if (ctx.rule.mode !== "answered") {
+      this.written = undefined;
+      return {};
+    }
     const call = callFor(event, ctx.previous, ctx.index);
     this.validate(call);
     const invocation: Invocation = {
       route: call.route,
       clockMs: NOW_MS,
-      state: seedState(ctx.previous, event),
+      state: stateBefore(this.written, ctx.previous, event),
       caller: call.caller,
       body: call.body,
     };
     const seen = this.subject.invoke(invocation);
+    this.written = seen.state;
     const hosts = [...new Set([...ctx.step.state.hosts.map((h) => h.host)])];
     return {
       decision: decisionOf(seen.reply, ctx),

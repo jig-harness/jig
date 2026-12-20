@@ -117,6 +117,9 @@ export function evidenceProblems(
         loaded.cases.find((c) => c.name === entry.name),
       ),
     );
+  for (const [i, { name }] of loaded.cases.entries())
+    if (loaded.cases.findIndex((c) => c.name === name) !== i)
+      out.push(`The fixture holds ${name} twice.`);
   for (const c of loaded.cases)
     if (!cases.some((entry) => entry.name === c.name))
       out.push(`The fixture holds an unknown case ${c.name}.`);

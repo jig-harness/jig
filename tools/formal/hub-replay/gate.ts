@@ -8,7 +8,7 @@ import * as storageModule from "../../../packages/hub/src/storage/index.ts";
 import { verifyHubContractCases } from "../../design/verify-hub-contract-cases.ts";
 import { evidenceProblems } from "../generate-hub-replay.ts";
 import { archiveProblems, buildArchive } from "./archive.ts";
-import { type ReplayCase, loadReplayCases } from "./cases.ts";
+import { canonicalJson, type ReplayCase, loadReplayCases } from "./cases.ts";
 import { type Facet, FACETS } from "./compare.ts";
 import type { FieldGap, Projection } from "./fields.ts";
 import { contractSubject } from "./contract-subject.ts";
@@ -102,7 +102,7 @@ function describeDifference(run: SubjectRun) {
   return run.steps.flatMap((s) =>
     s.differences.map(
       (d) =>
-        `${run.subject} ${d.case} step ${d.step} (${d.event}) ${d.facet}: expected ${JSON.stringify(d.expected)} observed ${JSON.stringify(d.observed)}`,
+        `${run.subject} ${d.case} step ${d.step} (${d.event}) ${d.facet}: expected ${canonicalJson(d.expected)} observed ${canonicalJson(d.observed)}`,
     ),
   );
 }

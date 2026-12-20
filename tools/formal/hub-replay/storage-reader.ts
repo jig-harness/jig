@@ -3,17 +3,16 @@
 // read through a separate connection, as a restarted Hub would.
 
 import { Database } from "bun:sqlite";
+import { targetKey } from "../../../packages/hub/src/storage/work.ts";
+import { branch } from "../../design/hub-storage-fixture.ts";
 import type { DurableFacet, Revision, StateFacet } from "./compare.ts";
-import { hex, hostIdOf, unhex } from "./identifiers.ts";
+import { attemptOf, hex, hostIdOf, hostOf, unhex } from "./identifiers.ts";
 
 /** The model's word for a stored effect kind; any other kind keeps its own. */
 const EFFECT_KINDS: Record<string, string> = {
   launch: "launch",
   "tracker.write": "external-write",
 };
-
-const attemptOf = (workId: string) => Number(workId.slice("work-".length));
-const hostOf = (hostId: string) => Number(hostId[0]);
 
 /** The model revision a stored grant revision of a host stands for, or a text
     that equals no model revision. */
@@ -25,9 +24,21 @@ interface EffectRow {
   invocation: string | null;
   effect_kind: string;
   work_id: string;
+  attempt_no: number;
   host_id: string;
   grant_rev: number;
 }
+
+interface TargetRow {
+  resource_kind: string;
+  resource_id: string;
+  reservation: string | null;
+  invocation: string | null;
+  owned: number;
+}
+
+/** The one resource every attempt of a replay claims. */
+const TARGET = targetKey(branch);
 
 export class StorageReader {
   private readonly db: Database;
@@ -69,50 +80,62 @@ export class StorageReader {
   }
 
   /** The admitted effect the exclusive target names, whatever its status, so a
-      settled effect that still holds the target shows. */
+      settled effect that still holds the target shows. A lock on another
+      resource, a second lock, or one its effect's own attempt does not hold
+      names no effect of the model. */
   private targetHeldBy(db: Database): number | null {
-    const row = db
-      .query<{ reservation: string }, []>(
-        `SELECT e.reservation FROM exclusive_target t JOIN effect e
+    const [row, second] = db
+      .query<TargetRow, []>(
+        `SELECT t.resource_kind,t.resource_id,t.reservation,e.invocation,
+           t.reservation IS NULL OR (e.work_id=t.work_id AND e.attempt_no=t.attempt_no) AS owned
+         FROM exclusive_target t LEFT JOIN effect e
            ON e.p=t.p AND e.reservation=t.reservation
-         WHERE t.p='work' AND e.invocation IS NOT NULL ORDER BY e.reservation`,
+         WHERE t.p='work'`,
       )
-      .get();
-    return row ? unhex(row.reservation) : null;
+      .all();
+    if (!row) return null;
+    const expected =
+      row.resource_kind === TARGET.kind && row.resource_id === TARGET.id;
+    if (second || !expected || !row.owned) return Number.NaN;
+    return row.reservation === null || row.invocation === null
+      ? null
+      : unhex(row.reservation);
   }
 
-  /** The earliest lease still held: not ended, not closed and not revoked
-      since it was claimed. A later grant revision leaves the lease held but
-      unusable; a revocation ends it. */
+  /** The lease still held: not ended, not closed and not revoked since it was
+      claimed. A later grant revision leaves the lease held but unusable; a
+      revocation ends it. The model holds one lease at a time, so two held at
+      once read as one of no attempt. */
   private liveLease(db: Database) {
     const rows = db
       .query<
         {
           work_id: string;
+          attempt_no: number;
           host_id: string;
           expires_ms: number;
           grant_rev: number;
         },
         [number]
       >(
-        `SELECT a.work_id,a.host_id,a.expires_ms,r.grant_rev FROM attempt a
+        `SELECT a.work_id,a.attempt_no,a.host_id,a.expires_ms,r.grant_rev FROM attempt a
          JOIN attempt_recovery r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
          WHERE a.p='work' AND a.terminal IS NULL AND a.expires_ms>? ORDER BY a.granted_ms,a.work_id`,
       )
       .all(this.now());
-    for (const row of rows) {
-      if (this.revokedSince(db, row.host_id, Number(row.grant_rev))) continue;
-      return {
-        attempt: attemptOf(row.work_id),
-        host: hostOf(row.host_id),
-        grantRevision: this.modelRevision(
-          hostOf(row.host_id),
-          Number(row.grant_rev),
-        ),
-        expires: Number(row.expires_ms),
-      };
-    }
-    return undefined;
+    const [row, second] = rows.filter(
+      (held) => !this.revokedSince(db, held.host_id, Number(held.grant_rev)),
+    );
+    if (!row) return undefined;
+    const host = hostOf(row.host_id);
+    return {
+      attempt: second
+        ? Number.NaN
+        : attemptOf(row.work_id, Number(row.attempt_no)),
+      host,
+      grantRevision: this.modelRevision(host, Number(row.grant_rev)),
+      expires: Number(row.expires_ms),
+    };
   }
 
   private revokedSince(
@@ -154,7 +177,7 @@ export class StorageReader {
   private effectRows(db: Database) {
     return db
       .query<EffectRow, []>(
-        `SELECT e.reservation,e.status,e.invocation,e.effect_kind,a.work_id,a.host_id,r.grant_rev
+        `SELECT e.reservation,e.status,e.invocation,e.effect_kind,e.work_id,e.attempt_no,a.host_id,r.grant_rev
          FROM effect e
          LEFT JOIN attempt a ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
          LEFT JOIN attempt_recovery r ON r.p=e.p AND r.work_id=e.work_id AND r.attempt_no=e.attempt_no
@@ -198,7 +221,7 @@ export class StorageReader {
           id: unhex(row.reservation),
           state: row.status,
           invocation: row.invocation === null ? null : unhex(row.invocation),
-          attempt: attemptOf(row.work_id),
+          attempt: attemptOf(row.work_id, Number(row.attempt_no)),
           host: hostOf(row.host_id),
           effectKind: EFFECT_KINDS[row.effect_kind] ?? row.effect_kind,
           grantRevision: this.modelRevision(

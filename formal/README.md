@@ -209,8 +209,8 @@ against the one before it:
 
 At every step the gate compares four facets with the model: the decision, the
 state the Hub serves, the records that survive a crash (read through a separate
-connection) and the effects of that step (an append to the recovery log, counted
-in the log itself, and receipts, handoffs and launches). A layer that cannot
+connection) and the effects of that step (the entries appended to the recovery
+log, counted in the log itself, and receipts, handoffs and launches). A layer that cannot
 observe a facet for an operation, or a single field inside one, declares it. The
 report prints each declaration, and an undeclared gap fails the gate. It also
 prints the fields of the model's state that no layer is compared on, each with
@@ -221,15 +221,17 @@ harness, or owed by the issue that builds them; a case that reaches an owed
 operation is reported as partial, with the issue.
 
 Where storage must refuse a step the model accepts, the gate declares a
-boundary. It requires storage's exact refusal and no effect at that step, and
-stops the case there:
+boundary. It requires storage's exact refusal, no effect and unchanged records
+at that step, and stops the case there:
 
 | Boundary | The model | Storage |
 |---|---|---|
 | Receipt withheld | After a revocation or a lease expiry, the Hub still issues the receipt of an admission it committed before. | Refuses to sign it. The host sees a lost reply. |
 | Settlement refused after revocation | A burn attestation still settles the effect of a host whose grant is revoked, and the effect can still escalate. | Refuses `grant-stale`, since a settlement or an escalation must present the host's enabled grant. The effect keeps its exclusive target, and the host can settle it once it has a new grant. |
 
-The second boundary records a disagreement that is still open. The protocol
+The second boundary records a disagreement that is still open. Only a host can
+escalate, and an administrator resolves only an escalated effect, so an effect
+whose host never gets a new grant keeps its target for good. The protocol
 catalog does not list `grant-stale` as an answer to either, so the work
 that builds reconciliation
 ([#3560](https://github.com/jig-harness/jig/issues/3560)) decides whether the
@@ -249,7 +251,10 @@ replays each case and where it stops, and the failing trace of each fault beside
 the passing replay of the same case. The gate recomputes it, so coverage that
 shrinks shows in the diff.
 
-A pass means test readiness only: it says nothing about a Hub handler.
+A pass means test readiness only: it says nothing about a Hub handler. The
+contract subject is a stand-in, so a pass is no evidence for the real claim and
+consume handlers. [#3559](https://github.com/jig-harness/jig/issues/3559) builds
+the first and [#3560](https://github.com/jig-harness/jig/issues/3560) the second.
 
 ## Checking the hosted Hub's protocol rules in Quint
 
