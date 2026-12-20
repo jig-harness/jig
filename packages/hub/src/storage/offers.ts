@@ -57,7 +57,7 @@ export interface OfferTerms
 }
 
 /** Where a host's feed stands: every event up to `after` was served. */
-export interface FeedPosition extends Omit<CheckedHost, "nowMs"> {
+export interface OfferPosition extends Omit<CheckedHost, "nowMs"> {
   readonly after: number;
   readonly limit: number;
 }
@@ -230,7 +230,7 @@ export function offerOperations(
     /** The offers of one host after a position, oldest first. One that was
      * claimed, stopped or superseded, that expired, or whose evidence or grant
      * has changed since, is left out. */
-    openOffers(position: FeedPosition): readonly OfferedWork[] {
+    openOffers(position: OfferPosition): readonly OfferedWork[] {
       const { hostId, boot, grantRevision } = position;
       const after = safeInteger(position.after, "feed position");
       return readQuery(() => {

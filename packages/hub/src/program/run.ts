@@ -21,6 +21,7 @@ import { reserveListeners } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
 import { connectSources } from "./sources.ts";
+import { feedReads } from "../viewer/feed-reads.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
 
 // Starting never creates a database, and it never adopts one that provisioning
@@ -124,7 +125,7 @@ async function serve(
     random: randomBytes,
   };
   const identity = await createHubIdentity(identityOptions);
-  const feed = hostFeed(identityOptions);
+  const hostOffers = hostFeed(identityOptions);
   const { sources, sourceSecrets } = config;
   const intake =
     sources && sourceSecrets
@@ -138,7 +139,7 @@ async function serve(
           onDefect: (defect) => logger.log(sourceDefect(defect)),
         })
       : undefined;
-  const workReads = workReadHandlers({
+  const views = {
     hub: authority,
     viewers: identity.viewers,
     repositories: (sources?.github?.repositories ?? []).map(
@@ -148,7 +149,9 @@ async function serve(
       }),
     ),
     now: clock.wallMs,
-  });
+  };
+  const feed = feedReads(views);
+  const viewReads = { ...workReadHandlers(views), ...feed.handlers };
   using stop = termination(config.shutdownMs);
   const result = await startHub({
     ...server,
@@ -170,9 +173,9 @@ async function serve(
     },
     handlers: {
       ...identity.handlers,
-      host: { ...identity.handlers.host, ...feed.handlers },
-      feed: { ...identity.handlers.feed, ...workReads },
-      auth: { ...identity.handlers.auth, ...workReads },
+      host: { ...identity.handlers.host, ...hostOffers.handlers },
+      feed: { ...identity.handlers.feed, ...viewReads },
+      auth: { ...identity.handlers.auth, ...viewReads },
       ...(intake ? { webhooks: intake.handlers } : {}),
     },
     recoveryEpoch: anchor.recovery.recoveryEpoch,
@@ -189,12 +192,14 @@ async function serve(
   const hub = result.value;
   await using _shutdown = {
     async [Symbol.asyncDispose]() {
-      feed.stop();
+      hostOffers.stop();
       // Reserve time to close both stores and drain the bounded logger.
       const outcome = await hub.stop(Math.floor(config.shutdownMs * 0.8));
       if (!outcome.ok) throw Refusal.listener(outcome.failure);
     },
   };
+  // Ends the held polls before the listeners wait for their requests.
+  using _feed = feed;
   await using _administration = await openAdministration(
     {
       databasePath: storage.databasePath,

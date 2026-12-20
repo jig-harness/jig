@@ -398,10 +398,60 @@ than ignore it.
 
 `reason` says why in a sentence or two. The host of an attempt, when its lease
 ends and how it ended show only to a viewer whose scope has
-`"fleetScope": "all"`.
+`"fleetScope": "all"` and the capability `health.read` or `fleet.read`, and only
+while the host is enrolled.
 A fact the source never stated is left out of the row. A history that was not
 delivered in full says so: in `approvalHistory.coverage` for a pull request
 whose approval is known, and in the `reason` of `work.show` otherwise.
+
+#### The feed of Work and Merge
+
+`viewer.snapshot` gives the open work of the viewer's repositories as rows, and
+`viewer.changes` what changed since. Relay's Work and Merge views, `jig hub
+snapshot` and `jig hub watch` read the same two operations:
+
+```sh
+jig hub watch --repo acme/app --jsonl
+```
+
+Work and Merge are one set of rows, read at one moment. So when a base branch
+moves, the pull request loses its readiness in both views in the same batch,
+and the issue that links to it changes with it. A snapshot of `merge` alone has
+only open pull requests, without those in a confirmed conflict with their base
+branch. Those stay in `work`.
+
+An open pull request that is not stopped and has no open attempt has one of
+these states. `blockerKinds` and `reason` say what is in the way, a hold too:
+
+| `state` | The pull request |
+| --- | --- |
+| `ready-to-merge` | Has a readiness that has not ended. |
+| `checking` | Has no current readiness. `mergeReadiness` is `checking` too. |
+| `blocked` | Is a draft or in conflict with its base branch, or has a failed check or an unresolved review thread. |
+
+No part of the Hub records a readiness yet. Until one does, such a pull request
+is `checking` or `blocked`.
+
+`viewer.changes` waits up to `waitMs` for a change the viewer may see. The
+cursor of a reply names the place to go on from. It serves one viewer, one
+kind of credential, one grant and one query. A changed grant, or a change of the
+hosts it shows, ends it with `reset` and the reason `grant-narrowed`. A restored
+Hub, or a cursor more than 20,000 decisions old, ends it with `cursor-expired`.
+The reader then takes a new snapshot. A viewer who loses `work.read` gets
+`403 outside-scope` instead. A change outside the viewer's repositories is not
+told and does not end the wait.
+
+| Limit | Value |
+| --- | --- |
+| Rows of one snapshot | 2,000, in pages of 50, or `limit` up to 200. The Hub answers `hub-busy` rather than cut the list. |
+| Pages of one snapshot | Kept for 5 minutes, for the newest four snapshots of each viewer. An item that leaves one of the repositories a snapshot covers ends it. |
+| Parts of one batch | 200 changes each, kept for one minute, for the newest four batches of each viewer. A lost part gives `hub-busy`, and the reader starts again from its cursor. |
+| Changes since a cursor | 2,000 that the viewer may see. More end the cursor with `cursor-expired`. |
+| Waiting polls | 8 for each viewer and 96 in all. |
+
+`inbox` is always empty, and `health` does not name degraded sources yet.
+
+#### Which items a viewer sees
 
 The Hub shows items of the repositories in its `sources.github`
 configuration. An item of another repository, one bound to none and one that
@@ -914,6 +964,43 @@ Hub at each write of an addition and restores older backups. The
 replies and crashes with the recorded Lean and Quint cases at every step. The
 [Quint replay](../../tools/formal/hub-storage-quint-replay.test.ts) exercises
 access and recovery using generated counterexamples.
+
+## Effects of an attempt
+
+A launch, a push and the opening of a pull request are effects: steps outside
+the Hub that must never happen twice. The host listener answers these operations
+for them:
+
+| Operation | What it does |
+| --- | --- |
+| `effect.reserve` | Holds the effect's targets for the attempt, under its lease and grant. |
+| `effect.consume` | Spends the reservation once. The grant and the lease are checked again in the same transaction. |
+| `effect.reconcile` | Records what the host can prove: the effect happened, was refused, or never started. |
+| `effect.abandon` | Gives back a reservation that was never consumed. |
+| `effect.escalate` | Says that nobody can prove the outcome. The targets stay held for a person. |
+| `effect.status` | Returns the state of one of the host's own effects. |
+
+An effect with a proven outcome frees its targets, so one attempt can launch,
+push and then open its pull request. A reservation that expires unconsumed
+frees them too. The Hub refuses every other kind of effect for now. Each
+attempt gets one launch and one opened pull request, and the same applied
+effect is never reserved again. An attempt pushes to, and opens a pull request
+from, only a branch that it claimed. The Hub does not yet store the repository
+of claimed work. It checks the repository against the host's enrolled scope
+only, so the host must check the claimed repository itself.
+
+On the host, `effectLedger` in `packages/dispatcher/src/effects/ledger.ts` runs
+an effect. It writes a spent marker to a journal on disk before it hands the
+effect over. After a crash it reports each effect as applied, not started or
+uncertain, and it never repeats an uncertain one. One process holds the journal
+at a time, so everything on a host that performs effects shares one ledger. An
+effect that fails three times in an attempt waits for a person.
+
+A launch that broke off can be tried again once a runtime fence proves that
+none of its processes is left. The Hub accepts the fence only if the name of
+the runtime handle contains the launch's invocation id.
+
+No command releases an escalated effect yet.
 
 ## PostgreSQL setup
 
