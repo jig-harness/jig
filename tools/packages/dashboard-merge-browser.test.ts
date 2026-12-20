@@ -97,6 +97,7 @@ test("Chromium confirms the shown comparison and waits for GitHub proof", async 
     {
       readiness: {
         ...readReadiness(RAW, POLICY),
+        points: [],
         changedFiles: {
           headSha: HEAD,
           baseSha: BASE,

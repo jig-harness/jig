@@ -939,3 +939,30 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Transport / Route & Proof:** `POST /feed/merge/show` (`feed`/`auth`). A wish or check changes without a new `evidenceRevision`, so the app asks again after every `viewer.changes` answer for the rows on screen that have a live wish, at most 30 seconds apart, and after each of its own commands. No feed message changes
 - **Limits, Timeouts & Retries:** Response max 1 MiB and 50 controls; 2s deadline; safe idempotent retry. `truncated: true` marks a cut answer. Items the grant does not cover are left out
 - **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `outside-scope`, `grant-stale`, `rate-limited`, `recovery-paused`, `internal-defect`
+
+### `OP-VIEW-19` — `work.publication.decide` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `cutover`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
+- **Hub instance / Subject:** Listener-bound `instanceId` · one work item and attempt
+- **Permission:** A human dashboard principal with scoped `work.operate`. A bearer credential cannot decide. The installation enables these decisions only for hosts whose agent isolation has been verified against the dashboard.
+- **Preconditions:** Exact `Origin` and `X-Jig-Csrf`. The current unpublished proposal has the named digest, which covers its commit, title, body and review material. A protected change requires computer browser headers and acknowledgement of the protected files. Unknown or incomplete file evidence leaves approval on the host. A withdrawn or expired approval cannot authorize a push.
+- **State transition / Durable decision point:** Record approval or withdrawal with its actor and time in the work partition and return `request.recorded`. The host feed carries `work.publication.approved` to the host holding the proposal. The publisher binds its push to the decision and the Hub checks it again with effect consumption. Withdrawal is refused once the push is consumed. The original CLI approval remains available.
+- **Allowed effects:** One publication through the existing publisher effect ledger. No browser credential is sent to the host.
+- **Transport / Route & Proof:** `POST /feed/work/publication/decide` (`feed`/`auth`).
+- **Limits, Timeouts & Retries:** 8 KiB request, 5s deadline. Approval lasts one hour and ends on restore. Retry an unanswered decision with the same idempotency key.
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `csrf-failed`, `outside-scope`, `not-found`, `stale-revision`, `effect-forbidden`, `already-consumed`, `work-stopped`, `key-reused`, `rate-limited`, `recovery-paused`, `internal-defect`.
+
+### `OP-VIEW-20` — `work.publication.show` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `cutover`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
+- **Hub instance / Subject:** Listener-bound `instanceId` · one work item
+- **Permission:** A human dashboard principal with scoped `work.read` and `work.operate`.
+- **State transition / Durable decision point:** Read the publisher's bounded preview and current decision. A preview contains the exact title, body, commit and complete path list. When Git cannot produce a bounded text diff, the preview omits the diff. The person can inspect the commit on the host.
+- **Allowed effects:** Display only. The decision operation checks eligibility again.
+- **Transport / Route & Proof:** `POST /feed/work/publication/show` (`feed`/`auth`).
+- **Limits, Timeouts & Retries:** 2s deadline. Safe to read again after a feed update or decision.
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `outside-scope`, `not-found`, `grant-stale`, `recovery-paused`, `internal-defect`.

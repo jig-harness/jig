@@ -4,12 +4,84 @@
 // who may see that host.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { WorkItem } from "../../storage/index.ts";
+import { MAX_ROUNDS, type RoundDecision } from "../../drives/round.ts";
 import { isLiveAttempt, readinessOf, sourceEnd } from "./merge-facts.ts";
 
 /** How an attempt ended is shown only while it is a short code. */
 const SHORT_CODE = /^[a-z][a-z0-9:-]{0,63}$/;
 /** The program of the dispatcher, as its host runs it. */
 const DISPATCHER = "bun --no-env-file --no-install main.js";
+
+/** Whether the newest attempt on a pull request followed up its merge. The
+ * rounds of a pull request come before that, and each is one attempt. */
+const isFollowup = ({ item, settled, repair, attempt }: WorkItem) =>
+  item.kind === "pull" &&
+  !!settled?.followup &&
+  (attempt?.number ?? 0) > (repair?.rounds ?? 0);
+
+/** What a person calls the newest attempt: on a pull request it is a round, or
+ * once it was merged the follow-up. */
+function nameOf(work: WorkItem): string {
+  const number = work.attempt?.number;
+  if (isFollowup(work)) return `follow-up attempt ${number}`;
+  return work.item.kind === "pull"
+    ? `repair round ${number}`
+    : `attempt ${number}`;
+}
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+const FOLLOWUPS: Record<
+  NonNullable<NonNullable<WorkItem["settled"]>["followup"]>,
+  string
+> = {
+  due: "Its follow-up is next.",
+  working: "Its follow-up is under way.",
+  unsettled:
+    "Its follow-up waits until it is known how an earlier write ended.",
+  held: "Its follow-up waits until the hold or stop is released.",
+  person: "Its follow-up failed too often, so a person takes over or retries.",
+  done: "Its follow-up is done.",
+};
+
+/** How the pull request of this work ended, and where its follow-up stands. */
+export function settledText({ settled }: WorkItem): string[] {
+  if (!settled) return [];
+  const { prNumber, settlement, followup } = settled;
+  if (settlement.outcome !== "merged")
+    return [`Pull request #${prNumber} was closed without a merge.`];
+  return [
+    `Pull request #${prNumber} was merged as ${settlement.mergeSha.slice(0, 12)}.`,
+    ...(followup ? [FOLLOWUPS[followup]] : []),
+  ];
+}
+
+const ROUND_WAITS: Record<
+  Extract<RoundDecision, { reason: string }>["reason"],
+  string | undefined
+> = {
+  // The attempt itself says how far it is, and the merge sentences say that
+  // the facts are being read again.
+  working: undefined,
+  evidence: undefined,
+  unsettled:
+    "The next repair round waits until it is known how an earlier change ended.",
+  checks:
+    "The next repair round waits until the checks of this commit have finished.",
+  reviewer:
+    "The next repair round waits until the reviewer of this commit has finished.",
+  "round-limit": `Jig used its ${MAX_ROUNDS} repair rounds, so a person takes over.`,
+  "no-progress":
+    "Two repair rounds in a row left the commit as it was, so a person takes over.",
+};
+
+/** Why a pull request gets no repair round now, although something asks for
+ * one. */
+export function repairText({ repair }: WorkItem): string[] {
+  const decision = repair?.decision;
+  const text =
+    decision && "reason" in decision ? ROUND_WAITS[decision.reason] : undefined;
+  return text ? [text] : [];
+}
 
 export const time = (atMs: number) =>
   Temporal.Instant.fromEpochMilliseconds(atMs).toString();
@@ -22,6 +94,7 @@ export const isPublished = ({ attempt }: WorkItem): boolean =>
 export const awaitsApproval = (work: WorkItem, nowMs: number): boolean =>
   isLiveAttempt(work, nowMs) &&
   work.attempt?.publication?.state === "waiting" &&
+  !work.attempt.publication.approvedBy &&
   work.controls.length === 0;
 
 /** An attempt that was asked to stop is stopped only once it is over: its host
@@ -53,8 +126,9 @@ function idleState(
   if (readiness) return readiness === "ready" ? "ready-to-merge" : readiness;
   if (controls.includes("hold")) return "waiting";
   if (work.offeredUntilMs !== undefined) return "queued";
+  if (work.settled?.settlement.outcome === "merged") return "waiting";
   if (hostVisible && isPublished(work)) return "waiting";
-  return order?.remaining === 0 ? "blocked" : "waiting";
+  return order?.remaining === 0 || order?.baseRefusal ? "blocked" : "waiting";
 }
 
 export function controlText(work: WorkItem, nowMs: number): string[] {
@@ -78,15 +152,23 @@ function resultText(work: WorkItem): string[] {
   const { attempt } = work;
   if (!attempt?.publication) return [];
   const { number, publication } = attempt;
+  const approval = publication.approvedBy
+    ? [
+        `Approved by ${publication.approvedBy.actor} at ${time(publication.approvedBy.atMs)}.`,
+      ]
+    : [];
+  const name = nameOf(work);
   if (publication.state === "opened")
     return [
+      ...approval,
       `Attempt ${number} opened draft pull request #${publication.pullNumber}.`,
     ];
   if (work.controls.length) return [];
   if (publication.state === "publishing")
-    return [`The host is publishing the result of attempt ${number}.`];
+    return [...approval, `The host is publishing the result of ${name}.`];
+  if (approval.length) return [...approval, "Waiting for its host to publish."];
   return [
-    `Attempt ${number} waits for the owner's approval.`,
+    `${capital(name)} waits for the owner's approval.`,
     `In its host's dispatcher folder, \`proposals\` shows it and this publishes it: \`${DISPATCHER} approve ${publication.approvalId} --state <dir>\`.`,
     // The Hub does not know the directory, and other viewers must not see it.
     "<dir>: its `state`, or ~/.jig/dispatcher.",
@@ -95,15 +177,14 @@ function resultText(work: WorkItem): string[] {
 
 function endText(
   work: WorkItem,
-  number: number,
   terminal: string,
   hostVisible: boolean,
 ): string[] {
   if (hostVisible && isPublished(work)) return resultText(work);
   return [
     hostVisible && SHORT_CODE.test(terminal)
-      ? `Attempt ${number} ended: ${terminal}.`
-      : `Attempt ${number} ended.`,
+      ? `${capital(nameOf(work))} ended: ${terminal}.`
+      : `${capital(nameOf(work))} ended.`,
   ];
 }
 
@@ -116,19 +197,22 @@ export function attemptText(
   const { attempt } = work;
   if (!attempt) return [];
   const { number, terminal, leaseExpiresAtMs, publication } = attempt;
-  if (terminal !== null) return endText(work, number, terminal, hostVisible);
+  const name = nameOf(work);
+  if (terminal !== null) return endText(work, terminal, hostVisible);
   const lease = hostVisible ? ` at ${time(leaseExpiresAtMs)}` : "";
+  if (hostVisible && publication?.approvedBy && !work.controls.length)
+    return resultText(work);
   if (!isLiveAttempt(work, nowMs))
     return [
       hostVisible && publication
-        ? `The lease of attempt ${number} ended${lease} before its result was published.`
-        : `Attempt ${number} has no result, and its lease ended${lease}.`,
+        ? `The lease of ${name} ended${lease} before its result was published.`
+        : `${capital(name)} has no result, and its lease ended${lease}.`,
     ];
   const result = hostVisible ? resultText(work) : [];
   if (result.length) return result;
-  return [
-    hostVisible
-      ? `Attempt ${number} is running; its lease ends${lease}.`
-      : `Attempt ${number} is running.`,
-  ];
+  const running =
+    work.item.kind === "pull" && !isFollowup(work)
+      ? `Repairing: round ${number} of ${MAX_ROUNDS} is running`
+      : `${capital(name)} is running`;
+  return [hostVisible ? `${running}; its lease ends${lease}.` : `${running}.`];
 }

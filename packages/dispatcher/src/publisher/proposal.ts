@@ -10,11 +10,32 @@ import {
   readFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import type { PickupProposedReply } from "@jig/protocol/contract";
-import { isPrDraft } from "@jig/protocol/worker-files";
+import type {
+  CiProposedReply,
+  FollowupProposedReply,
+  PickupProposedReply,
+  ReviewProposedReply,
+} from "@jig/protocol/contract";
+import {
+  isFollowupVerdict,
+  isPrDraft,
+  isReviewReply,
+  isTrackerUpdate,
+} from "@jig/protocol/worker-files";
 import { PublicationProblem } from "./problem.ts";
 
-export type Proposal = PickupProposedReply["payload"];
+export type Proposal = (
+  | PickupProposedReply
+  | ReviewProposedReply
+  | CiProposedReply
+  | FollowupProposedReply
+)["payload"];
+
+/** The open pull request that a repair round belongs to. */
+export interface RoundClaim {
+  readonly prNumber: number;
+  readonly branch: string;
+}
 
 /** What the hub granted, as this host recorded it. */
 export interface PublicationClaim {
@@ -27,6 +48,13 @@ export interface PublicationClaim {
   readonly repo: string;
   /** The commit the attempt started from. */
   readonly baseSha: string;
+  /** The branch the Hub recorded with the attempt. */
+  readonly baseBranch?: string | undefined;
+  /** Absent for work that opens its own pull request. */
+  readonly round?: RoundClaim;
+  /** The merged pull request that a follow-up settles. `baseSha` is then its
+   * merge commit. Absent for any other work. */
+  readonly followup?: { readonly prNumber: number };
 }
 
 export const digestOf = (bytes: string | Uint8Array) =>
@@ -61,39 +89,148 @@ function readMeasured(
   }
 }
 
-function only(proposal: Proposal, kind: "patch" | "pr-draft") {
+function atMostOne(
+  proposal: Proposal,
+  kind:
+    | "patch"
+    | "pr-draft"
+    | "review-reply"
+    | "followup-verdict"
+    | "tracker-update",
+) {
   const [found, ...more] = proposal.artifacts.filter(
     (artifact) => artifact.kind === kind,
   );
-  if (!found || more.length > 0)
-    throw unusable(`The proposal does not have exactly one ${kind} file`);
+  if (more.length > 0)
+    throw unusable(`The proposal has more than one ${kind} file`);
   return found;
 }
 
-/** The patch and the text of the pull request, if they belong to this claim. */
-export function readProposal(
-  claim: PublicationClaim,
-  proposal: Proposal,
-  directory: string,
-) {
+function contentOf(directory: string, artifact: Proposal["artifacts"][number]) {
+  const text = readMeasured(directory, artifact);
+  try {
+    return JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(text),
+    ) as unknown;
+  } catch {
+    throw unusable(`The ${artifact.kind} file is not JSON`);
+  }
+}
+
+function requireOwn(claim: PublicationClaim, proposal: Proposal) {
   if (
     proposal.workId !== claim.workId ||
     proposal.attempt !== claim.attempt ||
     proposal.evidenceRevision !== claim.evidenceRevision
   )
     throw unusable("The proposal belongs to another attempt");
-  const patchFile = only(proposal, "patch");
-  if (patchFile.digest !== proposal.patchDigest)
+}
+
+/** What the proposal says its patch is. A follow-up never has one. */
+export const patchDigestOf = (proposal: Proposal): string | undefined =>
+  "patchDigest" in proposal ? proposal.patchDigest : undefined;
+
+/** The patch, if there is one and it belongs to this claim. */
+function readPatch(
+  claim: PublicationClaim,
+  proposal: Proposal,
+  directory: string,
+) {
+  requireOwn(claim, proposal);
+  const file = atMostOne(proposal, "patch");
+  if (file?.digest !== patchDigestOf(proposal))
     throw unusable("The proposal names another patch");
-  const patch = readMeasured(directory, patchFile);
-  const text = readMeasured(directory, only(proposal, "pr-draft"));
-  let draft: unknown;
-  try {
-    draft = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(text));
-  } catch {
-    throw unusable("The text of the pull request is not JSON");
-  }
+  return file && readMeasured(directory, file);
+}
+
+/** The patch and the text of the pull request. */
+export function readProposal(
+  claim: PublicationClaim,
+  proposal: Proposal,
+  directory: string,
+) {
+  const patch = readPatch(claim, proposal, directory);
+  const text = atMostOne(proposal, "pr-draft");
+  if (!patch || !text)
+    throw unusable("The proposal lacks its patch or the pull request's text");
+  const draft = contentOf(directory, text);
   if (!isPrDraft(draft) || /\p{Cc}/u.test(draft.title) || !draft.title.trim())
     throw unusable("The text of the pull request has no usable title or body");
-  return { patch, title: draft.title.trim(), body: draft.body };
+  return {
+    patch,
+    patchDigest: patchDigestOf(proposal),
+    title: draft.title.trim(),
+    body: draft.body,
+  };
+}
+
+/** What the agent found of the merge, and what it asks to write about it. */
+export function readFollowup(
+  claim: PublicationClaim,
+  proposal: Proposal,
+  directory: string,
+) {
+  requireOwn(claim, proposal);
+  const file = atMostOne(proposal, "followup-verdict");
+  const verdict = file && contentOf(directory, file);
+  if (!isFollowupVerdict(verdict) || verdict.mergeSha !== claim.baseSha)
+    throw unusable("The proposal has no verdict on this merge");
+  const asked = atMostOne(proposal, "tracker-update");
+  const content = asked && contentOf(directory, asked);
+  if (content !== undefined && !isTrackerUpdate(content))
+    throw unusable("The tracker writes of the proposal cannot be read");
+  return {
+    summary: verdict.summary,
+    arms: verdict.settledArms,
+    updates: content?.updates ?? [],
+  };
+}
+
+/** What a round hands over: a patch, replies to threads it was assigned, or
+ * both. Whatever the agent wrote to a thread is posted, also when it leaves
+ * the decision to a person. */
+export function readRound(
+  claim: PublicationClaim,
+  proposal: Proposal,
+  directory: string,
+) {
+  const patch = readPatch(claim, proposal, directory);
+  if (!("threadOutcomes" in proposal)) {
+    if (!patch) throw unusable("The round has no patch");
+    return { patch, replies: [] };
+  }
+  const outcomes = new Map(
+    proposal.threadOutcomes.map((one) => [one.threadId, one]),
+  );
+  // Nothing was fixed if no patch came with it, so nobody may be told so.
+  if (
+    !patch &&
+    proposal.threadOutcomes.some(({ disposition }) => disposition === "fixed")
+  )
+    throw unusable("The round claims a fix and has no patch");
+  const file = atMostOne(proposal, "review-reply");
+  const content = file && contentOf(directory, file);
+  if (content !== undefined && !isReviewReply(content))
+    throw unusable("The replies of the round cannot be read");
+  const replies = content?.replies ?? [];
+  if (
+    new Set(replies.map(({ threadId }) => threadId)).size !== replies.length ||
+    replies.some(
+      ({ threadId, threadRevision }) =>
+        outcomes.get(threadId)?.threadRevision !== threadRevision,
+    )
+  )
+    throw unusable("The round replies to something it was not given");
+  if (!patch && !replies.length)
+    throw unusable("The round changed nothing and answered nobody");
+  return {
+    patch,
+    replies: replies.map((reply) => ({
+      ...reply,
+      // A thread that waits for a person, or was only answered, stays open.
+      resolve:
+        reply.resolve === true &&
+        outcomes.get(reply.threadId)?.disposition === "fixed",
+    })),
+  };
 }

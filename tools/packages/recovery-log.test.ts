@@ -1,4 +1,3 @@
-import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,6 +16,7 @@ import {
   decision,
   initialFence,
 } from "./recovery-log/fixture.ts";
+import { damageLog } from "./recovery-log/local-anchor.ts";
 
 async function start<T>(dir: string, env: Record<string, string>) {
   const ready = Promise.withResolvers<T>();
@@ -60,9 +60,11 @@ async function start<T>(dir: string, env: Record<string, string>) {
   }
   let stopping: Promise<void> | undefined;
   const stop = () => (stopping ??= kill());
+  // Startup includes a fresh process, module loading and opening the log.
+  // A 5.2 s startup stall reproduces the CI timeout before IPC readiness.
   const timeout = setTimeout(
     () => ready.reject(new Error("recovery fixture startup timed out")),
-    5_000,
+    10_000,
   );
   const exited = child.exited.then(async () => {
     const [stdout, stderr] = await diagnostics;
@@ -105,11 +107,7 @@ function fixture() {
       children.push(child);
       return child;
     },
-    damage(sql: string) {
-      using db = new Database(path);
-      db.exec("PRAGMA foreign_keys=OFF");
-      db.exec(sql);
-    },
+    damage: (sql: string) => damageLog(path, sql),
     async close() {
       try {
         const stopped = await Promise.allSettled(
@@ -361,4 +359,4 @@ test("persists a newer recovery epoch independently and fences old writers and r
   } finally {
     await f.close();
   }
-});
+}, 25_000);

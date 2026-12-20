@@ -30,6 +30,7 @@ import {
   againstBaseTip,
   comparisonMoved,
   readReadiness,
+  reviewPoints,
 } from "./github-readiness.ts";
 import {
   answerErrors,
@@ -73,6 +74,7 @@ export interface GithubRepository {
   readonly ownerId: string;
   readonly owner: string;
   readonly name: string;
+  readonly baseBranch?: string;
 }
 
 export interface GithubReaderOptions extends GovernedSource {
@@ -116,6 +118,9 @@ interface Sought {
   readonly value: string | number;
 }
 
+/** Where a pull's answer holds the policy file of its base commit. */
+const POLICY_FILE = ["repository", "pullRequest", "baseRef", "target", "file"];
+
 /**
  * Find one item. Only an answer that shows the expected repository and says
  * that the item does not exist makes it absent. Any other error on the way to
@@ -128,19 +133,24 @@ function locate(
 ): ReadOutcome<Located> {
   const enclosing = visible(answer, repository);
   if (!enclosing) return unread("not-visible");
-  const errors = answerErrors(answer);
+  // GitHub reports a file that the commit does not hold as an error. That is a
+  // whole answer: the base has no policy of its own.
+  const errors = answerErrors(answer).filter(
+    (error) => !missing(error, POLICY_FILE),
+  );
   const path = ["repository", field];
   const found = object(enclosing[field]);
   if (found) {
     const repo = String(enclosing.nameWithOwner).toLowerCase();
     const item = withoutFailed(found, errors, path);
+    const policyFile = object(object(item.baseRef)?.target)?.file;
     return item[id] === value && errors.every((error) => below(error, path))
       ? ok({
           kind: "item",
           item,
           repo,
           partial: errors.length > 0,
-          policy: enclosing.policy,
+          policy: policyFile === null ? null : object(policyFile)?.object,
         })
       : unread("invalid-reply");
   }
@@ -299,6 +309,7 @@ class PullRead {
             ...facts,
             pullReadiness: {
               ...this.#readiness,
+              points: reviewPoints(found.item, this.threads.nodes),
               threadsComplete:
                 !this.#multiplePages && this.#readiness.threadsComplete,
             },
@@ -529,17 +540,22 @@ export interface ListedIssues {
   readonly next: string | null;
 }
 
+export interface ManagedBase {
+  readonly baseBranch: string;
+  readonly baseSha: string;
+}
+
 export interface GithubReader extends SourceReader {
   openIssues(
     repositoryId: string,
     cursor: string | null,
     signal?: AbortSignal,
   ): Promise<ReadOutcome<ListedIssues>>;
-  /** The commit at the head of the default branch. */
+  /** The name and tip of the managed or default branch. */
   base(
     repository: GithubRepository,
     signal?: AbortSignal,
-  ): Promise<ReadOutcome<string>>;
+  ): Promise<ReadOutcome<ManagedBase>>;
 }
 
 function listedIssue(node: unknown) {
@@ -583,19 +599,69 @@ async function listOpenIssues(
 
 const SHA = /^[a-f0-9]{40}$/;
 
+/** An integration branch cannot be a branch the publisher may write. */
+function baseProblem(branch: string): string | undefined {
+  if (
+    !branch ||
+    branch.length > 255 ||
+    branch.startsWith("-") ||
+    branch === "HEAD" ||
+    branch.includes("..") ||
+    branch.includes("@{") ||
+    /[\s~^:?*[\\\p{Cc}]/u.test(branch) ||
+    branch.endsWith(".") ||
+    branch
+      .split("/")
+      .some((part) => !part || part.startsWith(".") || part.endsWith(".lock"))
+  )
+    return "The managed base has an invalid branch name.";
+  if (branch === "jig" || branch.startsWith("jig/issue-"))
+    return "The managed base is reserved for managed work.";
+  return undefined;
+}
+
 async function readBase({
   pages,
   repository,
-}: Session): Promise<ReadOutcome<string>> {
-  const variables = address(repository);
-  const request = { operation: "JigBase", query: BASE_QUERY, variables };
-  const answer = await pages.page(request);
+}: Session): Promise<ReadOutcome<ManagedBase>> {
+  const configured = repository.baseBranch;
+  const invalid =
+    configured === undefined ? undefined : baseProblem(configured);
+  if (invalid) return unread("invalid-reply", null, invalid);
+  const variables = {
+    ...address(repository),
+    ref: `refs/heads/${configured ?? "HEAD"}`,
+  };
+  const answer = await pages.page({
+    operation: "JigBase",
+    query: BASE_QUERY,
+    variables,
+  });
   if (!answer.ok) return answer;
   const found = visible(answer.value, repository);
-  if (!found) return unread("not-visible");
-  const sha = object(object(found.defaultBranchRef)?.target)?.oid;
+  if (!found || answerErrors(answer.value).length) return unread("not-visible");
+  return baseAt(found, configured);
+}
+
+function baseAt(
+  found: Json,
+  configured: string | undefined,
+): ReadOutcome<ManagedBase> {
+  const defaultRef = object(found.defaultBranchRef);
+  const branch = configured ?? defaultRef?.name;
+  if (typeof branch !== "string") return unread("invalid-reply");
+  const problem = baseProblem(branch);
+  if (problem) return unread("invalid-reply", null, problem);
+  if (configured !== undefined && found.ref === null)
+    return unread(
+      "not-visible",
+      null,
+      `The managed base branch ${branch.length > 120 ? `${branch.slice(0, 120)}…` : branch} does not exist.`,
+    );
+  const ref = configured === undefined ? defaultRef : object(found.ref);
+  const sha = object(ref?.target)?.oid;
   return typeof sha === "string" && SHA.test(sha)
-    ? ok(sha)
+    ? ok({ baseBranch: branch, baseSha: sha })
     : unread("invalid-reply");
 }
 

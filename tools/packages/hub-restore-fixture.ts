@@ -8,6 +8,7 @@ import {
   recoverAuthority,
   rehearseRestore,
 } from "../../packages/hub/src/program/recovery.ts";
+import { RecoveryLogFault } from "../../packages/hub/src/recovery-log/sqlite.ts";
 import { writeBackup } from "../../packages/hub/src/storage/backup.ts";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
 import { grant } from "../design/hub-storage-fixture.ts";
@@ -136,7 +137,8 @@ if (import.meta.main) {
   try {
     await live(dir, reason, steps as Step[]);
   } catch (error) {
-    if (!(error instanceof Refusal)) throw error;
+    if (!(error instanceof Refusal || error instanceof RecoveryLogFault))
+      throw error;
     console.log(JSON.stringify({ refused: error.code }));
   }
 }

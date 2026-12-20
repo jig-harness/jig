@@ -59,11 +59,12 @@ export const COMMIT_QUERY = `query JigCommit($owner: String!, $name: String!, $s
 }`;
 
 /** The commit a new branch starts from. */
-export const BASE_QUERY = `query JigBase($owner: String!, $name: String!) {
+export const BASE_QUERY = `query JigBase($owner: String!, $name: String!, $ref: String!) {
   repository(owner: $owner, name: $name) {
     databaseId nameWithOwner
     owner { ... on User { databaseId } ... on Organization { databaseId } }
-    defaultBranchRef { target { oid } }
+    defaultBranchRef { name target { oid } }
+    ref(qualifiedName: $ref) { target { oid } }
   }
 }`;
 

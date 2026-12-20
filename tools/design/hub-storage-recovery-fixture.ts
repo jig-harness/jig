@@ -23,6 +23,11 @@ import { openLocalRecoveryAnchor } from "../packages/recovery-log/local-anchor.t
 import { join } from "node:path";
 import { strict as assert } from "node:assert";
 
+/** The separate writer must load, recover both SQLite stores and append before
+ * acknowledging. CI exceeded 5 s; a loaded run with a 5.2 s startup stall
+ * exercises the same acknowledgement and cleanup path. */
+export const CONFIRMED_APPEND_WAIT_MS = 10_000;
+
 export const initial = {
   instanceId: "sample",
   coordinatorFenceToken: 1,
@@ -129,12 +134,11 @@ export const target = {
 
 /** An effect that one attempt may have under way beside its launch. */
 export const otherEffect = {
-  effectKind: "tracker.write",
+  effectKind: "forge.write",
   target: {
-    sourceInstanceId: assignment.sourceInstanceId,
-    itemId: assignment.itemId,
-    action: "assign",
-    assignee: null,
+    action: "comment",
+    repo: "owner/repo",
+    prNumber: 1,
     bodyDigest: target.workspaceDigest,
     bindingAuthorityGeneration: 1,
   },

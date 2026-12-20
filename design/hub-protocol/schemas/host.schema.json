@@ -26,6 +26,9 @@
             },
             "baseSha": {
               "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "baseBranch": {
+              "$ref": "common.schema.json#/$defs/branchName"
             }
           }
         },
@@ -57,6 +60,9 @@
             "baseSha": {
               "$ref": "common.schema.json#/$defs/gitSha40"
             },
+            "baseBranch": {
+              "$ref": "common.schema.json#/$defs/branchName"
+            },
             "failedCheckCount": {
               "type": "integer",
               "minimum": 0,
@@ -79,6 +85,9 @@
             },
             "mergeSha": {
               "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "baseBranch": {
+              "$ref": "common.schema.json#/$defs/branchName"
             },
             "owedArms": {
               "type": "array",
@@ -1258,6 +1267,9 @@
           "$ref": "#/$defs/workStoppedEvent"
         },
         {
+          "$ref": "#/$defs/workPublicationApprovedEvent"
+        },
+        {
           "$ref": "#/$defs/grantChangedEvent"
         },
         {
@@ -1289,6 +1301,10 @@
           "properties": {
             "cursor": {
               "$ref": "common.schema.json#/$defs/nullableCursorToken"
+            },
+            "publicationEvents": {
+              "const": true,
+              "type": "boolean"
             },
             "ackedStreamSeq": {
               "$ref": "common.schema.json#/$defs/nonNegSeq"
@@ -2707,6 +2723,9 @@
           "type": "string",
           "pattern": "^[a-f0-9]{24}$"
         },
+        "publicationPreview": {
+          "$ref": "common.schema.json#/$defs/publicationPreview"
+        },
         "artifactDigests": {
           "type": "array",
           "maxItems": 32,
@@ -3425,6 +3444,53 @@
           }
         }
       }
+    },
+    "workPublicationApprovedEvent": {
+      "type": "object",
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "work.publication.approved"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "workId",
+            "attempt",
+            "approvalId",
+            "digest",
+            "expiresAtMs"
+          ],
+          "properties": {
+            "workId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "attempt": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "approvalId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{24}$"
+            },
+            "digest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "expiresAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

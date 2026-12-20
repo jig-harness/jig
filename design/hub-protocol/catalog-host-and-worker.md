@@ -35,6 +35,15 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Limits, Timeouts & Retries:** Max 200 events/batch, max 1 MiB; normal empty reply is `200` success; full-jitter exponential backoff (`15s` base, `300s` cap) on transport error
 - **Coded failure modes:** `invalid-request`, `invalid-cursor`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `credential-suspended`, `instance-mismatch`, `stale-recovery-epoch`, `incarnation-fenced`, `grant-stale`, `cursor-expired`, `quarantine-active`, `recovery-paused`, `hub-busy`, `rate-limited`, `deadline-passed`, `internal-defect`
 
+A dispatcher that supports dashboard publication opts in with
+`publicationEvents: true`. `work.publication.approved` carries a durable
+decision's ID, work, attempt, local approval ID, preview digest and deadline
+only to its holding host. A separate position inside the opaque cursor
+keeps approval delivery independent of pending offers. Approval events are
+instructions to ask for a push using `publicationDecisionId`; the effect
+decision checks the approval again. Repeating an event cannot admit a second
+publication. A dispatcher must be upgraded before it opts in.
+
 ### `OP-HOST-02` — `host.ack` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
@@ -65,6 +74,12 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 
 ### `OP-HOST-04` — `work.claim` (`v: 1`)
 
+A managed pickup or repair offer carries `baseBranch` beside `baseSha`.
+The claim returns the same target. The publisher uses that recorded branch
+when it opens a pull request, and the Hub uses the opening effect's base
+when deciding later rounds and settlement. A follow-up offer carries the
+same `baseBranch`. Older offers can omit the name.
+
 - **Disposition / Scope:** `new` · `cutover`
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Enrolled Dispatcher → Hub · `host`
@@ -89,7 +104,7 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · batch of active work `leases[]` and `ownerLeases[]` (shared runtime constraint: `1 <= leases.length + ownerLeases.length <= 200`)
 - **Permission:** Enrolled `dispatcher` credential + Layer 1 `RFC 9421` + active `incarnation` + current `recoveryEpoch` + current `grantRevision`
 - **Preconditions:** Leases belong to `(hostId, incarnation)`, are unended and have not lapsed past expiry + 60-second drain margin, unless the attempt's proposal is recorded; owner leases additionally require `ownerEligible: true`; caller supplies `leases[]` and optional `ownerLeases[]` (`{ ownerLeaseId, repo, ownerGeneration }`)
-- **State transition / Durable decision point:** Extends each eligible lease in its partition (rechecking `currentIncarnation`, local enabled `grantRevision` and active stops in the same transaction) and returns `lease.renewed` (`serverTimeMs`, `results[]` for work leases, optional `ownerResults[]` for owner leases) with ordered per-lease outcomes (`renewed` with new `leaseExpiresAtMs`, `work-stopped` with `stopReason`, which for a hold still extends the lease and carries `leaseExpiresAtMs`, `lease-lost`, `lease-expired`, `attempt-closed`, `owner-ineligible`, `grant-stale`, `incarnation-fenced`, or `quarantine-active`); one failing entry never invalidates unrelated leases
+- **State transition / Durable decision point:** Extends each eligible lease in its partition (rechecking `currentIncarnation`, local enabled `grantRevision` and active stops in the same transaction) and returns `lease.renewed` (`serverTimeMs`, `results[]` for work leases, optional `ownerResults[]` for owner leases) with ordered per-lease outcomes (`renewed` with new `leaseExpiresAtMs`, `work-stopped` with `stopReason`, which for a hold still extends the lease and carries `leaseExpiresAtMs`, and which is `round-over` once a repair round has nothing left to answer, `lease-lost`, `lease-expired`, `attempt-closed`, `owner-ineligible`, `grant-stale`, `incarnation-fenced`, or `quarantine-active`); one failing entry never invalidates unrelated leases
 - **Allowed effects:** Keeps live attempts and owner duties active; a `work-stopped` for a stop, `lease-lost`, `lease-expired`, `grant-stale` or `quarantine-active` (past local lease deadline) outcome instructs dispatcher to cancel running local workers via `OP-WORK-10` and stop further admissions (already-consumed effects remain subject to reconciliation)
 - **Transport / Route & Proof:** `POST /v1/lease/renew` on `host` · Dedicated non-blocking lane separate from `OP-HOST-01` polls; Layer 1 `RFC 9421`; hub-signed reply (`lease.renewed`)
 - **Limits, Timeouts & Retries:** Aggregate `1 <= leases.length + ownerLeases.length <= 200` per call, body max 128 KiB; 2s deadline; cadence ~60s on independent timer; safe idempotent retry with fresh `RFC 9421` nonce
@@ -168,6 +183,13 @@ historical-result rules. Apply [charge and check reconciliation](../hub-storage/
 separately from work state. A conflicting report cannot reopen an
 attempt, satisfy a review requirement or authorize any effect.
 
+For dashboard review, a proposal with an `approvalId` may also carry
+`publicationPreview` from the publisher's prepared commit. The content digest
+covers the exact commit, title, body, file list, protected paths and bounded
+diff. The whole title, body and file list must fit. An unavailable or
+oversized diff is omitted. The host command remains available for a result
+without a preview.
+
 ### `OP-HOST-08` — `world.read` (`v: 1`)
 
 - **Disposition / Scope:** `retained` · `cutover`
@@ -176,7 +198,7 @@ attempt, satisfy a review requirement or authorize any effect.
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · scoped target (`pullRequest`, `issue`, `policy`, `snapshotId`)
 - **Permission:** Enrolled `dispatcher` credential covering target's repository/queue + Layer 1 `RFC 9421` + active `incarnation` + current `grantRevision`
 - **Preconditions:** Valid `workId` and `include[]` (`pr | tracker | ci | threads | followup | policy | waivers | receipts` or `review` alone with optional `reviewContinuation`), used when building a local worker snapshot file or answering `OP-WORK-08` (`worker.evidence.refresh`)
-- **State transition / Durable decision point:** Read-only lookup from hub partitions (with governed read-through or dispatcher source enrichment for full bodies/comments/CI excerpts, truncating oversized fields to schema bounds with an explicit `[truncated]` suffix so closed schemas and the 1 MiB response cap are never breached) returning `world.snapshot` with `workId`, `repo`, `evidenceRevision`, optional `headSha`/`baseSha`, `snapshotDigest`, `serverTimeMs`, and typed normalized content fields matching `include[]` (`pr` with bounded `title`/`body`, `tracker` with bounded `title`/`body`/`comments[]`, `threads[]` with `threadRevision`, nullable `line` and bounded `comments[]`, `failedChecks[]` with `provider`/`runId`/`runAttempt`/`checkName` and bounded `logExcerpt`, `followup` with `mergeSha`/`owedArms[]`, `policy`, `waivers[]` with `waiverId`/`scope`/`reason`/`expiresAtMs`, and `receipts[]` with `receiptId`/`attempt`/`outcome`/`recordedAtMs`)
+- **State transition / Durable decision point:** Read-only lookup from hub partitions (with governed read-through or dispatcher source enrichment for full bodies/comments/CI excerpts, truncating oversized fields to schema bounds with an explicit `[truncated]` suffix so closed schemas and the 1 MiB response cap are never breached) returning `world.snapshot` with `workId`, `repo`, `evidenceRevision`, optional `headSha`/`baseSha`, `snapshotDigest`, `serverTimeMs`, and typed normalized content fields matching `include[]` (`pr` with bounded `title`/`body`, `tracker` with bounded `title`/`body`/`comments[]`, `threads[]` with `threadRevision`, nullable `line` and bounded `comments[]`, `failedChecks[]` with `provider`/`runId`/`runAttempt`/`checkName` and bounded `logExcerpt`, `followup` with `mergeSha`/`owedArms[]`, `policy`, `waivers[]` with `waiverId`/`scope`/`reason`/`expiresAtMs`, and `receipts[]` with `receiptId`/`attempt`/`outcome`/`recordedAtMs`). A change request with a text of its own is listed in `threads[]` under the ID of its review at revision 1, and its reply is a comment on the pull request
 - **Allowed effects:** Feeds local worker snapshot file; facts gating a write are still rechecked at the source before `OP-EFF-02`
 - **Transport / Route & Proof:** `POST /v1/read` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`world.snapshot`)
 - **Limits, Timeouts & Retries:** Response max 1 MiB; p95 target 500 ms; 2s deadline; max 30 read-throughs/minute per host; safe idempotent retry

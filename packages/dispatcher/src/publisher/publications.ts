@@ -14,10 +14,56 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import type { PublicationPreview } from "@jig/protocol/contract";
 import type { ChangedFile } from "./git.ts";
 import { PublicationProblem } from "./problem.ts";
 import { digestOf, type PublicationClaim } from "./proposal.ts";
 import type { PublisherSettings } from "./settings.ts";
+
+/** One answer to a review thread, as it will be posted. */
+export interface PreparedReply {
+  readonly threadId: string;
+  readonly threadRevision: number;
+  readonly body: string;
+  /** Hidden in the body. It finds the reply again after a crash. */
+  readonly mark: string;
+  readonly resolve: boolean;
+}
+
+/** What a repair round changes instead of opening a pull request. */
+export interface PreparedRound {
+  readonly prNumber: number;
+  readonly replies: readonly PreparedReply[];
+}
+
+/** One write of a follow-up, as it will be made. */
+export type TrackerWrite =
+  | {
+      readonly action: "create-followup";
+      readonly title: string;
+      readonly body: string;
+      /** Hidden in the body. It finds the write again after a crash. */
+      readonly mark: string;
+    }
+  | {
+      readonly action: "comment";
+      readonly body: string;
+      readonly mark: string;
+    }
+  | { readonly action: "state-transition"; readonly state: "closed" };
+
+/** What the follow-up of a merge writes instead of opening a pull request. */
+export interface PreparedFollowup {
+  readonly prNumber: number;
+  /** The number of the issue whose change was merged. */
+  readonly issue: string;
+  readonly mergedAtMs: number;
+  /** In this order. Closing the issue is the last. */
+  readonly writes: readonly TrackerWrite[];
+  /** What was asked for and this host does not do, and what the agent could
+   * not settle. */
+  readonly leftOut: readonly string[];
+}
 
 export interface Prepared {
   readonly version: 1;
@@ -31,15 +77,25 @@ export interface Prepared {
   readonly baseSha: string;
   readonly branch: string;
   readonly commit: string;
-  readonly patchDigest: string;
+  /** Absent when a round only replies, and for a follow-up. The commit is then
+   * the one it starts from. */
+  readonly patchDigest?: string;
   readonly title: string;
   readonly body: string;
   readonly files: readonly ChangedFile[];
+  readonly round?: PreparedRound;
+  readonly followup?: PreparedFollowup;
   readonly preparedAtMs: number;
+  readonly preview?: PublicationPreview;
 }
 
 export type Ended =
-  | { readonly state: "published"; readonly pullRequest: number }
+  | {
+      readonly state: "published";
+      readonly pullRequest: number;
+      /** What was approved and is not done, and why. */
+      readonly undone?: string;
+    }
   | { readonly state: "failed" | "person"; readonly reason: string }
   | { readonly state: "stopped"; readonly reason: string };
 
@@ -78,6 +134,8 @@ const contentId = (content: Omit<Prepared, "id" | "version">) =>
     content.patchDigest,
     content.title,
     content.body,
+    ...(content.round ? [content.round] : []),
+    ...(content.followup ? [content.followup] : []),
   ]);
 
 const has = <K extends string>(
@@ -89,11 +147,25 @@ const has = <K extends string>(
   names.every((name) => name in value);
 
 /** The name covers what is published, so no changed record keeps it. */
-const isPrepared = (value: unknown): value is Prepared =>
-  has(value, "version", "id", "files", "forge") &&
-  has(value.forge, "api", "git") &&
-  value.version === 1 &&
-  value.id === contentId(value as unknown as Prepared);
+function isPrepared(value: unknown): value is Prepared {
+  if (
+    !has(value, "version", "id", "files", "forge") ||
+    !has(value.forge, "api", "git")
+  )
+    return false;
+  const prepared = value as unknown as Prepared;
+  const { preview } = prepared;
+  return (
+    prepared.version === 1 &&
+    prepared.id === contentId(prepared) &&
+    (preview === undefined ||
+      (preview.commit === prepared.commit &&
+        preview.title === prepared.title &&
+        preview.body === prepared.body &&
+        JSON.stringify(preview.files) ===
+          JSON.stringify(prepared.files.map(({ path }) => path).sort())))
+  );
+}
 
 const isApproval = (value: unknown): value is { readonly id: string } =>
   has(value, "id") && typeof value.id === "string";

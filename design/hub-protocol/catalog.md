@@ -114,6 +114,8 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-VIEW-16` | `merge.wish` | `new` | `later` | `keyed-replay` | App → Hub | `POST /feed/merge/wish` (`feed`/`auth`) |
 | `OP-VIEW-17` | `merge.withdraw` | `new` | `later` | `keyed-replay` | App → Hub | `POST /feed/merge/withdraw` (`feed`/`auth`) |
 | `OP-VIEW-18` | `merge.show` | `new` | `later` | `read-idempotent` | App → Hub | `POST /feed/merge/show` (`feed`/`auth`) |
+| `OP-VIEW-19` | `work.publication.decide` | `new` | `cutover` | `keyed-replay` | App → Hub | `POST /feed/work/publication/decide` (`feed`/`auth`) |
+| `OP-VIEW-20` | `work.publication.show` | `new` | `cutover` | `read-idempotent` | App → Hub | `POST /feed/work/publication/show` (`feed`/`auth`) |
 
 ### Boundary 4: Hub and dispatcher
 
