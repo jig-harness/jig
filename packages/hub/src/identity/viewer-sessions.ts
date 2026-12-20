@@ -13,6 +13,7 @@ import {
   tokenProblem,
 } from "../core/viewer/authority.ts";
 import {
+  type BearerViewerAccess,
   type LiveViewerGrant,
   refuse,
   succeed,
@@ -39,7 +40,7 @@ const digest = (value: string) => createHash("sha256").update(value).digest();
  * another one, even from the same signing key. */
 function derivedKey(
   { instance, signingKey }: IdentityContext,
-  purpose: "csrf" | "cursor",
+  purpose: "csrf" | "cursor" | "feed",
 ) {
   const secret = signingKey.export({ type: "pkcs8", format: "der" });
   return new Uint8Array(
@@ -176,11 +177,34 @@ export async function viewerSessions(context: IdentityContext) {
     },
   };
 
+  /** The same viewer, by the same proof, under the grant as it is now. */
+  async function accessNow(
+    access: ViewerAccess,
+    signal: AbortSignal,
+  ): Promise<ViewerResult<ViewerAccess>> {
+    if ("tokenHash" in access)
+      return await authority.renew(access as BearerViewerAccess, signal);
+    const grant = directory.currentGrant(access.principalId);
+    if (!grant.ok) return grant;
+    if (access.sessionHash === undefined)
+      return succeed((await browser(grant.value, now())).session.access);
+    const session = hub.findSession(access.sessionHash);
+    if (!session)
+      return refuse("unauthorized", "The browser session has ended.");
+    const { signedInAtMs } = session;
+    return succeed(
+      (await browser(grant.value, signedInAtMs, session)).session.access,
+    );
+  }
+
   return {
     auth,
     directory,
     tokens: createViewerTokens(instanceId, directory, cursorKey, now),
     verifyAccess: accessCheck(context, directory),
+    accessNow,
+    /** The secret of this instance for the cursors of the viewer feed. */
+    feedKey: derivedKey(context, "feed"),
 
     /** Open a browser session for a person whose sign-in was just verified. */
     async openSession(principalId: string) {

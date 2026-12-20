@@ -3,6 +3,7 @@ import type { Failure } from "./outcome.ts";
 const REFUSALS = {
   "invalid-request": [400, "The request is invalid"],
   "cursor-invalid": [400, "The page cursor does not match this request"],
+  "invalid-cursor": [400, "The feed cursor is not one of this viewer"],
   "digest-mismatch": [400, "The body does not match Content-Digest"],
   unauthorized: [401, "The caller is not authenticated"],
   "token-revoked": [401, "The viewer token has expired or been revoked"],
@@ -24,10 +25,15 @@ const REFUSALS = {
     "The source revision conflicts with existing evidence",
   ],
   "incarnation-fenced": [409, "The caller incarnation is not active"],
+  "lease-lost": [409, "The caller does not hold this lease"],
   "lease-expired": [409, "The lease lapsed before reply emission"],
   "host-conflict": [409, "The host or its key is already enrolled"],
   "key-reused": [409, "The idempotency key names a different request"],
   "already-consumed": [409, "The admission has been consumed"],
+  "reconciliation-proof-invalid": [
+    409,
+    "The report does not prove the outcome of this effect",
+  ],
   "payload-too-large": [413, "The request body exceeds the allowed size"],
   "version-incompatible": [
     426,

@@ -1,0 +1,556 @@
+// Scope: one effect of an attempt, from asking the hub to telling it what
+// happened. The dispatcher launches through this, and the publisher pushes and
+// opens pull requests through it. Whatever kills this process, an effect is
+// afterwards known not to have happened, known to have happened, or uncertain
+// and in a person's hands. Nothing here repeats it
+// (design/hub-protocol/ordering-and-recovery.md, "Unified effect state machine").
+import { type KeyObject, randomBytes, sign } from "node:crypto";
+import type {
+  EffectReserveRequest,
+  EffectStatusReply,
+  LocalBurnAttestation,
+} from "@jig/protocol/contract";
+import {
+  burnAttestationBytes,
+  effectDigest,
+} from "@jig/protocol/effect-journal";
+import { EnrollmentFailure, HubRefusal } from "../enrollment/failure.ts";
+import type { EffectHub } from "./hub.ts";
+import {
+  type AppliedProof,
+  type EffectJournal,
+  EffectJournalError,
+  type EffectTry,
+  type Proof,
+  type RefusalProof,
+  type RuntimeFence,
+} from "./journal.ts";
+
+/** An effect that failed this often in one attempt waits for a person. */
+export const MAX_TRIES = 3;
+const MAX_PROOF_LINKS = 256;
+
+/** What the hub granted the attempt, as the claim or renewal last said it. */
+export interface AttemptLease {
+  readonly workId: string;
+  readonly attempt: number;
+  readonly leaseId: string;
+  readonly grantRevision: number;
+  readonly evidenceRevision: number;
+}
+
+type Reserve = EffectReserveRequest["payload"];
+/** What to do, with the same closed kinds and targets as the hub's. */
+export type Effect = Reserve extends infer Each
+  ? Each extends Reserve
+    ? Pick<Each, "effectKind" | "target">
+    : never
+  : never;
+
+/** How a hand-over ended. If it throws, nobody knows. */
+export type HandedOver =
+  | { readonly applied: AppliedProof }
+  | { readonly refused: RefusalProof };
+
+/** What the destination shows of an effect that may have happened. Say nothing
+ * unless it proves something: a branch that has not moved proves nothing. The
+ * hub takes a fence only if its runtime handle is named after the launch's
+ * invocation. */
+export type Observation =
+  | { readonly applied: AppliedProof }
+  | { readonly fenced: RuntimeFence }
+  | undefined;
+
+type EffectOutcome =
+  | {
+      readonly state: "applied" | "refused" | "absent" | "running";
+      readonly proof: Proof;
+      readonly reported: boolean;
+    }
+  | {
+      readonly state: "not-started" | "uncertain";
+      readonly code: string;
+      readonly reported: boolean;
+    }
+  /** Every try failed. Only a person decides on another. */
+  | { readonly state: "waiting-for-person"; readonly tries: number };
+
+export interface LedgerOptions {
+  readonly journal: EffectJournal;
+  readonly hub: EffectHub;
+  readonly identity: () => {
+    readonly instanceId: string;
+    readonly hostId: string;
+    readonly incarnation: string;
+    readonly key: KeyObject;
+  };
+  readonly now: () => number;
+  /** Look at the destination of an effect this host may have handed over. */
+  readonly observe: (effect: EffectTry) => Promise<Observation>;
+}
+
+const hex = () => randomBytes(16).toString("hex");
+
+/** The hub's signed word, or no word at all. Anything else is a defect. */
+function hubCode(error: unknown): string {
+  if (error instanceof HubRefusal || error instanceof EnrollmentFailure)
+    return error.code;
+  throw error;
+}
+
+const refusedWith = (error: unknown, code: string) =>
+  error instanceof HubRefusal && error.code === code;
+
+/** Refusals that say nothing of the effect, so they use up no try. */
+const PASSING = new Set([
+  "hub-unreachable",
+  "unverified-reply",
+  "hub-busy",
+  "rate-limited",
+  "recovery-paused",
+  "quarantine-active",
+  "deadline-passed",
+  "never-reserved",
+  "stale-revision",
+]);
+
+/** Whether this is the exit of the very worker that the launch started. */
+const endsRun = (effect: EffectTry, proof: AppliedProof): boolean =>
+  proof.kind === "launch-exited" &&
+  effect.started?.kind === "launch-started" &&
+  proof.workerRunId === effect.started.workerRunId;
+
+/** An attempt does each of these once. */
+const slotOf = ({ effectKind, target }: Effect): string =>
+  "action" in target ? `${effectKind}:${target.action}` : effectKind;
+
+function outcome(effect: EffectTry): EffectOutcome {
+  const { step, proof, code, reported } = effect;
+  switch (step) {
+    case "running":
+    case "applied":
+    case "refused":
+    case "absent":
+      if (proof) return { state: step, proof, reported };
+      break;
+    case "uncertain":
+      return { state: step, code: code ?? "crash-after-handoff", reported };
+    case "handed-over":
+      return { state: "uncertain", code: "crash-after-handoff", reported };
+  }
+  return { state: "not-started", code: code ?? step, reported };
+}
+
+export function effectLedger(options: LedgerOptions) {
+  const { journal, hub, now } = options;
+  let turn: Promise<unknown> = Promise.resolve();
+
+  /** Two calls at once could each take the other's open effect for a crash. */
+  function inTurn<T>(run: () => Promise<T>): Promise<T> {
+    const next = turn.then(run, run);
+    turn = next.catch(() => undefined);
+    return next;
+  }
+
+  function named(effect: EffectTry) {
+    const { reservationId, invocationId } = effect;
+    if (!reservationId || !invocationId)
+      throw new EffectJournalError("out-of-order", "Nothing was consumed");
+    return { reservationId, invocationId };
+  }
+
+  async function reconcile(
+    effect: EffectTry,
+    step: string,
+    report:
+      | { resolution: "confirmed-applied"; appliedProof: AppliedProof }
+      | { resolution: "definite-refusal"; refusalProof: RefusalProof }
+      | {
+          resolution: "confirmed-absent";
+          absenceEvidence: RuntimeFence | LocalBurnAttestation;
+        },
+  ) {
+    const names = named(effect);
+    return await hub.reconcile({
+      idempotencyKey: `reconcile:${names.reservationId}:${step}`,
+      ...names,
+      ...report,
+    });
+  }
+
+  async function abandon(effect: EffectTry, reservationId: string) {
+    const { workId, attempt } = effect.request;
+    await hub.abandon({
+      idempotencyKey: `abandon:${reservationId}`,
+      reservationId,
+      workId,
+      attempt,
+      reason: "superseded-before-consume",
+    });
+    return journal.reported(effect);
+  }
+
+  async function escalate(effect: EffectTry): Promise<EffectTry> {
+    const names = named(effect);
+    const damaged = effect.code === "local-journal-corrupt";
+    await hub.escalate({
+      idempotencyKey: `escalate:${names.reservationId}`,
+      ...names,
+      reason: damaged ? "local-journal-corrupt" : "crash-after-handoff",
+      observedStateSummary: damaged
+        ? "The host's journal does not hold what the hub has recorded of it."
+        : "The effect was handed over, and nothing proves its outcome.",
+      escalatedAtMs: now(),
+    });
+    return journal.reported(effect);
+  }
+
+  /** Sign that this invocation was burned before any hand-over, or undefined
+   * when this host's journal is not one to swear by. */
+  function attestation(
+    effect: EffectTry,
+    status: EffectStatusReply["payload"],
+  ): LocalBurnAttestation | undefined {
+    const { instanceId, hostId, key } = options.identity();
+    const { incarnation } = effect;
+    const { lastAnchoredJournalSeq: seq, lastAnchoredTipDigest: digest } =
+      status;
+    const links = journal.links(incarnation);
+    const tip = journal.tip(incarnation);
+    const burned = links.find(
+      (link) =>
+        link.entryKind === "burned-unused" &&
+        link.invocationId === effect.invocationId,
+    );
+    if (seq === undefined || !digest || !burned || !journal.intact())
+      return undefined;
+    // The digest of the entry at `at`, as the one after it recorded it.
+    const digestAt = (at: number) => links[at]?.prevDigest ?? tip.digest;
+    if (seq > tip.seq || digestAt(seq) !== digest) return undefined;
+    const base = Math.min(seq, burned.seq - 1);
+    const chainProof = links.slice(base);
+    if (chainProof.length > MAX_PROOF_LINKS) return undefined;
+    const proof: Omit<LocalBurnAttestation, "signature"> = {
+      kind: "local-burn-attestation",
+      instanceId,
+      hostId,
+      incarnation,
+      ...named(effect),
+      baseAnchorSeq: base,
+      baseAnchorDigest: digestAt(base),
+      anchoredTipSeq: seq,
+      anchoredTipDigest: digest,
+      journalSeq: burned.seq,
+      journalPrevDigest: burned.prevDigest,
+      checkpointKind: "os-monotonic-counter",
+      checkpointSeq: tip.seq,
+      checkpointTipDigest: tip.digest,
+      chainProof,
+      burnedAtMs: burned.recordedAtMs,
+    };
+    const signature = sign(null, burnAttestationBytes(proof), key);
+    return { ...proof, signature: signature.toString("base64url") };
+  }
+
+  /** Free the targets of an effect this host knows it never handed over. */
+  async function settleUnstarted(effect: EffectTry): Promise<EffectTry> {
+    const { reservationId } = effect;
+    if (!reservationId) return journal.reported(effect);
+    const status = await hub.status({ reservationId });
+    if (status.state === "reserved") return abandon(effect, reservationId);
+    if (status.state !== "possibly-started" && status.state !== "possibly-sent")
+      return journal.reported(effect);
+    const proof = attestation(effect, status);
+    if (!proof)
+      return escalate(
+        journal.move(effect, "uncertain", { code: "local-journal-corrupt" }),
+      );
+    await reconcile(
+      effect,
+      `absent:${proof.anchoredTipSeq}:${proof.checkpointSeq}`,
+      { resolution: "confirmed-absent", absenceEvidence: proof },
+    );
+    return journal.reported(effect);
+  }
+
+  async function reportApplied(effect: EffectTry): Promise<EffectTry> {
+    const { started } = effect;
+    const proof = effect.proof as AppliedProof;
+    if (started)
+      await reconcile(effect, "started", {
+        resolution: "confirmed-applied",
+        appliedProof: started,
+      });
+    if (effect.step === "applied")
+      await reconcile(effect, started ? "exited" : "applied", {
+        resolution: "confirmed-applied",
+        appliedProof: proof,
+      });
+    return journal.reported(effect);
+  }
+
+  /** Tell the hub an outcome this host knows. Every key is fixed, so an answer
+   * that was lost is simply asked for again. */
+  async function report(effect: EffectTry): Promise<EffectTry> {
+    switch (effect.step) {
+      case "running":
+      case "applied":
+        return await reportApplied(effect);
+      case "refused":
+        await reconcile(effect, "refused", {
+          resolution: "definite-refusal",
+          refusalProof: effect.proof as RefusalProof,
+        });
+        return journal.reported(effect);
+      case "absent":
+        await reconcile(effect, "fenced", {
+          resolution: "confirmed-absent",
+          absenceEvidence: effect.proof as RuntimeFence,
+        });
+        return journal.reported(effect);
+      case "uncertain":
+        return await escalate(effect);
+      default:
+        return await settleUnstarted(effect);
+    }
+  }
+
+  function applied(effect: EffectTry, proof: AppliedProof): EffectTry {
+    return proof.kind === "launch-started"
+      ? journal.move(effect, "running", { proof, started: proof })
+      : journal.move(effect, "applied", { proof });
+  }
+
+  /** Give an effect that a crash or a lost answer left open its outcome. This
+   * changes only the journal; `report` tells the hub. */
+  async function resolve(effect: EffectTry): Promise<EffectTry> {
+    switch (effect.step) {
+      case "reserving": {
+        const { idempotencyKey } = effect.request;
+        try {
+          const { reservationId } = await hub.status({ idempotencyKey });
+          return journal.move(effect, "not-started", {
+            reservation: reservationId,
+            code: effect.code ?? "never-consumed",
+          });
+        } catch (error) {
+          if (!refusedWith(error, "not-found")) throw error;
+          // A reservation still on its way expires, and nobody knows its name.
+          return journal.move(effect, "not-started", {
+            code: effect.code ?? "never-reserved",
+          });
+        }
+      }
+      case "reserved":
+        return journal.move(effect, "not-started", { code: "never-consumed" });
+      case "consuming":
+        return journal.burn(effect, now(), "never-handed-over");
+      case "handed-over": {
+        const seen = await options.observe(effect);
+        if (!seen)
+          return journal.move(effect, "uncertain", {
+            code: "crash-after-handoff",
+          });
+        return "applied" in seen
+          ? applied(effect, seen.applied)
+          : journal.move(effect, "absent", { proof: seen.fenced });
+      }
+      case "running": {
+        const seen = await options.observe(effect);
+        return seen && "applied" in seen && endsRun(effect, seen.applied)
+          ? applied(effect, seen.applied)
+          : effect;
+      }
+      default:
+        return effect;
+    }
+  }
+
+  /** Resolve and report, as far as the hub can be reached. */
+  async function close(effect: EffectTry): Promise<EffectTry> {
+    let latest = effect;
+    try {
+      latest = await resolve(effect);
+      return await report(latest);
+    } catch (error) {
+      const code = hubCode(error);
+      // The hub does not take this proof, now or later, so a person decides.
+      if (
+        code === "reconciliation-proof-invalid" &&
+        latest.proof &&
+        latest.step !== "uncertain"
+      )
+        return close(
+          journal.move(latest, "uncertain", { code: "proof-refused" }),
+        );
+      return latest;
+    }
+  }
+
+  /** Reserve and consume. Returns the try once it is admitted, or how far it
+   * got. Nothing has been handed over either way. */
+  async function admit(
+    begun: EffectTry,
+    digest: string,
+  ): Promise<{ admitted: boolean; effect: EffectTry }> {
+    let effect = begun;
+    try {
+      const { request } = begun;
+      const { reservationId } = await hub.reserve(request);
+      effect = journal.move(effect, "reserved", { reservation: reservationId });
+      const { lastAnchoredJournalSeq } = await hub.status({ reservationId });
+      const invocationId = hex();
+      effect = journal.pending(effect, invocationId, now());
+      const { incarnation } = effect;
+      const tip = journal.tip(incarnation);
+      const { target } = request;
+      const receipt = await hub.consume({
+        workId: request.workId,
+        attempt: request.attempt,
+        leaseId: request.leaseId,
+        grantRevision: request.grantRevision,
+        expectedEvidenceRevision: request.expectedEvidenceRevision,
+        reservationId,
+        invocationId,
+        journalTipSeq: tip.seq,
+        journalTipDigest: tip.digest,
+        anchorExtension: journal.links(incarnation, lastAnchoredJournalSeq),
+        ...("patchDigest" in target ? { patchDigest: target.patchDigest } : {}),
+      });
+      const { instanceId, hostId } = options.identity();
+      const admitted =
+        receipt.reservationId === reservationId &&
+        receipt.invocationId === invocationId &&
+        receipt.effectDigest === digest &&
+        receipt.instanceId === instanceId &&
+        receipt.hostId === hostId &&
+        receipt.incarnation === incarnation &&
+        now() < receipt.receiptExpiresAtMs;
+      return { admitted, effect };
+    } catch (error) {
+      const code = hubCode(error);
+      const { step } = effect;
+      if (step === "reserving" && error instanceof HubRefusal)
+        return {
+          admitted: false,
+          effect: journal.move(effect, "not-started", { code }),
+        };
+      if (step === "consuming")
+        return { admitted: false, effect: journal.burn(effect, now(), code) };
+      return { admitted: false, effect };
+    }
+  }
+
+  /** The end of an effect that was tried before, if it allows no new try. */
+  async function earlier(
+    tries: readonly EffectTry[],
+    digest: string,
+  ): Promise<EffectOutcome | undefined> {
+    const last = tries.at(-1);
+    if (!last) return undefined;
+    const closed = last.reported ? last : await close(last);
+    const result = outcome(closed);
+    if (
+      result.state === "running" ||
+      result.state === "applied" ||
+      result.state === "absent"
+    )
+      return closed.request.effectDigest === digest
+        ? result
+        : { state: "not-started", code: "effect-forbidden", reported: true };
+    // Until the hub has recorded its end, the effect still holds its targets.
+    if (result.state === "uncertain" || !closed.reported) return result;
+    if (PASSING.has(closed.code ?? "") && !closed.reservationId) {
+      journal.drop(closed);
+      return undefined;
+    }
+    const charged = [...tries.slice(0, -1), closed].filter(
+      (prior) => prior.code !== "stale-revision",
+    ).length;
+    return charged >= MAX_TRIES
+      ? { state: "waiting-for-person", tries: charged }
+      : undefined;
+  }
+
+  async function run(
+    lease: AttemptLease,
+    asked: Effect,
+    handOver: (effect: EffectTry) => Promise<HandedOver>,
+  ): Promise<EffectOutcome> {
+    const { workId, attempt } = lease;
+    const slot = slotOf(asked);
+    const digest = effectDigest({ ...asked, workId, attempt });
+    const before = await earlier(journal.tries(workId, attempt, slot), digest);
+    if (before) return before;
+    const request = {
+      ...asked,
+      workId,
+      attempt,
+      idempotencyKey: `reserve:${hex()}`,
+      leaseId: lease.leaseId,
+      grantRevision: lease.grantRevision,
+      expectedEvidenceRevision: lease.evidenceRevision,
+      effectDigest: digest,
+    } as Reserve;
+    const { incarnation } = options.identity();
+    const { admitted, effect } = await admit(
+      journal.begin(slot, incarnation, request),
+      digest,
+    );
+    if (!admitted) return outcome(await close(effect));
+    const spent = journal.spend(effect, now());
+    let ended: EffectTry;
+    try {
+      const result = await handOver(spent);
+      ended =
+        "applied" in result
+          ? applied(spent, result.applied)
+          : journal.move(spent, "refused", { proof: result.refused });
+    } catch {
+      // It may have happened. Ask the destination, and else a person.
+      return outcome(await close(spent));
+    }
+    return outcome(await close(ended));
+  }
+
+  return {
+    /** Make one effect of an attempt, at most once. A repeated call returns
+     * what is known of the first, and hands nothing over again. */
+    perform: (
+      lease: AttemptLease,
+      effect: Effect,
+      handOver: (effect: EffectTry) => Promise<HandedOver>,
+    ) => inTurn(() => run(lease, effect, handOver)),
+
+    /** The worker ended and nothing of it still runs. */
+    exited: (
+      workId: string,
+      attempt: number,
+      proof: Extract<AppliedProof, { kind: "launch-exited" }>,
+    ) =>
+      inTurn(async () => {
+        const last = journal.tries(workId, attempt, "launch").at(-1);
+        if (last?.step !== "running")
+          throw new EffectJournalError("out-of-order", "No launch runs");
+        if (!endsRun(last, proof))
+          throw new EffectJournalError("out-of-order", "Another worker runs");
+        return outcome(await close(applied(last, proof)));
+      }),
+
+    /** After a start, and whenever the hub can be reached again: find the end
+     * of every open effect and tell the hub. */
+    recover: () =>
+      inTurn(async () => {
+        const found: { effect: EffectTry; outcome: EffectOutcome }[] = [];
+        for (const open of journal.unsettled()) {
+          const effect = await close(open);
+          found.push({ effect, outcome: outcome(effect) });
+        }
+        return found;
+      }),
+
+    /** Every effect this host tried in an attempt, oldest first. */
+    history: (workId: string, attempt: number) =>
+      journal.tries(workId, attempt),
+  };
+}

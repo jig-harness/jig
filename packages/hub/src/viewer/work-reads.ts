@@ -2,14 +2,14 @@
 // OP-VIEW-05), for whoever the listener has already verified.
 import type { WorkListRequest, WorkShowRequest } from "@jig/protocol/contract";
 import { createRecoveredWorkProjection } from "../adapters/viewer/recovered-work-projection.ts";
-import type { BoundRepository } from "../adapters/viewer/recovered-work-projection.ts";
+import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { ViewerAccess } from "../core/viewer/ports.ts";
 import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
-import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubReply, HubRequest } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
+import { checkAuthority } from "./recovery-authority.ts";
 
 export interface WorkReadOptions {
   readonly hub: RecoveredHubStorage;
@@ -31,11 +31,6 @@ export function workReadHandlers({
     repositories,
     now,
   });
-
-  async function checkAuthority(signal: AbortSignal) {
-    if (!(await hub.ready())) throw new RequestRefusal("recovery-paused");
-    signal.throwIfAborted();
-  }
 
   /** The grant may have changed since the listener read it. Nothing else runs
    * between this check and the read. The catalog gives each read its own code
@@ -80,7 +75,7 @@ export function workReadHandlers({
     async "work.list"(request) {
       const { access } = sessionOf(request);
       const message = request.message as WorkListRequest;
-      await checkAuthority(request.signal);
+      await checkAuthority(hub, request.signal);
       const read = projection["work.list"](
         message.payload,
         context(request, access, "grant-changed"),
@@ -90,7 +85,7 @@ export function workReadHandlers({
     async "work.show"(request) {
       const { access } = sessionOf(request);
       const message = request.message as WorkShowRequest;
-      await checkAuthority(request.signal);
+      await checkAuthority(hub, request.signal);
       const read = projection["work.show"](
         message.payload,
         context(request, access, "grant-stale"),

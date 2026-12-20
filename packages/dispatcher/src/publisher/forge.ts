@@ -1,0 +1,145 @@
+// Scope: the three requests the publisher makes of GitHub's REST API: which
+// repository this is, whether a branch has a pull request, and opening one as
+// a draft. A redirect is never followed, so a renamed repository is refused.
+import { PublicationProblem, Unanswered } from "./problem.ts";
+
+const ANSWER_BYTES = 4 << 20;
+const DEADLINE_MS = 20_000;
+
+type Json = Readonly<Record<string, unknown>>;
+
+const object = (value: unknown): Json =>
+  typeof value === "object" && value !== null ? (value as Json) : {};
+
+interface Answer {
+  readonly status: number;
+  readonly body: unknown;
+}
+
+export interface PullRequest {
+  readonly title: string;
+  readonly body: string;
+  readonly branch: string;
+  readonly baseBranch: string;
+}
+
+export type Opened =
+  | { readonly kind: "open"; readonly number: number }
+  | { readonly kind: "refused"; readonly status: number };
+
+function pullNumber(value: unknown): number | undefined {
+  const { number } = object(value);
+  return typeof number === "number" &&
+    Number.isSafeInteger(number) &&
+    number > 0
+    ? number
+    : undefined;
+}
+
+export function githubForge(api: string, repo: string, token: () => string) {
+  async function ask(path: string, body?: object): Promise<Answer> {
+    // A token that cannot be read is the owner's to mend, not a lost answer.
+    const bearer = `Bearer ${token()}`;
+    try {
+      const response = await fetch(`${api}/repos/${repo}${path}`, {
+        method: body ? "POST" : "GET",
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: bearer,
+          "User-Agent": "jig-dispatcher",
+          "X-GitHub-Api-Version": "2022-11-28",
+          ...(body ? { "Content-Type": "application/json" } : {}),
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+        redirect: "manual",
+        signal: AbortSignal.timeout(DEADLINE_MS),
+      });
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      for await (const chunk of response.body ?? []) {
+        size += chunk.byteLength;
+        if (size > ANSWER_BYTES)
+          throw new Unanswered("The answer is too large");
+        chunks.push(chunk);
+      }
+      const text = Buffer.concat(chunks).toString("utf8");
+      return {
+        status: response.status,
+        body: response.status < 300 ? JSON.parse(text) : undefined,
+      };
+    } catch {
+      throw new Unanswered("GitHub did not answer");
+    }
+  }
+
+  /** Only a person can mend a token or a name. The rest may pass by itself. */
+  function readable({ status, body }: Answer): unknown {
+    if (status === 200) return body;
+    if (status === 429 || status >= 500)
+      throw new Unanswered(`GitHub answered ${status}`);
+    throw new PublicationProblem(
+      "person",
+      `GitHub does not show ${repo} to this host's token (status ${status})`,
+    );
+  }
+
+  async function find({ branch, baseBranch }: PullRequest) {
+    const query = new URLSearchParams({
+      state: "all",
+      head: `${repo.split("/")[0]}:${branch}`,
+      base: baseBranch,
+      per_page: "100",
+    });
+    const pulls = readable(await ask(`/pulls?${query}`));
+    if (!Array.isArray(pulls)) throw new Unanswered("GitHub sent no list");
+    const ours = pulls.find((pull) => {
+      const head = object(object(pull).head);
+      const { full_name: name } = object(head.repo);
+      return (
+        head.ref === branch &&
+        typeof name === "string" &&
+        name.toLowerCase() === repo
+      );
+    });
+    return pullNumber(ours);
+  }
+
+  return {
+    /** The branch a pull request of this repository goes to. */
+    async defaultBranch(): Promise<string> {
+      const found = object(readable(await ask("")));
+      const { full_name: name, default_branch: branch } = found;
+      if (typeof name !== "string" || typeof branch !== "string" || !branch)
+        throw new Unanswered("GitHub did not describe the repository");
+      if (name.toLowerCase() !== repo)
+        throw new PublicationProblem(
+          "person",
+          `GitHub answers for another repository than ${repo}`,
+        );
+      return branch;
+    },
+
+    /** The pull request of this branch, whatever its state. */
+    find,
+
+    /** Open the draft, unless the branch already has a pull request. Throws
+     * when the outcome is unknown. */
+    async open(pull: PullRequest): Promise<Opened> {
+      const existing = await find(pull);
+      if (existing !== undefined) return { kind: "open", number: existing };
+      const { status, body } = await ask("/pulls", {
+        title: pull.title,
+        body: pull.body,
+        head: pull.branch,
+        base: pull.baseBranch,
+        draft: true,
+        maintainer_can_modify: false,
+      });
+      const number = status === 201 ? pullNumber(body) : undefined;
+      if (number !== undefined) return { kind: "open", number };
+      if (status >= 400 && status < 500 && status !== 408)
+        return { kind: "refused", status };
+      throw new Unanswered(`GitHub answered ${status} to the pull request`);
+    },
+  };
+}
