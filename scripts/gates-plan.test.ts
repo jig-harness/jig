@@ -200,7 +200,7 @@ afterAll(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
 
-test("only an opted-in dispatch launch runs the targeted form", async () => {
+test("a dispatch launch runs the targeted form only where the setting is on", async () => {
   const { gateRun, omittedDispatchChecks, testStage } = await import(
     "./gates.ts"
   );
@@ -294,10 +294,12 @@ async function tabPassEnv(
           ? null
           : {
               pid: 1,
+              worktree: "/work/tree",
               started: isoFromMs(OPENED),
               log: null,
               model: "sonnet",
               permissionMode: null,
+              targetedChecks: null,
               doctor: null,
             },
       now: () => OPENED,
