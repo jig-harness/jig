@@ -400,6 +400,12 @@ async function serve(
         event: "hub.defect",
         fields: { phase: "administration" },
       }),
+    (record) =>
+      logger.log({
+        level: "info",
+        event: "hub.administration",
+        fields: record,
+      }),
   );
   // Declared after the Hub, so a stop ends the reads before the storage closes.
   await using _schedule = intake?.start();
@@ -576,6 +582,12 @@ export async function run(command: "start" | "provision", args: string[]) {
           kind: { codes: ["deadline", "database-error", ...LOG_FAULT_CODES] },
         },
         "hub.recovery-failure": FAILURE_EVENT,
+        "hub.administration": {
+          action: { codes: ["request-reason-remove"] },
+          actor: "identifier",
+          target: "identifier",
+          outcome: { codes: ["removed", "already-removed"] },
+        },
       },
     });
     using shutdownDeadline = createShutdownDeadline(config.shutdownMs);

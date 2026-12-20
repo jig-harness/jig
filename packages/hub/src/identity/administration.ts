@@ -1,12 +1,28 @@
 // Scope: what an administrator does on the server itself (OP-ID-03 and
-// OP-ID-09): approve a join, look at hosts, change a grant and revoke a host.
+// OP-ID-09): approve a join, look at hosts, change a grant, revoke a host, and
+// inspect or remove a control request's reason text.
 // The answers hold no secret. A revocation is reported only once every
 // partition has applied it.
 import type { HostScope } from "@jig/protocol/contract";
+import { RequestRefusal } from "../server/refusal.ts";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import { generatedHostName } from "../storage/host-names.ts";
 import type { IdentityContext } from "./context.ts";
 import { accepted } from "./refusals.ts";
+
+export class ReasonEvidenceError extends Error {
+  override name = "ReasonEvidenceError";
+  readonly code: "payload-missing" | "payload-digest-mismatch";
+
+  constructor(code: "payload-missing" | "payload-digest-mismatch") {
+    super(
+      code === "payload-missing"
+        ? "The stored reason text is missing"
+        : "The stored reason text does not match its digest",
+    );
+    this.code = code;
+  }
+}
 
 export interface JoinApprovalRequest {
   readonly userCode: string;
@@ -107,6 +123,79 @@ export function administration(context: IdentityContext) {
         revokedAtMs: revocation.revokedAtMs,
         alreadyRevoked,
         releasedLeases: revocation.releasedLeases,
+      };
+    },
+
+    async requestReason({ requestId }: { readonly requestId: string }) {
+      const found = hub.findViewerRequest(requestId);
+      if (!found.ok) throw new RequestRefusal("recovery-paused", 2_000);
+      const request = found.value;
+      if (!request) throw new RequestRefusal("not-found");
+      const summary = {
+        requestId: request.requestId,
+        action: request.action,
+        workId: request.workId,
+        reasonDigest: request.reasonDigest,
+      };
+      if (request.reasonDigest === null)
+        return { ...summary, state: "none" as const };
+      const read = await hub.readRequestReason(requestId);
+      if (!read.ok) {
+        if (
+          read.code === "payload-missing" ||
+          read.code === "payload-digest-mismatch"
+        )
+          throw new ReasonEvidenceError(read.code);
+        if (read.code === "unavailable" || read.code === "stale-fence")
+          throw new RequestRefusal("recovery-paused", 2_000, read);
+        throw new RequestRefusal("internal-defect", undefined, read);
+      }
+      if (!read.value) return { ...summary, state: "none" as const };
+      if (read.value.state === "recorded")
+        return {
+          ...summary,
+          state: "recorded" as const,
+          text: read.value.text,
+        };
+      const audit = hub.readRequestReasonRemoval(requestId);
+      return {
+        ...summary,
+        state: "removed" as const,
+        ...(audit
+          ? { removedBy: audit.actor, removedAtMs: audit.removedAtMs }
+          : {}),
+      };
+    },
+
+    async removeRequestReason({
+      requestId,
+      actor,
+    }: {
+      readonly requestId: string;
+      readonly actor: string;
+    }) {
+      const found = hub.findViewerRequest(requestId);
+      if (!found.ok) throw new RequestRefusal("recovery-paused", 2_000);
+      const request = found.value;
+      if (!request) throw new RequestRefusal("not-found");
+      const summary = {
+        requestId: request.requestId,
+        action: request.action,
+        workId: request.workId,
+        reasonDigest: request.reasonDigest,
+      };
+      if (request.reasonDigest === null)
+        return { ...summary, state: "none" as const, alreadyRemoved: false };
+      const purged = accepted(await hub.purgeRequestReason(requestId));
+      const { audit } = accepted(
+        await hub.recordRequestReasonRemoval(requestId, actor),
+      );
+      return {
+        ...summary,
+        state: "removed" as const,
+        alreadyRemoved: !purged.changed,
+        removedBy: audit.actor,
+        removedAtMs: audit.removedAtMs,
       };
     },
   };
