@@ -1,8 +1,7 @@
 // Scope: the administrator's commands on the server: approve a join, look at
 // hosts and viewers, change their grants, issue a viewer token, revoke any of
-// them (OP-ID-03, OP-ID-09 and OP-ID-13), and decide an effect that nothing
-// else settles (OP-EFF-04). Each one asks the running Hub, which makes the
-// decision.
+// them (OP-ID-03, OP-ID-09 and OP-ID-13), offer an issue, and decide an
+// unsettled effect (OP-EFF-04). The running Hub makes each decision.
 import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
@@ -19,6 +18,7 @@ const COMMANDS = [
   "viewers",
   "allow",
   "token",
+  "dispatch",
   "resolve-effect",
 ] as const;
 type Command = (typeof COMMANDS)[number];
@@ -118,6 +118,10 @@ const messages: Record<
       label: values.label,
       hours: Number(values.hours),
     }),
+  },
+  dispatch: {
+    takes: 1,
+    message: (_values, [issue]) => ({ command: "dispatch", issue }),
   },
   "resolve-effect": {
     takes: [0, 1],

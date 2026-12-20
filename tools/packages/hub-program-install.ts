@@ -344,12 +344,18 @@ async function install(cwd: string) {
     }
   }
   /** The installed programs of one host that trusts this Hub's key. */
-  const enrollment = (hubUrl: string) =>
-    enrollmentPrograms(cwd, env, clock.preload, {
-      instanceId: config.instanceId,
-      hubUrl: new URL(hubUrl).origin,
-      hubKeyFingerprint,
-    });
+  const enrollment = (hubUrl: string, repository?: string) =>
+    enrollmentPrograms(
+      cwd,
+      env,
+      clock.preload,
+      {
+        instanceId: config.instanceId,
+        hubUrl: new URL(hubUrl).origin,
+        hubKeyFingerprint,
+      },
+      repository,
+    );
   return { cwd, config, run, runBeside, serve, enrollment, clock, signIn };
 }
 

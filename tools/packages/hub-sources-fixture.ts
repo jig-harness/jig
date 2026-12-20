@@ -188,9 +188,20 @@ const ANSWERS: Readonly<Record<string, (state: SourceState) => object>> = {
     repositoryAnswer({
       pullRequests: { nodes: [{ number: 7 }], pageInfo: noMore },
     }),
+  JigIssue: ({ issue }) => repositoryAnswer({ issue: issueData(issue) }),
+  JigBase: () =>
+    repositoryAnswer({
+      defaultBranchRef: { target: { oid: pullData().baseRefOid } },
+    }),
+  JigOpenIssues: ({ issue }) =>
+    repositoryAnswer({
+      issues: {
+        nodes: [issueData(issue)],
+        pageInfo: noMore,
+      },
+    }),
   JigIssues: () =>
     repositoryAnswer({ issues: { nodes: [], pageInfo: noMore } }),
-  JigIssue: ({ issue }) => repositoryAnswer({ issue: issueData(issue) }),
   JigCommit: () =>
     repositoryAnswer({
       object: {

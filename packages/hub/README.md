@@ -295,6 +295,59 @@ held the prior grant has applied the new one. If the command fails with
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
 
+## Offer an issue to the host
+
+An administrator offers one GitHub issue to the enrolled host:
+
+```sh
+bun main.js dispatch hub.json example-owner/sample#12
+```
+
+The Hub reads the issue from GitHub at that moment, stores one offer, and
+prints its work ID, its offer ID and the host. The host finds the offer in its
+feed. A refusal stores no offer and names the reason:
+
+| Refusal | Why |
+| --- | --- |
+| `quarantine-active` | The Hub is in its first six minutes, or recovers from a restore. |
+| `not-bound`, `binding-unverified` | The configuration does not name the repository, its source binding gives it to another Hub, or the binding could not be verified now. |
+| `no-host`, `several-hosts`, `outside-scope` | Not exactly one host is enrolled, or its grant does not name the repository. |
+| `grant-unavailable` | The host has not connected with its current grant. |
+| `not-found`, `closed`, `held`, `work-held` | The issue does not exist or is not open, has the label `jig:hold`, or was held or stopped in the Hub. |
+| `already-offered`, `already-claimed` | A host can still claim an earlier offer, or works on the issue. |
+| `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget. |
+| `source-unread`, `stale-evidence` | GitHub gave no usable answer, or the issue changed during each of three reads. |
+
+`host.feed` returns the host's open offers after the position in its cursor,
+oldest first, and waits up to 30 seconds for one. An offer keeps its position
+when the Hub restarts. It leaves the feed once it is claimed, held or stopped,
+after ten minutes, or when the host starts a new process or gets another grant.
+A new delivery or failed read suspends the offer until the issue is read again.
+The feed waits at a suspended offer until it can serve it, the Hub replaces it,
+or it expires.
+A complete read with unchanged facts preserves the offer and the evidence of a
+running attempt. Each issue starts with one attempt. Replacing an unclaimed
+offer preserves that budget.
+
+The claim of an offer holds the issue and one new branch in its repository,
+`jig/issue-<number>-<attempt>`. The Hub reserves a push or a pull request of the
+attempt only for that branch and that repository.
+
+A cursor belongs to one host of one Hub. After a changed grant or a restored
+Hub, the reply sets `reset` and the feed starts again from the first open
+offer. The host follows the new cursor until a batch is empty, and has then seen
+every offer it can still claim. The protocol's subsequent `host.resync`
+operation is still pending.
+
+The [offer suite](../../tools/packages/hub-offers.test.ts) covers dispatch refusals
+and each way an offer ends. The
+[installed walkthrough](../../tools/packages/hub-dispatch-program.test.ts)
+enrolls a host and offers it an issue through the installed programs. The test
+sends signed feed and claim requests after restarting the Hub.
+
+Not yet there: offers made without the command, a choice between several hosts,
+feed events other than `work.offered`, and `host.ack` and `host.resync`.
+
 ## Run work on a host
 
 An enrolled host's dispatcher follows the Hub's feed and carries out one offer
@@ -305,8 +358,7 @@ lease each minute while the order runs. When the Hub says stop, when the lease
 cannot be renewed in time, or when the dispatcher is asked to end, it cancels
 the order, waits until nothing of it runs, and gives the lease back.
 
-**This build claims nothing yet.** The installed Hub still needs its host feed,
-and the installed dispatcher still needs its launch ledger and publisher
+The installed dispatcher still needs its launch ledger and publisher
 connected. Enable managed runs only with a harness that isolates the agent's
 filesystem and network. Give the agent a credential-free home and allow
 network access only to its model endpoint. Keep the service user's forge and
@@ -393,8 +445,7 @@ a branch that exists, and it never forces a push. Each of its two steps is
 recorded before it starts. After a crash it looks for a step that may have
 happened, and does not repeat one. If it cannot find it, a person decides.
 
-The dispatcher does not start attempts yet, so nothing calls the publisher
-on an installed host yet. Its settings are one private file (`chmod 600`),
+The publisher awaits integration into the installed dispatcher. Its settings are one private file (`chmod 600`),
 `publisher.json` in the dispatcher's directory:
 
 ```json
@@ -832,6 +883,12 @@ and every scan has its own turn, so a busy source holds up no other.
 - **Scans.** It starts a scan of each repository and team every hour. One that
   did not finish starts again after five minutes, or when the hold that stopped
   it ends.
+- **Listings.** Every five minutes it lists the open issues of each GitHub
+  repository, up to ten pages of 100 with the newest change first. It then reads
+  the ones the Hub never read, the ones that changed since it did, and the ones
+  the Hub holds as open but the source no longer lists, at most 100 in a pass.
+  A lost issue delivery is repaired this way. An issue that did not change is
+  not read again, because that would end an offer that rests on it.
 
 A source is first read once its registry has been asked about it. Four sources
 are asked about at a time, so one slow registry does not hold up the others.
@@ -853,14 +910,17 @@ refusal.
 
 - The breaker and the budget live in memory, so a restart forgets an open hold
   and the requests of the hour.
-- Nothing asks for an item the Hub has never read, such as the open pull
-  requests of a newly bound repository, nor for a pull request whose approval
-  has expired. Each waits for its next delivery.
+- Nothing lists the open pull requests of a repository or the issues of a
+  Linear team for a read, so one the Hub has never read waits for its next
+  delivery. So does a pull request whose approval has expired.
 - The queries have run against scripted answers only, never against GitHub or
   Linear themselves.
-- A lost delivery is not repaired by itself. Nothing asks GitHub to send a
-  failed delivery again, nothing compares the Hub with its sources every hour,
-  and a scan does not queue the items it lists for a read.
+- A lost delivery of a pull request or a Linear issue is not repaired by itself.
+  Nothing asks for a failed delivery again, and a scan does not queue the items
+  it lists for a read.
+- A listing holds the 1,000 open issues that changed last. In a repository with
+  more, an older issue stays unknown until it changes, and one that was closed
+  without a delivery stays open in the Hub.
 - More than 100 checks on a commit, or one check of an unknown state, hide the
   commit's whole CI state. The Hub records no part of such a set and reads it
   again every hour.
