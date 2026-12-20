@@ -103,6 +103,8 @@ function coordinatorWriter(
   let pending = 0;
   let paused = false;
   let disposed = false;
+  // Kept here, because another Hub on the same database writes its own there.
+  let recorded = appliedEntry(db);
 
   function close() {
     reader.close();
@@ -156,7 +158,7 @@ function coordinatorWriter(
     const first = !paused;
     paused = true;
     if (first && reason !== undefined)
-      diagnose(options.onFailure, reason, context ?? appliedEntry(db));
+      diagnose(options.onFailure, reason, context ?? recorded);
     return refuse("recovery-paused");
   }
 
@@ -241,6 +243,7 @@ function coordinatorWriter(
         sql`UPDATE recovery_position SET serial=${serial},op_id=${opId} WHERE singleton=1`,
       );
       sqlite.run("COMMIT");
+      recorded = entry;
       return outcome;
     });
 
@@ -268,7 +271,7 @@ function coordinatorWriter(
         if (!frame.ok && frame.code === "stale-fence") pause(frame.code);
         return frame.ok ? frame.value : frame;
       } catch (error) {
-        diagnose(options.onFailure, error, appliedEntry(db));
+        diagnose(options.onFailure, error, recorded);
         return failure("unavailable");
       }
     });

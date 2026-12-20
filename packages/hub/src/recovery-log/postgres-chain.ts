@@ -11,6 +11,7 @@ import {
  * takes more statements, not a longer one. */
 const pageEntries = 10_000;
 const pageBytes = 64 * 1024 * 1024;
+const smallestBigint = "-9223372036854775808";
 
 const faults = [
   "history-gap",
@@ -37,7 +38,7 @@ function verifyPage(
   previous: RecoveryCheckpoint,
 ) {
   // The first page has no lower bound, so an entry below the first is found.
-  const after = previous.seq === 0 ? Number.MIN_SAFE_INTEGER : previous.seq;
+  const after = previous.seq === 0 ? smallestBigint : String(previous.seq);
   // The fields every entry of this partition starts its digest with.
   const constantFields = ["jig-recovery-entry-v1", instanceId, partition]
     .map((field) => `${Buffer.byteLength(field)}:${field}`)

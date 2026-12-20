@@ -305,9 +305,9 @@ JIG_HUB_POSTGRES_TEST_URL=$(tools/packages/start-hub-postgres.sh) &&
   bun run test ./tools/packages/hub-program.test.ts
 ```
 
-`recovery-log/hub-start.test.ts` and `recovery-log/postgres-checkpoint.test.ts`
-run the Hub's start against the same server, each in a database that it creates
-and removes. They damage the log below the Hub's checkpoint, trigger each pause
+`recovery-log/hub-start.test.ts` runs the Hub's start against the same server,
+and `recovery-log/postgres-checkpoint.test.ts` the log reads beneath it, each
+in databases that it creates and removes. They damage the log below the Hub's checkpoint, trigger each pause
 and start on a log of 400,000 entries, which takes about 30 seconds and a gigabyte of
 memory.
 

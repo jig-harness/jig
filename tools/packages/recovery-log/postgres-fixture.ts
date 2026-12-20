@@ -88,7 +88,15 @@ export async function recoveryDatabase(
   url.pathname = `/${database}`;
   const cleanups: (() => unknown)[] = [];
   const dispose = async () => {
-    for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+    const errors: unknown[] = [];
+    // A cleanup that fails does not keep the database or a connection.
+    for (const cleanup of cleanups.splice(0).reverse())
+      try {
+        await cleanup();
+      } catch (error) {
+        errors.push(error);
+      }
+    if (errors.length > 0) throw errors[0];
   };
   try {
     const creator = new SQL(admin, { max: 1 });

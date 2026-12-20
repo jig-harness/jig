@@ -21,17 +21,22 @@ async function chainedLog(length: number) {
     openPostgresRecoveryLog(database.login("writer")),
   );
   const chain = [EMPTY_RECOVERY_CHECKPOINT];
-  for (let i = 1; i <= length; i++) {
-    const base = decision(`op-\u00e9-${i}`, chain[i - 1]);
-    const payload = new Uint8Array(1024).fill(i % 251);
-    const appended = await direct.append({
-      ...base,
-      retryKey: i % 2 === 0 ? `retry-\u20ac-${i}` : null,
-      payload,
-      payloadDigest: digestBytes(payload),
-    });
-    if (!appended.ok) throw new Error(appended.code);
-    chain.push(appended.value);
+  try {
+    for (let i = 1; i <= length; i++) {
+      const base = decision(`op-\u00e9-${i}`, chain[i - 1]);
+      const payload = new Uint8Array(1024).fill(i % 251);
+      const appended = await direct.append({
+        ...base,
+        retryKey: i % 2 === 0 ? `retry-\u20ac-${i}` : null,
+        payload,
+        payloadDigest: digestBytes(payload),
+      });
+      if (!appended.ok) throw new Error(appended.code);
+      chain.push(appended.value);
+    }
+  } catch (error) {
+    await database[Symbol.asyncDispose]();
+    throw error;
   }
   const at = (seq: number) => {
     const position = chain[seq];

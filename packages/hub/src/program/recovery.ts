@@ -142,6 +142,15 @@ export async function connectRecovery(
       quarantineEndsAtMs,
       report,
     );
+    // Another start may have moved the fence since replay committed. Such a
+    // Hub must not reach its listeners.
+    const held = await log.withCurrentFence(recovered.fence, () => true);
+    if (!held.ok)
+      report(held.code, {
+        partition: "directory",
+        seq: evidence.anchor.seq,
+      });
+    verified(held);
     const authority = recovered;
     return {
       schemaVersion,

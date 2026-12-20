@@ -403,7 +403,7 @@ for the operator, each with its own connection credentials.
   part up to the checkpoint is verified by queries inside PostgreSQL, which
   recompute each entry digest and, because that covers only the payload's
   digest, hash each payload as well. Only the rest crosses the network. A
-  failure names the missing or damaged entry.
+  refused chain names the missing or damaged entry.
   A newer [authority generation](../../GLOSSARY.md#authority-generation)
   cannot substitute for a verified chain.
 
@@ -420,8 +420,8 @@ An optional `onDiagnostic` callback receives deadline and database error
 events with a driver or server code when available.
 
 Both parts go through history in pages, and the client timeout starts again for
-each page, so the log's length does not decide whether a read finishes. A page
-of the part inside PostgreSQL covers at most 10,000 entries or 64 MiB of
+each page, so a long log does not outlast it. A page of the part inside
+PostgreSQL covers at most 10,000 entries or 64 MiB of
 payloads and takes about 0.1 seconds. With entries of 1,200 bytes that part takes
 0.3 seconds for 40,000 entries and 3 seconds for 400,000, plus one round trip
 for each page. A query that fails or outlasts its limit returns `unavailable`,

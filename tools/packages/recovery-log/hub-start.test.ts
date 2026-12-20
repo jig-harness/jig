@@ -210,6 +210,39 @@ test.skipIf(!postgresAddress)(
 );
 
 test.skipIf(!postgresAddress)(
+  "a start that another start overtakes refuses before it serves",
+  async () => {
+    await using world = await hub();
+    {
+      await using started = await world.start();
+      await decide(started);
+    }
+    // Another start moves the fence just after this one's replay committed.
+    await world.log.owner
+      .unsafe(`
+        ALTER FUNCTION public.recovery_hold_fence(text, bigint, bigint) RENAME TO held_fence;
+        CREATE SEQUENCE holds;
+        CREATE FUNCTION public.recovery_hold_fence(i text, t bigint, e bigint) RETURNS text
+        LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+        DECLARE result text := held_fence(i, t, e);
+        BEGIN
+          IF nextval('holds') = 1 THEN
+            UPDATE coordinator SET coordinator_fence_token = coordinator_fence_token + 1;
+          END IF;
+          RETURN result;
+        END $$`)
+      .simple();
+    await expect(world.start()).rejects.toMatchObject({
+      code: "recovery-unsafe",
+    });
+    expect(await world.failures()).toEqual([
+      { code: "stale-fence", partition: "directory", seq: 4 },
+    ]);
+  },
+  60_000,
+);
+
+test.skipIf(!postgresAddress)(
   "every pause logs its code, partition and entry once, and nothing else",
   async () => {
     const secret = "hunter2 typed by a person";

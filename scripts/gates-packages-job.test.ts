@@ -392,13 +392,34 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
   expect(String(steps[checkpoint]?.run)).toContain(
     "./tools/packages/recovery-log/hub-start.test.ts",
   );
-  expect(String(steps[checkpoint]?.run)).toContain('grep -qF "(pass) $case"');
-  for (const name of [
-    "a start reads from its checkpoint",
-    "a start refuses a log that lost or changed anything below its checkpoint",
-    "a start verifies a log of 400,000 entries",
-  ])
-    expect(String(steps[checkpoint]?.run)).toContain(`"${name}"`);
+  const run = String(steps[checkpoint]?.run);
+  // Every case of both files is named, so none can be skipped unnoticed.
+  const cases = ["postgres-checkpoint", "hub-start"].flatMap((name) =>
+    [
+      ...readFileSync(
+        join(ROOT, `tools/packages/recovery-log/${name}.test.ts`),
+        "utf8",
+      ).matchAll(/^test[^"]*"([^"]+)"/gm),
+    ].map((match) => String(match[1])),
+  );
+  expect(cases.length).toBeGreaterThan(0);
+  expect(run.split("<<'CASES'\n")[1]?.split("\nCASES")[0]?.split("\n")).toEqual(
+    cases,
+  );
+  const passed = cases.map((name) => `(pass) ${name} [12.34ms]`);
+  expect(checkpointCases(run, passed)).toBe(0);
+  for (const index of cases.keys()) {
+    expect(checkpointCases(run, passed.toSpliced(index, 1))).toBe(1);
+    expect(
+      checkpointCases(run, passed.with(index, `(skip) ${cases[index]}`)),
+    ).toBe(1);
+    expect(
+      checkpointCases(
+        run,
+        passed.with(index, `(pass) ${cases[index]} again [1.00ms]`),
+      ),
+    ).toBe(1);
+  }
   expect(String(steps[walkthrough]?.run)).not.toContain(
     "postgres-checkpoint.test.ts",
   );
@@ -407,6 +428,20 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
     ?.HUB_POSTGRES_VERSION;
   expect(image).toMatch(/^[0-9][0-9.]*-alpine@sha256:[0-9a-f]{64}$/);
 });
+
+/** Runs the step's check of its own output, without the tests themselves. */
+function checkpointCases(run: string, output: string[]) {
+  const dir = mkdtempSync(join(tmpdir(), "jig-hub-checkpoint-"));
+  try {
+    writeFileSync(join(dir, "hub-checkpoint.out"), `${output.join("\n")}\n`);
+    return Bun.spawnSync(
+      ["bash", "-e", "-c", run.slice(run.indexOf("while IFS="))],
+      { env: { ...process.env, RUNNER_TEMP: dir } },
+    ).exitCode;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 function runPostgresScript(replication: string) {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-postgres-"));

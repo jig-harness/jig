@@ -294,6 +294,7 @@ function localPositions(
     db.all<{ p: string }>(sql`SELECT p FROM partition_head`).map(({ p }) => p),
   );
   const heads = partitions.map((partition) => {
+    place.context = { partition };
     const head = readHead(db, partition);
     place.at(partition, head?.sequence ?? 0);
     if (!head) throw new RecoveryStopped("unknown-head");
@@ -475,6 +476,7 @@ async function replay(
     position.serial = decided.serial;
     position.opId = entry.opId;
   }
+  place.context = appliedEntry(db);
   refuseStoredReasons(db);
   const markers = required(await log.readPurgeMarkers(fence));
   await repeatLostPurges(db, log, fence, markers);
