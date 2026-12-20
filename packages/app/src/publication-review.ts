@@ -87,8 +87,15 @@ function reviewContent(preview: PublicationPreview) {
     h("div", "publication-text", revealed(preview.body)),
     h("h4", "", "Changed files"),
     files,
+    // Every other line of a diff starts with a sign or a header of its own.
+    /^Binary files .* differ$/m.test(preview.diff ?? "") &&
+      h(
+        "p",
+        "muted",
+        "Some files are not plain text. Their change is not shown: read it on its host before you approve.",
+      ),
     diff,
-  ];
+  ].filter((part) => part !== false);
 }
 
 function problem(error: unknown) {

@@ -20,6 +20,22 @@ import { PublicationProblem } from "./problem.ts";
 import { digestOf, type PublicationClaim } from "./proposal.ts";
 import type { PublisherSettings } from "./settings.ts";
 
+/** One answer to a review thread, as it will be posted. */
+export interface PreparedReply {
+  readonly threadId: string;
+  readonly threadRevision: number;
+  readonly body: string;
+  /** Hidden in the body. It finds the reply again after a crash. */
+  readonly mark: string;
+  readonly resolve: boolean;
+}
+
+/** What a repair round changes instead of opening a pull request. */
+export interface PreparedRound {
+  readonly prNumber: number;
+  readonly replies: readonly PreparedReply[];
+}
+
 export interface Prepared {
   readonly version: 1;
   /** Names the content below. An approval is given to this name. */
@@ -32,10 +48,12 @@ export interface Prepared {
   readonly baseSha: string;
   readonly branch: string;
   readonly commit: string;
-  readonly patchDigest: string;
+  /** Absent when a round only replies. The commit is then the old head. */
+  readonly patchDigest?: string;
   readonly title: string;
   readonly body: string;
   readonly files: readonly ChangedFile[];
+  readonly round?: PreparedRound;
   readonly preparedAtMs: number;
   readonly preview?: PublicationPreview;
 }
@@ -80,6 +98,7 @@ const contentId = (content: Omit<Prepared, "id" | "version">) =>
     content.patchDigest,
     content.title,
     content.body,
+    ...(content.round ? [content.round] : []),
   ]);
 
 const has = <K extends string>(

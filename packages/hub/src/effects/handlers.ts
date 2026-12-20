@@ -150,14 +150,13 @@ export function effectHandlers(
       return false;
     switch (payload.effectKind) {
       case "launch":
-        return (
-          payload.target.workflow !== "owner.duty" &&
-          payload.target.workflow !== "review.respond"
-        );
+        return payload.target.workflow !== "owner.duty";
       case "git.push":
         return true;
       case "forge.write":
-        return payload.target.action === "pr-open";
+        return ["pr-open", "reply-thread", "resolve-thread"].includes(
+          payload.target.action,
+        );
       // Nothing yet checks which item or pull request the attempt may change.
       case "tracker.write":
       case "pr.merge":

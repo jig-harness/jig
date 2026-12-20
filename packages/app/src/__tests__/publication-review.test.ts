@@ -58,3 +58,14 @@ test("a change that is not shown says so", async () => {
   expect(view.root.textContent).toContain("The change is not shown");
   view.dispose();
 });
+
+test("a file whose change git does not show is said to be missing", async () => {
+  const binary = "Binary files a/x.ts and b/x.ts differ";
+  const note = "Some files are not plain text";
+  const hidden = await reviewOf({ diff: `${binary}\n` });
+  expect(hidden.root.textContent).toContain(note);
+  const quoted = await reviewOf({ diff: `+${binary}\n` });
+  expect(quoted.root.textContent).not.toContain(note);
+  hidden.dispose();
+  quoted.dispose();
+});

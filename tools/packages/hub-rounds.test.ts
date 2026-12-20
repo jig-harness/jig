@@ -1,0 +1,468 @@
+// Scope: what the Hub lets one repair round do: exactly the push and the
+// replies it was offered for, once each, and nothing of another pull request.
+import { strict as assert } from "node:assert";
+import { randomBytes } from "node:crypto";
+import { Database } from "bun:sqlite";
+import { expect, test } from "bun:test";
+import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
+import type { PublishEffect } from "../../packages/dispatcher/src/publisher/effects.ts";
+import {
+  attemptOnHub,
+  opened,
+  PATCH,
+  pullRequest,
+  push,
+  pushed,
+  recordProposal,
+} from "./hub-effects-fixture.ts";
+import {
+  OWNER_ID,
+  BASE,
+  FORGE,
+  HEAD,
+  REPO_ID,
+  REPO_PARTITION,
+} from "./hub-intake-fixture.ts";
+import {
+  list,
+  openReads,
+  PULL,
+  pullData,
+  REFRESHED,
+  success,
+} from "./hub-read-fixture.ts";
+
+const REPO = "example-owner/sample";
+const ISSUE = `issue:${FORGE}:${REPO_ID}:12`;
+const ROUND = `pull:${FORGE}:${REPO_ID}:7`;
+const digest = `sha256:${"6".repeat(64)}`;
+const repositories = [{ repositoryId: String(REPO_ID), repoId: REPO }];
+
+type Author = "member" | "app" | "stranger";
+const WRITERS: Readonly<Record<Author, object>> = {
+  member: { authorAssociation: "MEMBER", author: { __typename: "User" } },
+  app: { authorAssociation: "NONE", author: { __typename: "Bot" } },
+  stranger: { authorAssociation: "NONE", author: { __typename: "User" } },
+};
+/** The comments of each thread: how many of a member's, or who wrote them. */
+type Threads = Readonly<Record<string, number | readonly Author[]>>;
+const written = (comments: Threads[string]) =>
+  typeof comments === "number"
+    ? Array.from({ length: comments }, () => "member" as const)
+    : comments;
+
+/** A review at the head. */
+const review = (threads: Threads, more: Record<string, unknown> = {}) => ({
+  mergeable: "MERGEABLE",
+  reviewDecision: null,
+  witnessComments: list([]),
+  latestOpinionatedReviews: list([]),
+  reviewThreads: {
+    ...list(
+      Object.entries(threads).map(([id, comments]) => ({
+        id,
+        isResolved: false,
+        comments: {
+          totalCount: written(comments).length,
+          nodes: written(comments).map((author) => WRITERS[author]),
+        },
+      })),
+    ),
+    totalCount: Object.keys(threads).length,
+  },
+  headRef: {
+    target: { oid: HEAD, statusCheckRollup: { contexts: list([]) } },
+  },
+  baseRef: { target: { oid: BASE } },
+  ...more,
+});
+
+/** How the required check of the head ended. */
+const checked = (conclusion: string) => ({
+  headRef: {
+    target: {
+      oid: HEAD,
+      statusCheckRollup: {
+        contexts: list([
+          {
+            __typename: "CheckRun",
+            databaseId: 12,
+            name: "gates",
+            isRequired: true,
+            startedAt: "2026-12-16T11:00:00Z",
+            status: "COMPLETED",
+            conclusion,
+            checkSuite: { app: { slug: "github-actions" } },
+          },
+        ]),
+      },
+    },
+  },
+});
+
+async function pullOnHub() {
+  const on = await attemptOnHub({ repositories, workId: ISSUE });
+  const { hub, scratch, lease, enrollment } = on;
+  const store = hub.hub;
+  const ledger = on.open();
+  const own = { repo: REPO };
+  const work = [
+    [{ ...push, target: { ...push.target, ...own } }, pushed],
+    [
+      { ...pullRequest, target: { ...pullRequest.target, ...own } },
+      { ...opened, pullRequest: { ...opened.pullRequest, ...own } },
+    ],
+  ] as const;
+  for (const [effect, proof] of work)
+    expect(
+      await ledger.perform(lease, effect, async () => ({ applied: proof })),
+    ).toMatchObject({ state: "applied" });
+  const host = {
+    hostId: enrollment.hostId,
+    boot: enrollment.incarnation,
+    grantRevision: enrollment.grantRevision,
+  };
+  type Lease = typeof lease;
+  const end = (ended: Lease) =>
+    store.releaseLease({
+      ...ended,
+      hostId: host.hostId,
+      authorityGeneration: 1,
+      reason: "completed",
+      nowMs: scratch.clock.now(),
+      id: `release-${ended.leaseId}`,
+    });
+  expect(await end(lease)).toMatchObject({ ok: true });
+  expect(await store.addPartition(REPO_PARTITION)).toMatchObject({ ok: true });
+  const reads = await openReads({ storage: store, nowMs: scratch.clock.now });
+  const order = () => {
+    using db = new Database(hub.config.databasePath, { readonly: true });
+    return db
+      .query<{ evidence: number; evaluation: number }, [string]>(
+        "SELECT evidence_rev AS evidence,evaluation FROM work_order WHERE work_id=?",
+      )
+      .get(ROUND);
+  };
+  let offers = 0;
+  return {
+    ...on,
+    ledger,
+    end,
+    /** Ask the Hub for an effect as a host without a ledger would. */
+    reserve(
+      { workId, attempt, leaseId, evidenceRevision }: Lease,
+      effect: PublishEffect,
+    ) {
+      const nowMs = scratch.clock.now();
+      return store.reserveEffect({
+        ...host,
+        ...effect,
+        workId,
+        attempt,
+        leaseId,
+        authorityGeneration: 1,
+        expectedEvidenceRevision: evidenceRevision,
+        id: "reserve-again",
+        reservationId: randomBytes(16).toString("hex"),
+        effectDigest: effectDigest({ ...effect, workId, attempt }),
+        evidenceDeadlineAtMs: nowMs + 60_000,
+        nowMs,
+      });
+    },
+    /** Let the Hub read the pull request as it is now. */
+    async read(threads: Threads, more?: Record<string, unknown>) {
+      scratch.advance(1_000);
+      reads.answer("JigPullReadiness", () =>
+        success({
+          repository: {
+            databaseId: REPO_ID,
+            nameWithOwner: REPO,
+            owner: { databaseId: OWNER_ID },
+            policy: null,
+            pullRequest: pullData(review(threads, more)),
+          },
+        }),
+      );
+      expect(await reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+    },
+    due: () => store.roundsToOffer(FORGE, String(REPO_ID)),
+    /** Offer the next round, and claim it as the dispatcher does. */
+    async offer() {
+      const offered = await store.offerRound({
+        ...host,
+        workId: ROUND,
+        offerId: `offer-${offers + 1}`,
+        lifetimeMs: 60_000,
+      });
+      if (offered.ok) offers += 1;
+      return offered;
+    },
+    async claim() {
+      const { evidence, evaluation } = order() ?? {
+        evidence: 1,
+        evaluation: 1,
+      };
+      const nowMs = scratch.clock.now();
+      const leaseId = randomBytes(16).toString("hex");
+      const claim = await store.claimWork({
+        ...host,
+        workId: ROUND,
+        offerId: `offer-${offers}`,
+        expectedEvidenceRevision: evidence,
+        evaluationGeneration: evaluation,
+        authorityGeneration: 1,
+        id: `claim-${offers}`,
+        leaseId,
+        nowMs,
+        expiresAtMs: nowMs + 600_000,
+      });
+      return claim.ok
+        ? {
+            workId: ROUND,
+            attempt: claim.value.attempt,
+            leaseId,
+            grantRevision: host.grantRevision,
+            evidenceRevision: evidence,
+          }
+        : claim.code;
+    },
+    /** What the host learns when it renews the lease. */
+    async renew({ workId, attempt, leaseId }: Lease) {
+      const renewed = await store.renewLeases({
+        ...host,
+        authorityGeneration: 1,
+        leases: [{ workId, attempt, leaseId }],
+        nowMs: scratch.clock.now(),
+      });
+      return renewed.ok ? renewed.value[0] : renewed.code;
+    },
+    async [Symbol.asyncDispose]() {
+      ledger[Symbol.dispose]();
+      await on[Symbol.asyncDispose]();
+    },
+  };
+}
+
+const reply = (threadId: string, more: object = {}) =>
+  ({
+    effectKind: "forge.write",
+    target: {
+      action: "reply-thread",
+      repo: REPO,
+      prNumber: 7,
+      threadId,
+      threadRevision: 1,
+      bodyDigest: digest,
+      bindingAuthorityGeneration: 1,
+      ...more,
+    },
+  }) as Extract<PublishEffect, { effectKind: "forge.write" }>;
+const resolve = (threadId: string) =>
+  reply(threadId, { action: "resolve-thread" });
+const moved = (expectedHeadSha: string | null) =>
+  ({
+    effectKind: "git.push",
+    target: {
+      ...push.target,
+      repo: REPO,
+      expectedHeadSha,
+      expectedNewHeadSha: "7".repeat(40),
+      patchDigest: PATCH,
+    },
+  }) as const;
+
+test("a round writes only to what it was offered for, and once", async () => {
+  await using on = await pullOnHub();
+  await on.read({ "thread-1": 1, "thread-2": 1 });
+  expect(on.due()).toEqual([ROUND]);
+  expect(await on.offer()).toMatchObject({ ok: true });
+  expect(on.due()).toEqual([]);
+  expect(await on.offer()).toMatchObject({ code: "already-offered" });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  expect(on.due()).toEqual([]);
+
+  const sent: string[] = [];
+  const ask = async (effect: PublishEffect) => {
+    const ended = await on.ledger.perform(lease, effect, async () => {
+      sent.push("action" in effect.target ? effect.target.action : "push");
+      return {
+        applied:
+          effect.effectKind === "git.push"
+            ? { ...pushed, observedCommitSha: effect.target.expectedNewHeadSha }
+            : {
+                kind: "forge-write-applied",
+                forgeRecordId: "PRRC_1",
+                observedAtMs: 1,
+              },
+      };
+    });
+    return "code" in ended ? ended.code : ended.state;
+  };
+  // Nothing is said about a result that the Hub has not recorded.
+  expect(await ask(reply("thread-1"))).toBe("proposal-mismatch");
+  recordProposal(on.hub, lease);
+  for (const effect of [
+    reply("thread-9"),
+    reply("thread-2", { threadRevision: 2 }),
+    reply("thread-2", { prNumber: 8 }),
+    resolve("thread-1"),
+    moved(null),
+    moved("8".repeat(40)),
+  ])
+    expect(await ask(effect)).toBe("effect-forbidden");
+  expect(sent).toEqual([]);
+
+  expect(await ask(moved(HEAD))).toBe("applied");
+  // The host's own ledger asks for one push only, and the Hub allows no more.
+  expect(
+    await on.reserve(lease, {
+      effectKind: "git.push",
+      target: { ...moved(HEAD).target, expectedNewHeadSha: "8".repeat(40) },
+    }),
+  ).toMatchObject({ ok: false, code: "effect-forbidden" });
+  expect(await ask(reply("thread-1"))).toBe("applied");
+  expect(await ask(resolve("thread-1"))).toBe("applied");
+  expect(await ask(reply("thread-2"))).toBe("applied");
+  expect(await ask(reply("thread-1"))).toBe("applied");
+  expect(await ask(reply("thread-1", { bodyDigest: PATCH }))).not.toBe(
+    "applied",
+  );
+  expect(sent).toEqual([
+    "push",
+    "reply-thread",
+    "resolve-thread",
+    "reply-thread",
+  ]);
+});
+
+test("an offered round ends when what it answers changes", async () => {
+  await using on = await pullOnHub();
+  await on.read({ "thread-1": 1 });
+  expect(await on.offer()).toMatchObject({ ok: true });
+  // A read that finds the same leaves it as it is, and a new comment does not.
+  await on.read({ "thread-1": 1 });
+  expect(on.due()).toEqual([]);
+  await on.read({ "thread-1": 2 });
+  expect(await on.claim()).toBe("stale-evidence");
+  expect(on.due()).toEqual([ROUND]);
+  expect(await on.offer()).toMatchObject({ ok: true });
+  expect(await on.claim()).toMatchObject({ attempt: 1 });
+});
+
+test("a change request with a text of its own asks for a round", async () => {
+  await using on = await pullOnHub();
+  const requests = (
+    commit: string,
+    body: string,
+    author: Author = "member",
+  ) => ({
+    latestOpinionatedReviews: list([
+      {
+        ...WRITERS[author],
+        id: "review-1",
+        state: "CHANGES_REQUESTED",
+        body,
+        commit: { oid: commit },
+      },
+    ]),
+  });
+  await on.read({}, requests("9".repeat(40), "Do it again."));
+  expect(on.due()).toEqual([]);
+  await on.read({}, requests(HEAD, ""));
+  expect(on.due()).toEqual([]);
+  await on.read({}, requests(HEAD, "Do it again.", "stranger"));
+  expect(on.due()).toEqual([]);
+  await on.read({}, requests(HEAD, "Do it again."));
+  expect(on.due()).toEqual([ROUND]);
+});
+
+test("a round needs a read after the one that the round before began from", async () => {
+  await using on = await pullOnHub();
+  await on.read({ "thread-1": 1 });
+  expect(await on.offer()).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  expect(await on.end(lease)).toMatchObject({ ok: true });
+  expect(on.due()).toEqual([]);
+  await on.read({ "thread-1": 1 });
+  expect(on.due()).toEqual([ROUND]);
+});
+
+test("a held pull request gets no round", async () => {
+  await using on = await pullOnHub();
+  await on.read(
+    {},
+    { ...checked("FAILURE"), labels: list([{ name: "jig:hold" }]) },
+  );
+  expect(on.due()).toEqual([]);
+  await on.read({}, checked("SUCCESS"));
+  expect(on.due()).toEqual([]);
+  // A newer state without its labels does not say whether it is held.
+  const updatedAt = "2026-12-16T11:30:00Z";
+  await on.read({}, { ...checked("FAILURE"), labels: null, updatedAt });
+  expect(on.due()).toEqual([]);
+  await on.read({}, { ...checked("FAILURE"), updatedAt });
+  expect(on.due()).toEqual([ROUND]);
+  await on.read({}, { ...checked("FAILURE"), state: "MERGED", updatedAt });
+  expect(on.due()).toEqual([]);
+});
+
+test("only somebody of the repository or an app of it can start a round", async () => {
+  await using on = await pullOnHub();
+  await on.read({ "thread-1": ["stranger"] });
+  expect(on.due()).toEqual([]);
+  await on.read({ "thread-1": ["app"] });
+  expect(on.due()).toEqual([ROUND]);
+  // What a stranger adds is for nobody, and keeps nobody else's question back.
+  await on.read({ "thread-1": ["app", "stranger"] });
+  expect(await on.offer()).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  recordProposal(on.hub, lease);
+  expect(
+    await on.ledger.perform(lease, reply("thread-1"), async () => ({
+      applied: {
+        kind: "forge-write-applied",
+        forgeRecordId: "PRRC_1",
+        observedAtMs: 1,
+      },
+    })),
+  ).toMatchObject({ state: "applied" });
+  expect(await on.end(lease)).toMatchObject({ ok: true });
+  await on.read({ "thread-1": ["app", "member", "stranger"] });
+  expect(on.due()).toEqual([]);
+  await on.read({ "thread-1": ["app", "member", "stranger", "member"] });
+  expect(on.due()).toEqual([ROUND]);
+});
+
+test("a hold or stop of the issue, or a label, reaches the round that runs", async () => {
+  await using on = await pullOnHub();
+  await on.read({ "thread-1": 1 });
+  expect(await on.offer()).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  recordProposal(on.hub, lease);
+  const ask = async () => {
+    const asked = await on.reserve(lease, moved(HEAD));
+    return asked.ok ? "reserved" : asked.code;
+  };
+  const updatedAt = "2026-12-16T11:30:00Z";
+  const labels = list([{ name: "jig:hold" }]);
+  await on.read({ "thread-1": 1 }, { labels, updatedAt });
+  expect(await ask()).toBe("stale-evidence");
+  expect(await on.renew(lease)).toMatchObject({ stopReason: "hold" });
+  await on.read({ "thread-1": 1 }, { updatedAt: "2026-12-16T11:31:00Z" });
+  expect(await on.renew(lease)).toMatchObject({ status: "renewed" });
+  for (const action of ["hold", "stop"] as const) {
+    await on.hub.hub.recordWorkControl({
+      requestId: `control-${action}`,
+      target: ISSUE,
+      action,
+      actor: "operator",
+      revision: 1,
+    });
+    expect(await ask()).toBe("stale-evidence");
+    expect(await on.renew(lease)).toMatchObject({ stopReason: action });
+  }
+});

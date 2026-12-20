@@ -15,6 +15,9 @@ export interface PublisherSettings {
   /** A private file that holds the forge token and nothing else. */
   readonly tokenFile: string;
   readonly committer: { readonly name: string; readonly email: string };
+  /** Those of them whose review threads a repair round may resolve once it has
+   * replied. In every other one it only replies. */
+  readonly resolveThreads: readonly string[];
   /** Wait for the owner's approval of each pull request. On unless turned off. */
   readonly approval: boolean;
   readonly dashboardApproval?: boolean;
@@ -30,6 +33,7 @@ export class SettingsProblem extends Error {
 const GITHUB = "https://github.com";
 const FIELDS = [
   "repositories",
+  "resolveThreads",
   "tokenFile",
   "committer",
   "approval",
@@ -75,6 +79,7 @@ export function parseSettings(text: string): PublisherSettings {
   if (unknown !== undefined) return fail("field");
   const {
     repositories,
+    resolveThreads = [],
     tokenFile,
     approval = true,
     dashboardApproval,
@@ -86,6 +91,11 @@ export function parseSettings(text: string): PublisherSettings {
     !repositories.every((one) => typeof one === "string" && SLUG.test(one))
   )
     return fail("repositories");
+  if (
+    !Array.isArray(resolveThreads) ||
+    !resolveThreads.every((one) => repositories.includes(one))
+  )
+    return fail("resolveThreads");
   if (typeof tokenFile !== "string" || !isAbsolute(tokenFile))
     return fail("tokenFile");
   if (typeof approval !== "boolean") return fail("approval");
@@ -101,6 +111,7 @@ export function parseSettings(text: string): PublisherSettings {
     return fail("committer");
   return {
     repositories,
+    resolveThreads,
     tokenFile,
     approval,
     ...(dashboardApproval === true ? { dashboardApproval } : {}),
