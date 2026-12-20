@@ -503,6 +503,125 @@ test("dispatch is one assignment in the tracker", async () => {
   expect(github.writes[0]?.init.body).toBe('{"assignees":["factory"]}');
 });
 
+test("hosted Dispatch labels a numeric GitHub issue with a closed dependency", async () => {
+  const fixture = await writesFixture();
+  const closedIssue = {
+    trackerInstanceId: "github.com",
+    namespace: "1001",
+    issueId: "4",
+    issueKey: "4",
+  };
+  const row: ViewerRowUpdate = {
+    ...issue,
+    workId: "issue:github.com:1001:5",
+    issueRef: {
+      trackerInstanceId: "github.com",
+      namespace: "1001",
+      issueId: "5",
+      issueKey: "5",
+    },
+    state: "waiting",
+    issueLabels: [],
+    blockedBy: [closedIssue],
+  };
+  delete row.workflowState;
+  const { github, writes, hub } = fixture;
+  const openIssue: ViewerRowUpdate = {
+    workId: "issue:github.com:1001:4",
+    repoId: REPO,
+    issueKey: "4",
+    issueRef: closedIssue,
+    state: "waiting",
+    evidenceRevision: 1,
+    updatedAtMs: NOW,
+  };
+  expect(dispatchFault(row, fixture.state)).toContain("no GitHub pickup label");
+  fixture.set({ authority: { ...hello, githubPickupLabel: "jig:pickup" } });
+  hub.row = row;
+  fixture.rows(row, openIssue);
+  expect(dispatchFault(row, fixture.state)).toBe("Blocked by 4.");
+  // The feed drops an issue that closes and still names it as a dependency.
+  fixture.rows(row);
+
+  github.issueRepo = "wrong/repository";
+  expect(await refusal(writes.prepareDispatch(row, signal))).toContain(
+    "does not match",
+  );
+  github.issueRepo = REPO;
+  github.labels.push("jig:hold");
+  expect(await refusal(writes.prepareDispatch(row, signal))).toContain("hold");
+  github.labels.length = 0;
+  github.blockers.push("open");
+  expect(await refusal(writes.prepareDispatch(row, signal))).toContain(
+    "open dependency",
+  );
+  github.blockers[0] = "closed";
+  expect(github.writes).toEqual([]);
+
+  const prepared = await writes.prepareDispatch(row, signal);
+  expect(prepared.write).toBe("Add label jig:pickup");
+  await writes.send(prepared, signal);
+  expect(github.writes.map(({ url, init }) => [url, init.body])).toEqual([
+    [
+      "https://api.github.com/repositories/1001/issues/5/labels",
+      '{"labels":["jig:pickup"]}',
+    ],
+  ]);
+});
+
+test("hosted Dispatch takes a retried issue and refuses a published one", async () => {
+  const fixture = await writesFixture();
+  fixture.set({ authority: { ...hello, githubPickupLabel: "jig:pickup" } });
+  const { workflowState: _, ...rest } = issue;
+  const retried: ViewerRowUpdate = {
+    ...rest,
+    workId: "issue:github.com:1001:5",
+    issueRef: {
+      trackerInstanceId: "github.com",
+      namespace: "1001",
+      issueId: "5",
+      issueKey: "5",
+    },
+    state: "waiting",
+    issueLabels: [],
+    blockedBy: [],
+    // The row keeps the host of the attempt that failed.
+    hostId: "host-1",
+  };
+  expect(dispatchFault(retried, fixture.state)).toBeUndefined();
+  const pull = {
+    forgeId: "github.com",
+    repoId: REPO,
+    pullId: "8",
+    prNumber: 8,
+    headSha: "a".repeat(40),
+    baseSha: "b".repeat(40),
+    baseRef: "main",
+    evidenceRevision: 1,
+    state: "closed",
+    linkSource: "dispatcher",
+  } as const;
+  expect(
+    dispatchFault({ ...retried, linkedPulls: [pull] }, fixture.state),
+  ).toContain("not waiting");
+  expect(
+    dispatchFault({ ...retried, state: "blocked" }, fixture.state),
+  ).toContain("not waiting");
+});
+
+test("an unconfirmed pickup label write has an uncertain outcome", async () => {
+  const github = new FakeGitHub();
+  github.onWrite = () => Response.json([]);
+  const door = new GitHubDoor(TOKEN, signal, github.fetch);
+  await expect(
+    door.markForPickup("1001", 5, "jig:pickup"),
+  ).rejects.toMatchObject({
+    code: "invalid",
+    uncertain: true,
+  });
+  expect(github.labels).toEqual(["jig:pickup"]);
+});
+
 test("dispatch is refused when the tracker disagrees with the Hub", async () => {
   const cases: [string, (github: FakeGitHub) => void][] = [
     ["closed", ({ issue }) => Object.assign(issue, { state: "closed" })],
