@@ -273,7 +273,15 @@ export const conflictPlan = (edit: Fields = {}): Fields => ({
 export function planAgent(suite: Suite, plan: Fields): void {
   writeFileSync(join(suite.agentDir, "plan.json"), JSON.stringify(plan));
   writeFileSync(join(suite.agentDir, "log.jsonl"), "");
+  writeFileSync(join(suite.agentDir, "pids"), "");
 }
+
+/** The process id of every agent started since the agent was last planned. */
+export const agentPids = (suite: Suite): number[] =>
+  readFileSync(join(suite.agentDir, "pids"), "utf8")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map(Number);
 
 /** What the suite's agent wrote down since it was last planned. */
 export const agentLog = (suite: Suite): Fields[] =>

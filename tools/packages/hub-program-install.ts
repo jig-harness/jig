@@ -56,6 +56,16 @@ export async function provisionAnchor(address: string) {
   }
 }
 
+/** Moves the coordinator fence as another hub's start would. */
+export async function fenceAnchor(ownerUrl: string) {
+  const owner = new SQL(ownerUrl, { max: 1 });
+  try {
+    await owner`UPDATE public.coordinator SET coordinator_fence_token = coordinator_fence_token + 1`;
+  } finally {
+    await owner.close();
+  }
+}
+
 /** The anchor's coordinator fence token, read through the owner's URL. */
 export async function readFenceToken(ownerUrl: string) {
   const owner = new SQL(ownerUrl, { max: 1 });
@@ -114,7 +124,9 @@ async function install(cwd: string) {
     { mode: 0o600 },
   );
   for (const file of [config.recoveryUrlFile, config.recoveryOperatorUrlFile])
-    writeFileSync(file, "postgres://private-marker@127.0.0.1:1/jig_hub_test");
+    writeFileSync(file, "postgres://private-marker@127.0.0.1:1/jig_hub_test", {
+      mode: 0o600,
+    });
   const env = installEnv(cwd, join(cwd, "denied.log"));
   function command(action: string, overrides: object = {}) {
     writeFileSync(
