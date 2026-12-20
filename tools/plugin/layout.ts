@@ -29,8 +29,8 @@ export const RETIRED_PATHS = [
 ];
 
 const SKILL_CODE_DIR = /^skills\/[^/]+\/(?:scripts|lib)(?:\/|$)/;
-const SCRIPT_EXT =
-  /\.(?:[cm]?[jt]sx?|(?:ba|da|z|k)?sh|fish|ps1|py|rb|pl|lua|exe|cmd|bat)$/i;
+// The shipped skill directories hold instructions, text templates and data.
+const SKILL_ASSET = /\.(?:md|txt|json|ya?ml)$/i;
 
 /** Detect executable assets even when the file name suggests documentation. */
 function executable(file: string): boolean {
@@ -61,7 +61,7 @@ export function outsidePluginLayout(artifact: string, path: string): boolean {
   return (
     local.startsWith("skills/") &&
     (SKILL_CODE_DIR.test(local) ||
-      SCRIPT_EXT.test(local) ||
+      !SKILL_ASSET.test(local) ||
       executable(join(artifact, path)))
   );
 }

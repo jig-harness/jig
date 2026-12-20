@@ -272,6 +272,8 @@ test.skipIf(process.platform === "win32")(
       [`${skill}/scripts/entry`]: "",
       [`${skill}/lib/task.md`]: "",
       [`${skill}/run.mjs`]: "",
+      [`${skill}/references/task.php`]: "<?php echo 1;",
+      [`${skill}/references/task.pm`]: "package Task; 1;",
       [`${skill}/references/task.md`]: "#!/bin/sh\nexit 0\n",
       [`${skill}/references/executable.txt`]: "exit 0\n",
     };
