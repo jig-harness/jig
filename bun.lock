@@ -50,6 +50,7 @@
       "dependencies": {
         "@jig/hub": "workspace:*",
         "@jig/protocol": "workspace:*",
+        "@optique/core": "1.3.6",
       },
     },
     "packages/hub": {

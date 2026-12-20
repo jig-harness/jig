@@ -49,16 +49,14 @@ here reaches every repository at once.
   from the module ([modules/AGENTS.md](../modules/AGENTS.md#the-module-contract)).
   List skill templates (MIT-0) in root `NOTICE` and copy to [NOTICE](NOTICE)
   (`cp NOTICE plugin/`).
-- **The `jig` command's component** (`gc/`) implements
-  `runtime/component.ts` and registers in `jig.ts` beside the non-job command
-  `budget/` (a `CommandComponent`); `runtime/verbs.ts`
-  reaches them only through that interface. Installed jobs run copies of
+- **The `jig` command** has the verbs `install`, `uninstall`, `upgrade` and
+  `doctor` (`runtime/verbs.ts`); `jig gc` and `jig budget` belong to the
+  standalone harness, not to `jig.ts`. Installed `jig` commands run copies of
   `runtime/launcher.ts` and `runtime/released-copy.ts` (`LAUNCHER_FILES`) from
-  earlier releases, so cross-release CLI flags, `installed-job.ts` format and
-  env vars (`JIG_SCHEDULED_UPGRADE`, `JIG_LAUNCHER_ROLE`,
-  `JIG_UPGRADE_SCHEDULED`) must keep their meaning—read
+  earlier releases, so cross-release CLI flags and env vars
+  (`JIG_LAUNCHER_ROLE`, `JIG_UPGRADE_SCHEDULED`) must keep their meaning—read
   [CONTRIBUTING.md § Plugin runtime and launcher contract](../CONTRIBUTING.md#plugin-runtime-and-launcher-contract)
-  before changing `runtime/`, `jig.ts` or `gc/`.
+  before changing `runtime/` or `jig.ts`.
 - **The standalone harness**, a separately installed `jig`, starts only through
   `runtime/standalone-harness.ts`, which refuses (exit 4) what it cannot
   verify. It imports only `node:` and small `shared/` modules and never
@@ -71,7 +69,7 @@ here reaches every repository at once.
   human-readable `reason`, and never throws; I/O edges wrap throws with
   `attempt`. A bug is a `Defect` (`shared/outcome.ts`); a refused CLI is
   `ExitError(USAGE_EXIT, …)`; a failure that must travel to a skill-script
-  catch subclasses `JigError`. In `gc/`,
+  catch subclasses `JigError`. In the harness's `gc`,
   `scripts/check-throws.ts` fails any other throw.
 - **The hub's core is portable** ([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)).
   The hosted hub's core and the shared modules

@@ -1,170 +1,73 @@
 /**
- * The lifecycle verbs over stand-in components: which components each verb
- * reaches, in what order, and what `run` hands the command line. The verbs
- * that write files (`install`, `uninstall`) run end to end in
- * `plugin/__tests__/lifecycle.test.ts`, in a child with a scratch home.
+ * The lifecycle verbs' own argument rules: what `upgrade` refuses before it
+ * touches anything, and what `uninstall` says without `--machine`. The verbs
+ * that write files run end to end in `plugin/__tests__/lifecycle.test.ts`, in
+ * a child with a scratch home.
  */
 import { expect, spyOn, test } from "bun:test";
-import { gcComponent } from "../../gc/component.ts";
-import { gcJobSpec } from "../../gc/job-spec.ts";
-import type { Component } from "../component.ts";
+import { ExitError, USAGE_EXIT } from "../../shared/cli.ts";
 import { runVerb, type VerbArguments } from "../verbs.ts";
 
-/** A component that records what the verbs ask of it. */
-function standIn(
-  name: string,
-  calls: string[],
-  options: { exit?: number; unreadable?: string } = {},
-): Component {
-  return {
-    name,
-    command: gcComponent.command as unknown as Component["command"],
-    main: async () => 0,
-    job: () => ({
-      ...gcJobSpec(),
-      name: `jig-${name}`,
-      args: [name, "--timer"],
-    }),
-    install: async () => {
-      calls.push(`install ${name}`);
-      return options.exit ?? 0;
-    },
-    uninstall: async () => {
-      calls.push(`uninstall ${name}`);
-      return options.exit ?? 0;
-    },
-    status: async () => {
-      calls.push(`status ${name}`);
-      return {
-        component: name,
-        installed: false,
-        detail: "no job installed",
-        schedule: null,
-        nextRun: null,
-        lastRun: null,
-        ...(options.unreadable === undefined
-          ? {}
-          : { error: options.unreadable }),
-      };
-    },
-    receipts: (query) => {
-      calls.push(`receipts ${name} ${query}`);
-      return 0;
-    },
-  };
-}
+type Upgrade = Extract<VerbArguments, { verb: "upgrade" }>;
 
-/** Runs `args` over `components`, recording each command line `run` starts. */
-async function verb(
-  args: VerbArguments,
-  components: Component[],
-  platform?: NodeJS.Platform,
-) {
-  const started: string[][] = [];
-  const quiet = [spyOn(console, "log"), spyOn(console, "error")];
-  // The verbs' report is not what these tests check; it stays off the test output.
-  for (const spy of quiet) spy.mockImplementation(() => undefined);
+const upgrade = (change: Partial<Upgrade>): Upgrade => ({
+  verb: "upgrade",
+  harness: undefined,
+  channel: undefined,
+  source: undefined,
+  jobsOnly: false,
+  json: false,
+  scheduled: false,
+  claudeProgram: undefined,
+  codexProgram: undefined,
+  ...change,
+});
+
+/** Runs `args` with the verbs' report kept off the test output. */
+async function verb(args: VerbArguments) {
+  const log = spyOn(console, "log").mockImplementation(() => undefined);
   try {
-    const code = await runVerb(args, {
-      components,
-      script: "/installed/jig.ts",
-      ...(platform === undefined ? {} : { platform }),
-      run: async (argv) => {
-        started.push([...argv]);
-        return 0;
-      },
-    });
-    const said = quiet.flatMap((spy) =>
-      spy.mock.calls.map((call) => String(call[0])),
-    );
-    return { code, started, said };
+    const code = await runVerb(args, { script: "/installed/jig.ts" });
+    return { code, said: log.mock.calls.map((call) => String(call[0])) };
   } finally {
-    for (const spy of quiet) spy.mockRestore();
+    log.mockRestore();
   }
 }
 
-test("run gc starts exactly the command line collection's timer runs", async () => {
-  const { code, started } = await verb({ verb: "run", components: ["gc"] }, [
-    gcComponent,
-  ]);
+test("the program options go with --scheduled", async () => {
+  const refused = await verb(upgrade({ claudeProgram: "/bin/claude" })).catch(
+    (error: unknown) => error,
+  );
+  expect(refused).toBeInstanceOf(ExitError);
+  expect((refused as ExitError).code).toBe(USAGE_EXIT);
+  expect((refused as ExitError).message).toContain("go with --scheduled");
+});
+
+test.each([
+  { harness: "claude" as const },
+  { channel: "stable" as const },
+  { source: "/src/jig" },
+  { jobsOnly: true },
+])(
+  "--scheduled upgrades each harness on its own channel and refuses %p",
+  async (change) => {
+    const refused = await verb(upgrade({ scheduled: true, ...change })).catch(
+      (error: unknown) => error,
+    );
+    expect(refused).toBeInstanceOf(ExitError);
+    expect((refused as ExitError).code).toBe(USAGE_EXIT);
+    expect((refused as ExitError).message).toContain("takes no --claude");
+  },
+);
+
+test("uninstall without --machine removes nothing and says what to add", async () => {
+  const { code, said } = await verb({
+    verb: "uninstall",
+    machine: false,
+    confirm: true,
+  });
   expect(code).toBe(0);
-  expect(started).toEqual([gcJobSpec().args]);
-});
-
-test("run with no component named runs every component's command line, in registration order", async () => {
-  const calls: string[] = [];
-  const { started } = await verb({ verb: "run", components: [] }, [
-    standIn("first", calls),
-    standIn("second", calls),
-  ]);
-  expect(started).toEqual([
-    ["first", "--timer"],
-    ["second", "--timer"],
-  ]);
-});
-
-test("a verb over several components stops at the first that fails, with its exit code", async () => {
-  const calls: string[] = [];
-  const { code } = await verb(
-    {
-      verb: "uninstall",
-      components: ["first", "second"],
-      repository: undefined,
-      machine: false,
-      confirm: false,
-    },
-    [standIn("first", calls, { exit: 2 }), standIn("second", calls)],
+  expect(said.join("\n")).toContain(
+    "Nothing to remove without --machine: jig uninstall --machine --yes",
   );
-  expect(code).toBe(2);
-  expect(calls).toEqual(["uninstall first"]);
-});
-
-test("status and receipts reach the components named, in registration order", async () => {
-  const calls: string[] = [];
-  const components = [standIn("first", calls), standIn("second", calls)];
-  await verb(
-    { verb: "status", components: ["second", "first"], json: true },
-    components,
-  );
-  await verb(
-    { verb: "receipts", component: "second", query: "2026-10-31" },
-    components,
-  );
-  expect(calls).toEqual([
-    "status first",
-    "status second",
-    "receipts second 2026-10-31",
-  ]);
-});
-
-test("status reports every component, then fails when a scheduler could not be read", async () => {
-  const calls: string[] = [];
-  const components = [
-    standIn("first", calls, { unreadable: "bus unreachable" }),
-    standIn("second", calls),
-  ];
-  const { code } = await verb(
-    { verb: "status", components: [], json: true },
-    components,
-  );
-  expect(code).toBe(1);
-  expect(calls).toEqual(["status first", "status second"]);
-});
-
-test("uninstall on Windows leaves out every component's job, which no scheduler holds there", async () => {
-  const calls: string[] = [];
-  const { code, said } = await verb(
-    {
-      verb: "uninstall",
-      components: [],
-      repository: undefined,
-      machine: true,
-      confirm: false,
-    } as VerbArguments,
-    [standIn("gc", calls), standIn("second", calls)],
-    "win32",
-  );
-  expect(code).toBe(0);
-  expect(calls).toEqual([]);
-  expect(said.join("\n")).toContain("== the jig command ==");
 });

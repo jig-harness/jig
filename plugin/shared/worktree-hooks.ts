@@ -11,6 +11,7 @@
  * through here (`orca-workspace/supervised-hook.ts` on the open's side), so
  * a hook runs the same way whichever of them opens or removes the worktree.
  */
+import { bunChildEnv } from "./bun-child.ts";
 import {
   accessSync,
   constants,
@@ -131,7 +132,8 @@ const named = (role, pid) => { const start = startOf(pid); return role + " " + p
 if (file !== "-") fs.writeFileSync(file, "");
 record(named("wrapper", process.pid));
 try {
-  child = Bun.spawn([hook], { detached: true, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
+  const { BUN_BE_BUN: _asBun, ...hookEnv } = process.env;
+  child = Bun.spawn([hook], { detached: true, stdin: "ignore", stdout: "inherit", stderr: "inherit", env: hookEnv });
 } catch (error) {
   console.error("could not start " + hook + ": " + error.message);
   process.exit(127);
@@ -180,7 +182,7 @@ export interface HookRun {
 
 /** The plugin's startup configuration for Bun, which has no checkout preloads. */
 const TRUSTED_BUNFIG = fileURLToPath(
-  new URL("../gc/bunfig.toml", import.meta.url),
+  new URL("../runtime/bunfig.toml", import.meta.url),
 );
 
 /**
@@ -228,10 +230,10 @@ export function superviseHook(
     ],
     {
       cwd: worktree,
-      env: {
+      env: bunChildEnv({
         ...withoutSessionOverrides(withoutLeakyGitEnv()),
         [HOOK_WORKTREE_ENV]: realPath(worktree),
-      },
+      }),
       timeout: limitMs + SUPERVISOR_SLACK_MS,
       maxBuffer: HOOK_OUTPUT_BYTES,
     },

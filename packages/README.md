@@ -108,9 +108,26 @@ published yet, and no skill starts it yet.
 | `jig stdio` | One session of the worker protocol on standard input and output. |
 | `jig install ...` | Installs a release after checking its signature. |
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
+| `jig gc` | Resource collection: reports what agent sessions leave behind and, with `--collect`, removes what is finished. `jig gc install` schedules the daily job. |
+| `jig budget` | What the outbound calls and each provider account spent. |
 | `jig version` | Its version and protocol. |
 
-Every command ends with one of these codes, and says why on standard error as
+`jig gc` and `jig budget` are host-local commands: they run on one machine,
+need no hub, plugin or network, and do not check the installed set on each
+start (`jig hub` is the same). They keep their own exit codes, 0, 1 and 2,
+and their options. `jig gc install` is the one that needs the installed set:
+it schedules the installed harness program (`gc --scheduled`), so it refuses
+when the installation does not verify; `--uninstall` withdraws authority and
+does not check. Installing a new harness release moves an installed job to the
+new program, keeping its schedule and environment, and says on standard error
+what to run when it cannot. Run these commands by the program path
+`jig install` prints: the plugin's `jig` command on `PATH` is another program
+and refuses them. Hidden `jig gc status` and
+`jig gc doctor` report the job and the collection's own checks. Collection's
+code and its [README](harness/src/gc/README.md) live in `harness/src/gc/`,
+the budget report in `harness/src/budget/`.
+
+Every other command ends with one of these codes, and says why on standard error as
 `jig: <code>: <reason>`:
 
 | Code | Meaning |
@@ -145,7 +162,7 @@ replaced: a person removes it to start over. The last two releases stay on
 disk. [plugin/RECORDS.md](../plugin/RECORDS.md#the-standalone-harness-installation)
 has the form of both files.
 
-Every start checks the set again, offline: the record and the manifest are
+Every start of the work-order commands checks the set again, offline: the record and the manifest are
 the user's own regular files (or root's) that nobody else can write to,
 outside every repository checkout and the current directory; every folder
 above them belongs to this user or root, and cannot be written by its group
@@ -491,7 +508,10 @@ built plugin, outside the checkout. The rest test one module each. The
 end-to-end suite takes about 25 seconds, cold or warm: 1.5 to 3 seconds build
 and compile the program, and 17 wait on purpose, for the protocol's own time
 limits and for a pipe that stays open. `order-kinds.test.ts` takes about 3
-seconds.
+seconds. `host-commands.test.ts` runs the compiled program's `jig gc` and
+`jig budget` against the last captured release's help, refusals and
+behaviour; the tests of the collection and budget modules are in
+`tools/packages/harness/gc/` and `tools/packages/harness/budget/`.
 
 ## The hosted hub contract
 
@@ -722,8 +742,11 @@ Every script file in a package's `src/handlers/` (`.ts`, `.tsx`, `.mts`,
 owes `typecheck`, `build` and `install-test`, and an internal package owes
 `typecheck`, whatever its scripts define; only a justified `taskRetirements`
 entry lifts one. Each package may read only its own
-directory, those of the workspace packages it declares and the folders its
-`bundledSources` lists: a build or
+directory, those of the workspace packages it declares and the repository
+folders its `package.json` lists in `bundledSources` (`harness` bundles
+`plugin/shared` and `plugin/skills/drive-pr/scripts`, the one source of code
+the skills also load; a bundled source must exist, lie outside `packages/`
+and have a `globalDependencies` glob in `turbo.json`): a build or
 typecheck fails on any file it reads outside them (or on a git-ignored file
 the key does not hold, except an output of a package's `generate` task), and a
 replay fails on any file its tests import outside them (it runs under

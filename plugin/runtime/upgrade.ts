@@ -2,17 +2,15 @@
  * `jig upgrade`: the plugin first, then what runs it. It installs or updates
  * the plugin in each agent harness on this machine, on the channel each
  * follows (`harness.ts`), then has the installed plugin copy, the one the
- * harnesses now name, refresh the installed jobs and the `jig` command
+ * harnesses now name, refresh the `jig` command
  * (`refresh.ts`), so a launcher change in the new release reaches them.
  *
  * The copy that runs `jig upgrade` is the release it updates from, so it
  * refreshes nothing itself unless it is the installed copy: it runs that
  * copy's `jig upgrade --jobs-only --json` and reads its report. The result is
- * one structure (`UpgradeResult`): what each harness and each installed job
+ * one structure (`UpgradeResult`): what each harness and the command
  * became. A scheduled upgrade (`scheduled-upgrade.ts`) refreshes the same
- * way, telling the installed copy so in `JIG_UPGRADE_SCHEDULED=1`: a loaded
- * launchd job is then not rewritten, since that would stop the job running
- * the upgrade.
+ * way, telling the installed copy so in `JIG_UPGRADE_SCHEDULED=1`.
  */
 import { realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -23,7 +21,6 @@ import { decodeJson, isRecord } from "../shared/guards.ts";
 import { failed as failure, ok, type Outcome } from "../shared/outcome.ts";
 import { run } from "../shared/proc.ts";
 import { refreshCodexHook } from "./codex-hook.ts";
-import type { Component } from "./component.ts";
 import {
   type Channel,
   commandTimeoutMs,
@@ -38,13 +35,12 @@ import {
 import { exclusiveInstallLock } from "../shared/gc-lock.ts";
 import { checkCopy, installedCopy } from "./launcher.ts";
 import {
-  type Announce,
   formatRefresh,
   type RefreshResult,
   recordedPrograms,
   refreshInstalled,
 } from "./refresh.ts";
-import { installedScript, pluginPrograms } from "./scheduler.ts";
+import { installedScript, pluginPrograms } from "./launcher-files.ts";
 import { liveForeignClaim, writeStampWhen } from "./upgrade-stamp.ts";
 import { currentIso } from "../shared/time.ts";
 
@@ -57,7 +53,6 @@ interface UpgradeResult {
 interface UpgradeOptions {
   /** What to install or update; null refreshes the installed jobs only. */
   request: HarnessRequest | null;
-  components: readonly Component[];
   /** The running `jig.ts`. */
   script: string;
   /** Where the commands it runs and its progress are printed. */
@@ -68,10 +63,6 @@ interface UpgradeOptions {
 
 /** The variable that tells the installed copy's refresh a timer's job runs it. */
 const SCHEDULED_REFRESH = "JIG_UPGRADE_SCHEDULED";
-
-function announcer(say: Say): Announce {
-  return (command) => say(`$ ${command.join(" ")}`);
-}
 
 function failed(detail: string): RefreshResult[] {
   return [{ target: "installed jobs", outcome: "failed", detail }];
@@ -127,7 +118,7 @@ async function updatedPrograms(
   harnesses: readonly HarnessResult[],
 ): Promise<{ claude?: string; codex?: string }> {
   const programs: { claude?: string; codex?: string } = {
-    ...(await recordedPrograms(options.components)),
+    ...recordedPrograms(),
     ...pluginPrograms(),
     ...options.request?.programs,
   };
@@ -189,11 +180,7 @@ export async function refreshFromInstalled(
     return failed((error as Error).message);
   }
   return entry === realpathSync(options.script)
-    ? withCodexHook(
-        refreshInstalled(options.components, announcer(options.say), {
-          scheduled,
-        }),
-      )
+    ? withCodexHook(refreshInstalled())
     : refreshByRunning(entry, options.say, scheduled);
 }
 
@@ -206,7 +193,7 @@ async function refreshByRunning(
   const command = [
     process.execPath,
     "--no-env-file",
-    `--config=${join(dirname(entry), "gc", "bunfig.toml")}`,
+    `--config=${join(dirname(entry), "runtime", "bunfig.toml")}`,
     entry,
     "upgrade",
     "--jobs-only",
@@ -240,11 +227,7 @@ async function upgrade(options: UpgradeOptions): Promise<UpgradeResult> {
   if (options.request === null)
     return {
       harnesses: [],
-      jobs: await withCodexHook(
-        refreshInstalled(options.components, announcer(options.say), {
-          scheduled: options.scheduled === true,
-        }),
-      ),
+      jobs: await withCodexHook(refreshInstalled()),
     };
   const harnesses = upgradeHarnesses(options.request, options.say);
   return { harnesses, jobs: await refreshFromInstalled(options, harnesses) };
@@ -310,7 +293,7 @@ function report(result: UpgradeResult, say: Say): void {
 /**
  * A `jig upgrade` that brought every harness up to date counts as the
  * interval's upgrade: its stamp clears a failed scheduled one, as `jig
- * doctor`'s fix says, and the timers wait `upgrade.every` from it.
+ * doctor`'s fix says, and a scheduled upgrade waits `upgrade.every` from it.
  */
 async function stampManual(result: UpgradeResult): Promise<void> {
   const current = result.harnesses.filter(
@@ -347,7 +330,7 @@ async function stampManual(result: UpgradeResult): Promise<void> {
 /** Runs `jig upgrade` and prints what became of each harness and job. */
 export async function upgradeVerb(
   args: UpgradeArguments,
-  context: { components: readonly Component[]; script: string },
+  context: { script: string },
 ): Promise<number> {
   const say: Say = args.json ? console.error : console.log;
   if (args.jobsOnly) {

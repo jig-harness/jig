@@ -29,7 +29,8 @@
     "plugin/shared/outcome.ts",
     "plugin/shared/yaml.ts",
     "plugin/shared/vendor/js-yaml.mjs",
-    "plugin/shared/**"
+    "plugin/shared/**",
+    "plugin/skills/drive-pr/scripts/**"
   ],
   "globalEnv": ["JIG_PACKAGES_PLATFORM"],
   "tasks": {

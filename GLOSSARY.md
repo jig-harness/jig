@@ -1393,7 +1393,7 @@ make, use the entry's term instead.
   from content that may be the only copy of something. Jig's scripts tag
   their working directories under `.context/` this way, and `jig gc` sets a
   tagged directory aside where any other ignored content keeps a worktree
-  ([the collector's rule](plugin/gc/README.md#ignored-content)).
+  ([the collector's rule](packages/harness/src/gc/README.md#ignored-content)).
 - **Collection kind** — one class of resource a machine's garbage collector
   knows how to judge and remove (worktrees, scratch directories, container
   volumes, merged branches, tool state, registered processes), shipped with
@@ -2725,7 +2725,7 @@ make, use the entry's term instead.
   it lets through, and the plugin's heartbeat. The plugin refuses a launch
   into an admitted worktree; gc keeps a worktree with a recent marker, and
   trusts the guard only while the heartbeat is fresh
-  ([plugin/gc/README.md](plugin/gc/README.md#the-launch-guard-record)).
+  ([packages/harness/src/gc/README.md](packages/harness/src/gc/README.md#the-launch-guard-record)).
   *Avoid*: guard record, Orca guard record.
 - **Forge claim** — a comment a script posts on a pull request to say "this
   is mine to do" (a driver taking over a drive, a run following up a merge,
@@ -2758,22 +2758,11 @@ make, use the entry's term instead.
   history rows and board, so each is written once. They coordinate launches
   and never authorize an act a person takes
   ([plugin/RECORDS.md](plugin/RECORDS.md)).
-- **Component (of the `jig` command)** — a machine-level tool the plugin's
-  `jig` command joins into one command line. Resource collection (`jig gc`)
-  is the one it has; the release on `main` also has the *dispatcher*. A
-  component defines its command beside its code, and `jig` combines them, so
-  help and shell completion cover every component the same way; each also
-  implements one interface the *lifecycle verbs* act through. A component is a program that runs,
-  unlike Jig's practice modules, which are documented practices.
-- **Lifecycle verb (of the `jig` command)** — a command that acts the same
-  way on every *component* of the `jig` command, rather than doing one
-  component's own work: `jig install`, `jig uninstall`, `jig upgrade`,
-  `jig doctor`, `jig status`, `jig receipts` and `jig run`. With no
-  component named, it acts on all of them, except that `jig install` and
-  `jig run` leave out a component whose opt-in is missing, `jig receipts`
-  always names one component, and `jig upgrade` names none: it updates the
-  plugin itself, then refreshes every installed job. Each component's own
-  work stays under its name (`jig gc --collect`).
+- **Lifecycle verb (of the `jig` command)** — a command of the plugin's `jig`
+  command that keeps the plugin and the command itself in place rather than
+  doing a tool's work: `jig install`, `jig uninstall`, `jig upgrade` and
+  `jig doctor`. Machine tools such as resource collection (`jig gc`) are
+  commands of the *standalone harness* instead.
 - **Type guard** — a function that checks at run time that a value has a
   given shape, and tells the type checker so when it does. Data read from
   outside the program (JSON, a configuration file) is checked by one before
@@ -2882,15 +2871,11 @@ make, use the entry's term instead.
   its updates, where a pinned version receives none. npm's dist-tags
   (`latest`, `next`) are channels; Jig's plugin has `latest` and `stable`
   ([plugin/README.md](plugin/README.md#release-channels)).
-- **Scheduled upgrade** — the plugin update a machine's timers make on
-  their own: before collection's run and each dispatcher tick, the job's launcher has the
-  installed plugin copy update the plugin on the *release channel* the
-  machine follows, at most once per interval whichever timer fires first,
-  then runs the job on the copy now installed. A pinned machine and one
-  that opted out receive nothing; the receipt of each job that runs says what
-  the upgrade came to; a job refused for a copy that is not a *released copy*
-  writes no receipt, and `jig doctor` reports the refusal
-  ([plugin/README.md](plugin/README.md#automatic-updates)).
+- **Scheduled upgrade** — the plugin update `jig upgrade --scheduled` makes on
+  the *release channel* the machine follows, at most once per interval however
+  often it is started. Jig installs no timer for it: a person puts it on a
+  schedule of their own. A pinned machine and one that opted out receive
+  nothing ([plugin/README.md](plugin/README.md#automatic-updates)).
 - **Git tree id** — the hash git gives what it records of a folder: each
   file's path, git mode (a plain file, an executable one by its owner's
   execute bit, or a symbolic link) and bytes, so changing any of those changes
@@ -2901,9 +2886,8 @@ make, use the entry's term instead.
   `plugin` folder of the marketplace clone's current commit (a *release
   channel* commit, the tag a pin names, or `main`) or of a commit in the clone
   that records the copy's version, which no rollback has withdrawn. A
-  scheduled job's launcher runs only a
-  released copy and refuses any other with a named reason
-  ([plugin/MECHANISMS.md](plugin/MECHANISMS.md#the-jig-command-and-its-timers)).
+  *scheduled upgrade* runs only a released copy and refuses any other with a
+  named reason ([plugin/MECHANISMS.md](plugin/MECHANISMS.md#the-jig-command)).
 - **Trusted publishing** — publishing to a package registry without a
   stored token: the registry is told once which repository and workflow may
   publish a package, the publishing job proves it is that workflow with a

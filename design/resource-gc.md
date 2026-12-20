@@ -106,7 +106,7 @@ receipts and the second decision come from the runner, not from the helper.
   in the final proof and again right before the removal, an agent in it that
   has not finished or a registry that cannot be read keeps the worktree, and the removal goes
   through the runtime, so its own records of the worktree go with it
-  ([the Orca binding](../plugin/gc/README.md#worktrees-orca-manages)). Until
+  ([the Orca binding](../packages/harness/src/gc/README.md#worktrees-orca-manages)). Until
   the runtime offers a reservation, an agent started between that last read
   and the removal is not excluded.
 - **Refuse what is not registered.** A resource the repository did not
@@ -279,7 +279,7 @@ verification, before any writer can change the tree, capture a trusted inventory
 and content evidence, including paths that are absent. Collection also needs to
 preserve bytes that a writer changes or creates after that check; no later scan
 can replace this baseline.
-The current [removal guard](../plugin/gc/kinds/worktree-removal-admission.ts)
+The current [removal guard](../packages/harness/src/gc/kinds/worktree-removal-admission.ts)
 keeps covered worktrees. It stays in force until both the Git and
 workspace-registry backends can meet the recovery contract below.
 

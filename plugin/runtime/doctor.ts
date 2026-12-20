@@ -12,25 +12,27 @@
  * local-scope installs of it, each older than the user-scope install or
  * left behind by a deleted directory failing; the `jig` command's launcher copy;
  * and the latest scheduled upgrade, which fails while that attempt failed
- * (`upgrade-record.ts`). Each component's: its own checks (`Component.doctor`: its machine
- * file, the programs its work needs), then its job's launcher copy against
- * the installed plugin's, the programs its job names, and its last run's
- * receipt. Last, the audit's configuration-fit check on the repository,
- * offline. A third component's checks come through the same interface.
+ * (`upgrade-record.ts`). Last, the audit's configuration-fit check on the
+ * repository, offline.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { shellQuote } from "../shared/cli.ts";
 import { swallow } from "../shared/errors.ts";
 import { decodeJson, isRecord } from "../shared/guards.ts";
 import { run } from "../shared/proc.ts";
-import type {
-  Component,
-  ComponentStatus,
-  DoctorCheck,
-  DoctorContext,
-} from "./component.ts";
+
+/** One check `jig doctor` reports. */
+export interface DoctorCheck {
+  /** Its stable name. */
+  id: string;
+  /** `skip` where the check does not apply on this machine; `warn` for what a person should look at that does not fail the machine. */
+  status: "pass" | "fail" | "skip" | "warn";
+  detail: string;
+  /** For a failure: the command that fixes it, or what to do. */
+  fix?: string;
+}
 import {
   available,
   describeSource,
@@ -42,13 +44,7 @@ import {
   registeredMarketplace,
   scopedInstalls,
 } from "./harness.ts";
-import {
-  commandScriptCall,
-  type InstalledJob,
-  jobPresent,
-  launcherCall,
-  readInstalledJob,
-} from "./installed-job.ts";
+import { commandScriptCall, launcherCall } from "./launcher-call.ts";
 import { installedEntry, listPlugins, outsideCheckout } from "./launcher.ts";
 import {
   commandLauncherDirectory,
@@ -56,14 +52,7 @@ import {
 } from "./path-command.ts";
 import { recordedPrograms } from "./refresh.ts";
 import { upgradeCheck } from "./upgrade-stamp.ts";
-import { lastRunCheck } from "./last-run.ts";
-import {
-  detectScheduler,
-  launcherDirectory,
-  pluginPrograms,
-  snapshotScheduler,
-  staleLauncherFiles,
-} from "./scheduler.ts";
+import { pluginPrograms, staleLauncherFiles } from "./launcher-files.ts";
 
 /** The Bun Jig tests with: `mise.toml`'s, kept equal by `bun run pins`. */
 const TESTED_BUN = "1.5.0";
@@ -311,49 +300,6 @@ function installedRuntime(fallback: Programs): Runtime {
   };
 }
 
-/**
- * What the launcher in `directory` last refused the installed plugin copy for
- * (`refusal.json`, which a verified launch removes), as a sentence; null when
- * it has not refused one.
- */
-function refusalNote(directory: string): string | null {
-  const file = join(directory, "refusal.json");
-  if (!existsSync(file)) return null;
-  try {
-    const record: unknown = JSON.parse(readFileSync(file, "utf8"));
-    if (
-      isRecord(record) &&
-      typeof record.code === "string" &&
-      typeof record.at === "string" &&
-      typeof record.reason === "string"
-    )
-      return `the launcher refused the installed plugin copy at ${record.at} (${record.code}): ${record.reason}; the next verified run clears this`;
-  } catch (error) {
-    swallow(error, `${file} does not read, so it is reported as damaged`);
-  }
-  return `${file} does not read as a refusal record`;
-}
-
-/** Whether the launcher copy in `directory` is the installed plugin's, and whether the launcher has refused the plugin copy. */
-function launcherCheck(
-  id: string,
-  directory: string,
-  runtime: string | Error,
-): DoctorCheck {
-  const files = launcherFilesCheck(id, directory, runtime);
-  const refusal = refusalNote(directory);
-  if (refusal === null) return files;
-  const fix =
-    "what the refusal says: reinstall the plugin through the agent tool for a changed copy, or jig upgrade";
-  return files.status === "fail"
-    ? {
-        ...files,
-        detail: `${refusal}; ${files.detail}`,
-        fix: `${files.fix}; and ${fix}`,
-      }
-    : fail(id, refusal, fix);
-}
-
 /** Whether the launcher copy in `directory` is the installed plugin's. */
 function launcherFilesCheck(
   id: string,
@@ -398,7 +344,7 @@ async function commandCheck(
   const fix = [
     shellQuote(process.execPath),
     "--no-env-file",
-    shellQuote(`--config=${join(dirname(script), "gc", "bunfig.toml")}`),
+    shellQuote(`--config=${join(dirname(script), "runtime", "bunfig.toml")}`),
     shellQuote(script),
     "install --yes",
   ].join(" ");
@@ -422,7 +368,7 @@ async function commandCheck(
   ].filter((problem) => problem !== null);
   if (problems.length > 0)
     return fail("command:launcher", problems.join("; "), fix);
-  return launcherCheck(
+  return launcherFilesCheck(
     "command:launcher",
     commandLauncherDirectory(),
     await runtime(call.programs),
@@ -434,142 +380,6 @@ function programProblem(program: string, agent: boolean): string | null {
   if (Bun.which(program) === null) return `${program} does not exist`;
   if (agent && !outside(program)) return `${program} is inside a git checkout`;
   return null;
-}
-
-/** The programs an installed job names: its Bun, and the agent tools it asks for the plugin. */
-function programsCheck(name: string, job: InstalledJob): DoctorCheck {
-  const id = `${name}:programs`;
-  const fix = `jig install ${name} --yes`;
-  const call = launcherCall(job.command);
-  if (call === null)
-    return fail(id, "cannot read the command the installed job runs", fix);
-  const agents = Object.entries(call.programs);
-  if (agents.length === 0)
-    return fail(
-      id,
-      "the job names no agent tool, so its launcher cannot find the plugin",
-      fix,
-    );
-  const problems = [
-    programProblem(call.bun, false),
-    ...agents.map(([, program]) => programProblem(program, true)),
-  ].filter((problem) => problem !== null);
-  return problems.length === 0
-    ? pass(
-        id,
-        [
-          `bun ${call.bun}`,
-          ...agents.map(([tool, path]) => `${tool} ${path}`),
-        ].join(", "),
-      )
-    : fail(id, problems.join("; "), fix);
-}
-
-/**
- * The component's installed job, read back from the scheduler (null when none
- * or unreadable), and whether any part of it is installed: a job that is
- * present but unreadable is a broken installation, not an absent one.
- */
-async function installedJob(
-  component: Component,
-): Promise<{ job: InstalledJob | null; present: boolean }> {
-  const scheduler = detectScheduler();
-  const snapshot = scheduler.ok
-    ? await snapshotScheduler(scheduler.value, component.job())
-    : scheduler;
-  if (!snapshot.ok) {
-    swallow(
-      snapshot.failure.cause ?? snapshot.failure.reason,
-      "the status check reports a scheduler that cannot be read",
-    );
-    return { job: null, present: false };
-  }
-  return {
-    job: readInstalledJob(snapshot.value),
-    present: jobPresent(snapshot.value),
-  };
-}
-
-/** A component's own checks (`Component.doctor`); one that throws is a failure. */
-async function ownChecks(
-  component: Component,
-  context: DoctorContext,
-): Promise<DoctorCheck[]> {
-  try {
-    return (await component.doctor?.(context)) ?? [];
-  } catch (error) {
-    return [
-      fail(
-        `${component.name}:doctor`,
-        message(error),
-        `jig status ${component.name} shows the component's state; fix what it names, then run jig doctor again`,
-      ),
-    ];
-  }
-}
-
-/** The installed job's launcher copy and the programs it names; skipped with no job. */
-async function jobChecks(
-  component: Component,
-  status: ComponentStatus,
-  job: InstalledJob | null,
-  present: boolean,
-  runtime: Runtime,
-): Promise<DoctorCheck[]> {
-  const { name } = component;
-  if (status.error !== undefined)
-    return [
-      fail(
-        `${name}:launcher`,
-        status.error,
-        `fix what it names so the scheduler can be read, or jig install ${name} --yes`,
-      ),
-    ];
-  if (!status.installed && present)
-    return [
-      fail(
-        `${name}:launcher`,
-        "the job is only partly installed: part of it is in the scheduler, but the scheduler does not report it installed",
-        `jig install ${name} --yes`,
-      ),
-    ];
-  if (!status.installed)
-    return [skip(`${name}:launcher`, `no job installed (${status.detail})`)];
-  const call = job === null ? null : launcherCall(job.command);
-  return [
-    launcherCheck(
-      `${name}:launcher`,
-      launcherDirectory(component.job()),
-      await runtime(call?.programs ?? {}, job?.env),
-    ),
-    job === null
-      ? fail(
-          `${name}:programs`,
-          "cannot read the installed job",
-          `jig install ${name} --yes`,
-        )
-      : programsCheck(name, job),
-  ];
-}
-
-/** A component's own checks, then its launcher copy, its job's programs and its last run. */
-async function componentChecks(
-  component: Component,
-  runtime: Runtime,
-  installationSkip?: string,
-): Promise<DoctorCheck[]> {
-  if (installationSkip !== undefined)
-    return [
-      ...(await ownChecks(component, { job: null, installationSkip })),
-      skip(`${component.name}:launcher`, installationSkip),
-    ];
-  const { job, present } = await installedJob(component);
-  const status = await component.status();
-  return [
-    ...(await ownChecks(component, { job })),
-    ...(await jobChecks(component, status, job, present, runtime)),
-    lastRunCheck(component.name, status.lastRun),
-  ];
 }
 
 /** The repository the working directory is in, as the skills find it; null outside one. */
@@ -629,7 +439,7 @@ async function configFitCheck(pluginRoot: string): Promise<DoctorCheck> {
   const report = [
     shellQuote(process.execPath),
     "--no-env-file",
-    shellQuote(`--config=${join(pluginRoot, "gc", "bunfig.toml")}`),
+    shellQuote(`--config=${join(pluginRoot, "runtime", "bunfig.toml")}`),
     shellQuote(script),
     "--offline",
   ].join(" ");
@@ -637,7 +447,7 @@ async function configFitCheck(pluginRoot: string): Promise<DoctorCheck> {
     [
       process.execPath,
       "--no-env-file",
-      `--config=${join(pluginRoot, "gc", "bunfig.toml")}`,
+      `--config=${join(pluginRoot, "runtime", "bunfig.toml")}`,
       script,
       "--offline",
       "--json",
@@ -715,57 +525,20 @@ async function hostChecks(
   ];
 }
 
-/**
- * Every check, in order: the machine's, then each component `names` selects
- * (all of them when none is named), then the repository's configuration fit.
- */
+/** Every check, in order: the machine's, then the repository's configuration fit. */
 async function doctorChecks(options: {
-  components: readonly Component[];
-  names: readonly string[];
   script: string;
 }): Promise<DoctorCheck[]> {
-  const installationSkips = new Map(
-    options.components.map((component) => [
-      component,
-      component.doctorInstallationSkip?.(),
-    ]),
-  );
-  const selected = options.components.filter(
-    (component) =>
-      options.names.length === 0 || options.names.includes(component.name),
-  );
-  const [soleComponent] = selected;
-  const installationSkip =
-    selected.length === 1 && soleComponent !== undefined
-      ? installationSkips.get(soleComponent)
-      : undefined;
-  const runtime = installedRuntime(
-    installationSkip === undefined
-      ? {
-          ...(await recordedPrograms(
-            options.components.filter(
-              (component) => installationSkips.get(component) === undefined,
-            ),
-          )),
-          ...pluginPrograms(),
-        }
-      : {},
-  );
-  const checks = [
+  const runtime = installedRuntime({
+    ...recordedPrograms(),
+    ...pluginPrograms(),
+  });
+  return [
     bunCheck(),
-    ...(await hostChecks(runtime, options.script, installationSkip)),
+    ...(await hostChecks(runtime, options.script, undefined)),
     upgradeCheck(),
+    await configFitCheck(dirname(options.script)),
   ];
-  for (const component of selected)
-    checks.push(
-      ...(await componentChecks(
-        component,
-        runtime,
-        installationSkips.get(component),
-      )),
-    );
-  checks.push(await configFitCheck(dirname(options.script)));
-  return checks;
 }
 
 /** One check for people: its status, name and detail, and a failure's fix. */
@@ -778,10 +551,10 @@ function formatCheck(check: DoctorCheck): string {
 
 /** Runs `jig doctor`; exits 1 when any check fails. */
 export async function doctorVerb(
-  args: { components: readonly string[]; json: boolean },
-  context: { components: readonly Component[]; script: string },
+  args: { json: boolean },
+  context: { script: string },
 ): Promise<number> {
-  const checks = await doctorChecks({ ...context, names: args.components });
+  const checks = await doctorChecks(context);
   const failed = checks.filter((check) => check.status === "fail");
   if (args.json)
     console.log(JSON.stringify({ ok: failed.length === 0, checks }, null, 2));

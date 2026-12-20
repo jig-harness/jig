@@ -61,6 +61,31 @@ test("a host joins, inspects its status and leaves", async () => {
   expect(hub.admin.hosts()).toMatchObject([{ status: "revoked" }]);
 });
 
+test("a hello reports a restored Hub's quarantine, which refuses a leave until its deadline", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  const host = openHost(scratch, hub);
+  const { hostId } = await host.join();
+  const other = openHost(scratch, hub, "other");
+  await other.join();
+  await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
+  expect(await host.status()).toMatchObject({
+    quarantineActive: true,
+    recoveryEpoch: 1,
+  });
+  scratch.advance(359_999);
+  expect(await host.status()).toMatchObject({ quarantineActive: true });
+  await expect(host.leave("operator-leave")).rejects.toEqual(
+    refused("quarantine-active"),
+  );
+  scratch.advance(1);
+  expect(await other.status()).toMatchObject({ quarantineActive: false });
+  expect(await host.leave("operator-leave")).toMatchObject({
+    hostId,
+    alreadyRevoked: false,
+  });
+});
+
 test("an approval needs both fingerprints and grants at most what was asked", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub");

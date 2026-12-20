@@ -1,3 +1,4 @@
+import { bunChildEnv, probeStart } from "../bun-child.ts";
 import { inspectGitOperation } from "./git-operation.ts";
 export { pidAlive } from "./pid-alive.ts";
 import { armProcessDeadline } from "../process-deadline.ts";
@@ -42,7 +43,6 @@ import type { SpawnOptions } from "node:child_process";
 import { traceRunner, traceEnv, traceGhRunner } from "../trace.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { resolve } from "node:path";
 import {
   ghCallTimeoutSeconds,
   gitIdentityEnv,
@@ -1035,11 +1035,6 @@ export function git(args: string[], opts: RunOptions = {}): Promise<RunResult> {
   return run(["git", ...args], opts);
 }
 
-const PROBE_FLAGS = [
-  "--no-env-file",
-  `--config=${resolve(import.meta.dir, "probe-bunfig.toml")}`,
-];
-
 /**
  * Run `script` as an inline `-e` probe of this runtime under the plugin's own
  * empty configuration, without `.env` files: Bun otherwise reads `bunfig.toml`
@@ -1051,10 +1046,10 @@ export function runInlineProbe(
   args: string[],
   opts: Omit<RunOptions, "cwd">,
 ): Promise<RunResult> {
-  return run([process.execPath, ...PROBE_FLAGS, "-e", script, ...args], {
-    ...opts,
-    cwd: import.meta.dir,
-  });
+  const { flags, cwd } = probeStart(import.meta.dir);
+  const env = bunChildEnv({ ...process.env, ...opts.env });
+  const command = [process.execPath, ...flags, "-e", script, ...args];
+  return run(command, { ...opts, env, cwd });
 }
 
 export async function unconcludedGitOpMarker(

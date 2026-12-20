@@ -24,13 +24,12 @@ import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import {
   claudePluginDirectory,
   codexPluginDirectory,
-  collectionDeadlineMs,
+  runDeadlineMs,
   installedEntry,
   listPlugins,
   outsideCheckout,
   parseLauncherArguments,
-  runCollector,
-  upgradesFirst,
+  runCommand,
 } from "../launcher.ts";
 
 /** Keeps launcher tests from reading the host's real Claude/Codex registries or Jig state. */
@@ -65,8 +64,8 @@ function installedLauncher(root: string): { launcher: string; config: string } {
 /** A directory with a `jig.ts` that announces itself, outside any checkout. */
 function pluginCopy(root: string, name: string): string {
   const directory = join(root, name);
-  mkdirSync(join(directory, "gc"), { recursive: true });
-  writeFileSync(join(directory, "gc", "bunfig.toml"), "");
+  mkdirSync(join(directory, "runtime"), { recursive: true });
+  writeFileSync(join(directory, "runtime", "bunfig.toml"), "");
   writeFileSync(
     join(directory, "jig.ts"),
     `console.log(${JSON.stringify(name)} + ":" + process.argv.slice(2).join(" "));\n`,
@@ -95,7 +94,7 @@ test("codex's install names the cache directory of its version", () => {
   expect(codexPluginDirectory({ installed: [] }, "/codex")).toBeNull();
 });
 
-test("the launcher takes the recorded programs, then the collector's arguments", () => {
+test("the launcher takes the recorded programs, then the command's arguments", () => {
   expect(
     parseLauncherArguments(["--claude=/bin/claude", "--", "gc", "--scheduled"]),
   ).toEqual({
@@ -105,13 +104,6 @@ test("the launcher takes the recorded programs, then the collector's arguments",
   expect(() => parseLauncherArguments(["--other=1", "--"])).toThrow(
     "Unknown launcher argument",
   );
-});
-
-test("only collection's scheduled run upgrades the plugin first", () => {
-  expect(upgradesFirst(["gc", "--scheduled"])).toBe(true);
-  expect(upgradesFirst(["dispatch", "--apply"])).toBe(false);
-  expect(upgradesFirst(["gc", "--collect"])).toBe(false);
-  expect(upgradesFirst([])).toBe(false);
 });
 
 test("a copy inside a checkout is refused and the next tool is tried", async () => {
@@ -214,31 +206,29 @@ function signalMarker(): string {
   return join(mkdtempSync(join(tmpdir(), "gc-launcher-")), "caught");
 }
 
-test("a collection's deadline covers the lock wait it may spend first", () => {
-  expect(collectionDeadlineMs({})).toBe((3600 + 7200) * 1000);
-  expect(collectionDeadlineMs({ LOCK_TIMEOUT: "" })).toBe((3600 + 7200) * 1000);
-  expect(collectionDeadlineMs({ LOCK_TIMEOUT: "60" })).toBe((60 + 7200) * 1000);
+test("a run's deadline covers the lock wait it may spend first", () => {
+  expect(runDeadlineMs({})).toBe((3600 + 7200) * 1000);
+  expect(runDeadlineMs({ LOCK_TIMEOUT: "" })).toBe((3600 + 7200) * 1000);
+  expect(runDeadlineMs({ LOCK_TIMEOUT: "60" })).toBe((60 + 7200) * 1000);
   // Zero is a valid wait: one attempt at the lock, then the work.
-  expect(collectionDeadlineMs({ LOCK_TIMEOUT: "0" })).toBe(7200 * 1000);
-  expect(collectionDeadlineMs({ LOCK_TIMEOUT: "nonsense" })).toBe(
+  expect(runDeadlineMs({ LOCK_TIMEOUT: "0" })).toBe(7200 * 1000);
+  expect(runDeadlineMs({ LOCK_TIMEOUT: "nonsense" })).toBe(
     (3600 + 7200) * 1000,
   );
 });
 
 test("a deadline too large to be finite falls back to the default", () => {
   const huge = "9".repeat(309);
-  expect(collectionDeadlineMs({ JIG_LAUNCHER_DEADLINE_SEC: huge })).toBe(
+  expect(runDeadlineMs({ JIG_LAUNCHER_DEADLINE_SEC: huge })).toBe(
     (3600 + 7200) * 1000,
   );
-  expect(collectionDeadlineMs({ LOCK_TIMEOUT: huge })).toBe(
-    (3600 + 7200) * 1000,
-  );
+  expect(runDeadlineMs({ LOCK_TIMEOUT: huge })).toBe((3600 + 7200) * 1000);
   // Finite seconds whose millisecond conversion overflows.
   const overflowing = `1${"0".repeat(306)}`;
-  expect(collectionDeadlineMs({ LOCK_TIMEOUT: overflowing })).toBe(
+  expect(runDeadlineMs({ LOCK_TIMEOUT: overflowing })).toBe(
     (3600 + 7200) * 1000,
   );
-  expect(collectionDeadlineMs({ JIG_LAUNCHER_DEADLINE_SEC: overflowing })).toBe(
+  expect(runDeadlineMs({ JIG_LAUNCHER_DEADLINE_SEC: overflowing })).toBe(
     (3600 + 7200) * 1000,
   );
 });
@@ -250,7 +240,7 @@ test.skipIf(
   async () => {
     const caught = signalMarker();
     const started = Date.now();
-    const status = await runCollector(
+    const status = await runCommand(
       [
         process.execPath,
         "-e",
@@ -272,7 +262,7 @@ test.skipIf(
 )("a stopped collector fails the run even when it exits 0", async () => {
   const caught = signalMarker();
   expect(
-    await runCollector(
+    await runCommand(
       [
         process.execPath,
         "-e",
@@ -287,16 +277,16 @@ test.skipIf(
   expect(existsSync(caught)).toBe(true);
 });
 
-test("a collector that finishes keeps its own exit status", async () => {
+test("a command that finishes keeps its own exit status", async () => {
   expect(
-    await runCollector([process.execPath, "-e", "process.exit(3)"], 60_000),
+    await runCommand([process.execPath, "-e", "process.exit(3)"], 60_000),
   ).toBe(3);
 });
 
 test("a deadline past the timer's range does not fire at once", async () => {
   // 2,656,800,000 ms exceeds setTimeout's signed 32-bit limit.
   expect(
-    await runCollector(
+    await runCommand(
       [process.execPath, "-e", "process.exit(0)"],
       2_656_800_000,
     ),
@@ -628,180 +618,3 @@ test.skipIf(
   expectSpawnExit(result, 1);
   expect(result.stderr.toString()).toContain("run jig install again");
 });
-
-/** A plugin copy too old for `jig upgrade --scheduled`, which logs each run and the upgrade it was passed. */
-function oldCopy(root: string, log: string): string {
-  const directory = join(root, "old");
-  mkdirSync(join(directory, "gc"), { recursive: true });
-  writeFileSync(join(directory, "gc", "bunfig.toml"), "");
-  writeFileSync(
-    join(directory, "jig.ts"),
-    `require("node:fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify({ argv: process.argv.slice(2), upgrade: process.env.JIG_SCHEDULED_UPGRADE ?? null }) + "\\n");
-if (process.argv[2] === "upgrade") { console.error("Unexpected option: --scheduled"); process.exit(2); }
-`,
-  );
-  return realpathSync(directory);
-}
-
-test.skipIf(
-  skipsOnWindows(
-    "powershell",
-    "GC scheduler installation supports launchd, systemd and cron on macOS/Linux",
-  ),
-)(
-  "a timer's job upgrades first and runs on whatever copy is there when the upgrade fails; the jig command never upgrades",
-  () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "gc-launcher-")));
-    const log = join(root, "runs.log");
-    const copy = oldCopy(root, log);
-    const { launcher, config } = installedLauncher(root);
-    const claude = join(root, "claude");
-    writeManifest(copy);
-    writeClaudeFake(claude, {
-      install: JSON.stringify(copy),
-      clone: join(root, "clone"),
-    });
-    recordRelease(join(root, "clone"), copy);
-    const start = (role?: string) =>
-      Bun.spawnSync(
-        [
-          process.execPath,
-          "--no-env-file",
-          `--config=${config}`,
-          launcher,
-          `--claude=${claude}`,
-          "--",
-          "gc",
-          "--scheduled",
-        ],
-        {
-          env: isolatedEnv(root, {
-            JIG_LAUNCHER_ROLE: role,
-            JIG_SCHEDULED_UPGRADE:
-              '{"outcome":"updated","detail":"stale","at":"x"}',
-          }),
-          stdout: "pipe",
-          stderr: "pipe",
-          timeout: 30000,
-        },
-      );
-    const runs = () =>
-      readFileSync(log, "utf8")
-        .split("\n")
-        .filter(Boolean)
-        .map(
-          (line) =>
-            JSON.parse(line) as { argv: string[]; upgrade: string | null },
-        );
-
-    expectSpawnExit(start(), 0);
-    const [upgrade, job] = runs();
-    expect(upgrade?.argv).toEqual([
-      "upgrade",
-      "--scheduled",
-      `--claude-program=${claude}`,
-    ]);
-    // The upgrade's own run inherits no earlier result.
-    expect(upgrade?.upgrade).toBeNull();
-    expect(job?.argv).toEqual(["gc", "--scheduled"]);
-    expect(JSON.parse(job?.upgrade as string)).toMatchObject({
-      outcome: "failed",
-      detail: expect.stringContaining(
-        "exited 2 without a result: Unexpected option: --scheduled",
-      ),
-    });
-
-    expectSpawnExit(start("command"), 0);
-    expect(runs().slice(2)).toEqual([
-      { argv: ["gc", "--scheduled"], upgrade: null },
-    ]);
-  },
-);
-
-test.skipIf(
-  skipsOnWindows(
-    "powershell",
-    "GC scheduler installation supports launchd, systemd and cron on macOS/Linux",
-  ),
-)(
-  "a result line too long to pass on, or one that is not a result, reaches the job as a short failed line",
-  () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "gc-launcher-")));
-    const log = join(root, "runs.log");
-    const { launcher, config } = installedLauncher(root);
-    const directory = join(root, "copy");
-    mkdirSync(join(directory, "gc"), { recursive: true });
-    writeFileSync(join(directory, "gc", "bunfig.toml"), "");
-    const printed = join(root, "printed.txt");
-    writeFileSync(
-      join(directory, "jig.ts"),
-      `const fs = require("node:fs");
-if (process.argv[2] === "upgrade") console.log(fs.readFileSync(${JSON.stringify(printed)}, "utf8"));
-else fs.appendFileSync(${JSON.stringify(log)}, (process.env.JIG_SCHEDULED_UPGRADE ?? "") + "\\n");
-`,
-    );
-    const claude = join(root, "claude");
-    writeManifest(directory);
-    recordRelease(join(root, "clone"), directory);
-    writeClaudeFake(claude, {
-      install: JSON.stringify(realpathSync(directory)),
-      clone: join(root, "clone"),
-    });
-    const run = (line: string) => {
-      writeFileSync(printed, line);
-      const result = Bun.spawnSync(
-        [
-          process.execPath,
-          "--no-env-file",
-          `--config=${config}`,
-          launcher,
-          `--claude=${claude}`,
-          "--",
-          "gc",
-          "--scheduled",
-        ],
-        {
-          env: isolatedEnv(root),
-          stdout: "pipe",
-          stderr: "pipe",
-          timeout: 30000,
-        },
-      );
-      expectSpawnExit(result, 0);
-      const raw = readFileSync(log, "utf8").trim().split("\n").at(-1) as string;
-      return {
-        raw,
-        ...(JSON.parse(raw) as { outcome: string; detail: string }),
-      };
-    };
-    const long = run(
-      JSON.stringify({
-        outcome: "updated",
-        detail: "y".repeat(300_000),
-        at: "2026-11-07T04:00:00.000Z",
-      }),
-    );
-    expect(long.outcome).toBe("failed");
-    expect(long.detail).toContain("more than the 8192 a job is passed");
-    expect(long.detail.length).toBeLessThan(1200);
-    expect(Buffer.byteLength(long.raw, "utf8")).toBeLessThanOrEqual(8192);
-    // Escapes make a short detail long once serialized; its tail still shows.
-    const escaped = run(
-      JSON.stringify({
-        outcome: "failed",
-        detail: `${"\0".repeat(1988)}network down`,
-        at: "2026-11-07T04:00:00.000Z",
-      }),
-    );
-    expect(escaped.outcome).toBe("failed");
-    expect(escaped.detail).toContain("network down");
-    expect(Buffer.byteLength(escaped.raw, "utf8")).toBeLessThanOrEqual(8192);
-    const odd = run(
-      JSON.stringify({ outcome: "done", detail: "x", at: "2026-11-07" }),
-    );
-    expect(odd).toMatchObject({
-      outcome: "failed",
-      detail: expect.stringContaining("a result that does not read"),
-    });
-  },
-);
