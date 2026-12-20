@@ -133,7 +133,7 @@ export function onServer(target: OrcaTarget): string {
 }
 
 /**
- * The port the shared open rules (plugin/shared/orca-workspace/) run through:
+ * The port the shared open rules (packages/harness/src/shared/orca-workspace/) run through:
  * git and the hooks on the workspace's host, Orca's calls through its
  * command on this machine.
  */
