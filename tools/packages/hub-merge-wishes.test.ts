@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { renameSync, rmSync } from "node:fs";
@@ -7,26 +6,18 @@ import { browser as binding } from "../../packages/protocol/src/bindings/browser
 import { cli } from "../../packages/protocol/src/bindings/cli.ts";
 import { mcp } from "../../packages/protocol/src/bindings/mcp.ts";
 import { mergeGithub } from "../../packages/dispatcher/src/publisher/merge-github.ts";
-import { readReadiness } from "../../packages/hub/src/intake/github-readiness.ts";
 import { sendMergeTick } from "../../packages/dispatcher/src/publisher/merge-send.ts";
 import type {
   PublisherMergeRequest,
   PublisherMergeReply,
-  MergeStatusReply,
-  MergeWishRequest,
 } from "../../packages/protocol/src/contract/entry.ts";
-import type { PullReadinessFacts } from "../../packages/hub/src/core/pull-readiness.ts";
 import { copyDatabase } from "../../packages/hub/src/storage/copy.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import { protectedPathsDigest } from "../../packages/hub/src/work/merge-controls.ts";
 import {
   enrollmentScratch,
-  FRONT_SECRET,
   openHost,
   ORIGIN,
-  signedBy,
-  type Scratch,
-  type TestHub,
 } from "./hub-enrollment-fixture.ts";
 import {
   asAlice,
@@ -41,195 +32,28 @@ import {
 import {
   cliToken,
   ISSUE,
-  keepPull,
-  keepIssue,
   openWork,
   PULL,
   storeWork,
 } from "./hub-work-fixture.ts";
 
-const HEAD = "a".repeat(40);
-const BASE = "b".repeat(40);
-const EVIDENCE = `sha256:${"f".repeat(64)}`;
-const PROTECTED = ".github/workflows/build.yml";
-const DESKTOP = {
-  "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)",
-  "Sec-CH-UA-Mobile": "?0",
-};
-const PHONE = {
-  "User-Agent": "Mozilla/5.0 (Linux; Android) Mobile",
-  "Sec-CH-UA-Mobile": "?1",
-};
-const mergeTerms = {
-  ...terms,
-  forgeLogin: "alice-github",
-  capabilities: ["work.read", "work.merge"],
-} as const;
-
-async function keep(
-  hub: TestHub,
-  at: number,
-  options: {
-    paths?: readonly string[];
-    whenReady?: boolean;
-    failed?: boolean;
-    conflict?: boolean;
-    headBranch?: string;
-    reviewer?: "human" | "bot";
-    prNumber?: number;
-    head?: string;
-    base?: string;
-    ref?: string;
-    hold?: boolean;
-    draft?: boolean;
-    closed?: boolean;
-    behind?: boolean;
-    wire?: Parameters<typeof readReadiness>;
-  } = {},
-) {
-  const {
-    paths,
-    whenReady = true,
-    failed,
-    conflict,
-    headBranch,
-    reviewer,
-    prNumber = 7,
-    head = HEAD,
-    base = BASE,
-    ref = "main",
-    hold,
-    draft,
-    closed,
-    behind,
-    wire,
-  } = options;
-  const readiness: PullReadinessFacts = {
-    policy: {
-      revision: BASE,
-      requiredChecks: [],
-      reviewerApp: null,
-      reviewerPattern: null,
-      reviewWitness: null,
-      holdLabels: ["jig:hold"],
-      dashboardMerge: {
-        checkRequired: false,
-        whenReady,
-        protectedGlobs: ["sensitive/**"],
-      },
-    },
-    fingerprint: EVIDENCE,
-    ...(headBranch
-      ? { headBranch: { name: headBranch, repositoryId: "1001" } }
-      : {}),
-    checks: failed
-      ? [
-          {
-            id: "1",
-            kind: "CheckRun",
-            name: "test",
-            app: "ci",
-            required: true,
-            status: "failed",
-            startedAtMs: at,
-            reviewSkipped: false,
-          },
-        ]
-      : [],
-    mergeable: conflict ? "CONFLICTING" : "MERGEABLE",
-    mergeState: behind ? "BEHIND" : "CLEAN",
-    threadsComplete: true,
-    reviewedHead: true,
-    ...(wire ? readReadiness(...wire) : {}),
-    ...(paths ? { changedFiles: { headSha: head, baseSha: base, paths } } : {}),
-  };
-  await keepPull(
-    hub,
-    at,
-    { coverage: "complete", events: [] },
-    {
-      closes: [ISSUE],
-      readiness,
-      facts: {
-        prNumber,
-        headSha: head,
-        baseSha: base,
-        state: closed ? "closed" : "open",
-        isDraft: draft ?? false,
-        unresolvedThreadCount: 0,
-        pullLabels: hold ? ["jig:hold"] : [],
-        approvalEvidence: {
-          baseRef: ref,
-          coverage: "complete",
-          events: reviewer
-            ? [
-                {
-                  action: "changes-requested",
-                  reviewerId: "42",
-                  reviewerKind: reviewer,
-                  actorId: "42",
-                  actorKind: reviewer,
-                  reviewId: "42",
-                  eventId: "42",
-                  occurredAtMs: at,
-                  revision: 1,
-                  reviewedHeadSha: head,
-                },
-              ]
-            : [],
-          forgeDecision: reviewer ? "changes-requested" : "none",
-        },
-      },
-    },
-  );
-}
-
-function browserPost(
-  hub: TestHub,
-  headers: Record<string, string>,
-  verb: string,
-  payload: object,
-) {
-  return ask(
-    hub,
-    "feed",
-    `/feed/merge/${verb}`,
-    headers,
-    frame(`merge.${verb}`, payload),
-  );
-}
-
-async function show(
-  hub: TestHub,
-  headers: Record<string, string>,
-  workIds = [PULL],
-) {
-  const reply = await browserPost(hub, headers, "show", { workIds });
-  expect(reply.status).toBe(200);
-  return reply.payload as unknown as MergeStatusReply["payload"];
-}
-
-async function firstControl(hub: TestHub, headers: Record<string, string>) {
-  const [control] = (await show(hub, headers)).items;
-  assert(control, "The requested pull has no merge control");
-  return control;
-}
-
-function wish(
-  evidence: number,
-  patch: Partial<MergeWishRequest["payload"]> = {},
-) {
-  return {
-    workId: PULL,
-    prNumber: 7,
-    mode: "merge",
-    expectedHeadSha: HEAD,
-    expectedBaseRef: "main",
-    expectedEvidenceRevision: evidence,
-    idempotencyKey: "wish-1",
-    ...patch,
-  } as const;
-}
+import {
+  BASE,
+  HEAD,
+  EVIDENCE,
+  PROTECTED,
+  DESKTOP,
+  PHONE,
+  mergeTerms,
+  publisherPoll,
+  keep,
+  show,
+  firstControl,
+  configuredPublisher,
+  newWish,
+  browserPost,
+  wish,
+} from "./hub-merge-wish-fixture.ts";
 
 test("only the browser binding carries merge wishes", () => {
   for (const kind of ["merge.wish", "merge.withdraw", "merge.show"]) {
@@ -578,69 +402,6 @@ test("auth requires a browser session and a failed check or hold removes the but
     await ask(hub, "auth", "/feed/merge/wish", session.write, body),
   ).toMatchObject({ status: 200 });
 });
-
-const publisherPoll: Extract<
-  PublisherMergeRequest["payload"],
-  { step: "poll" }
-> = {
-  step: "poll",
-  repositories: ["sample/widgets"],
-  dashboardOrigin: ORIGIN,
-  frontSecretDigest: `sha256:${createHash("sha256").update(FRONT_SECRET).digest("hex")}`,
-  identity: "publisher",
-  isolated: true,
-};
-
-async function configuredPublisher(
-  scratch: Scratch,
-  hub: TestHub,
-  wire?: Parameters<typeof readReadiness>,
-) {
-  const enrollment = await openHost(scratch, hub).join();
-  let next = 0;
-  const signed = (payload: PublisherMergeRequest["payload"]) =>
-    signedBy(enrollment, hub.pin, scratch.clock, "/v1/merge/send", {
-      kind: "merge.send",
-      v: 1,
-      id: `publisher-${++next}`,
-      payload,
-    })();
-  await hub.admin.allowViewer(mergeTerms);
-  await keep(hub, scratch.clock.now(), {
-    paths: ["src/widget.ts"],
-    ...(wire ? { wire } : {}),
-  });
-  expect(await signed({ ...publisherPoll, isolated: false })).toMatchObject({
-    status: 200,
-  });
-  const headers = { ...(await browser(hub)), ...DESKTOP };
-  expect(await firstControl(hub, headers)).toMatchObject({ button: "none" });
-  expect(await signed(publisherPoll)).toMatchObject({
-    status: 200,
-    payload: { step: "idle" },
-  });
-  expect(await firstControl(hub, headers)).toMatchObject({ button: "merge" });
-  return { headers, signed };
-}
-
-async function newWish(
-  hub: TestHub,
-  headers: Record<string, string>,
-  key: string,
-  mode: MergeWishRequest["payload"]["mode"] = "merge",
-) {
-  const control = await firstControl(hub, headers);
-  const added = await browserPost(
-    hub,
-    headers,
-    "wish",
-    wish(control.evidenceRevision, { idempotencyKey: key, mode }),
-  );
-  expect(added.status).toBe(200);
-  const recorded = (await firstControl(hub, headers)).wish;
-  assert(recorded);
-  return recorded.requestId;
-}
 
 test("withdrawal and signed consumption serialize, and admission cannot replay", async () => {
   using scratch = enrollmentScratch();
@@ -1312,285 +1073,4 @@ test("an uncertain merge blocks only its base and the next press needs the new c
   });
   const reconfirmed = await add(9, "main", newBase);
   expect(await reserve(reconfirmed)).toMatchObject({ status: 200 });
-});
-
-test("a repository has to opt in to standing merge wishes", async () => {
-  using scratch = enrollmentScratch();
-  await using hub = await openWork(scratch);
-  const { headers } = await configuredPublisher(scratch, hub);
-  await keep(hub, scratch.clock.now(), {
-    paths: ["src/widget.ts"],
-    behind: true,
-    whenReady: false,
-  });
-  expect(await firstControl(hub, headers)).toMatchObject({
-    whenReady: "unavailable",
-  });
-});
-
-for (const [options, reason] of [
-  [{ failed: true }, "check-failed"],
-  [{ conflict: true }, "conflict"],
-  [{ paths: [PROTECTED] }, "protected-paths"],
-  [{ head: "d".repeat(40) }, "pushed-by-other"],
-  [{ whenReady: false }, "policy-changed"],
-  [{ hold: true }, "hold"],
-  [{ reviewer: "human" }, "changes-requested"],
-  [{ draft: true }, "made-draft"],
-  [{ closed: true }, "pull-closed"],
-  [{ ref: "release" }, "base-changed"],
-] as const) {
-  test(`a standing wish ends at ${reason}, even if the next read is ready`, async () => {
-    using scratch = enrollmentScratch();
-    await using hub = await openWork(scratch);
-    const { headers, signed } = await configuredPublisher(scratch, hub);
-    scratch.advance(1);
-    await keep(hub, scratch.clock.now(), {
-      paths: ["src/widget.ts"],
-      behind: true,
-    });
-    const requestId = await newWish(hub, headers, "standing-end", "when-ready");
-    scratch.advance(1);
-    await keep(hub, scratch.clock.now(), {
-      paths: ["src/widget.ts"],
-      ...options,
-    });
-    expect((await firstControl(hub, headers)).wish).toMatchObject({
-      stage: "ended",
-      endReason: reason,
-    });
-    scratch.advance(1);
-    await keep(hub, scratch.clock.now(), { paths: ["src/widget.ts"] });
-    expect((await firstControl(hub, headers)).wish?.endReason).toBe(reason);
-    expect(await signed(publisherPoll)).toMatchObject({
-      payload: { step: "settled" },
-    });
-    expect(
-      (await signed({ step: "reserve", requestId, evidence: EVIDENCE })).status,
-    ).toBeGreaterThanOrEqual(400);
-  });
-}
-
-test("a bot review waits, but a linked issue closure ends the wish even after reopening", async () => {
-  using scratch = enrollmentScratch();
-  await using hub = await openWork(scratch);
-  const { headers, signed } = await configuredPublisher(scratch, hub);
-  scratch.advance(1);
-  await keep(hub, scratch.clock.now(), {
-    paths: ["src/widget.ts"],
-    behind: true,
-  });
-  await newWish(hub, headers, "bot-then-close", "when-ready");
-  scratch.advance(1);
-  await keep(hub, scratch.clock.now(), {
-    paths: ["src/widget.ts"],
-    reviewer: "bot",
-  });
-  expect(await firstControl(hub, headers)).toMatchObject({
-    whenReady: "on",
-    waitsFor: ["changes-requested"],
-  });
-  await keepIssue(hub, ISSUE, scratch.clock.now(), { state: "closed" });
-  expect((await firstControl(hub, headers)).wish?.endReason).toBe(
-    "issue-closed",
-  );
-  scratch.advance(10);
-  await keepIssue(hub, ISSUE, scratch.clock.now());
-  await keep(hub, scratch.clock.now(), { paths: ["src/widget.ts"] });
-  expect((await firstControl(hub, headers)).wish?.endReason).toBe(
-    "issue-closed",
-  );
-  expect(await signed(publisherPoll)).toMatchObject({
-    payload: { step: "settled" },
-  });
-});
-
-test("a standing wish expires exactly seven days after the request", async () => {
-  using scratch = enrollmentScratch();
-  await using hub = await openWork(scratch);
-  const { headers } = await configuredPublisher(scratch, hub);
-  scratch.advance(1);
-  await keep(hub, scratch.clock.now(), {
-    paths: ["src/widget.ts"],
-    behind: true,
-  });
-  await newWish(hub, headers, "seven-days", "when-ready");
-  scratch.advance(7 * 24 * 60 * 60 * 1000 - 1);
-  expect((await firstControl(hub, await browser(hub))).wish?.stage).toBe(
-    "waiting",
-  );
-  scratch.advance(1);
-  expect((await firstControl(hub, await browser(hub))).wish?.endReason).toBe(
-    "time-limit",
-  );
-});
-
-for (const state of [
-  "confirmed-applied",
-  "possibly-sent",
-  "reserved",
-  "abandoned",
-  "confirmed-absent",
-] as const) {
-  test(`a repair with push state ${state} can only merge after proof of application`, async () => {
-    using scratch = enrollmentScratch();
-    await using hub = await openWork(scratch);
-    const { headers, signed } = await configuredPublisher(scratch, hub);
-    const headBranch = "jig/widget";
-    const paths = ["src/widget.ts"];
-    scratch.advance(1);
-    await keep(hub, scratch.clock.now(), { paths, behind: true, headBranch });
-    await newWish(hub, headers, "repair", "when-ready");
-    scratch.advance(1);
-    const head = "d".repeat(40);
-    const consumed = state !== "reserved" && state !== "abandoned";
-    const now = scratch.clock.now();
-    // Seat the Hub's persisted repair outcome using the same schema the publisher settles.
-    storeWork(hub, (db) => {
-      db.run(
-        "INSERT INTO work_order VALUES ('work',?,'refs/heads/main',41,1,NULL,2,'{}')",
-        [PULL],
-      );
-      db.run(
-        `INSERT INTO attempt VALUES ('work',?,1,'host','boot',1,'lease',?,NULL,NULL,'completed',?)`,
-        [PULL, now, now],
-      );
-      db.run(
-        `INSERT INTO effect VALUES ('work','push',?,1,?,'git.push',?,'digest',?,?,'{}',?)`,
-        [
-          PULL,
-          consumed ? "f".repeat(32) : null,
-          JSON.stringify({
-            repo: "sample/widgets",
-            branch: headBranch,
-            expectedHeadSha: HEAD,
-            expectedNewHeadSha: head,
-          }),
-          now,
-          state,
-          consumed ? now : null,
-        ],
-      );
-    });
-    scratch.advance(1);
-    await keep(hub, scratch.clock.now(), { paths, head, headBranch });
-    if (state === "confirmed-applied") {
-      expect((await firstControl(hub, headers)).wish?.headSha).toBe(head);
-      expect(await signed(publisherPoll)).toMatchObject({
-        payload: { step: "prepare", target: { headSha: head } },
-      });
-    } else if (state === "possibly-sent") {
-      expect(await firstControl(hub, headers)).toMatchObject({
-        whenReady: "on",
-        waitsFor: ["jig-working"],
-      });
-      expect(await signed(publisherPoll)).toMatchObject({
-        payload: { step: "idle" },
-      });
-      storeWork(hub, (db) =>
-        db.run(
-          "UPDATE effect SET status='confirmed-applied' WHERE reservation='push'",
-        ),
-      );
-      expect(await signed(publisherPoll)).toMatchObject({
-        payload: { step: "prepare", target: { headSha: head } },
-      });
-    } else {
-      expect((await firstControl(hub, headers)).wish?.endReason).toBe(
-        "pushed-by-other",
-      );
-      expect(await signed(publisherPoll)).toMatchObject({
-        payload: { step: "settled" },
-      });
-    }
-  });
-}
-
-test("a switch waits for an existing human gate and ends at a new one", async () => {
-  using scratch = enrollmentScratch();
-  await using hub = await openWork(scratch);
-  const { headers, signed } = await configuredPublisher(scratch, hub);
-  const nowMs = scratch.clock.now();
-  const leaseId = "b".repeat(32);
-  const approvalId = "a".repeat(24);
-  storeWork(hub, (db) => {
-    db.run(
-      "INSERT INTO work_order VALUES ('work',?,'refs/heads/main',41,1,NULL,2,'{}')",
-      [PULL],
-    );
-    db.run(
-      `INSERT INTO attempt VALUES ('work',?,1,'host','boot',1,?,?,NULL,?,NULL,?)`,
-      [PULL, leaseId, nowMs + 60_000, JSON.stringify({ approvalId }), nowMs],
-    );
-  });
-  const requestId = await newWish(
-    hub,
-    headers,
-    "existing-human-gate",
-    "when-ready",
-  );
-  expect(await firstControl(hub, headers)).toMatchObject({
-    whenReady: "on",
-    waitsFor: ["human-gate", "jig-working"],
-  });
-  expect(await signed(publisherPoll)).toMatchObject({
-    payload: { step: "idle" },
-  });
-
-  scratch.advance(1);
-  expect(
-    await hub.hub.recordWorkResult({
-      hostId: "host",
-      id: "proposal-2",
-      authorityGeneration: 1,
-      nowMs: scratch.clock.now(),
-      result: {
-        workId: PULL,
-        attempt: 1,
-        leaseId,
-        idempotencyKey: "proposal-2",
-        resultKind: "proposal",
-        outcome: "proposed",
-        approvalId: "c".repeat(24),
-        evidenceRevision: 41,
-        completedAtMs: scratch.clock.now(),
-      },
-    }),
-  ).toMatchObject({ ok: true });
-  expect((await firstControl(hub, headers)).wish).toMatchObject({
-    requestId,
-    stage: "ended",
-    endReason: "human-gate",
-  });
-  expect(await signed(publisherPoll)).toMatchObject({
-    payload: { step: "idle" },
-  });
-});
-
-test("a Hub stop ends a standing wish as part of the stop decision", async () => {
-  using scratch = enrollmentScratch();
-  await using hub = await openWork(scratch);
-  const { headers, signed } = await configuredPublisher(scratch, hub);
-  scratch.advance(1);
-  await keep(hub, scratch.clock.now(), {
-    paths: ["src/widget.ts"],
-    behind: true,
-  });
-  await newWish(hub, headers, "stop-switch", "when-ready");
-  expect(
-    await hub.hub.recordWorkControl({
-      requestId: "stop-1",
-      revision: 1,
-      target: PULL,
-      action: "stop",
-      actor: "administrator",
-    }),
-  ).toMatchObject({ ok: true });
-  expect((await firstControl(hub, headers)).wish?.endReason).toBe("stop");
-  expect(await firstControl(hub, headers)).toMatchObject({
-    whenReady: "unavailable",
-  });
-  expect(await signed(publisherPoll)).toMatchObject({
-    payload: { step: "idle" },
-  });
 });

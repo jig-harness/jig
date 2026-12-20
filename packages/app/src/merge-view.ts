@@ -12,6 +12,7 @@ import {
   recordTitle,
 } from "./record-presentation.ts";
 import { relayHref } from "./routes.ts";
+import { wallNow } from "./wall-time.ts";
 
 type Tone = "ready" | "pending" | "stopped";
 
@@ -226,7 +227,7 @@ function reason({
 
 export function mergeList(
   state: MergeListState,
-  now = Date.now(),
+  now = wallNow(),
 ): HTMLElement[] {
   const { suggested, tracking, selected, ranked, paged } = state;
   const parts: HTMLElement[] = [];

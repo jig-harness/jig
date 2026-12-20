@@ -26,6 +26,12 @@ import {
   waits,
 } from "./merge-words.ts";
 import { randomHex, ViewerError, ViewerRefusal } from "./protocol.ts";
+import { deviceNow, utcText } from "./wall-time.ts";
+
+const wishDeadline = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
 
 interface Target {
   readonly workId: string;
@@ -73,7 +79,7 @@ function activeStatus(
   if (wish.stage === "ended") return undefined;
   const standing = wish.mode === "when-ready";
   const by = standing
-    ? `Switched on by ${wish.askedBy} until ${new Date(wish.endsAtMs).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.`
+    ? `Switched on by ${wish.askedBy} until ${wishDeadline.format(wish.endsAtMs)}.`
     : `Requested by ${wish.askedBy}.`;
   switch (wish.stage) {
     case "merged":
@@ -300,7 +306,7 @@ export class MergeActions {
       const item = await this.#read(signal);
       if (signal.aborted || this.#refreshAgain) return;
       this.#item = item;
-      this.#stamp = this.#item ? new Date().toISOString() : "";
+      this.#stamp = this.#item ? utcText(deviceNow()) : "";
       this.#checkConfirmation(item);
     } catch (error) {
       if (!signal.aborted) {
