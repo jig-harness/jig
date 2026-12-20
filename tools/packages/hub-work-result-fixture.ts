@@ -3,7 +3,7 @@
 import { strict as assert } from "node:assert";
 import { expect } from "bun:test";
 import { createPrivateKey } from "node:crypto";
-import { createHubClient } from "../../packages/dispatcher/src/enrollment/hub-client.ts";
+import { createHubClient } from "../../packages/protocol/src/hub-client.ts";
 import { sourceItemOf } from "../../packages/hub/src/storage/index.ts";
 import {
   isWorkResultReply,

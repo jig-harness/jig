@@ -4,24 +4,21 @@ import { sql } from "drizzle-orm/sql";
 import { recordConnectorApprovals } from "./connector-approvals.ts";
 import { recordConnectorTrackerHistory } from "./connector-history.ts";
 import {
-  type BatchReporter,
+  type ApprovalPages,
+  approvalPages,
   boundApprovalPages,
   recordApprovalSlice,
   releaseAbandonedPages,
   releaseSupersededPages,
 } from "./connector-snapshots.ts";
 import {
-  changed,
   first,
   HubStorageError,
   identifier,
-  type Mutate,
   type Queries,
-  refuse,
-  safeInteger,
   storedInteger,
-  unchanged,
 } from "./connection.ts";
+import type { ConnectorRequest, ConnectorWriter } from "./connector-write.ts";
 import {
   comparePriorObservation,
   type SourceObservation,
@@ -59,22 +56,12 @@ function subjectId(source: SourceObservation): string {
   }
 }
 
-function retainApprovalPage(
-  tx: Queries,
-  reporter: BatchReporter,
-  { partition, input }: BatchMember,
-): boolean {
-  return (
+function retainApprovalPage(pages: ApprovalPages, { input }: BatchMember) {
+  if (
     input.kind === "forge" &&
-    input.observation.approvalEvidence?.historySnapshot !== undefined &&
-    recordApprovalSlice(
-      tx,
-      partition,
-      reporter,
-      input.observation,
-      input.repositoryId,
-    )
-  );
+    input.observation.approvalEvidence?.historySnapshot !== undefined
+  )
+    recordApprovalSlice(pages, input.observation, input.repositoryId);
 }
 
 function recordObservationHistory(
@@ -115,29 +102,21 @@ function readRevision(
   };
 }
 
-function rowWriteCount(tx: Queries): bigint {
-  return (
-    first<{ count: bigint }>(tx, sql`SELECT total_changes() AS count`)?.count ??
-    0n
-  );
-}
-
 function applyObservations(
   tx: Queries,
   partition: string,
-  reporter: BatchReporter,
+  reporter: { readonly credentialId: string; readonly recordedAtMs: number },
   members: readonly BatchMember[],
-  assignments: EvidenceAssignments,
 ) {
+  const assignedEvidenceRevisions: EvidenceAssignments = [];
   const source = sourceOperations(tx, (candidate, locks, decide) => {
     if (candidate !== partition || locks.length !== 0)
       throw new HubStorageError("invalid-input", "mixed source partitions");
     return decide(tx);
   });
-  releaseAbandonedPages(tx, partition, reporter.recordedAtMs);
-  const before = rowWriteCount(tx);
+  const pages = approvalPages(tx, partition, reporter);
   for (const member of members) {
-    retainApprovalPage(tx, reporter, member);
+    retainApprovalPage(pages, member);
     // Late pages and independently revised events can fill retained history.
     // Only a new outer observation can dispute the current projection.
     const prior = comparePriorObservation(tx, member.input);
@@ -155,86 +134,72 @@ function applyObservations(
     if (!recordObservationHistory(tx, member))
       throw new HubStorageError("invalid-input", "invalid connector history");
     if (!decision.changed) continue;
-    assignments.push(readRevision(tx, member));
+    assignedEvidenceRevisions.push(readRevision(tx, member));
     if (member.input.kind === "forge")
-      releaseSupersededPages(tx, partition, member.input.observation);
+      releaseSupersededPages(pages, member.input.observation);
   }
-  const wroteHistoryOrObservation = rowWriteCount(tx) !== before;
-  boundApprovalPages(tx, partition);
-  return wroteHistoryOrObservation ? changed : unchanged;
-}
-
-interface InvalidInputFailure {
-  readonly ok: false;
-  readonly code: "invalid-input";
-  readonly cause?: unknown;
-}
-
-function invalidInput(cause?: unknown): InvalidInputFailure {
-  return cause === undefined
-    ? { ok: false, code: "invalid-input" }
-    : { ok: false, code: "invalid-input", cause };
-}
-
-export function sourceBatchOperations(mutate: Mutate) {
+  releaseAbandonedPages(pages);
+  boundApprovalPages(pages);
+  const acceptedCount = assignedEvidenceRevisions.length;
   return {
-    /** Commit connector observations and all their invalidations together. */
-    recordConnectorBatch(
+    ok: true,
+    payload: {
+      acceptedCount,
+      ignoredStaleCount: members.length - acceptedCount,
+      assignedEvidenceRevisions,
+    },
+  } as const;
+}
+
+/** Read a whole batch, whose members must share one source partition. */
+function connectorBatch(observations: readonly SourceObservation[]) {
+  const members = observations.map(batchMember);
+  const partition = members[0]?.partition;
+  if (!partition || members.some((member) => member.partition !== partition))
+    throw new HubStorageError("invalid-input", "mixed source partitions");
+  return {
+    partition,
+    apply: (tx: Queries, reporter: Parameters<typeof applyObservations>[2]) =>
+      applyObservations(tx, partition, reporter, members),
+  };
+}
+
+export interface BatchRequest extends ConnectorRequest {
+  /** Incomplete approval histories count against this credential. */
+  readonly credentialId: string;
+}
+
+const OPERATION = {
+  tracker: "OP-SRC-05",
+  forge: "OP-SRC-06",
+  ci: "OP-SRC-07",
+} as const;
+
+export function sourceBatchOperations(write: ConnectorWriter) {
+  return {
+    /** Commit connector observations, all their invalidations and the reply
+     * together. A batch whose observations were all stale keeps its reply too. */
+    async recordConnectorBatch(
+      request: BatchRequest,
       observations: readonly SourceObservation[],
       checkGrant: () => void,
-      reporter: BatchReporter,
     ) {
-      try {
-        identifier(reporter.credentialId);
-        safeInteger(reporter.recordedAtMs, "batch receipt time");
-        const members = observations.map(batchMember);
-        const partition = members[0]?.partition;
-        if (
-          !partition ||
-          members.some((member) => member.partition !== partition)
-        )
-          return invalidInput();
-        const assignedEvidenceRevisions: EvidenceAssignments = [];
-        // The storage writer wraps whatever a decision throws, so a refused
-        // grant rolls the transaction back as a decision and is rethrown here.
-        let grantRefusal: unknown;
-        const grantHolds = () => {
-          try {
-            checkGrant();
-            return true;
-          } catch (error) {
-            grantRefusal = error;
-            return false;
-          }
-        };
-        const result = mutate(partition, ["directory"], (tx) => {
-          if (!grantHolds()) return refuse("grant-stale");
-          const decision = applyObservations(
-            tx,
-            partition,
-            reporter,
-            members,
-            assignedEvidenceRevisions,
-          );
-          if (decision.ok && !grantHolds()) return refuse("grant-stale");
-          return decision;
-        });
-        if (grantRefusal !== undefined) throw grantRefusal;
-        if (!result.ok) return result;
-        const acceptedCount = assignedEvidenceRevisions.length;
-        return {
-          ok: true as const,
-          payload: {
-            acceptedCount,
-            ignoredStaleCount: observations.length - acceptedCount,
-            assignedEvidenceRevisions,
-          },
-        };
-      } catch (error) {
-        if (error instanceof HubStorageError && error.code === "invalid-input")
-          return invalidInput(error);
-        throw error;
-      }
+      const { credentialId } = request;
+      identifier(credentialId);
+      const { partition, apply } = connectorBatch(observations);
+      return await write<IntakeAcceptedReply["payload"]>({
+        operation: OPERATION[observations[0]?.kind ?? "tracker"],
+        replyKind: "intake.accepted",
+        partition,
+        request,
+        checkGrant,
+        decide(tx, recordedAtMs) {
+          const applied = apply(tx, { credentialId, recordedAtMs });
+          return applied.ok
+            ? { ok: true, payload: { ...applied.payload, recordedAtMs } }
+            : applied;
+        },
+      });
     },
   };
 }

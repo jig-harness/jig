@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { Database, SQLiteError } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { HostClock } from "../enrollment/hub-client.ts";
+import type { HostClock } from "@jig/protocol/hub-client";
 
 const OUTPUT_LIMIT = 4 << 20;
 

@@ -10,19 +10,17 @@ import {
   checkpointKeysProblem,
 } from "../core/source-bindings/signing.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
+import type { ConnectorRepository } from "../identity/connector-grant.ts";
 import type { GithubRepository } from "../intake/github-reader.ts";
-import { ConfigurationError, exact, path } from "./fields.ts";
+import { contractId, exact, fail, forgeName, list, path } from "./fields.ts";
 import { HOLD_LABEL } from "./issue-offers.ts";
 import { readSecretFile } from "./secret-file.ts";
 
 /** The one forge a registry and a repository can be on. */
 export const GITHUB_FORGE = "github.com";
 
-/** A stable ID as the contract carries it: at most 128 characters. */
-const CONTRACT_ID = /^[A-Za-z0-9._-]{1,128}$/;
 /** A label as the Hub stores it: one line without spaces around it. */
 const LABEL = /^(?=.{1,64}$)[^\s\p{Cc}](?:[^\p{Cc}]*[^\s\p{Cc}])?$/u;
-const FORGE_NAME = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
 /** Every source adds to the time a verified binding is reused. */
 const MAX_SUBJECTS = 50;
 const MAX_CHECKPOINT_KEYS = 50;
@@ -56,38 +54,6 @@ export interface SourcesConfig {
     readonly organizationId: string;
     readonly teamIds: readonly string[];
   };
-}
-
-function fail(problem: string): never {
-  throw new ConfigurationError(problem);
-}
-
-function contractId(value: unknown, field: string): string {
-  return typeof value === "string" && CONTRACT_ID.test(value)
-    ? value
-    : fail(`Invalid ${field}`);
-}
-
-function forgeName(value: unknown, field: string): string {
-  return typeof value === "string" && FORGE_NAME.test(value)
-    ? value
-    : fail(`Invalid ${field}`);
-}
-
-/** A list of `1..most` members, no two of which `identify` names alike. */
-function list<Item>(
-  value: unknown,
-  field: string,
-  most: number,
-  read: (item: unknown) => Item,
-  identify: (item: Item) => string,
-): readonly Item[] {
-  if (!Array.isArray(value) || value.length === 0 || value.length > most)
-    return fail(`Invalid ${field}`);
-  const items = value.map(read);
-  if (new Set(items.map(identify)).size !== items.length)
-    return fail(`Repeated entry in ${field}`);
-  return items;
 }
 
 const same = (value: string) => value;
@@ -264,6 +230,17 @@ export function configuredSubjects({
     ),
   ];
 }
+
+/** The repositories the Hub reads itself, as a connector's grant names them. */
+export const readRepositories = (
+  config: SourcesConfig | undefined,
+): readonly ConnectorRepository[] =>
+  (config?.github?.repositories ?? []).map(({ owner, name, repositoryId }) => ({
+    sourceInstanceId: GITHUB_FORGE,
+    repositoryId,
+    name: `${owner}/${name}`,
+    formerNames: [],
+  }));
 
 export interface SourceSecrets {
   readonly github: readonly string[];

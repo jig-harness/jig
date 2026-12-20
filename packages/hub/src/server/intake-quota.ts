@@ -12,14 +12,21 @@ interface Usage {
   readonly bytes: number;
 }
 
+/** Count one request of `size` bytes, or refuse it past a limit. */
+export type IntakeQuota = (
+  credentialId: string,
+  size: number,
+  now: number,
+) => void;
+
 /**
  * Bound what one integration credential may report. The hourly bytes also
  * bound how fast ordinary observations grow the database, since nothing
  * removes those yet. Usage starts again when the Hub restarts.
  */
-export function createIntakeQuota() {
+export function createIntakeQuota(): IntakeQuota {
   const callers = new Map<string, Usage>();
-  return function spend(credentialId: string, size: number, now: number): void {
+  return function spend(credentialId, size, now) {
     const minute = Math.floor(now / MINUTE_MS);
     const hour = Math.floor(now / HOUR_MS);
     const prior = callers.get(credentialId);

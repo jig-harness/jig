@@ -108,6 +108,7 @@ async function open(
     ...apis,
     db,
     clock,
+    storage,
     defects,
     added,
     sent,
@@ -370,6 +371,51 @@ test("a delivery finds the partitions of its source, or is sent again", async ()
     "The Hub cannot verify its recovery state",
   );
   expect(paused.db.query("SELECT 1 FROM event_record").all()).toEqual([]);
+});
+
+test("deliveries and a connector's reports at one time become one read", async () => {
+  await using hub = await open();
+  await using _running = hub.intake.start();
+  const pulls = () => hub.asked.filter((name) => name === "JigPull").length;
+  await hub.deliver();
+  await hub.pass(() => hasRow(hub.db), 120_000);
+  await hub.pass(() => false, 60_000).catch(() => undefined);
+  const before = pulls();
+  // All three hints are durable before the reader wakes.
+  const observedAtMs = hub.clock.wallMs();
+  const report = (sourceRevision: number) =>
+    hub.storage.recordSourceObservation({
+      kind: "forge",
+      trust: "connector",
+      coverage: "unknown",
+      repositoryId: "1001",
+      observation: {
+        sourceInstanceId: "github.com",
+        repo: "example-owner/sample",
+        prNumber: 7,
+        sourceRevision,
+        observedAtMs,
+        headSha: "a".repeat(40),
+        baseSha: "b".repeat(40),
+        mergeableState: "unknown",
+        unresolvedThreadCount: 0,
+      },
+    });
+  expect(await report(1)).toMatchObject({ ok: true, changed: true });
+  expect(await report(2)).toMatchObject({ ok: true, changed: true });
+  expect(await hub.deliver({ action: "labeled" })).toMatchObject({
+    status: 202,
+  });
+  hub.intake.wake();
+  hub.intake.wake();
+  await hub.pass(() => pulls() > before, 60_000);
+  await hub.pass(() => false, 60_000).catch(() => undefined);
+  expect(pulls()).toBe(before + 1);
+  // A report the Hub already has is not news.
+  expect(await report(2)).toMatchObject({ ok: true, changed: false });
+  hub.intake.wake();
+  await hub.pass(() => false, 60_000).catch(() => undefined);
+  expect(pulls()).toBe(before + 1);
 });
 
 test("a source that comes back is asked one question, then read again", async () => {

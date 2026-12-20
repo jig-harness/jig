@@ -15,7 +15,10 @@ import {
   burnAttestationBytes,
   effectDigest,
 } from "@jig/protocol/effect-journal";
-import { EnrollmentFailure, HubRefusal } from "../enrollment/failure.ts";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "@jig/protocol/enrollment-failure";
 import type { EffectHub } from "./hub.ts";
 import {
   type AppliedProof,
