@@ -280,12 +280,12 @@ beforehand is proven not to be managed by a hub:
 
 What could lead the run elsewhere than was proven refuses it:
 
-- `GH_REPO`, `GH_HOST`, `JIG_GITHUB_API_URL` or `JIG_GITHUB_GRAPHQL_URL` in the
-  environment;
+- `GH_REPO`, `GH_HOST`, `JIG_GITHUB_API_URL`, `JIG_GITHUB_GRAPHQL_URL`,
+  `DRIVE_PR_WORKTREE` or `DRIVE_PR_TARGET` in the environment;
 - a Claude Code settings file whose `env` sets one of those, any other `GIT_*`,
   `JIG_*` or `DRIVE_PR_*` variable, or `HOME`, `USERPROFILE` or
   `XDG_CONFIG_HOME`, because the tool would set it after the proof. The files
-  read are the person's `settings.json` and `.claude.json`, and
+  read are the person's `settings.json`, `.claude.json` and `.config.json`, and
   `settings.json` and `settings.local.json` of the checkout, of the main
   checkout a worktree is linked to and of a mapped clone. A `GIT_*` or `JIG_*`
   variable belongs in the environment instead, where the proof reads it too;
@@ -369,7 +369,8 @@ Some things are **not** proven:
   store. Only the configuration that is there at the start is read.
 - **What is no repository.** A reflection store that is a database or a command
   is not proven, and neither is what a hook or a connector of the agent tool
-  does, nor the settings an administrator gives the tool for the whole machine.
+  does, nor the settings an administrator gives the tool for the whole machine,
+  nor what a shell's startup file sets for the commands the agent runs.
 - **Another tracker.** A configured tracker other than GitHub Issues refuses
   the run, because nothing yet ties its namespace to a registry.
 - **A registry with checkpoints.** The operator's file has no place for the

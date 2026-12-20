@@ -48,7 +48,7 @@ export function settingsProblem(files: readonly string[]): Refusal | undefined {
     );
     if (name !== undefined)
       return unverified(
-        `${file} sets ${name}, which could lead the run to a repository that is not proven; set it in the environment instead`,
+        `${file} sets ${name}, which could lead the run to a repository that is not proven; take it out of that file`,
       );
   }
   return undefined;

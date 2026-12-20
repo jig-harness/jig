@@ -272,6 +272,7 @@ describe.skipIf(
     test.each([
       ["GH_REPO", "other/managed"],
       ["GH_HOST", "other.example"],
+      ["DRIVE_PR_WORKTREE", "/srv/other"],
       ["JIG_GITHUB_API_URL", "https://other.example/api/v3"],
       ["JIG_GITHUB_GRAPHQL_URL", "https://other.example/api/graphql"],
     ])("does not start with %s, which leads elsewhere", async (name, value) => {

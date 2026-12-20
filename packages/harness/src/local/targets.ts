@@ -24,7 +24,7 @@ const NUMBERED = new RegExp(
 );
 /** `owner/repo` as a whole argument or an option's value, with `@`, `#` or one of its pages and more behind it. */
 const ALONE = new RegExp(
-  String.raw`^(?:--?[\w-]+=)?(${SEGMENT})/(${SEGMENT})(?:/|(?:[#@]|/(?:pulls?|issues|tree|blob|commit|compare|actions)/).*)?$`,
+  String.raw`^(?:--?[\w-]+=)?(${SEGMENT})/(${SEGMENT})(?:/|[#@].*|/(?:pulls?|issues|tree|blob|commits?|compare|actions|releases|discussions|wiki)(?:[/#?].*)?)?$`,
   "u",
 );
 

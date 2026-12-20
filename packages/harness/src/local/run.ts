@@ -173,7 +173,7 @@ async function targetsProblem(
   if (redirecting !== undefined)
     return refuse(
       "authority-unverified",
-      `${redirecting} is set, which sends the work somewhere else than this checkout says; start the run without it`,
+      `${redirecting} is set, which sends the work somewhere else than this checkout says; start the run without it, and take it out of the shell's startup file if it is set there`,
     );
   const env = personEnv(process.env);
   const seen = () =>

@@ -259,6 +259,7 @@ describe("a whole run", () => {
     ".claude/settings.local.json",
     "home/.claude/settings.json",
     "home/.claude.json",
+    "home/.claude/.config.json",
   ])("refuses when %s can lead the tool elsewhere", (file) => {
     for (const name of [
       "GH_REPO",

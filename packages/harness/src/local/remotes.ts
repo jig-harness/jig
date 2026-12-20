@@ -2,7 +2,7 @@
 // resolves them: the fetch and the push addresses of every remote, the remotes
 // a branch names by address, and the repository gh was told to use instead.
 import childProcess from "node:child_process";
-import { dirname } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 import { personEnv } from "../agent-env.ts";
 import { errorName, ok, type Outcome, refuse } from "../refusal.ts";
 
@@ -225,8 +225,18 @@ export function workingTrees(
     "--git-common-dir",
   ]);
   if (!found.ok) return found;
-  const [top = cwd, common = cwd] = lines(found.value);
-  return ok([top, dirname(common)]);
+  const [top, common, ...others] = lines(found.value);
+  // An older git prints an option it does not know back as its answer.
+  return top !== undefined &&
+    common !== undefined &&
+    others.length === 0 &&
+    isAbsolute(top) &&
+    isAbsolute(common)
+    ? ok([top, dirname(common)])
+    : refuse(
+        "authority-unverified",
+        "git did not say which working trees this checkout has; it needs git 2.31 or later",
+      );
 }
 
 /** Every repository the checkout reads from or publishes to; one that is on no forge refuses. */

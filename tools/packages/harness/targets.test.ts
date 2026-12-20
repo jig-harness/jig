@@ -32,6 +32,8 @@ test.each([
   ["other/managed/pull/3", `${HOST}/other/managed`],
   [" other/managed/ ", `${HOST}/other/managed`],
   ["other/managed/tree/main", `${HOST}/other/managed`],
+  ["other/managed/pulls", `${HOST}/other/managed`],
+  ["other/managed/releases/tag/v1", `${HOST}/other/managed`],
   ["other/managed/issues/3#top", `${HOST}/other/managed`],
 ])("%s names %s", (argument, target) => {
   expect(named("7", argument)).toEqual([target]);

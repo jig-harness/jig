@@ -76,12 +76,14 @@ export function agentEnv(
 
 /** Variables that load code into, or change, the programs a person's own run starts. */
 const LOADING = /^(?:BUN_.*|NODE_OPTIONS|NODE_PATH|LD_.*|DYLD_.*)$/;
-/** Variables that point gh or the skills at a repository or an API other than the proven ones. */
+/** Variables that point gh or the skills at a repository, an API or a working tree other than the proven ones. */
 const REDIRECTING = [
   "GH_REPO",
   "GH_HOST",
   "JIG_GITHUB_API_URL",
   "JIG_GITHUB_GRAPHQL_URL",
+  "DRIVE_PR_WORKTREE",
+  "DRIVE_PR_TARGET",
 ];
 
 /** The first variable of `from` that would send gh or the skills somewhere else, or undefined. A shell's own startup file can set it again, so leaving it out would not do. */

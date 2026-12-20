@@ -111,6 +111,19 @@ function perModel(table: unknown): readonly ModelUsage[] | undefined {
   return read.length > 0 && read.length === entries.length ? read : undefined;
 }
 
+/** The person's own files Claude Code takes variables from, the older name of its state file included. */
+function claudeFiles(
+  env: Readonly<Record<string, string | undefined>>,
+): string[] {
+  const home = env.HOME || homedir();
+  const dir = env.CLAUDE_CONFIG_DIR || join(home, ".claude");
+  return [
+    join(dir, "settings.json"),
+    join(dir, ".config.json"),
+    join(env.CLAUDE_CONFIG_DIR || home, ".claude.json"),
+  ];
+}
+
 const TABLE = {
   "claude-code": {
     provider: "anthropic",
@@ -154,11 +167,7 @@ const TABLE = {
       [`/${skill}`, ...args].join(" "),
     ],
     settings: (dirs, env) => [
-      join(
-        env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude"),
-        "settings.json",
-      ),
-      join(env.CLAUDE_CONFIG_DIR || env.HOME || homedir(), ".claude.json"),
+      ...claudeFiles(env),
       ...dirs.flatMap((dir) => [
         join(dir, ".claude", "settings.json"),
         join(dir, ".claude", "settings.local.json"),
