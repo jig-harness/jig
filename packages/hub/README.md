@@ -57,7 +57,7 @@ With `"authMode": "front"` or `"both"`, also name a `frontSecretFile`: at least
 32 printable characters that only the trusted front knows. The front sends them
 as `X-Jig-Front-Secret`, with the identity it verified as `X-Jig-Viewer`, and
 drops both headers from what a browser sent. In `front` mode leave out the
-`auth` listener.
+`auth` listener. The [Tailscale front](../front/README.md) is one such front.
 
 Create the database's parent directory with write access for the service
 account. Provision the local database once, then start the foreground process.

@@ -1,0 +1,392 @@
+// Scope: the trusted front before a whole Hub and as an installed program:
+// who it takes a person's name from, what it keeps from the Hub, and that a
+// write through it still needs the page's origin and token.
+import { expect, test } from "bun:test";
+import {
+  chmodSync,
+  mkdirSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer, type IncomingMessage } from "node:http";
+import { connect } from "node:net";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { createFront } from "../../packages/front/src/front.ts";
+import { installEnv } from "./artifact-check.ts";
+import { buildPackage } from "./build-package.ts";
+import {
+  enrollmentScratch,
+  FRONT_SECRET,
+  openHub,
+  ORIGIN,
+  type Scratch,
+} from "./hub-enrollment-fixture.ts";
+import { within } from "./hub-server-inbox.ts";
+import { prepareProtocol } from "./hub-server-install.ts";
+import { frame, issue, terms } from "./hub-viewer-requests.ts";
+
+const root = join(import.meta.dirname, "../..");
+/** Tailscale Serve calls a Unix socket `localhost`, and says in headers of its
+ * own which address was opened and by whom. */
+const SERVE = "http://localhost";
+const opened = { "X-Forwarded-Host": new URL(ORIGIN).host };
+const as = (person: string) => ({
+  ...opened,
+  "Tailscale-User-Login": person,
+});
+const asAlice = as("alice@example.com");
+const helloFrame = frame("viewer.hello", {
+  clientKind: "browser",
+  protocolVersions: [1],
+});
+
+async function openFront(scratch: Scratch, hubUrl: string) {
+  const unix = join(scratch.directory, "front.sock");
+  const server = createFront({
+    hubUrl,
+    dashboardOrigin: ORIGIN,
+    secret: FRONT_SECRET,
+  });
+  await new Promise<void>((resolve) => server.listen(unix, resolve));
+  return {
+    unix,
+    get: (path: string, headers: Record<string, string> = asAlice) =>
+      fetch(`${SERVE}${path}`, { unix, headers }),
+    post: (
+      path: string,
+      message: object,
+      headers: Record<string, string> = asAlice,
+      signal?: AbortSignal,
+    ) =>
+      fetch(`${SERVE}${path}`, {
+        unix,
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(message),
+        ...(signal ? { signal } : {}),
+      }),
+    [Symbol.dispose]() {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+interface Reply {
+  readonly payload: {
+    readonly code?: string;
+    readonly principalId?: string;
+    readonly csrfToken?: string;
+  };
+}
+
+async function outcome(response: Response) {
+  const { payload } = (await response.json()) as Reply;
+  return [response.status, payload.code ?? "done"];
+}
+
+test("the Hub sees the person Tailscale names and nobody a browser names", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  await hub.admin.allowViewer(terms);
+  await hub.admin.allowViewer({ ...terms, viewer: "front:bob@example.com" });
+  using front = await openFront(scratch, hub.listeners.feed.origin);
+  const forged = {
+    "X-Jig-Front-Secret": "g".repeat(32),
+    "X-Jig-Viewer": "alice@example.com",
+    Authorization: "Bearer stolen",
+    Cookie: "__Host-jig_session=stolen",
+  };
+  const bob = await front.post("/feed/hello", helloFrame, {
+    ...forged,
+    ...as("bob@example.com"),
+  });
+  expect(bob.headers.get("cache-control")).toBe("no-store");
+  expect(((await bob.json()) as Reply).payload.principalId).toBe(
+    "front:bob:40example.com",
+  );
+  // The Hub's own grants decide who may come in.
+  expect(
+    await outcome(
+      await front.post("/feed/hello", helloFrame, as("eve@example.com")),
+    ),
+  ).toEqual([403, "outside-scope"]);
+  // A tagged device or a Funnel visitor has no name.
+  const nobody = { ...opened, ...forged };
+  expect((await front.post("/feed/hello", helloFrame, nobody)).status).toBe(
+    403,
+  );
+});
+
+test("a write through the front needs the page's origin and token", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  await hub.admin.allowViewer(terms);
+  using front = await openFront(scratch, hub.listeners.feed.origin);
+  const hello = await front.post("/feed/hello", helloFrame);
+  const { csrfToken = "" } = ((await hello.json()) as Reply).payload;
+  const write = { Origin: ORIGIN, "X-Jig-Csrf": csrfToken };
+  const send = async (headers: Record<string, string>) =>
+    outcome(
+      await front.post("/feed/tokens/issue", issue("one"), {
+        ...asAlice,
+        ...headers,
+      }),
+    );
+  for (const headers of [
+    {},
+    { Origin: ORIGIN },
+    { "X-Jig-Csrf": csrfToken },
+    { ...write, Origin: "https://other.example.test" },
+    { ...write, Origin: "null" },
+    { ...write, "X-Jig-Csrf": "other" },
+  ])
+    expect(await send(headers)).toEqual([403, "csrf-failed"]);
+  expect(hub.admin.viewers()).toMatchObject([{ tokens: [] }]);
+  expect(await send(write)).toEqual([200, "done"]);
+});
+
+/** Stands in for the Hub's `feed` listener where a test must hold its reply. */
+async function scriptedHub(
+  handle: Parameters<typeof createServer>[1] & object,
+) {
+  const server = createServer(handle);
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve()),
+  );
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("No port");
+  return {
+    origin: `http://127.0.0.1:${address.port}`,
+    [Symbol.dispose]() {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+/** The status of a POST to exactly this path: `fetch` would tidy it first. */
+async function rawPost(unix: string, path: string): Promise<string> {
+  const socket = connect(unix);
+  socket.write(
+    [
+      `POST ${path} HTTP/1.1`,
+      "Host: localhost",
+      "X-Forwarded-Host: hub.example.test",
+      "Tailscale-User-Login: alice@example.com",
+      "Content-Length: 0",
+      "Connection: close",
+      "",
+      "",
+    ].join("\r\n"),
+  );
+  let text = "";
+  for await (const chunk of socket) text += chunk;
+  return text.split(" ")[1] ?? "";
+}
+
+test("only the page, the viewer calls and the listed headers reach the Hub", async () => {
+  using scratch = enrollmentScratch();
+  const seen: Pick<IncomingMessage, "url" | "headers">[] = [];
+  using hub = await scriptedHub((request, reply) => {
+    seen.push({ url: request.url, headers: request.headers });
+    reply.setHeader("Content-Security-Policy", "frame-ancestors 'none'");
+    reply.end("page");
+  });
+  using front = await openFront(scratch, hub.origin);
+  for (const path of ["/ready", "/health", "/mcp", "/v1/hello", "/main.js"])
+    expect([path, (await front.get(path)).status]).toEqual([path, 404]);
+  expect((await front.post("/mcp", {})).status).toBe(404);
+  for (const path of ["/feed/../mcp", "/feed/%2e%2e/mcp", "//other/feed/hello"])
+    expect([path, await rawPost(front.unix, path)]).toEqual([path, "404"]);
+  const elsewhere = { ...asAlice, "X-Forwarded-Host": "other.example.test" };
+  expect((await front.get("/", elsewhere)).status).toBe(421);
+  expect(seen).toEqual([]);
+  const page = await front.get("/?theme=dark", {
+    ...asAlice,
+    "X-Jig-Viewer": "bob",
+    "X-Forwarded-For": "192.0.2.1",
+    "Tailscale-User-Name": "Alice",
+  });
+  expect([page.status, await page.text()]).toEqual([200, "page"]);
+  expect(page.headers.get("content-security-policy")).toBe(
+    "frame-ancestors 'none'",
+  );
+  expect(seen).toHaveLength(1);
+  const {
+    accept: _accept,
+    connection: _connection,
+    ...headers
+  } = seen[0]?.headers ?? {};
+  expect(headers).toEqual({
+    host: "hub.example.test",
+    "x-jig-front-secret": FRONT_SECRET,
+    "x-jig-viewer": "alice@example.com",
+  });
+});
+
+test("two names in one request reach nobody", async () => {
+  using scratch = enrollmentScratch();
+  let asked = 0;
+  using hub = await scriptedHub((_, reply) => {
+    asked += 1;
+    reply.end();
+  });
+  using front = await openFront(scratch, hub.origin);
+  const socket = connect(front.unix);
+  socket.write(
+    [
+      "GET / HTTP/1.1",
+      "Host: localhost",
+      "X-Forwarded-Host: hub.example.test",
+      "Tailscale-User-Login: alice@example.com",
+      "Tailscale-User-Login: bob@example.com",
+      "Connection: close",
+      "",
+      "",
+    ].join("\r\n"),
+  );
+  let text = "";
+  for await (const chunk of socket) text += chunk;
+  expect(text).toStartWith("HTTP/1.1 400 ");
+  expect(asked).toBe(0);
+});
+
+test("a reply streams through, and a closed page ends its call in the Hub", async () => {
+  using scratch = enrollmentScratch();
+  const ended = Promise.withResolvers<string>();
+  using hub = await scriptedHub((_, reply) => {
+    reply.on("close", () => ended.resolve("closed"));
+    reply.write("first");
+  });
+  using front = await openFront(scratch, hub.origin);
+  const page = new AbortController();
+  const held = await front.post("/feed/changes", {}, asAlice, page.signal);
+  const first = await held.body?.getReader().read();
+  expect(new TextDecoder().decode(first?.value)).toBe("first");
+  page.abort();
+  expect(await within(ended.promise, 2_000)).toBe("closed");
+});
+
+test("a Hub that is down gives a short answer", async () => {
+  using scratch = enrollmentScratch();
+  const hub = await scriptedHub(() => undefined);
+  hub[Symbol.dispose]();
+  using front = await openFront(scratch, hub.origin);
+  const reply = await front.get("/");
+  expect([reply.status, await reply.text()]).toEqual([
+    502,
+    "The Hub does not answer.\n",
+  ]);
+});
+
+test("a Hub that accepts the page request without answering times out", async () => {
+  using scratch = enrollmentScratch();
+  const closed = Promise.withResolvers<string>();
+  using hub = await scriptedHub((_, reply) => {
+    reply.on("close", () => closed.resolve("closed"));
+  });
+  using front = await openFront(scratch, hub.origin);
+  const reply = await fetch(SERVE, {
+    unix: front.unix,
+    headers: asAlice,
+    signal: AbortSignal.timeout(7_000),
+  });
+  expect([reply.status, await reply.text()]).toEqual([
+    504,
+    "The Hub took too long to answer.\n",
+  ]);
+  expect(await within(closed.promise, 2_000)).toBe("closed");
+}, 10_000);
+
+test("the installed front opens a private socket and keeps its secret", async () => {
+  await prepareProtocol();
+  using scratch = enrollmentScratch();
+  const cwd = scratch.directory;
+  await buildPackage(root, "packages/front", join(cwd, "front"));
+  const run = join(cwd, "run");
+  const config = {
+    hubUrl: "http://127.0.0.1:1",
+    dashboardOrigin: ORIGIN,
+    frontSecretFile: join(cwd, "secret"),
+    socketPath: join(run, "front.sock"),
+  };
+  writeFileSync(config.frontSecretFile, `${FRONT_SECRET}\n`, { mode: 0o600 });
+  const env = installEnv(cwd, join(cwd, "denied.log"));
+  const spawn = (overrides: object = {}) => {
+    writeFileSync(
+      join(cwd, "front.json"),
+      JSON.stringify({ ...config, ...overrides }),
+    );
+    return Bun.spawn(
+      [
+        process.execPath,
+        "--no-install",
+        "--no-env-file",
+        "front/main.js",
+        "start",
+        "front.json",
+      ],
+      { cwd, env, stdout: "pipe", stderr: "pipe" },
+    );
+  };
+  const refusal = async (overrides?: object) => {
+    const child = spawn(overrides);
+    const said = await child.stderr.text();
+    expectSpawnExit(
+      { exitCode: await child.exited, stdout: "", stderr: said },
+      1,
+      "a refused start",
+    );
+    expect(said).not.toContain(FRONT_SECRET);
+    return said;
+  };
+  for (const _ of ["first start", "start after a kill"]) {
+    const child = spawn();
+    const line = await within(child.stdout.getReader().read(), 10_000);
+    expect(new TextDecoder().decode(line?.value)).toContain(ORIGIN);
+    expect(statSync(run).mode & 0o777).toBe(0o700);
+    const reply = await fetch(SERVE, {
+      unix: config.socketPath,
+      headers: asAlice,
+    });
+    expect(reply.status).toBe(502);
+    child.kill("SIGKILL");
+    await child.exited;
+  }
+  const child = spawn();
+  await within(child.stdout.getReader().read(), 10_000);
+  child.kill("SIGTERM");
+  const exitCode = (await within(child.exited, 5_000)) ?? null;
+  expectSpawnExit({ exitCode, stdout: "", stderr: "" }, 0, "stop");
+
+  expect(await refusal({ hubUrl: "http://hub.example.test" })).toContain(
+    "loopback",
+  );
+  expect(await refusal({ dashboardOrigin: `${ORIGIN}/` })).toContain("origin");
+  expect(await refusal({ extra: "field" })).toContain("exactly");
+  chmodSync(run, 0o750);
+  expect(await refusal()).toContain("mode 700");
+  chmodSync(run, 0o700);
+  symlinkSync(run, join(cwd, "link"));
+  expect(
+    await refusal({ socketPath: join(cwd, "link", "front.sock") }),
+  ).toContain("mode 700");
+  const shared = join(cwd, "shared");
+  mkdirSync(join(shared, "run"), { recursive: true, mode: 0o700 });
+  chmodSync(shared, 0o777);
+  const inShared = { socketPath: join(shared, "run", "front.sock") };
+  expect(await refusal(inShared)).toContain("another account");
+  symlinkSync(cwd, join(cwd, "way"));
+  expect(
+    await refusal({ socketPath: join(cwd, "way", "run", "front.sock") }),
+  ).toContain("through a link");
+  mkdirSync(join(run, "taken"));
+  expect(await refusal({ socketPath: join(run, "taken") })).toContain(
+    "not a socket",
+  );
+  chmodSync(config.frontSecretFile, 0o640);
+  expect(await refusal()).toContain("mode 600");
+});

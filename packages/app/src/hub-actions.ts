@@ -79,7 +79,9 @@ export class HubActions {
         error,
         this.#intent
           ? "The Hub did not confirm this."
-          : "The Hub refused this.",
+          : error instanceof ViewerError && error.code === "not-found"
+            ? "Nothing to change: this work was never offered to a host, or this Hub does not take the request yet."
+            : "The Hub refused this.",
       ),
   );
   #version = -1;
@@ -138,6 +140,7 @@ export class HubActions {
     const recorded = this.#intent?.state === "recorded";
     if (
       recorded &&
+      !this.#listed &&
       state.phase === "live" &&
       state.dataVersion !== this.#version
     )
@@ -152,6 +155,12 @@ export class HubActions {
 
   get #intent(): Intent | undefined {
     return this.#row && this.#intents.get(this.#row.workId);
+  }
+
+  /** A Hub without feeds cannot be asked for a request's outcome either. The
+   * record's own state shows it. */
+  get #listed(): boolean {
+    return this.#viewer.state.view?.listed !== undefined;
   }
 
   #selected(): Verb {
@@ -282,7 +291,7 @@ export class HubActions {
         : (outcomes[intent.state] ?? words(intent.state));
     return [
       h("p", "", `${name}: ${outcome}`),
-      ...(intent.state === "recorded"
+      ...(intent.state === "recorded" && !this.#listed
         ? [act("Check outcome", () => this.#follow())]
         : []),
     ];

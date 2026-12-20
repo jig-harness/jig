@@ -27,6 +27,7 @@ describes the complete installations.
 | `hub` | The hub server. | `hub-v` |
 | `app` | The dashboard the hub serves. | `hub-v` |
 | `dispatcher` | The dispatcher on each execution host. It [joins and leaves a hub](hub/README.md#enroll-a-host), [runs attempts](hub/README.md#run-work-on-a-host), and contains the [publisher](hub/README.md#publish-what-an-attempt-made) that makes an attempt's patch a draft pull request. | `hub-v` |
+| `front` | The [trusted front](front/README.md) that lets a person on a Tailscale network open the dashboard. | `hub-v` |
 | `integration` | The [private reporting poller](#private-reporting). | `hub-v` |
 
 The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
