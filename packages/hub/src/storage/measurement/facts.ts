@@ -49,8 +49,9 @@ export type Fact = Omit<
 export type Kept = "stored" | "repeat" | "older" | "disputed" | "purged";
 
 /** Insert a fact at its revision. A fact about work keeps the repositories that
- * its inputs have now, whatever becomes of the work later. No verified link from a source account to a
- * Hub principal exists yet, so `principal_id` stays null. */
+ * its inputs have now, whatever becomes of the work later. No verified link
+ * from a source account to a Hub principal exists yet, so `principal_id` stays
+ * null. */
 export function insertFact(tx: Queries, fact: Fact) {
   const boundary =
     fact.partition === "work"

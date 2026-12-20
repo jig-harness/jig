@@ -10,7 +10,7 @@ import {
   union,
 } from "./boundary.ts";
 import { readCharges } from "./charge-row.ts";
-import { purgeOf } from "./erased.ts";
+import { isPurged, purgeOf } from "./erased.ts";
 import {
   countedSql,
   type Evidence,
@@ -18,7 +18,7 @@ import {
   newestSql,
   readEvidence,
 } from "./model.ts";
-import { addMonths, DAY_MS } from "./periods.ts";
+import { addMonths, DAY_MS, dayOf } from "./periods.ts";
 import { chargeSample, type Sample, samplesOf } from "./samples.ts";
 import { add, decodeStats, EMPTY, ofValue, type Stats } from "./stats.ts";
 
@@ -165,10 +165,13 @@ function fromCharges(
   startMs: number,
 ): Total[] {
   const at = sql.raw(kind === "charge" ? "occurred_ms" : "merge_ms");
-  return readCharges(tx, within(at, startMs, startMs + DAY_MS)).map(
+  return readCharges(tx, within(at, startMs, startMs + DAY_MS)).flatMap(
     (charge) => {
       const boundary = boundaries.ofWork(charge);
       const purge = purgeOf(tx, boundary, startMs);
+      // A purge takes a charge with the day it was made on.
+      if (!purge && isPurged(tx, boundary, dayOf(charge.occurredAtMs)))
+        return [];
       const total = placed(
         kind,
         boundaryKey(boundary),

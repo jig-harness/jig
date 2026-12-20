@@ -119,6 +119,18 @@ function keepEvent(
   );
 }
 
+/** A complete history confirms an event that only a partial one had named. */
+function confirmWhole(
+  tx: Queries,
+  { partition, target }: SourceTarget,
+  source: string,
+  { eventId, revision }: HistoryEvent,
+) {
+  tx.run(sql`UPDATE observation SET coverage='complete' WHERE p=${partition} AND source=${source}
+    AND event_id=${canonicalJson([target, eventId])} AND revision=${revision}
+    AND coverage<>'complete' AND json_extract(details,'$.disputedBy') IS NULL`);
+}
+
 /** Keep the range that a trusted read says a pull landed as, at the time the
  * forge gives. Without one the merge stays unknown. */
 export function foldLanded(
@@ -166,7 +178,11 @@ export function foldHistory(
       disputed = true;
       continue;
     }
-    if (prior?.revision === event.revision) continue;
+    if (prior?.revision === event.revision) {
+      if (history.coverage === "complete")
+        confirmWhole(tx, { partition, target }, source, event);
+      continue;
+    }
     const outcome = keepEvent(
       tx,
       { partition, target, input },

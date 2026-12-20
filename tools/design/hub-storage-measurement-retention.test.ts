@@ -315,6 +315,85 @@ test("an issue counts for the repository it belongs to, also for days before", a
   expect(await seen("owner/other")).toEqual(once);
 });
 
+test("an old issue that is read for the first time leaves the totals of others alone", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const reader = await m.grantReader(["owner/repository"]);
+  await m.readIssue(ALPHA, closed(moved("entry", NOON)));
+  m.clock.ms += 40 * DAY;
+  await m.settle();
+  const seen = () =>
+    (["day", "month"] as const).map((resolution) =>
+      figures(
+        m,
+        reader,
+        "workflow-transitions",
+        resolution === "day" ? DAY_ONE : MONTH_ONE,
+        resolution,
+      ),
+    );
+  const once = [{ state: "Todo", total: 1, count: 1 }];
+  expect(seen()).toEqual([once, once]);
+  const late = deliveryOf("late", BETA.repositoryId, "d");
+  await m.readIssue(late, { deliveryHistory: complete(moved("old", NOON)) });
+  expect(seen()).toEqual([once, once]);
+  await m.settle();
+  expect(seen()).toEqual([once, once]);
+});
+
+test("the history of a deleted issue keeps its repository", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using hub = m.hub;
+  const reader = await m.grantReader(["owner/repository"]);
+  await m.readIssue(ALPHA, { deliveryHistory: complete(moved("a", NOON)) });
+  await m.readIssue(BETA, { deliveryHistory: complete(moved("b", NOON)) });
+  const { partition, target } = BETA.issue;
+  const scan = {
+    partition,
+    scanBoundaryId: "boundary",
+    grantRevision: 1,
+    nowMs: m.clock.ms + 1,
+  };
+  expect(
+    await hub.startInventoryScan({
+      ...scan,
+      scope: { kind: "issues", namespace: "team" },
+    }),
+  ).toEqual(accepted);
+  expect(
+    await hub.recordInventoryPage({
+      ...scan,
+      pageSeq: 1,
+      totalPages: 1,
+      complete: true,
+      presentIds: [ALPHA.workId],
+    }),
+  ).toEqual(accepted);
+  expect(
+    await hub.confirmInventoryDeletion({
+      ...scan,
+      item: target,
+      captured: hub.captureSourceTarget(BETA.issue),
+      verifiedAtMs: m.clock.ms + 1,
+    }),
+  ).toEqual(accepted);
+  const seen = () => figures(m, reader, "workflow-transitions");
+  const once = [{ state: "Todo", total: 1, count: 1 }];
+  expect(seen()).toEqual(once);
+  await hub.purgeMeasurements({
+    repositoryId: BETA.repositoryId,
+    repoId: BETA.repo,
+  });
+  m.clock.ms += DAY;
+  await m.settle();
+  expect(seen()).toEqual(once);
+  expect(
+    count(f, "observation", `source='tracker-history' AND binding='${target}'`),
+  ).toBe(0);
+});
+
 test("the history of an open item and its current report outlive 28 days", async () => {
   using f = recoveryFixture();
   const m = await startedHub(f);

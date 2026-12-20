@@ -155,8 +155,17 @@ export function fields(value: unknown): Fields | undefined {
 const optionalInteger = (value: bigint | null, field: string) =>
   value === null ? null : storedInteger(value, field);
 
-export const storedBoundary = (value: string | null) =>
-  value === null ? null : (parseStoredJson(value) as readonly string[]);
+/** The repositories a row was recorded for, or null when it names none. */
+export function storedBoundary(value: string | null): readonly string[] | null {
+  if (value === null) return null;
+  const names = parseStoredJson(value);
+  if (
+    !Array.isArray(names) ||
+    !names.every((name: unknown) => typeof name === "string")
+  )
+    throw new HubStorageError("invalid-database", "invalid stored boundary");
+  return names;
+}
 
 function decode(row: StoredRow): Evidence[] {
   const kind = kindOf(row.source, row.event_id);

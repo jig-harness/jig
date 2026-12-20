@@ -981,10 +981,11 @@ state, its size and its head commit. The rest of the report can name other
 items, which the reader may not know of. A run can apply the context of another
 repository. If the reader may not see that repository, the row only says in
 `hidden` how many such bundles it leaves out. The name of a parent run is left
-out when the reader may not see that run.
+out when its report is about work that the reader may not see.
 
 `hostMetrics24h` is `null` as soon as one input is missing or hidden, and for 24
-hours after a purge of any repository.
+hours after a purge of any repository. It checks the repositories and not
+whether the reader may see the host, which is for the caller to check.
 
 `purgeMeasurements` ends every measurement of one repository up to now. The
 purge stands in the recovery log, so a backup from before it denies the same
@@ -1006,7 +1007,15 @@ facts once it is restored.
 - A correction that lowers a total more than 28 days after its day withdraws the
   total, also when the Hub still has the evidence.
 - A child run, or another claim of a charge, that arrives after the run or claim
-  holding its figures was trimmed counts a second time.
+  holding its figures was trimmed counts a second time. So does a parent run
+  that arrives after its child was trimmed.
+- A review, merge or issue event that is first read after the evidence of its
+  day was trimmed withdraws the totals of that day and month.
+- Work also counts as open while one of its merges is disputed or names a pull
+  request that the Hub does not know, so its charges are not in the merged spend.
+- An issue that moves out of a purged repository takes its history along, and it
+  then counts for the new repository.
+- Recording a fact that a purge covers changes nothing, as a repeated one does.
 - A proposal and a terminal report count as one run only if both name the same
   run or neither names one.
 - A purge withdraws the whole day it falls in. The recovery log keeps the

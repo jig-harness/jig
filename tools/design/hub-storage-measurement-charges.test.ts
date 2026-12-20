@@ -421,22 +421,29 @@ const planned = (
   work: Delivery,
   occurredAtMs = m.clock.ms,
   state: object = {},
+  {
+    coverage = "complete",
+    others = [],
+  }: {
+    coverage?: "complete" | "partial";
+    others?: readonly { eventId: string; prNumber: number }[];
+  } = {},
 ) =>
   m.readIssue(work, {
     ...state,
     deliveryHistory: {
-      coverage: "complete",
-      events: [
-        {
-          eventId: `${work.workId}-scope`,
+      coverage,
+      events: [{ eventId: `${work.workId}-scope`, prNumber: 7 }, ...others].map(
+        ({ eventId, prNumber }) => ({
+          eventId,
           revision: 1,
           occurredAtMs,
-          eventKind: "scope",
+          eventKind: "scope" as const,
           criteriaDigest: digest("c"),
-          requiredPulls: [{ forgeId: "forge", repo: work.repo, prNumber: 7 }],
+          requiredPulls: [{ forgeId: "forge", repo: work.repo, prNumber }],
           actor: "planner",
-        },
-      ],
+        }),
+      ),
     },
   });
 
@@ -507,6 +514,62 @@ test("spend on an issue reaches its merge long after its scope was set", async (
   expect(figures(m, reader, "required-pulls")).toEqual([
     { total: 1, count: 1 },
   ]);
+});
+
+test("a whole history confirms the scope that a partial one had named", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  f.db.run("UPDATE attempt SET terminal='completed' WHERE work_id='alpha'");
+  await m.startAttempt({ ...ALPHA, leaseId: "c".repeat(32) }, 2, [ALPHA.issue]);
+  const reader = await m.grantReader(BOTH);
+  await bill(m, "one");
+  await land(m, ALPHA, NOON);
+  await planned(m, ALPHA, NOON, {}, { coverage: "partial" });
+  await m.settle();
+  expect(figures(m, reader, "merged-spend")).toEqual([WITHHELD]);
+  await planned(m, ALPHA, NOON);
+  await m.settle();
+  expect(figures(m, reader, "merged-spend")).toEqual(dollars(1, 1));
+});
+
+test("of two scopes set at one time the same one counts before and after trimming", async () => {
+  using f = recoveryFixture();
+  const { m, reader } = await issueWork(f);
+  using _hub = m.hub;
+  // The later name wins a tie, and it asks for a pull that never lands.
+  await planned(m, ALPHA, NOON, CLOSED, {
+    others: [{ eventId: "z-scope", prNumber: 99 }],
+  });
+  await land(m, ALPHA, NOON);
+  await bill(m, "early");
+  await m.settle();
+  expect(figures(m, reader, "merged-spend")).toEqual([WITHHELD]);
+  m.clock.ms += 40 * DAY;
+  await m.settle();
+  await bill(m, "late", { occurredAtMs: m.clock.ms });
+  expect(figures(m, reader, "merged-spend")).toEqual([WITHHELD]);
+});
+
+test("a bill that is repeated before upkeep runs adds to the merge day once", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const reader = await m.grantReader(BOTH);
+  await bill(m, "old");
+  await land(m, ALPHA, NOON);
+  m.clock.ms += 40 * DAY;
+  await m.settle();
+  f.db.run("UPDATE attempt SET terminal='completed' WHERE work_id='alpha'");
+  await m.startAttempt({ ...ALPHA, leaseId: "c".repeat(32) }, 2, [ALPHA.issue]);
+  const late = { occurredAtMs: m.clock.ms };
+  await bill(m, "new", late);
+  await planned(m, ALPHA, NOON);
+  await bill(m, "new", late);
+  const once = dollars(2, 2);
+  expect(figures(m, reader, "merged-spend")).toEqual(once);
+  await m.settle();
+  expect(figures(m, reader, "merged-spend")).toEqual(once);
 });
 
 test("a late bill adds to the day and the merge of an issue that is long closed", async () => {

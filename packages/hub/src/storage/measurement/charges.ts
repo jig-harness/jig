@@ -132,6 +132,7 @@ export function foldCharge(
     sql`SELECT target FROM work_order WHERE p='work' AND work_id=${charge.workId}`,
   );
   if (!work) return refuse("not-found");
+  transferMerged(tx, nowMs, charge.workId);
   const before = heldCharge(tx, charge);
   const boundaries = boundaryReader(tx);
   // What a charge tells about is fixed by its first confirmation.
@@ -217,7 +218,7 @@ const newestScope = (tx: Queries, { partition, target }: WorkInput) =>
   readEvidence(
     tx,
     sql`o.p=${partition} AND o.source='tracker-history' AND o.binding=${target} AND ${newestSql}
-      AND json_extract(o.details,'$.event.eventKind')='scope' ORDER BY o.occurred_ms DESC LIMIT 1`,
+      AND json_extract(o.details,'$.event.eventKind')='scope' ORDER BY o.occurred_ms DESC,o.event_id DESC LIMIT 1`,
   )[0];
 
 /** The pulls that finish an issue: those its newest scope requires. One unknown

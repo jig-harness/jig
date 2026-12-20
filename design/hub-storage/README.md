@@ -604,9 +604,10 @@ everything the work was offered on until then, because an attempt does not say
 which offer it took. A later offer, or an issue that moves, changes neither a
 stored fact nor its totals. A row without a boundary counts for all inputs of
 its work. A single row also needs a grant for the repositories its inputs
-belong to now. The history of an issue has no boundary of its own. It counts
-for the repository its current report names, also for the days before that
-report, and follows the issue when that changes.
+belong to now. The history of an issue counts for the repository its
+current report names, also for the days before that report, and follows the
+issue when that changes. It gets a boundary of its own when the issue is
+deleted, and keeps the last repository by it.
 
 A fact can be counted in another one: a run in a parent run that includes its
 children, a claim in another claim of the same charge, or a proposal in the
@@ -626,7 +627,8 @@ Upkeep takes one kind of step in each decision, in this order:
 after that point is never trimmed. A total that cannot be stored exactly is
 stored as withdrawn. Once a day is past its 28 days, a smaller figure never
 replaces a stored one, because part of the evidence may be gone. The total is
-withdrawn instead.
+withdrawn instead. A total of unknown repositories is the exception: it shrinks
+when a fact in it gets its repository.
 
 Keep [what is left of trimmed evidence](../../GLOSSARY.md#trimmed-evidence) in
 `trimmed_evidence` for as long as its daily total lives, because the next
@@ -651,8 +653,8 @@ before it serves. From then on nothing of that time is shown or stored again,
 and upkeep removes the rows in steps. `measurement_erasure` says how far each
 purge has come. Every total with a part in the repository is withdrawn, months
 included. A day that is not stored yet gets its withdrawn totals before the
-first row goes, or it would look whole afterwards. The recovery log keeps the images of the removed
-rows until its own retention ends.
+first row goes, or it would look whole afterwards. The recovery log keeps the
+images of the removed rows until its own retention ends.
 
 ## Restore and transfer
 

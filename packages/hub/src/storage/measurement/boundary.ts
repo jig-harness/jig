@@ -2,7 +2,13 @@
 // reader may see now. A fact about two repositories is shown to a reader of
 // both. A fact whose repositories are not all known is shown to nobody.
 import { sql } from "drizzle-orm/sql";
-import { first, type Queries, refuse, storedInteger } from "../connection.ts";
+import {
+  first,
+  HubStorageError,
+  type Queries,
+  refuse,
+  storedInteger,
+} from "../connection.ts";
 import { canonicalJson, parseStoredJson } from "../records.ts";
 import { type Evidence, fields } from "./model.ts";
 
@@ -46,7 +52,9 @@ function offeredInputs(tx: Queries, workId: string): WorkInput[][] {
     )
     .map(({ payload }) => {
       const inputs = fields(parseStoredJson(payload))?.inputs;
-      return Array.isArray(inputs) ? (inputs as WorkInput[]) : [];
+      if (!Array.isArray(inputs) || inputs.length === 0)
+        throw new HubStorageError("invalid-database", "invalid stored offer");
+      return inputs as WorkInput[];
     });
 }
 
@@ -67,7 +75,15 @@ export function workBoundary(tx: Queries, workId: string | null): Boundary {
   );
 }
 
-/** What a fact about work carries of it. */
+/** Let the history of an issue keep its repository when its row is deleted. */
+export function keepRepository(tx: Queries, partition: string, item: string) {
+  const boundary = ofItem(tx, partition, item);
+  if (partition.startsWith("tracker:") && boundary.length > 0)
+    tx.run(sql`UPDATE observation SET boundary=${boundaryKey(boundary)}
+      WHERE p=${partition} AND source='tracker-history' AND binding=${item}`);
+}
+
+/** What a fact carries of the repositories it was recorded for. */
 type Recorded = Pick<Evidence, "workId"> & Partial<Pick<Evidence, "boundary">>;
 
 /** The repositories of the pulls that a scope event names. */
@@ -113,7 +129,9 @@ export function boundaryReader(
       const item = remembered(itemKey(partition, binding), () =>
         ofItem(tx, partition, binding),
       );
-      return union([item, ...requiredRepositories(fact)]);
+      // The history of a deleted issue keeps the repository it last had.
+      const own = item.length > 0 ? item : (fact.boundary ?? UNKNOWN);
+      return union([own, ...requiredRepositories(fact)]);
     },
   };
 }
@@ -121,6 +139,7 @@ export function boundaryReader(
 export type BoundaryReader = ReturnType<typeof boundaryReader>;
 
 export const boundaryKey = (boundary: Boundary) => canonicalJson(boundary);
+export const UNKNOWN_KEY = boundaryKey(UNKNOWN);
 export const boundaryOf = (key: string) => parseStoredJson(key) as Boundary;
 
 /** A repository bound to this Hub, by its stable ID and by the `owner/name`
