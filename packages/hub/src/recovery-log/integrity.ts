@@ -347,18 +347,3 @@ export function tailVerifier(
     },
   };
 }
-
-export function verifyTail(
-  request: ReadRecoveryTail,
-  head: RecoveryCheckpoint,
-  rows: readonly EntryRow[],
-): RecoveryResult<RecoveryTail> {
-  if (request.localHead.seq > head.seq)
-    return failure("local-ahead", request.localHead.seq);
-  const verifier = tailVerifier(request, head);
-  for (const row of rows) {
-    const checked = verifier.add(row);
-    if (!checked.ok) return checked;
-  }
-  return verifier.finish();
-}

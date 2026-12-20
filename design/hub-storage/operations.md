@@ -68,6 +68,8 @@ retention. Neither a read nor replay of an outcome confers new authority.
 | `OP-VIEW-16` | `merge.wish` | K | Pull request evidence, policy, `work.merge` and live wish | Work merge wish with its recovery epoch, at most one live per pull request |
 | `OP-VIEW-17` | `merge.withdraw` | K | Live wish and its merge effect | Work end the wish unless its effect is consumed |
 | `OP-VIEW-18` | `merge.show` | R | Pull request evidence, wish, check and grant | Compute the merge controls of the requested items |
+| `OP-VIEW-19` | `work.publication.decide` | K | Human grant, current attempt, preview digest, decision and effects | Update the proposal and its decision in work. Record an approval event for its host and a keyed receipt |
+| `OP-VIEW-20` | `work.publication.show` | R | Human grant and attempt | Read the bounded proposal preview and its decision |
 | `OP-HOST-01` | `host.feed` | R | Boot, grant and stream position | Return eligible events, host journals before acknowledgement |
 | `OP-HOST-02` | `host.ack` | S | Prior checkpoint and stream | Host advance checkpoint monotonically |
 | `OP-HOST-03` | `host.status` | S | Current boot and sample sequence | Host report, capacity observation and evaluation event |
