@@ -67,7 +67,7 @@ test("the installed dispatcher and administration commands carry one host and on
     }),
   );
   const env = installEnv(cwd, join(cwd, "denied.log"));
-  const programs = enrollmentPrograms(cwd, env, hub.pin);
+  const programs = enrollmentPrograms(cwd, env, [], hub.pin);
   expect(await programs.administer(["hosts"], 1)).toBe("hub-unreachable");
   const open = (fenceToken: number, instanceId: string) =>
     openAdministration(
@@ -93,4 +93,7 @@ test("the installed dispatcher and administration commands carry one host and on
   ).toStartWith("not-found:");
   await programs.walk();
   await programs.walkViewer(hub.listeners.feed.origin);
+  await hub.restart(0, "restore");
+  await using _restored = await open(5, "hub");
+  await programs.refusedGrants();
 }, 60_000);

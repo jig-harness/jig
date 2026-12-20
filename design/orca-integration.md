@@ -185,8 +185,8 @@ process-holder check only once it runs, as before the guard. A removal a person 
 not gc's either: it skips the remove hook and the reflection park until
 Orca offers a hook before the removal ([the asks](#what-jig-asks-of-orca)).
 
-The workspace tool's remove steps already run through Jig's own plugin
-(`plugin/gc/worktree-removal.ts`). The `tools/orca` entry point stays
+The workspace tool's remove steps already run through the standalone harness
+(`packages/harness/src/gc/worktree-removal.ts`). The `tools/orca` entry point stays
 as the launcher's `orca` provider and the caller of the workspace-open
 path until a pull request names the launcher's migration to the plugin;
 that pull request deletes the copy.

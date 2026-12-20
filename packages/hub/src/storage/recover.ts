@@ -32,7 +32,11 @@ import {
   readHead,
   safeInteger,
 } from "./connection.ts";
-import { canonicalJson, parseStoredJson } from "./records.ts";
+import {
+  canonicalJson,
+  outstandingEffect,
+  parseStoredJson,
+} from "./records.ts";
 import { recoveryRows } from "./row-changes.ts";
 
 export interface HubRecoveryOptions {
@@ -369,11 +373,23 @@ export async function recoverDatabase(
     sqlite.run("PRAGMA busy_timeout=0");
     sqlite.run("BEGIN IMMEDIATE");
     const rows = await replay(sqlite, db, options.log, fence, options.reason);
-    if (options.reason === "restore") {
-      const now = safeInteger((options.now ?? Date.now)(), "restore time");
+    // Provisioning records no deadline, so zero marks a Hub's first start. It
+    // holds admissions from then, as a restore does.
+    const fresh = first<{ found: bigint }>(
+      db,
+      sql`SELECT 1 AS found FROM instance_root
+        WHERE singleton=1 AND quarantine_until=0`,
+    );
+    if (options.reason === "restore" || fresh) {
+      const now = safeInteger((options.now ?? Date.now)(), "quarantine start");
       const until = safeInteger(now + 360_000, "minimum quarantine deadline");
+      // The quarantine rule tells restored effects by their consumption time,
+      // so the deadline also covers a backup whose clock ran ahead.
       db.run(
-        sql`UPDATE instance_root SET quarantine_until=max(quarantine_until,${until}) WHERE singleton=1`,
+        sql`UPDATE instance_root SET quarantine_until=max(quarantine_until,${until},
+          COALESCE((SELECT max(consumed_ms)+1 FROM effect WHERE ${outstandingEffect}),0),
+          COALESCE((SELECT max(expires_ms) FROM effect WHERE p='work'
+            AND status='reserved'),0)) WHERE singleton=1`,
       );
     }
     const writer = sqlite;

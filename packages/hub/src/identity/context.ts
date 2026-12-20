@@ -23,10 +23,6 @@ export interface HubIdentityOptions {
   };
   readonly signingKey: KeyObject;
   readonly dashboardOrigin: string;
-  readonly quarantine: {
-    readonly quarantineActive: boolean;
-    readonly quarantineEndsAtMs?: number | null;
-  };
   readonly now: () => number;
   /** What the trusted front sends with each request it verified. */
   readonly frontSecret?: string;

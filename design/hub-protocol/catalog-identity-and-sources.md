@@ -296,7 +296,7 @@ notifications through `OP-SRC-03`. A replay cannot restore an approval.
 - **Hub instance / Subject:** Listener-bound `instanceId` + route-specific Linear webhook secret · delivery ID and issue occurrence
 - **Permission:** `Linear-Signature` (`HMAC-SHA256`) verified over exact raw bytes before parse, **plus** freshness check strictly against Linear's signed JSON body field `webhookTimestamp` (within bounded replay window, default 5 minutes; no unsigned header fallback)
 - **Preconditions:** Team/queue in configured served namespaces
-- **State transition / Durable decision point:** Under tracker partition lock: atomically persist authenticated event key, normalized tracker facts, advanced `latestSourceWatermark`, and a resumable work-partition invalidation obligation (`appliedToWork: false`) before returning `202`; duplicate delivery resumes any unapplied obligation idempotently by `sourceWatermark` before returning `200`
+- **State transition / Durable decision point:** Under tracker partition lock: atomically persist authenticated event key, normalized tracker facts, advanced `latestSourceWatermark`, and a resumable work-partition invalidation obligation (`appliedToWork: false`) before returning `200` (the tracker retries and may disable its webhook on any other status); duplicate delivery resumes any unapplied obligation idempotently by `sourceWatermark` before returning `200`
 - **Allowed effects:** Refreshes Work view priority/state/assignee and prompts hub eligibility evaluation
 - **Transport / Route & Proof:** `POST /webhooks/linear` on `webhooks` listener · `Linear-Signature` + native Linear timestamp
 - **Limits, Timeouts & Retries:** 25 MiB cap; 1s p99 ack target

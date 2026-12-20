@@ -81,7 +81,6 @@ async function serve(
     instance: storage.instance,
     signingKey: config.signingKey,
     dashboardOrigin: server.dashboardOrigin,
-    quarantine: anchor.recovery,
     now: clock.wallMs,
     ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
     random: randomBytes,

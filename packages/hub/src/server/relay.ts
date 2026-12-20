@@ -1,5 +1,6 @@
 import type { IncomingMessage } from "node:http";
 import type { DispatchContext } from "./dispatch.ts";
+import { quarantineEnd } from "./quarantine.ts";
 import { RequestRefusal } from "./refusal.ts";
 import type { ReplyFrame } from "./reply.ts";
 import type { HubListener, HubOptions } from "./types.ts";
@@ -39,8 +40,17 @@ async function readiness(context: DispatchContext, peer: string | undefined) {
   return frame(
     ready ? 200 : 503,
     "text/plain",
-    Buffer.from(ready ? "ready" : "not ready"),
+    Buffer.from(ready ? `ready${holdNotice(context)}` : "not ready"),
   );
+}
+
+/** A quarantined Hub serves, so it stays ready; this says why it admits no
+ * work, and until when. */
+function holdNotice(context: DispatchContext): string {
+  const state = context.quarantine();
+  return state.active
+    ? `\nquarantine-active until ${quarantineEnd(state)}`
+    : "";
 }
 
 function viewerAsset(

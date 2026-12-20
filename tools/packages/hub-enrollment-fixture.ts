@@ -1,6 +1,7 @@
 // Scope: whole Hubs for the enrollment tests, each with its own database,
 // recovery log, key and listeners, plus the real host client that talks to
 // them. Both sides share one clock, so a test can move three months.
+import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import {
   createHash,
@@ -82,6 +83,13 @@ export function enrollmentScratch({ realTime = false } = {}) {
 
 export type Scratch = ReturnType<typeof enrollmentScratch>;
 
+/** These cases start after a new Hub's first six minutes: a deadline long past
+ * stands for a first start that is over. */
+function endFirstStartHold(databasePath: string) {
+  using db = new Database(databasePath, { readwrite: true });
+  db.run("UPDATE instance_root SET quarantine_until=1");
+}
+
 export async function openHub(
   scratch: Scratch,
   instanceId: string,
@@ -97,6 +105,7 @@ export async function openHub(
     instance: { instanceId, generation: 1, manifestDigest: MANIFEST },
   };
   provision(config);
+  endFirstStartHold(config.databasePath);
   const anchor = openLocalRecoveryAnchor(
     join(scratch.directory, `${instanceId}.anchor`),
     { instanceId, partitions: ["directory", "work"] },
@@ -105,14 +114,17 @@ export async function openHub(
     options.signingKey ?? generateKeyPairSync("ed25519").privateKey;
   const random = seededRandom(options.seed ?? instanceId);
 
-  async function start(port = 0) {
+  async function start(
+    port = 0,
+    reason: "reconcile" | "restore" = "reconcile",
+  ) {
     const fence = await anchor.readCoordinator(instanceId);
     assert(fence.ok);
     const recovered = await recoverHubStorage(config, {
       log: options.wrapLog?.(anchor) ?? anchor,
       coordinator: anchor,
       expectedFence: fence.value,
-      reason: "reconcile",
+      reason,
       now: scratch.clock.now,
     });
     assert(recovered.ok);
@@ -123,7 +135,6 @@ export async function openHub(
       instance: config.instance,
       signingKey,
       dashboardOrigin: ORIGIN,
-      quarantine: { quarantineActive: false },
       now: scratch.clock.now,
       frontSecret: FRONT_SECRET,
       random,
@@ -142,7 +153,7 @@ export async function openHub(
           local: head,
           anchor: head,
           recoveryEpoch: hub.fence.recoveryEpoch,
-          quarantineActive: false,
+          quarantineEndsAtMs: null,
         },
       },
       listeners: {
@@ -198,9 +209,9 @@ export async function openHub(
         ),
       };
     },
-    async restart(port = 0) {
+    async restart(port = 0, reason?: "reconcile" | "restore") {
       await stop();
-      running = await start(port);
+      running = await start(port, reason);
     },
     async [Symbol.asyncDispose]() {
       await stop();

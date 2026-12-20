@@ -20,17 +20,20 @@ async function* lines(output: ReadableStream<Uint8Array>) {
   }
 }
 
+const VIEWER = "front:alice@example.com";
 const LABEL = "runner \u009b31m\u202e\u{e0041}";
 
 export function enrollmentPrograms(
   cwd: string,
   env: Record<string, string>,
+  preload: readonly string[],
   hub: { instanceId: string; hubUrl: string; hubKeyFingerprint: string },
 ) {
   const command = (program: string, args: string[]) => [
     process.execPath,
     "--no-install",
     "--no-env-file",
+    ...preload,
     `${program}/main.js`,
     ...args,
   ];
@@ -63,25 +66,36 @@ export function enrollmentPrograms(
   const host = (name: string, args: string[] = [], code?: number) =>
     run("dispatcher", [name, ...hostArguments, ...args], code);
 
-  /** Join as a person does it: read the host's screen, approve on the server. */
-  async function join_() {
+  const joinArguments = [
+    "--hub",
+    hub.hubUrl,
+    "--fingerprint",
+    hub.hubKeyFingerprint,
+    "--label",
+    LABEL,
+    "--scope",
+    "scope.json",
+  ];
+  const writeScope = () =>
     writeFileSync(
       join(cwd, "scope.json"),
       JSON.stringify({ repositories: ["sample/widgets"], queues: ["default"] }),
     );
+
+  const writeViewer = () =>
+    writeFileSync(
+      join(cwd, "viewer.json"),
+      JSON.stringify({
+        capabilities: ["work.read"],
+        repositories: ["sample/widgets"],
+      }),
+    );
+
+  /** Join as a person does it: read the host's screen, approve on the server. */
+  async function join_() {
+    writeScope();
     const child = Bun.spawn(
-      command("dispatcher", [
-        "join",
-        ...hostArguments,
-        "--hub",
-        hub.hubUrl,
-        "--fingerprint",
-        hub.hubKeyFingerprint,
-        "--label",
-        LABEL,
-        "--scope",
-        "scope.json",
-      ]),
+      command("dispatcher", ["join", ...hostArguments, ...joinArguments]),
       { cwd, env, stdout: "pipe", stderr: "pipe", timeout: 30_000 },
     );
     const errors = child.stderr.text();
@@ -139,15 +153,8 @@ export function enrollmentPrograms(
 
   /** Allow a person, give them a token, and end both through the commands. */
   async function walkViewer(feedUrl: string) {
-    writeFileSync(
-      join(cwd, "viewer.json"),
-      JSON.stringify({
-        capabilities: ["work.read"],
-        repositories: ["sample/widgets"],
-      }),
-    );
-    const viewer = "front:alice@example.com";
-    const allow = ["allow", viewer, "--scope"];
+    writeViewer();
+    const allow = ["allow", VIEWER, "--scope"];
     // A host's scope names no capability, so it grants a viewer nothing.
     expect(await administer([...allow, "scope.json"], 1)).toStartWith(
       "invalid-request: invalid scope",
@@ -156,7 +163,7 @@ export function enrollmentPrograms(
       grantRevision: 1,
       status: "active",
     });
-    const token = ["token", viewer, "--class", "human-cli"];
+    const token = ["token", VIEWER, "--class", "human-cli"];
     const { token: secret, tokenId } = await administer(token);
     const hello = async () => {
       const response = await fetch(`${feedUrl}/feed/hello`, {
@@ -182,11 +189,56 @@ export function enrollmentPrograms(
       alreadyRevoked: false,
     });
     expect(await hello()).toBe(401);
-    expect(await administer(["revoke", "viewer", viewer])).toMatchObject({
+    expect(await administer(["revoke", "viewer", VIEWER])).toMatchObject({
       grantRevision: 2,
       status: "revoked",
     });
     expect(await administer(token, 1)).toStartWith("outside-scope:");
   }
-  return { administer, host, join: join_, walk, walkViewer };
+  /** The first line a host's join prints when the Hub refuses it. */
+  const refusedJoin = () => {
+    writeScope();
+    return host("join", joinArguments, 1);
+  };
+  /** While the Hub admits nothing new, its administrator reads and revokes. */
+  async function refusedGrants() {
+    writeScope();
+    writeViewer();
+    const digest = `sha256:${"0".repeat(64)}`;
+    for (const command of [
+      [
+        "approve",
+        "ABCD2345",
+        "--key-fingerprint",
+        digest,
+        "--encryption-key-fingerprint",
+        digest,
+      ],
+      ["grant", "absent", "--scope", "scope.json"],
+      ["allow", VIEWER, "--scope", "viewer.json"],
+      ["token", VIEWER, "--class", "human-cli"],
+    ])
+      expect(await administer(command, 1)).toMatch(
+        /^quarantine-active: nothing new is admitted until \d{4}-\d\d-\d\dT/,
+      );
+    for (const command of ["joins", "hosts", "viewers"])
+      expect(await administer([command])).toBeArray();
+    for (const target of [
+      ["host", "absent"],
+      ["viewer", "front:nobody"],
+      ["token", "absent"],
+    ])
+      expect(await administer(["revoke", ...target], 1)).toStartWith(
+        "not-found:",
+      );
+  }
+  return {
+    administer,
+    host,
+    join: join_,
+    refusedJoin,
+    refusedGrants,
+    walk,
+    walkViewer,
+  };
 }

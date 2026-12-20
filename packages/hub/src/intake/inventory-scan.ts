@@ -1,0 +1,258 @@
+// Scope: the Hub-run inventory scan (OP-SRC-08, Mode A). It enumerates one
+// scope page by page through governed reads. Only a whole enumeration may
+// nominate rows, and only a direct read of each one may remove it.
+import { randomBytes } from "node:crypto";
+import type {
+  CapturedTarget,
+  CoverageGapReason,
+  InventoryCandidate,
+  InventoryScope,
+  StorageRefusal,
+} from "../storage/index.ts";
+import { inventoryTarget } from "../storage/index.ts";
+import { notifyWork, type WorkNotice } from "./drain.ts";
+import type { ReadOutcome, SourceReader, TargetAnswer } from "./read.ts";
+import type { RefreshStorage, SourceRefresher } from "./refresh.ts";
+import type { SourceScope } from "./scope.ts";
+import type { StoragePort } from "./storage-port.ts";
+import { scopeNamespace } from "./targets.ts";
+
+export type ScanStorage = StoragePort<
+  | "startInventoryScan"
+  | "recordInventoryPage"
+  | "inventoryDeletionCandidates"
+  | "confirmInventoryDeletion"
+> &
+  RefreshStorage;
+
+export interface InventoryScanOptions extends WorkNotice {
+  readonly storage: ScanStorage;
+  readonly readers: readonly SourceReader[];
+  readonly scope: SourceScope;
+  readonly refresher: SourceRefresher;
+}
+
+export interface ScanRequest {
+  readonly partition: string;
+  readonly scope: InventoryScope;
+  readonly signal?: AbortSignal;
+}
+
+export type ScanResult =
+  | {
+      readonly kind: "completed";
+      readonly scanBoundaryId: string;
+      readonly pages: number;
+      /** Items a direct read confirmed absent. */
+      readonly deleted: readonly string[];
+      /** Candidates whose row stays, because nothing proved them gone. */
+      readonly kept: readonly string[];
+    }
+  /** The scan stopped early. Without `deleted` it never saw the whole scope and
+   * touched no row. With it, every missing row was marked and these were
+   * removed, each after its own direct read. */
+  | {
+      readonly kind: "interrupted";
+      readonly reason: CoverageGapReason;
+      readonly deleted?: readonly string[];
+    }
+  | {
+      readonly kind: "refused";
+      readonly code: StorageRefusal;
+      readonly deleted?: readonly string[];
+    };
+
+/** A scan whose last page is recorded. */
+interface Enumerated {
+  readonly scanBoundaryId: string;
+  readonly pages: number;
+}
+
+/** A scan that stopped before its end. */
+type Stopped = Exclude<ScanResult, { readonly kind: "completed" }>;
+
+const MAX_PAGES = 1_000;
+const CANDIDATE_PAGE = 100;
+
+/** Why the storage ended a scan, as the reason of the gap it leaves. A refusal
+ * that says nothing about the scan itself has none. */
+const ENDED: Partial<Record<StorageRefusal, CoverageGapReason>> = {
+  "scan-boundary-expired": "deadline-passed",
+  "grant-stale": "outside-scope",
+  "stale-revision": "incomplete-read",
+  "revision-conflict": "incomplete-read",
+};
+
+export function createInventoryScanner(options: InventoryScanOptions) {
+  const { storage, refresher, nowMs } = options;
+
+  async function interrupted(
+    { partition, scope }: ScanRequest,
+    reason: CoverageGapReason,
+    holdUntilAtMs: number | null = null,
+  ): Promise<Stopped> {
+    const decision = await storage.recordCoverageGap({
+      partition,
+      target: inventoryTarget(scope),
+      reason,
+      holdUntilAtMs,
+      observedAtMs: nowMs(),
+    });
+    return decision.ok
+      ? { kind: "interrupted", reason }
+      : { kind: "refused", code: decision.code };
+  }
+
+  async function ended(
+    request: ScanRequest,
+    code: StorageRefusal,
+  ): Promise<Stopped> {
+    const reason = ENDED[code];
+    return reason === undefined
+      ? { kind: "refused", code }
+      : await interrupted(request, reason);
+  }
+
+  /** Record every page of the scope. Answers the page count, or how the scan
+   * ended before the last page. */
+  async function enumerate(
+    request: ScanRequest,
+    reader: SourceReader,
+    scanBoundaryId: string,
+  ): Promise<number | Stopped> {
+    const { partition, scope, signal } = request;
+    let cursor: string | null = null;
+    for (let pageSeq = 1; pageSeq <= MAX_PAGES; pageSeq += 1) {
+      const page = await reader.list(partition, scope, cursor, signal);
+      if (!page.ok) {
+        const { code, holdUntilAtMs, cause } = page.failure;
+        if (cause !== undefined)
+          options.onDefect?.({ stage: "read", partition, cause });
+        return await interrupted(request, code, holdUntilAtMs);
+      }
+      const { authorityGeneration, presentIds, next } = page.value;
+      const decision = await storage.recordInventoryPage({
+        partition,
+        scanBoundaryId,
+        grantRevision: authorityGeneration,
+        pageSeq,
+        ...(next === null ? { totalPages: pageSeq } : {}),
+        complete: next === null,
+        presentIds: [...new Set(presentIds)],
+        nowMs: nowMs(),
+      });
+      if (!decision.ok) return await ended(request, decision.code);
+      if (next === null) return pageSeq;
+      cursor = next;
+    }
+    return await interrupted(request, "incomplete-read");
+  }
+
+  /** The row stays. Commit what its direct read found, or the gap that read
+   * leaves, and answer why the scan cannot go on, if it cannot. */
+  async function keepRow(
+    request: ScanRequest,
+    captured: CapturedTarget,
+    answer: ReadOutcome<TargetAnswer>,
+  ): Promise<false | Stopped> {
+    const settled = await refresher.settle(captured, answer);
+    if (settled?.kind === "refused") return await ended(request, settled.code);
+    // The next read would only meet the same spent quota.
+    return settled?.kind === "unread" && settled.reason === "quota-wait"
+      ? await interrupted(request, settled.reason, settled.holdUntilAtMs)
+      : false;
+  }
+
+  /** Read one candidate directly. Only an answer that shows its repository or
+   * team without the item removes the row; any other keeps it. Answers whether
+   * the row is gone, or why no other candidate can be decided either. */
+  async function confirm(
+    request: ScanRequest,
+    reader: SourceReader,
+    scanBoundaryId: string,
+    { item, target }: InventoryCandidate,
+  ): Promise<boolean | Stopped> {
+    const { partition, signal } = request;
+    const captured = await storage.captureSourceTarget({ partition, target });
+    const answer = await reader.read({ partition, target }, signal);
+    if (!answer.ok || answer.value.kind === "found")
+      return await keepRow(request, captured, answer);
+    const decision = await storage.confirmInventoryDeletion({
+      partition,
+      item,
+      scanBoundaryId,
+      grantRevision: answer.value.authorityGeneration,
+      captured,
+      verifiedAtMs: nowMs(),
+      nowMs: nowMs(),
+    });
+    // A newer delivery or row keeps the item, and says nothing about others.
+    if (decision.ok || decision.code === "stale-evidence") return decision.ok;
+    return await ended(request, decision.code);
+  }
+
+  /** Ask about every row the whole enumeration missed. A refusal, a spent quota
+   * or a cancelled signal ends that early, and then the result says so. */
+  async function removeConfirmed(
+    request: ScanRequest,
+    reader: SourceReader,
+    { scanBoundaryId, pages }: Enumerated,
+  ): Promise<ScanResult> {
+    const deleted: string[] = [];
+    const kept: string[] = [];
+    let after: string | undefined;
+    for (;;) {
+      const candidates = await storage.inventoryDeletionCandidates(
+        request.partition,
+        scanBoundaryId,
+        CANDIDATE_PAGE,
+        after,
+      );
+      for (const candidate of candidates) {
+        if (request.signal?.aborted)
+          return { ...(await interrupted(request, "cancelled")), deleted };
+        const gone = await confirm(request, reader, scanBoundaryId, candidate);
+        if (typeof gone !== "boolean") return { ...gone, deleted };
+        (gone ? deleted : kept).push(candidate.item);
+      }
+      if (candidates.length < CANDIDATE_PAGE)
+        return { kind: "completed", scanBoundaryId, pages, deleted, kept };
+      after = candidates.at(-1)?.item;
+    }
+  }
+
+  return {
+    /** Scan one scope once. The boundary is new and is never reused. */
+    async scan(request: ScanRequest): Promise<ScanResult> {
+      const { partition, scope } = request;
+      const namespace = scopeNamespace(scope);
+      const reader = options.readers.find((candidate) =>
+        candidate.subjectOf(partition, namespace),
+      );
+      const subject = reader?.subjectOf(partition, namespace);
+      if (!reader || !subject)
+        return await interrupted(request, "outside-scope");
+      const served = await options.scope.check(subject);
+      if (served.kind !== "served")
+        return await interrupted(
+          request,
+          served.kind === "outside" ? "outside-scope" : "scope-unverified",
+        );
+      const scanBoundaryId = randomBytes(16).toString("hex");
+      const started = await storage.startInventoryScan({
+        partition,
+        scope,
+        scanBoundaryId,
+        grantRevision: served.authorityGeneration,
+        nowMs: nowMs(),
+      });
+      if (!started.ok) return await ended(request, started.code);
+      const pages = await enumerate(request, reader, scanBoundaryId);
+      if (typeof pages !== "number") return pages;
+      const enumerated = { scanBoundaryId, pages };
+      const result = await removeConfirmed(request, reader, enumerated);
+      await notifyWork(options, partition);
+      return result;
+    },
+  };
+}

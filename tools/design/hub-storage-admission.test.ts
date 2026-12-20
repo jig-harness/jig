@@ -1,11 +1,7 @@
 import { expect, test } from "bun:test";
-import { generateKeyPairSync, sign } from "node:crypto";
 import { join } from "node:path";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../packages/hub/src/recovery-log/port.ts";
-import {
-  burnAttestationBytes,
-  canonicalDigest,
-} from "../../packages/hub/src/storage/burn.ts";
+import { canonicalDigest } from "../../packages/hub/src/storage/burn.ts";
 import { recoverHubStorage } from "../../packages/hub/src/storage/index.ts";
 import type { LocalBurnAttestation } from "../../packages/protocol/src/contract/entry.ts";
 import {
@@ -16,12 +12,16 @@ import {
   unchanged,
 } from "./hub-storage-fixture.ts";
 import {
+  attest,
+  burnProof,
   chainLink,
+  consumeLink,
   heldLog,
   hold,
   initial,
   invocationId,
-  journal,
+  key,
+  type Link,
   open,
   recoveryFixture,
   reservationId,
@@ -29,39 +29,6 @@ import {
   runner,
   target,
 } from "./hub-storage-recovery-fixture.ts";
-
-const key = generateKeyPairSync("ed25519");
-
-type Link = ReturnType<typeof chainLink>;
-
-/** Attest that `chain` burns the invocation, seen from the `signed` tip. */
-function attest(base: Link, burned: Link, chain: Link[], signed = base) {
-  const tip = chain.at(-1) ?? burned;
-  const fields: Omit<LocalBurnAttestation, "signature"> = {
-    kind: "local-burn-attestation",
-    ...journal,
-    reservationId: burned.reservationId,
-    invocationId: burned.invocationId,
-    baseAnchorSeq: base.seq,
-    baseAnchorDigest: base.entryDigest,
-    anchoredTipSeq: signed.seq,
-    anchoredTipDigest: signed.entryDigest,
-    journalSeq: burned.seq,
-    journalPrevDigest: burned.prevDigest,
-    checkpointKind: "os-monotonic-counter",
-    checkpointSeq: tip.seq,
-    checkpointTipDigest: tip.entryDigest,
-    chainProof: chain,
-    burnedAtMs: burned.recordedAtMs,
-  };
-  const signature = sign(null, burnAttestationBytes(fields), key.privateKey);
-  return { ...fields, signature: signature.toString("base64url") };
-}
-
-function burnProof(pending: Link) {
-  const burned = chainLink(2, pending.entryDigest, "burned-unused");
-  return { burned, proof: attest(pending, burned, [burned]) };
-}
 
 const secondReservation = "c".repeat(32);
 const secondInvocation = "d".repeat(32);
@@ -106,12 +73,6 @@ async function reserveSecond(
     journalTipDigest: link.entryDigest,
     anchorExtension: [link],
   };
-}
-
-function consumeLink(consume: Awaited<ReturnType<typeof reserveLaunch>>) {
-  const link = consume.anchorExtension[0];
-  if (!link) throw new Error("Missing consume-pending link");
-  return link;
 }
 
 test("an admission waits for another decision instead of losing its reply right", async () => {

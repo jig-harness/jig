@@ -38,7 +38,7 @@ import { join } from "node:path";
 import {
   PARK_TIMEOUT_MS,
   parkFindings,
-} from "../../plugin/gc/worktree-removal.ts";
+} from "../../packages/harness/src/gc/worktree-removal.ts";
 import { errnoCode } from "../../plugin/shared/errors.ts";
 import { processAlive } from "../../plugin/shared/orca-workspace/process-start.ts";
 import {
@@ -72,7 +72,7 @@ export {
   HOOKS_DIR,
   SUPERVISOR,
 } from "../../plugin/shared/worktree-hooks.ts";
-export { PARK_TIMEOUT_MS } from "../../plugin/gc/worktree-removal.ts";
+export { PARK_TIMEOUT_MS } from "../../packages/harness/src/gc/worktree-removal.ts";
 
 /** How long the tool waits for the plugin event to take the claim before running the hook itself. */
 export const PLUGIN_GRACE_MS = 5_000;

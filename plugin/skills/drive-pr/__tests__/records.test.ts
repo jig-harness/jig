@@ -143,7 +143,7 @@ describe("the envelope codec", () => {
     expect(decode("{not json").ok ? "ok" : "failed").toBe("failed");
     const other = readEnvelope(envelope(), "drive-ledger");
     expect(other.ok ? "ok" : other.failure.code).toBe("unexpected-kind");
-    const plain = readEnvelope({ ...envelope(), kind: "gc-receipt" });
+    const plain = readEnvelope({ ...envelope(), kind: "gc-admission" });
     expect(plain.ok ? "ok" : plain.failure.code).toBe("unenveloped-kind");
   });
 

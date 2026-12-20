@@ -12,8 +12,10 @@ interface Registry {
   dispatching: number;
   shutdownRequested: boolean;
 }
-const registryKey = Symbol.for("jig.cleanup.registry");
-const globals = globalThis as typeof globalThis & { [registryKey]?: Registry };
+declare global {
+  /** One registry for every copy of this module in the process. */
+  var __jigCleanupRegistry: Registry | undefined;
+}
 
 function report(error: unknown): void {
   try {
@@ -117,8 +119,8 @@ function createRegistry(): Registry {
   return registry;
 }
 
-const registry = globals[registryKey] ?? createRegistry();
-globals[registryKey] = registry;
+globalThis.__jigCleanupRegistry ??= createRegistry();
+const registry = globalThis.__jigCleanupRegistry;
 
 /** Register once; disposal is idempotent and waits behind active cancellation. */
 export function registerCleanup(cleanup: () => void): Disposable {

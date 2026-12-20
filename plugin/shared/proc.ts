@@ -304,17 +304,17 @@ interface CancellationRegistry {
   cancelWindows: Map<number, () => Promise<boolean>>;
   inflight?: Promise<boolean>;
 }
-const registryKey = Symbol.for("jig.review.process-cancellation.v1");
-const globalRegistry = globalThis as typeof globalThis & {
-  [key: symbol]: CancellationRegistry | undefined;
-};
-const cancellation = globalRegistry[registryKey] ?? {
+declare global {
+  /** One registry for every copy of this module in the process. */
+  var __jigProcessCancellation: CancellationRegistry | undefined;
+}
+globalThis.__jigProcessCancellation ??= {
   handlerRegistered: false,
   groups: new Map<number, Set<symbol>>(),
   registryDirs: new Map<number, string>(),
   cancelWindows: new Map<number, () => Promise<boolean>>(),
 };
-globalRegistry[registryKey] = cancellation;
+const cancellation = globalThis.__jigProcessCancellation;
 const cancellableGroups = cancellation.groups;
 
 /** Whether any process is left in the group `pgid` leads. */

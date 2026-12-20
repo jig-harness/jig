@@ -7,6 +7,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { type HostScope, isHostScope } from "@jig/protocol/contract";
 import type { Administration } from "../identity/index.ts";
+import { quarantineEnd } from "../server/quarantine.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import { type Input, InvalidCommand, text } from "./administration-input.ts";
 import { viewerCommands } from "./viewer-commands.ts";
@@ -72,6 +73,12 @@ const commands: typeof viewerCommands = {
     }),
 };
 
+/** What gives a host or a viewer something new. A quarantined Hub refuses it,
+ * and still answers what it holds and revokes. */
+const ADMISSIONS = new Set(["approve", "grant", "allow", "token"]);
+
+class AdmissionsHeld extends Error {}
+
 async function perform(operations: Administration, input: Input) {
   const { command } = input;
   const run =
@@ -79,6 +86,11 @@ async function perform(operations: Administration, input: Input) {
       ? commands[command]
       : undefined;
   if (!run) throw new InvalidCommand("unknown command");
+  const quarantine = operations.quarantine();
+  if (quarantine.active && ADMISSIONS.has(String(command)))
+    throw new AdmissionsHeld(
+      `nothing new is admitted until ${quarantineEnd(quarantine)}`,
+    );
   return await run(operations, input);
 }
 
@@ -105,6 +117,8 @@ async function readCommand(request: IncomingMessage): Promise<Input> {
 function refusal(error: unknown, onDefect: (cause: unknown) => void) {
   if (error instanceof InvalidCommand)
     return { code: "invalid-request", reason: error.message };
+  if (error instanceof AdmissionsHeld)
+    return { code: "quarantine-active", reason: error.message };
   if (
     error instanceof RequestRefusal &&
     error.failure.code !== "internal-defect"

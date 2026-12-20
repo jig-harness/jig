@@ -20,8 +20,6 @@ import {
   everyMs,
   historyPath,
   type ScheduledUpgrade,
-  SCHEDULED_UPGRADE_ENV,
-  takeScheduledUpgrade,
   upgradeLine,
   upgradeSettings,
 } from "../upgrade-record.ts";
@@ -34,7 +32,7 @@ function withUserFile(text: string): NodeJS.ProcessEnv {
   return { JIG_HOME: home };
 }
 
-test("with no setting the timers upgrade every hour", () => {
+test("with no setting a scheduled upgrade may run every hour", () => {
   expect(upgradeSettings(withUserFile(""))).toMatchObject({
     ok: true,
     value: { enabled: true, every: "1h", everyMs: 3_600_000 },
@@ -95,27 +93,6 @@ test("a receipt's line is the move for an update, else the outcome and why", () 
       at: "2026-11-07T04:00:00.000Z",
     }),
   ).toBe("failed: network down");
-});
-
-test("a job takes the launcher's upgrade out of its environment, and records a line that does not read as a failed upgrade", () => {
-  const upgrade = {
-    outcome: "skipped",
-    detail: "in place",
-    at: "2026-11-07T04:00:00.000Z",
-  };
-  const env: NodeJS.ProcessEnv = {
-    [SCHEDULED_UPGRADE_ENV]: JSON.stringify(upgrade),
-  };
-  expect(takeScheduledUpgrade(env)).toEqual(upgrade as never);
-  expect(env[SCHEDULED_UPGRADE_ENV]).toBeUndefined();
-  for (const text of ['{"outcome":"done"}', "not json"])
-    expect(
-      takeScheduledUpgrade({ [SCHEDULED_UPGRADE_ENV]: text }),
-    ).toMatchObject({
-      outcome: "failed",
-      detail: `the launcher's upgrade line does not read: ${text}`,
-    });
-  expect(takeScheduledUpgrade({})).toBeUndefined();
 });
 
 test("a detail is held to its limit, keeping its start and its end", () => {

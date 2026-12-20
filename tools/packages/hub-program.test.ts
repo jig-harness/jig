@@ -131,7 +131,7 @@ const postgres = process.env.JIG_HUB_POSTGRES_TEST_URL;
 test.skipIf(!postgres)(
   "open Relay, try login and work, stop during a held request and restart",
   async () => {
-    await withProgram(async ({ config, run, serve, enrollment }) => {
+    await withProgram(async ({ config, run, serve, enrollment, clock }) => {
       run("provision");
       const anchor = await provisionAnchor(postgres ?? "");
       writeFileSync(config.recoveryUrlFile, anchor.writer);
@@ -147,24 +147,39 @@ test.skipIf(!postgres)(
         "relay-incompatible",
       );
       const headers = [["Host", new URL(config.dashboardOrigin).host]] as const;
-      const ready = async (feed: string) => {
+      const readiness = async (feed: string) => {
         const reply = await sendRequest(new URL(feed), {
           path: "/ready",
           method: "GET",
         });
         expect(reply.status).toBe(200);
-        expect(reply.bytes.toString()).toBe("ready");
+        return reply.bytes.toString();
       };
+      const ready = async (feed: string) =>
+        expect(await readiness(feed)).toBe("ready");
+      // A new Hub admits no work for six minutes. Its first start reads a
+      // clock that far behind, so the hold ends at the real time.
+      const holdMs = 360_000;
+      const held503 = /^quarantine-active:/;
+      let notice = "";
+      clock.set(-holdMs);
       let held: ReturnType<typeof connect> | undefined;
       try {
-        await serve(async ({ auth, feed }) => {
-          await ready(feed);
+        await serve(async ({ auth, feed, host }) => {
+          notice = await readiness(feed);
+          const until = notice.match(/^ready\nquarantine-active until (.+)$/);
+          const endsAtMs = Date.parse(until?.[1] ?? "");
+          expect(endsAtMs - clock.now()).toBeGreaterThan(holdMs - 60_000);
+          expect(endsAtMs - clock.now()).toBeLessThanOrEqual(holdMs);
+          const programs = enrollment(host);
+          expect(await programs.refusedJoin()).toMatch(held503);
+          await programs.refusedGrants();
           // A second start on the same ports and database refuses before it
           // moves the fence, so the running hub still signs and reports ready.
           const fence = await readFenceToken(postgres ?? "");
           run("start", {}, "listener-bind-failed");
           expect(await readFenceToken(postgres ?? "")).toBe(fence);
-          await ready(feed);
+          expect(await readiness(feed)).toBe(notice);
           const foreign = await sendRequest(new URL(auth), {
             method: "GET",
             path: "/",
@@ -269,7 +284,7 @@ test.skipIf(!postgres)(
           held.write(
             "POST /feed/work/show HTTP/1.1\r\nHost: viewer.test\r\nContent-Length: 2\r\n\r\n{",
           );
-          await ready(feed);
+          expect(await readiness(feed)).toBe(notice);
           expect(held.destroyed).toBe(false);
         });
       } finally {
@@ -278,7 +293,13 @@ test.skipIf(!postgres)(
       // Every start that reaches the listeners fenced the anchor once; the two
       // refused starts above never touched it.
       expect(await readFenceToken(postgres ?? "")).toBe(2);
+      // A restart halfway through keeps the end it stored.
+      clock.set(-holdMs / 2);
       await serve(async ({ feed, host }) => {
+        expect(await readiness(feed)).toBe(notice);
+        expect(await enrollment(host).refusedJoin()).toMatch(held503);
+        // Past that end the running Hub admits work.
+        clock.set(0);
         await ready(feed);
         // A host enrolled on a database that already served one Hub.
         const programs = enrollment(host);
