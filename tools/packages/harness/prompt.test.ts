@@ -18,11 +18,16 @@ const PLUGIN = join(import.meta.dir, "../../../plugin");
 const REPAIRS = ["conflict.resolve", "review.respond", "ci.repair"];
 const CHANGES = ["pickup.execute", ...REPAIRS];
 
+const deadlineAtMs = Date.UTC(2026, 0, 2, 3, 4, 5);
+
 const told = (kind: string, procedure = "do-item", places = {}): string =>
-  orderPrompt({ kind, payload: { execution: { procedure } } } as Order, {
-    ...{ snapshot: "/s.json", outputDir: "/out", pluginRoot: "/plugin" },
-    ...places,
-  });
+  orderPrompt(
+    { kind, payload: { execution: { procedure, deadlineAtMs } } } as Order,
+    {
+      ...{ snapshot: "/s.json", outputDir: "/out", pluginRoot: "/plugin" },
+      ...places,
+    },
+  );
 
 describe("how an agent is told to work", () => {
   test.each(Object.keys(ORDER_KINDS))(
@@ -85,11 +90,10 @@ describe("how an agent is told to work", () => {
     );
   });
 
-  test("the time is named when it is known", () => {
-    expect(told("ci.repair", "fix-ci", { minutes: 25 })).toContain(
-      "stopped 25 minutes after you start",
+  test("the end of the time is named as a clock shows it", () => {
+    expect(told("ci.repair", "fix-ci")).toContain(
+      "stopped at 2026-01-02T03:04:05Z",
     );
-    expect(told("ci.repair", "fix-ci")).not.toContain("You are stopped");
   });
 });
 
@@ -97,10 +101,7 @@ describe("the instructions of an order", () => {
   test.each(Object.entries(ORDER_KINDS))(
     "of %s say which files are due",
     (kind, { artifacts }) => {
-      const prompt = orderPrompt(
-        { kind, payload: { execution: { procedure: "p" } } } as Order,
-        { snapshot: "/s.json", outputDir: "/out", pluginRoot: "/plugin" },
-      );
+      const prompt = told(kind);
       const kindsAfter = (heading: string): string[] =>
         (prompt.split(heading)[1] ?? "")
           .split("\n\n")[0]

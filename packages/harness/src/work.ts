@@ -63,15 +63,14 @@ function launch(
   const { tool, workspace, outputDir } = prepared;
   const { model, effort, deadlineAtMs } = order.payload.execution;
   const spec = TOOLS[tool.id];
-  const remainingSec = Math.max(1, Math.ceil((deadlineAtMs - now()) / 1_000));
   const prompt = orderPrompt(order, {
     snapshot: join(root, order.payload.snapshot.snapshotRef),
     outputDir,
     pluginRoot: tool.pluginRoot,
     readOnly: spec.readOnly === true,
     isIsolated: isolation !== undefined,
-    minutes: Math.max(1, Math.floor(remainingSec / 60)),
   });
+  const remainingSec = Math.max(1, Math.ceil((deadlineAtMs - now()) / 1_000));
   const args = spec.order({
     model,
     effort,

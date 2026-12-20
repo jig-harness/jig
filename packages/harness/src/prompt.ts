@@ -15,8 +15,6 @@ export interface PromptPlaces {
   readonly readOnly?: boolean;
   /** When true, the agent runs in the harness's isolation. */
   readonly isIsolated?: boolean;
-  /** How long the agent may run, in whole minutes. */
-  readonly minutes?: number;
 }
 
 /** What a file of each kind holds; any other is text. */

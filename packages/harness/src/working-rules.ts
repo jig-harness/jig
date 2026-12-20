@@ -69,7 +69,7 @@ const PRECEDENCE =
 const TESTS =
   "Cover a change of behaviour with a test in the repository's own style. Run it once without your change and see it fail for the right reason; a test you only expect to fail proves nothing. When a test makes no sense for the change, say why.";
 const CHECKS =
-  "Run the repository's own checks on what you changed. Find them in its instructions, else in its configuration (package scripts, a task file, the CI workflow). Take the fast or targeted form, not the whole suite: the one command for quick checks when there is one, else formatter, linter, types and the repository's own rules, and then the test files of what you touched. Regenerate derived files with their command. Fix what your change broke. A check that fails without your change too is named and left alone.";
+  "Run the repository's own checks on what you changed. Find them in its instructions, else in its configuration (package scripts, a task file, the CI workflow). Take the fast or targeted form, not the whole suite: the one command for quick checks when there is one, tried before you call it impossible here, else formatter, linter, types and the repository's own rules; and the test files of what you touched. Regenerate derived files with their command. Fix what your change broke. A check that fails without your change too is named and left alone.";
 const REVIEW =
   "Read your whole diff once as a strict reviewer would: every criterion of the task met, nothing that was not asked for, no leftover. When a criterion is not met, look for another way first; name it as unmet only when none fits.";
 const HONEST =
@@ -105,25 +105,22 @@ function workSteps(order: Order, isReadOnly: boolean): readonly string[] {
   }
 }
 
-/** The whole minutes left, when the order says until when. */
-function timeRule(minutes: number | undefined): string {
-  return minutes === undefined
-    ? ""
-    : `\n\nYou are stopped ${minutes} minutes after you start, and then nothing you did is used. Write the files of your proposal while there is time left; a smaller check that finished is worth more than a larger one that did not. Give a long command its own time limit, and leave nothing running in the background.`;
+/** An agent sees no clock of its own accord, and one that only hears of a limit leaves checks out for it. */
+function timeRule({ execution }: Order["payload"]): string {
+  const end = Temporal.Instant.fromEpochMilliseconds(execution.deadlineAtMs);
+  return `You are stopped at ${end.toString({ smallestUnit: "second" })}, and then nothing you did is used. \`date -u\` tells you the time: look at it before you leave a check out for lack of time, and write the files of your proposal well before the end. Give a long command a time limit of its own, and leave nothing running in the background.`;
 }
 
 export function workingRules(
   order: Order,
-  {
-    pluginRoot,
-    minutes,
-    readOnly = false,
-  }: Pick<PromptPlaces, "pluginRoot" | "minutes" | "readOnly">,
+  { pluginRoot, readOnly = false }: PromptPlaces,
 ): string {
   const steps = workSteps(order, readOnly);
   return `${instructionsRule(order)}
 
 ${procedureRule(order.payload.execution.procedure, pluginRoot)}
 
-${PRECEDENCE}${steps.length === 0 ? "" : `\n\nAnother program publishes your proposal as it is, and a strict reviewer reads it next. So:\n${numbered(steps)}`}${timeRule(minutes)}`;
+${PRECEDENCE}${steps.length === 0 ? "" : `\n\nAnother program publishes your proposal as it is, and a strict reviewer reads it next. So:\n${numbered(steps)}`}
+
+${timeRule(order.payload)}`;
 }
