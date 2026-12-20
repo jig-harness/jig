@@ -564,6 +564,21 @@ describe("the gate", () => {
     );
   });
 
+  test("reads the local skills' scripts in the harness, and not the rest of it", () => {
+    const source = 'export const MARK = "<!-- jig-unregistered -->";\n';
+    const inSkills = "packages/harness/src/skills/do-item/new.ts";
+    const r = gate(root, scratch({ [inSkills]: source, "plugin/a.ts": "" }));
+    expectSpawnExit(r, 1);
+    expect(r.stderr.toString()).toContain(
+      `${inSkills}:1: [records-registry] the hidden marker "jig-unregistered"`,
+    );
+    const outside = gate(
+      root,
+      scratch({ "packages/harness/src/gc/new.ts": source, "plugin/a.ts": "" }),
+    );
+    expect(outside.stderr.toString()).not.toContain("jig-unregistered");
+  });
+
   test("cannot check without a plugin directory", () => {
     const r = gate(root, scratch({ "README.md": "" }));
     expectSpawnExit(r, 2);
