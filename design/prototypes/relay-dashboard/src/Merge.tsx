@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import {
   Check,
   ChevronRight,
@@ -6,11 +6,13 @@ import {
   RotateCcw,
   GitMerge,
   ArrowDownWideNarrow,
-  MoveRight,
   FlaskConical,
   ShieldCheck,
 } from "lucide-react";
-import { ID, type PageProps } from "./shared";
+import { useDemo, Picker } from "./Demo";
+import { head, MergeControl } from "./MergeControl";
+import { automatic, canRequest, labels, proof, pulls } from "./flow";
+import { ID, type PageProps, type WorkItem } from "./shared";
 import {
   assess,
   candidates,
@@ -239,214 +241,298 @@ function pickLabel(simulated: boolean, first: boolean, manual: boolean) {
 export default function Merge({
   items,
   scope,
-  setScope,
   selected,
   order,
   setOrder,
 }: PageProps) {
-  const [preview, setPreview] = useState<number>();
-  const all = candidates(items).sort(rank);
-  const inScope = (r: Candidate) => scope === "All" || r.host === scope;
+  const { board, scene } = useDemo();
+  const offline = scene === "offline";
+  const preview =
+    typeof location !== "undefined" &&
+    new URLSearchParams(location.hash.split("?")[1]).get("preview") === "first"
+      ? selected
+      : undefined;
+  const [snapshot] = useState(board);
+  const detail = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (selected && document.activeElement !== document.body)
+      detail.current?.focus({ preventScroll: true });
+  }, [selected, preview]);
+  const all = candidates(items)
+    .filter((r) => canRequest(board[r.issue].phase))
+    .sort(rank);
+  const inScope = (r: WorkItem) => scope === "All" || r.host === scope;
   const sorted = all.filter(inScope);
-  const rows = sorted
-    .slice()
+  // Reserve the original slots while results arrive. Re-rank on the next visit.
+  const initial = proof
+    .filter((r) => inScope(r) && canRequest(snapshot[r.issue].phase))
     .sort((a, b) => order.indexOf(a.issue) - order.indexOf(b.issue));
-  const pick = rows.find((r) => r.issue === selected) ?? rows[0];
-  if (!pick)
+  const tracking = pulls
+    .filter((r) => inScope(r) && !initial.some((i) => i.issue === r.issue))
+    .sort(
+      (a, b) =>
+        Number(!!snapshot[b.issue].auto) - Number(!!snapshot[a.issue].auto),
+    );
+  const rows = [...initial, ...tracking];
+  const row = rows.find((r) => r.issue === selected) ?? rows[0];
+  if (scene === "empty" || !row)
     return (
       <div className="mg">
-        <h1>Ready to merge</h1>
+        <Picker />
+        <h1>Nothing to merge</h1>
         <p className="mg-lead">
-          No current readiness evidence from {scope}. Check the latest report
-          before acting.
+          No pull requests are ready. Follow their progress in{" "}
+          <a href="#work">Work</a>.
         </p>
-        <button type="button" className="btn" onClick={() => setScope("All")}>
-          All dispatches
-        </button>
       </div>
     );
-  const sim = preview === pick.issue;
-  const view = assess(pick, all);
-  const manual = rows[0] !== sorted[0];
-  const reset = () => {
-    setPreview(undefined);
-    setOrder(all.map((x) => x.issue));
-    location.hash = "merge";
-  };
-  const isMobileDetail = pick.issue === selected;
+  const pick = all.find((p) => p.issue === row.issue);
+  const entry = board[row.issue];
+  const sim = preview === row.issue && !!pick && !offline;
+  const view = pick && assess(pick, all);
+  const manual = initial[0]?.issue !== initial.slice().sort(rank)[0]?.issue;
+  const info = (r: WorkItem) => (
+    <div className="mg-change">
+      <a
+        href={"#merge/" + r.issue}
+        className="mg-target"
+        aria-current={row.issue === r.issue ? "true" : undefined}
+      >
+        {r.title}
+      </a>
+      <div>
+        {r.repo} · <ID kind="pr" item={r} /> · <ID item={r} />
+        {initial.some((i) => i.issue === r.issue) && (
+          <span className={"mg-pri mg-" + r.priority}> · {r.priority}</span>
+        )}
+      </div>
+    </div>
+  );
+  function state(r: WorkItem) {
+    const p = board[r.issue].phase;
+    const e = board[r.issue];
+    if (automatic(e))
+      return (
+        <span className="mg-state" data-tone="mint">
+          Auto-merge on{p !== "enabled" && <small>{labels[p]}</small>}
+        </span>
+      );
+    return (
+      <span
+        className="mg-state"
+        data-tone={
+          p === "ready" || p === "merged"
+            ? "mint"
+            : [
+                  "protected",
+                  "restricted",
+                  "hold",
+                  "findings",
+                  "changed",
+                  "pushed",
+                ].includes(p)
+              ? "amber"
+              : "blue"
+        }
+      >
+        {labels[p]}
+      </span>
+    );
+  }
   return (
-    <div className={`mg${isMobileDetail ? " mg-detail-open" : ""}`}>
+    <div className={"mg" + (row.issue === selected ? " mg-detail-open" : "")}>
+      <Picker />
       <div className="mg-top">
         <div>
           <h1>
-            Ready to merge <span>{rows.length}</span>
+            Ready to merge <span>{sorted.length}</span>
           </h1>
           <p className="mg-lead">
-            Pick a change to see what it releases and which pull requests need a
-            fresh check.
+            Choose a pull request to see what would change.
           </p>
-        </div>
-        <div className="mg-sample">
-          <FlaskConical size={16} /> Local preview only{" "}
-          {(manual || sim) && (
-            <button type="button" onClick={reset}>
-              <RotateCcw size={14} /> Reset
-            </button>
-          )}
         </div>
       </div>
       <div className="mg-grid">
         <div className="mg-list">
-          <div className="mg-section">
-            <h2>{manual ? "Your order" : "Suggested order"}</h2>
-            <span>{sim ? "Previewing one merge" : "Heavier work first"}</span>
-          </div>
-          <div className="mg-row mg-label">
-            <span>Pick</span>
-            <span>Change</span>
-            <span>Priority</span>
-            <span>Waits</span>
-            <span>{sim ? "After preview" : "High-risk / total lines"}</span>
-            <span />
-          </div>
-          {rows.map((r, i) => {
-            const active = pick.issue === r.issue;
-            const state = active
-              ? "Merged in preview"
-              : view.recheck.includes(r)
-                ? "Recheck needed"
-                : "Still ready";
-            return (
-              <div
-                className={`mg-row mg-item${active ? " mg-on" : ""}`}
-                key={r.issue}
-              >
-                <span className="mg-rank">{i + 1}</span>
-                <div className="mg-change">
-                  <a
-                    href={`#merge/${r.issue}`}
-                    onClick={() => setPreview(undefined)}
-                    className="mg-target"
-                    aria-current={active ? "true" : undefined}
-                  >
-                    {r.title}
-                  </a>
-                  <div>
-                    {r.repo} · <ID kind="pr" item={r} /> · <ID item={r} />
-                  </div>
-                </div>
-                <span className={`mg-pri mg-${r.priority}`}>{r.priority}</span>
-                <span className="mg-holds">
-                  {r.blocked.length}
-                  <small> waiting</small>
-                </span>
-                <div className="mg-lines">
-                  {sim ? (
-                    <span
-                      className={
-                        state === "Recheck needed" ? "mg-warn" : "mg-good"
-                      }
-                    >
-                      {state}
-                    </span>
-                  ) : (
-                    <>
-                      <div>
-                        <b>{r.sensitive ?? "?"}</b> / {r.churn}
-                        <small> risk / total</small>
-                      </div>
-                      <div className="mg-bar">
-                        <i
-                          style={{
-                            width:
-                              (100 * r.churn) /
-                                Math.max(...rows.map((x) => x.churn)) +
-                              "%",
-                          }}
-                        />
-                        <b
-                          style={{
-                            width:
-                              (100 * (r.sensitive ?? 0)) /
-                                Math.max(...rows.map((x) => x.churn)) +
-                              "%",
-                          }}
-                        />
-                      </div>
-                    </>
-                  )}
-                </div>
-                <ChevronRight className="mg-arrow" size={16} />
+          {!!initial.length && (
+            <>
+              <div className="mg-section">
+                <h2>{manual ? "Your order" : "Suggested order"}</h2>
+                <span>{sim ? "Preview only" : "Heavier work first"}</span>
               </div>
-            );
-          })}
-          <Reason first={sorted[0]} selected={pick} other={sorted[1]} />
+              <div className="mg-row mg-label">
+                <span>Pick</span>
+                <span>Change</span>
+                <span>Merge</span>
+                <span>Waits</span>
+                <span>
+                  {sim ? "If picked first" : "High-risk / total lines"}
+                </span>
+                <span />
+              </div>
+              {initial.map((r, i) => {
+                const active = row.issue === r.issue;
+                const riskMax = Math.max(...initial.map((x) => x.churn));
+                return (
+                  <div
+                    className={"mg-row mg-item" + (active ? " mg-on" : "")}
+                    key={r.issue}
+                  >
+                    <span className="mg-rank">{i + 1}</span>
+                    {info(r)}
+                    {state(r)}
+                    <span className="mg-holds">
+                      {board[r.issue].phase === "merged" ? 0 : r.blocked.length}
+                      <small> waiting</small>
+                    </span>
+                    <div className="mg-lines">
+                      {sim && canRequest(board[r.issue].phase) ? (
+                        active ? (
+                          "First pick"
+                        ) : view?.recheck.some((x) => x.issue === r.issue) ? (
+                          "Would recheck"
+                        ) : (
+                          "Other target"
+                        )
+                      ) : (
+                        <>
+                          <div>
+                            <b>{r.sensitive ?? "?"}</b> / {r.churn}
+                            <small> risk / total</small>
+                          </div>
+                          <div className="mg-bar">
+                            <i
+                              style={{ width: (100 * r.churn) / riskMax + "%" }}
+                            />
+                            <b
+                              style={{
+                                width:
+                                  (100 * (r.sensitive ?? 0)) / riskMax + "%",
+                              }}
+                            />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                    <ChevronRight className="mg-arrow" size={16} />
+                  </div>
+                );
+              })}
+            </>
+          )}
+          {tracking.length > 0 && (
+            <section className="tracking">
+              <div className="mg-section">
+                <h2>Also tracking</h2>
+                <span>
+                  {tracking.length}{" "}
+                  {tracking.length === 1 ? "pull request" : "pull requests"}
+                </span>
+              </div>
+              {tracking.map((r) => (
+                <div
+                  key={r.issue}
+                  className={
+                    "mg-item" + (row.issue === r.issue ? " mg-on" : "")
+                  }
+                >
+                  {info(r)}
+                  {state(r)}
+                  <ChevronRight className="mg-arrow" size={16} />
+                </div>
+              ))}
+            </section>
+          )}
+          {pick && (
+            <Reason first={sorted[0]} selected={pick} other={sorted[1]} />
+          )}
         </div>
-        <aside className="mg-side" aria-live="polite">
+        <aside
+          ref={detail}
+          tabIndex={-1}
+          aria-label={row.title}
+          className="mg-side"
+        >
           <a className="mg-return" href="#merge">
-            ← All ready changes
+            ← All pull requests
           </a>
           <div className="mg-picked">
             <div className="mg-over">
-              <span>{pickLabel(sim, rows[0] === pick, manual)}</span>
               <span>
-                {pick.host} · {pick.repo}
+                {pick
+                  ? pickLabel(
+                      sim,
+                      initial.find((i) => canRequest(board[i.issue].phase))
+                        ?.issue === row.issue,
+                      manual,
+                    )
+                  : "Pull request"}
+              </span>
+              <span>
+                {row.host} · {row.repo}
               </span>
             </div>
-            <h2>{pick.title}</h2>
+            <h2>{row.title}</h2>
             <div className="mg-id">
-              <ID item={pick} kind="pr" /> · <ID item={pick} /> ·{" "}
-              <code>{pick.revision}</code>
+              <ID item={row} kind="pr" /> · <ID item={row} /> ·{" "}
+              <code>{head(row, entry)}</code> → <code>main</code>
             </div>
-            <div className="mg-check">
-              <ShieldCheck size={17} /> {pick.tests} checks passed{" "}
-              <Check size={15} /> Reviewed <Check size={15} /> Clear
-            </div>
-            <Risk pick={pick} />
-            <div className="mg-actions">
-              {sim ? (
-                <button
-                  type="button"
-                  className="btn primary"
-                  onClick={() => setPreview(undefined)}
-                >
-                  <RotateCcw size={15} /> Exit preview
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn primary"
-                  onClick={() => setPreview(pick.issue)}
-                >
-                  Preview first <MoveRight size={17} />
-                </button>
-              )}
-              {rows[0] !== pick && (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    setPreview(undefined);
-                    setOrder(reordered(order, pick.issue));
-                  }}
-                >
-                  <ArrowUpToLine size={16} /> Move first
-                </button>
-              )}
-              {manual && rows[0] === pick && (
-                <button type="button" className="btn" onClick={reset}>
-                  Restore order
-                </button>
-              )}
-            </div>
-            {sim && (
-              <p className="mg-note">
-                If this revision lands first, every other change to the same
-                base needs a new check.
-              </p>
+            {!sim && <MergeControl key={row.issue} r={row} />}
+            {pick && (
+              <>
+                {sim ? (
+                  <p className="mg-simulation" role="status">
+                    Preview only. Nothing will be sent.
+                  </p>
+                ) : (
+                  <div className="mg-check">
+                    <ShieldCheck size={17} /> {pick.tests} checks passed{" "}
+                    <Check size={15} /> Reviewed <Check size={15} /> Clear
+                  </div>
+                )}
+                <Risk pick={pick} />
+                {!offline && (
+                  <div className="mg-actions">
+                    <a
+                      className="preview-link"
+                      href={
+                        "#merge/" + row.issue + (sim ? "" : "?preview=first")
+                      }
+                    >
+                      {sim ? (
+                        <>
+                          <RotateCcw size={15} /> Exit preview
+                        </>
+                      ) : (
+                        <>
+                          <FlaskConical size={16} /> Preview first
+                        </>
+                      )}
+                    </a>
+                    {sim && initial[0]?.issue !== row.issue && (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => setOrder(reordered(order, row.issue))}
+                      >
+                        <ArrowUpToLine size={16} /> Move first
+                      </button>
+                    )}
+                    {sim && manual && initial[0]?.issue === row.issue && (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => setOrder(proof.map((r) => r.issue))}
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>
             )}
           </div>
-          <Impact selected={pick} all={all} sim={sim} />
+          {pick && <Impact selected={pick} all={all} sim={sim} />}
         </aside>
       </div>
     </div>

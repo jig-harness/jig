@@ -10,9 +10,18 @@ import {
 } from "lucide-react";
 import { type WorkItem, type PageProps, ID } from "./shared";
 import { priorities, visible, time } from "./model";
+import { useDemo } from "./Demo";
+import { MergeControl } from "./MergeControl";
+import { automatic, labels, canRequest, type Entry } from "./flow";
 import { ready } from "./mergeData";
 import { questionIssues } from "./Inbox";
 
+function workLabel(row: WorkItem, entry: Entry) {
+  if (automatic(entry)) return "Auto-merge on";
+  if (entry.phase === "waiting" && row.state !== "Ready to merge")
+    return row.state;
+  return labels[entry.phase];
+}
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 const riskColor = (i: WorkItem) =>
   ["red", "amber", "blue", "mint", "muted", "muted"][
@@ -218,6 +227,7 @@ function RoundPlot({ r }: { r: WorkItem }) {
   );
 }
 function WorkDetail({ r, place }: { r: WorkItem; place: number }) {
+  const { scene } = useDemo();
   return (
     <aside className="wk-detail">
       <a href="#work" className="wk-back">
@@ -232,7 +242,14 @@ function WorkDetail({ r, place }: { r: WorkItem; place: number }) {
         </div>
       </div>
       <h2>{r.title}</h2>
-      <p>{r.reason}</p>
+      {r.pr && scene !== "empty" ? (
+        <>
+          {r.state !== "Ready to merge" && <p>{r.reason}</p>}
+          <MergeControl r={r} />
+        </>
+      ) : (
+        <p>{r.reason}</p>
+      )}
       {place > 0 && (
         <a href={`#merge/${r.issue}`}>Preview merge order · Pick {place} →</a>
       )}
@@ -301,12 +318,17 @@ export default function Work({
     filters.repo,
     filters.sort,
   );
+  const { board } = useDemo();
   const scopedMergeOrder = order.filter((issue) => {
     const candidate = ready.find((item) => item.issue === issue);
-    return candidate && (scope === "All" || candidate.host === scope);
+    return (
+      candidate &&
+      canRequest(board[issue].phase) &&
+      (scope === "All" || candidate.host === scope)
+    );
   });
   const row = rows.find((i) => i.issue === selected) ?? rows[0];
-  const nReady = visible(ready, scope).length;
+  const nReady = scopedMergeOrder.length;
   useEffect(() => {
     if (selected && !rows.some((i) => i.issue === selected))
       set({ ...filters, repo: "", search: "" });
@@ -394,12 +416,17 @@ export default function Work({
                   {i.repo} · <ID kind="pr" item={i} /> <ID item={i} />
                 </div>
               </div>
-              <span className="wk-state" data-state={i.state}>
-                {i.state === "Ready to merge"
-                  ? "Ready"
-                  : status(i.issue) === "Acted" && i.state === "Decision"
-                    ? "Answered"
-                    : i.state}
+              <span
+                className="wk-state"
+                data-state={i.pr ? workLabel(i, board[i.issue]) : i.state}
+              >
+                {i.pr
+                  ? workLabel(i, board[i.issue])
+                  : i.state === "Ready to merge"
+                    ? "Ready"
+                    : status(i.issue) === "Acted" && i.state === "Decision"
+                      ? "Answered"
+                      : i.state}
                 {i.wait > 0 && <small>{time(i.wait)}</small>}
               </span>
               <div className="wk-diff">

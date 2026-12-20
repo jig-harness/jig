@@ -14,15 +14,20 @@ import { Logo } from "./Logo";
 import { items, route, visible } from "./model";
 import { ready, holds } from "./mergeData";
 import { ID, type Scope } from "./shared";
+import { Demo, useDemo } from "./Demo";
+import { canRequest, labels } from "./flow";
+import { head, MergeControl } from "./MergeControl";
 import Work from "./Work";
 import Merge from "./Merge";
 import Inbox, { useInbox } from "./Inbox";
 import Health from "./Health";
 
 function RecordView({ page, selected }: { page: string; selected?: number }) {
+  const { board, scene } = useDemo();
   const row = items.find(
     (r) => selected && (page === "pr" ? r.pr : r.issue) === selected,
   );
+  const entry = row?.pr && board[row.issue];
   const pickup =
     page === "issue" ? holds.find((h) => h.issue === selected) : undefined;
   const dependency = items.find((r) => r.issue === pickup?.after);
@@ -41,13 +46,22 @@ function RecordView({ page, selected }: { page: string; selected?: number }) {
             <ID item={row} kind="pr" />
           </div>
           <p>
-            {row.priority} priority · {row.host} · {row.state}
+            {row.priority} priority · {row.host} ·{" "}
+            {entry ? labels[entry.phase] : row.state}
           </p>
-          <p>{row.reason}</p>
+          {entry && page === "pr" && scene !== "empty" ? (
+            <MergeControl key={row.issue} r={row} />
+          ) : (
+            <p>
+              {entry && row.state === "Ready to merge"
+                ? labels[entry.phase]
+                : row.reason}
+            </p>
+          )}
           <p>
             {row.pr && row.revision !== "Unknown"
               ? "Revision " +
-                row.revision +
+                (entry ? head(row, entry) : row.revision) +
                 " · +" +
                 row.plus +
                 " −" +
@@ -57,8 +71,8 @@ function RecordView({ page, selected }: { page: string; selected?: number }) {
           </p>
           <div>
             <a href={`#work/${row.issue}`}>View in Work →</a>
-            {row.state === "Ready to merge" && (
-              <a href={`#merge/${row.issue}`}>See merge impact →</a>
+            {entry && scene !== "empty" && (
+              <a href={`#merge/${row.issue}`}>View in Merge →</a>
             )}
             {row.state === "Decision" && (
               <a href={`#inbox/${row.issue}`}>Read decision →</a>
@@ -75,8 +89,11 @@ function RecordView({ page, selected }: { page: string; selected?: number }) {
             </a>
           </p>
           <p>
-            Pickup waits until <ID item={dependency} kind="pr" /> merges. Other
-            eligibility checks still apply.
+            {board[dependency.issue].phase === "merged"
+              ? "Pickup no longer waits for"
+              : "Pickup waits for"}{" "}
+            <ID item={dependency} kind="pr" />. Other eligibility checks still
+            apply.
           </p>
           <a href={`#merge/${dependency.issue}`}>Return to merge impact →</a>
         </>
@@ -90,7 +107,10 @@ function App() {
   const [scope, setScope] = useState<Scope>("All");
   const [order, setOrder] = useState(ready.map((x) => x.issue));
   const { open, status } = useInbox(scope);
-  const count = visible(ready, scope).length;
+  const { board, scene } = useDemo();
+  const count = visible(ready, scope).filter((r) =>
+    canRequest(board[r.issue].phase),
+  ).length;
   const { page, selected } = view;
   useEffect(() => {
     function update() {
@@ -168,7 +188,7 @@ function App() {
         {page === "work" ? (
           <Work {...props} status={status} open={open} />
         ) : page === "merge" ? (
-          <Merge {...props} />
+          <Merge key={scene} {...props} />
         ) : page === "inbox" ? (
           <Inbox {...props} />
         ) : page === "health" ? (
@@ -181,4 +201,9 @@ function App() {
   );
 }
 const root = document.getElementById("root");
-if (root) createRoot(root).render(<App />);
+if (root)
+  createRoot(root).render(
+    <Demo>
+      <App />
+    </Demo>,
+  );
