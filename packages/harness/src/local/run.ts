@@ -51,8 +51,11 @@ import { now } from "../time.ts";
 import { TOOL_IDS, TOOLS, type ToolId } from "../tools.ts";
 import {
   type Admission,
+  LAUNCH_PROOF,
+  type Proof,
   provenTargets,
   type VerifierMemory,
+  writtenProof,
 } from "./admission.ts";
 import {
   GITHUB,
@@ -157,7 +160,7 @@ function toolOf(
 }
 
 /** What the proof reads with: the operator's registries and the person's own credential, for the public API only. */
-function admissionFor(
+export function admissionFor(
   { record }: Installed,
   place: Place,
   env: Environment,
@@ -190,7 +193,7 @@ async function targetsProblem(
   installed: Installed,
   place: Place,
   signal: AbortSignal,
-): Promise<Outcome<readonly string[]>> {
+): Promise<Outcome<Pick<Admitted, "args" | "proof">>> {
   const redirecting = redirectingName(process.env);
   if (redirecting !== undefined)
     return refuse(
@@ -234,7 +237,7 @@ async function targetsProblem(
   const last = seen();
   if (!last.ok) return last;
   return Bun.deepEquals(last.value, after.value)
-    ? ok(last.value.args)
+    ? ok({ args: last.value.args, proof: again.value })
     : refuse(
         "authority-unverified",
         "what this run writes to changed while it was being proven again; start it again",
@@ -245,6 +248,8 @@ async function targetsProblem(
 interface Admitted {
   readonly tool: InstalledTool;
   readonly args: readonly string[];
+  /** What GitHub showed of the repositories, which every script the tool runs holds its own proof against. */
+  readonly proof: readonly Proof[];
 }
 
 /** The tool to start, once nothing stands against the run. */
@@ -274,9 +279,7 @@ async function admitted(
     place,
     signal,
   );
-  return unproven.ok
-    ? ok({ tool: tool.value, args: unproven.value })
-    : unproven;
+  return unproven.ok ? ok({ tool: tool.value, ...unproven.value }) : unproven;
 }
 
 /** The harness's own end; this function is the one place that acts on it, as the agent launcher is for managed work. */
@@ -294,6 +297,7 @@ function runTool(
   tool: InstalledTool,
   cwd: string,
   isRequest: boolean,
+  proof: readonly Proof[],
 ): Promise<Outcome<number>> {
   const interactive = !isRequest && process.stdin.isTTY === true;
   const args = TOOLS[tool.id].skill?.({
@@ -309,7 +313,11 @@ function runTool(
   const mark = newMark();
   const child = childProcess.spawn(tool.program, [...args], {
     cwd,
-    env: { ...personEnv(process.env), ...mark },
+    env: {
+      ...personEnv(process.env),
+      ...mark,
+      [LAUNCH_PROOF]: writtenProof(proof),
+    },
     shell: false,
     detached: !interactive && process.platform !== "win32",
     // An answer is read from standard output, so the tool may not write there.
@@ -465,12 +473,13 @@ async function outcomeOf(
     admitted(run, place, toStderr, signal),
   );
   if (!start.ok) return start;
-  const { tool, args } = start.value;
+  const { tool, args, proof } = start.value;
   const ended = await runTool(
     { ...run, args },
     tool,
     place.caller.cwd,
     isRequest,
+    proof,
   );
   return ended.ok ? ok({ tool: tool.id, exitCode: ended.value }) : ended;
 }

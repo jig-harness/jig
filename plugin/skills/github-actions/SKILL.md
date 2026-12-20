@@ -42,7 +42,7 @@ and the only reference for Phase 4.
 
 1. Read `github_actions.conventions_doc` from the repository's Jig
    configuration with
-   `bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/jig-config.ts" github_actions.conventions_doc`
+   `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config github_actions.conventions_doc`
    (every layer, `.config/jig.yaml` among them; exit 2 means no layer sets
    it): the path of the document that describes the repository's workflows
    and their conventions.

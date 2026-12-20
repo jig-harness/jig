@@ -1554,7 +1554,7 @@ passes the conformance suite against a local fake of the Notion API. What
 is left is the run against Notion itself, which waits on a person who holds
 a Notion integration's token: with `NOTION_TOKEN` and
 `JIG_NOTION_LIVE_PARENT` (a scratch page shared with the integration) set,
-run `bun test plugin/skills/reflect/__tests__/notion-live.test.ts`, then fix
+run `bun test tools/packages/harness/reflect/notion-live.test.ts`, then fix
 where the fake and Notion disagree, in both.
 
 Done when that test passes, and a repository reflects into a database `init`

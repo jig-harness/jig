@@ -28,7 +28,7 @@
 #
 # Tags come after verification: every time a gates run on main completes, and
 # every six hours as a backstop, `tag-plan` finds each released version
-# without its tag (plugin/skills/changelog/scripts/tag.ts) and `tag-push` tags
+# without its tag (packages/harness/src/skills/changelog/tag.ts) and `tag-push` tags
 # the commit that released it once that commit's required checks passed. A
 # cancelled check is run again once, with this workflow's own token granted
 # Actions write in `tag-plan` alone; a releasing commit whose checks failed is

@@ -128,7 +128,8 @@ for (const [point, state, sentBefore] of kills)
     const found = await ledger.recover();
     expect(found).toMatchObject([{ outcome: { state, reported: true } }]);
     expect(destination.sent()).toHaveLength(sentBefore);
-    expect(await ledger.recover()).toEqual([]);
+    // What nothing proves is looked up again, and never sent again.
+    expect(await ledger.recover()).toHaveLength(state === "uncertain" ? 1 : 0);
     const [first] = ledger.history(lease.workId, lease.attempt);
     if (first?.reservationId)
       expect(on.hub.hub.effectStatus(first.reservationId)).toMatchObject(

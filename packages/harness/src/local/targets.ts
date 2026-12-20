@@ -53,8 +53,20 @@ function repositoryIn(address: string): Remote | undefined {
   };
 }
 
-/** Every address in `text`, each as one with a scheme, and the text without them. */
-function addressesIn(text: string): { found: string[]; rest: string } {
+/**
+ * What the arguments of a workflow hold beside addresses. Where they are
+ * `paths`, a file or a branch (`src/app`, `origin/main`, `App.Web/Pages/a.cs`)
+ * reads as `owner/repo` or as an address without a scheme, so a repository is
+ * read only from `owner/repo#12` and from an address on an installed forge or
+ * with a scheme.
+ */
+type Reading = "text" | "paths";
+
+/** Every address in `text`, each as one with a scheme, and the text without them; without a scheme, only on a host that `isHost`. */
+function addressesIn(
+  text: string,
+  isHost: (host: string) => boolean,
+): { found: string[]; rest: string } {
   const found: string[] = [];
   const take =
     (form: RegExp, whole: (written: string) => string) =>
@@ -77,13 +89,22 @@ function addressesIn(text: string): { found: string[]; rest: string } {
     SCP_HOST,
     (address) => `ssh://${address.replace(/:\/?/, "/")}`,
   );
-  const withoutScheme = take(WITHOUT_SCHEME, (address) => `https://${address}`);
+  const withoutScheme = (written: string): string =>
+    written.replace(WITHOUT_SCHEME, (address) => {
+      if (!isHost(address.slice(0, address.indexOf("/")).toLowerCase()))
+        return address;
+      found.push(`https://${address}`);
+      return " ";
+    });
   return { rest: withoutScheme(scpHost(scpLike(withScheme(text)))), found };
 }
 
 /** `owner/repo` in what is left of an argument once its addresses are out. */
-function shortNames(text: string): { owner: string; name: string }[] {
-  const alone = ALONE.exec(text.trim());
+function shortNames(
+  text: string,
+  reading: Reading,
+): { owner: string; name: string }[] {
+  const alone = reading === "paths" ? null : ALONE.exec(text.trim());
   const found = [...(alone === null ? [] : [alone]), ...text.matchAll(NUMBERED)]
     .map(([, owner = "", name = ""]) => ({ owner, name: bare(name) }))
     .filter(({ owner, name }) => isName(owner) && isName(name));
@@ -101,10 +122,14 @@ export function argumentTargets(
   args: readonly string[],
   hosts: readonly string[],
   installed: readonly string[],
+  reading: Reading = "text",
 ): Outcome<readonly Remote[]> {
   const targets: Remote[] = [];
   for (const argument of args) {
-    const { found, rest } = addressesIn(argument);
+    const { found, rest } = addressesIn(
+      argument,
+      (host) => reading === "text" || installed.includes(host),
+    );
     for (const address of found) {
       const remote = repositoryIn(address);
       if (remote === undefined || !installed.includes(remote.host))
@@ -114,7 +139,7 @@ export function argumentTargets(
         );
       targets.push(remote);
     }
-    for (const short of shortNames(rest))
+    for (const short of shortNames(rest, reading))
       targets.push(...hosts.map((host) => ({ host, ...short })));
   }
   return ok(targets);

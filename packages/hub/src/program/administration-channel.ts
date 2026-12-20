@@ -6,6 +6,7 @@ import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { type HostScope, isHostScope } from "@jig/protocol/contract";
+import { NotShown } from "../effects/administration.ts";
 import type { Administration } from "../identity/index.ts";
 import { quarantineEnd } from "../server/quarantine.ts";
 import { RequestRefusal } from "../server/refusal.ts";
@@ -16,6 +17,7 @@ import {
   text,
 } from "./administration-input.ts";
 import type { Dispatch, IssueName } from "./dispatch.ts";
+import { effectCommands } from "./effect-commands.ts";
 import { viewerCommands } from "./viewer-commands.ts";
 
 const MAX_BODY = 1_048_576;
@@ -42,7 +44,7 @@ function scopeIn(input: Input): HostScope {
 }
 
 /** What the commands act on. */
-export type Operations = Administration & { readonly dispatch: Dispatch };
+export type Operations = Administration & { readonly dispatch?: Dispatch };
 
 const ISSUE = /^([a-z0-9._-]+\/[a-z0-9._-]+)#([1-9]\d{0,8})$/;
 
@@ -57,7 +59,15 @@ const commands: Readonly<
   Record<string, (operations: Operations, input: Input) => unknown>
 > = {
   ...viewerCommands,
-  dispatch: (operations, input) => operations.dispatch(issueIn(input)),
+  dispatch: (operations, input) => {
+    if (!operations.dispatch)
+      throw new RefusedCommand(
+        "not-bound",
+        "no GitHub issue source is configured",
+      );
+    return operations.dispatch(issueIn(input));
+  },
+  ...effectCommands,
   joins: (operations) => operations.joins(),
   hosts: (operations) => operations.hosts(),
   approve: async (operations, input) => {
@@ -142,6 +152,8 @@ function refusal(error: unknown, onDefect: (cause: unknown) => void) {
     return { code: error.code, reason: error.message };
   if (error instanceof AdmissionsHeld)
     return { code: "quarantine-active", reason: error.message };
+  if (error instanceof NotShown)
+    return { code: "reconciliation-proof-invalid", reason: error.message };
   if (
     error instanceof RequestRefusal &&
     error.failure.code !== "internal-defect"

@@ -333,7 +333,7 @@ test.each([
   "gh api repos/example/project/issues -f query=resolveReviewThread",
   'gh api graphql -f query=\'mutation { addComment(input:{subjectId:"x",body:"use resolveReviewThread only after replying"}){ clientMutationId } }\'',
   "gh api graphql -f query='query { viewer { login } } # resolveReviewThread'",
-  "bun plugin/skills/resolve-review-comments/scripts/resolve-thread.ts PRRT_123",
+  "bun packages/harness/src/skills/resolve-review-comments/resolve-thread.ts PRRT_123",
 ])(
   "literal data, comments, non-command keywords, and read-only queries are allowed (%s)",
   (command) => {

@@ -11,6 +11,7 @@ import {
   signJoinGrant,
   wirePublicKey,
 } from "@jig/protocol/host-proof";
+import type { ForgeReader } from "../effects/forge-reading.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import type {
   JoinApproval,
@@ -29,6 +30,8 @@ export interface HubIdentityOptions {
   readonly signingKey: KeyObject;
   readonly dashboardOrigin: string;
   readonly now: () => number;
+  /** Where the Hub reads what became of a push or a pull request. */
+  readonly forge?: ForgeReader;
   /** What the trusted front sends with each request it verified. */
   readonly frontSecret?: string;
   /** Cryptographically random bytes for names, codes and secrets. */
