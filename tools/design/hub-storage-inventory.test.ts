@@ -111,6 +111,7 @@ test("a complete scan deletes only the rows a direct read confirmed absent", () 
     scope: start.scope,
     scanBoundaryId: "boundary",
     grantRevision: 3,
+    issuedTo: null,
     baselineEvidenceRevision: 6,
     issuedAtMs: start.nowMs,
     expiresAtMs,
@@ -118,6 +119,7 @@ test("a complete scan deletes only the rows a direct read confirmed absent", () 
     totalPages: null,
     complete: false,
     completedAtMs: null,
+    settling: null,
   });
   expect(store.recordInventoryPage(page(1, ["a"]))).toEqual(accepted);
   expect(candidates(store)).toEqual([]);
@@ -129,6 +131,7 @@ test("a complete scan deletes only the rows a direct read confirmed absent", () 
     totalPages: 2,
     complete: true,
     completedAtMs: 11_000,
+    settling: null,
   });
   expect(
     store.inventoryDeletionCandidates(start.partition, "boundary", 10),
@@ -367,6 +370,128 @@ test("a completed scan still refuses every deletion it cannot prove", () => {
     [key("d"), "stale-unverified"],
     [key("e"), "stale-unverified"],
   ]);
+});
+
+const settle = (store: HubStorage, scanBoundaryId: string = "boundary") =>
+  store.settleInventoryScan({
+    partition: start.partition,
+    scanBoundaryId,
+    nowMs: expiresAtMs + 1,
+  });
+
+test.each([
+  ["many rows", 450, 0, [200, 400, 450]],
+  ["large rows", 9, 1_000_000, [4, 8, 9]],
+] as const)(
+  "a whole scan settles %s in parts that each fit one write",
+  (_name, count, size, parts) => {
+    using f = fixture();
+    using store = openHubStorage(f.config);
+    const ids = Array.from({ length: count }, (_, id) => `i${1_000 + id}`);
+    for (const itemId of ["here", ...ids])
+      readNow(store, { ...issue, target: key(itemId) }, [
+        issueRead({ itemId }, "repository"),
+      ]);
+    if (size > 0)
+      f.db
+        .query(
+          "UPDATE source_item SET title=? WHERE json_extract(item,'$[1]')<>'here'",
+        )
+        .run("x".repeat(size));
+    const unverified = () =>
+      f.db
+        .query<{ rows: number }, []>(
+          "SELECT COUNT(*) AS rows FROM source_item WHERE json_extract(presence,'$.item') IS NOT NULL",
+        )
+        .get()?.rows;
+    const open = () =>
+      store
+        .openInventoryScans(start.partition, expiresAtMs + 1)
+        .map(({ scanBoundaryId, settling }) => [scanBoundaryId, settling]);
+    store.startInventoryScan(start);
+    expect(store.recordInventoryPage(last(1, ["here"]))).toEqual(accepted);
+    expect(unverified()).toBe(parts[0]);
+    expect(open()).toEqual([["boundary", "mark"]]);
+    for (const total of parts.slice(1)) {
+      expect(settle(store)).toEqual(accepted);
+      expect(unverified()).toBe(total);
+    }
+    expect(settle(store)).toEqual(unchanged);
+    expect(open()).toEqual([]);
+    expect(settle(store, "unknown")).toEqual(refused("not-found"));
+  },
+);
+
+test("a scan that began earlier and ends later changes no row", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  seed(store, ["a", "b"]);
+  store.startInventoryScan(start);
+  store.startInventoryScan({ ...start, scanBoundaryId: "later" });
+  const later = { scanBoundaryId: "later" };
+  expect(store.recordInventoryPage({ ...last(1, ["a"]), ...later })).toEqual(
+    accepted,
+  );
+  const settled = [
+    [key("a"), "current"],
+    [key("b"), "stale-unverified"],
+  ];
+  expect(marks(store)).toEqual(settled);
+  expect(store.recordInventoryPage(last(1, ["b"]))).toEqual(accepted);
+  expect(marks(store)).toEqual(settled);
+});
+
+test("a scan's deletions end when a later scan of its scope is whole", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  seed(store, ["a", "b"]);
+  store.startInventoryScan(start);
+  store.startInventoryScan({ ...start, scanBoundaryId: "later" });
+  store.recordInventoryPage(last(1, ["a"]));
+  expect(candidates(store)).toEqual(["b"]);
+  const absent = deletion(store, "b");
+  store.recordInventoryPage({
+    ...last(1, ["a", "b"]),
+    scanBoundaryId: "later",
+  });
+  expect(store.confirmInventoryDeletion(absent)).toEqual(
+    refused("stale-evidence"),
+  );
+  expect(candidates(store)).toEqual([]);
+  expect(marks(store)).toEqual([
+    [key("a"), "current"],
+    [key("b"), "current"],
+  ]);
+});
+
+test("a scan that could not end within its page limit is refused at once", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  store.startInventoryScan(start);
+  for (const input of [
+    page(1, [], { totalPages: 1_001 }),
+    page(1_000, []),
+    last(1_001, []),
+  ])
+    expect(() => store.recordInventoryPage(input)).toThrow(
+      expect.objectContaining({ code: "invalid-input" }),
+    );
+  // Only its place in the scan is wrong with this one.
+  expect(store.recordInventoryPage(last(1_000, []))).toEqual(
+    refused("stale-revision"),
+  );
+});
+
+test("a repeated page may leave out the total it was kept with", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  store.startInventoryScan(start);
+  store.recordInventoryPage(page(1, ["a"], { totalPages: 3 }));
+  expect(store.recordInventoryPage(page(2, ["b"]))).toEqual(accepted);
+  expect(store.recordInventoryPage(page(2, ["b"]))).toEqual(unchanged);
+  expect(store.recordInventoryPage(page(2, ["b"], { totalPages: 4 }))).toEqual(
+    refused("revision-conflict"),
+  );
 });
 
 test("pages repeat harmlessly and never extend or rewrite a boundary", () => {

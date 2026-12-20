@@ -1,6 +1,7 @@
-/** A running Hub with the source intake handlers and one signed connector. */
+import { strict as assert } from "node:assert";
 import { expect } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
+import { join } from "node:path";
 import { host } from "../../packages/protocol/src/bindings/host.ts";
 import {
   integration,
@@ -16,16 +17,14 @@ import {
 } from "../../packages/protocol/src/contract/entry.ts";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../packages/hub/src/recovery-log/port.ts";
 import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
+import type { IntegrationIntakeGrant } from "../../packages/hub/src/server/connector-grant.ts";
 import {
   createSourceIntakeHandlers,
-  type IntegrationIntakeGrant,
   type SourceIntakeOptions,
 } from "../../packages/hub/src/server/intake.ts";
-import {
-  openHubStorage,
-  repoPartition,
-} from "../../packages/hub/src/storage/index.ts";
+import { recoverHubStorage } from "../../packages/hub/src/storage/index.ts";
 import { fixture } from "../design/hub-storage-fixture.ts";
+import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
 import {
   CLOCK_MS,
   INCARNATION,
@@ -44,6 +43,7 @@ export const credentialId = "test-integration";
 export const otherCredentialId = "other-integration";
 const localhost = { hostname: "127.0.0.1", port: 0 };
 export const grant: IntegrationIntakeGrant = {
+  hostId: "connector",
   revision: 1,
   expiresAtMs: CLOCK_MS + 60_000,
   sourceBindings: [
@@ -138,13 +138,26 @@ export async function withIntake(
   f.db
     .query("UPDATE instance_root SET instance_id=?, manifest_digest=?")
     .run(instance.instanceId, instance.manifestDigest);
-  f.db
-    .query("INSERT INTO partition_head VALUES (?, 'repo', 0, NULL, NULL)")
-    .run(repoPartition("forge", "other"));
-  using storage = openHubStorage({
-    databasePath: f.config.databasePath,
-    instance,
+  // A new Hub knows no source yet: the first report of each adds its partition.
+  f.db.exec("DELETE FROM partition_head WHERE p NOT IN ('directory','work')");
+  using anchor = openLocalRecoveryAnchor(join(f.dir, "anchor.sqlite"), {
+    instanceId: INSTANCE_ID,
+    partitions: ["directory", "work"],
   });
+  const fence = await anchor.readCoordinator(INSTANCE_ID);
+  assert(fence.ok, JSON.stringify(fence));
+  const recovered = await recoverHubStorage(
+    { databasePath: f.config.databasePath, instance },
+    {
+      log: anchor,
+      coordinator: anchor,
+      expectedFence: fence.value,
+      reason: "reconcile",
+      now,
+    },
+  );
+  assert(recovered.ok, JSON.stringify(recovered));
+  using storage = recovered.value;
   const connector = generateKeyPairSync("ed25519");
   const hubKey = generateKeyPairSync("ed25519");
   const nonces = new Set<string>();

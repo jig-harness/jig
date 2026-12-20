@@ -6,10 +6,10 @@ const entry = "./hub/main.js";
 const {
   createSourceIntakeHandlers,
   HUB_SCHEMA_VERSION,
-  openHubStorage,
+  recoverHubStorage,
   startHub,
 }: typeof import("../../packages/hub/src/main.ts") = await import(entry);
-type HubStorage = ReturnType<typeof openHubStorage>;
+type HubStorage = import("../../packages/hub/src/main.ts").RecoveredHubStorage;
 
 export interface HubSetup {
   readonly databasePath: string;
@@ -27,6 +27,10 @@ export interface HubSetup {
   readonly closedRoutes: readonly string[];
   readonly checkpoint: { readonly seq: number; readonly digest: string };
   readonly partition: string;
+  /** The module and the file of the recovery log that stands in for the
+   * independent one. */
+  readonly anchorModule: string;
+  readonly anchorPath: string;
 }
 
 type Use = Parameters<HubStorage["liveApproval"]>[0];
@@ -50,9 +54,31 @@ const isSetup = (value: unknown): value is HubSetup =>
 const setup: unknown = JSON.parse(process.argv[2] ?? "null");
 if (!isSetup(setup)) throw new RepairHubError("expected the Hub's setup");
 const { instance, partition, nowMs, recoveryEpoch, checkpoint } = setup;
-const storage = openHubStorage({ databasePath: setup.databasePath, instance });
 const hubKey = generateKeyPairSync("ed25519");
 const now = () => nowMs;
+const {
+  openLocalRecoveryAnchor,
+}: typeof import("./recovery-log/local-anchor.ts") = await import(
+  setup.anchorModule
+);
+const anchor = openLocalRecoveryAnchor(setup.anchorPath, {
+  instanceId: instance.instanceId,
+  partitions: ["directory", "work"],
+});
+const fence = await anchor.readCoordinator(instance.instanceId);
+if (!fence.ok) throw new RepairHubError(fence.code);
+const recovered = await recoverHubStorage(
+  { databasePath: setup.databasePath, instance },
+  {
+    log: anchor,
+    coordinator: anchor,
+    expectedFence: fence.value,
+    reason: "reconcile",
+    now,
+  },
+);
+if (!recovered.ok) throw new RepairHubError(recovered.code);
+const storage = recovered.value;
 const loopback = { hostname: "127.0.0.1", port: 0 };
 const connectorKey = createPublicKey({
   key: Buffer.from(setup.connectorKey, "base64url"),
@@ -101,6 +127,7 @@ const started = await startHub({
         storage,
         now,
         readGrant: () => ({
+          hostId: "connector",
           revision: 1,
           expiresAtMs: nowMs + 60_000,
           sourceBindings: [
@@ -119,14 +146,14 @@ const started = await startHub({
 if (!started.ok) throw new RepairHubError(started.failure.reason);
 const hub = started.value;
 
-function answer(command: Exclude<HubCommand, { kind: "stop" }>) {
+async function answer(command: Exclude<HubCommand, { kind: "stop" }>) {
   switch (command.kind) {
     case "item":
       return storage.sourceItem(partition, command.target) ?? null;
     case "approval":
       return storage.liveApproval(command.use);
     case "trusted-read":
-      return storage.recordTrustedRead({
+      return await storage.recordTrustedRead({
         ...command.read,
         captured: storage.captureSourceTarget({
           partition,
@@ -138,11 +165,12 @@ function answer(command: Exclude<HubCommand, { kind: "stop" }>) {
 
 process.on("message", async (command: HubCommand) => {
   if (command.kind !== "stop") {
-    process.send?.(answer(command));
+    process.send?.(await answer(command));
     return;
   }
   const stopped = await hub.stop();
-  storage[Symbol.dispose]();
+  await storage.stop();
+  anchor[Symbol.dispose]();
   if (!stopped.ok) {
     console.error(stopped.failure);
     process.exitCode = 1;

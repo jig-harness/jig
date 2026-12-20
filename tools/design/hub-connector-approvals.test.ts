@@ -7,11 +7,10 @@ import type {
 } from "../../packages/protocol/src/contract/entry.ts";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { recordConnectorApprovals } from "../../packages/hub/src/storage/connector-approvals.ts";
-import {
-  openHubStorage,
-  repoPartition,
-} from "../../packages/hub/src/storage/index.ts";
+import { repoPartition } from "../../packages/hub/src/storage/index.ts";
+import { submit } from "./hub-connector-fixture.ts";
 import { fixture } from "./hub-storage-fixture.ts";
+import { open, recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 
 const approval: ApprovalReviewEvent = {
   eventId: "submit",
@@ -32,8 +31,6 @@ const dismissal: ApprovalReviewEvent = {
   actorId: "maintainer",
   occurredAtMs: 12,
 };
-
-const reporter = { credentialId: "reader", recordedAtMs: 20 };
 
 function report(
   events: ApprovalEvidence["events"],
@@ -124,9 +121,9 @@ test("a correction cannot move an approval after a dismissal in a prior slice", 
 
 test.each([false, true])(
   "approval pages assemble final page first, superseded=%s",
-  (superseded) => {
-    using f = fixture();
-    using store = openHubStorage(f.config);
+  async (superseded) => {
+    using f = recoveryFixture();
+    using store = await open(f);
     const first = report([approval], { coverage: "partial" });
     const last = report([dismissal], { coverage: "partial" });
     const snapshotDigest = approvalHistorySnapshotDigest(
@@ -139,31 +136,27 @@ test.each([false, true])(
     function save(o: ForgeObservation, page: number, digest = snapshotDigest) {
       const evidence = o.approvalEvidence;
       if (!evidence || !digest) throw new TypeError("no approval");
-      return store.recordConnectorBatch(
-        [
-          {
-            kind: "forge",
-            repositoryId: "repository",
-            trust: "connector",
-            coverage: "partial",
-            observation: {
-              ...o,
-              sourceRevision: page + 11,
-              approvalEvidence: {
-                ...evidence,
-                historySnapshot: {
-                  snapshotDigest: digest,
-                  page,
-                  totalPages: 2,
-                  complete: page === 1,
-                },
+      return submit(store, [
+        {
+          kind: "forge",
+          repositoryId: "repository",
+          trust: "connector",
+          coverage: "partial",
+          observation: {
+            ...o,
+            sourceRevision: page + 11,
+            approvalEvidence: {
+              ...evidence,
+              historySnapshot: {
+                snapshotDigest: digest,
+                page,
+                totalPages: 2,
+                complete: page === 1,
               },
             },
           },
-        ],
-        () => undefined,
-        reporter,
-      );
+        },
+      ]);
     }
     const events = () =>
       f.db
@@ -171,38 +164,37 @@ test.each([false, true])(
           "SELECT occurred_ms FROM event_record WHERE family='connector-approval' ORDER BY occurred_ms",
         )
         .values();
-    expect(save(last, 1).ok).toBe(true);
+    expect((await save(last, 1)).ok).toBe(true);
     expect(events()).toEqual([]);
     if (superseded) {
       expect(
-        store.recordConnectorBatch(
-          [
-            {
-              kind: "forge",
-              repositoryId: "repository",
-              trust: "connector",
-              coverage: "partial",
-              observation: {
-                ...report([], { coverage: "partial" }),
-                sourceRevision: 20,
-              },
+        await submit(store, [
+          {
+            kind: "forge",
+            repositoryId: "repository",
+            trust: "connector",
+            coverage: "partial",
+            observation: {
+              ...report([], { coverage: "partial" }),
+              sourceRevision: 20,
             },
-          ],
-          () => undefined,
-          reporter,
-        ).ok,
-      ).toBe(true);
+          },
+        ]),
+      ).toMatchObject({ ok: true });
     }
-    expect(save(first, 0)).toMatchObject({
+    expect(await save(first, 0)).toMatchObject({
       ok: true,
       payload: { ignoredStaleCount: 1 },
     });
     expect(events()).toEqual(superseded ? [] : [[10], [12]]);
-    expect(save(first, 0).ok).toBe(true);
-    expect(save(last, 0)).toMatchObject({ ok: false, code: "invalid-input" });
+    expect((await save(first, 0)).ok).toBe(true);
+    expect(await save(last, 0)).toMatchObject({
+      ok: false,
+      code: "invalid-input",
+    });
     const bad = `sha256:${"f".repeat(64)}`;
-    expect(save(first, 0, bad).ok).toBe(true);
-    expect(save(last, 1, bad)).toMatchObject({
+    expect((await save(first, 0, bad)).ok).toBe(true);
+    expect(await save(last, 1, bad)).toMatchObject({
       ok: false,
       code: "invalid-input",
     });
@@ -210,9 +202,9 @@ test.each([false, true])(
   },
 );
 
-test("a delayed page cannot complete a snapshot after an intervening observation", () => {
-  using f = fixture();
-  using store = openHubStorage(f.config);
+test("a delayed page cannot complete a snapshot after an intervening observation", async () => {
+  using f = recoveryFixture();
+  using store = await open(f);
   const first = report([approval], { coverage: "partial" });
   const last = report([dismissal], { coverage: "partial" });
   const digest = approvalHistorySnapshotDigest(
@@ -226,31 +218,27 @@ test("a delayed page cannot complete a snapshot after an intervening observation
   function save(o: ForgeObservation, page: number, revision: number) {
     const evidence = o.approvalEvidence;
     if (!evidence) throw new TypeError("no approval");
-    return store.recordConnectorBatch(
-      [
-        {
-          kind: "forge",
-          repositoryId: "repository",
-          trust: "connector",
-          coverage: "partial",
-          observation: {
-            ...o,
-            sourceRevision: revision,
-            approvalEvidence: {
-              ...evidence,
-              historySnapshot: {
-                snapshotDigest,
-                page,
-                totalPages: 2,
-                complete: page === 1,
-              },
+    return submit(store, [
+      {
+        kind: "forge",
+        repositoryId: "repository",
+        trust: "connector",
+        coverage: "partial",
+        observation: {
+          ...o,
+          sourceRevision: revision,
+          approvalEvidence: {
+            ...evidence,
+            historySnapshot: {
+              snapshotDigest,
+              page,
+              totalPages: 2,
+              complete: page === 1,
             },
           },
         },
-      ],
-      () => undefined,
-      reporter,
-    );
+      },
+    ]);
   }
   const events = () =>
     f.db
@@ -258,25 +246,21 @@ test("a delayed page cannot complete a snapshot after an intervening observation
         "SELECT occurred_ms FROM event_record WHERE family='connector-approval' ORDER BY occurred_ms",
       )
       .values();
-  expect(save(first, 0, 11).ok).toBe(true);
+  expect((await save(first, 0, 11)).ok).toBe(true);
   expect(
-    store.recordConnectorBatch(
-      [
-        {
-          kind: "forge",
-          repositoryId: "repository",
-          trust: "connector",
-          coverage: "partial",
-          observation: {
-            ...report([], { coverage: "partial" }),
-            sourceRevision: 12,
-          },
+    await submit(store, [
+      {
+        kind: "forge",
+        repositoryId: "repository",
+        trust: "connector",
+        coverage: "partial",
+        observation: {
+          ...report([], { coverage: "partial" }),
+          sourceRevision: 12,
         },
-      ],
-      () => undefined,
-      reporter,
-    ).ok,
-  ).toBe(true);
-  expect(save(last, 1, 13)).toMatchObject({ ok: true });
+      },
+    ]),
+  ).toMatchObject({ ok: true });
+  expect(await save(last, 1, 13)).toMatchObject({ ok: true });
   expect(events()).toEqual([]);
 });

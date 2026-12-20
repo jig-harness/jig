@@ -20,12 +20,12 @@ import {
   isEffectReservedReply,
   isEffectStatusReply,
 } from "@jig/protocol/contract";
-import { HubRefusal } from "../enrollment/failure.ts";
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import {
   type HostSigner,
   type HubClient,
   randomId,
-} from "../enrollment/hub-client.ts";
+} from "@jig/protocol/hub-client";
 
 /** Each call throws a HubRefusal for an answer the hub signed, and anything
  * else when it does not know whether the hub decided. */

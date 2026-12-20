@@ -392,11 +392,11 @@ for both kinds.
 
 ### Intake quota
 
-Each integration credential may send 120 reports a minute and 64 MiB of
-report bodies an hour, counted together across `OP-SRC-05` through
-`OP-SRC-07`. Past either limit the Hub answers `rate-limited` with the
+Each integration credential may send 120 requests a minute and 64 MiB of
+request bodies an hour, counted together across `OP-SRC-05` through
+`OP-SRC-08`. Past either limit the Hub answers `rate-limited` with the
 `retryMs` to the next minute or hour, records nothing and does not count the
-refused report. The connector keeps the page and sends it again. The Hub
+refused request. The connector keeps the page and sends it again. The Hub
 counts in memory, so a restart begins a new allowance.
 
 The quota is also the growth bound of ordinary observations, which the Hub
@@ -553,7 +553,8 @@ authority and does not change [delegated merge admission](../../docs/adr/ADR-003
        providerSignature }`. Here
        `pageChainDigest = sha256(page1Digest || ... || pageNDigest)`
        (each `pageKDigest = sha256(RFC 8785({ scanBoundaryId, pageSeq: K,
-       presentIds }))`) and `providerSignature` signs the exact `RFC 8785`
+       presentIds }))`, and the digests are joined in their
+       `sha256:<64 hex>` form) and `providerSignature` signs the exact `RFC 8785`
        canonical JSON bytes of `{ baselineEvidenceRevision,
        completenessScope: "full-scope-complete", generatedAtMs,
        pageChainDigest, providerId, scanBoundaryId, scope, sourceInstanceId,

@@ -114,6 +114,8 @@ async function startHub(f: ReturnType<typeof fixture>) {
     ),
     checkpoint: EMPTY_RECOVERY_CHECKPOINT,
     partition: pull.partition,
+    anchorModule: join(import.meta.dirname, "recovery-log/local-anchor.ts"),
+    anchorPath: join(f.dir, "anchor.sqlite"),
   });
   const ready = (await hub.next()) as { url: string; publicKey: string };
   const key = createPublicKey({
@@ -221,6 +223,8 @@ test("the installed poller and Hub settle a disputed approval and repair a recor
   f.db
     .query("UPDATE instance_root SET instance_id=?, manifest_digest=?")
     .run(INSTANCE_ID, MANIFEST_DIGEST);
+  // The first report of a source adds its partition, here and in the log.
+  f.db.exec("DELETE FROM partition_head WHERE p NOT IN ('directory','work')");
   await Promise.all(
     ["hub", "integration"].map((name) =>
       buildPackage(root, `packages/${name}`, join(f.dir, name)),

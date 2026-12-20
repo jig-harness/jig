@@ -3,7 +3,7 @@
 // claimed repository. The agent has none of this: not the token, not the
 // repository copy and no say in where the work goes.
 import type { WorkResultRequest } from "@jig/protocol/contract";
-import { HubRefusal } from "../enrollment/failure.ts";
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type {
   AppliedProof,
   AttemptLease,
