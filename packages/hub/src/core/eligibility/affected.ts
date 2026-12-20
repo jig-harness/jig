@@ -259,25 +259,34 @@ function deadlineSeed(state: RefreshState, nowMs: number): ChangeSeed {
   };
 }
 
+/** A repository-wide change, or every repository when the event names none. */
+function repoSeed(state: RefreshState, repo: string | undefined): ChangeSeed {
+  return repo === undefined
+    ? everything(state)
+    : { repos: [repo], workIds: [] };
+}
+
+function workSeed(repo: string, workId: string | undefined): ChangeSeed {
+  return workId === undefined
+    ? NOTHING_CHANGED
+    : { repos: [repo], workIds: [workId] };
+}
+
 function seedOf(state: RefreshState, event: SourceChangeEvent): ChangeSeed {
   switch (event.kind) {
     case "tracker-changed":
     case "pr-changed":
     case "lease-changed":
-      return { repos: [event.repo], workIds: [event.workId] };
+      return workSeed(event.repo, event.workId);
     case "ci-changed":
-      if (event.defaultBranch) return { repos: [event.repo], workIds: [] };
-      return event.workId !== undefined
-        ? { repos: [event.repo], workIds: [event.workId] }
-        : NOTHING_CHANGED;
+      return event.defaultBranch
+        ? repoSeed(state, event.repo)
+        : workSeed(event.repo, event.workId);
     case "control-changed":
     case "grant-changed":
     case "fence-changed":
-      return { repos: [event.repo], workIds: [] };
     case "policy-changed":
-      return event.repo !== undefined
-        ? { repos: [event.repo], workIds: [] }
-        : everything(state);
+      return repoSeed(state, event.repo);
     case "host-changed":
       return everything(state);
     case "deadline-reached":
@@ -299,6 +308,42 @@ function couplesAllRepos(state: RefreshState): boolean {
   );
 }
 
+/** Exclusive-target keys each work item competes for, by `workId`. */
+function competingKeys(state: RefreshState): Map<string, string[]> {
+  const keys = new Map<string, string[]>(
+    state.items.map((item) => [
+      item.workId,
+      defaultExclusiveTargets(item).map(exclusiveTargetKey),
+    ]),
+  );
+  // An attempt or reserved effect can hold targets beyond its item's own.
+  for (const held of state.heldTargets ?? []) {
+    keys.get(held.holderWorkId)?.push(exclusiveTargetKey(held.target));
+  }
+  return keys;
+}
+
+/** The seeded repositories and every repository chained to them by a target. */
+function linkedRepos(
+  state: RefreshState,
+  seeded: readonly string[],
+): Set<string> {
+  const keys = competingKeys(state);
+  const keysOf = (item: WorkItemState) => keys.get(item.workId) ?? [];
+  const repos = new Set(seeded);
+  const reached = new Set<string>();
+  let size: number;
+  do {
+    size = repos.size;
+    const inside = state.items.filter((item) => repos.has(item.repo));
+    for (const key of inside.flatMap(keysOf)) reached.add(key);
+    for (const item of state.items) {
+      if (keysOf(item).some((key) => reached.has(key))) repos.add(item.repo);
+    }
+  } while (repos.size > size);
+  return repos;
+}
+
 /**
  * The one expansion every event goes through. Offers compete within a
  * repository (caps, batches, overlap, serialized areas, dependencies) and
@@ -311,37 +356,11 @@ function couplesAllRepos(state: RefreshState): boolean {
 function expandToCompetitors(state: RefreshState, seed: ChangeSeed): string[] {
   const affected = new Set<string>(seed.workIds);
   if (seed.repos.length === 0) return [...affected];
-  if (couplesAllRepos(state)) {
-    for (const item of state.items) affected.add(item.workId);
-    return [...affected];
-  }
-  const targetKeys = new Map<string, string[]>(
-    state.items.map((item) => [
-      item.workId,
-      defaultExclusiveTargets(item).map(exclusiveTargetKey),
-    ]),
-  );
-  // An attempt or reserved effect can hold targets beyond its item's own.
-  for (const held of state.heldTargets ?? []) {
-    targetKeys.get(held.holderWorkId)?.push(exclusiveTargetKey(held.target));
-  }
-  const repos = new Set(seed.repos);
-  const reached = new Set<string>();
-  let size: number;
-  do {
-    size = repos.size;
-    for (const item of state.items) {
-      if (!repos.has(item.repo)) continue;
-      for (const key of targetKeys.get(item.workId) ?? []) reached.add(key);
-    }
-    for (const item of state.items) {
-      if (targetKeys.get(item.workId)?.some((key) => reached.has(key))) {
-        repos.add(item.repo);
-      }
-    }
-  } while (repos.size > size);
+  const repos = couplesAllRepos(state)
+    ? undefined
+    : linkedRepos(state, seed.repos);
   for (const item of state.items) {
-    if (repos.has(item.repo)) affected.add(item.workId);
+    if (repos === undefined || repos.has(item.repo)) affected.add(item.workId);
   }
   return [...affected];
 }

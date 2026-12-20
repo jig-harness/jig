@@ -86,7 +86,7 @@ function buildItem(r: Random, repo: string, i: number, count: number): Item {
     workId: `${repo}#${itemId}`,
     repo,
     itemId,
-    actionKind: pickup ? "pickup" : "pr.repair",
+    actionKind: pickup ? "pickup" : "ci.repair",
     target: pickup
       ? { targetKind: "pickup", itemId, baseSha: SHA }
       : {
@@ -94,6 +94,7 @@ function buildItem(r: Random, repo: string, i: number, count: number): Item {
           prNumber: 100 + i,
           branch: `b${r.int(2)}`,
           headSha: SHA,
+          baseSha: SHA,
         },
     state: "ready",
     evidenceRevision: 1,
