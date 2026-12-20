@@ -9,6 +9,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { isRecord } from "../../../plugin/shared/guards.ts";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import type { AgyFixturePlan } from "./antigravity-program.ts";
 
 const AGY_FIXTURE = join(import.meta.dir, "antigravity-program.ts");
@@ -36,7 +38,11 @@ export function readAgyLog(dir: string): Record<string, unknown>[] {
     .trimEnd()
     .split("\n")
     .filter((line) => line !== "")
-    .map((line) => JSON.parse(line) as Record<string, unknown>);
+    .map((line) => {
+      const entry: unknown = JSON.parse(line);
+      if (!isRecord(entry)) throw new Defect(`not a log entry: ${line}`);
+      return entry;
+    });
 }
 
 export function reviewFiles(withPatch = false): Record<string, string> {
