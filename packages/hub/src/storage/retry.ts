@@ -31,7 +31,9 @@ interface PublicationObstacle {
 }
 
 /** A past publication is safe to retry only when its PR is known to be
- * closed without a merge. Missing or overtaken evidence leaves it blocked. */
+ * closed without a merge. Missing or overtaken evidence leaves it blocked.
+ * Every earlier attempt is closed here, so a reservation it never consumed can
+ * no longer act, and a host that died early may never give it up. */
 export function retryPublicationObstacle(
   tx: Queries,
   workId: string,
@@ -40,7 +42,7 @@ export function retryPublicationObstacle(
     first(
       tx,
       sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
-      AND status IN ('reserved','possibly-started','running','possibly-sent','escalated') LIMIT 1`,
+      AND status IN ('possibly-started','running','possibly-sent','escalated') LIMIT 1`,
     )
   )
     return { code: "publication-unsettled" };

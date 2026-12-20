@@ -10,6 +10,9 @@ export const retryAfter = {
 export const retryWithLabel =
   "a retry and a label delivery share the automatic offer and claim";
 
+export const retryUnconsumed =
+  "a reservation its host never consumed does not block a retry or act after it";
+
 export const retryRefuses = {
   running: "retry refuses running work with a reason",
   closed: "retry refuses closed work with a reason",
@@ -33,6 +36,7 @@ export const retryPublication = {
 export const requiredRetryCases = [
   ...Object.values(retryAfter),
   retryWithLabel,
+  retryUnconsumed,
   ...Object.values(retryRefuses),
   retryProof,
   ...Object.values(retryPublication),

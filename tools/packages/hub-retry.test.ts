@@ -10,6 +10,7 @@ import {
   retryProof,
   retryPublication,
   retryRefuses,
+  retryUnconsumed,
   retryWithLabel,
 } from "./hub-retry-cases.ts";
 import {
@@ -114,9 +115,17 @@ async function claimFromListener(offers: Offers, served: Served) {
   return answer.payload;
 }
 
-async function checkBranch(
+function reservationOf(
   { hub, host, scratch }: Offers,
-  claim: Awaited<ReturnType<typeof claimFromListener>>,
+  claim: Pick<
+    Awaited<ReturnType<typeof claimFromListener>>,
+    | "workId"
+    | "attempt"
+    | "leaseId"
+    | "evidenceRevision"
+    | "grantRevision"
+    | "authorityGeneration"
+  >,
 ) {
   const {
     workId,
@@ -132,24 +141,29 @@ async function checkBranch(
     workId,
     attempt,
     effectKind: push.effectKind,
-    target: { ...push.target, repo: REPO, branch: "jig/issue-12-2" },
+    target: { ...push.target, repo: REPO, branch: `jig/issue-12-${attempt}` },
   };
-  expect(
-    await hub.hub.reserveEffect({
-      ...effect,
-      id: "reserve-retry-branch",
-      hostId,
-      boot,
-      grantRevision,
-      authorityGeneration,
-      leaseId,
-      expectedEvidenceRevision: evidenceRevision,
-      reservationId: "3".repeat(32),
-      evidenceDeadlineAtMs: nowMs + 50_000,
-      nowMs,
-      effectDigest: canonicalDigest(effect),
-    }),
-  ).toMatchObject({ ok: true });
+  const held = {
+    id: `reserve-${attempt}`,
+    hostId,
+    boot,
+    grantRevision,
+    authorityGeneration,
+    leaseId,
+    expectedEvidenceRevision: evidenceRevision,
+    reservationId: "3".repeat(32),
+    nowMs,
+  };
+  return {
+    held: { ...held, workId, attempt },
+    reserve: () =>
+      hub.hub.reserveEffect({
+        ...effect,
+        ...held,
+        evidenceDeadlineAtMs: nowMs + 50_000,
+        effectDigest: canonicalDigest(effect),
+      }),
+  };
 }
 
 function end(
@@ -263,7 +277,9 @@ for (const outcome of ["failed", "refused", "aborted"] as const) {
     const second = await feed.poll(null);
     const next = await claimFromListener(offers, second);
     expect(next.attempt).toBe(2);
-    await checkBranch(offers, next);
+    expect(await reservationOf(offers, next).reserve()).toMatchObject({
+      ok: true,
+    });
     expect(
       await end(offers, second, "failed", next.attempt, next.leaseId),
     ).toMatchObject({ ok: true });
@@ -302,6 +318,44 @@ postgres(retryWithLabel, async () => {
   });
   await pickups.evaluate(AbortSignal.timeout(5_000));
   expect((await offers.feed.poll(null)).events).toEqual([]);
+});
+
+postgres(retryUnconsumed, async () => {
+  await using offers = await openOffers();
+  const first = await openAttempt(offers);
+  const { hub } = offers;
+  const event = first.events[0];
+  assert(event?.kind === "work.offered");
+  const { held, reserve } = reservationOf(offers, {
+    ...event.payload,
+    attempt: 1,
+    leaseId: LEASE,
+    authorityGeneration: 1,
+  });
+  expect(await reserve()).toMatchObject({ ok: true });
+  // The host died before it knew of the reservation, so it names none.
+  expect(
+    await hub.hub.releaseLease({
+      ...held,
+      id: "release",
+      idempotencyKey: "release",
+      reason: "host-shutdown",
+    }),
+  ).toMatchObject({ ok: true });
+  expect((await retry(offers, await browser(hub))).status).toBe(200);
+  await offers.dispatch();
+  const second = await offers.feed.poll(null);
+  expect((await claimFromListener(offers, second)).attempt).toBe(2);
+  expect(
+    await hub.hub.consumeEffect({
+      ...held,
+      id: "late-consume",
+      invocationId: "4".repeat(32),
+      journalTipSeq: 0,
+      journalTipDigest: `sha256:${"0".repeat(64)}`,
+      patchDigest: PATCH,
+    }),
+  ).toMatchObject({ ok: false, code: "lease-lost" });
 });
 
 for (const obstacle of ["running", "closed", "hold", "stop"] as const) {
