@@ -18,6 +18,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
+import {
+  recordedProgram,
+  runningHere,
+} from "../../../packages/harness/src/installed.ts";
+import { recordPath } from "../../../packages/harness/src/record.ts";
 import { git, isShipped } from "../../plugin/artifact.ts";
 import {
   loadReleases,
@@ -332,6 +337,19 @@ describe.skipIf(
     expect(result.stderr + result.stdout).toContain(
       "Unexpected option or subcommand: `gc`",
     );
+  });
+
+  test("an installer that is not the recorded program still finds the program recorded", () => {
+    // An upgrade runs the old harness to record the new one.
+    const at = {
+      recordPath: recordPath(join(installed.home, ".jig")),
+      caller: { cwd: ROOT, uid: process.getuid?.() },
+      running: runningHere(),
+    };
+    expect(recordedProgram(at)).toBe(program);
+    expect(
+      recordedProgram({ ...at, recordPath: `${at.recordPath}.none` }),
+    ).toBe(undefined);
   });
 
   // macOS schedules with launchd, which this fixture does not stub.

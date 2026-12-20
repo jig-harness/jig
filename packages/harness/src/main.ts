@@ -20,6 +20,7 @@ import {
   managedProblem,
   type Place,
   readInstalled,
+  recordedProgram,
   runningHere,
 } from "./installed.ts";
 import { PROTOCOL } from "./manifest.ts";
@@ -76,10 +77,10 @@ async function installCommand(args: readonly string[]): Promise<number> {
   print(harness.path);
   // The job names a release's program, which a later install prunes.
   const { refreshGcJob } = await import("./gc/refresh-job.ts");
-  const note = await refreshGcJob(harness.path, () => {
-    const current = readInstalled(place());
-    return current.ok && current.value.record.harness.path === harness.path;
-  });
+  const note = await refreshGcJob(
+    harness.path,
+    () => recordedProgram(place()) === harness.path,
+  );
   if (note !== null) process.stderr.write(note);
   return EXIT.done;
 }
