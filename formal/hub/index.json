@@ -635,8 +635,8 @@
       "assumptions": [
         {
           "id": "A-recovery-log",
-          "text": "The recovery log is independent of the database, append-only, and compares the coordinator fence token on every append.",
-          "testedAt": "planned: crash-before and crash-after append tests (#3534)"
+          "text": "The recovery log is independent of the database, append-only, and compares the coordinator fence token on every append. A log in a file meets this against a crash, a power cut and a damaged or restored database. It does not after the loss of the disk that holds both, after a start from a snapshot of the whole disk or virtual machine, or against a process under the Hub's account.",
+          "testedAt": "tools/packages/recovery-log/sqlite-log.test.ts and tools/packages/recovery-log/postgres-integration.test.ts: fences, kills and refused files"
         },
         {
           "id": "A-backup",
