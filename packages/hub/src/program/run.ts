@@ -17,6 +17,8 @@ import { reserveListeners } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
 import { connectSources } from "./sources.ts";
+import { GITHUB_FORGE } from "./sources-config.ts";
+import { configuredRepositories } from "../work/repository.ts";
 
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
@@ -109,6 +111,14 @@ async function serve(
     now: clock.wallMs,
     ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
     random: randomBytes,
+    ...(config.sources?.github
+      ? {
+          repositoryOf: configuredRepositories(
+            GITHUB_FORGE,
+            config.sources.github.repositories,
+          ),
+        }
+      : {}),
   });
   const { sources, sourceSecrets } = config;
   const intake =

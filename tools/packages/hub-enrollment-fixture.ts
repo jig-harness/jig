@@ -97,6 +97,7 @@ export async function openHub(
     readonly seed?: string;
     readonly signingKey?: KeyObject;
     readonly hostPackage?: string;
+    readonly repositoryOf?: (workId: string) => string | undefined;
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
   } = {},
 ) {
@@ -138,6 +139,7 @@ export async function openHub(
       now: scratch.clock.now,
       frontSecret: FRONT_SECRET,
       random,
+      ...(options.repositoryOf ? { repositoryOf: options.repositoryOf } : {}),
     });
     const head = EMPTY_RECOVERY_CHECKPOINT;
     const started = await startHub({
