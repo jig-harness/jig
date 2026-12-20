@@ -270,7 +270,7 @@ function sourcePartitions(tx: Queries, scope: HostScope): string[] {
 }
 
 /** The digest of everything the grant allows, as each partition stores it. */
-export function grantDigest(
+function grantDigest(
   grant: Pick<
     StoredEnrollment,
     "role" | "hostKind" | "ownerEligible" | "totalSlots" | "scope"
@@ -285,7 +285,7 @@ export function grantDigest(
 }
 
 /** The grant revision after the one the directory holds for this host. */
-export function nextGrantRevision(tx: Queries, hostId: string): number {
+function nextGrantRevision(tx: Queries, hostId: string): number {
   const row = first<{ grant_rev: bigint }>(
     tx,
     sql`SELECT grant_rev FROM access_revision WHERE p='directory' AND subject=${hostId}`,

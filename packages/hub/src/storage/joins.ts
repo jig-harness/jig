@@ -72,7 +72,7 @@ function subset<T>(
   return asked.every((value) => held.has(canonicalJson(value)));
 }
 
-export function scopeWithin(scope: HostScope, allowed: HostScope): boolean {
+function scopeWithin(scope: HostScope, allowed: HostScope): boolean {
   return (
     subset(scope.repositories, allowed.repositories) &&
     subset(scope.queues, allowed.queues) &&

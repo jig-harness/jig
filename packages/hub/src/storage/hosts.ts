@@ -37,7 +37,7 @@ const ROTATION_WINDOW = 14 * 86_400_000;
 const HOUR = 3_600_000;
 const MAX_REFRESHES_PER_HOUR = 6;
 
-export interface StageCredential {
+interface StageCredential {
   readonly credentialId: string;
   readonly boot: string;
   readonly messageId: string;
@@ -56,7 +56,7 @@ export interface StageCredential {
 }
 
 /** What `credential.refresh` answers, and answers again for the same key. */
-export interface StagedCredential {
+interface StagedCredential {
   readonly credentialId: string;
   readonly grantRevision: number;
   readonly grantExpiresAtMs: number;
@@ -412,7 +412,7 @@ export function insertNonce(
   );
 }
 
-export interface HostCredentialView {
+interface HostCredentialView {
   readonly credential: StoredCredential;
   readonly enrollment: StoredEnrollment;
   readonly incarnation: string;

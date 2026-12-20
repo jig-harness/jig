@@ -17,5 +17,3 @@ export function createHostIdentity(options: HostIdentityOptions) {
     keyFingerprint: context.hubKeyFingerprint,
   };
 }
-
-export type HostIdentity = ReturnType<typeof createHostIdentity>;

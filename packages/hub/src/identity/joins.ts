@@ -44,7 +44,8 @@ export function reply(
   };
 }
 
-function checkKey(
+/** A public key that matches the fingerprint sent with it. */
+export function checkKey(
   curve: "Ed25519" | "X25519",
   wire: string,
   fingerprint: string,
@@ -54,8 +55,6 @@ function checkKey(
     throw new RequestRefusal("invalid-request");
   return key;
 }
-
-export { checkKey };
 
 /** A dispatcher runs work and an integration reports sources. Neither may ask
  * for the other's access. */

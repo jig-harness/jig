@@ -6,7 +6,7 @@ type Refused = Extract<Decision, { ok: false }>;
 
 /** The refusals a host can act on keep their code. Everything else means this
  * Hub could not finish the change, so the host must not take it as made. */
-export function requestRefusal({ code }: Refused): RequestRefusal {
+function requestRefusal({ code }: Refused): RequestRefusal {
   switch (code) {
     case "busy":
       return new RequestRefusal("hub-busy", 1_000);
