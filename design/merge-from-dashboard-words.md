@@ -42,6 +42,7 @@ Its message starts with "Switched on by Kit until 27 Dec." for the switch or
 | `conflict` | | a conflict to be fixed | The switch |
 | `threads` | | review | The switch |
 | `approval` | | approval | The switch |
+| `review` | | Jig’s reviewer to review this commit | The switch |
 | `changes-requested` · | | requested changes | The switch |
 | `jig-working` | | the agent to finish its change | The switch |
 | `dependency` | | #412 to merge first | The switch |

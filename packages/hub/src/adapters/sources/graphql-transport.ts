@@ -3,6 +3,7 @@
 // replace its file while the Hub runs.
 import type { Deadline } from "../../core/clock.ts";
 import type { ProbeSend, SendResult } from "../../core/governed-call.ts";
+import { COMPARE_OPERATION } from "../../intake/github-changed-files.ts";
 import type { SourceAnswer, SourceTransport } from "../../intake/index.ts";
 import { type Fields, fieldsOf } from "../source-bindings/answer-fields.ts";
 import {
@@ -58,7 +59,48 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     deadline,
   });
 
-  const send: SourceTransport = async ({ query, variables, deadline }) => {
+  const compare: SourceTransport = async ({ variables, deadline }) => {
+    const { owner, name, base, head } = variables;
+    if (
+      source !== "github" ||
+      typeof owner !== "string" ||
+      typeof name !== "string" ||
+      !/^[a-z0-9][a-z0-9-]*$/i.test(owner) ||
+      !/^[a-z0-9._-]+$/i.test(name) ||
+      name === "." ||
+      name === ".." ||
+      typeof base !== "string" ||
+      typeof head !== "string" ||
+      !/^[a-f0-9]{40}$/.test(base) ||
+      !/^[a-f0-9]{40}$/.test(head)
+    )
+      return { kind: "refused", code: "invalid-reply" };
+    const answer = await sendRead(options, {
+      key,
+      url: `https://api.github.com/repos/${owner}/${name}/compare/${base}...${head}?per_page=1`,
+      authorization: authorization(source, token()),
+      headers: {},
+      deadline,
+    });
+    return answer.kind === "success"
+      ? { kind: "success", value: { data: answer.value.body } }
+      : answer;
+  };
+
+  const send: SourceTransport = async ({
+    operation,
+    query,
+    variables,
+    deadline,
+  }) => {
+    if (operation === COMPARE_OPERATION)
+      return compare({
+        operation,
+        query,
+        variables,
+        deadline,
+        destination: GRAPHQL_URL[source],
+      });
     const answer: SendResult<HttpAnswer> = await sendRead(
       options,
       request(query, variables, deadline),

@@ -22,6 +22,7 @@ import {
   isolationRefusal,
 } from "../../../packages/harness/src/isolation.ts";
 import { removeWritten } from "../../../packages/harness/src/paths.ts";
+import type { ToolId } from "../../../packages/harness/src/tools.ts";
 import type { Try } from "./agent-program.ts";
 import { git } from "./git-fixture.ts";
 import { skipsIsolation } from "./isolated-host.ts";
@@ -238,33 +239,38 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     expect(ran.stdout + ran.stderr).not.toContain(SIGN_IN);
   });
 
-  test.each([
-    [
-      "claude-sonnet-5-5",
-      { CLAUDE_CODE_OAUTH_TOKEN: "" },
-      "claude-code has no sign-in: set one of CLAUDE_CODE_OAUTH_TOKEN",
-    ],
-    [
-      "gpt-6-codex",
-      {},
-      "managed codex launch is not available: there is no supported installation binding for it in this release; managed Codex follows after hub-1.0",
-    ],
-  ])("is not started on %s with %p", async (model, env, reason) => {
+  test("is not started without a sign-in", async () => {
     planAgent(suite, conflictPlan());
-    const { answer, ran } = await order(`refused-${model}`, env, { model });
+    const env = { CLAUDE_CODE_OAUTH_TOKEN: "" };
+    const { answer, ran } = await order("no-sign-in", env);
     expect(answer).toMatchObject({
       kind: "worker.refused",
       payload: { code: "dependency-unavailable" },
     });
-    expect(answer?.payload.reason).toContain(reason);
-    expectSpawnExit(ran, 1, reason);
+    expect(answer?.payload.reason).toContain(
+      "claude-code has no sign-in: set one of CLAUDE_CODE_OAUTH_TOKEN",
+    );
+    expectSpawnExit(ran, 1, "an order without a sign-in");
     expect(agentLog(suite)).toEqual([]);
+  });
+
+  test("says that the account's limit ended it, and not that its work failed", async () => {
+    const stdout = `${JSON.stringify({ type: "result", is_error: true, api_error_status: 429, result: "limit" })}\n`;
+    planAgent(suite, { stdout, exitCode: 1 });
+    const { answer, ran } = await order("limit-reached");
+    expect(answer).toMatchObject({
+      kind: "worker.refused",
+      meta: { retryMs: null },
+      payload: { code: "budget-exhausted" },
+    });
+    expectSpawnExit(ran, 1, "a limit reached");
   });
 
   /** The isolation of a real worktree, built as the harness builds it. */
   async function built(
     workspace: string,
     env: Record<string, string> = {},
+    id: ToolId = "claude-code",
   ): Promise<{ isolation: Isolation; env: Record<string, string> }> {
     const dirs = gitDirs(workspace);
     if (!dirs.ok) throw new Error(dirs.reason);
@@ -272,7 +278,7 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     mkdirSync(outputDir, { recursive: true });
     const snapshot = write(join(outputDir, "..", "snapshot.json"), "{}");
     const record = installed.record();
-    const [tool] = record.tools;
+    const tool = record.tools.find((one) => one.id === id);
     if (tool === undefined) throw new Error("no tool is installed");
     const from = { ...homeEnv(suite, installed.home), ...env };
     const isolation = await isolate(
@@ -292,6 +298,7 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
       record,
       from,
       join(realpathSync(suite.scratch), `jig-agent-${crypto.randomUUID()}`),
+      Date.now() + 60_000,
     );
     if (!isolation.ok) throw new Error(isolation.reason);
     return { isolation: isolation.value, env: { ...isolation.value.env } };
@@ -325,172 +332,188 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     return runProgram("/usr/bin/env", args, { cwd: "/", env: {} });
   };
 
-  describe("is refused, by the property's name, in an environment where", () => {
-    type Args = readonly string[];
-    /** Puts `more` after everything else is mounted. */
-    const added =
-      (more: (home: string, workspace: string) => Args) =>
-      (args: Args, home: string, workspace: string): Args =>
-        args.toSpliced(
-          args.indexOf("--remount-ro"),
-          0,
-          ...more(home, workspace),
-        );
-    const replaced =
-      (from: string, ...to: string[]) =>
-      (args: Args): Args =>
-        args.toSpliced(args.indexOf(from), 1, ...to);
-    type Widen = (args: Args, home: string, workspace: string) => Args;
-    const same: Widen = (args) => args;
-    const separate = ["ipc", "net", "uts", "cgroup"].map(
-      (name) => `--unshare-${name}`,
-    );
-
-    test.each<[string, string, Widen, Record<string, string>?]>([
-      [
-        "a directory of the person is shown",
-        "file system view: ",
-        added((home) => ["--ro-bind", home, home]),
-      ],
-      [
-        "one more file system is there",
-        "file system view: ",
-        added(() => ["--tmpfs", "/opt"]),
-      ],
-      [
-        "another directory stands for the checkout",
-        "file system view: ",
-        added((home, workspace) => ["--bind", home, workspace]),
-      ],
-      [
-        "another directory stands for the checkout alone",
-        "is not what the harness put there",
-        (args, home, workspace) => {
-          const at = args.findIndex(
-            (arg, i) => arg === workspace && args[i - 1] === workspace,
+  describe.each(["claude-code", "codex"] as const)(
+    "%s is refused, by the property's name, in an environment where",
+    (tool) => {
+      type Args = readonly string[];
+      /** Puts `more` after everything else is mounted. */
+      const added =
+        (more: (home: string, workspace: string) => Args) =>
+        (args: Args, home: string, workspace: string): Args =>
+          args.toSpliced(
+            args.indexOf("--remount-ro"),
+            0,
+            ...more(home, workspace),
           );
-          return args.with(at - 1, home);
-        },
-      ],
-      [
-        "a device leads somewhere else",
-        "file system view: /dev/null is another device",
-        added(() => ["--dev-bind", "/dev/zero", "/dev/null"]),
-      ],
-      [
-        "something else has a device's name",
-        "file system view: /dev/null is another device",
-        (args) => {
-          const made = ["--tmpfs", "/dev", "--dir", "/dev/null"];
-          const real = ["zero", "full", "random", "urandom", "tty"];
-          return args.toSpliced(
-            args.indexOf("--dev"),
-            2,
-            ...made,
-            ...real.flatMap((name) => [
-              "--dev-bind",
-              `/dev/${name}`,
-              `/dev/${name}`,
-            ]),
-          );
-        },
-      ],
-      [
-        "git may use another transport",
-        "environment: the variable GIT_ALLOW_PROTOCOL has another value",
-        added(() => ["--setenv", "GIT_ALLOW_PROTOCOL", "https"]),
-      ],
-      [
-        "a file was put at the top",
-        "file system view: /stray is there",
-        added(() => ["--dir", "/stray"]),
-      ],
-      [
-        "what is shown to be read can be written",
-        "can be written",
-        (args) => args.with(args.indexOf(suite.pluginRoot) - 1, "--bind"),
-      ],
-      [
-        "the host's network is shared",
-        "process boundary: the net namespace is the host's",
-        replaced("--unshare-all", "--unshare-all", "--share-net"),
-      ],
-      [
-        "the host's processes are there",
-        "process boundary: the pid namespace is the host's",
-        replaced("--unshare-all", ...separate),
-      ],
-      [
-        "a capability is left",
-        "process boundary: a capability is left",
-        (args) =>
-          args.toSpliced(args.indexOf("--cap-drop"), 2, "--cap-add", "ALL"),
-      ],
-      [
-        "a forge's token is set",
-        "environment: the variable GH_TOKEN is set",
-        added(() => ["--setenv", "GH_TOKEN", SECRET]),
-      ],
-      [
-        "an agent socket lies in the checkout",
-        "private places: ",
-        same,
-        { SSH_AUTH_SOCK: "a.txt" },
-      ],
-      ["the way out leads to a forge", "network: ", same, { forge: "open" }],
-    ])("%s", async (name, reason, widen, edit = {}) => {
-      const { linked } = repository(name.replaceAll(/\W/g, "-"));
-      const { isolation, env } = await built(linked, {
-        ...(edit.SSH_AUTH_SOCK
-          ? { SSH_AUTH_SOCK: join(linked, edit.SSH_AUTH_SOCK) }
-          : {}),
-        ...(edit.forge
-          ? {
-              ANTHROPIC_BASE_URL: suite.forge.apiBase.replace(
-                "http:",
-                "https:",
-              ),
-            }
-          : {}),
-      });
-      try {
-        const { program, args } = isolation.enter("/bin/echo", ["started"]);
-        const widened = widen(args, installed.home, linked);
-        const ran = await run({ program, args: widened }, env);
-        expectSpawnExit(ran, 1, name);
-        expect(ran.stderr).toContain("jig: isolation refused: ");
-        expect(ran.stderr).toContain(reason);
-        expect(ran.stdout).toBe("");
-        expect(
-          isolationRefusal("claude-code", { stderrWatchHit: ran.stderr }),
-        ).toMatchObject({ code: "dependency-unavailable" });
-      } finally {
-        isolation.end();
-      }
-    });
-
-    test("there is none, whatever the launch says", async () => {
-      const { linked } = repository("bare");
-      const { isolation, env } = await built(linked);
-      try {
-        const { args } = isolation.enter("/bin/echo", ["started"]);
-        const harness = installed.record().harness.path;
-        const bare = await run({ program: harness, args: args.slice(-2) }, env);
-        expectSpawnExit(bare, 1, "the check on the host itself");
-        expect(bare.stderr).toContain("namespace is the host's");
-        expect(bare.stdout).toBe("");
-      } finally {
-        isolation.end();
-      }
-    });
-
-    test("bubblewrap could not build it", () => {
-      const stderr = "bwrap: setting up uid map: Permission denied\n";
-      expect(isolationRefusal("claude-code", { stderr })?.reason).toContain(
-        "it was not built: bwrap: setting up uid map",
+      const replaced =
+        (from: string, ...to: string[]) =>
+        (args: Args): Args =>
+          args.toSpliced(args.indexOf(from), 1, ...to);
+      type Widen = (args: Args, home: string, workspace: string) => Args;
+      const same: Widen = (args) => args;
+      const separate = ["ipc", "net", "uts", "cgroup"].map(
+        (name) => `--unshare-${name}`,
       );
-    });
-  });
+
+      const cases: [string, string, Widen, Record<string, string>?][] = [
+        [
+          "a directory of the person is shown",
+          "file system view: ",
+          added((home) => ["--ro-bind", home, home]),
+        ],
+        [
+          "one more file system is there",
+          "file system view: ",
+          added(() => ["--tmpfs", "/opt"]),
+        ],
+        [
+          "another directory stands for the checkout",
+          "file system view: ",
+          added((home, workspace) => ["--bind", home, workspace]),
+        ],
+        [
+          "another directory stands for the checkout alone",
+          "is not what the harness put there",
+          (args, home, workspace) => {
+            const at = args.findIndex(
+              (arg, i) => arg === workspace && args[i - 1] === workspace,
+            );
+            return args.with(at - 1, home);
+          },
+        ],
+        [
+          "a device leads somewhere else",
+          "file system view: /dev/null is another device",
+          added(() => ["--dev-bind", "/dev/zero", "/dev/null"]),
+        ],
+        [
+          "something else has a device's name",
+          "file system view: /dev/null is another device",
+          (args) => {
+            const made = ["--tmpfs", "/dev", "--dir", "/dev/null"];
+            const real = ["zero", "full", "random", "urandom", "tty"];
+            return args.toSpliced(
+              args.indexOf("--dev"),
+              2,
+              ...made,
+              ...real.flatMap((name) => [
+                "--dev-bind",
+                `/dev/${name}`,
+                `/dev/${name}`,
+              ]),
+            );
+          },
+        ],
+        [
+          "git may use another transport",
+          "environment: the variable GIT_ALLOW_PROTOCOL has another value",
+          added(() => ["--setenv", "GIT_ALLOW_PROTOCOL", "https"]),
+        ],
+        [
+          "a file was put at the top",
+          "file system view: /stray is there",
+          added(() => ["--dir", "/stray"]),
+        ],
+        [
+          "what is shown to be read can be written",
+          "can be written",
+          (args) => args.with(args.indexOf(suite.pluginRoot) - 1, "--bind"),
+        ],
+        [
+          "the host's network is shared",
+          "process boundary: the net namespace is the host's",
+          replaced("--unshare-all", "--unshare-all", "--share-net"),
+        ],
+        [
+          "the host's processes are there",
+          "process boundary: the pid namespace is the host's",
+          replaced("--unshare-all", ...separate),
+        ],
+        [
+          "a capability is left",
+          "process boundary: a capability is left",
+          (args) =>
+            args.toSpliced(args.indexOf("--cap-drop"), 2, "--cap-add", "ALL"),
+        ],
+        [
+          "a forge's token is set",
+          "environment: the variable GH_TOKEN is set",
+          added(() => ["--setenv", "GH_TOKEN", SECRET]),
+        ],
+        [
+          "an agent socket lies in the checkout",
+          "private places: ",
+          same,
+          { SSH_AUTH_SOCK: "a.txt" },
+        ],
+      ];
+      // Only Claude Code's way out is a tunnel, which an address can widen.
+      if (tool === "claude-code")
+        cases.push([
+          "the way out leads to a forge",
+          "network: ",
+          same,
+          { forge: "open" },
+        ]);
+
+      test.each(cases)("%s", async (name, reason, widen, edit = {}) => {
+        const { linked } = repository(`${tool}-${name.replaceAll(/\W/g, "-")}`);
+        const from = {
+          ...(edit.SSH_AUTH_SOCK
+            ? { SSH_AUTH_SOCK: join(linked, edit.SSH_AUTH_SOCK) }
+            : {}),
+          ...(edit.forge
+            ? {
+                ANTHROPIC_BASE_URL: suite.forge.apiBase.replace(
+                  "http:",
+                  "https:",
+                ),
+              }
+            : {}),
+        };
+        const { isolation, env } = await built(linked, from, tool);
+        try {
+          const { program, args } = isolation.enter("/bin/echo", ["started"]);
+          const widened = widen(args, installed.home, linked);
+          const ran = await run({ program, args: widened }, env);
+          expectSpawnExit(ran, 1, name);
+          expect(ran.stderr).toContain("jig: isolation refused: ");
+          expect(ran.stderr).toContain(reason);
+          expect(ran.stdout).toBe("");
+          expect(
+            isolationRefusal(tool, { stderrWatchHit: ran.stderr }),
+          ).toMatchObject({ code: "dependency-unavailable" });
+        } finally {
+          isolation.end();
+        }
+      });
+
+      test("there is none, whatever the launch says", async () => {
+        const { linked } = repository(`bare-${tool}`);
+        const { isolation, env } = await built(linked, {}, tool);
+        try {
+          const { args } = isolation.enter("/bin/echo", ["started"]);
+          const harness = installed.record().harness.path;
+          const bare = await run(
+            { program: harness, args: args.slice(-2) },
+            env,
+          );
+          expectSpawnExit(bare, 1, "the check on the host itself");
+          expect(bare.stderr).toContain("namespace is the host's");
+          expect(bare.stdout).toBe("");
+        } finally {
+          isolation.end();
+        }
+      });
+
+      test("bubblewrap could not build it", () => {
+        const stderr = "bwrap: setting up uid map: Permission denied\n";
+        expect(isolationRefusal(tool, { stderr })?.reason).toContain(
+          "it was not built: bwrap: setting up uid map",
+        );
+      });
+    },
+  );
 
   test.each(["linked", "main"] as const)(
     "works with git in a %s worktree, and the repository stays as it was",

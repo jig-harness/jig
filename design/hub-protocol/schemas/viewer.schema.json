@@ -2874,6 +2874,7 @@
         "check-failed",
         "threads",
         "approval",
+        "review",
         "conflict",
         "behind-base",
         "dependency",
