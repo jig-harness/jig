@@ -40,9 +40,9 @@ import {
 import { copyDatabase } from "./copy.ts";
 import {
   admitAlone,
+  type DatabaseFiles,
   inspectDatabase,
   runCommits,
-  writeApplicationId,
 } from "./origin.ts";
 import {
   canonicalJson,
@@ -51,7 +51,6 @@ import {
 } from "./records.ts";
 import { feedChangeOf, recordFeedChange } from "./feed-changes.ts";
 import { recoveryRows } from "./row-changes.ts";
-import { HUB_APPLICATION_ID } from "./version.ts";
 
 export interface HubRecoveryOptions {
   readonly log: HostedRecoveryLog;
@@ -624,7 +623,7 @@ export interface FailureContext {
  * the rows of this database are the ones that the log expects. */
 function tryReplay(
   config: ListenerStorageConfig,
-  alone: boolean,
+  { foreignLog, backup }: DatabaseFiles,
   replay: Replay,
   fence: RecoveryFence,
   place: RecoveryPlace,
@@ -632,8 +631,8 @@ function tryReplay(
   const directory = mkdtempSync(`${config.databasePath}-rehearsal-`);
   const databasePath = join(directory, "hub.sqlite");
   try {
-    copyDatabase(config.databasePath, databasePath, alone);
-    writeApplicationId(databasePath, HUB_APPLICATION_ID);
+    copyDatabase(config.databasePath, databasePath, foreignLog);
+    admitAlone(databasePath, backup);
     const { sqlite, db } = connect({ ...config, databasePath });
     try {
       sqlite.run("BEGIN IMMEDIATE");
@@ -690,7 +689,7 @@ export async function rehearseRecovery(
     const current = await currentGeneration(config, options);
     verifyGeneration(local, current, options.reason);
     if (replay.adopted.length + replay.entries.length)
-      tryReplay(config, files.foreignLog, replay, next, place);
+      tryReplay(config, files, replay, next, place);
     return success(undefined);
   } catch (error) {
     diagnose(options.onFailure, error, place.of(error));
@@ -715,7 +714,7 @@ export async function recoverDatabase(
     if (files.foreignLog) {
       if (options.reason === "reconcile")
         throw new RecoveryStopped("restore-required");
-      admitAlone(databasePath);
+      admitAlone(databasePath, files.backup);
     }
     const connected = connect(config);
     sqlite = connected.sqlite;

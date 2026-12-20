@@ -398,6 +398,7 @@ test("a stage that throws fails with its message and the report still prints", a
     "cases",
     "contract-replay",
     "storage-replay",
+    "host-revocation",
     "faults",
     "archive",
   ]);

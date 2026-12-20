@@ -124,6 +124,22 @@ export function storedEffect(db: Queries, reservation: string) {
   );
 }
 
+/** Whether the enrollment that made this effect has ended, by a revocation or
+ * because the host left. The same host may be enrolled again since, under a
+ * later revision of its grant. */
+export function enrollmentEnded(
+  db: Queries,
+  { host_id, work_id, attempt_no }: StoredEffect,
+): boolean {
+  return !!first(
+    db,
+    sql`SELECT 1 FROM attempt_recovery AS r JOIN event_record AS ended
+      ON ended.p='directory' AND ended.family='revocation' AND ended.entity=${host_id}
+        AND ended.revision>r.grant_rev
+      WHERE r.p='work' AND r.work_id=${work_id} AND r.attempt_no=${attempt_no} LIMIT 1`,
+  );
+}
+
 function readyAttempt(db: Queries, input: EffectAttempt) {
   const attempt = first<{
     expires_ms: bigint;

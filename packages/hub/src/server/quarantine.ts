@@ -48,7 +48,7 @@ export function quarantineSource(
 /** What ends an active quarantine, for a person. */
 export const quarantineEnd = ({ endsAtMs }: QuarantineState): string =>
   endsAtMs === null
-    ? "restored effects are settled or escalated"
+    ? "restored effects are settled, escalated or, for a revoked host, decided by the owner"
     : Temporal.Instant.fromEpochMilliseconds(endsAtMs).toString();
 
 function retryMs(context: QuarantineContext, state: QuarantineState): number {
