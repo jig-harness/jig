@@ -427,7 +427,7 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
   const tokens = createViewerTokens(instanceId, directory, tokenPageKey, nowMs);
   const operate = createViewerOperations(
     projection,
-    createWorkRequests(requests, nowMs),
+    createWorkRequests(requests),
     nowMs,
   );
   const routes = feedRoutes();
@@ -600,7 +600,11 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
     if (authorized === undefined) return failure(admissionExpired);
     if (!authorized.ok) return failure(authorized);
     const access = authorized.value;
-    const permit = admit(access.principalId);
+    const permit = admit(
+      access.principalId,
+      destination.audience === "cli" &&
+        destination.route.name === "viewer.changes",
+    );
     if (typeof permit !== "function") return failure(permit);
     const scope = admissionScope(permit);
 

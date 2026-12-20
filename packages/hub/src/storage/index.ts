@@ -11,6 +11,7 @@ import { inventoryOperations } from "./inventory.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { sourceReadOperations } from "./source-reads.ts";
 import { sourceOperations } from "./source.ts";
+import { sourceBatchOperations } from "./source-batch.ts";
 import { workOperations } from "./work.ts";
 
 export {
@@ -52,6 +53,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...sourceReadOperations(db, mutate),
     ...sourceItemOperations(db),
     ...inventoryOperations(db, mutate),
+    ...sourceBatchOperations(mutate),
     ...hostOperations(mutate),
     ...workOperations(db, mutate),
     startupSnapshot: () => startupSnapshot(sqlite),
@@ -79,3 +81,12 @@ export {
 } from "./burn.ts";
 export type { BurnSettlement, EffectSettlement } from "./settlement.ts";
 export type { EffectEvidence } from "./evidence.ts";
+export type {
+  StoredViewerRequest,
+  ViewerReplayRecord,
+  ViewerWorkAction,
+  ViewerWorkDecision,
+  ViewerWorkRecord,
+  ViewerWorkRows,
+  ViewerWorkState,
+} from "./control.ts";

@@ -922,7 +922,7 @@ Host `h1` crashes *after* starting `git push` and before receiving the remote re
 
 ### Step 2: Split batch part 1 (`cursor: null`) and part 2 (final commit cursor) with `Checking` invalidation (`OP-VIEW-03`)
 
-- **Client rule:** Because `cursor` is `null` in part 1, the viewer buffers or applies the part without persisting a new cursor until part 2 arrives with the committed cursor. Offline readiness expiry compares against `serverTimeMs` + monotonic elapsed duration.
+- **Client rule:** Because `cursor` is `null` in part 1, the viewer buffers or applies the part without persisting a new cursor until part 2 arrives with the committed cursor. Parts carry consecutive `streamSeq` values from part 1 (`OP-VIEW-03`). Offline readiness expiry compares against `serverTimeMs` + monotonic elapsed duration.
 
 <!-- schema: viewer.schema.json#/$defs/viewerBatchReply -->
 ```json

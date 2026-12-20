@@ -27,6 +27,7 @@ import {
   unchanged,
 } from "./connection.ts";
 import { claimOperations } from "./claim.ts";
+import { controlOperations } from "./control.ts";
 import { directoryOperations } from "./directory.ts";
 import { effectOperations, storedEffect } from "./effects.ts";
 import { evidenceOperations, purgedThrough } from "./evidence.ts";
@@ -118,7 +119,7 @@ function coordinatorWriter(
       Number(position.fence) !== fence.coordinatorFenceToken ||
       Number(position.epoch) !== fence.recoveryEpoch
     ) {
-      paused = true;
+      pause("stale-fence");
       return undefined;
     }
     return position;
@@ -232,7 +233,7 @@ function coordinatorWriter(
             return grantStale;
           return synchronousValue(emit);
         });
-        if (!frame.ok && frame.code === "stale-fence") paused = true;
+        if (!frame.ok && frame.code === "stale-fence") pause(frame.code);
         return frame.ok ? frame.value : frame;
       } catch (error) {
         diagnose(options.onFailure, error);
@@ -284,34 +285,45 @@ export async function recoverHubStorage(
   const now = options.now ?? Date.now;
   const writer = coordinatorWriter(connection, options, now);
   const mutate: Mutate<Promise<Decision>> = writer.mutate;
-  return success(
-    Object.assign(
-      {},
-      directoryOperations(read, mutate),
-      sourceOperations(read, mutate),
-      sourceReadOperations(read, mutate),
-      sourceItemOperations(read),
-      inventoryOperations(read, mutate),
-      hostOperations(mutate, now),
-      workOperations(read, mutate, now),
-      claimOperations(writer.mutate, now),
-      effectOperations(writer.mutate, read, fence.instanceId, writer.sign, now),
-      settlementOperations(writer.mutate, read, fence.instanceId, now),
-      evidenceOperations(
-        writer.mutate,
-        read,
-        options.log,
-        fence,
-        writer.purge,
-        writer.serving,
-      ),
-      {
-        partitionHead: (partition: string) => readHead(read, partition),
-        fence,
-        sign: writer.sign,
-        [Symbol.dispose]: writer[Symbol.dispose],
-      },
+  // A recovered Hub claims by request key, so the unkeyed claim is left out.
+  const { claimWork: _unkeyed, ...work } = workOperations(read, mutate, now);
+  // Object.assign keeps its types up to three sources, so combine in groups.
+  const intake = Object.assign(
+    directoryOperations(read, mutate),
+    sourceOperations(read, mutate),
+    hostOperations(mutate, now),
+  );
+  const reads = Object.assign(
+    sourceReadOperations(read, mutate),
+    sourceItemOperations(read),
+    inventoryOperations(read, mutate),
+  );
+  const decisions = Object.assign(
+    work,
+    claimOperations(writer.mutate, now),
+    controlOperations(writer.mutate, read, writer.serving, now, (failure) =>
+      diagnose(options.onFailure, failure),
     ),
+  );
+  const effects = Object.assign(
+    effectOperations(writer.mutate, read, fence.instanceId, writer.sign, now),
+    settlementOperations(writer.mutate, read, fence.instanceId, now),
+    evidenceOperations(
+      writer.mutate,
+      read,
+      options.log,
+      fence,
+      writer.purge,
+      writer.serving,
+    ),
+  );
+  return success(
+    Object.assign(intake, reads, decisions, effects, {
+      partitionHead: (partition: string) => readHead(read, partition),
+      fence,
+      sign: writer.sign,
+      [Symbol.dispose]: writer[Symbol.dispose],
+    }),
   );
 }
 

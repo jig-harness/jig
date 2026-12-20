@@ -26,7 +26,8 @@ export interface ReplayIdentity {
   readonly caller: string;
   readonly operation: string;
   readonly key: string;
-  readonly messageId: string;
+  /** A viewer's envelope ID is not a retry identity, so its replay rows have none. */
+  readonly messageId: string | null;
   readonly payloadDigest: string;
   readonly receivedAtMs: number;
 }

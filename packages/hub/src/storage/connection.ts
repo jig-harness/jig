@@ -39,7 +39,8 @@ export type StorageRefusal =
   | "scan-boundary-expired"
   | "grant-unavailable"
   | "work-unavailable"
-  | "lease-unavailable";
+  | "lease-unavailable"
+  | "person-required";
 
 /** Closed error classes thrown by the SQLite Hub storage adapter.
  * - `invalid-input`: caller supplied arguments outside the storage contract.
