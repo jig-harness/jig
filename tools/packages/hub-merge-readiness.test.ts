@@ -397,10 +397,13 @@ test.skipIf(!postgresAddress)(
   "a green reviewer check needs a witness for this head",
   async () => {
     await using run = await setup();
-    const configured = policy + "review:\n  reviewer_app: reviewer\n";
-    const config = (head: string) =>
+    const configured =
+      policy +
+      "review:\n  reviewer_app: reviewer\ndispatch:\n  labels:\n    prefix: 'ops:'\n";
+    const config = (head: string, hold = false) =>
       answer(
         pull({
+          labels: list(hold ? [{ name: "ops:hold" }] : []),
           headRef: {
             target: {
               oid: HEAD,
@@ -435,5 +438,11 @@ test.skipIf(!postgresAddress)(
     });
     run.setReply(() => config(HEAD));
     await establishReady(run);
+    run.setReply(() => config(HEAD, true));
+    await run.read();
+    expect(run.row()).toMatchObject({
+      mergeReadiness: "blocked",
+      blockerKinds: ["hold"],
+    });
   },
 );

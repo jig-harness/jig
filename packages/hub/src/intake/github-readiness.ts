@@ -87,6 +87,22 @@ function reviewWitness(
   return { mode, stickyMarker, shaMarker, logins, requireBot: app !== null };
 }
 
+function holdLabels(
+  root: Json,
+  ci: Json | undefined,
+): readonly string[] | undefined {
+  const dispatch = object(root.dispatch);
+  const labels = object(dispatch?.labels);
+  if (root.dispatch !== undefined && !dispatch) return undefined;
+  if (dispatch?.labels !== undefined && !labels) return undefined;
+  const prefix =
+    labels?.prefix === undefined ? "jig:" : text(labels.prefix, 35);
+  const ciHold =
+    ci?.hold_label === undefined ? "ci:hold" : text(ci.hold_label, 128);
+  if (!prefix?.trim() || !ciHold?.trim()) return undefined;
+  return [...new Set(["jig:hold", `${prefix}hold`, ciHold])];
+}
+
 function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
   const root = object(value);
   if (!root) return undefined;
@@ -96,16 +112,10 @@ function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
     return undefined;
   const requiredChecks =
     ci?.required_checks === undefined ? [] : strings(ci.required_checks);
-  const hold =
-    ci?.hold_label === undefined ? "ci:hold" : text(ci.hold_label, 128);
+  const holds = holdLabels(root, ci);
   const app =
     review?.reviewer_app === undefined ? null : text(review.reviewer_app, 128);
-  if (
-    !requiredChecks ||
-    !hold?.trim() ||
-    app === undefined ||
-    app?.trim() === ""
-  )
+  if (!requiredChecks || !holds || app === undefined || app?.trim() === "")
     return undefined;
   const pattern = reviewPattern(app, review?.reviewer_check_pattern);
   if (pattern === undefined) return undefined;
@@ -116,7 +126,7 @@ function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
     reviewerApp: app,
     reviewerPattern: pattern,
     reviewWitness: witness,
-    holdLabels: ["jig:hold", hold],
+    holdLabels: holds,
   };
 }
 
