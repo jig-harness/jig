@@ -80,8 +80,9 @@ replies under that fence. A new Hub's first start also records a six-minute
 [quarantine](#opening-recovered-storage) from the Hub's clock, and a later
 start keeps that end time. `/ready` answers 503 once another start has fenced
 the log. A database that disagrees with the log is refused as
-`recovery-unsafe`, and no restore command repairs it. An accepted start first
-finishes any grant change that a stopped Hub left unconfirmed. It prints the
+`recovery-unsafe`. No command repairs it: put back a backup and restore that.
+An accepted start first finishes any grant change that a stopped Hub left
+unconfirmed. It prints the
 bound addresses and the fingerprint of the Hub's key on standard output and
 writes structured logs to standard error. Probe `GET /ready` directly
 on the loopback feed socket. This local startup probe is separate from the
@@ -149,8 +150,10 @@ decision. To rebuild a lost database, `provision` a new one and run `restore`.
 
 A serving Hub pauses when another program changes the database file. Commands
 that are refused, and `backup`, only read it. When decisions are missing, they
-are first applied to a private copy, `<databasePath>-rehearsal`, which is then
-deleted. Keep enough free space there for a second database.
+are first applied to a private copy in a new directory beside the database,
+which is then deleted. Keep enough free space there for a second database. A
+command that was killed can leave its `<databasePath>-rehearsal-…` directory;
+delete it.
 
 One case leaves no trace. A volume or machine snapshot that holds the database
 and its `-run` file, taken while the Hub runs and put back after that same run

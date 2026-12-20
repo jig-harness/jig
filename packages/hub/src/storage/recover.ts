@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
-import { rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { sql } from "drizzle-orm/sql";
 import {
@@ -492,13 +493,8 @@ function tryReplay(
   replay: Replay,
   fence: RecoveryFence,
 ) {
-  const databasePath = `${config.databasePath}-rehearsal`;
-  const discard = () => {
-    for (const suffix of ["", "-wal", "-shm"])
-      rmSync(databasePath + suffix, { force: true });
-  };
-  // A command that was killed may have left its copy.
-  discard();
+  const directory = mkdtempSync(`${config.databasePath}-rehearsal-`);
+  const databasePath = join(directory, "hub.sqlite");
   try {
     copyDatabase(config.databasePath, databasePath, alone);
     writeApplicationId(databasePath, HUB_APPLICATION_ID);
@@ -510,7 +506,7 @@ function tryReplay(
       sqlite.close();
     }
   } finally {
-    discard();
+    rmSync(directory, { recursive: true, force: true });
   }
 }
 
@@ -587,6 +583,7 @@ export async function recoverDatabase(
     sqlite.run("BEGIN IMMEDIATE");
     const replay = await readReplay(options, fence, localPositions(db));
     const rows = applyReplay(sqlite, db, replay, fence);
+    // This writes to the log, so no rehearsal can do it.
     await repeatLostPurges(db, options.log, fence, replay.markers);
     // Provisioning records no deadline, so zero marks a Hub's first start. It
     // holds admissions from then, as a restore does.

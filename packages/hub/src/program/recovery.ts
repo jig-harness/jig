@@ -36,10 +36,12 @@ function verified<T>(
 ): T {
   if (result.ok) return result.value as T;
   if (result.code === "restore-required") throw Refusal.restore(result);
-  throw new Refusal(
-    result.code === "unavailable" ? "recovery-unavailable" : "recovery-unsafe",
-    result,
-  );
+  if (result.code === "unavailable")
+    throw new Refusal("recovery-unavailable", result);
+  // Another command opened the log meanwhile, so the database is not at fault.
+  if (result.code === "stale-fence")
+    throw new Refusal("recovery-unsafe", result, "another start was faster");
+  throw Refusal.unsafe(result);
 }
 
 /** Check that each partition agrees with the independent head that the replay
@@ -65,10 +67,10 @@ function startupEvidence(
       (local.seq === 0) !==
       (local.digest === EMPTY_RECOVERY_CHECKPOINT.digest)
     )
-      throw new Refusal("recovery-unsafe");
+      throw Refusal.unsafe();
     const head = anchorHeads.get(p);
     if (!head || head.seq !== local.seq || head.digest !== local.digest)
-      throw new Refusal("recovery-unsafe");
+      throw Refusal.unsafe();
     if (p === "directory")
       recovery = {
         local,
@@ -78,7 +80,7 @@ function startupEvidence(
       };
   }
   if (!recovery || !partitions.some(({ p }) => p === "work"))
-    throw new Refusal("recovery-unsafe");
+    throw Refusal.unsafe();
   return { schemaVersion, recovery };
 }
 

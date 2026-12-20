@@ -550,7 +550,9 @@ test.skipIf(!postgres)(
       run("backup", {}, "recovery-unsafe", [backup]);
       expect(existsSync(backup)).toBe(false);
       for (const command of ["start", "restore"])
-        run(command, {}, "recovery-unsafe");
+        expect(run(command, {}, "recovery-unsafe")).toContain(
+          "main.js restore",
+        );
       expect(await readCoordinator(owner)).toEqual(damaged);
     });
   },
