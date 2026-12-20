@@ -222,6 +222,38 @@ describe("the independent contract cases", () => {
     );
   });
 
+  test("a foreign host filter has the empty page watermark without the foreign row too", () => {
+    const c = caseNamed("list-hides-foreign-host-count");
+    expect(runCase(c, subjects([]), protocol)).toEqual([]);
+    expect(
+      runCase(
+        { ...c, given: { ...c.given, work: {} } },
+        subjects([]),
+        protocol,
+      ),
+    ).toEqual([]);
+  });
+
+  test("an explicit route must name a signature of the operation", () => {
+    const c = caseNamed("claim-granted");
+    expect(
+      mappingIssues(
+        { ...c, request: { ...c.request, route: "POST /v1/lease/release" } },
+        protocol,
+        ROOT,
+      ),
+    ).toEqual([
+      "claim-granted: OP-HOST-04 has no matching signature at POST /v1/lease/release on host",
+    ]);
+  });
+
+  test("the stored join poll digest must come from the returned token", () => {
+    const bindings = new Map<string, unknown>([["poll", "example"]]);
+    expect(
+      match({ $sha256Of: "poll" }, "0".repeat(64), "digest", bindings),
+    ).toEqual(["digest: expected the SHA-256 digest of poll"]);
+  });
+
   test("a case mapped to the wrong version or audience is refused", () => {
     const c = caseNamed("claim-granted");
     const wrong = {
