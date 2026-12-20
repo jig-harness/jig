@@ -637,7 +637,7 @@ For this the token also needs write access to the issues of the repositories.
 
 `followup.leftOut` names what the agent asked for and the publisher does not do:
 changing an assignee or labels, reopening an issue, or writing to any other
-issue. It also says what the agent could not settle. The labels of a filed issue are only suggested in its text, because one
+issue. It also says what the agent did not settle. The labels of a filed issue are only suggested in its text, because one
 of them could start work on it. Epics, a release and checks on the running
 product are not part of a follow-up, and stay with a person.
 

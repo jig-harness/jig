@@ -145,9 +145,7 @@ export function readFollowup(
     throw unusable("The tracker writes of the proposal cannot be read");
   return {
     summary: verdict.summary,
-    blocked: verdict.settledArms
-      .filter(({ status }) => status === "blocked")
-      .map(({ armId }) => armId),
+    arms: verdict.settledArms,
     updates: content?.updates ?? [],
   };
 }

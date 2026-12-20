@@ -108,12 +108,16 @@ async function filingsOf(
 /** Whether the issue may be closed, and why not. */
 function closing(
   asked: readonly Update[],
-  blocked: readonly string[],
+  arms: ReturnType<typeof readFollowup>["arms"],
   isClosed: boolean,
   isReverted: boolean,
 ) {
   const leftOut = [
-    ...blocked.map((arm) => `The agent could not settle this: ${arm}`),
+    ...arms
+      .filter(({ status }) => status !== "settled")
+      .map(
+        ({ armId, status }) => `The agent did not settle "${armId}": ${status}`,
+      ),
     ...(isReverted
       ? ["The merge was reverted, so the issue is not closed"]
       : []),
@@ -124,7 +128,9 @@ function closing(
   const mayClose =
     !isClosed &&
     !isReverted &&
-    !blocked.includes("tracker") &&
+    arms.some(
+      ({ armId, status }) => armId === "tracker" && status === "settled",
+    ) &&
     asked.some(({ action }) => action === "state-transition");
   const writes: TrackerWrite[] = mayClose
     ? [{ action: "state-transition", state: "closed" }]
@@ -186,7 +192,7 @@ export async function prepareFollowup(
   const filings = await filingsOf(asked, merge, tracker);
   const comment = commentOf(asked, found.summary, isReverted, marks.comment);
   const isSaid = await tracker.commented(issue, marks.comment, mergedAtMs);
-  const close = closing(asked, found.blocked, isClosed, isReverted);
+  const close = closing(asked, found.arms, isClosed, isReverted);
   return {
     title: `Follow up on the merge of #${prNumber}`,
     body: comment.text,

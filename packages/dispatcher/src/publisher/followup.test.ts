@@ -101,14 +101,18 @@ test("only a comment is written when the agent asks for nothing", async () => {
   expect(baseBranch).toBe("stable");
 });
 
-test("an issue the agent could not settle, or whose merge was reverted, stays open", async () => {
+test("an issue the agent did not settle, or whose merge was reverted, stays open", async () => {
   expect((await prepare([CLOSE])).actions).toEqual([
     "comment",
     "state-transition",
   ]);
-  const blocked = await prepare([CLOSE], { tracker: "blocked" });
-  expect(blocked.actions).toEqual(["comment"]);
-  expect(blocked.leftOut).toEqual(["The agent could not settle this: tracker"]);
+  for (const status of ["blocked", "skipped"] as const) {
+    const unsettled = await prepare([CLOSE], { tracker: status });
+    expect(unsettled.actions).toEqual(["comment"]);
+    expect(unsettled.leftOut).toEqual([
+      `The agent did not settle "tracker": ${status}`,
+    ]);
+  }
   const reverted = await prepare([CLOSE], { isReverted: true, isClosed: true });
   expect(reverted.actions).toEqual(["comment"]);
   expect(reverted.body).toContain("reverted");
