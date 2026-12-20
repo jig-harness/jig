@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../../packages/hub/src/recovery-log/port.ts";
 import type { RecoveryCheckpoint } from "../../../packages/hub/src/recovery-log/port.ts";
-import { openPostgresRecoveryLog } from "../../../packages/hub/src/recovery-log/postgres.ts";
+import {
+  openPostgresRecoveryCoordinator,
+  openPostgresRecoveryLog,
+} from "../../../packages/hub/src/recovery-log/postgres.ts";
 import { digestBytes } from "../../../packages/hub/src/recovery-log/integrity.ts";
 import { decision, initialFence } from "./fixture.ts";
 import { postgresAddress, recoveryDatabase } from "./postgres-fixture.ts";
@@ -199,4 +202,45 @@ test.skipIf(!postgresAddress)(
     expect(await read(at(4))).toEqual(unavailable);
   },
   60_000,
+);
+
+test.skipIf(!postgresAddress)(
+  "a restore records its authority generation, and one that is not higher moves nothing",
+  async () => {
+    await using log = await recoveryDatabase("hub", ["directory", "work"]);
+    const coordinator = log.use(
+      openPostgresRecoveryCoordinator(log.login("operator")),
+    );
+    const recorded = () => coordinator.readAuthorityGeneration("hub");
+    let fence = initialFence;
+    expect(await recorded()).toEqual({ ok: true, value: undefined });
+    for (const [authorityGeneration, accepted] of [
+      [1, false],
+      [2, true],
+      [2, false],
+      [5, true],
+      [4, false],
+    ] as const) {
+      const advanced = await coordinator.advanceFence(fence, {
+        authorityGeneration,
+      });
+      if (accepted) {
+        fence = {
+          ...fence,
+          coordinatorFenceToken: fence.coordinatorFenceToken + 1,
+          recoveryEpoch: fence.recoveryEpoch + 1,
+        };
+        expect(advanced).toEqual({ ok: true, value: fence });
+        expect(await recorded()).toEqual({
+          ok: true,
+          value: authorityGeneration,
+        });
+      } else expect(advanced).toEqual({ ok: false, code: "invalid-input" });
+      expect(await coordinator.readCoordinator("hub")).toEqual({
+        ok: true,
+        value: fence,
+      });
+    }
+  },
+  30_000,
 );

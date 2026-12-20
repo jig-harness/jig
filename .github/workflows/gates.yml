@@ -642,8 +642,8 @@ jobs:
           # An empty URL would skip the walkthrough and pass.
           : "${JIG_HUB_POSTGRES_TEST_URL:?the PostgreSQL setup step gave no URL}"
           set -o pipefail
-          # These files provision one database, so they run one after another.
-          bun run test --parallel=1 ./tools/packages/hub-program.test.ts ./tools/packages/hub-sources-program.test.ts ./tools/packages/hub-connector-program.test.ts ./tools/packages/hub-dispatch-program.test.ts ./tools/packages/first-run.test.ts 2>&1 | tee "$RUNNER_TEMP/hub-program.out"
+          # The files provision this one database, so one runs after the other.
+          bun run test --parallel=1 ./tools/packages/hub-program.test.ts ./tools/packages/hub-sources-program.test.ts ./tools/packages/hub-connector-program.test.ts ./tools/packages/hub-dispatch-program.test.ts ./tools/packages/first-run.test.ts ./tools/packages/hub-merge-readiness.test.ts 2>&1 | tee "$RUNNER_TEMP/hub-program.out"
           # The other cases need no database and would pass if one of these
           # were skipped or renamed away.
           for walk in \
@@ -653,7 +653,17 @@ jobs:
             "read the bound repository's work with the installed client and no host" \
             "offer one issue to the enrolled host on the installed Hub, also after a restart" \
             "take an issue from dispatch to one draft pull request, and then the next issue" \
-            "do nothing twice when the Hub, the dispatcher or the harness is killed"; do
+            "do nothing twice when the Hub, the dispatcher or the harness is killed" \
+            "readiness follows the tip of the base branch" \
+            "a check that is not required withholds nothing" \
+            "a head moving between pages retires the earlier readiness" \
+            "a rerun turning red changes readiness at the same head" \
+            "a newly unresolved thread blocks readiness" \
+            "a cut-short check page cannot keep a ready verdict" \
+            "GitHub returning 403 retires readiness" \
+            "GitHub returning null retires readiness" \
+            "a green reviewer check needs a witness for this head" \
+            "a Hub restart keeps the comparison and original readiness expiry"; do
             grep -qE "^\(pass\) $walk \[[0-9.]+ms\]$" "$RUNNER_TEMP/hub-program.out" \
               || { echo "::error::this PostgreSQL walkthrough did not run and pass: $walk"; exit 1; }
           done
@@ -692,6 +702,7 @@ jobs:
           a start reads from its checkpoint, pages a long log by page, and refuses a log that does not reach it
           the chain below a checkpoint is refused for any column, payload or link that changed
           a chain check that cannot finish refuses the start
+          a restore records its authority generation, and one that is not higher moves nothing
           a start refuses a log that lost or changed anything below its checkpoint
           a start that another start overtakes refuses before it serves
           every pause logs its code, partition and entry once, and nothing else

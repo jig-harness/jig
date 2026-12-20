@@ -41,6 +41,10 @@ import {
   type TrustedRead,
   type TrustedReadCommit,
 } from "./source-model.ts";
+import {
+  recordPullReadiness,
+  withholdPullReadiness,
+} from "./pull-readiness.ts";
 import { projectChecks, projectObservation } from "./source-projection.ts";
 import { readRow } from "./source-row.ts";
 import {
@@ -295,11 +299,20 @@ function answeredBefore(
   return newest?.at != null && sourceUpdatedAtMs < Number(newest.at);
 }
 
+/** A delayed read of the same head cannot undo a later failed observation. */
+function overtakenReadiness(tx: Queries, read: TrustedReadCommit): boolean {
+  if (!read.pullReadiness) return false;
+  const observed = read.reads[0]?.observation.observedAtMs ?? 0;
+  const gap = latestGap(tx, read.captured);
+  return !!gap?.open && gap.observedAtMs > observed;
+}
+
 /** Commit every answer, the links and one work obligation in one decision. */
 function commitRead(
   tx: Queries,
   input: TrustedReadCommit,
   entities: ReadonlySet<string>,
+  now: (() => number) | undefined,
 ) {
   const { captured, coverage, reads, links = [], sourceUpdatedAtMs } = input;
   const { partition, target, watermark } = captured;
@@ -342,6 +355,7 @@ function commitRead(
     },
     links,
   );
+  recordPullReadiness(tx, input, now);
   closeGap(tx, captured, observedAtMs);
   addInvalidation(tx, partition, target, delta);
 }
@@ -491,6 +505,7 @@ const openGap = (alias: string) =>
 export function sourceReadOperations<Result>(
   db: Queries,
   mutate: Mutate<Result>,
+  now?: () => number,
 ) {
   return {
     /** Take the target's fence before reading its source. */
@@ -514,8 +529,9 @@ export function sourceReadOperations<Result>(
       return mutate(read.captured.partition, [], (tx) => {
         if (latestWatermark(tx, read.captured) !== read.captured.watermark)
           return refuse("stale-evidence");
-        if (answeredBefore(tx, read)) return refuse("stale-evidence");
-        commitRead(tx, read, entities);
+        if (answeredBefore(tx, read) || overtakenReadiness(tx, read))
+          return refuse("stale-evidence");
+        commitRead(tx, read, entities, now);
         return changed;
       });
     },
@@ -613,6 +629,7 @@ export function sourceReadOperations<Result>(
           confirmedAt(tx, target),
         );
         if (repeated || known > observedAtMs) return unchanged;
+        withholdPullReadiness(tx, target);
         appendGap(
           tx,
           target,

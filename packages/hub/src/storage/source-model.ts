@@ -7,6 +7,8 @@ import type {
   TrackerObservation,
 } from "@jig/protocol/contract";
 
+import type { PullReadinessFacts } from "../core/pull-readiness.ts";
+
 export type SourceTrust = "connector" | "trusted";
 export type SourceCoverage = "complete" | "partial" | "unknown";
 
@@ -73,6 +75,7 @@ export interface TrustedReadCommit {
    * read find none. */
   readonly reads: readonly TrustedRead[];
   readonly links?: readonly LinkAssertion[];
+  readonly pullReadiness?: PullReadinessFacts;
   /** When the first thing this read rests on expires. An approval it confirms
    * lives no longer than that, nor than ten minutes from its observation. */
   readonly evidenceExpiresAtMs?: number;

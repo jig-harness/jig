@@ -317,11 +317,20 @@ export function recordProposal(hub: TestHub, { workId }: AttemptLease) {
 }
 
 /** A Hub, its enrolled host and one claimed attempt with a proposal. */
-export async function attemptOnHub({ realTime = false } = {}) {
+export async function attemptOnHub({
+  realTime = false,
+  recovery,
+  repositories,
+}: { realTime?: boolean } & Pick<
+  NonNullable<Parameters<typeof openHub>[2]>,
+  "recovery" | "repositories"
+> = {}) {
   const scratch = enrollmentScratch({ realTime });
   /** What GitHub answers to the Hub's reads, by path. */
   const github: Record<string, unknown> = {};
   const hub = await openHub(scratch, "hub", {
+    ...(recovery ? { recovery } : {}),
+    ...(repositories ? { repositories } : {}),
     forge: {
       rest: async ({ method = "GET", path }) =>
         method === "GET" && path in github

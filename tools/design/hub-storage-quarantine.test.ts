@@ -35,6 +35,7 @@ import {
 const LIFETIME = 100_000_000;
 const SIX_MINUTES = 360_000;
 const CODE = "quarantine-active";
+const afterRestore = { authorityGeneration: 2 };
 
 /** The Hub clock of every storage and server in a test. */
 function clockAt(nowMs: number) {
@@ -104,7 +105,15 @@ async function restore(f: Fixture, scenario: Scenario = {}) {
     },
   );
   if (!next.ok) throw new Error(next.code);
-  return { hub, recovered: next.value, consume, clock, databasePath };
+  const recovered = next.value;
+  if (consume)
+    expect(await recovered.consumeEffect(consume)).toMatchObject({
+      ok: false,
+      code: "grant-stale",
+    });
+  // The host greeted the restored Hub and learned its authority generation.
+  const greeted = consume && { ...consume, ...afterRestore };
+  return { hub, recovered, consume: greeted, clock, databasePath };
 }
 
 type Restored = Awaited<ReturnType<typeof restore>>;
@@ -158,7 +167,7 @@ async function serve({ recovered, clock }: Restored) {
               instanceId: identity.instanceId,
               hostId: runner.hostId,
               incarnation: runner.boot,
-              authorityGeneration: 1,
+              ...afterRestore,
               workId: "work-order",
               attempt: 1,
               leaseId: "e".repeat(32),
@@ -352,12 +361,44 @@ for (const how of ["escalate", "burn"] as const) {
   });
 }
 
+test("an offer from before the backup cannot be claimed after a restore", async () => {
+  using f = recoveryFixture();
+  const clock = clockAt(200);
+  using hub = await open(f, { now: clock.now });
+  const claim = await offerToRunner(hub, runner, LIFETIME);
+  const databasePath = join(f.dir, "backup.sqlite");
+  f.db.query("VACUUM INTO ?").run(databasePath);
+  const restored = await storage.recoverHubStorage(
+    { ...f.config, databasePath },
+    {
+      log: f.anchor,
+      coordinator: f.anchor,
+      expectedFence: hub.fence,
+      reason: "restore",
+      now: clock.now,
+    },
+  );
+  if (!restored.ok) throw new Error(restored.code);
+  using recovered = restored.value;
+  clock.nowMs += SIX_MINUTES;
+  expect(
+    await recovered.claimWork({
+      ...claim,
+      ...afterRestore,
+      nowMs: clock.nowMs,
+    }),
+  ).toMatchObject({ ok: false, code: "work-unavailable" });
+});
+
 test("a restore with no outstanding effect reopens at the deadline and later effects do not close it", async () => {
   using f = recoveryFixture();
   const restored = await restore(f, { bare: true });
   const { recovered, clock } = restored;
   const ends = 200 + SIX_MINUTES;
-  const claim = await offerToRunner(recovered, runner, LIFETIME);
+  const claim = {
+    ...(await offerToRunner(recovered, runner, LIFETIME)),
+    ...afterRestore,
+  };
   const served = await serve(restored);
   try {
     clock.nowMs = ends - 1;

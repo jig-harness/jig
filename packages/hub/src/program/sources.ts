@@ -36,6 +36,7 @@ import {
   createGithubReader,
   createInventoryScanner,
   createIssueLister,
+  createPullLister,
   createLinearReader,
   createSourceRefresher,
   createWebhookHandlers,
@@ -46,7 +47,7 @@ import {
   startSourceSchedule,
 } from "../intake/index.ts";
 import type { HubAuth, HubHandlers } from "../server/types.ts";
-import type { RecoveredHubStorage } from "../storage/index.ts";
+import { type RecoveredHubStorage, repoPartition } from "../storage/index.ts";
 import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
 import {
@@ -84,7 +85,7 @@ export interface SourceIntake {
 
 type SafeCheck = (input: { deadline: Deadline }) => Promise<ProbeSend>;
 
-const KEYS = {
+export const KEYS = {
   registry: "source-registry",
   github: "github-reads",
   linear: "linear-reads",
@@ -110,11 +111,13 @@ const PROBE_LEASE_MS = 15_000;
 const BACKOFF = { baseMs: 30_000, capMs: 900_000 } as const;
 const TIME_TRUST = { acceptedSkewMs: 5_000, settleMs: 60_000 } as const;
 
-function governance({
+export function governance({
   config,
   clock,
-  storage,
-}: SourceIntakeOptions): GovernedDependencies {
+  recoveryEpoch,
+}: Pick<SourceIntakeOptions, "config" | "clock"> & {
+  readonly recoveryEpoch: number;
+}): GovernedDependencies {
   const entry = (key: string, destination: string) => ({
     key,
     scopeId: key,
@@ -134,9 +137,7 @@ function governance({
     clock,
     trust,
     registry: registry.value,
-    store: createMemoryBreakerStore({
-      recoveryEpoch: storage.fence.recoveryEpoch,
-    }),
+    store: createMemoryBreakerStore({ recoveryEpoch }),
     budget: createWindowBudget({
       clock,
       trust,
@@ -151,7 +152,7 @@ function governance({
 
 /** The registries that can bind a configured source: those the operator named,
  * and the conventional one of every other repository owner. */
-function bindings(
+export function bindings(
   { registries, github, checkpointKeys }: SourcesConfig,
   api: ConstructorParameters<typeof GitHubRefStore>[0]["api"],
   nowMs: () => number,
@@ -191,7 +192,8 @@ function bindings(
 export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const { config, secrets, instanceId, storage, clock, onDefect } = options;
   const nowMs = clock.wallMs;
-  const governed = governance(options);
+  const { recoveryEpoch } = storage.fence;
+  const governed = governance({ config, clock, recoveryEpoch });
   // A verification has no signal of its own, so a stop ends every request here.
   const stopping = new AbortController();
   const http: HttpOptions = {
@@ -250,6 +252,8 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       ...source("github", github.tokenFile),
       forgeId: GITHUB_FORGE,
       repositories: github.repositories,
+      tracksReadiness: (repo, number) =>
+        storage.tracksPullReadiness(repo, number),
     });
   const readers = [
     ...(githubReader === undefined ? [] : [githubReader]),
@@ -287,6 +291,25 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       forgeId: GITHUB_FORGE,
       reader: githubReader,
       refresher,
+    });
+
+  const pulls =
+    github &&
+    createPullLister({
+      ...notice,
+      refresher,
+      targets(repositoryId) {
+        const repository = github.repositories.find(
+          (repo) => repo.repositoryId === repositoryId,
+        );
+        return repository
+          ? storage.pullsToRead(
+              repoPartition(GITHUB_FORGE, repositoryId),
+              `${repository.owner}/${repository.name}`,
+              nowMs(),
+            )
+          : [];
+      },
     });
 
   /** A held dependency is asked one cheap question once its wait is over. */
@@ -365,6 +388,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         refresher,
         scanner,
         ...(lister ? { lister } : {}),
+        ...(pulls ? { pulls } : {}),
         recover,
       });
       const started = schedule;

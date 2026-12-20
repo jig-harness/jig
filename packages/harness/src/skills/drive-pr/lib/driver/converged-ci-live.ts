@@ -1,4 +1,8 @@
 /** The converged CI watch's live reads and writes, and the park it ends in; every forge call is bounded. */
+import {
+  registerSignalHandler,
+  shutdownRequested,
+} from "../../../../../../../plugin/shared/cleanup.ts";
 import type { ParkedDecision } from "../../../../../../../plugin/shared/decisions/park.ts";
 import {
   fenceOnForgeLimit,
@@ -271,7 +275,18 @@ export async function parkConvergedCi(
     const capacity = await parkAdmissionContext(pr, store.stateDir);
     // Ownership is asked inside the store's lock, after the wait for it, as
     // the write is about to run.
-    store.setFence(() => requireOwnership(owned));
+    const stopped = Promise.withResolvers<false>();
+    using _cancel = registerSignalHandler(() => stopped.resolve(false));
+    store.setFence(async () => {
+      // The signal's final ledger write needs this lock. A forge read may
+      // stop making progress once shutdown prevents it from starting commands.
+      if (shutdownRequested()) throw new OwnershipLost();
+      const stillOwned = await Promise.race([
+        requireOwnership(owned).then(() => true),
+        stopped.promise,
+      ]);
+      if (!stillOwned || shutdownRequested()) throw new OwnershipLost();
+    });
     let admitted = true;
     await store.update((state) => {
       const next = {

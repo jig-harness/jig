@@ -48,6 +48,7 @@ export {
 } from "./github-reader.ts";
 export {
   createIssueLister,
+  createPullLister,
   type IssueLister,
   type IssueListerOptions,
   type ListingResult,

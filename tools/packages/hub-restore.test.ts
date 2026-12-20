@@ -465,6 +465,67 @@ test.each(["readPartitions", "readTail", "readPurgeMarkers"] as const)(
   },
 );
 
+const generations = (hub: ReturnType<typeof installation>) => {
+  using db = new Database(hub.storage.databasePath, { readonly: true });
+  using log = new Database(hubFiles(hub.dir).anchor, { readonly: true });
+  return {
+    stored: db.query("SELECT generation FROM instance_root").values().flat(),
+    recorded: log
+      .query("SELECT authority_generation FROM authority_advance ORDER BY 1")
+      .values()
+      .flat(),
+  };
+};
+
+test("a restore that stops before its commit is repeated at a higher authority generation", async () => {
+  using hub = installation();
+  hub.start("decide", "backup");
+  hub.put("new");
+  {
+    using port = openLocalRecoveryAnchor(hubFiles(hub.dir).anchor);
+    const log: HostedRecoveryLog = {
+      ...port,
+      withCurrentFence: async () => ({ ok: false, code: "unavailable" }),
+    };
+    await expect(
+      recoverAuthority(
+        { log, coordinator: port },
+        hub.storage,
+        createSystemClock(),
+        "restore",
+      ),
+    ).rejects.toThrow("recovery-unavailable");
+  }
+  expect(generations(hub)).toEqual({ stored: [1], recorded: [2] });
+  expect(hub.start()).toEqual(refused);
+  expect(hub.restore()).toMatchObject({ epoch: 2 });
+  expect(generations(hub)).toEqual({ stored: [3], recorded: [2, 3] });
+  expect(hub.start()).toMatchObject({ epoch: 2 });
+  expect(generations(hub)).toEqual({ stored: [3], recorded: [2, 3] });
+});
+
+test.each([["before"], ["after"]])(
+  "a database at another authority generation than the log is refused %s a restore",
+  (when) => {
+    using hub = installation();
+    hub.start("decide", "backup");
+    if (when === "after") {
+      hub.put("new");
+      hub.restore();
+      hub.start();
+    }
+    const before = hub.coordinator();
+    {
+      using db = new Database(hub.storage.databasePath);
+      db.run("UPDATE instance_root SET generation=generation+1");
+    }
+    const unsafe = { refused: "recovery-unsafe" };
+    expect(hub.start()).toEqual(unsafe);
+    expect(hub.restore()).toEqual(unsafe);
+    expect(hub.coordinator()).toEqual(before);
+  },
+);
+
 test("a refused first start leaves the Hub never started", async () => {
   using hub = installation();
   const deadline = () => {

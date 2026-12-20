@@ -77,6 +77,7 @@ import { resultOperations } from "./result.ts";
 import { settlementOperations } from "./settlement.ts";
 import { sourceBatchOperations } from "./source-batch.ts";
 import { sourceItemOperations } from "./source-items.ts";
+import { pullReadinessOperations } from "./pull-readiness.ts";
 import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
 import { sourceOperations } from "./source.ts";
@@ -451,8 +452,12 @@ export async function recoverHubStorage(
   );
   const sources = Object.assign(
     intake,
-    sourceReadOperations(read, mutate),
-    Object.assign(sourceItemOperations(read), sourceListingOperations(read)),
+    sourceReadOperations(read, mutate, now),
+    Object.assign(
+      sourceItemOperations(read),
+      sourceListingOperations(read),
+      pullReadinessOperations(read),
+    ),
     inventoryOperations(read, mutate),
   );
   const connector = connectorWriter(writer.mutate, now);

@@ -121,6 +121,8 @@ const evaluationOf = (attempt: number) => 2 * attempt;
 let reported = 0;
 
 export function helpersOf(hub: RecoveredHubStorage, clock: Clock) {
+  // The fixture provisions generation 1, and each restore advances it with the epoch.
+  const authorityGeneration = 1 + hub.fence.recoveryEpoch;
   const helpers = {
     hub,
     clock,
@@ -237,7 +239,7 @@ export function helpersOf(hub: RecoveredHubStorage, clock: Clock) {
           offerId,
           expectedEvidenceRevision: attempt,
           evaluationGeneration: evaluationOf(attempt),
-          authorityGeneration: 1,
+          authorityGeneration,
           id: `wire-${offerId}`,
           idempotencyKey: `claim-${offerId}`,
           leaseId: work.leaseId,
@@ -254,7 +256,7 @@ export function helpersOf(hub: RecoveredHubStorage, clock: Clock) {
       reported += 1;
       return hub.recordWorkResult({
         id: `report-${reported}`,
-        authorityGeneration: 1,
+        authorityGeneration,
         nowMs: clock.ms,
         hostId: runner.hostId,
         result: {
