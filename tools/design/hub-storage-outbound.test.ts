@@ -581,3 +581,63 @@ test("a clock that went back over a restart opens no hour again", async () => {
   });
   expect(grantedUnits(f.db)).toBe(BLOCK);
 });
+
+/** A clock that was wrong by this much for one run of the Hub. */
+const FAR_MS = 365 * 24 * HOUR_MS;
+
+test("a budget from a clock far ahead is free again after a restart", async () => {
+  using f = recoveryFixture();
+  const clock = createScriptedClock();
+  clock.stepWall(FAR_MS);
+  const first = await startOutbound(f, clock);
+  expect((await spendAll(first)).spent).toBe(PER_HOUR);
+  first[Symbol.dispose]();
+  clock.stepWall(-FAR_MS);
+  for (const spent of [PER_HOUR, 0]) {
+    using hub = await startOutbound(f, clock);
+    expect((await spendAll(hub)).spent).toBe(spent);
+  }
+});
+
+test("a budget from a clock far ahead is free again once the time is trusted", async () => {
+  using f = recoveryFixture();
+  const clock = createScriptedClock();
+  clock.stepWall(FAR_MS);
+  using hub = await startOutbound(f, clock);
+  expect((await spendAll(hub)).spent).toBe(PER_HOUR);
+  clock.stepWall(-FAR_MS);
+  expect((await spendAll(hub)).spent).toBe(0);
+  await clock.advance(HOUR_MS);
+  expect((await spendAll(hub)).spent).toBe(PER_HOUR);
+});
+
+test.each(["open", "half-open"])(
+  "a hold left %s by a clock far ahead is checked again after a restart",
+  async (state) => {
+    using f = recoveryFixture();
+    const clock = createScriptedClock();
+    clock.stepWall(FAR_MS);
+    const first = await startOutbound(f, clock);
+    await openHold(first);
+    if (state === "half-open") {
+      const { nextProbeAtMs } = await record(first);
+      await clock.advance((nextProbeAtMs ?? 0) - clock.wallMs());
+      const { send, sends } = controlledSend<ProbeSend>();
+      void runProbe(first, probeRequest({ send }));
+      while (sends() === 0) await Promise.resolve();
+    }
+    expect(await record(first)).toMatchObject({ state });
+    first[Symbol.dispose]();
+    clock.stepWall(-FAR_MS);
+
+    using second = await startOutbound(f, clock);
+    const due = await record(second);
+    expect(due).toMatchObject({ state: "open", heldSinceAtMs: clock.wallMs() });
+    expect((due.nextProbeAtMs ?? 0) - clock.wallMs()).toBeLessThan(60_000);
+    await clock.advance((due.nextProbeAtMs ?? 0) - clock.wallMs());
+    expect(
+      await runProbe(second, probeRequest({ send: probeOk, owner: "owner-b" })),
+    ).toMatchObject({ value: { applied: true, state: "closed" } });
+    expect(await call(second)).toMatchObject({ ok: true });
+  },
+);

@@ -6,6 +6,7 @@
 import { isJsonObject } from "@jig/protocol/bindings/cli";
 import { sql } from "drizzle-orm/sql";
 import type { BreakerRecord } from "../core/breaker.ts";
+import { FAR_AHEAD_MS } from "../core/outbound-budget.ts";
 import {
   changed,
   type Decision,
@@ -185,7 +186,7 @@ export interface OutboundGrant extends OutboundKey {
 export type OutboundGrantAnswer =
   | { readonly kind: "granted"; readonly units: number }
   | { readonly kind: "spent" }
-  /** A later hour was already opened, before the clock went back. */
+  /** The next hour was already opened, before the clock went back. */
   | { readonly kind: "ahead"; readonly windowStartAtMs: number };
 
 function grantUnits(db: Queries, request: OutboundGrant): OutboundGrantAnswer {
@@ -198,7 +199,7 @@ function grantUnits(db: Queries, request: OutboundGrant): OutboundGrantAnswer {
   if (event) {
     const stored = storedInteger(event.body.windowStartAtMs, "budget window");
     const units = storedInteger(event.body.grantedUnits, "granted requests");
-    if (stored > windowStartAtMs)
+    if (stored > windowStartAtMs && stored < windowStartAtMs + FAR_AHEAD_MS)
       return { kind: "ahead", windowStartAtMs: stored };
     if (stored === windowStartAtMs) granted = units;
   }

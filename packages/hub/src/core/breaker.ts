@@ -10,6 +10,7 @@ import {
   chooseBackoff,
 } from "./backoff.ts";
 import type { KeyRegistration } from "./breaker-registry.ts";
+import { FAR_AHEAD_MS } from "./outbound-budget.ts";
 import type { Outcome } from "./outcome.ts";
 
 export type BreakerState = "closed" | "open" | "half-open" | "operator";
@@ -361,20 +362,25 @@ export function recoverRecord(
 
 /**
  * Check a key again that an earlier process stopped checking, since a person who
- * corrected the cause starts the hub again. It waits as after a first failure and
- * keeps its hold age. Null for every other record, and when no check can follow.
+ * corrected the cause starts the hub again, or that it held until a time far ahead,
+ * by a clock that was wrong. It waits as after a first failure and keeps its hold
+ * age. Null for every other record, and when no check can follow.
  */
 export function resumeStopped(
   record: BreakerRecord,
   registration: KeyRegistration,
   moment: Moment,
 ): BreakerRecord | null {
+  const { state, probe, heldSinceAtMs } = record;
+  const dueAtMs = Math.max(record.nextProbeAtMs ?? 0, probe?.expiresAtMs ?? 0);
   if (
-    record.state !== "operator" ||
+    (state !== "operator" && dueAtMs <= moment.nowMs + FAR_AHEAD_MS) ||
     record.probeGeneration >= Number.MAX_SAFE_INTEGER
   )
     return null;
-  const next = hold(record, registration, moment, {
+  const since = heldSinceAtMs && Math.min(heldSinceAtMs, moment.nowMs);
+  const held = { ...record, heldSinceAtMs: since };
+  const next = hold(held, registration, moment, {
     cause: record.cause ?? "unreachable",
     failures: 1,
     floors: [],

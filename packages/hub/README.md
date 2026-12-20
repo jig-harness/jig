@@ -1296,10 +1296,12 @@ the error and the leading codes of a refusal.
 - A restart costs a source at most one block of its hour: a twentieth of
   `callsPerHour`, and what was about to be sent. A Hub that restarts again and
   again can so spend the hour without a request.
-- A Hub that ran with its clock far ahead has recorded a later hour and later
-  due times. Once the clock is right again, it spends what is left of the block
-  it has taken, which is charged to the later hour. After that, or after a
-  restart, it sends nothing to that source until the recorded time comes.
+- A Hub whose clock went back sends nothing to a source until the hour it
+  recorded comes, when that is the next one. From two hours ahead on, it takes
+  the recorded time for wrong. The budget then starts this hour again as soon
+  as the time can be trusted, and a restart checks a held source again within 30
+  seconds. Each such step of the clock can let one more `callsPerHour`
+  through.
 - The check of the bindings before a restore has no storage yet. It counts its
   requests by itself and does not see an open hold.
 - Nothing lists the open pull requests of a repository or the issues of a

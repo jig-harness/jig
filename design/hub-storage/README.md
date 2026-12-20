@@ -171,8 +171,10 @@ twenty decisions in an hour, unless the process restarted.
 - Settle spend once by reservation, even for stale replies, in the process
   that reserved it. Return unsent requests to its block and keep uncertain
   spend charged.
-- Never open an hour before the latest one recorded. When the clock went
-  back over a restart, refuse until that hour begins.
+- When the clock went back by an hour over a restart, refuse until the latest
+  recorded hour begins. A recorded hour or due time two hours ahead or more
+  came from a wrong clock: open the current hour, and check a held key again
+  at a start, so that no source stays closed until that time.
 
 Append a block before the first send that it covers, and a probe's permit
 before its send. Rebuild the due queue from verified revisions, never

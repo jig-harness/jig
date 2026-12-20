@@ -4,17 +4,17 @@
 // charged when the process ends before it is spent, so the sends of an hour
 // never exceed its number, whatever was lost with the process.
 import type { HubClock, TimeTrust } from "../core/clock.ts";
-import type {
-  AttemptRequest,
-  BudgetRefusal,
-  BudgetRefusalCode,
-  OutboundBudget,
-  Reservation,
+import {
+  type AttemptRequest,
+  BUDGET_WINDOW_MS as WINDOW_MS,
+  type BudgetRefusal,
+  type BudgetRefusalCode,
+  FAR_AHEAD_MS,
+  type OutboundBudget,
+  type Reservation,
 } from "../core/outbound-budget.ts";
 import { failed, type Outcome } from "../core/outcome.ts";
 import { createMemoryBudget, type MemoryBudget } from "./memory-budget.ts";
-
-const WINDOW_MS = 3_600_000;
 
 /** The most grants one key takes in an hour, unless it was restarted. */
 const BLOCKS_PER_HOUR = 20;
@@ -28,7 +28,7 @@ export function blockOf(perHour: number): number {
 export type BlockAnswer =
   | { readonly kind: "granted"; readonly units: number }
   | { readonly kind: "spent" }
-  /** A later hour was already opened, before the clock went back. */
+  /** The next hour was already opened, before the clock went back. */
   | { readonly kind: "ahead"; readonly windowStartAtMs: number };
 
 /** Grant more of an hour's requests to this process, durably. Undefined when
@@ -98,10 +98,12 @@ export function createWindowBudget({
   function current(key: string): Window {
     const hour = Math.floor(clock.wallMs() / WINDOW_MS);
     // A clock that steps back must not open an hour again, and one that steps
-    // ahead opens none until its time can be trusted.
-    if (latest === 0 || (hour > latest && trust.check().ok)) latest = hour;
+    // ahead opens none until its time can be trusted. Nor does one that comes
+    // back from far ahead, whose hours must not close this one.
+    const moved = hour > latest || (latest - hour) * WINDOW_MS >= FAR_AHEAD_MS;
+    if (latest === 0 || (moved && trust.check().ok)) latest = hour;
     for (const window of windows.keys())
-      if (window < latest - 1) windows.delete(window);
+      if (Math.abs(window - latest) > 1) windows.delete(window);
     const keys = windows.get(latest) ?? new Map<string, Window>();
     windows.set(latest, keys);
     const window = keys.get(key) ?? open(key);

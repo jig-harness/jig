@@ -164,6 +164,27 @@ describe("the recovery gate", () => {
     expect(JSON.parse(read("report.json"))).toMatchObject({ ok: false });
   }, 60_000);
 
+  test("leaves no folder of a suite that it had to stop", async () => {
+    const note = join(work, "folder");
+    const { report } = await gate(
+      {
+        only: [
+          suite(`import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+test("hangs", async () => {
+  writeFileSync(${JSON.stringify(note)}, mkdtempSync(tmpdir() + "/left-"));
+  await Bun.sleep(60_000);
+}, 60_000);`),
+        ],
+      },
+      undefined,
+      3,
+    );
+    expect(report.ok).toBe(false);
+    expect(readFileSync(note, "utf8")).toContain("left-");
+    expect(existsSync(readFileSync(note, "utf8"))).toBe(false);
+  }, 60_000);
+
   test("reads the stages and the seeded faults of a check", async () => {
     const report = (ok: boolean, failures: string[], caught: boolean) =>
       JSON.stringify({

@@ -195,7 +195,9 @@ export async function runChild(
     ],
     {
       cwd: root,
-      env: { ...env, JIG_RECOVERY_GATE_FACTS: facts },
+      // A suite that is stopped cannot remove its folders, so they go with
+      // the scratch directory.
+      env: { ...env, TMPDIR: scratch, JIG_RECOVERY_GATE_FACTS: facts },
       timeoutSec: deadlineSec,
     },
   );
