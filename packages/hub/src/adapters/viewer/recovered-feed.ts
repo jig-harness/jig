@@ -10,7 +10,7 @@ import type {
   ViewerSnapshotReply,
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
-import { viewerCursors } from "../../core/viewer/cursor.ts";
+import { viewerCursors } from "./cursor.ts";
 import {
   refuse,
   succeed,
