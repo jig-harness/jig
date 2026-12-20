@@ -456,6 +456,25 @@ export const opensPullRequest = (
 ): target is Extract<EffectTarget, { action: "pr-open" }> =>
   "action" in target && target.action === "pr-open";
 
+/** Matches the effects that count as this one, whatever their content. */
+function sameEffect(
+  effectKind: EffectReservation["effectKind"],
+  target: EffectTarget,
+) {
+  if (effectKind === "launch") return sql`effect_kind='launch'`;
+  if (opensPullRequest(target))
+    return sql`json_extract(target_body,'$.action')='pr-open'`;
+  const thread = threadWrite(target);
+  if (thread)
+    return sql`json_extract(target_body,'$.action')=${thread.action}
+      AND json_extract(target_body,'$.threadId')=${thread.threadId}`;
+  if ("expectedHeadSha" in target && target.expectedHeadSha)
+    return sql`effect_kind='git.push'`;
+  return isTrackerWrite(target)
+    ? sql`(effect_kind='tracker.write' AND ${sameTrackerWrite(target)})`
+    : sql`0`;
+}
+
 /** One attempt launches once, opens one pull request, moves an existing branch
  * once, replies once to a thread, and comments once on the issue of its merge
  * and closes it once, whatever their content, and never repeats the very effect
@@ -465,28 +484,13 @@ export const opensPullRequest = (
  * again. */
 function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
   const { workId, attempt, effectKind, effectDigest, target } = request;
-  const thread = threadWrite(target);
-  const movesBranch = "expectedHeadSha" in target && !!target.expectedHeadSha;
-  const single =
-    effectKind === "launch"
-      ? sql`effect_kind='launch'`
-      : opensPullRequest(target)
-        ? sql`json_extract(target_body,'$.action')='pr-open'`
-        : thread
-          ? sql`json_extract(target_body,'$.action')=${thread.action}
-              AND json_extract(target_body,'$.threadId')=${thread.threadId}`
-          : movesBranch
-            ? sql`effect_kind='git.push'`
-            : isTrackerWrite(target)
-              ? sql`(effect_kind='tracker.write' AND ${sameTrackerWrite(target)})`
-              : sql`0`;
   return !!first(
     tx,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
       AND status NOT IN ('abandoned','definite-refusal')
       AND (status<>'confirmed-absent' OR json_extract(evidence,'$.absenceEvidence.kind')='runtime-fence')
       AND (status<>'operator-resolved' OR json_extract(evidence,'$.operatorDecision.decision')<>'absent')
-      AND (digest=${effectDigest} OR ${single}) LIMIT 1`,
+      AND (digest=${effectDigest} OR ${sameEffect(effectKind, target)}) LIMIT 1`,
   );
 }
 
