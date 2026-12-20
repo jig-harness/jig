@@ -81,14 +81,14 @@ export function administration(context: IdentityContext) {
     },
 
     async revokeHost({ hostId, actor }: { hostId: string; actor: string }) {
-      const { changed, revocation } = accepted(
+      const { alreadyRevoked, revocation } = accepted(
         await hub.revokeHost({ hostId }, "administrator", actor),
       );
       accepted(await hub.propagateGrant(hostId));
       return {
         hostId,
         revokedAtMs: revocation.revokedAtMs,
-        alreadyRevoked: !changed,
+        alreadyRevoked,
         releasedLeases: revocation.releasedLeases,
       };
     },

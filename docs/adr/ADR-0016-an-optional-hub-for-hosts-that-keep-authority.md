@@ -464,11 +464,11 @@ and the recovery service in
 The Hub's database is one SQLite file. Its
 [recovery log](../../design/hub-storage/README.md#restore-and-transfer)
 has one built adapter, which needs a PostgreSQL primary and a synchronous
-standby. The design allowed another append service, but none exists. So
-every installation must run two database servers, which is too much for
-one person or a small team.
+standby. The design allowed another append service. The installed Hub
+currently needs both servers, which is too much for one person or a
+small team.
 
-The maintainer accepts three limits with this decision:
+The maintainer accepted these limits on 2026-12-20:
 
 - One disk is enough until a copy on a second disk exists, and a Hub is
   never started from a snapshot of a whole disk or virtual machine.
@@ -493,7 +493,7 @@ machine with ext4 on a solid-state disk:
 | Can an old Hub write after a newer fence? | No, in 120 races, 60 of them with a process that was frozen and then woken. A process frozen while it holds the write lock makes the next start refuse until it ends. |
 | Does an acknowledged entry survive? | Yes, through 300 forced kills and 2,094 simulated states of the disk after a power cut. The simulation keeps what was synced and any part of the rest. With weaker syncing it lost entries. |
 | What does an append cost? | 0.9 ms at the 95th percentile, against 3.1 ms for PostgreSQL with its standby on the same disk. |
-| Which rollbacks stop a start? | An older database or an older log, always. Both together, only when they were copied as files. |
+| Which tested rollbacks stop a start? | An older database or an older log. Copying both back as files also stops a start when the file checks are enabled. |
 
 Not tested: a real power cut, a network file system, a second physical disk,
 and the installed program on this log. The test ran the Hub's own storage and
@@ -525,11 +525,12 @@ recovery code.
   be opened, so it cannot bring the Hub back alone. The operator starts a
   new instance, enrolls the hosts again and settles open work by hand.
 - **A snapshot of the whole disk or virtual machine rolls back both files
-  unnoticed.** In the test the Hub started with 3 of 7 decisions. It could
-  start work twice or accept a revoked host. The operator must never start
-  a Hub from such a snapshot. For this case the assumption that the log is
-  independent, in the [recovery model](../../formal/hub/index.json), does
-  not hold.
+  unnoticed.** With file checks disabled, the rollback test started with
+  3 of 7 decisions. A whole-disk or virtual-machine snapshot also rolls
+  back the file identity and change records, so the checks cannot detect
+  it. The Hub could start work twice or accept a revoked host. The operator
+  must never start a Hub from such a snapshot. The
+  [recovery model](../../formal/hub/index.json) assumes an independent log.
 - **The Hub's own account can rewrite the log.** The PostgreSQL writer role
   cannot change an entry. The separation of writer and operator is already
   weak there, because one account reads both connection files at start. In
@@ -540,17 +541,13 @@ recovery code.
 - **A disk that hangs also hangs the Hub**, without the adapter's 5-second
   limit. The Hub's own database has the same weakness today.
 
-Where [the storage design](../../design/hub-storage/README.md) asks for
-independent durable storage, the default file meets it only within these
-limits. The pull request that builds the log will say so there.
-
 **A second copy will be optional and synchronous.** It will sit on another
 disk, be synced before the answer, and stop the Hub when it fails, as a lost
 standby does. A start will refuse a log that is behind its copy, so the copy
 covers both the lost disk and the rollback of both files. It must not be part
-of the same snapshot. Appending to a second file raised the 95th percentile to
-1.4 ms. A copy streamed afterwards can lack the last
-acknowledged entries, so it will not count as protection. Until the copy
+of the same snapshot. Syncing a second file on the same test disk raised
+append latency at the 95th percentile to 1.4 ms. A copy streamed afterwards
+can lack the last acknowledged entries, so it will not count as protection. Until the copy
 exists, the documentation must promise only: safe against crashes, power cuts
 and a damaged or restored database, on one disk.
 

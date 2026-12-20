@@ -820,7 +820,9 @@ closed until **all six conditions** of the restore-open predicate hold:
    disposition: either **settled** (`confirmed-applied`, `definite-refusal`,
    `confirmed-absent`, `operator-resolved`, or `abandoned`) or **explicitly
    locked/escalated** (`escalated`, holding branch/item exclusivity past
-   quarantine opening). No unexamined outstanding effect may ever silently open
+   quarantine opening). A consumed effect that a host revocation
+   escalated (`OP-ID-09`) reopens nothing until an administrator resolves
+   it. A reservation that was never consumed holds only its target. No unexamined outstanding effect may ever silently open
    for fresh admission.
 6. **Verified and advanced source authority bindings:** Advance
    `authorityGeneration` in the protected forge/tracker mode registry per

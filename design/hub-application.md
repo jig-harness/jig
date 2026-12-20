@@ -109,10 +109,10 @@ Keep SQLite for the hub at cutover. By default the independent
 [recovery log](hub-storage/anchor.sql) will be a second SQLite file on
 the same machine
 ([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-20--the-recovery-log-is-a-sqlite-file-by-default-v113)).
-It protects against crashes, power cuts and a damaged or restored
-database. It cannot protect against loss of the disk, or a snapshot that
-rolls back both files. An optional synchronous copy on another disk will
-cover both.
+It is designed to survive crashes, power cuts and a damaged or restored
+database. Losing the disk requires provisioning a new instance until
+there is a synchronous copy on another disk. Never start a Hub from a
+whole-disk or virtual-machine snapshot.
 
 A team already operating databases can use a dedicated PostgreSQL
 service outside the hub machine, backup and administrator boundary.

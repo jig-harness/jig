@@ -14,7 +14,9 @@
  * 5. formal/hub/replay-archive.json matches the coverage and the failing
  *    traces just made.
  *
- * A pass means test readiness only: no Hub request handler exists yet.
+ * The host-revocation stage also compares an enrolled host’s open effects
+ * with Lean through revocation and administrator resolution. A pass means
+ * test readiness only.
  *
  * Usage:
  *   bun tools/formal/check-hub-replay.ts [--json]

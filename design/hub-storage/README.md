@@ -13,7 +13,12 @@ They leave the shipped plugin, local harness and external records intact.
 - [Every operation](operations.md) lists its reads, invariant, write set and replay class.
 - [Authority](authority.sql) and [inventory](inventory.sql) define the new local tables and indexes.
 - [The fact matrix](fact-matrix.md) names the producer, identity, clocks, access, retention, gap and location of each fact an assessment needs.
-- [The recovery log](anchor.sql) lives on independent durable storage outside every hub backup.
+- [The recovery log](anchor.sql) stays outside the Hub database backup.
+  [ADR-0016](../../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-20--the-recovery-log-is-a-sqlite-file-by-default-v113)
+  makes a second SQLite file the default and keeps PostgreSQL by
+  configuration. The default shares the Hub's disk until there is a
+  second copy on another disk. Never start the Hub from a whole-disk or
+  virtual-machine snapshot.
 - [First installation](cutover.md) provisions an independent hub and covers exclusion of earlier writers.
 - [Admission proof](proof/README.md) checks whether recovery could grant another launch in a model of one reservation.
 - [Snapshot comparison](benchmark/README.md) measures the cost of retaining authorized pages across source changes.
@@ -212,7 +217,9 @@ that names no known kind.
    versioned decided transition at the next sequence and advances the
    head in **one transaction**. Directory entries also serve as the
    authorization ledger. Give each decision a unique internal `op_id`,
-   independent of registry operation and nullable retry key.
+   independent of registry operation and nullable retry key. An entry
+   changes rows of its own partition only, with one exception: a host
+   revocation in the directory escalates that host's open effects.
 5. After durable confirmation apply exactly that decision, including
    replay outcome, local change event and `partition_head`, atomically.
    Commit, then check the token inside the signing boundary and recheck

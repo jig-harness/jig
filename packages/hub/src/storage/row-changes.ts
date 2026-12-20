@@ -1,6 +1,11 @@
 import type { Database } from "bun:sqlite";
 import { HubStorageError } from "./connection.ts";
-import { canonicalJson, parseStoredJson } from "./records.ts";
+import {
+  canonicalJson,
+  OPEN_EFFECT,
+  parseStoredJson,
+  revokedEvidence,
+} from "./records.ts";
 
 // Version 1 of the SQLite redo format covers the durable tables written by
 // these storage operations. It contains values and prior rows, never SQL.
@@ -137,6 +142,39 @@ export function recoveryRows(sqlite: Database) {
     ]),
   );
 
+  const revokedHolder = sqlite.query<unknown, Cell[]>(
+    `SELECT 1 FROM attempt AS a JOIN access_revision AS g
+      ON g.p='directory' AND g.subject=a.host_id AND g.enabled=0
+      WHERE a.p='work' AND a.work_id=? AND a.attempt_no=?`,
+  );
+
+  /** The one write of a directory entry to another partition: a revocation
+   * escalates an open effect of a revoked host and changes nothing else. */
+  function escalates(
+    columns: readonly Column[],
+    before: Cell[] | null,
+    after: Cell[] | null,
+  ): boolean {
+    if (!before || !after) return false;
+    const old = Object.fromEntries(
+      columns.map(({ name }, at) => [name, before[at] ?? null]),
+    );
+    const { p, status, evidence, work_id, attempt_no } = old;
+    if (
+      p !== "work" ||
+      !OPEN_EFFECT.some((open) => open === status) ||
+      typeof evidence !== "string" ||
+      !revokedHolder.get(work_id ?? null, attempt_no ?? null)
+    )
+      return false;
+    const escalated: StoredCells = {
+      ...old,
+      status: "escalated",
+      evidence: revokedEvidence(evidence),
+    };
+    return columns.every(({ name }, at) => after[at] === escalated[name]);
+  }
+
   /** Check a change against the one partition and row its entry may touch. */
   function decode(partition: string, change: RowChange) {
     const { table_name: table } = change;
@@ -149,7 +187,14 @@ export function recoveryRows(sqlite: Database) {
     const image = before ?? after;
     if (image === null) invalidChange();
     const scope = columns.findIndex(({ name }) => name === "p");
-    if (scope === -1 ? partition !== "work" : image[scope] !== partition)
+    if (
+      (scope === -1 ? partition !== "work" : image[scope] !== partition) &&
+      !(
+        partition === "directory" &&
+        change.table_name === "effect" &&
+        escalates(columns, before, after)
+      )
+    )
       invalidChange();
     const key = columns.flatMap(({ name, pk }, i) => {
       if (pk === 0n) return [];
