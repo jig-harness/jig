@@ -86,7 +86,8 @@ export function appDeliveryLog(now: () => number) {
         .filter(
           ({ id, delivered_at }) =>
             id < after &&
-            Date.parse(delivered_at) >= now() - 3 * 24 * 3_600_000,
+            Temporal.Instant.from(delivered_at).epochMilliseconds >=
+              now() - 3 * 24 * 3_600_000,
         )
         .reverse();
       const page = visible.slice(0, 30);
