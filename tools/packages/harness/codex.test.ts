@@ -465,11 +465,12 @@ describe.skipIf(skipsIsolation("codex"))("a managed Codex", () => {
         says({ type: "input_image", image_url: { url: "https://x.example" } }),
         says({ type: "input_file", file_url: "https://forge.example/?x" }),
         "not an object of JSON",
+        JSON.stringify("x".repeat(64 * 1024 * 1024)),
       ])
-        expect([body, (await ask("/responses", "POST", body)).status]).toEqual([
-          body,
-          403,
-        ]);
+        expect([
+          JSON.stringify(body).slice(0, 99),
+          (await ask("/responses", "POST", body)).status,
+        ]).toEqual([JSON.stringify(body).slice(0, 99), 403]);
       expect(suite.model.asked).toEqual([]);
       // What Codex itself sends, and a tool whose schema has such a name.
       const properties = { image_url: { type: "string" } };

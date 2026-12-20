@@ -2,6 +2,7 @@
 // also works for whoever asks: it searches the web and fetches an address it
 // is given. Either would be a way out for anything the agent starts, so a
 // request may name only tools the agent runs itself, and hold what it shows.
+import { swallow } from "../../../plugin/shared/errors.ts";
 
 /** The tools whose calls come back to the agent. Any other is the service's own. */
 const RUN_BY_THE_AGENT: readonly unknown[] = [
@@ -43,7 +44,8 @@ export function passable(body: string): string | undefined {
       }
     }
     return JSON.stringify(request);
-  } catch {
+  } catch (error) {
+    swallow(error, "what cannot be read as JSON is not passed on");
     return undefined;
   }
 }

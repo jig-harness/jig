@@ -16,6 +16,7 @@ import {
 } from "node:http";
 import { request as encrypted } from "node:https";
 import type { Environment } from "./agent-env.ts";
+import { swallow } from "../../../plugin/shared/errors.ts";
 import { passable } from "./codex-request.ts";
 import { type CodexAccess, resetAt, resetText } from "./codex-sign-in.ts";
 import {
@@ -40,8 +41,10 @@ const BEGIN_MS = 120_000;
 const MOST_CLIENTS = 64;
 /** The most of a refusal's body that is read to find the reason. */
 const REFUSAL_BYTES = 64 * 1024;
-/** The most of a request that is read: a long conversation with its pictures. */
-const REQUEST_BYTES = 64 * 1024 * 1024;
+/** The most that is held of all requests being read: long conversations with their pictures. */
+const HELD_BYTES = 64 * 1024 * 1024;
+/** How long a request may take to arrive, which comes from this machine. */
+const ARRIVE_MS = 30_000;
 
 /** The headers Codex describes its request with. Any other is the harness's to say, or nobody's. */
 const PASSED_ON =
@@ -147,20 +150,31 @@ export interface CodexGateway {
   close(): void;
 }
 
-/** The whole body of a request, or undefined when it is too long or breaks off. */
-async function bodyOf(client: IncomingMessage): Promise<string | undefined> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  try {
-    for await (const chunk of client as AsyncIterable<Buffer>) {
-      size += chunk.length;
-      if (size > REQUEST_BYTES) return undefined;
-      chunks.push(chunk);
+/** Reads whole bodies within one bound for all of them; undefined for one that is too long, too slow or breaks off. */
+function bodyReader(): (
+  client: IncomingMessage,
+) => Promise<string | undefined> {
+  let held = 0;
+  return async (client) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const late = setTimeout(() => client.destroy(), ARRIVE_MS);
+    try {
+      for await (const chunk of client as AsyncIterable<Buffer>) {
+        size += chunk.length;
+        held += chunk.length;
+        if (held > HELD_BYTES) return undefined;
+        chunks.push(chunk);
+      }
+      return Buffer.concat(chunks).toString("utf8");
+    } catch (error) {
+      swallow(error, "a request that breaks off is not passed on");
+      return undefined;
+    } finally {
+      clearTimeout(late);
+      held -= size;
     }
-  } catch {
-    return undefined;
-  }
-  return Buffer.concat(chunks).toString("utf8");
+  };
 }
 
 /** Passes one request on with the sign-in, and its answer back as it comes. */
@@ -229,6 +243,7 @@ export async function openCodexGateway(
       heard = turn;
       last = refusal;
     };
+  const bodyOf = bodyReader();
   const answer = async (
     client: IncomingMessage,
     reply: ServerResponse,
