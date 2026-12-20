@@ -38,6 +38,7 @@ import {
   failedChild,
   runChild,
 } from "./hub-recovery-gate/child-run.ts";
+import { generateProtocol } from "./hub-server-install.ts";
 import { inputFiles } from "./inputs.ts";
 
 const USAGE =
@@ -327,6 +328,8 @@ async function main(args: string[]): Promise<number> {
   const archive = values.archive
     ? resolve(values.archive)
     : join(root, ARCHIVES, stamp);
+  // The programs are built from it, and a checkout may have none or an old one.
+  await generateProtocol();
   const report = await runGate(root, archive, SCENARIOS, process.env, within);
   console.log(
     values.json

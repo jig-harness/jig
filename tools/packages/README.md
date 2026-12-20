@@ -418,8 +418,10 @@ to the empty directory that `--archive` names:
   the quarantine.
 - `<scenario>/output-<n>.log` has what each run printed.
 
-CI's `packages` job runs the command with a PostgreSQL server and keeps the
-evidence for 30 days as the artifact `hub-recovery-gate`.
+On every push to `main` or `hub-1.0`, CI's `recovery gate (linux)` job runs the
+command with a PostgreSQL server and keeps the evidence for 30 days as the
+artifact `hub-recovery-gate`. A pull request runs the same suites with the log
+in a file, among its other tests.
 
 The command replaces the checkout, home and temporary directories, database
 addresses, private keys and bearer tokens with placeholders before it writes.
