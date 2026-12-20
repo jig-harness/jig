@@ -309,6 +309,12 @@ export function requestRepository(
   return named.length === 1 ? (named[0] ?? home) : home;
 }
 
+/** What one GraphQL request sends. */
+interface Payload {
+  readonly query: string;
+  readonly variables: Record<string, unknown>;
+}
+
 /** One `gh api graphql` run's answer, its body read with the status and headers `--include` prints. */
 async function ghOnce(
   runner: typeof ghCall,
@@ -551,23 +557,23 @@ function receivedCutAnswer(
   return cutAnswer(named?.failure ?? status, bound);
 }
 
-/** What one GraphQL request sends. */
-interface Payload {
-  readonly query: string;
-  readonly variables: Record<string, unknown>;
-}
-
-/** Why the publication guard refuses the payload's mutation, or `null`: a read, or one it lets through. */
-async function refusedMutation(payload: Payload): Promise<Posted | null> {
+/** `send`'s answer, or the refusal of a document that writes where that may not be done; then nothing is sent. */
+async function ifProven(
+  payload: Payload,
+  signal: AbortSignal,
+  send: () => Promise<Posted>,
+): Promise<Posted> {
   const publishes = graphqlPublication(payload.query, payload.variables, {
     system: "github",
     act: "GitHub GraphQL",
     repositories: [],
   });
   const refusal =
-    publishes === null ? null : await publicationRefusal(publishes);
+    publishes === null
+      ? null
+      : await publicationRefusal({ ...publishes, signal });
   return refusal === null
-    ? null
+    ? send()
     : {
         answer: new GitHubApiError(refusal.reason, { code: "unauthorized" }),
         headers: null,
@@ -718,15 +724,16 @@ export function httpTransport(
           () =>
             governedPost(
               governance,
-              async () =>
-                (await refusedMutation({ query, variables })) ??
-                postOnce(
-                  fetchImpl,
-                  url,
-                  token,
-                  { query, variables },
-                  bound,
-                  observation,
+              () =>
+                ifProven({ query, variables }, bound, () =>
+                  postOnce(
+                    fetchImpl,
+                    url,
+                    token,
+                    { query, variables },
+                    bound,
+                    observation,
+                  ),
                 ),
               bound,
               deadlineAt,
