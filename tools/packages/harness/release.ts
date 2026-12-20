@@ -66,6 +66,9 @@ export function compileHarness(dist: string, out: string): void {
       process.execPath,
       "build",
       "--compile",
+      // Avoid parsing the whole skill bundle during the bounded handshake.
+      "--bytecode",
+      "--format=esm",
       "--no-compile-autoload-dotenv",
       "--no-compile-autoload-bunfig",
       join(dist, "main.js"),
