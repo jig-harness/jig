@@ -1,12 +1,5 @@
-import { expect } from "bun:test";
-import { Database } from "bun:sqlite";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import {
-  applyRecoveredViewerRequest,
-  createSqliteViewerWorkStore,
-} from "../../packages/hub/src/adapters/viewer/sqlite-work-store.ts";
+import { strict as assert } from "node:assert";
+import { createRecoveredViewerWorkStore } from "../../packages/hub/src/adapters/viewer/recovered-work-store.ts";
 import { sha256 } from "../../packages/hub/src/core/viewer/authority.ts";
 import {
   refuse,
@@ -18,10 +11,18 @@ import {
   type ViewerTokenTransaction,
 } from "../../packages/hub/src/core/viewer/ports.ts";
 import type {
-  RecoveryEntry,
-  RecoveryLogPort,
+  AppendRecoveryEntry,
+  HostedRecoveryLog,
 } from "../../packages/hub/src/recovery-log/port.ts";
+import {
+  recoverHubStorage,
+  type RecoveredHubStorage,
+} from "../../packages/hub/src/storage/index.ts";
 import { createPrivateViewerFeed } from "../../packages/hub/src/viewer/http.ts";
+import {
+  initial,
+  recoveryFixture,
+} from "../design/hub-storage-recovery-fixture.ts";
 
 const now = 1_800_000_000_000;
 const human = "viewer-human";
@@ -234,32 +235,28 @@ export async function waitUntil(
   }
 }
 
+const workIds = ["work-7", "work-order"];
+
 export async function openFixture(
   options: {
     dropAppendConfirmation?: boolean;
     cliRepositories?: string[];
     initialRepositories?: string[];
     extraViewers?: number;
-    pauseFailures?: number;
+    /** The Hub clock of the recovered storage. */
+    hubNow?: () => number;
+    /** Runs while a decision waits for the reply to its append. */
+    onAppend?: () => void;
+    /** Receives the storage failures the Hub's operator sees. */
+    onFailure?: (failure: unknown) => void;
     holdChanges?: { entered: () => void; proceed: Promise<void> };
     changesFailure?: { entered: () => void; failure: Promise<unknown> };
     onDefect?: (event: { traceId: string; category: string }) => void;
   } = {},
 ) {
-  const path = mkdtempSync(join(tmpdir(), "jig-viewer-store-"));
-  const database = new Database(join(path, "hub.sqlite"));
-  database.exec(
-    readFileSync(
-      new URL("../../design/hub-storage/authority.sql", import.meta.url),
-      "utf8",
-    ),
-  );
-  database.run("INSERT INTO instance_root VALUES (1, 'hub', 1, 'fixture', 0)");
-  database.run(
-    "INSERT INTO partition_head VALUES ('work', 'work', 0, NULL, NULL)",
-  );
-  database.run(
-    "INSERT INTO work_order VALUES ('work', 'work-7', 'sample/widgets', 42, 0, NULL, 3, 'eligible')",
+  const f = recoveryFixture();
+  f.db.run(
+    "INSERT INTO work_order(p,work_id,target,evidence_rev,evaluation,next_due,remaining,eligibility) VALUES ('work','work-7','sample/widgets',42,1,NULL,3,'{}')",
   );
   const { directory, records, holdNextWrite, replaceRepositories } =
     await viewerDirectory(options);
@@ -268,88 +265,51 @@ export async function openFixture(
     false,
     ["sign", "verify"],
   );
-  const entries: RecoveryEntry[] = [];
-  let paused = false;
-  let fenceGap = false;
-  let pauseFailures = options.pauseFailures ?? 0;
-  let pauseCalls = 0;
-  const recovery: RecoveryLogPort = {
+  const hubNow = options.hubNow ?? (() => now);
+  const entries: AppendRecoveryEntry[] = [];
+  const log: HostedRecoveryLog = {
+    ...f.anchor,
     async append(entry) {
-      expect(
-        database.query("SELECT COUNT(*) AS count FROM replay").get(),
-      ).toEqual({ count: entries.length });
-      const seq = entries.length + 1;
-      const digest = await sha256(JSON.stringify(entry));
-      entries.push({ ...entry, seq, digest });
-      return options.dropAppendConfirmation
+      const confirmed = await f.anchor.append(entry);
+      entries.push(entry);
+      options.onAppend?.();
+      return options.dropAppendConfirmation && confirmed.ok
         ? { ok: false, code: "unavailable" }
-        : { ok: true, value: { seq, digest } };
-    },
-    async readTail() {
-      return { ok: false, code: "unavailable" };
+        : confirmed;
     },
   };
-  let latest = Promise.resolve();
-  const applyControl = (db: Database) => {
-    db.run(
-      "UPDATE work_order SET evaluation = evaluation + 1, evidence_rev = 43, remaining = remaining - 1 WHERE work_id = 'work-7'",
-    );
-  };
-  const workStore = (db: Database) =>
-    createSqliteViewerWorkStore({
-      database: db,
-      recovery,
-      fence: () =>
-        paused || fenceGap
-          ? undefined
-          : { instanceId: "hub", coordinatorFenceToken: 1, recoveryEpoch: 0 },
-      nowMs: () => now,
-      async withWriters(_signal, body) {
-        const previous = latest;
-        const turn = Promise.withResolvers<void>();
-        latest = turn.promise;
-        await previous;
-        try {
-          return await body();
-        } finally {
-          turn.resolve();
-        }
+  async function open(
+    expectedFence: typeof initial,
+    reason: "reconcile" | "restore",
+    databasePath = f.config.databasePath,
+  ) {
+    const opened = await recoverHubStorage(
+      { ...f.config, databasePath },
+      {
+        log,
+        coordinator: f.anchor,
+        expectedFence,
+        reason,
+        now: hubNow,
+        ...(options.onFailure ? { onFailure: options.onFailure } : {}),
       },
+    );
+    if (!opened.ok) assert.fail(opened.code);
+    return opened.value;
+  }
+  let hub: RecoveredHubStorage = await open(initial, "reconcile");
+  const workStore = () =>
+    createRecoveredViewerWorkStore({
+      storage: hub,
       verifyAccess(access) {
         return access.repositories.includes("sample/widgets")
           ? succeed(undefined)
           : refuse("outside-scope", "No work grant.");
       },
-      readWork(workId) {
-        const row = db
-          .query<
-            { evidence_rev: number; remaining: number; target: string },
-            [string]
-          >(
-            "SELECT evidence_rev, remaining, target FROM work_order WHERE work_id = ?",
-          )
-          .get(workId);
-        return row
-          ? succeed({
-              repoId: row.target,
-              evidenceRevision: row.evidence_rev,
-              remainingRetries: row.remaining,
-              held: false,
-              humanStopped: false,
-              activeAttempt: null,
-            })
-          : refuse("not-found", "Unknown work.");
-      },
-      applyControl: () => applyControl(db),
-      pause: () => {
-        pauseCalls++;
-        if (pauseFailures > 0) {
-          pauseFailures--;
-          throw new Error("The shared pause could not be established.");
-        }
-        paused = true;
-      },
+      repositoryOf: (workId) =>
+        workIds.includes(workId) ? "sample/widgets" : undefined,
     });
+  let store = workStore();
   const poll = Promise.withResolvers<void>();
   const cancelled = Promise.withResolvers<void>();
   const readNotFound = () => refuse("not-found", "No fixture rows.");
@@ -421,13 +381,16 @@ export async function openFixture(
       });
     },
   };
-  const handler = (db: Database, onDefect = options.onDefect) =>
+  const handler = (onDefect = options.onDefect) =>
     createPrivateViewerFeed({
-      instanceId: "hub",
+      instanceId: "sample",
       directory,
       tokenPageKey,
       projection,
-      requests: workStore(db),
+      requests: {
+        write: (...input) => store.write(...input),
+        findRequest: (...input) => store.findRequest(...input),
+      },
       nowMs: () => now,
       ...(onDefect === undefined ? {} : { onDefect }),
       async browserTokenSession(request, write) {
@@ -440,15 +403,17 @@ export async function openFixture(
         return succeed({ principalId: human, authenticatedAtMs: now });
       },
     });
-  const listen = (db: Database) =>
+  const listen = () =>
     Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
-      fetch: handler(db),
+      fetch: handler(),
     });
   return {
-    path,
-    database,
+    db: f.db,
+    anchor: f.anchor,
+    config: f.config,
+    dir: f.dir,
     listen,
     entries,
     poll,
@@ -457,16 +422,22 @@ export async function openFixture(
     holdNextWrite,
     replaceRepositories,
     handler,
-    pauseCalls: () => pauseCalls,
-    setFenceGap(value: boolean) {
-      fenceGap = value;
+    hub: () => hub,
+    /** Close the storage and open it again, as the next start of the Hub does. */
+    async reopen(
+      reason: "reconcile" | "restore" = "reconcile",
+      databasePath?: string,
+    ) {
+      hub[Symbol.dispose]();
+      const fence = await f.anchor.readCoordinator(initial.instanceId);
+      if (!fence.ok) assert.fail(fence.code);
+      hub = await open(fence.value, reason, databasePath);
+      store = workStore();
+      return hub;
     },
-    restore(entry: RecoveryEntry) {
-      const recovered = applyRecoveredViewerRequest(database, entry, () =>
-        applyControl(database),
-      );
-      if (recovered.ok && recovered.value) paused = false;
-      return recovered;
+    close() {
+      hub[Symbol.dispose]();
+      f[Symbol.dispose]();
     },
   };
 }

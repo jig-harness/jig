@@ -61,29 +61,40 @@ export interface AcceptedWorkRequest {
   attempt: number | null;
 }
 
+/** A request's retry identity and the digest of its canonical arguments. */
+export interface WorkRequestIdentity extends RequestKey {
+  payloadDigest: string;
+}
+
+/**
+ * One synchronous decision inside the Hub's single writer. Rows recorded here
+ * are appended to the recovery log and committed after the decision returns,
+ * and only when it returns success.
+ */
 export interface WorkRequestTransaction {
+  /** The Hub clock, read after the writer was taken. */
+  readonly nowMs: number;
   /** Includes retained work identity so accepted requests stay replayable as work advances. */
-  work(workId: string): Awaitable<ViewerResult<ScopedWork>>;
-  replay(key: RequestKey): Awaitable<
-    ViewerResult<
-      | {
-          payloadDigest: string;
-          repoId: string;
-          receipt: RequestReceipt;
-        }
-      | undefined
-    >
+  work(workId: string): ViewerResult<ScopedWork>;
+  replay(key: RequestKey): ViewerResult<
+    | {
+        payloadDigest: string;
+        repoId: string;
+        receipt: RequestReceipt;
+      }
+    | undefined
   >;
-  /** Append to recovery first, commit control, replay and work state together. */
-  record(decision: AcceptedWorkRequest): Awaitable<ViewerResult<undefined>>;
+  /** Apply the request's rows, its receipt and its effect on the work. */
+  record(decision: AcceptedWorkRequest): ViewerResult<undefined>;
 }
 
 export interface ViewerWorkStore {
-  /** Owns directory and work writer locks and rechecks the grant under those locks. */
+  /** Owns the writer, checks the grant inside it and rolls back unless `decide` succeeds. */
   write<T>(
     access: ViewerAccess,
+    identity: WorkRequestIdentity,
     signal: AbortSignal,
-    decide: (transaction: WorkRequestTransaction) => Awaitable<ViewerResult<T>>,
+    decide: (transaction: WorkRequestTransaction) => ViewerResult<T>,
   ): Promise<ViewerResult<T>>;
   findRequest(
     requestId: string,
@@ -92,9 +103,7 @@ export interface ViewerWorkStore {
 }
 
 /** Operator argument objects are flat. Hash the sorted payload independently of the envelope. */
-export const canonicalWorkArguments = (
-  payload: WorkRequest["payload"],
-): string =>
+const canonicalWorkArguments = (payload: WorkRequest["payload"]): string =>
   JSON.stringify(
     payload,
     Object.keys(payload)
@@ -142,10 +151,7 @@ function precondition(request: WorkRequest, work: ScopedWork, now: number) {
   return undefined;
 }
 
-export function createWorkRequests(
-  store: ViewerWorkStore,
-  nowMs: () => number,
-) {
+export function createWorkRequests(store: ViewerWorkStore) {
   return {
     async record(
       access: ViewerAccess,
@@ -178,50 +184,58 @@ export function createWorkRequests(
         key: payload.idempotencyKey,
       };
       const payloadDigest = await sha256(canonicalWorkArguments(payload));
-      return store.write(access, signal, async (transaction) => {
-        const prior = await transaction.replay(key);
-        if (!prior.ok) return prior;
-        if (prior.value !== undefined) {
-          if (!access.repositories.includes(prior.value.repoId))
+      return store.write(
+        access,
+        { ...key, payloadDigest },
+        signal,
+        (transaction) => {
+          const prior = transaction.replay(key);
+          if (!prior.ok) return prior;
+          if (prior.value !== undefined) {
+            if (!access.repositories.includes(prior.value.repoId))
+              return refuse(
+                "not-found",
+                "No such request is visible to the viewer.",
+              );
+            return prior.value.payloadDigest === payloadDigest
+              ? succeed(prior.value.receipt)
+              : refuse(
+                  "key-reused",
+                  "This idempotency key already records a different request.",
+                );
+          }
+          const work = transaction.work(payload.workId);
+          if (!work.ok) return work;
+          if (!access.repositories.includes(work.value.repoId))
             return refuse(
               "not-found",
-              "No such request is visible to the viewer.",
+              "No such work is visible to the viewer.",
             );
-          return prior.value.payloadDigest === payloadDigest
-            ? succeed(prior.value.receipt)
-            : refuse(
-                "key-reused",
-                "This idempotency key already records a different request.",
-              );
-        }
-        const work = await transaction.work(payload.workId);
-        if (!work.ok) return work;
-        if (!access.repositories.includes(work.value.repoId))
-          return refuse("not-found", "No such work is visible to the viewer.");
-        const now = nowMs();
-        const problem = precondition(request, work.value, now);
-        if (problem !== undefined) return problem;
-        if (signal.aborted)
-          return refuse(
-            "deadline-passed",
-            "No new request was recorded before the deadline.",
-          );
-        const receipt: RequestReceipt = {
-          requestId: crypto.randomUUID(),
-          requestRevision: 1,
-          state: "recorded",
-          recordedAtMs: now,
-        };
-        const recorded = await transaction.record({
-          key,
-          payloadDigest,
-          request,
-          repoId: work.value.repoId,
-          receipt,
-          attempt: work.value.activeAttempt,
-        });
-        return recorded.ok ? succeed(receipt) : recorded;
-      });
+          const now = transaction.nowMs;
+          const problem = precondition(request, work.value, now);
+          if (problem !== undefined) return problem;
+          if (signal.aborted)
+            return refuse(
+              "deadline-passed",
+              "No new request was recorded before the deadline.",
+            );
+          const receipt: RequestReceipt = {
+            requestId: crypto.randomUUID(),
+            requestRevision: 1,
+            state: "recorded",
+            recordedAtMs: now,
+          };
+          const recorded = transaction.record({
+            key,
+            payloadDigest,
+            request,
+            repoId: work.value.repoId,
+            receipt,
+            attempt: work.value.activeAttempt,
+          });
+          return recorded.ok ? succeed(receipt) : recorded;
+        },
+      );
     },
     async show(
       access: ViewerAccess,

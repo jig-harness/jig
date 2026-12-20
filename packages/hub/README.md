@@ -5,6 +5,92 @@ to the wrong socket. The Hub binds a separate server for each audience and
 selects routes from the [protocol bindings](../protocol/src/bindings/).
 The existing plugin remains the production writer.
 
+## Run the installed Hub
+
+Install the contents of the Hub and app [builds](../README.md) in separate
+directories. The example runs from the Hub directory and reads Relay from
+`/srv/relay`. Keep both directories read-only. Prepare the
+[independent recovery log](#independent-hub-recovery-log) first, with
+`directory` and `work` heads for the same instance. The Hub needs the
+writer role for its log. Starting also fences the log, which only the operator
+role may do, so give the Hub a second connection file for that role. The Hub
+opens it at start, advances the fence once and closes it.
+
+Save the following as `hub.json` after replacing the paths and digest
+placeholders. All paths must be absolute. Mount an Ed25519 private key in
+Privacy-Enhanced Mail format, the PostgreSQL writer connection URL and the
+operator connection URL as separate files
+readable only by the service account. Keep secret values out of the
+configuration. Use the approved lowercase SHA-256 values for the release
+manifest and each package. The package values come from `outputDigest` in
+each trusted build's `.evidence/build.record`. Until signed manifests arrive
+in #3572, protect the configuration itself as the source of approval.
+
+```json
+{
+  "instanceId": "hub",
+  "generation": 1,
+  "databasePath": "/var/lib/hub/hub.sqlite",
+  "relayPath": "/srv/relay",
+  "signingKeyFile": "/run/secrets/hub-signing-key",
+  "recoveryUrlFile": "/run/secrets/hub-writer-url",
+  "recoveryOperatorUrlFile": "/run/secrets/hub-operator-url",
+  "expectedManifestDigest": "<approved manifest digest>",
+  "expectedPackageDigest": "<approved Hub digest>",
+  "expectedRelayDigest": "<approved app digest>",
+  "authMode": "hub",
+  "dashboardOrigin": "http://127.0.0.1:8083",
+  "listeners": {
+    "webhooks": { "hostname": "127.0.0.1", "port": 8080 },
+    "host": { "hostname": "127.0.0.1", "port": 8081 },
+    "feed": { "hostname": "127.0.0.1", "port": 8082 },
+    "auth": { "hostname": "127.0.0.1", "port": 8083 }
+  },
+  "shutdownMs": 5000
+}
+```
+
+Create the database's parent directory with write access for the service
+account. Provision the local database once, then start the foreground process.
+
+```sh
+bun --no-env-file --no-install main.js provision hub.json
+bun --no-env-file --no-install main.js start hub.json
+```
+
+Provisioning migrates the database and pins the instance, generation and
+manifest. Startup requires an existing matching database. An empty file, or one
+whose provisioning stopped before its instance row, is refused as unprovisioned;
+run `provision` again to finish it. Startup then fences the independent log,
+replays the decisions this database missed and passes the recovered authority
+to the listeners, which sign host replies under that fence. It checks each
+local partition against the independent log before serving. A database that
+needs a restore, or that disagrees with the log, is refused. Startup prints the bound addresses on standard output
+and writes structured logs to standard error. Probe `GET /ready` directly
+on the loopback feed socket. This local startup probe is separate from the
+protocol health route. Only a 200 response means ready. Exclude
+this path from reverse proxy routes, since a local proxy also connects
+from loopback.
+
+### Walk through Relay
+
+1. Open the dashboard origin in a browser. The auth listener serves Relay
+   in `hub` and `both` modes. In `front` mode omit the auth listener and route
+   browser requests to the feed listener. Preserve the public Host header.
+2. Try signing in with `GET /auth/login` on the auth listener. Expect
+   `not-found` until #3532 supplies login.
+3. Request an item with `POST /feed/work/show` on the same dashboard
+   origin as Relay. An anonymous request returns `unauthorized`. #3554 supplies
+   the work item for an authorized viewer.
+4. Send SIGTERM or press Ctrl+C. The Hub withdraws readiness, stops
+   accepting requests and drains pending work within `shutdownMs` before
+   closing storage and flushing the log.
+
+The [installed walkthrough](../../tools/packages/hub-program.test.ts) exercises
+these steps and restarts the same database. It needs a disposable local
+PostgreSQL cluster with an empty `jig_hub_test` database and an owner
+connection in `JIG_HUB_POSTGRES_TEST_URL`. It creates roles and tables.
+
 ## Starting the server
 
 Import `startHub` from `@jig/hub/server` in the workspace or from the
@@ -116,9 +202,8 @@ before reopening admissions.
 
 The database must be newly provisioned and migrated, with every partition at
 sequence zero, or already opened by `recoverHubStorage`. Recovery cannot verify
-decisions written through `openHubStorage` or the viewer work request store.
-It refuses a database that holds any, and a schema migration does not convert
-them.
+decisions written through `openHubStorage`. It refuses a database that holds
+any, and a schema migration does not convert them.
 
 Use the `reconcile` reason after a crash, a lost append reply or a failed
 commit. Such a database misses at most one decision and carries the anchor's
@@ -137,9 +222,7 @@ The writer appends that versioned transition, waits for confirmation and commits
 the changes, replay records and partition head together. A lost append reply
 or failed commit pauses decisions and signatures. Obtain a new confirmed fence
 and recover before serving again. An SQLite adapter opened with `openHubStorage`
-refuses writes once independent authority has been established on its database,
-and so does the viewer work request store, whose log entries this recovery does
-not replay.
+refuses writes once independent authority has been established on its database.
 
 Decisions and signatures in one process take the writer in arrival order. Each
 decision reads the Hub clock from the `now` option after it takes the writer,
@@ -284,16 +367,34 @@ and a request that finds the shared slots taken gets `hub-busy`. Both carry
 a `retryMs` of 2,000, and neither counts toward the viewer's 240. A slot is
 freed only when the request's work settles, which can be after its response.
 
-Use `createSqliteViewerWorkStore` with a migrated database that
-`recoverHubStorage` has not opened, because the store refuses one
-that it has. Give it the independent recovery log and the shared
-directory-then-work writer coordinator. Supply the work state lookup and a
-local apply function that updates control state, invalidates affected offers
-and schedules evaluation in the same SQLite transaction. The store appends the accepted decision to
-the independent log before committing that work state and its replay
-receipt. A lost or ambiguous append closes admission until fenced recovery.
-The recovery coordinator can apply verified viewer decisions using
-`applyRecoveredViewerRequest`. The browser's shared viewer operations can
-use the same store to replay the same receipt across clients.
-Use `onDiagnostic` to capture a work transaction phase and safe storage or
-recovery code.
+Use `createRecoveredViewerWorkStore` with the storage that
+`recoverHubStorage` returned. A person's retry, hold, release and stop are
+decisions of that storage, so they share its one writer, its one recovery log
+and its one pause. Supply two synchronous callbacks that run inside the
+decision: `verifyAccess` rechecks the live proof and grant, and `repositoryOf`
+names the repository of a work item. Each request checks the grant, then its
+request key, then the work and its evidence revision. The decision appends to
+the independent log, and then commits the request, its receipt and its effect
+on the work together. A lost or ambiguous append closes the storage in the same
+turn, so the next decision, signature or request lookup is refused until
+fenced recovery. Recovery replays these requests like any other decision, and
+the receipt and `request.show` answer the same before and after.
+
+A hold or stop blocks new claims and offers for the work and invalidates its
+pending offers. A hold with `holdUntilAtMs` stops blocking once the Hub clock
+reaches that time, and `request.show` then answers `expired`. A stop blocks
+the whole work until a person releases it, whether its scope is an attempt, a
+drive or a stage. It does not yet follow the work to a replacement work ID, so
+an offer under another ID is not blocked. Nor does it interrupt work that is
+already running: the Hub does not send hosts the `work.stopped` signal yet. A
+release clears the holds and stops recorded for that work.
+A wider control, such as an administrator's stop on the work's target, stays
+in force.
+A retry spends one unit of the budget that claims also spend, so a retry that
+spends the last unit is recorded but leaves none for a claim. Each of the four
+requests makes the work due for a new evaluation.
+
+The `onFailure` option of `recoverHubStorage` receives the cause when one of
+these requests or its lookup fails, including when the database is locked. It
+receives the cause of a pause once, not again for each request refused
+afterwards. The viewer receives only a general code.

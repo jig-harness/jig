@@ -45,16 +45,19 @@ export function isRefusal(value: object): value is Refusal {
 export class Refused extends Error {
   readonly refusal: Refusal;
 
-  constructor(refusal: Refusal) {
-    super(`${refusal.code}: ${refusal.reason}`);
+  constructor(refusal: Refusal, options?: ErrorOptions) {
+    super(`${refusal.code}: ${refusal.reason}`, options);
     this.name = "Refused";
     this.refusal = refusal;
   }
 }
 
 /** Stops the operation with `403 authority-unverified`. */
-export function refuse(reason: string): never {
-  throw new Refused(authorityUnverified(reason));
+export function refuse(reason: string, cause?: unknown): never {
+  throw new Refused(
+    authorityUnverified(reason),
+    cause === undefined ? undefined : { cause },
+  );
 }
 
 /** Stops the operation with `409 stale-generation`. */
@@ -62,9 +65,10 @@ export function refuseStale(reason: string, observed?: VerifiedBinding): never {
   throw new Refused(staleGeneration(reason, observed));
 }
 
-/** An error's message, or its text when it is not an error. */
+/** An error's message (falling back to its name when empty), or its text when it is not an error. */
 export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  if (!(error instanceof Error)) return String(error);
+  return error.message ? error.message : error.name;
 }
 
 /**

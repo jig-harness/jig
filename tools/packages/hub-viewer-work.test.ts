@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { rmSync } from "node:fs";
 import {
   extraToken,
   frame,
@@ -11,49 +10,11 @@ import {
   waitUntil,
 } from "./hub-viewer-fixture.ts";
 
-test("a transient fence gap in a read-only lookup does not pause admission", async () => {
-  const { path, database, handler, pauseCalls, setFenceGap } =
-    await openFixture();
-  const fetch = handler(database);
-  const lookup = () =>
-    fetch(
-      new Request("https://viewer.invalid/feed/requests/show", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${tokens.cli}`,
-        },
-        body: JSON.stringify(
-          frame("request.show", { requestId: "missing-request" }),
-        ),
-      }),
-    );
-  try {
-    setFenceGap(true);
-    const paused = await lookup();
-    expect(paused.status).toBe(503);
-    expect(await paused.json()).toMatchObject({
-      payload: { code: "recovery-paused" },
-    });
-    expect(pauseCalls()).toBe(0);
-
-    setFenceGap(false);
-    const found = await lookup();
-    expect(found.status).toBe(404);
-    expect(await found.json()).toMatchObject({
-      payload: { code: "not-found" },
-    });
-  } finally {
-    database.close();
-    rmSync(path, { recursive: true, force: true });
-  }
-});
-
-test("an uncertain append pauses admission and a verified replay restores the original receipt", async () => {
-  const { path, database, listen, entries, restore } = await openFixture({
+test("an uncertain append pauses admission and the next start replays the original receipt", async () => {
+  const { close, db, listen, entries, reopen } = await openFixture({
     dropAppendConfirmation: true,
   });
-  const server = listen(database);
+  const server = listen();
   let restarted: ReturnType<typeof listen> | undefined;
   try {
     for (let i = 0; i < 2; i++) {
@@ -69,16 +30,20 @@ test("an uncertain append pauses admission and a verified replay restores the or
       });
     }
     expect(entries).toHaveLength(1);
-    expect(
-      database.query("SELECT COUNT(*) AS count FROM replay").get(),
-    ).toEqual({ count: 0 });
-    const entry = entries[0];
-    if (entry === undefined) throw new Error("Missing test recovery entry");
-    expect(new TextDecoder().decode(entry.payload)).toBe(
-      '{"expectedEvidenceRevision":42,"workId":"work-7"}',
-    );
-    expect(restore(entry)).toEqual({ ok: true, value: true });
-    restarted = listen(database);
+    expect(db.query("SELECT COUNT(*) AS count FROM replay").get()).toEqual({
+      count: 0,
+    });
+    await reopen();
+    expect(db.query("SELECT COUNT(*) AS count FROM replay").get()).toEqual({
+      count: 1,
+    });
+    const recorded = db
+      .query<{ request_id: string }, []>(
+        "SELECT request_id FROM control_request",
+      )
+      .all();
+    expect(recorded).toHaveLength(1);
+    restarted = listen();
     const result = await post(
       restarted.url,
       "/mcp",
@@ -87,45 +52,15 @@ test("an uncertain append pauses admission and a verified replay restores the or
     );
     expect(result.status).toBe(200);
     expect(await result.json()).toMatchObject({
-      result: { structuredContent: { payload: { requestId: entry.opId } } },
+      result: {
+        structuredContent: { payload: { requestId: recorded[0]?.request_id } },
+      },
     });
     expect(entries).toHaveLength(1);
   } finally {
     if (restarted) await restarted.stop(true);
     await server.stop(true);
-    database.close();
-    rmSync(path, { recursive: true, force: true });
-  }
-});
-
-test("a failed shared pause keeps admission closed and retries the transition", async () => {
-  const { path, database, handler, entries, pauseCalls } = await openFixture({
-    dropAppendConfirmation: true,
-    pauseFailures: 1,
-  });
-  const fetch = handler(database);
-  try {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const result = await fetch(
-        new Request("https://viewer.invalid/feed/requests/retry", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            authorization: `Bearer ${tokens.cli}`,
-          },
-          body: JSON.stringify(frame("work.retry", retry)),
-        }),
-      );
-      expect(result.status).toBe(503);
-      expect(await result.json()).toMatchObject({
-        payload: { code: "recovery-paused" },
-      });
-    }
-    expect(entries).toHaveLength(1);
-    expect(pauseCalls()).toBe(2);
-  } finally {
-    database.close();
-    rmSync(path, { recursive: true, force: true });
+    close();
   }
 });
 
@@ -133,14 +68,14 @@ test("a late failure from abandoned viewer work reaches the defect callback", as
   const entered = Promise.withResolvers<void>();
   const failure = Promise.withResolvers<never>();
   const defects: { traceId: string; category: string }[] = [];
-  const { path, database, handler } = await openFixture({
+  const { close, handler } = await openFixture({
     changesFailure: {
       entered: () => entered.resolve(),
       failure: failure.promise,
     },
     onDefect: (event) => defects.push(event),
   });
-  const fetch = handler(database);
+  const fetch = handler();
   try {
     const controller = new AbortController();
     const pending = fetch(
@@ -168,8 +103,7 @@ test("a late failure from abandoned viewer work reaches the defect callback", as
     });
   } finally {
     failure.reject(new Error("test cleanup"));
-    database.close();
-    rmSync(path, { recursive: true, force: true });
+    close();
   }
 });
 
@@ -229,10 +163,10 @@ function heldChanges(count: number) {
 
 test("one viewer holds 8 polls and a 9th is refused while other viewers and stop proceed", async () => {
   const held = heldChanges(9);
-  const { path, database, handler, entries } = await openFixture({
+  const { close, handler, entries } = await openFixture({
     holdChanges: held.options,
   });
-  const fetch = handler(database);
+  const fetch = handler();
   try {
     const pending: Promise<Response>[] = [];
     for (let index = 0; index < 8; index++)
@@ -252,18 +186,17 @@ test("one viewer holds 8 polls and a 9th is refused while other viewers and stop
     for (const response of pending) expect((await response).status).toBe(200);
   } finally {
     held.proceed.resolve();
-    database.close();
-    rmSync(path, { recursive: true, force: true });
+    close();
   }
 });
 
 test("viewers filling the shared poll slots leave stop and hold admitted", async () => {
   const held = heldChanges(96);
-  const { path, database, handler, entries } = await openFixture({
+  const { close, handler, entries } = await openFixture({
     extraViewers: 12,
     holdChanges: held.options,
   });
-  const fetch = handler(database);
+  const fetch = handler();
   try {
     const pending: Promise<Response>[] = [];
     for (let viewer = 0; viewer < 12; viewer++)
@@ -284,17 +217,16 @@ test("viewers filling the shared poll slots leave stop and hold admitted", async
     for (const response of pending) expect((await response).status).toBe(200);
   } finally {
     held.proceed.resolve();
-    database.close();
-    rmSync(path, { recursive: true, force: true });
+    close();
   }
 });
 
 test("admission stays accounted until abandoned viewer work settles", async () => {
   const held = heldChanges(8);
-  const { path, database, handler } = await openFixture({
+  const { close, handler } = await openFixture({
     holdChanges: held.options,
   });
-  const fetch = handler(database);
+  const fetch = handler();
   try {
     const controllers: AbortController[] = [];
     const pending: Promise<Response>[] = [];
@@ -327,7 +259,6 @@ test("admission stays accounted until abandoned viewer work settles", async () =
     }
   } finally {
     held.proceed.resolve();
-    database.close();
-    rmSync(path, { recursive: true, force: true });
+    close();
   }
 });

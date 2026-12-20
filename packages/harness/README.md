@@ -26,7 +26,8 @@ versioned result on one line for a single call, or a stream of records for
 `watch`. Watch diagnostics go to standard error.
 
 Use `work hold`, `work release`, `work stop` and `work retry` for
-the managed controls formerly sent to a drive. Use the Hub's Work, Inbox
+the managed controls formerly sent to a drive. A hold or stop blocks new
+work; it does not interrupt work that is already running. Use the Hub's Work, Inbox
 and thread reads to check its current state. Answer a parked question at
 its forge or tracker using the decision the source records. See the
 [workflow mapping](../../design/hub-protocol/catalog.md#complete-surviving-dispatcher-action-parity-mapping).
