@@ -35,9 +35,12 @@ same way. `do-item tracker` names a script of the
 [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness),
 which the plugin's launcher runs as the commands below do.
 
-Run every command from the root of the repository the issues belong to.
-Never `cd` into the skill directory: the scripts find the repository and its
-configuration from the working directory.
+Run every command from the root of the repository the issues belong to, never
+from the skill directory: the scripts find the repository there. A `skill …`
+command runs in the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
+exit `4` from its launcher means that no verified harness is installed and
+nothing ran: report it, with the remedy it names.
 
 ### Configuration
 
@@ -48,18 +51,16 @@ fields it reads (the label roles, the repository, type and context labels,
 `do_item.agents.codearea_areas`, `drive.change_areas_catalog`) are in the
 plugin's [configuration reference](../../CONFIGURATION.md#work_batch). To
 read one value yourself, run
-`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config <field>`.
+`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config <field>`.
 
-The dispatcher applies the configured `routing.stages.work_batch` standard
-model at launch. To select the same model before starting an interactive
-batch session, resolve it for the intended runtime from the repository root:
+The dispatcher starts a batch on the model `routing.stages.work_batch` sets.
+To start an interactive session on the same one, resolve it for the runtime:
 
 ```bash
 bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item resolve-role work_batch "<runtime>"
 ```
 
-Pass the returned model to the harness at launch when one is returned.
-An already running session continues on its current model.
+Pass a returned model at launch; a running session keeps its model.
 
 ### Asking the user
 
@@ -154,7 +155,7 @@ member keys out so the dispatcher shows one question for the batch.
 Never choose for them.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/candidates.ts" "<anchor>" [--budget N] [--limit N] [--claimed "KEY,KEY"] [--fixed "KEY,KEY" [--missing-priority POLICY]] [--format json]
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill work-batch candidates "<anchor>" [--budget N] [--limit N] [--claimed "KEY,KEY"] [--fixed "KEY,KEY" [--missing-priority POLICY]] [--format json]
 ```
 
 `<anchor>` is one of:
@@ -462,8 +463,8 @@ the tracker comment with the arm outcome on every issue in the batch. One
 drive covers every issue.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/capture-intent-chain.ts" <PR> --pickup <pickupId>
-bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/arm-drive.ts" <PR>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr capture-intent-chain <PR> --pickup <pickupId>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr arm-drive <PR>
 ```
 
 ## After the merge
@@ -532,7 +533,7 @@ batches, a planning view marking issues batchable) ask the script instead of
 keeping their own copy of the rules:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file issues.json -- bun "${CLAUDE_SKILL_DIR}/scripts/candidates.ts" --eligibility [--claimed "KEY,KEY"] [--catalog <path>]
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file issues.json -- bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill work-batch candidates --eligibility [--claimed "KEY,KEY"] [--catalog <path>]
 ```
 
 It reads no tracker. **Input**: a JSON array of issues in the tracker
@@ -589,44 +590,42 @@ when it carries the epic label or its `nativeType` is one of
 `verdicts` is in input order, one per issue, decided by the same
 `excludeReason` the proposal uses. `reason.kind` is one of `truncated`,
 `solo-flag`, `solo-area`, `urgent`, `conflicting-size-labels`,
-`not-batchable-size`, `conflicting-repo-labels`, `wrong-repo`, `conflicting-type-labels`,
-`no-type-label`, `no-context-label`, `unknown-context-label`,
-`unknown-area-label`,
-`has-open-children`, `unknown-state`, `already-closed`, `already-assigned`,
-`already-started`, `no-priority`; `message` is the reason as a person reads
-it. `no-priority` is checked last, so an issue it holds back is otherwise
-eligible; the proposal lists it as a labelling gap. Where `policy.facets` is
-`true` (the repository's taxonomy has a size group), `size` and `type` are
-read from each issue's `size` and `type` fields, and `batchSizes`, `sizes`,
-`knownSizes` and `typeLabels` are values of those facets; otherwise they
-are read from `labels`.
-`areaFlags` maps each catalog area that carries a flag to its flags: an
-issue whose area-naming label names one is `solo-area`. `stateNames` maps
-each `issue_tracker.states` name, lower case, to its canonical state; it
-decides a state whose `type` is empty or not one the tracker interface
-names, and a state it does not name either is `unknown-state`. A `null` `typeLabels` or
-`contextPrefixes` means the repository configures none, and that check is
-off. A `null` `repoLabel` means the same, or that the label is configured
-but not required: on a GitHub tracker whose `review.taxonomy.repos` names no
-other repository, every issue belongs to the repository by being in the
-tracker. `knownContextLabels` are the labels the configuration
-already names (the area-naming labels, `do_item.agents.labels`, the
-catalog's labels); an issue whose every context label is outside it is held
+`not-batchable-size`, `conflicting-repo-labels`, `wrong-repo`,
+`conflicting-type-labels`, `no-type-label`, `no-context-label`,
+`unknown-context-label`, `unknown-area-label`, `has-open-children`,
+`unknown-state`, `already-closed`, `already-assigned`, `already-started`,
+`no-priority`; `message` is the reason as a person reads it. `no-priority` is
+checked last, so an issue it holds back is otherwise eligible; the proposal
+lists it as a labelling gap. Where `policy.facets` is `true` (the repository's
+taxonomy has a size group), `size` and `type` are read from each issue's `size`
+and `type` fields, and `batchSizes`, `sizes`, `knownSizes` and `typeLabels` are
+values of those facets; otherwise they are read from `labels`. `areaFlags` maps
+each catalog area that carries a flag to its flags: an issue whose area-naming
+label names one is `solo-area`. `stateNames` maps each `issue_tracker.states`
+name, lower case, to its canonical state; it decides a state whose `type` is
+empty or not one the tracker interface names, and a state it does not name
+either is `unknown-state`. A `null` `typeLabels` or `contextPrefixes` means the
+repository configures none, and that check is off. A `null` `repoLabel` means
+the same, or that the label is configured but not required: on a GitHub tracker
+whose `review.taxonomy.repos` names no other repository, every issue belongs to
+the repository by being in the tracker. `knownContextLabels` are the labels the
+configuration already names (the area-naming labels, `do_item.agents.labels`,
+the catalog's labels); an issue whose every context label is outside it is held
 back. `knownSizes` is `work_batch.sizes`, else the batchable sizes and
 `review.taxonomy.sizes`: without `work_batch.sizes`, a size label named in
 neither (a `large` the repository never lists) is not recognised as a size.
 
 **Version**: `version` changes when a field is removed or changes meaning;
-adding a field, or a new `reason.kind`, keeps it. A reader refuses a version
-it does not know, and treats an unknown `reason.kind` as not eligible. The
-proposal's `--format json` output carries the same `version`.
+a new field or `reason.kind` keeps it. A reader refuses a version it does not
+know and treats an unknown `reason.kind` as not eligible. The proposal's
+`--format json` output carries the same `version`.
 
 ## Scripts reference
 
 | Script | Purpose | Exit codes |
 |--------|---------|------------|
-| `bun "${CLAUDE_SKILL_DIR}/scripts/candidates.ts" "<anchor>"` | Resolve the anchor, read its pool through the tracker interface, print the proposal (`--format table` or `json`) | `0` printed (possibly empty); `2` usage or an anchor that cannot be batched, with the reason and what to do instead; `1` configuration, catalog or tracker error |
-| `bun "${CLAUDE_SKILL_DIR}/scripts/candidates.ts" --eligibility` | Verdicts for issues on stdin, no tracker read | `0` printed; `2` usage or unreadable input; `1` configuration or catalog error |
+| `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill work-batch candidates "<anchor>"` | Resolve the anchor, read its pool through the tracker interface, print the proposal (`--format table` or `json`) | `0` printed (possibly empty); `2` usage or an anchor that cannot be batched, with the reason and what to do instead; `1` configuration, catalog or tracker error |
+| `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill work-batch candidates --eligibility` | Verdicts for issues on stdin, no tracker read | `0` printed; `2` usage or unreadable input; `1` configuration or catalog error |
 
 ## In the delivery loop
 

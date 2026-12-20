@@ -60,7 +60,12 @@ const run = (...command: string[]) => {
 
 describe("the unit", () => {
   test("starts exactly the command it is given", () => {
-    expect(hostUnit(["/opt/a b/bun", 'x"y', "50%", "$HOME", "a\\b"])).toContain(
+    const unit = hostUnit(
+      ["/opt/a b/bun", 'x"y', "50%", "$HOME", "a\\b"],
+      "/home/a b/50%/agent.env",
+    );
+    expect(unit).toContain("EnvironmentFile=-/home/a b/50%%/agent.env\n");
+    expect(unit).toContain(
       'ExecStart="/opt/a b/bun" "x\\"y" "50%%" "$$HOME" "a\\\\b"\n',
     );
   });
@@ -210,6 +215,68 @@ describe("a lease", () => {
     await asked.promise;
     lease.renewNow();
     expect(await stopped).toBe("work-stopped");
+  });
+
+  /** One renewal's answer, and the lease after it. */
+  async function after(
+    answer: Omit<Renewal, "leaseId" | "endsAtMs">,
+    endsInMs: number,
+    hasWorker = true,
+  ) {
+    let stopped: string | undefined;
+    const asked = Promise.withResolvers<void>();
+    const renew = (): Promise<Renewal> => {
+      queueMicrotask(asked.resolve);
+      const endsAtMs = clock.now() + endsInMs;
+      return Promise.resolve({ leaseId: "l", endsAtMs, ...answer });
+    };
+    await using lease = keepLease({ renew }, clock, grant(), (reason) => {
+      stopped ??= reason;
+    });
+    if (!hasWorker) lease.workerEnded();
+    lease.renewNow();
+    await asked.promise;
+    // Longer than the worker would have had without the answer.
+    await Bun.sleep(100);
+    return { stopped, obstacle: lease.obstacle() };
+  }
+
+  test("of held work stays, and the attempt may not act", async () => {
+    expect(
+      await after({ status: "work-stopped", stopReason: "hold" }, 90_000),
+    ).toEqual({ stopped: undefined, obstacle: "hold" });
+    expect(
+      await after({ status: "work-stopped", stopReason: "stop" }, 0),
+    ).toMatchObject({ stopped: "work-stopped" });
+  });
+
+  test.each(["lease-expired", "quarantine-active"] as const)(
+    "that is %s ends a worker, and lets a proposal wait",
+    async (status) => {
+      expect(await after({ status }, 0)).toMatchObject({ stopped: status });
+      expect((await after({ status }, 0, false)).stopped).toBeUndefined();
+    },
+  );
+
+  test("that ran out keeps a proposal from acting until it is renewed", async () => {
+    const past = { leaseId: "l", endsAtMs: clock.now() - 1 } as Grant;
+    const ends: string[] = [];
+    const { promise: renewed, resolve } = Promise.withResolvers<void>();
+    const renew = (): Promise<Renewal> => {
+      queueMicrotask(resolve);
+      const endsAtMs = clock.now() + 90_000;
+      return Promise.resolve({ leaseId: "l", status: "renewed", endsAtMs });
+    };
+    await using lease = keepLease({ renew }, clock, past, (reason) =>
+      ends.push(reason),
+    );
+    lease.workerEnded();
+    expect(lease.obstacle()).toBe("hub");
+    lease.renewNow();
+    await renewed;
+    await Bun.sleep(5);
+    expect(lease.obstacle()).toBeUndefined();
+    expect(ends).toEqual([]);
   });
 
   test("of a host the hub revoked ends the work at once", async () => {

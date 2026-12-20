@@ -638,8 +638,8 @@ test.skipIf(!postgres)(
           await expectSpawnExited(watch, 3, "jig hub watch");
         }, start);
         expect(await poll).toMatchObject({
-          ok: true,
-          reply: { payload: { updates: [], removals: [] } },
+          ok: false,
+          error: { payload: { code: "recovery-paused" } },
         });
       },
     );

@@ -90,7 +90,7 @@ describe("await-round.ts review rounds", () => {
         [
           join(
             import.meta.dir,
-            "../../../../plugin/skills/drive-pr/scripts/drive-state.ts",
+            "../../../../packages/harness/src/skills/drive-pr/drive-state.ts",
           ),
           "open-rounds",
           fix.pr,

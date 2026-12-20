@@ -122,9 +122,7 @@ export async function readCoordinator(ownerUrl: string) {
   }
 }
 
-export async function withProgram(
-  check: (hub: Awaited<ReturnType<typeof install>>) => Promise<void>,
-) {
+export async function withProgram(check: (hub: Program) => Promise<void>) {
   const cwd = mkdtempSync(join(tmpdir(), "jig-hub-program-"));
   try {
     await check(await install(cwd));
@@ -157,6 +155,8 @@ function logRows(stderr: string): LogRow[] {
     .filter((line) => line !== "")
     .map((line) => JSON.parse(line));
 }
+
+export type Program = Awaited<ReturnType<typeof install>>;
 
 async function install(cwd: string) {
   await prepareProtocol();

@@ -28,6 +28,10 @@ test("a host's result gets one signed answer, however often it is sent", async (
   await expect(report({ workId: "issue:github.com:12345:8" })).rejects.toEqual(
     code("not-found"),
   );
+  // Evidence that this attempt was not claimed on.
+  await expect(report({ evidenceRevision: 2 })).rejects.toEqual(
+    code("stale-revision"),
+  );
   const tokenLine = {
     provider: "anthropic",
     model: "sample-model",

@@ -30,7 +30,7 @@ import {
   provenTargets,
   type VerifierMemory,
 } from "./admission.ts";
-import { GITHUB } from "./github.ts";
+import { GITHUB, GITHUB_API } from "./github.ts";
 import { pushRemotes, type Remote } from "./remotes.ts";
 import { checkoutTargets, type RunTargets } from "./run-targets.ts";
 
@@ -44,6 +44,11 @@ const unverified = (problem: string): Refusal =>
 const DRIVES = ["DRIVE_PR_WORKTREE", "DRIVE_PR_TARGET"];
 /** The repository a script names for one gh run, or the caller for every one, which is proven as the act's own. */
 const NAMES_REPOSITORY = "GH_REPO";
+const PUBLIC: Environment = {
+  GH_HOST: GITHUB,
+  JIG_GITHUB_API_URL: GITHUB_API,
+  JIG_GITHUB_GRAPHQL_URL: `${GITHUB_API}/graphql`,
+};
 
 /** A repository an act names, as `owner/name` or `host/owner/name`. */
 function remoteIn(named: string): Outcome<Remote> {
@@ -81,7 +86,7 @@ function redirectionProblem(env: Environment): Refusal | undefined {
     Object.entries(env).filter(
       ([name, value]) =>
         ![...DRIVES, NAMES_REPOSITORY].includes(name) &&
-        !(name === "GH_HOST" && value === GITHUB),
+        (value === undefined || PUBLIC[name] !== value),
     ),
   );
   const name = redirectingName(others);

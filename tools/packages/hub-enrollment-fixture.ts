@@ -169,9 +169,7 @@ export async function openHub(
       ...(options.forge ? { forge: options.forge } : {}),
       random,
       ...(options.repositories ? { repositoryOf } : {}),
-      ...(options.offeredTarget
-        ? { offeredTarget: options.offeredTarget }
-        : {}),
+      offeredTarget: options.offeredTarget ?? hub.offeredTarget,
     };
     const identity = await createHubIdentity(identityOptions);
     const hostOffers = hostFeed(identityOptions);

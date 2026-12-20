@@ -330,7 +330,9 @@ The feed waits at a suspended offer until it can serve it, the Hub replaces it,
 or it expires.
 A complete read with unchanged facts preserves the offer and the evidence of a
 running attempt. Each issue starts with one attempt. Replacing an unclaimed
-offer preserves that budget.
+offer preserves that budget. An attempt that failed, was refused or was stopped
+has spent it, and so has one that a restart of the dispatcher ended. `jig hub
+work retry` grants one more; release a stop or a hold first.
 
 The claim of an offer holds the issue and one new branch in its repository,
 `jig/issue-<number>-<attempt>`. The Hub reserves a push or a pull request of the
@@ -390,17 +392,33 @@ offered commit, freezes the issue in a snapshot, starts the installed
 [harness](../README.md#the-standalone-harness) on one order, and renews the
 lease each minute while the order runs. When the Hub says stop, when the lease
 cannot be renewed in time, or when the dispatcher is asked to end, it cancels
-the order, waits until nothing of it runs, and gives the lease back.
+the order, waits until nothing of it runs, and gives the lease back. What the
+agent proposed then goes through [the publisher](#publish-what-an-attempt-made)
+to one draft pull request, and the host takes the next offer.
 
-The installed dispatcher still needs its launch ledger and publisher
-connected. Enable managed runs only with a harness that isolates the agent's
-filesystem and network. Give the agent a credential-free home and allow
-network access only to its model endpoint. Keep the service user's forge and
-tracker credentials outside the agent's filesystem. The rest of this section
-describes the joined installation.
+This runs on Linux with systemd. Set a host up in this order:
 
-This runs on Linux. Describe the host in a file, with every program by its
-absolute path:
+1. Install `bwrap` (Debian and Ubuntu: `bubblewrap`), `git` and `gh`, and the
+   [harness](../README.md#the-standalone-harness) with its tools. The harness
+   runs the agent in an isolation without your files, your sign-ins and the
+   network, and refuses managed work without it.
+2. Sign `gh` in as the user who runs the dispatcher. It reads the issues and
+   needs no write access. The agent never sees this sign-in.
+3. [Enroll the host](#enroll-a-host).
+4. Clone each repository for the dispatcher alone, with its `origin` on the
+   forge the harness was installed with. The agent has no network, so install
+   the dependencies there first, as files of their own: a tracked file that is
+   hard-linked elsewhere is refused.
+5. Write the three files below, then start the unit.
+
+| File | What it holds |
+| --- | --- |
+| The host's configuration, where you like | Programs, clones and how an agent runs, as shown next. |
+| `publisher.json` in the dispatcher's directory | Where the work may go and with which token: [the publisher's settings](#publish-what-an-attempt-made). The dispatcher does not start without it. |
+| `agent.env` in the dispatcher's directory, `chmod 600` | One line, `CLAUDE_CODE_OAUTH_TOKEN=<token>`, with a token from `claude setup-token`. The dispatcher gives it to the harness and to no other program. |
+
+The dispatcher's directory is `~/.jig/dispatcher`, unless the configuration
+names another one as `state`. Name every program by its absolute path:
 
 ```json
 {
@@ -425,9 +443,7 @@ absolute path:
 The program path and the two digests are in the harness's installation record,
 `~/.jig/harness/installation.json`. Each repository
 names a clone that nobody else works in, whose `origin` is the repository on
-its forge. `state` names another directory than `~/.jig/dispatcher`, and must
-be the one the host was enrolled with. The dispatcher reads the issue using
-the service user's `gh` sign-in, which only needs read access.
+its forge. `state` must be the directory the host was enrolled with.
 
 The dispatcher and everything it starts run in one systemd user unit:
 
@@ -443,7 +459,7 @@ systemctl --user enable --now jig-dispatcher
 | `unit` | Prints the unit. |
 | `pause` | Claims nothing more, also after a restart. An attempt that runs goes on. |
 | `resume` | Claims again. |
-| `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal. |
+| `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal: `journalctl --user -u jig-dispatcher`. |
 
 The unit is the last guard against an agent that cannot be stopped. `systemctl
 --user stop` asks the dispatcher to end its attempt in order, and after that,
@@ -453,14 +469,18 @@ killed or stops because it could not account for a process, and only then does
 systemd start it again. Without that guard `run` refuses to start.
 
 Each step is on disk before it is taken, so a new dispatcher knows what the
-last one may have done. It never continues an attempt: it ends what is left,
-gives the lease back, and the Hub decides on a new attempt. A dispatcher that
-the Hub fenced, because `restart` was run or another machine took its identity,
+last one may have done. It never continues an attempt: it ends what is left
+and gives the lease back. The attempt is spent. This also
+ends a proposal that waits for approval, so restart the dispatcher when
+`proposals` prints nothing and the journal shows no `waiting` after the last
+`released`. What an agent proposed is never deleted before it is published: the
+patch and the text stay in `unpublished/<lease>` in the dispatcher's directory,
+however the attempt ended. Delete them yourself. A dispatcher that the Hub fenced, because `restart` was run or another machine took its identity,
 ends with exit code 3 and is not started again by itself.
 
 A host refuses an offer, and logs why, when the installed harness is not the
 one the file names or does not verify for managed work, when the repository has
-no clone here, or when the work is not a pickup or needs context bundles or
+no clone here or is not in the publisher's settings, or when the work is not a pickup or needs context bundles or
 connectors.
 
 ## Publish what an attempt made
@@ -476,11 +496,13 @@ is not used.
 
 The publisher never pushes to another repository, to the default branch or to
 a branch that exists, and it never forces a push. Each of its two steps is
-recorded before it starts. After a crash it looks for a step that may have
-happened, and does not repeat one. If it cannot find it, a person decides.
+recorded before it starts. It looks for a step that may have happened, and does
+not repeat one. If it cannot find it,
+[a person decides](#decide-an-effect-that-nothing-settles), and after "not
+applied" the approved proposal is sent once more.
 
-The publisher awaits integration into the installed dispatcher. Its settings are one private file (`chmod 600`),
-`publisher.json` in the dispatcher's directory:
+The publisher is part of the installed dispatcher. Its settings are one private
+file (`chmod 600`), `publisher.json` in the dispatcher's directory:
 
 ```json
 {
@@ -501,8 +523,19 @@ the new code, so look at the changed files first:
 
 | On the host | What it does |
 | --- | --- |
-| `proposals` | Lists what waits: repository, branches, title, text, changed files, and a command that shows the commit. |
+| `proposals` | Lists what waits: repository, branches, title, text, changed files, a command that shows the commit, and under `waiting` what it waits for, why and since when. |
 | `approve <id>` | Approves exactly that commit and text. |
+
+Both take the dispatcher's directory as `--state` when it is not the default.
+While an attempt waits, the host keeps its lease and takes no other offer:
+
+| It waits for | Until |
+| --- | --- |
+| `approval` | You run `approve`, or stop the work. |
+| `release` | Someone releases the hold on the work. |
+| `hub`, `forge` | The Hub or GitHub answers again. A token that GitHub refuses, or that the host cannot read, shows here too. The pauses between two tries grow to five minutes. |
+| `decision` | The owner settles a push or a pull request that may have happened. |
+| `evidence` | The Hub has read a new delivery about the issue. After two minutes the attempt ends as `refused`. |
 
 The host reports the proposal, the tokens used and the end of the attempt to
 the Hub with `work.result`. The Hub gives a repeated report the answer it gave
@@ -581,10 +614,19 @@ jig hub work show issue:github.com:1001:12
 ```
 
 `work.list` gives one page of the open work and of everything with an open
-attempt, newest change first: 50 rows, or `--limit` up to 200. `hasMore` and
-`totalEstimate` say what the page leaves out. The only filter is the
-repository. The Hub refuses another filter, an order or a page cursor rather
-than ignore it.
+attempt, newest change first: 50 rows, or `--limit` up to 200. `totalEstimate`
+counts every match, and `nextCursor` asks for the page after this one. A cursor
+serves only the same question by the same viewer under the same grant.
+
+A dashboard, a script or an MCP client can also send each `filter` field and up
+to four `sort` terms of the contract. The values of one field are alternatives,
+and each further field narrows the list. The Hub judges the rows as the viewer
+reads them: a host the viewer may not see matches nothing, and a fact that the
+source never stated sorts last. `query` finds part of a title or an issue key,
+or, for a number such as `42` or `app#42`, that pull request or issue.
+`includeRecentlyDone` adds what closed at its source in the last 14 days. With
+more than 2,000 open items, the Hub answers a filter or an order with
+`hub-busy`.
 
 | Work ID | Names |
 | --- | --- |
@@ -594,15 +636,19 @@ than ignore it.
 | `state` | The work |
 | --- | --- |
 | `queued` | Has a pending offer that has not expired. The Hub still checks the host and the evidence when the offer is claimed. |
-| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`. |
+| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`. With `stopped` or `hold` in `blockerKinds`, the attempt was asked to end and its host has not confirmed it. |
 | `checking` | Has an attempt without a result whose lease has ended. |
-| `waiting` | Is on hold, has no open offer, or waits after its last attempt. |
+| `waiting` | Is on hold, has no open offer, or waits after its last attempt. With `human-decision` in `blockerKinds`, the result of a live attempt waits for the approval of the host's owner. |
 | `blocked` | Has no attempts left. |
-| `stopped` | Was stopped, also while an attempt is still open. |
+| `stopped` | Was stopped, and no attempt has a live lease. |
 | `merged`, `closed` | Ended at its source. |
 
-`reason` says why in a sentence or two. The host of an attempt, when its lease
-ends and how it ended show only to a viewer whose scope has
+`reason` says why in a sentence or two. Where a result waits for approval, it
+gives the command that publishes it. `url` opens the item on GitHub, and once an
+attempt has opened a pull request, the issue and the pull request link to each
+other with `linkSource` `dispatcher`. The host of an attempt, when its lease
+ends, how far its result has come, the pull request it opened and how it ended
+show only to a viewer whose scope has
 `"fleetScope": "all"` and the capability `health.read` or `fleet.read`, and only
 while the host is enrolled.
 A fact the source never stated is left out of the row. A history that was not
@@ -1220,8 +1266,8 @@ systemd service proves it when no other process is left in the service. That
 counts only for a Claude model, because the harness isolates its agent, which
 then cannot leave the service. Any other launch, and one that was started
 outside a systemd service, stays held until the host's machine has restarted.
-The dispatcher then settles the launch by itself, and the issue goes on in a
-new attempt. The Hub accepts a runtime fence only from a later incarnation of
+The dispatcher then settles the launch by itself, and the launch holds its
+issue no longer. The Hub accepts a runtime fence only from a later incarnation of
 the host than the one that launched, and only if the fence names both
 incarnations and its runtime handle contains the launch's invocation id.
 
@@ -1420,9 +1466,12 @@ pending offers. A hold with `holdUntilAtMs` stops blocking once the Hub clock
 reaches that time, and `request.show` then answers `expired`. A stop blocks
 the whole work until a person releases it, whether its scope is an attempt, a
 drive or a stage. It does not yet follow the work to a replacement work ID, so
-an offer under another ID is not blocked. Nor does it interrupt work that is
-already running: the Hub does not send hosts the `work.stopped` signal yet. A
-release clears the holds and stops recorded for that work.
+an offer under another ID is not blocked. The host hears of either when it
+renews the lease of a running attempt, once a minute: the Hub does not send the
+`work.stopped` signal yet. A stop then ends the agent or the waiting
+publication. A hold keeps the lease: the agent finishes, and the publisher
+waits and goes on after the release. A release clears the holds and stops
+recorded for that work.
 A wider control, such as an administrator's stop on the work's target, stays
 in force.
 A retry spends one unit of the budget that claims also spend, so a retry that
@@ -1462,7 +1511,7 @@ Slack actions (`OP-EXT-02`, `chat.slack.action`) are built as separate paths:
   or the named bridge decision port under ADR-0022). The recorded request names
   the linked principal as its actor, and its retry key names the workspace and
   the interaction. The private reply states the limits a viewer command states:
-  a hold or stop does not interrupt running work. The links and the interaction
+  a stop ends running work within about a minute, and a hold lets it finish. The links and the interaction
   journal are not in the recovery log yet. Live directory grants,
   source-raised notices, owner-duty notice routing (`OP-HOST-10`), and program
   mounting plug into these ports as their upstream waves land.

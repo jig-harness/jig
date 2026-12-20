@@ -11,7 +11,7 @@ const SKILLS: Readonly<Record<string, () => Promise<Scripts>>> = {
     (await import("./change-areas/scripts.ts")).SCRIPTS,
   changelog: async () => (await import("./changelog/scripts.ts")).SCRIPTS,
   "do-item": async () => (await import("./do-item/lib/table.ts")).DO_ITEM,
-  "drive-pr": async () => (await import("./drive-pr/scripts.ts")).SCRIPTS,
+  "drive-pr": async () => (await import("./drive-pr/lib/table.ts")).DRIVE_PR,
   "fix-ci": async () => (await import("./fix-ci/scripts.ts")).SCRIPTS,
   followup: async () => (await import("./followup/lib/table.ts")).FOLLOWUP,
   reflect: async () => (await import("./reflect/scripts.ts")).SCRIPTS,
@@ -25,6 +25,23 @@ const SKILLS: Readonly<Record<string, () => Promise<Scripts>>> = {
   }),
   "review-reflections": async () =>
     (await import("./review-reflections/scripts.ts")).SCRIPTS,
+  "accept-epic": async () => (await import("./accept-epic/scripts.ts")).SCRIPTS,
+  adr: async () => (await import("./adr/scripts.ts")).SCRIPTS,
+  audit: async () => (await import("./audit/scripts.ts")).SCRIPTS,
+  "code-stats": async () => (await import("./code-stats/scripts.ts")).SCRIPTS,
+  decide: async () => (await import("./decide/scripts.ts")).SCRIPTS,
+  descar: async () => (await import("./descar/scripts.ts")).SCRIPTS,
+  "design-brief-builder": async () =>
+    (await import("./design-brief-builder/scripts.ts")).SCRIPTS,
+  docs: async () => (await import("./docs/scripts.ts")).SCRIPTS,
+  explain: async () => (await import("./explain/scripts.ts")).SCRIPTS,
+  "file-issue": async () => (await import("./file-issue/scripts.ts")).SCRIPTS,
+  jig: async () => (await import("./jig/scripts.ts")).SCRIPTS,
+  orchestrate: async () => (await import("./orchestrate/scripts.ts")).SCRIPTS,
+  "plan-epic": async () => (await import("./plan-epic/scripts.ts")).SCRIPTS,
+  priorities: async () => (await import("./priorities/scripts.ts")).SCRIPTS,
+  "red-team": async () => (await import("./red-team/scripts.ts")).SCRIPTS,
+  "work-batch": async () => (await import("./work-batch/scripts.ts")).SCRIPTS,
 };
 
 export const USAGE =

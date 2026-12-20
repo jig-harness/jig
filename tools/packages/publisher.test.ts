@@ -117,6 +117,7 @@ test("an attempt becomes one branch and one draft pull request", async () => {
     },
     { resultKind: "terminal", outcome: "completed" },
   ]);
+  expect(host.reports[0]).not.toHaveProperty("approvalId");
 
   // Asked again, after this program or the next one ended.
   expect(await host.start(trusting).publish(request)).toEqual(published);
@@ -156,6 +157,23 @@ test("by default nothing is pushed until the owner approves exactly this", async
   expect(await host.start().publish(request)).toEqual(published);
   expect(host.forge.pulls).toHaveLength(1);
   expect(host.cli("proposals").stdout).toBe("");
+  // The hub can name what `approve` takes.
+  expect(host.reports[0]).toMatchObject({ approvalId: shown?.id });
+});
+
+test("an owner who turns the approval off frees a proposal that waits for it", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  host.onWait(() => host.stop.abort());
+  expect(await host.start().publish(request)).toBeUndefined();
+  const { signal } = new AbortController();
+  expect(await host.start(trusting).publish({ ...request, signal })).toEqual(
+    published,
+  );
+  // The hub takes one key for one report only.
+  const [asked, unasked] = host.reports;
+  expect(asked?.idempotencyKey).not.toBe(unasked?.idempotencyKey);
+  expect(unasked).not.toHaveProperty("approvalId");
 });
 
 test("an approval of other content approves nothing", async () => {
@@ -254,11 +272,17 @@ test.each([
     host.effects[when] = kind;
     await expect(host.start(trusting).publish(request)).rejects.toThrow(Killed);
     host.effects[when] = undefined;
-    const ended = await host.start(trusting).publish(request);
     // Handed over and never seen: only a person can know that it is not coming.
-    if (when === "killBefore") expect(ended).toMatchObject({ state: "person" });
-    else expect(ended).toEqual(published);
-    expect(host.forge.pulls).toHaveLength(when === "killAfter" ? 1 : 0);
+    let asked = 0;
+    host.onWait(() => {
+      const { waiting } = JSON.parse(host.cli("proposals").stdout);
+      if (waiting?.for !== "decision") return;
+      asked += 1;
+      if (asked === 9) host.effects.decideAbsent(kind);
+    });
+    expect(await host.start(trusting).publish(request)).toEqual(published);
+    expect(asked > 0).toBe(when === "killBefore");
+    expect(host.forge.pulls).toHaveLength(1);
     expect(new Set(host.effects.handOvers).size).toBe(
       host.effects.handOvers.length,
     );
@@ -339,6 +363,17 @@ test("a branch that exists is never moved", async () => {
   expect(host.forge.pulls).toEqual([]);
 });
 
+test("a push that git sent twice, because its answer was lost, counts once", async () => {
+  await using host = publisherScratch();
+  host.receivesTwice();
+  expect(
+    await host
+      .start(trusting)
+      .publish(host.request(host.propose(host.patch()))),
+  ).toEqual(published);
+  expect(host.effects.handOvers).toEqual(["git.push", "forge.write"]);
+});
+
 test("GitHub's refusal of the pull request goes to a person", async () => {
   await using host = publisherScratch();
   host.forge.failing.push(422);
@@ -394,19 +429,6 @@ const cases: Case[] = [
       remote.git("fetch", "--quiet", "origin");
       return { claim: { baseSha } };
     },
-  ],
-  [
-    "a token others can read",
-    "person",
-    (host) => {
-      host.openToken();
-      return {};
-    },
-  ],
-  [
-    "a token that is gone",
-    "person",
-    ({ root }) => ({ settings: { tokenFile: join(root, "gone") } }),
   ],
   [
     "a proposal of another attempt",
@@ -490,6 +512,92 @@ test("a passing refusal is asked again, and changed evidence ends with a person"
     reason: "The issue changed while the attempt worked on it",
   });
   nothingPublished(changed);
+});
+
+test("an effect that the hub never heard of is asked for again", async () => {
+  await using host = publisherScratch();
+  host.effects.unheard.push("reserving", "never-consumed");
+  host.effects.refusals.push("never-reserved", "never-handed-over");
+  host.onWait(() => expect(waitsFor(host)).toMatchObject({ for: "hub" }));
+  expect(
+    await host
+      .start(trusting)
+      .publish(host.request(host.propose(host.patch()))),
+  ).toEqual(published);
+  expect(host.effects.handOvers).toEqual(["git.push", "forge.write"]);
+});
+
+/** What the owner's command says a proposal waits for. */
+const waitsFor = (host: PublisherScratch) =>
+  JSON.parse(host.cli("proposals").stdout || "{}").waiting;
+
+test("a held attempt waits as long as it takes, also between push and pull request", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  const pushes = () => host.effects.handOvers.length;
+  let holds = 0;
+  host.blockedBy(() => {
+    // Held before the push, and again once the branch is there.
+    const isHeld = holds < (pushes() === 0 ? 60 : 120);
+    if (isHeld) holds += 1;
+    return isHeld ? "hold" : undefined;
+  });
+  host.onWait((count) => {
+    if (count === 30 || count === 90)
+      expect(waitsFor(host)).toMatchObject({ for: "release" });
+    expect(pushes()).toBe(holds <= 60 ? 0 : 1);
+  });
+  expect(await host.start(trusting).publish(request)).toEqual(published);
+  expect(holds).toBe(120);
+  expect(host.effects.handOvers).toEqual(["git.push", "forge.write"]);
+});
+
+test.each([401, 403, 404, 503])(
+  "a forge that answers %d is asked again, and nothing was handed over meanwhile",
+  async (status) => {
+    await using host = publisherScratch();
+    const request = host.request(host.propose(host.patch()));
+    host.forge.unread.push(...Array(12).fill(status));
+    const times: number[] = [];
+    host.onWait((_count, nowMs) => {
+      expect(host.effects.handOvers).toEqual(["git.push"]);
+      expect(waitsFor(host)).toMatchObject({
+        for: "forge",
+        reason: expect.stringContaining(String(status)),
+      });
+      times.push(nowMs);
+    });
+    expect(await host.start(trusting).publish(request)).toEqual(published);
+    const pauses = times.slice(1).map((ms, at) => ms - (times[at] ?? 0));
+    expect(pauses.slice(0, 3)).toEqual([10_000, 20_000, 40_000]);
+    expect(pauses.at(-1)).toBe(300_000);
+  },
+);
+
+test("a token that cannot be used is waited for until its owner mends it", async () => {
+  await using host = publisherScratch();
+  host.openToken();
+  host.onWait((count) => {
+    nothingPublished(host);
+    if (count === 3) host.closeToken();
+  });
+  expect(
+    await host
+      .start(trusting)
+      .publish(host.request(host.propose(host.patch()))),
+  ).toEqual(published);
+});
+
+test("an attempt that ended for its host leaves no proposal to approve", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  host.onWait(() => host.stop.abort());
+  const publisher = host.start();
+  expect(await publisher.publish(request)).toBeUndefined();
+  const { id } = JSON.parse(host.cli("proposals").stdout);
+  publisher.over(request.claim);
+  expect(host.cli("proposals").stdout).toBe("");
+  expect(host.cli("approve", id).stderr).toStartWith("not-found:");
 });
 
 test("the token goes to the remote alone, and to no address it redirects to", async () => {

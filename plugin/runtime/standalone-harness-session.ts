@@ -145,10 +145,10 @@ interface End {
 }
 
 /**
- * One `jig stdio` session that sends `frame` and collects the answer. Its
- * standard input stays open until a whole line has come back, then closes,
- * which ends the session. Past the deadline or the frame limit the session
- * is killed. Its diagnostics go straight to the launcher's standard error.
+ * One `jig stdio` session that sends only `frame` and collects the answer.
+ * Close input with the request so the harness can exit after replying
+ * without waiting for the launcher to be scheduled again. Past the deadline
+ * or the frame limit the session is killed.
  */
 function exchange(
   binary: string,
@@ -191,11 +191,10 @@ function exchange(
         return;
       }
       chunks.push(chunk);
-      if (chunk.includes(NEWLINE)) child.stdin.end();
     });
     // A harness that ends before it reads closes the pipe; its exit says so.
     child.stdin.on("error", () => undefined);
-    child.stdin.write(frame);
+    child.stdin.end(frame);
   });
 }
 

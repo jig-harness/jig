@@ -3,10 +3,12 @@
 // A move group is a set of skills that move together, one group per move; the
 // groups are named in the table below. The plugin's shared code (`jig gc`,
 // `jig budget` included) imports nothing from a skill's tree, and a skill's
-// `scripts/` imports another group's files only through shared code. A file
-// that imports a module another group moves with ties the two groups
-// together. This check fails on both, on a skill the table lists twice, and
-// on a skill directory with a `scripts/` that the table does not name, so a
+// scripts import another group's files only through shared code. A skill's
+// scripts are `plugin/skills/<skill>/scripts/`, or
+// `packages/harness/src/skills/<skill>/` once the skill has moved into the
+// standalone harness. A file that imports a module another group moves with
+// ties the two groups together. This check fails on both, on a skill the table
+// lists twice, and on a skill with scripts that the table does not name, so a
 // new skill picks its group before it lands.
 //
 // A module used by several groups lives under `plugin/shared/`; a module used
@@ -22,7 +24,7 @@
 // `reap-state.ts` so): such a path is re-pointed with the skill that moves.
 //
 // Only the importing file's place decides: a skill's tests, outside its
-// `scripts/`, move with the skill and are not judged. Imports come from the
+// scripts, move with the skill and are not judged. Imports come from the
 // shared import graph (`import-graph.ts`).
 //
 // Exit 1 on a finding, 2 when it cannot check.
@@ -81,10 +83,10 @@ const DIRECTORY_GROUPS: ReadonlyArray<readonly [string, string]> = [
   ["packages/harness/src/skills/followup/", "do-item"],
 ];
 
-/** A skill's scripts: in the plugin, or in the harness once they have moved there. */
 const SKILL_SCRIPTS =
-  /^(?:plugin\/skills\/([^/]+)\/scripts|packages\/harness\/src\/skills\/([^/]+))\//;
-const SKILL_FILE = /^(?:plugin|packages\/harness\/src)\/skills\/([^/]+)\//;
+  /^(plugin\/skills\/([^/]+)\/scripts|packages\/harness\/src\/skills\/([^/]+))\//;
+const SKILL_FILE =
+  /^(plugin\/skills\/([^/]+)|packages\/harness\/src\/skills\/([^/]+))\//;
 
 const GROUP_OF_SKILL = new Map(
   Object.entries(SKILL_GROUPS).flatMap(([group, skills]) =>
@@ -97,15 +99,28 @@ function byCodeUnit(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** The skill whose `scripts/` holds `path`, or `null`. */
+/** A skill and the directory of its that a path is in. */
+interface SkillPlace {
+  skill: string;
+  directory: string;
+}
+
+function placeIn(pattern: RegExp, path: string): SkillPlace | null {
+  const [, directory, plugin, harness] = pattern.exec(path) ?? [];
+  const skill = plugin ?? harness;
+  return directory === undefined || skill === undefined
+    ? null
+    : { skill, directory };
+}
+
+/** The skill whose scripts hold `path`, or `null`. */
 function skillScriptsOf(path: string): string | null {
-  const match = SKILL_SCRIPTS.exec(path);
-  return match?.[1] ?? match?.[2] ?? null;
+  return placeIn(SKILL_SCRIPTS, path)?.skill ?? null;
 }
 
 /** The skill whose tree holds `path`, or `null`. */
 function skillOf(path: string): string | null {
-  return SKILL_FILE.exec(path)?.[1] ?? null;
+  return placeIn(SKILL_FILE, path)?.skill ?? null;
 }
 
 /** The move group of `skill`, or a group of its own when the table names none. */
@@ -115,7 +130,7 @@ function groupOfSkill(skill: string): string {
 
 /**
  * The place a file's imports are judged from: `shared` for plugin shared code,
- * a group name for a skill's `scripts/`, `gc`/`budget` code, or `null` for
+ * a group name for a skill's scripts, `gc`/`budget` code, or `null` for
  * every other file, which may import any skill's scripts.
  */
 export function placeOf(path: string): string | null {
@@ -134,7 +149,7 @@ function advice(from: string): { importer: string; remedy: string } {
     return {
       importer: "plugin shared code",
       remedy:
-        "move what shared code needs out of the skill's scripts/ into plugin/shared/, and import it from there",
+        "move what shared code needs out of the skill's scripts into plugin/shared/, and import it from there",
     };
   if (from === "gc")
     return {
@@ -145,7 +160,7 @@ function advice(from: string): { importer: string; remedy: string } {
   return {
     importer: `a ${from} script`,
     remedy:
-      "move the module into plugin/shared/ when several groups use it, or into the importing group's own scripts/ when only that group does",
+      "move the module into plugin/shared/ when several groups use it, or into the importing group's own scripts when only that group does",
   };
 }
 
@@ -181,20 +196,20 @@ export function judgeEdges(edges: readonly Edge[]): Finding[] {
   return [...findings.values()];
 }
 
-/** A finding for each skill with a `scripts/` directory the group table does not name. */
+/** A finding for each scripts directory of a skill the group table does not name. */
 export function unnamedSkills(paths: readonly string[]): Finding[] {
-  const skills = new Set<string>();
+  const skills = new Map<string, string>();
   for (const path of paths) {
-    const skill = skillScriptsOf(path);
-    if (skill !== null) skills.add(skill);
+    const place = placeIn(SKILL_SCRIPTS, path);
+    if (place !== null) skills.set(place.directory, place.skill);
   }
   return [...skills]
-    .filter((skill) => !GROUP_OF_SKILL.has(skill))
-    .sort(byCodeUnit)
-    .map((skill) => ({
+    .filter(([, skill]) => !GROUP_OF_SKILL.has(skill))
+    .sort(([a], [b]) => byCodeUnit(a, b))
+    .map(([directory, skill]) => ({
       rule: GROUP_RULE,
-      file: `plugin/skills/${skill}/scripts`,
-      problem: `the ${skill} skill has a scripts/ directory that no move group names`,
+      file: directory,
+      problem: `the ${skill} skill has scripts that no move group names`,
       remedy: "add the skill to SKILL_GROUPS in scripts/check-skill-groups.ts",
     }));
 }

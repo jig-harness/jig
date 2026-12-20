@@ -144,14 +144,16 @@ run under `bun test`, which can read any file at run time; only the imports
 are checked, not what a test reads by path.
 
 `bundledSources` is the one declared exception to "only its own directory": a
-list of repository folders (the harness lists `plugin/shared`, the plugin's
-manifest and the scripts of three skills) whose code the package bundles from its single
-source, where the skills load it too. A listed folder must exist, lie outside
+list of repository folders (the harness lists `plugin/shared`, whose code the
+skills load too, and the folders of the plugin's manifest, the audit's criteria
+and the review personas)
+that the package bundles from their single source. A listed folder must exist, lie outside
 `packages/`, and have a glob in `packages/turbo.json`'s `globalDependencies`,
 which the cache policy check requires. The input digest, the typecheck and the
 replay hold those folders, and a change under one selects the package's
 evidence. A package that does not list a folder may not read it. Nothing in
-`plugin/` may name or import `packages/`.
+`plugin/` may import `packages/` or name it as a path; a link to a file on
+GitHub is no path.
 
 ## What the check does not cover
 
@@ -189,7 +191,7 @@ release.
 ## The install test
 
 `artifact-check.ts` holds a built artifact to an explicit file list of regular files
-and no directories. The app adds `relay.html`, `relay.js` and `styles.css` to
+and no directories. The app adds `favicon.svg`, `relay.html`, `relay.js` and `styles.css` to
 the usual `main.js` and `package.json`. The check rejects a manifest with
 scripts or dependencies, a build or proof tool, a `node_modules` directory, an
 import of any module not on a short

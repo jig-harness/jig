@@ -1,10 +1,13 @@
 // Scope: the owner's commands for the publisher: see what waits to be pushed,
 // and approve one proposal. Results go to standard output as one JSON line
 // each, and a refusal goes to standard error as `code: reason`.
-import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { defaultStateDirectory } from "../enrollment/state.ts";
-import { openPublications, repositoryDirectory } from "./publications.ts";
+import {
+  openPublications,
+  publisherDirectory,
+  repositoryDirectory,
+} from "./publications.ts";
 
 const COMMANDS = ["proposals", "approve"] as const;
 type Command = (typeof COMMANDS)[number];
@@ -22,9 +25,6 @@ class Refused extends Error {
 }
 
 const invalid = (what: string) => new Refused("invalid-arguments", what);
-
-/** Where a dispatcher with this state directory keeps its publications. */
-const publisherDirectory = (state: string) => join(state, "publisher");
 
 function readArguments(args: string[]) {
   try {
@@ -47,6 +47,7 @@ function perform(command: Command, args: string[]): object[] {
     return waiting.map(({ publication, prepared }) => ({
       ...prepared,
       approved: publication.approved(prepared.id),
+      waiting: publication.waitsFor(),
       inspect: `git --git-dir=${repositoryDirectory(directory, prepared.repo)} show ${prepared.commit}`,
     }));
   }

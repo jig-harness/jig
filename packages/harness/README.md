@@ -27,7 +27,8 @@ versioned result on one line for a single call, or a stream of records for
 
 Use `work hold`, `work release`, `work stop` and `work retry` for
 the managed controls formerly sent to a drive. A hold or stop blocks new
-work; it does not interrupt work that is already running. Use the Hub's Work, Inbox
+work. A stop also ends an agent that is already running, within about a minute.
+A hold lets it finish, and nothing is published until the hold is released. Use the Hub's Work, Inbox
 and thread reads to check its current state. Answer a parked question at
 its forge or tracker using the decision the source records. See the
 [workflow mapping](../../design/hub-protocol/catalog.md#complete-surviving-dispatcher-action-parity-mapping).

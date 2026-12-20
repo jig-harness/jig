@@ -179,6 +179,8 @@ interface SourceState {
   registry?: () => Promise<Response | undefined>;
   /** What the issue is at its source now, where that is not the sample. */
   issue: Record<string, unknown>;
+  /** The head of the default branch, where that is not the sample's. */
+  base?: string;
 }
 
 /** What each source query answers while a source works. */
@@ -191,9 +193,9 @@ const ANSWERS: Readonly<
       pullRequests: { nodes: [{ number: 7 }], pageInfo: noMore },
     }),
   JigIssue: ({ issue }) => repositoryAnswer({ issue: issueData(issue) }),
-  JigBase: () =>
+  JigBase: ({ base = pullData().baseRefOid }) =>
     repositoryAnswer({
-      defaultBranchRef: { target: { oid: pullData().baseRefOid } },
+      defaultBranchRef: { target: { oid: base } },
     }),
   JigOpenIssues: ({ issue }) =>
     repositoryAnswer({

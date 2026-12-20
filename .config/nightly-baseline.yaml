@@ -39,7 +39,7 @@ groups:
     issue: "#816"
     reason: "policy-base.ts exports no base commit on macOS, so the drive cannot read its ceiling there."
     tests:
-      plugin/skills/drive-pr/__tests__/policy-base.test.ts:
+      tools/drive-pr/__tests__/policy-base.test.ts:
         - "policy-base.ts > bounds a stacked base by the integration branch's policy"
         - "policy-base.ts > bounds a stacked base even when the pull request names that base as the integration branch"
         - "policy-base.ts > exports the base branch's commit, and the drive reads its ceiling there"
@@ -49,13 +49,13 @@ groups:
     issue: "#819"
     reason: "The drive-pr suite fails on Windows: attach exits 2 where 0 is expected, messages spell paths with backslashes or short temporary names, driver-presence and lock cases, and loop-control cases that time out."
     tests:
-      plugin/skills/drive-pr/__tests__/attach-place-env.test.ts:
+      tools/drive-pr/__tests__/attach-place-env.test.ts:
         - "destinationEnv > in another tree, keeps a drive's variables that name the destination"
         - "destinationEnv > keeps a drive's variables that name the same tree"
-      plugin/skills/drive-pr/__tests__/attach-pr-pass.test.ts:
+      tools/drive-pr/__tests__/attach-pr-pass.test.ts:
         - "attach-pr.ts in a pass of the drive that holds the tree > --place refuses a qualified reference to the drive's own PR"
         - "attach-pr.ts in a pass of the drive that holds the tree > attaches, as its driver's attach does"
-      plugin/skills/drive-pr/__tests__/attach-pr-place.test.ts:
+      tools/drive-pr/__tests__/attach-pr-place.test.ts:
         - "attach-pr.ts --place > creates a tree from the primary checkout under the clone's roots, not this session's overlay"
         - "attach-pr.ts --place > creates another repository's tree under that clone's roots, not this session's overlay"
         - "attach-pr.ts --place > from another working tree drives from that tree"
@@ -64,7 +64,7 @@ groups:
         - "attach-pr.ts --place > refuses a mapped clone of another repository, or on another host"
         - "attach-pr.ts --place > reuses a tree it created when the attach there did not finish"
         - "attach-pr.ts --place > with DRIVE_PR_ATTACH=off places the tree as it stands"
-      plugin/skills/drive-pr/__tests__/attach-pr.test.ts:
+      tools/drive-pr/__tests__/attach-pr.test.ts:
         - "a detached tree's record > answers the PR when there is no branch to ask gh about"
         - "a detached tree's record > gives way to the branch once no other tree holds it"
         - "a detached tree's record > is removed when the tree is attached by name"
@@ -91,7 +91,7 @@ groups:
         - "attach-pr.ts refuses > to move the clone's primary checkout off its branch"
         - "attach-pr.ts refuses > when the tree holding the branch has commits the PR's head lacks"
         - "attach-pr.ts refuses > when the tree holding the branch has uncommitted changes"
-      plugin/skills/drive-pr/__tests__/ci-hold-doctor.test.ts:
+      tools/drive-pr/__tests__/ci-hold-doctor.test.ts:
         - "CI hold doctor evidence gathering > names the evidence cause for {\"branchReason\":\"checked out on 'other', not this PR's head branch 'feature'\"}"
         - "CI hold doctor evidence gathering > names the evidence cause for {\"gitFailure\":\"HEAD\"}"
         - "CI hold doctor evidence gathering > names the evidence cause for {\"gitFailure\":\"status\"}"
@@ -102,55 +102,55 @@ groups:
         - "CI hold doctor evidence gathering > passes installed sibling helper paths to the review evaluator"
         - "CI hold doctor evidence gathering > reconciles a running forge ledger with a stopped local identity and offers direct release"
         - "CI hold doctor evidence gathering > uses a released driver record after normal lease cleanup"
-      plugin/skills/drive-pr/__tests__/ci-hold-listing.test.ts:
+      tools/drive-pr/__tests__/ci-hold-listing.test.ts:
         - "plain listing [\"--json\"] does not query the forge for a live held drive"
         - "plain listing [] does not query the forge for a live held drive"
-      plugin/skills/drive-pr/__tests__/ci-hold-recovery-witness.test.ts:
+      tools/drive-pr/__tests__/ci-hold-recovery-witness.test.ts:
         - "keeps a termination witness after ledger settlement until the CI hold is released"
         - "retains a termination witness for unreadable saved state \"{\""
         - "retains a termination witness for unreadable saved state {\"pr\":123,\"rounds\":0,\"lastCountedHead\":\"\",\"attempts\":0,\"attemptsHead\":\"\",\"lastReflectedRound\":0,\"lastReflectedAttempts\":0,\"verifiedSha\":\"\",\"phase\":\"\",\"readyMarkedRound\":0,\"ciHold\":\"held\",\"parked\":[],\"held\":[],\"lastEscalatedRound\":0,\"lastEscalatedInvariant\":\"\",\"roundPaths\":[],\"lastProgressAt\":\"\",\"quotaPark\":null,\"drivenBranch\":null}"
         - "retains a termination witness for unreadable saved state {}"
-      plugin/skills/drive-pr/__tests__/claim-host.test.ts:
+      tools/drive-pr/__tests__/claim-host.test.ts:
         - "a driver lock's host > judges a lock taken under this host's earlier name by its pid"
         - "a driver lock's host > leaves a lock from another host id unanswerable, even under this host's name"
         - "a driver lock's host > records this machine's host id beside its name and platform, and reads it back"
-      plugin/skills/drive-pr/__tests__/drive-pr-drive-converged.test.ts:
+      tools/drive-pr/__tests__/drive-pr-drive-converged.test.ts:
         - "drive.ts loop control > the converged clean-tree check refuses on a git TIMEOUT rather than hanging"
-      plugin/skills/drive-pr/__tests__/drive-pr-drive-lock.test.ts:
+      tools/drive-pr/__tests__/drive-pr-drive-lock.test.ts:
         - "drive.ts loop control > single-instance lock > a LIVE pid that stopped refreshing is a recycled pid, not a driver"
         - "drive.ts loop control > single-instance lock > a lock whose holder is DEAD is recovered at once, without a wall-clock guess"
         - "drive.ts loop control > single-instance lock > recovers a stale lock and leaves nothing behind"
         - "drive.ts loop control > single-instance lock > refreshes a FILE-BACKED account identity after a CI-repair pass too, not only after an ordinary one"
         - "drive.ts loop control > single-instance lock > retries every held lock independently, not just the first one to reach `fresh`"
-      plugin/skills/drive-pr/__tests__/drive-pr-drive-pickup-guards.test.ts:
+      tools/drive-pr/__tests__/drive-pr-drive-pickup-guards.test.ts:
         - "drive.ts --take-over admits and refuses by the holder > admits a dead holder whose tree is clean, recording it DEAD"
         - "drive.ts --take-over admits and refuses by the holder > admits a dead holder whose tree no longer exists, saying what it lost"
         - "drive.ts --take-over admits and refuses by the holder > carries a stamped hold over and re-holds the unstamped one unconfirmed, posting nothing"
         - "drive.ts --take-over admits and refuses by the holder > names the verdict and prints the --take-over command when a plain arm meets a WEDGED holder"
         - "drive.ts --take-over admits and refuses by the holder > refuses a holder with stale progress while its pass is running"
         - "drive.ts --take-over admits and refuses by the holder > refuses a stale lock whose process is still alive"
-      plugin/skills/drive-pr/__tests__/drive-pr-drive-pickup.test.ts:
+      tools/drive-pr/__tests__/drive-pr-drive-pickup.test.ts:
         - "drive.ts --take-over > refuses a dead holder on this machine while its tree holds leftovers"
         - "drive.ts --take-over > stops a WEDGED holder, records the takeover, reconciles, and reopens an unlanded hold"
         - "drive.ts re-arms a quota-parked drive only from another account > never reads a token fingerprint as the account on either side"
-      plugin/skills/drive-pr/__tests__/drive-pr-drive-rounds.test.ts:
+      tools/drive-pr/__tests__/drive-pr-drive-rounds.test.ts:
         - "drive.ts loop control > carries the round budget across process restarts"
         - "drive.ts loop control > kills a pass that outlives --pass-timeout and exits PASS_DEADLINE"
         - "drive.ts loop control > mailbox round control > resumes a paused drive, then accepts a stop after its active pass finishes"
-      plugin/skills/drive-pr/__tests__/drive-pr-findings-session-tokens.test.ts:
+      tools/drive-pr/__tests__/drive-pr-findings-session-tokens.test.ts:
         - "assert-post-allowed.ts (the external-mutation fence) > $DRIVE_PR_STATE_DIR_IDENTITY — the driver-established baseline > fails CLOSED when the database was deleted and created again BEFORE the pass started"
-      plugin/skills/drive-pr/__tests__/drive-pr-missing-tree.test.ts:
+      tools/drive-pr/__tests__/drive-pr-missing-tree.test.ts:
         - "a dead driver's removed or unreadable worktree > admits a missing recorded path and explains recovery from the remote head"
         - "a dead driver's removed or unreadable worktree > does not diagnose a living process with an old heartbeat and missing tree as DEAD"
         - "a dead driver's removed or unreadable worktree > refuses an existing registered worktree when git malformed fails"
         - "a dead driver's removed or unreadable worktree > refuses an existing registered worktree when git status fails"
         - "a dead driver's removed or unreadable worktree > refuses an existing registered worktree when git worktree fails"
-      plugin/skills/drive-pr/__tests__/drive-pr-status-skipped-head.test.ts:
+      tools/drive-pr/__tests__/drive-pr-status-skipped-head.test.ts:
         - "drive-status.ts over a head the reviewer skipped > converges when a base edit shifts a file's hunk when git quotes its name in the patch header"
-      plugin/skills/drive-pr/__tests__/drive-pr-takeover-binding.test.ts:
+      tools/drive-pr/__tests__/drive-pr-takeover-binding.test.ts:
         - "drive.ts --take-over reopening unverified holds > re-holds an unverified thread unconfirmed with no reply, and reopens a hold the takeover's own reconciliation replaced, on its current reply"
         - "drives.ts --stop --expect-started > refuses a holder of another acquisition with exit 3, and stops the one it names"
-      plugin/skills/drive-pr/__tests__/driver-observation.test.ts:
+      tools/drive-pr/__tests__/driver-observation.test.ts:
         - "durable driver observations > accepts an acquisition-bound lock with an omitted Windows creation time"
         - "durable driver observations > does not mistake a live or unidentifiable driver for a dead one"
         - "durable driver observations > does not release a successor installed while reconciliation holds the PR slot"
@@ -166,144 +166,144 @@ groups:
         - "durable driver observations > withholds recovery for an unreadable table or foreign process namespace"
         - "durable driver observations > withholds recovery for malformed retained records"
         - "durable driver observations > withholds recovery for pending or still-running registered work"
-      plugin/skills/drive-pr/__tests__/driver-presence.test.ts:
+      tools/drive-pr/__tests__/driver-presence.test.ts:
         - "driverPresence > knows nothing of a run this host's database does not record"
         - "driverPresence > reads a driver still holding its lock as present, and one with no observation as unknown"
         - "driverPresence > reads a released driver as gone once its pid no longer runs"
-      plugin/skills/drive-pr/__tests__/driver-stop-completion.test.ts:
+      tools/drive-pr/__tests__/driver-stop-completion.test.ts:
         - "an acknowledgement the driver cannot append keeps its locks=false"
         - "an acknowledgement the driver cannot append keeps its locks=true"
-      plugin/skills/drive-pr/__tests__/drives.test.ts:
+      tools/drive-pr/__tests__/drives.test.ts:
         - "gatherWorktreeLeftovers > a clean repo WITH a resolvable upstream and nothing ahead reports all-false leftovers"
         - "gatherWorktreeLeftovers > a local commit ahead of the pushed upstream is reported as unpushed"
         - "gatherWorktreeLeftovers > an uncommitted change is reported, unpushed and unconcludedOp untouched"
         - "gatherWorktreeLeftovers > an unconcluded MERGE_HEAD is named, independent of uncommitted/unpushed state"
         - "printHuman surfaces DEAD_WITH_LEFTOVERS on a stale row > a dead driver whose worktree still has an unconcluded merge prints the leftovers reason and recovery, not just \"the next drive recovers it\""
-      plugin/skills/drive-pr/__tests__/infra-recovery.test.ts:
+      tools/drive-pr/__tests__/infra-recovery.test.ts:
         - "moveHead > commits an empty commit when the branch is not behind its base, and pushes it"
         - "moveHead > hands a base merge to the next validated round, with no empty commit"
-      plugin/skills/drive-pr/__tests__/override-isolation.test.ts:
+      tools/drive-pr/__tests__/override-isolation.test.ts:
         - "the inherited mutation fence accepts its driver's database and refuses another"
-      plugin/skills/drive-pr/__tests__/pass-args-host.test.ts:
+      tools/drive-pr/__tests__/pass-args-host.test.ts:
         - "drive.pass_args on each side > a host that opted in, and a repository's empty list: the file is refused, naming the field"
         - "drive.pass_args on each side > a host that opted in, and a repository's own mode: the file is refused, naming the field"
         - "drive.pass_args on each side > a repository's null: the file is refused, naming the field"
         - "drive.pass_args on each side > no host setting, and a repository that asks for bypass: the file is refused, naming the field"
         - "drive.pass_args on each side > no host setting, and a repository's empty list: the file is refused, naming the field"
-      plugin/skills/drive-pr/__tests__/policy-base.test.ts:
+      tools/drive-pr/__tests__/policy-base.test.ts:
         - "policy-base.ts > bounds a stacked base by the integration branch's policy"
         - "policy-base.ts > bounds a stacked base even when the pull request names that base as the integration branch"
         - "policy-base.ts > exports the base branch's commit, and the drive reads its ceiling there"
         - "policy-base.ts > fails closed when the base cannot be fetched, rather than reading a stale ref"
         - "policy-base.ts > leaves the variable empty when the base is not in the clone, and the drive fails closed"
         - "policy-base.ts > takes the integration branch the default branch's configuration declares, not the remote default"
-      plugin/skills/drive-pr/__tests__/worktree-identity.test.ts:
+      tools/drive-pr/__tests__/worktree-identity.test.ts:
         - "a database's identity is stable, and a database created again has another"
   - platform: windows
     issue: "#819"
     reason: "A file's hook cannot remove a test's temporary directory on Windows while a child process still holds it open (EBUSY)."
     tests:
-      plugin/skills/drive-pr/__tests__/announce-ready.test.ts:
+      tools/drive-pr/__tests__/announce-ready.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/attach-pr-drive.test.ts:
+      tools/drive-pr/__tests__/attach-pr-drive.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/attach-pr-pass.test.ts:
+      tools/drive-pr/__tests__/attach-pr-pass.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/attach-pr-place.test.ts:
+      tools/drive-pr/__tests__/attach-pr-place.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/attach-pr.test.ts:
+      tools/drive-pr/__tests__/attach-pr.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/ci-hold-adopt.test.ts:
+      tools/drive-pr/__tests__/ci-hold-adopt.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/ci-hold-diagnosis.test.ts:
+      tools/drive-pr/__tests__/ci-hold-diagnosis.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/ci-policy.test.ts:
+      tools/drive-pr/__tests__/ci-policy.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-drive-converged.test.ts:
+      tools/drive-pr/__tests__/drive-pr-drive-converged.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-drive-entry.test.ts:
+      tools/drive-pr/__tests__/drive-pr-drive-entry.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-drive-ledger.test.ts:
+      tools/drive-pr/__tests__/drive-pr-drive-ledger.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-drive-lock-pass.test.ts:
+      tools/drive-pr/__tests__/drive-pr-drive-lock-pass.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-drive-lock.test.ts:
+      tools/drive-pr/__tests__/drive-pr-drive-lock.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-drive-pickup-guards.test.ts:
+      tools/drive-pr/__tests__/drive-pr-drive-pickup-guards.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-drive-pickup.test.ts:
+      tools/drive-pr/__tests__/drive-pr-drive-pickup.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-drive-ready.test.ts:
+      tools/drive-pr/__tests__/drive-pr-drive-ready.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-drive-rounds.test.ts:
+      tools/drive-pr/__tests__/drive-pr-drive-rounds.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-drive-signals.test.ts:
+      tools/drive-pr/__tests__/drive-pr-drive-signals.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-findings-finish-round-batch.test.ts:
+      tools/drive-pr/__tests__/drive-pr-findings-finish-round-batch.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-findings-finish-round-push.test.ts:
+      tools/drive-pr/__tests__/drive-pr-findings-finish-round-push.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-findings-finish-round-refusals.test.ts:
+      tools/drive-pr/__tests__/drive-pr-findings-finish-round-refusals.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-findings-finish-round-triage.test.ts:
+      tools/drive-pr/__tests__/drive-pr-findings-finish-round-triage.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-findings.test.ts:
+      tools/drive-pr/__tests__/drive-pr-findings.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-missing-tree.test.ts:
+      tools/drive-pr/__tests__/drive-pr-missing-tree.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-quota-wall-account.test.ts:
+      tools/drive-pr/__tests__/drive-pr-quota-wall-account.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-rearm-answers.test.ts:
+      tools/drive-pr/__tests__/drive-pr-rearm-answers.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-round.test.ts:
+      tools/drive-pr/__tests__/drive-pr-round.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-state-remote-mutation-lock.test.ts:
+      tools/drive-pr/__tests__/drive-pr-state-remote-mutation-lock.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-state-sessionless-trees.test.ts:
+      tools/drive-pr/__tests__/drive-pr-state-sessionless-trees.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-status-convergence-evidence.test.ts:
+      tools/drive-pr/__tests__/drive-pr-status-convergence-evidence.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-status-convergence-head.test.ts:
+      tools/drive-pr/__tests__/drive-pr-status-convergence-head.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-status-round-paths.test.ts:
+      tools/drive-pr/__tests__/drive-pr-status-round-paths.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-status-undispatched.test.ts:
+      tools/drive-pr/__tests__/drive-pr-status-undispatched.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-status.test.ts:
+      tools/drive-pr/__tests__/drive-pr-status.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-pr-takeover-binding.test.ts:
+      tools/drive-pr/__tests__/drive-pr-takeover-binding.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-state-database.test.ts:
+      tools/drive-pr/__tests__/drive-state-database.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drive-stop-request.test.ts:
+      tools/drive-pr/__tests__/drive-stop-request.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/drives.test.ts:
+      tools/drive-pr/__tests__/drives.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/inherited-merge-round.test.ts:
+      tools/drive-pr/__tests__/inherited-merge-round.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/lock.test.ts:
+      tools/drive-pr/__tests__/lock.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/override-isolation.test.ts:
+      tools/drive-pr/__tests__/override-isolation.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/override-live-drivers.test.ts:
+      tools/drive-pr/__tests__/override-live-drivers.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/reap-state.test.ts:
+      tools/drive-pr/__tests__/reap-state.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/reconcile-replied-threads.test.ts:
+      tools/drive-pr/__tests__/reconcile-replied-threads.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/repository-isolation.test.ts:
+      tools/drive-pr/__tests__/repository-isolation.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/round-plan-cli.test.ts:
+      tools/drive-pr/__tests__/round-plan-cli.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/scanner-sweep-guard.test.ts:
+      tools/drive-pr/__tests__/scanner-sweep-guard.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/seed-handoff.test.ts:
+      tools/drive-pr/__tests__/seed-handoff.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/triage-thread.test.ts:
+      tools/drive-pr/__tests__/triage-thread.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/unpushed-advice.test.ts:
+      tools/drive-pr/__tests__/unpushed-advice.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      plugin/skills/drive-pr/__tests__/worktree-identity.test.ts:
+      tools/drive-pr/__tests__/worktree-identity.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
   - platform: windows
     issue: "#319"
@@ -345,10 +345,10 @@ groups:
         - "skillSearch > reads the tools' homes from the environment"
       plugin/shared/__tests__/spec-resolve.test.ts:
         - "the specs configuration > reads the repository's heading and refuses what it cannot use, naming the file"
-      plugin/skills/audit/__tests__/config-fit-link-paths.test.ts:
+      tools/packages/harness/audit/config-fit-link-paths.test.ts:
         - "a command spelled with final sigma reaches the sigma entry"
         - "a hard link does not hide the sigma entry a final sigma reaches"
-      plugin/skills/audit/__tests__/config-fit.test.ts:
+      tools/packages/harness/audit/config-fit.test.ts:
         - "the configuration file > a gate script CI only mentions, or runs with arguments that cannot be kept, is suggested as such"
         - "the configuration file > a gate script CI runs is the suggested gate command, ahead of a package script"
         - "the configuration file > an environment the workflow, job or step sets leaves a CI-run gate script unsettled"
@@ -370,9 +370,9 @@ groups:
         - "detection's cache > is off when asked, and under a test run unless a folder is named"
       plugin/shared/__tests__/tracker/tracker-github-setup.test.ts:
         - "GitHub transport > through gh > reports the errors of a failed run whose output parses"
-      plugin/skills/docs/__tests__/gates.test.ts:
+      tools/packages/harness/docs/gates.test.ts:
         - "a gate killed by a signal > is failed, not a scan with findings"
-      plugin/skills/docs/__tests__/one-pass.test.ts:
+      tools/packages/harness/docs/one-pass.test.ts:
         - "what the repository configures or lacks > an unknown field or a missing configured path is refused with its source"
       tools/packages/harness/resolve-review-comments/scanner-annotations.test.ts:
         - "list-scanner-annotations.ts > exits 0 with nothing printed where the default scanner does not run"
