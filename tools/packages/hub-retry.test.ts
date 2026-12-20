@@ -457,7 +457,13 @@ async function observePull(
   ).toMatchObject({ end: "drained" });
 }
 
-for (const state of ["uncertain", "open", "merged", "closed"] as const) {
+for (const state of [
+  "uncertain",
+  "open",
+  "merged",
+  "closed",
+  "merged-after-offer",
+] as const) {
   postgres(
     `retry checks ${state} publication before restoring the attempt budget`,
     async () => {
@@ -477,10 +483,13 @@ for (const state of ["uncertain", "open", "merged", "closed"] as const) {
           status: 409,
           payload: { reason: expect.stringMatching(/pull request/) },
         });
-        await observePull(offers, state);
+        await observePull(
+          offers,
+          state === "merged-after-offer" ? "closed" : state,
+        );
       }
       const answer = await retry(offers, headers);
-      if (state !== "closed") {
+      if (state !== "closed" && state !== "merged-after-offer") {
         expect(answer).toMatchObject({
           status: 409,
           payload: {
@@ -495,7 +504,7 @@ for (const state of ["uncertain", "open", "merged", "closed"] as const) {
         return;
       }
       expect(answer.status).toBe(200);
-      await offers.dispatch();
+      const retryOffer = await offers.dispatch();
       const served = await offers.feed.poll(null);
       const partition = repoPartition(FORGE, String(REPO_ID));
       expect(
@@ -508,6 +517,10 @@ for (const state of ["uncertain", "open", "merged", "closed"] as const) {
         }),
       ).toMatchObject({ ok: true });
 
+      offers.reads.answer("JigIssue", ({ variables }) =>
+        issueAnswer({ number: variables.number }),
+      );
+      const later = await offers.dispatch({ repo: REPO, number: "13" });
       const suspended = await offers.feed.poll(null);
       expect(suspended.events).toEqual([]);
       expect(await askForClaim(offers, served)).toMatchObject({
@@ -515,10 +528,29 @@ for (const state of ["uncertain", "open", "merged", "closed"] as const) {
         payload: { code: "offer-expired" },
       });
 
-      await observePull(offers, "closed");
-      const resumed = await offers.feed.poll(suspended.cursor);
-      expect(resumed.events).toEqual(served.events);
-      expect((await claimFromListener(offers, resumed)).attempt).toBe(2);
+      if (state === "merged-after-offer") {
+        await observePull(offers, "merged");
+        const remaining = await offers.feed.poll(suspended.cursor, {
+          maxEvents: 1,
+        });
+        expect(
+          remaining.events.map(
+            ({ kind, payload }) => kind === "work.offered" && payload.offerId,
+          ),
+        ).toEqual([later.offerId]);
+        expect(await askForClaim(offers, served)).toMatchObject({
+          status: 409,
+        });
+      } else {
+        await observePull(offers, "closed");
+        const resumed = await offers.feed.poll(suspended.cursor);
+        expect(
+          resumed.events.map(
+            ({ kind, payload }) => kind === "work.offered" && payload.offerId,
+          ),
+        ).toEqual([retryOffer.offerId, later.offerId]);
+        expect((await claimFromListener(offers, resumed)).attempt).toBe(2);
+      }
     },
   );
 }

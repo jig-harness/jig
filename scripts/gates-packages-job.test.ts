@@ -398,23 +398,6 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
       `"${name}"`,
     );
   }
-  const retryCases = [
-    "retry after failed survives Hub restart and grants just attempt two",
-    "retry after refused survives Hub restart and grants just attempt two",
-    "retry after aborted survives Hub restart and grants just attempt two",
-    "a retry and a label delivery share the automatic offer and claim",
-    "retry refuses running work with a reason",
-    "retry refuses closed work with a reason",
-    "retry refuses hold work with a reason",
-    "retry refuses stop work with a reason",
-    "retry checks authentication, browser proof, grant and evidence",
-    "retry checks uncertain publication before restoring the attempt budget",
-    "retry checks open publication before restoring the attempt budget",
-    "retry checks merged publication before restoring the attempt budget",
-    "retry checks closed publication before restoring the attempt budget",
-  ];
-  expect(script).toContain("./tools/packages/hub-retry.test.ts");
-  for (const name of retryCases) expect(script).toContain(`"${name}"`);
   const checkpoint = steps.findIndex((step) =>
     String(step.run ?? "").includes(
       "./tools/packages/recovery-log/postgres-checkpoint.test.ts",
@@ -470,6 +453,67 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
   const image = (steps[setup]?.env as Record<string, string> | undefined)
     ?.HUB_POSTGRES_VERSION;
   expect(image).toMatch(/^[0-9][0-9.]*-alpine@sha256:[0-9a-f]{64}$/);
+});
+
+test("the retry PostgreSQL gate rejects a missing, skipped or failed case", () => {
+  const workflow = load(
+    readFileSync(join(ROOT, ".github/workflows/gates.yml"), "utf8"),
+  ) as {
+    jobs: {
+      packages: { steps: { run?: string; "continue-on-error"?: boolean }[] };
+    };
+  };
+  const retry = workflow.jobs.packages.steps.find(({ run }) =>
+    run?.includes("hub-retry.xml"),
+  );
+  expect(retry).toBeDefined();
+  expect(retry?.["continue-on-error"]).toBeUndefined();
+  const run = retry?.run ?? "";
+  expect(run).toContain('"${JIG_HUB_POSTGRES_TEST_URL:?');
+  expect(run).toContain("./tools/packages/hub-retry.test.ts");
+  const check = run.slice(run.indexOf("bun -e "));
+  expect(check).toStartWith("bun -e ");
+  for (const [passed, skipped, failed, status] of [
+    [14, 0, 0, 0],
+    [13, 0, 0, 1],
+    [14, 1, 0, 1],
+    [14, 0, 1, 1],
+  ] as const) {
+    const dir = mkdtempSync(join(tmpdir(), "jig-hub-retry-"));
+    try {
+      const report = join(dir, "hub-retry.xml");
+      const cases = [
+        ...Array.from(
+          { length: passed },
+          () => '<testcase classname="retry"/>',
+        ),
+        ...Array.from(
+          { length: skipped },
+          () => '<testcase classname="retry"><skipped/></testcase>',
+        ),
+        ...Array.from(
+          { length: failed },
+          () => '<testcase classname="retry"><failure/></testcase>',
+        ),
+      ];
+      writeFileSync(report, `<testsuite>${cases.join("")}</testsuite>`);
+      const result = Bun.spawnSync(["bash", "-e", "-c", check], {
+        cwd: ROOT,
+        env: { ...process.env, report },
+      });
+      expectSpawnExit(
+        {
+          exitCode: result.exitCode,
+          stdout: result.stdout.toString(),
+          stderr: result.stderr.toString(),
+        },
+        status,
+        "PostgreSQL retry report check",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
 });
 
 /** Runs the step's check of its own output, without the tests themselves. */

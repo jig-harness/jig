@@ -25,9 +25,17 @@ function sourceIssue(tx: Queries, workId: string) {
   return row && { ...ref, ...row };
 }
 
+interface PublicationObstacle {
+  readonly code: "publication-unsettled" | "already-published";
+  readonly merged?: true;
+}
+
 /** A past publication is safe to retry only when its PR is known to be
  * closed without a merge. Missing or overtaken evidence leaves it blocked. */
-export function retryPublicationObstacle(tx: Queries, workId: string) {
+export function retryPublicationObstacle(
+  tx: Queries,
+  workId: string,
+): PublicationObstacle | undefined {
   if (
     first(
       tx,
@@ -35,7 +43,7 @@ export function retryPublicationObstacle(tx: Queries, workId: string) {
       AND status IN ('reserved','possibly-started','running','possibly-sent','escalated') LIMIT 1`,
     )
   )
-    return "publication-unsettled";
+    return { code: "publication-unsettled" };
   const publications = tx.all<{ number: string | null }>(
     sql`SELECT coalesce(json_extract(evidence,'$.appliedProof.forgeRecordId'),
           json_extract(evidence,'$.operatorDecision.appliedEvidence.targetRef')) AS number
@@ -47,19 +55,25 @@ export function retryPublicationObstacle(tx: Queries, workId: string) {
   const partition =
     issue?.repo &&
     repoPartition(issue.partition.slice("tracker:".length), issue.repo);
+  let blocked = false;
   for (const { number } of publications) {
-    if (!partition || !number || !/^[1-9]\d{0,7}$/.test(number))
-      return "already-published";
+    if (!partition || !number || !/^[1-9]\d{0,7}$/.test(number)) {
+      blocked = true;
+      continue;
+    }
     const target = canonicalJson(["pull", Number(number)]);
-    const closed = first(
+    const pull = first<{ source_state: string | null; trust: string | null }>(
       tx,
-      sql`SELECT 1 FROM source_item WHERE p=${partition} AND item=${target}
-      AND source_kind='pull' AND source_state='closed'`,
+      sql`SELECT source_state,json_extract(family_revision,'$.state.trust') AS trust
+      FROM source_item WHERE p=${partition} AND item=${target} AND source_kind='pull'`,
     );
-    if (!closed || !readUpToDate(tx, { partition, target }))
-      return "already-published";
+    if (pull?.source_state === "merged" && pull.trust === "trusted")
+      return { code: "already-published", merged: true };
+    blocked ||=
+      pull?.source_state !== "closed" ||
+      !readUpToDate(tx, { partition, target });
   }
-  return undefined;
+  return blocked ? { code: "already-published" } : undefined;
 }
 
 /** An available slot granted by a viewer after this work's latest attempt. */
@@ -100,7 +114,7 @@ export function grantRetrySlot(tx: Queries, workId: string) {
   if (source?.closed) return refuse("retry-issue-closed");
   if (source?.held) return refuse("work-held");
   const publication = retryPublicationObstacle(tx, workId);
-  if (publication) return refuse(publication);
+  if (publication) return refuse(publication.code);
   if (attempt.remaining !== 0n) return refuse("retry-slot-available");
   tx.run(
     sql`UPDATE work_order SET remaining=1 WHERE p='work' AND work_id=${workId}`,
