@@ -122,8 +122,8 @@ async function refreshCommand(args: readonly string[]): Promise<number> {
   const at = place();
   const installed = readInstalled(at);
   if (!installed.ok) return refused(installed);
-  const drifted = driftedTools(installed.value);
-  if (drifted.length > 0) return refused(drifted[0]);
+  const [drift] = driftedTools(installed.value);
+  if (drift !== undefined) return refused(drift);
   const { record } = installed.value;
   if (installationRevision(record) !== revision)
     return refused(

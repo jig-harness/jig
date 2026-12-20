@@ -114,12 +114,8 @@ export async function refreshGcJob(
   const failure = (why: string) => result("failed", `${why}; ${again}`);
   try {
     const scheduler = presentScheduler();
-    // With no scheduler program there is no job to move.
     if (!scheduler.ok)
-      return result(
-        "skipped",
-        `no scheduler on this machine (${scheduler.reason})`,
-      );
+      return failure(`the scheduler cannot be checked (${scheduler.reason})`);
     return await exclusiveInstallLock(async () => {
       // An install that a newer one replaced while this waited leaves the job to it.
       const current = stillCurrent();

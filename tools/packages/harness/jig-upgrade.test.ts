@@ -194,6 +194,27 @@ describe.skipIf(
     );
   }, 300_000);
 
+  test("upgrade reports an inaccessible scheduler when it cannot refresh an existing job", async () => {
+    const m = makeMachine(suite, "scheduler-inaccessible");
+    await installMachine(suite, m);
+    await scheduleJob(m);
+    const installedJob = readFileSync(m.crontab, "utf8");
+    const release = successor("scheduler-inaccessible-4", 4);
+    const ran = await runAs(
+      suite,
+      m,
+      programOf(m),
+      ["upgrade", "--release", release],
+      {
+        PATH: join(m.home, "nothing"),
+      },
+    );
+    expectSpawnExit(ran, 1);
+    expect(ran.stderr).toContain("jig-gc job: failed");
+    expect(readFileSync(m.crontab, "utf8")).toBe(installedJob);
+    expect(m.record().sequence).toBe(4);
+  });
+
   test("upgrade refuses a changed recorded executable and keeps the existing record", async () => {
     const m = makeMachine(suite, "changed-program");
     await installMachine(suite, m);

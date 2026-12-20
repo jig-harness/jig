@@ -124,6 +124,14 @@ describe.skipIf(
     return { ran, of: (id: string) => checks.find((c) => c.id === id) };
   };
 
+  test("doctor reports an unprobed interpreter without marking its version verified", async () => {
+    const m = makeMachine(suite, "wrapper-interpreter");
+    await installMachine(suite, m);
+    const { of } = await checksOf(m);
+    expect(of("bun")).toMatchObject({ status: "skip" });
+    expect(of("bun")?.detail).toContain("version not verified");
+  });
+
   test("doctor diagnoses a changed wrapper without probing its interpreter", async () => {
     const m = makeMachine(suite, "wrapper-changed");
     await installMachine(suite, m);

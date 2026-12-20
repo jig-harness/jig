@@ -82,8 +82,8 @@ export async function upgradeMain(
 ): Promise<number> {
   const before = readInstalled(at);
   if (!before.ok) return refused(before);
-  const drifted = driftedTools(before.value);
-  if (drifted.length > 0) return refused(drifted[0]);
+  const [drift] = driftedTools(before.value);
+  if (drift !== undefined) return refused(drift);
   if (args.bun !== undefined) {
     const problem = bunProblem(args.bun);
     if (problem !== undefined)

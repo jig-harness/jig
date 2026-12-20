@@ -136,8 +136,8 @@ function bunCheck(bun: string | null, fix: string): DoctorCheck {
   return unsafe === undefined
     ? check(
         id,
-        "pass",
-        `the wrapper names an executable at ${bun}; version not probed`,
+        "skip",
+        `the wrapper names an executable at ${bun}; version not verified`,
       )
     : check(id, "fail", unsafe, fix);
 }
