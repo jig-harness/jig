@@ -39,6 +39,7 @@ test("start keeps the operator connection out of the configuration", () => {
         listeners: { webhooks: loopback, feed: loopback, host: loopback },
         shutdownMs: 1000,
         expectedPackageDigest: "a".repeat(64),
+        compatiblePackageDigests: ["d".repeat(64)],
         expectedManifestDigest: "b".repeat(64),
         relayPath: dir,
         expectedRelayDigest: "c".repeat(64),

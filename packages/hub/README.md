@@ -39,6 +39,7 @@ in #3572, protect the configuration itself as the source of approval.
   "recoveryOperatorUrlFile": "/run/secrets/hub-operator-url",
   "expectedManifestDigest": "<approved manifest digest>",
   "expectedPackageDigest": "<approved Hub digest>",
+  "compatiblePackageDigests": ["<approved dispatcher digest>"],
   "expectedRelayDigest": "<approved app digest>",
   "authMode": "hub",
   "dashboardOrigin": "http://127.0.0.1:8083",
@@ -69,8 +70,10 @@ to the listeners, which sign host replies under that fence. It checks each
 local partition against the independent log before serving. A database that
 needs a restore, or that disagrees with the log, is refused. A start whose
 listeners cannot bind refuses before it fences the log, so it never stops a
-running Hub; `/ready` answers 503 once another start has fenced the log. Startup prints the bound addresses on standard output
-and writes structured logs to standard error. Probe `GET /ready` directly
+running Hub; `/ready` answers 503 once another start has fenced the log. An
+accepted start first finishes any grant change that a stopped Hub left
+unconfirmed. It prints the bound addresses and the fingerprint of the Hub's key
+on standard output and writes structured logs to standard error. Probe `GET /ready` directly
 on the loopback feed socket. This local startup probe is separate from the
 protocol health route. Only a 200 response means ready. Exclude
 this path from reverse proxy routes, since a local proxy also connects
@@ -98,6 +101,68 @@ roles and tables. `tools/packages/start-hub-postgres.sh` starts such a pair in
 Docker and prints the URL; the
 [tools README](../../tools/packages/README.md#installed-hub-walkthrough-on-postgresql)
 shows how to run the test and remove the pair. CI's `packages` job runs it.
+
+## Enroll a host
+
+A host must never act on a Hub because it found the address, and a Hub must
+never take work from a host nobody approved. So each side proves itself to the
+other before any credential exists, and an administrator compares the proofs.
+The host needs only the installed [dispatcher build](../README.md), and the
+server needs no agent plugin.
+
+Write the repositories and queues the host asks for to a file:
+
+```json
+{ "repositories": ["acme/app"], "queues": ["engineering"] }
+```
+
+On the host, give the Hub's host address, its instance ID and the key
+fingerprint its startup printed, which you bring over another channel:
+
+```sh
+bun --no-env-file --no-install main.js join --hub https://hub.example \
+  --instance hub --fingerprint "sha256:<hub key fingerprint>" \
+  --scope scope.json --label builder --slots 4
+```
+
+The host makes a fresh signing key, prints a code and two fingerprints, and
+waits. On the server, as the account that runs the Hub, compare both
+fingerprints with the host's screen and approve:
+
+```sh
+bun --no-env-file --no-install main.js joins hub.json
+bun --no-env-file --no-install main.js approve hub.json "<code>" \
+  --key-fingerprint "sha256:<signing key>" \
+  --encryption-key-fingerprint "sha256:<encryption key>" --owner-eligible
+```
+
+A code lives ten minutes, and five mismatched fingerprints end it. The host
+then holds its enrollment in a private file below `~/.jig/dispatcher/`.
+
+| On the server | What it does |
+| --- | --- |
+| `joins hub.json` | Lists the joins that wait for an answer. |
+| `approve hub.json <code> ...` | Approves one. `--scope` names a file with less than was asked; `--host` continues a revoked host's identity. |
+| `hosts hub.json` | Lists the enrolled and revoked hosts. |
+| `grant hub.json <host> --scope <file>` | Replaces what a host may do. Repeat `--owner-eligible` to keep it. |
+| `revoke hub.json host <host>` | Ends the enrollment and its credentials. |
+
+| On the host, with `--instance <id>` | What it does |
+| --- | --- |
+| `status` | Says hello and prints the grant the Hub holds. |
+| `restart` | Starts a new process incarnation and fences the previous one. |
+| `rotate` | Replaces the signing key, in the last 14 of its 90 days. |
+| `leave` | Ends the enrollment and then deletes the key. It also works after a revocation. |
+
+The server commands ask the running Hub through a socket in
+`<databasePath>.admin/`, a directory only its own account can open. They never
+open the database, which would fence the Hub they mean to administer.
+
+A revocation or a changed grant is reported only after every partition that
+held the prior grant has applied the new one. If the command fails with
+`recovery-paused`, the revocation may already be recorded and is not confirmed:
+the prior grant admits nothing, and the next start finishes it. Run the command
+again to see it confirmed.
 
 ## Starting the server
 
