@@ -177,7 +177,7 @@ async function install(cwd: string) {
     ) => Promise<void>,
   ) {
     const before = Temporal.Now.instant().epochMilliseconds;
-    let stopped: Record<string, any>[] = [];
+    let stopped: Record<string, unknown>[] = [];
     const child = Bun.spawn(command("start"), {
       cwd,
       env,
