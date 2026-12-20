@@ -1,6 +1,6 @@
 ### Added
 
-- The installed Hub can write a backup while it serves and restore one. `main.js backup` copies the committed state to a new file. `main.js restore` opens a copy as a backup: it replays the decisions the copy misses, advances the recovery epoch and starts the quarantine before any listener opens.
+- The installed Hub can write a backup while it serves and restore one. `main.js backup` copies the committed state to a new file, after it has rehearsed the restore against the whole recovery log. `main.js restore` opens a copy as a backup: it replays the decisions the copy misses, advances the recovery epoch and starts the quarantine before any listener opens.
 
 ### Changed
 
