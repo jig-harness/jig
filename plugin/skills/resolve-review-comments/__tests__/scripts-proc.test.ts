@@ -43,6 +43,14 @@ const SHARED_PROC = join(
 
 useStubForge();
 
+/** Waits for `path`: a process start takes seconds on a busy host. */
+async function awaitMarker(path: string, failure: string): Promise<void> {
+  const deadline = performance.now() + 20_000;
+  while (!existsSync(path) && performance.now() < deadline)
+    await new Promise((r) => setTimeout(r, 25));
+  if (!existsSync(path)) throw new Error(failure);
+}
+
 // ── Cancellation forwarding ─────────────────────────────────────────────
 
 /**
@@ -65,14 +73,6 @@ describe.skipIf(process.platform === "win32")(
   "cancellation reaches a deadlined child",
   () => {
     const PROC = SHARED_PROC;
-
-    /** Wait up to five seconds for `path` to appear; throw `failure` if not. */
-    async function awaitMarker(path: string, failure: string): Promise<void> {
-      for (let i = 0; i < 200 && !existsSync(path); i++) {
-        await new Promise((r) => setTimeout(r, 25));
-      }
-      if (!existsSync(path)) throw new Error(failure);
-    }
 
     interface Probe {
       /** Did the grandchild run to completion after the fixture was killed? */
@@ -122,8 +122,7 @@ describe.skipIf(process.platform === "win32")(
       );
 
       const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-      for (let i = 0; i < 200 && !existsSync(live); i++) await sleep(25);
-      const wasLive = existsSync(live);
+      await awaitMarker(live, "fixture child never became live");
       child.kill("SIGTERM");
       const exit = await ended;
       // Outlive the grandchild's own sleep: the assertion is that it never
@@ -137,10 +136,6 @@ describe.skipIf(process.platform === "win32")(
         code: exit.code,
       };
       rmSync(dir, { recursive: true, force: true });
-      // Folded into the returned shape rather than asserted here, so a fixture
-      // that never got its child running fails the caller's expectation loudly
-      // instead of silently satisfying `completed: false`.
-      if (!wasLive) throw new Error("probe grandchild never became live");
       return result;
     }
 
@@ -261,10 +256,9 @@ describe.skipIf(process.platform === "win32")(
       });
 
       const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
-      for (let i = 0; i < 200 && !existsSync(started); i++) await nap(25);
-      // Non-vacuous: the mutation must actually be IN FLIGHT when the TERM lands,
-      // or "it never posted" would be true for the wrong reason.
-      expect(existsSync(started)).toBe(true);
+      // Non-vacuous: the mutation must actually be IN FLIGHT when the TERM
+      // lands, or "it never happened" would be true for the wrong reason.
+      await awaitMarker(started, "the mutation never went in flight");
 
       child.kill("SIGTERM");
       await ended;
@@ -320,10 +314,9 @@ describe.skipIf(process.platform === "win32")(
       });
 
       const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
-      for (let i = 0; i < 200 && !existsSync(started); i++) await nap(25);
       // Non-vacuous: the mutation must actually be IN FLIGHT when the TERM
-      // lands, or "it never landed" would be true for the wrong reason.
-      expect(existsSync(started)).toBe(true);
+      // lands, or "it never happened" would be true for the wrong reason.
+      await awaitMarker(started, "the mutation never went in flight");
 
       child.kill("SIGTERM");
       await ended;

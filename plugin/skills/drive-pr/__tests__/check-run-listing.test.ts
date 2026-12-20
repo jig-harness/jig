@@ -46,6 +46,8 @@ async function readListing(f: {
   pages: number;
   delayMs: number;
   hangAt?: number;
+  /** Once this page is asked for, the reader's clock stands an hour later. */
+  boundPassesAt?: number;
   observed?: boolean;
   timeoutSec?: string;
 }) {
@@ -74,6 +76,7 @@ fi
 page=$(printf '%s' "$route" | sed -n 's/.*[?&]page=\\([0-9][0-9]*\\).*/\\1/p')
 page=\${page:-1}
 if [ "$page" = "${f.hangAt ?? -1}" ]; then exec sleep 30; fi
+if [ "$page" = "${f.boundPassesAt ?? -1}" ]; then : > bound-passed; fi
 sleep ${delay}
 echo "HTTP/2.0 200 OK"
 if [ "$page" -lt ${f.pages} ]; then
@@ -86,7 +89,11 @@ printf '\\n{"total_count":${f.pages},"check_runs":[{"id":%s,"name":"check-%s","s
   writeFileSync(
     source,
     // Fixed source: the paths, head and mode arrive as environment values.
-    `const { checkRunListing } = await import(process.env.LISTING_EVIDENCE);
+    `const { existsSync } = await import("node:fs");
+    const instant = Temporal.Now.instant.bind(Temporal.Now);
+    Temporal.Now.instant = () =>
+      existsSync("bound-passed") ? instant().add({ hours: 1 }) : instant();
+    const { checkRunListing } = await import(process.env.LISTING_EVIDENCE);
     const { withObservedEvaluation } = await import(process.env.LISTING_CONDITIONAL);
     const sha = process.env.LISTING_SHA;
     const read = process.env.LISTING_OBSERVED === "1"
@@ -159,18 +166,18 @@ describe("a head's check-runs listing", () => {
   }, 60_000);
 
   it("names the pages an observed read got through when the listing's bound ends it", async () => {
-    // 30 pages of 400ms each against a 4-second bound for the whole listing.
+    // The listing's bound passes on the clock while page 3 is read, so
+    // however long a page takes here, the walk ends after it.
     const read = await readListing({
       pages: 30,
-      delayMs: 400,
+      delayMs: 0,
+      boundPassesAt: 3,
       observed: true,
-      timeoutSec: "1",
+      timeoutSec: "60",
     });
     expect(read.runs).toBeNull();
-    expect(read.cutShort?.pagesRead).toBeGreaterThan(0);
-    expect(read.cutShort?.reason).toContain(
-      `after ${read.cutShort?.pagesRead} page(s)`,
-    );
+    expect(read.cutShort?.pagesRead).toBe(3);
+    expect(read.cutShort?.reason).toContain("after 3 page(s)");
   }, 60_000);
 
   describe("read through the forge client's answer", () => {
