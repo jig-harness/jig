@@ -150,6 +150,10 @@ export interface HostPorts {
   readonly log: (event: string, details?: object) => void;
 }
 
+/** Why an offer was not taken. The hub serves one that is refused for now
+ * again, once it can be claimed. */
+type NotTaken = "refused" | "refused-for-now";
+
 /** An attempt on its way. */
 export interface Taken {
   /** Ask the hub about its lease now. */
@@ -213,7 +217,7 @@ export function hostAttempts(
     }
   }
 
-  async function claim(slot: Slot, offer: Offer): Promise<Grant | undefined> {
+  async function claim(slot: Slot, offer: Offer) {
     const { offerId, workId, evaluationGeneration, grantRevision } = offer;
     const asked = {
       idempotencyKey: `claim:${randomId()}`,
@@ -228,12 +232,14 @@ export function hostAttempts(
   }
 
   /** Ask for a claim that is on disk, as often as it takes: until the hub
-   * answers, nobody knows whether this host holds the work. */
+   * answers, nobody knows whether this host holds the work. While the hub reads
+   * a source again, as it does after each of its starts, it refuses a claim
+   * that rests on that source and later serves the same offer again. */
   async function askClaim(
     slot: Slot,
     offer: Offer,
     asked: Parameters<HostHub["claim"]>[0],
-  ): Promise<Grant | undefined> {
+  ): Promise<Grant | NotTaken> {
     try {
       const grant = await untilAnswered(() => hub.claim(asked), shutdown);
       slot.write({ phase: "granted", offer, grant });
@@ -243,7 +249,7 @@ export function hostAttempts(
       if (!(error instanceof HubRefusal) || mayAnswerLater(error)) throw error;
       log("claim-refused", { workId: offer.workId, code: error.code });
       slot.clear();
-      return undefined;
+      return error.code === "stale-revision" ? "refused-for-now" : "refused";
     }
   }
 
@@ -608,21 +614,22 @@ export function hostAttempts(
   return {
     /** Claim an offer for a free slot and start on it, unless something stands
      * against it. */
-    async take(offer: Offer): Promise<Taken | undefined> {
+    async take(offer: Offer): Promise<Taken | NotTaken> {
       const seat = seats.take();
-      if (!seat) return undefined;
+      if (!seat) return "refused";
       let taken: Taken | undefined;
       try {
         const against = await obstacle(offer);
         const { ledger } = ports;
         if (against || !ledger) {
           log("not-claimed", { workId: offer.workId, reason: against });
-          return undefined;
+          return "refused";
         }
-        if (shutdown.aborted || config.isPaused()) return undefined;
+        if (shutdown.aborted || config.isPaused()) return "refused";
         const slot = slots.open();
         const grant = await claim(slot, offer);
-        if (grant) taken = carryOut({ slot, offer, grant, seat }, ledger);
+        if (typeof grant === "string") return grant;
+        taken = carryOut({ slot, offer, grant, seat }, ledger);
         return taken;
       } finally {
         if (!taken) seat.leave();

@@ -53,7 +53,7 @@ export function readConfig(
 ): ProvisionConfig | Config {
   const input: unknown = JSON.parse(readFileSync(file, "utf8"));
   const config = readBase(input);
-  // Provisioning only touches the database, so it reads no secret.
+  // Provisioning only touches the Hub's own files, so it reads no secret.
   if (command === "provision") return config;
   return readSecrets(input as Record<string, unknown>, config);
 }
@@ -81,26 +81,37 @@ function splitFields(value: unknown) {
     sourceFields === undefined ? undefined : readSources(sourceFields);
   // Only a Hub that trusts a front needs the secret that proves it.
   const trustsFront = "authMode" in input && input.authMode !== "hub";
+  // The log is one file, or a PostgreSQL database that two roles connect to.
+  const recoveryFields =
+    "recoveryLogPath" in input
+      ? ["recoveryLogPath"]
+      : ["recoveryUrlFile", "recoveryOperatorUrlFile"];
   return {
     sources,
     connectors: readConnectors(connectors, readRepositories(sources)),
     input,
+    recoveryFields,
     dashboardApprovalHosts: dashboardHosts(dashboardApprovalHosts),
     trustsFront,
   };
 }
 
 function readBase(value: unknown) {
-  const { sources, connectors, input, trustsFront, dashboardApprovalHosts } =
-    splitFields(value);
+  const {
+    sources,
+    connectors,
+    input,
+    recoveryFields,
+    trustsFront,
+    dashboardApprovalHosts,
+  } = splitFields(value);
   exact(input, [
     ...(trustsFront ? ["frontSecretFile"] : []),
     "instanceId",
     "generation",
     "databasePath",
     "signingKeyFile",
-    "recoveryUrlFile",
-    "recoveryOperatorUrlFile",
+    ...recoveryFields,
     "authMode",
     "dashboardOrigin",
     "listeners",
@@ -147,6 +158,10 @@ function readBase(value: unknown) {
         manifestDigest: expectedManifestDigest,
       },
     },
+    recoveryLogPath:
+      input.recoveryLogPath === undefined
+        ? undefined
+        : path(input.recoveryLogPath),
     expectedManifestDigest,
     expectedPackageDigest: digest(input.expectedPackageDigest),
     compatiblePackageDigests: digests(input.compatiblePackageDigests),
@@ -173,20 +188,16 @@ function readBase(value: unknown) {
   // Provisioning opens none of these, but still requires well-formed paths.
   for (const field of [
     "signingKeyFile",
-    "recoveryUrlFile",
-    "recoveryOperatorUrlFile",
+    ...recoveryFields,
     ...(trustsFront ? ["frontSecretFile"] : []),
   ])
     path(input[field]);
   return config;
 }
 
-function readSecrets(
-  input: Record<string, unknown>,
-  config: ProvisionConfig,
-): Config {
+/** Read the two connections of a log in PostgreSQL. */
+function readConnections(input: Record<string, unknown>): RecoverySource {
   const recoveryUrlFile = path(input.recoveryUrlFile);
-  const signingKeyFile = path(input.signingKeyFile);
   const recoveryOperatorUrlFile = path(input.recoveryOperatorUrlFile);
   // The operator role only advances the fence at start. Its connection string
   // is read where it is used and not kept in the configuration.
@@ -195,18 +206,30 @@ function readSecrets(
     parseRecoveryConnection(url);
     return url;
   };
-  const signingKey = createPrivateKey(readSecretFile(signingKeyFile));
+  const url = readSecretFile(recoveryUrlFile).trim();
+  parseRecoveryConnection(url);
+  readOperatorUrl();
+  return { url, readOperatorUrl };
+}
+
+function readSecrets(
+  input: Record<string, unknown>,
+  config: ProvisionConfig,
+): Config {
+  const signingKey = createPrivateKey(
+    readSecretFile(path(input.signingKeyFile)),
+  );
   if (signingKey.asymmetricKeyType !== "ed25519")
     throw new ConfigurationError("Invalid signing key");
-  const recoveryUrl = readSecretFile(recoveryUrlFile).trim();
-  parseRecoveryConnection(recoveryUrl);
-  readOperatorUrl();
+  const { recoveryLogPath } = config;
+  const recovery = recoveryLogPath
+    ? { logPath: recoveryLogPath }
+    : readConnections(input);
   const { authMode } = config.server;
   return {
     ...config,
     signingKey,
-    recoveryUrl,
-    readOperatorUrl,
+    recovery,
     ...(authMode === "hub"
       ? {}
       : { frontSecret: readFrontSecret(path(input.frontSecretFile)) }),
@@ -217,11 +240,15 @@ function readSecrets(
   };
 }
 
-type ProvisionConfig = ReturnType<typeof readBase>;
+/** Where the Hub finds its recovery log. */
+export type RecoverySource =
+  | { readonly logPath: string }
+  | { readonly url: string; readonly readOperatorUrl: () => string };
+
+export type ProvisionConfig = ReturnType<typeof readBase>;
 export interface Config extends ProvisionConfig {
   readonly signingKey: KeyObject;
   readonly frontSecret?: string;
-  readonly recoveryUrl: string;
-  readonly readOperatorUrl: () => string;
+  readonly recovery: RecoverySource;
   readonly sourceSecrets: SourceSecrets | undefined;
 }
