@@ -1674,7 +1674,7 @@ before that step is built.
 
 ### Where it lives
 
-`jig dashboard` is `plugin/dashboard/`, registered in `plugin/jig.ts`: `jig dashboard` serves
+`jig dashboard` is `plugin/dashboard/`, a command of `jig`: `jig dashboard` serves
 the page on loopback and prints its address. The page grows from `main`'s release
 (`plugin/dispatch/dashboard-page/`), and from stage 2
 `jig dispatch dashboard` starts the same server, read-only, on loopback.

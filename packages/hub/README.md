@@ -103,7 +103,8 @@ from loopback.
 
 A quarantined Hub serves, so `/ready` still answers 200. Its body adds a line:
 `quarantine-active until <time>`, or, when only a restored effect holds
-admissions, that it waits for restored effects to be settled or escalated.
+admissions, that it waits for restored effects to be settled, escalated or, for
+a revoked host, decided by the owner.
 Until then the Hub refuses admissions with `quarantine-active`, including a
 host's join, so enroll hosts after it ends. The server's `approve`, `grant`,
 `allow` and `token` commands are refused too, and so is a viewer who issues or
@@ -128,8 +129,8 @@ To restore it:
 1. Stop the Hub, and keep it from starting again by itself.
 2. Delete the database with its `-wal` and `-shm` files, and copy the backup to
    `databasePath`, owned by the service account.
-3. Open the copy with the `restore` command. It replays every decision the copy
-   misses, advances the [recovery epoch](../../GLOSSARY.md#recovery-epoch),
+3. Open the copy with the `restore` command. It first upgrades a backup that an
+   earlier version of the Hub wrote. It replays every decision the copy misses, advances the [recovery epoch](../../GLOSSARY.md#recovery-epoch),
    starts the quarantine of at least six minutes and exits. It opens no
    listener, and prints the new epoch and the end of the quarantine.
 4. Start the Hub.
@@ -244,7 +245,7 @@ then holds its enrollment in a private file below `~/.jig/dispatcher/`.
 | `approve hub.json <code> ...` | Approves one. `--scope` names a file with less than was asked; `--host` continues a revoked host's identity. |
 | `hosts hub.json` | Lists the enrolled and revoked hosts. |
 | `grant hub.json <host> --scope <file>` | Replaces what a host may do. Repeat `--owner-eligible` to keep it. |
-| `revoke hub.json host <host>` | Ends the enrollment, its credentials and an approval that the host has not used yet. |
+| `revoke hub.json host <host>` | Ends the enrollment, its credentials and an approval that the host has not used yet. The host's open effects then wait for [your decision](#decide-an-effect-that-nothing-settles), also when you revoke it again. |
 
 | On the host, with `--instance <id>` | What it does |
 | --- | --- |
@@ -366,14 +367,13 @@ This runs on Linux with systemd. Set a host up in this order:
 1. Install `bwrap` (Debian and Ubuntu: `bubblewrap`), `git` and `gh`, and the
    [harness](../README.md#the-standalone-harness) with its tools. The harness
    runs the agent in an isolation without your files, your sign-ins and the
-   network, and refuses managed work without it.
+   network, and refuses managed work without it. For a repository that uses
+   Bun, also do what [its dependencies](#dependencies-of-an-attempt) need.
 2. Sign `gh` in as the user who runs the dispatcher. It reads the issues and
    needs no write access. The agent never sees this sign-in.
 3. [Enroll the host](#enroll-a-host).
 4. Clone each repository for the dispatcher alone, with its `origin` on the
-   forge the harness was installed with. The agent has no network, so install
-   the dependencies there first, as files of their own: a tracked file that is
-   hard-linked elsewhere is refused.
+   forge the harness was installed with.
 5. Write the three files below, then start the unit.
 
 | File | What it holds |
@@ -447,6 +447,36 @@ A host refuses an offer, and logs why, when the installed harness is not the
 one the file names or does not verify for managed work, when the repository has
 no clone here or is not in the publisher's settings, or when the work is not a pickup or needs context bundles or
 connectors.
+
+### Dependencies of an attempt
+
+Each attempt works in a new worktree, and its agent has no network. When the
+commit has a `bun.lock` or `bun.lockb` at its top, the dispatcher therefore
+installs exactly what that file names before it starts the agent. Two things
+on the host are yours to set up, once:
+
+- **Bun in `/usr/local/bin` or `/usr/bin`**, as a file and not as a link into
+  your home. The agent sees the system's programs and nothing of a runtime
+  manager in your home, so the dispatcher installs with the same Bun that the
+  agent will run: `sudo install -m 755 "$(bun -p process.execPath)"
+  /usr/local/bin/bun`. Use the version the repository asks for.
+- **`--dependencies node_modules` when you install the harness.** Without it
+  the harness refuses a worktree with
+  [installed dependencies](../README.md#installed-dependencies).
+
+The install may take five minutes. It runs in an isolation that holds the
+worktree and reaches `registry.npmjs.org` alone, without your files, your
+variables, your sign-ins and the rest of your network, and it runs no script of
+the repository or of a package. So a package from another registry, from Git or
+from a web address refuses the attempt, and a package that only works after its
+own install script is there without it. Nothing is kept for the next attempt,
+because another repository's lockfile could have put it there; the files go with
+the worktree when the attempt ends.
+
+When the install fails, the agent is not started: the journal says
+`not-started` with the reason, and the attempt is spent. The usual causes are a
+missing Bun, a lockfile that does not fit `package.json`, and a registry that
+does not answer. For another package manager nothing is installed yet.
 
 ## Publish what an attempt made
 
@@ -618,7 +648,9 @@ show only to a viewer whose scope has
 while the host is enrolled.
 A fact the source never stated is left out of the row. A history that was not
 delivered in full says so: in `approvalHistory.coverage` for a pull request
-whose approval is known, and in the `reason` of `work.show` otherwise.
+whose approval is known, and in the `reason` of `work.show` otherwise. The
+history of a closed pull request also turns `partial` once the Hub has
+[trimmed](#how-long-measurements-are-kept) one of its events.
 
 #### The feed of Work and Merge
 
@@ -1070,11 +1102,12 @@ admissions wait for that time.
 
 Only the host that consumed an effect can settle or escalate it over the
 network, and only while its grant is enabled and unexpired. A restored effect of a host whose
-grant was revoked or has expired therefore holds admissions until a newer
-enabled grant is applied and that host settles or escalates it. A restored
-effect that its host never escalated, because the host never returned, cannot
-be resolved by an administrator yet and goes on holding them. Until admissions reopen,
-the Hub also refuses every other host operation that does not settle, release
+grant has expired therefore holds admissions until a newer
+enabled grant is applied and that host settles or escalates it. When the host
+never returns, revoke it, also if it is revoked already. Its open effects are
+then escalated, and those that the Hub had let it begin go on holding
+admissions until you [decide them](#decide-an-effect-that-nothing-settles).
+Until admissions reopen, the Hub also refuses every other host operation that does not settle, release
 or report, including credential refresh and a leave. Do not edit the
 database to release an effect.
 
@@ -1186,6 +1219,126 @@ replies and crashes with the recorded Lean and Quint cases at every step. The
 [Quint replay](../../tools/formal/hub-storage-quint-replay.test.ts) exercises
 access and recovery using generated counterexamples.
 
+## Measurements
+
+To compare two ways of working later, the Hub has to record the facts now. It
+keeps what its hosts and sources report about runs, reviews, checks, merges and
+cost, and stores daily and monthly totals of them. No view shows them yet. The
+[fact matrix](../../design/hub-storage/fact-matrix.md) names every fact and
+the ones that nobody reports.
+
+| Facts | Recorded by |
+| --- | --- |
+| Workflow steps, required pull requests, reviews, merges and check states | The [source intake](#signed-source-intake), with the read that found them |
+| Runs, with their tokens, applied context, learning signals, check receipts and reported charges | `recordWorkResult`, with the [report of an attempt](#publish-what-an-attempt-made) |
+| Confirmed charges | `confirmCharge`, for a caller that has verified the account and the work |
+| Findings and threads of a review | `recordReviewPage` |
+| What a worker proposed for each finding and thread | `recordReviewResponse` |
+
+The same report again adds nothing and keeps the time of the first. A report
+that contradicts an earlier one at the same revision leaves the fact disputed:
+it counts as missing until a higher revision settles it. Review comments and
+the free text of a result are not kept, only a digest of each comment.
+
+### How long measurements are kept
+
+| Record | Kept |
+| --- | --- |
+| A single fact | 28 days from the end of its UTC day |
+| A daily total | 400 days |
+| A monthly total | 24 months |
+
+A fact goes only after the totals of its day are stored. Some stay longer,
+because they are still needed: the current report of an item, the checks on the
+current head of a pull request, the history of an open item, the newest scope of
+an issue, the charges of work that has not merged, and a run or claim that a
+younger one is counted in.
+
+`startMeasurementUpkeep` does this in the started Hub, a minute after the start
+and then every ten minutes. It skips a pass while the clock of the machine
+jumps, since a wrong date could end a fact too early. From the second skipped
+pass in a row on, each one is the log's `hub.measurement` event with the fault
+`time-untrusted`. A step that fails is the same event, with the kind of
+partition and the code of the refusal or the kind of the error.
+
+### Reading measurements
+
+`measurementRows` answers the single facts of one partition,
+`measurementTotals` one measure in one day or month, and `hostMetrics24h` the
+last day of one host. Each takes the reader's subject and grant revision and
+refuses with `grant-stale` unless both the directory and the work partition
+hold exactly that grant now, and with `outside-scope` unless the grant lets its
+holder read work. Facts about a repository that the grant does not name are
+left out before anything is counted, and the answer lists the repositories it
+covers. A fact about work belongs to every repository that the work had been
+offered on when the fact was recorded, and later offers do not change that. A
+single row also needs a grant for the repositories of all its work's inputs as
+they are now. A total has one of these values:
+
+| Value | Meaning |
+| --- | --- |
+| `measured` | A sum with its count. A measured zero is a value like any other. |
+| `absent` | Nobody stated the figure. `missing` says how many facts left it out. |
+| `withheld` | The figure would be incomplete, its period is no longer kept, or it also rests on work that the reader may not see. Money is withheld as soon as one charge behind it is disputed, and spend until a charge is confirmed. |
+| `withdrawn` | The total was taken back, because a fact behind it was purged, or changed after its 28 days. |
+
+The row of an item's whole report shows its measured facts only, such as its
+state, its size and its head commit. The rest of the report can name other
+items, which the reader may not know of. A run can apply the context of another
+repository. If the reader may not see that repository, the row only says in
+`hidden` how many such bundles it leaves out. The name of a parent run is left
+out when its report is about work that the reader may not see.
+
+`hostMetrics24h` is `null` as soon as one input is missing or hidden, and for 24
+hours after a purge of any repository. Slot utilization uses intervals between
+status samples from the same boot. The caller checks whether the reader may see
+the host.
+
+`purgeMeasurements` ends every measurement of one repository up to now. The
+purge stands in the recovery log, so a backup from before it denies the same
+facts once it is restored.
+
+### Limits of the measurements
+
+- Nothing calls the recording operations for reviews yet. A running Hub measures
+  what its sources report and the runs that its hosts report.
+- No producer of bills exists, so confirmed spend stays withheld. Reported
+  charges are a measure of their own.
+- A source account is not mapped to a Hub principal. The fact keeps the account
+  ID and leaves the principal empty.
+- A run has no revision. A second report that says something else about it
+  leaves the run disputed for good.
+- A fact that arrives more than 400 days after its day is not counted, because
+  the Hub can no longer tell whether it is new.
+- A charge for work that never merges is kept for good.
+- A correction that lowers a total more than 28 days after its day withdraws the
+  total, also when the Hub still has the evidence. Only the issue history of
+  unknown repositories may shrink, because an issue leaves it once it is bound.
+- A child run, or another claim of a charge, that arrives after the run or claim
+  holding its figures was trimmed counts a second time. So does a parent run
+  that arrives after its child was trimmed.
+- A review, merge or issue event that is first read after the evidence of its
+  day was trimmed withdraws the totals of that day and month.
+- An event whose source no longer names something it named before, such as a
+  deleted account, is taken for the same event once its evidence was trimmed.
+- Work also counts as open while one of its merges is disputed or names a pull
+  request that the Hub does not know, so its charges are not in the merged spend.
+- When an issue changes repositories, history covered by a purge stays erased,
+  even if a trusted source reports it again.
+- Recording a fact that a purge covers changes nothing, as a repeated one does.
+- A proposal and a terminal report count as one run only if both name the same
+  run or neither names one.
+- A purge withdraws the whole day it falls in. The recovery log keeps the
+  images of the removed rows until its own retention ends.
+
+The [matrix suite](../../tools/design/hub-storage-measurement.test.ts) records
+and reads back every stored fact. The
+[charge](../../tools/design/hub-storage-measurement-charges.test.ts),
+[retention](../../tools/design/hub-storage-measurement-retention.test.ts),
+[scope](../../tools/design/hub-storage-measurement-scope.test.ts) and
+[upkeep](../../tools/design/hub-storage-measurement-upkeep.test.ts) suites
+cover the rest on a Hub with its recovery log.
+
 ## Effects of an attempt
 
 A launch, a push and the opening of a pull request are effects: steps outside
@@ -1267,6 +1420,16 @@ The command refuses a launch, because the server cannot see the processes of a
 host. Restart the dispatcher's service on the host instead. If the launch is
 still held after that, restart the host's machine. Until the host has proved
 the end of the launch, the launch keeps its issue held.
+
+A host that never returns proves nothing. Make sure that its machine is off or
+that no agent runs on it any more, then `revoke` the host. That gives you every
+effect it left open, with the reason `host-revoked`, and frees nothing by
+itself. Decide each one: a launch with `--not-applied` once nothing of it can
+run any more, and also a reservation without an invocation, which the Hub never
+let the host begin. They stay yours to decide when you approve the same host
+again: it can prove nothing about what it left before. A host that leaves by
+itself keeps its open effects as they are until you revoke it, but one that it
+had escalated before is yours to decide from then on.
 
 ## PostgreSQL setup
 

@@ -4,17 +4,26 @@ import {
   dependencyDirName,
   type Forge,
   forgeEntry,
+  type InstallationRecord,
   programEntries,
   type RequestedTool,
   requestedTool,
 } from "./record.ts";
 import { ok, type Outcome, refuse } from "./refusal.ts";
 
+/** The internal command the program just installed refreshes the machine files with. */
+export const REFRESH_COMMAND = "refresh-machine-files";
+
+/** Where the release signer's public key comes from: a file, or the text a record holds. */
+export type KeySource = { readonly file: string } | { readonly text: string };
+
 export interface InstallRequest {
   /** A directory holding `manifest.json` and `jig-<platform>`. */
   readonly release: string;
-  /** A file holding the release signer's public key. */
-  readonly trustKey: string;
+  /** The release signer's public key. */
+  readonly key: KeySource;
+  /** The installation record an upgrade was built from, which must still be the one in force. */
+  readonly expectedRecord?: InstallationRecord;
   readonly tools: readonly RequestedTool[];
   readonly programs: { readonly git: string; readonly gh?: string };
   readonly forges: readonly Forge[];
@@ -22,8 +31,13 @@ export interface InstallRequest {
   readonly dependencyDirs?: readonly string[];
 }
 
+/** An install request plus the Bun the `jig` command should run, when one is asked for. */
+export interface InstallArguments extends InstallRequest {
+  readonly bun?: string;
+}
+
 const USAGE =
-  "usage: jig install --release <directory> --trust-key <file> --git <absolute path> [--gh <absolute path>] [--tool <id>=<plugin root>,<program>]... [--forge <host>=<api base>]... [--dependencies <directory name>]...";
+  "usage: jig install --release <directory> --trust-key <file> --git <absolute path> [--gh <absolute path>] [--tool <id>=<plugin root>,<program>]... [--forge <host>=<api base>]... [--dependencies <directory name>]... [--bun <absolute path>]";
 
 const malformed = (problem: string) =>
   refuse("invalid-request", `${problem}; ${USAGE}`);
@@ -36,7 +50,7 @@ function split(written: string, mark: string): [string, string] {
     : [written.slice(0, at), written.slice(at + mark.length)];
 }
 
-function toolFrom(written: string): Outcome<RequestedTool> {
+export function toolFrom(written: string): Outcome<RequestedTool> {
   const [id, places] = split(written, "=");
   const [pluginRoot, program] = split(places, ",");
   const read = requestedTool({ id, pluginRoot, program }, "--tool");
@@ -83,6 +97,7 @@ function optionsOf(args: readonly string[]) {
       tool: { type: "string", multiple: true },
       forge: { type: "string", multiple: true },
       dependencies: { type: "string", multiple: true },
+      bun: { type: "string" },
     },
   }).values;
 }
@@ -99,7 +114,7 @@ function parsedOptions(
 
 export function installRequest(
   args: readonly string[],
-): Outcome<InstallRequest> {
+): Outcome<InstallArguments> {
   const options = parsedOptions(args);
   if (!options.ok) return options;
   const {
@@ -110,6 +125,7 @@ export function installRequest(
     tool,
     forge,
     dependencies,
+    bun,
   } = options.value;
   if (!release || !trustKey)
     return malformed("a release and its key are needed");
@@ -130,7 +146,8 @@ export function installRequest(
   if (!dirs.ok) return dirs;
   return ok({
     release,
-    trustKey,
+    key: { file: trustKey },
+    ...(bun === undefined ? {} : { bun }),
     tools,
     programs: programs.value,
     forges: forges.value,

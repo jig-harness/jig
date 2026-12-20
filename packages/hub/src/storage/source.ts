@@ -29,6 +29,7 @@ import {
   repoPartition,
   trackerPartition,
 } from "./records.ts";
+import { checkReported } from "./measurement/checks.ts";
 import { recordProvenance } from "./source-events.ts";
 import { reportedFamilies } from "./source-facts.ts";
 import type { SourceCoverage, SourceTrust } from "./source-model.ts";
@@ -604,6 +605,8 @@ export function sourceOperations<Result>(
         if (prior !== "none") return unchanged;
         tx.run(sql`INSERT INTO observation (p,source,event_id,revision,binding,observed_ms,coverage,details)
           VALUES (${partition},${input.kind},${key},${sourceRevision},${target},${observedAtMs},${coverage},${body})`);
+        if (input.kind === "ci")
+          checkReported(tx, partition, key, observedAtMs);
         if (approvalBody)
           tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
             VALUES (${partition},'approval',${key},${sourceRevision},${target},${observedAtMs},${approvalBody})`);

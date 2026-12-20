@@ -66,7 +66,8 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   directory outside the checkout and runs it with no inherited environment and
   with the network, name lookups, shells, workers and child processes denied.
   Only two bundles may import `node:child_process` at all: the harness starts
-  the agent tools, and the dispatcher starts the harness
+  the agent tools, and the dispatcher starts the harness, git, gh and an
+  attempt's package manager
   ([how the check allows it](../tools/packages/README.md#the-install-test)).
 - Relay sends a person's answer or assignment from the browser straight to
   GitHub ([ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)).
@@ -110,7 +111,12 @@ of it is published yet.
 | `jig run --request` | The same for another skill: one JSON request on standard input, one JSON answer on standard output. |
 | `jig skill [--cwd <directory>] <skill> <script> [arguments...]` | One [script of a skill](#the-skills-scripts), as the skill's text asks for it. |
 | `jig stdio` | One session of the worker protocol on standard input and output. |
-| `jig install ...` | Installs a release after checking its signature. |
+| `jig install ...` | Installs a release after checking its signature, then refreshes the machine files (below). `--bun <path>` names the Bun the `jig` command on `PATH` runs. |
+| `jig uninstall [--machine] [--yes]` | Says what removal would do; with `--machine --yes` it removes the gc job, the `jig` command and the Codex hook. The installed harness stays. |
+| `jig upgrade --release <folder> [--tool id=root,program]... [--bun path] [--json]` | Installs a newer release signed by the recorded key (the key, git, forges, dependency names and tools come from the record), then refreshes the machine files. Refuses with 4 when the installed set does not verify. |
+| `jig doctor [--json]` | Checks the harness, each tool's program and plugin (including the active copy where the tool can list it), Claude scopes, Bun, the `jig` command, the Codex hook, the gc job and the config fit. Exit 0 healthy, 1 failing check, 4 when the installed set is not the tested one. |
+| `jig status [--json]` | The daily job's state: where, schedule, next run, last receipt. |
+| `jig receipts gc [<date> or <run id>]` | Lists the collection receipts, or prints one. |
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
 | `jig gc` | Resource collection: reports what agent sessions leave behind and, with `--collect`, removes what is finished. `jig gc install` schedules the daily job. |
 | `jig budget` | What the outbound calls and each provider account spent. |
@@ -124,16 +130,28 @@ it schedules the installed harness program (`gc --scheduled`), so it refuses
 when the installation does not verify; `--uninstall` withdraws authority and
 does not check. Installing a new harness release moves an installed job to the
 new program, keeping its schedule and environment, and says on standard error
-what to run when it cannot. Run these commands by the program path
-`jig install` prints: the plugin's `jig` command on `PATH` is another program
-and refuses them. Hidden `jig gc status` and
-`jig gc doctor` report the job and the collection's own checks. Collection's
+what to run when it cannot.
+
+The `jig` command on `PATH` (`~/.local/bin/jig`) is a short script that runs a
+minimal launcher copy under `<jig home>/harness/launcher/<digest>/` (the files
+the harness embeds), which verifies and starts the installed program.
+`jig install` and `jig upgrade` have the program they just installed refresh,
+together, the gc job's program, that command's script and launcher copy, and
+the Codex hook, so each is the new release's. A file at the command's path
+that Jig did not write is never overwritten. An install into another Jig home
+(`JIG_HOME`) leaves the user's own job, command and hook alone; with `--bun` it
+writes the command only where there is none or its own. The default home owns
+whichever `jig` command Jig wrote, a trial home's included.
+`jig` with no arguments prints its identity; `jig help`, `jig <command> --help`
+and `jig completion <shell>` exit 0, and an unknown command or option exits 2.
+Collection's
 code and its [README](harness/src/gc/README.md) live in `harness/src/gc/`,
 the budget report in `harness/src/budget/`.
 
-`jig skill` also keeps its scripts' own exit codes, which each skill's text
-gives. Every other command ends with one of these codes, and says why on standard error as
-`jig: <code>: <reason>`:
+`jig skill` keeps its scripts' own exit codes, which each skill's text gives.
+Other commands use the codes below. Exit 1 from `jig doctor` signals a
+failed machine or configuration check. Exit 1 from `jig upgrade` means
+the new set is in force and a machine file still needs to be refreshed.
 
 | Code | Meaning |
 | --- | --- |
@@ -413,8 +431,8 @@ hands the worktree over. This is the rule for that dispatcher:
 - **Name the directories when you install the harness.** Pass
   `--dependencies node_modules` to `jig install`, once for each name (`.venv`
   and others). A name is a plain directory name, never a path, `.`, `..` or
-  `.git`. Without the option no directory is accepted, and each install states
-  it anew.
+  `.git`. Without the option no directory is accepted. Each `jig install`
+  states it anew, and `jig upgrade` keeps the recorded names.
 - **Git must ignore the directory.** The `.gitignore` files of the checked-out
   commit or the repository's `info/exclude` ignore it. The harness reads the
   `.gitignore` files from the commit, not from the disk. It does not read the
@@ -459,9 +477,9 @@ anything below a dependency directory differs from what the run started with.
 
 `jig run` starts one skill of the installed plugin in the current checkout,
 with the person's own credentials. It asks no hub, no dispatcher and no
-marketplace. `jig` here is the harness's own program and not the plugin's
-command of the same name, which has another `run`. The plugin's launcher finds
-and checks the installed one, so a person starts a run through it:
+marketplace. Where `jig install --bun` wrote the `jig` command, a person types
+`jig run do-item '#12'`; without it, the plugin's launcher finds and checks the
+installed harness:
 
 ```sh
 plugin=/path/to/the/installed/plugin

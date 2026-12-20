@@ -139,8 +139,7 @@ areas:
   # gate set's test legs. Each lists the areas whose changes should also run
   # its own tests; a test that imports a changed file runs whether listed or
   # not (scripts/test-reach.ts). Top-level plugin code with no narrower area
-  # (such as `plugin/jig.ts`) is reached through `plugin` alone and falls
-  # back to the deepest profile.
+  # is reached through `plugin` alone and falls back to the deepest profile.
   gc:
     title: "Resource garbage collection (jig gc)"
     category: skill
@@ -300,7 +299,7 @@ areas:
       ownTests: "bun run test ./tools/packages/harness/work-batch/ ./plugin/shared/__tests__/"
 
   runtime:
-    title: "The jig command lifecycle runtime"
+    title: "The plugin launcher runtime"
     category: library
     paths: ["plugin/runtime/**"]
     workspace: []
@@ -913,6 +912,8 @@ areas:
       - "tools/design/hub-storage-fixture.ts"
       - "tools/design/hub-storage-recovery-fixture.ts"
       - "tools/design/verify-hub-contract-cases.ts"
+      - "tools/packages/hub-enrollment-effects.ts"
+      - "tools/packages/hub-enrollment-fixture.ts"
       - "tools/packages/child.ts"
       - "lib/tree-root.ts"
       - "lib/bounded-shell.ts"
@@ -937,12 +938,13 @@ areas:
           - "formal/vectors/delegated-merge.json"
           - "formal/vectors/drive-pr-lease.json"
           - "formal/vectors/hub-admission.json"
+          - "formal/vectors/hub-revocation.json"
         source: ["formal/**", "tools/formal/check-formal.ts", "tools/formal/CheckObligations.lean"]
         command: "bun tools/formal/check-formal.ts --write"
         check: "bun tools/formal/check-formal.ts --check"
         notes: >-
           Compiled from the Lean 4 models under formal/ by Lake. The drive
-          lease suite and the hosted Hub admission suite replay their
+          lease suite and the hosted Hub admission and revocation suites replay their
           supported cases against the TypeScript implementations. The
           delegated-merge vectors are checked for freshness. Skips with a
           warning locally when lake is absent. CI enforces freshness with
@@ -973,7 +975,7 @@ areas:
         check: "bun tools/formal/generate-hub-replay.ts --check"
         notes: >-
           Digests of what the Quint restatement of the Lean model answers for
-          every recorded Lean case, refusals included. The input check runs
+          every recorded Lean admission case, refusals included. The input check runs
           without Quint and compares each digest with Lean's answer. The
           formal proof job also runs the pinned Quint and fails on any
           difference from Lean or from the fixture.
@@ -985,6 +987,7 @@ areas:
           - "formal/hub/index.json"
           - "formal/quint/replay/hubAdmission.qnt"
           - "formal/vectors/hub-admission.json"
+          - "formal/vectors/hub-revocation.json"
           - "packages/hub/src/storage/**"
           - "packages/protocol/src/bindings/**"
           - "tools/design/hub-contract/**"

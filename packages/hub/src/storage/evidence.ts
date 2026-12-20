@@ -18,6 +18,7 @@ import {
   unchanged,
 } from "./connection.ts";
 import { storedEffect } from "./effects.ts";
+import { purgedThrough } from "./purged.ts";
 import type { RecoveryMutation, RecoveryPurge } from "./recovered.ts";
 
 export interface EffectEvidence {
@@ -28,15 +29,6 @@ export interface EffectEvidence {
 
 export function evidenceObject(reservationId: string) {
   return `effect:${identifier(reservationId)}`;
-}
-
-export function purgedThrough(tx: Queries, objectId: string) {
-  return Number(
-    first<{ through_rev: bigint }>(
-      tx,
-      sql`SELECT through_rev FROM applied_purge WHERE object_id=${objectId}`,
-    )?.through_rev ?? 0n,
-  );
 }
 
 /** The bytes a stored digest names, or undefined when they are purged or absent. */

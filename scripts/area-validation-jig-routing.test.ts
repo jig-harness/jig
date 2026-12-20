@@ -121,14 +121,14 @@ test("on Jig's catalog an unmatched file, or code no own tests cover, runs every
   expect(
     testLegs("packages/harness/src/skills/explain/sheet.ts", "stray-file.xyz"),
   ).toEqual(wholeSuite);
-  expect(testLegs("plugin/jig.ts")).toEqual(wholeSuite);
+  expect(testLegs("plugin/gc/bunfig.toml")).toEqual(wholeSuite);
   expect(testLegs("package.json")).toEqual(wholeSuite);
   const unmatched = planOf("stray-file.xyz");
   expect(unmatched).toMatchObject({
     seedAreas: [],
     unmatched: ["stray-file.xyz"],
   });
-  for (const change of [unmatched, planOf("plugin/jig.ts")])
+  for (const change of [unmatched, planOf("plugin/gc/bunfig.toml")])
     expect(change.areas).toEqual(
       expect.arrayContaining(["drive-pr", "website"]),
     );

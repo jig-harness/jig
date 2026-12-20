@@ -32,6 +32,9 @@ export function allowedDirs(
   return visit(name) ? [...dirs].sort() : undefined;
 }
 
+/** The attribute a bundler appends to a file imported as text (`with { type: 'text' }`). */
+const IMPORT_ATTRIBUTE = / with \{ type: '[a-z]+' \}$/;
+
 /**
  * The bundler's input paths as paths relative to `root`, with forward
  * slashes on every platform (the boundary map and the evidence use them). The
@@ -45,7 +48,9 @@ export function rootRelative(
   flavor: Pick<typeof nodePath, "relative" | "resolve"> = nodePath,
 ): string[] {
   return inputs.map((input) =>
-    flavor.relative(root, flavor.resolve(cwd, input)).replaceAll("\\", "/"),
+    flavor
+      .relative(root, flavor.resolve(cwd, input.replace(IMPORT_ATTRIBUTE, "")))
+      .replaceAll("\\", "/"),
   );
 }
 

@@ -118,3 +118,16 @@ export type {
 } from "./work-items.ts";
 export { sourceItemOf, workIdOf } from "./work-id.ts";
 export type { StoredSession, StoredViewer, ViewerTerms } from "./viewers.ts";
+export type {
+  BoundRepository,
+  MeasurementReader,
+} from "./measurement/boundary.ts";
+export type { ConfirmedCharge } from "./measurement/charges.ts";
+export type { MeasuredRow } from "./measurement/measured-row.ts";
+export type {
+  EvidenceQuery,
+  MeasuredGroup,
+  MeasuredValue,
+  PeriodQuery,
+} from "./measurement/reads.ts";
+export type { ReviewPage, ReviewResponse } from "./measurement/review.ts";

@@ -14,8 +14,9 @@ import {
   readQuery,
 } from "./connection.ts";
 import { type AppliedProof, provesWrite } from "./effect-outcomes.ts";
-import { storedEffect } from "./effects.ts";
-import { evidenceObject, purgedThrough } from "./evidence.ts";
+import { enrollmentEnded, storedEffect } from "./effects.ts";
+import { evidenceObject } from "./evidence.ts";
+import { purgedThrough } from "./purged.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { parseStoredJson } from "./records.ts";
 import { conflict } from "./replay.ts";
@@ -24,7 +25,8 @@ import { releaseSettledEffect } from "./settlement.ts";
 /** One escalated effect, who decides it, and what they looked at. */
 export interface DecidedEffect {
   readonly reservationId: string;
-  readonly invocationId: string;
+  /** Null for a reservation that the Hub never admitted. */
+  readonly invocationId: string | null;
   readonly operatorId: string;
   /** What the owner looked at, and what it showed. */
   readonly externalCheckSummary: string;
@@ -61,7 +63,9 @@ const stated = (value: string) =>
 
 type Effect = NonNullable<ReturnType<typeof storedEffect>>;
 
-/** A launch is no write: only its host can prove that its worker is gone. */
+/** A launch is no write: only its host can prove that its worker is gone. Once
+ * that host was revoked it proves nothing, also when it is enrolled again, so
+ * then the owner decides that too. */
 function decides(
   tx: Queries,
   effect: Effect,
@@ -69,15 +73,21 @@ function decides(
 ): boolean {
   if (
     effect.status !== "escalated" ||
-    effect.effect_kind === "launch" ||
     effect.invocation !== input.invocationId ||
     !stated(input.externalCheckSummary)
   )
     return false;
-  return input.decision === "applied"
-    ? !!appliedEvidence(input.proof) && provesWrite(tx, effect, input.proof)
-    : stated(input.senderExclusionProof) &&
-        stated(input.destinationExclusionProof);
+  if (input.decision === "applied")
+    return (
+      effect.invocation !== null &&
+      !!appliedEvidence(input.proof) &&
+      provesWrite(tx, effect, input.proof)
+    );
+  return (
+    (effect.effect_kind !== "launch" || enrollmentEnded(tx, effect)) &&
+    stated(input.senderExclusionProof) &&
+    stated(input.destinationExclusionProof)
+  );
 }
 
 /** The owner's words go to the independent store, from which they can be
@@ -140,6 +150,7 @@ export function operatorOperations(
         workId: effect.work_id,
         attempt: Number(effect.attempt_no),
         hostId: effect.host_id,
+        hostRevoked: readQuery(() => enrollmentEnded(db, effect)),
         handedOverAtMs:
           effect.consumed_ms === null ? null : Number(effect.consumed_ms),
         ...(reason === undefined ? {} : { reason }),

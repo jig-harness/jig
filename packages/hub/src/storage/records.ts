@@ -102,9 +102,30 @@ export function hostGrantMatches(
   );
 }
 
-/** A consumed effect whose outcome nobody has settled or escalated. */
+/** An effect that its host may still settle, or never began. */
+export const OPEN_EFFECT = [
+  "reserved",
+  "possibly-started",
+  "possibly-sent",
+  "running",
+] as const;
+
+/** Why an effect waits for the owner when its host was revoked. A host states
+ * none of its own reasons this way. */
+const HOST_REVOKED = "host-revoked";
+
+/** What the Hub keeps of an effect that a revocation escalates. */
+export const revokedEvidence = (evidence: string) =>
+  canonicalJson({
+    ...(parseStoredJson(evidence) as Readonly<Record<string, unknown>>),
+    reason: HOST_REVOKED,
+  });
+
+/** A consumed effect that nobody has settled or escalated, or whose host was
+ * revoked and whose outcome the owner has not decided. */
 export const outstandingEffect = sql.raw(
-  "p='work' AND status IN ('possibly-started','possibly-sent','running')",
+  `p='work' AND consumed_ms IS NOT NULL AND (status IN ('possibly-started','possibly-sent','running')
+    OR (status='escalated' AND json_extract(evidence,'$.reason')='${HOST_REVOKED}'))`,
 );
 
 export interface QuarantineState {
@@ -115,7 +136,8 @@ export interface QuarantineState {
 }
 
 /** Admissions reopen when the deadline has passed and every restored effect
- * is settled or escalated. Nothing is consumed during a quarantine, so the
+ * is settled, escalated by its host or, after a revocation, decided by the
+ * owner. Nothing is consumed during a quarantine, so the
  * consumption time tells a restored effect from one admitted after reopening.
  * A reservation left unconsumed has expired by the deadline. */
 export function quarantineState(db: Queries, nowMs: number): QuarantineState {

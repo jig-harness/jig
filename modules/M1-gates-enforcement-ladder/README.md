@@ -384,7 +384,8 @@ What this module provides:
   agent a wrap-up instruction within a margin of the runtime's turn cap;
   registered for Claude Code by [`plugin/hooks/hooks.json`](../../plugin/hooks/hooks.json)
   and for Codex, whose per-release re-approval of a plugin's hooks it avoids,
-  by an entry `jig upgrade` writes into the Codex home that runs a stable
+  by an entry the harness's `jig install` and `jig upgrade` write into the
+  Codex home that runs a stable
   [shim](../../plugin/hooks/codex-shim.ts); tested in
   [`plugin/hooks/__tests__/`](../../plugin/hooks/__tests__/).
 - [`reference/retry-classified/`](reference/retry-classified/) — the
