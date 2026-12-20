@@ -746,13 +746,19 @@ export function closeDatabase(path: string): void {
 // module at startup. Only a realm an active harness marks registers a closer,
 // so a production copy keeps no realm-lifetime reference, and the harness
 // retires its registrations when its scope is done.
-declare global {
-  var __jigDatabaseClosers: Set<(path: string) => void> | undefined;
-  var __jigDatabaseHarness: boolean | undefined;
-}
-if (globalThis.__jigDatabaseHarness === true) {
-  globalThis.__jigDatabaseClosers ??= new Set();
-  globalThis.__jigDatabaseClosers.add(closeDatabase);
+const closeDatabaseKey = Symbol.for("jig.records.close-database");
+const closeDatabaseHarnessKey = Symbol.for(
+  "jig.records.close-database.harness",
+);
+const closeDatabaseGlobals = globalThis as typeof globalThis & {
+  [closeDatabaseKey]?: Set<(path: string) => void>;
+  [closeDatabaseHarnessKey]?: boolean;
+};
+if (closeDatabaseGlobals[closeDatabaseHarnessKey] === true) {
+  const closeDatabaseClosers =
+    closeDatabaseGlobals[closeDatabaseKey] ?? new Set();
+  closeDatabaseClosers.add(closeDatabase);
+  closeDatabaseGlobals[closeDatabaseKey] = closeDatabaseClosers;
 }
 
 /** The schema version of the database at `path`, read without migrating it; `null` when it cannot be read. */
