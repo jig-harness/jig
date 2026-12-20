@@ -77,7 +77,7 @@ export const STORAGE_OPERATIONS = {
   ),
   "admin.effect.resolve": owed(
     OWED_RESERVATION,
-    "the admission replay does not supply the operator evidence required by storage",
+    "storage answers operator resolution from the operator's proof fields without verifying them; the admission replay has no verified operator evidence to supply, and the host-revocation stage exercises the storage operation",
   ),
 } as const satisfies OperationTable;
 

@@ -1,12 +1,21 @@
 // The local operator attests to external evidence. Storage checks its shape
-// and binds it to the escalation before releasing any target.
+// and binds it to the escalation before releasing any target. The operator's
+// free text is sensitive evidence kept apart from the permanent log.
 import {
   type AdminEffectResolveCommand,
   isAdminEffectResolveCommand,
 } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
-import { changed, type Queries, readQuery, unchanged } from "./connection.ts";
+import { digestBytes } from "../recovery-log/integrity.ts";
+import {
+  changed,
+  first,
+  type Queries,
+  readQuery,
+  unchanged,
+} from "./connection.ts";
 import { storedEffect } from "./effects.ts";
+import { effectEvidenceObject, purgedThrough } from "./evidence.ts";
 import { canonicalJson } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { checkReplay, conflict, replayIdentity, saveReplay } from "./replay.ts";
@@ -28,64 +37,35 @@ const proofKinds = {
   "pr.merge": "merge-sha",
 };
 const detail = (v: unknown) =>
-  typeof v === "string" && v.length <= 512 && !!v.trim();
-const subject = (v: unknown) =>
-  typeof v === "string" && /^[A-Za-z0-9._:/-]{1,128}$/.test(v);
+  typeof v === "string" && v.length <= 512 && v.isWellFormed() && !!v.trim();
 
 function validDecision(input: OperatorDecision, nowMs: number) {
-  const {
-    reservationId,
-    invocationId,
-    operatorId,
-    reason,
-    externalCheckSummary,
-    idempotencyKey = reservationId,
-  } = input;
-  if (!detail(reason) || !detail(externalCheckSummary)) return false;
+  const idempotencyKey = input.idempotencyKey ?? input.reservationId;
+  if (!detail(input.reason) || !detail(input.externalCheckSummary))
+    return false;
   if (
     input.decision === "absent" &&
     (!detail(input.senderExclusionProof) ||
       !detail(input.destinationExclusionProof))
   )
     return false;
-  // No invocation exists before consumption. Only a local absence decision
-  // with both exclusion proofs can name the reservation alone.
-  if (invocationId === undefined)
-    return (
-      input.decision === "absent" &&
-      typeof reservationId === "string" &&
-      /^[a-f0-9]{32}$/.test(reservationId) &&
-      subject(operatorId) &&
-      subject(idempotencyKey) &&
-      Object.keys(input).every((key) =>
-        [
-          "decision",
-          "reservationId",
-          "operatorId",
-          "idempotencyKey",
-          "reason",
-          "externalCheckSummary",
-          "senderExclusionProof",
-          "destinationExclusionProof",
-        ].includes(key),
-      )
-    );
-  return (
-    isAdminEffectResolveCommand({
-      kind: "admin.effect.resolve",
-      v: 1,
-      id: reservationId,
-      payload: {
-        ...input,
-        idempotencyKey,
-        resolution: "operator-resolved",
-        resolvedAtMs: nowMs,
-      },
-    }) &&
-    (input.decision !== "applied" ||
-      (detail(input.appliedEvidence.targetRef) &&
-        input.appliedEvidence.observedAtMs <= nowMs))
-  );
+  if (
+    input.decision === "applied" &&
+    (!detail(input.appliedEvidence.targetRef) ||
+      input.appliedEvidence.observedAtMs > nowMs)
+  )
+    return false;
+  return isAdminEffectResolveCommand({
+    kind: "admin.effect.resolve",
+    v: 1,
+    id: input.reservationId,
+    payload: {
+      ...input,
+      idempotencyKey,
+      resolution: "operator-resolved",
+      resolvedAtMs: nowMs,
+    },
+  });
 }
 export function operatorOperations(
   mutate: RecoveryMutation,
@@ -104,7 +84,7 @@ export function operatorOperations(
           workId: string;
           target: string;
         }>(sql`SELECT e.reservation AS reservationId,e.invocation AS invocationId,a.host_id AS hostId,
-        json_extract(e.evidence,'$.escalationCause') AS cause,e.effect_kind AS effectKind,e.work_id AS workId,e.target_body AS target
+        e.escalation_cause AS cause,e.effect_kind AS effectKind,e.work_id AS workId,e.target_body AS target
         FROM effect e JOIN attempt a USING(p,work_id,attempt_no)
         WHERE e.p='work' AND e.status='escalated' ORDER BY e.reservation`),
       );
@@ -127,6 +107,10 @@ export function operatorOperations(
         nowMs,
       );
       const state = "operator-resolved" as const;
+      const objectId = effectEvidenceObject(reservationId);
+      let stored:
+        | { revision: number; digest: string; bytes: Uint8Array }
+        | undefined;
       return mutate(
         "work",
         [],
@@ -139,15 +123,52 @@ export function operatorOperations(
             effect?.status !== "escalated" ||
             effect.invocation !== (invocationId ?? null) ||
             (input.decision === "applied" &&
-              input.appliedEvidence.proofKind !==
-                proofKinds[effect.effect_kind])
+              (input.appliedEvidence.proofKind !==
+                proofKinds[effect.effect_kind] ||
+                effect.consumed_ms === null ||
+                input.appliedEvidence.observedAtMs <
+                  Number(effect.consumed_ms)))
           )
             return conflict("reconciliation-proof-invalid");
-          const evidence = canonicalJson({ ...input, resolvedAtMs: nowMs });
-          tx.run(sql`UPDATE effect SET status='operator-resolved', evidence=json_set(evidence,'$.operatorDecision',json(${evidence})) || ''
- WHERE p='work' AND reservation=${reservationId}`);
+          const bytes = new TextEncoder().encode(
+            canonicalJson({ ...input, resolvedAtMs: nowMs }),
+          );
+          const digest = digestBytes(bytes);
+          const latest = first<{ revision: bigint }>(
+            tx,
+            sql`SELECT revision FROM effect_evidence WHERE p='work' AND reservation=${reservationId}
+              ORDER BY revision DESC LIMIT 1`,
+          );
+          const revision =
+            Math.max(
+              Number(latest?.revision ?? 0n),
+              purgedThrough(tx, objectId),
+            ) + 1;
           tx.run(
-            sql`DELETE FROM exclusive_target WHERE p='work' AND reservation=${reservationId}`,
+            sql`INSERT INTO effect_evidence VALUES ('work',${reservationId},${revision},${digest})`,
+          );
+          const binding = canonicalJson({
+            decision: input.decision,
+            operatorId,
+            resolvedAtMs: nowMs,
+            evidenceRevision: revision,
+            evidenceDigest: digest,
+            ...(invocationId === undefined ? {} : { invocationId }),
+            ...(input.decision === "applied"
+              ? {
+                  proofKind: input.appliedEvidence.proofKind,
+                  observedAtMs: input.appliedEvidence.observedAtMs,
+                }
+              : {}),
+          });
+          tx.run(sql`UPDATE effect SET status='operator-resolved',
+            evidence=json_set(evidence,'$.operatorDecision',json(${binding})) || ''
+            WHERE p='work' AND reservation=${reservationId}`);
+          // The resolved effect still holds its target for the attempt.
+          tx.run(
+            sql`UPDATE exclusive_target SET reservation=NULL WHERE p='work'
+              AND reservation=${reservationId} AND work_id=${effect.work_id}
+              AND attempt_no=${effect.attempt_no}`,
           );
           tx.run(
             sql`UPDATE work_order SET evaluation=evaluation+1 WHERE p='work' AND work_id=${effect.work_id}`,
@@ -156,9 +177,14 @@ export function operatorOperations(
             sql`UPDATE offer SET status='invalidated' WHERE p='work' AND work_id=${effect.work_id} AND status='pending'`,
           );
           saveReplay(tx, identity, "work", opId, { state });
+          stored = { revision, digest, bytes };
           return { ...changed, state };
         },
-        { retryKey: identity.key },
+        {
+          retryKey: identity.key,
+          evidence: () =>
+            stored === undefined ? undefined : { objectId, ...stored },
+        },
       );
     },
   };

@@ -100,7 +100,7 @@ retention. Neither a read nor replay of an outcome confers new authority.
 | `OP-EFF-02` | `effect.consume` | A | Pending invocation, live reservation and proposal | Work consume, anchor progress, possible start or send and retained locks |
 | `OP-EFF-03` | `effect.status` | R | Scoped reservation or caller reserve key | Return status only |
 | `OP-EFF-04` | `effect.reconcile` | K | Invocation and proof against retained anchor or runtime | Work settlement or running state, anchor update, unlock only on proof |
-| `OP-EFF-04` | `admin.effect.resolve @ admin-cli` | K | Local administrator, escalation and invocation-bound proof | Work operator settlement and audit, release only on authoritative resolution |
+| `OP-EFF-04` | `admin.effect.resolve @ admin-cli` | K | Local administrator, escalation, and either a matching invocation or an unconsumed reservation with both exclusion proofs | Work operator settlement and audit, release only on authoritative resolution |
 | `OP-EFF-05` | `merge.delegate` | A | Certified head, policy and current merge evidence | Work admission → local journal and merge once → verified settlement or escalation |
 | `OP-EFF-06` | `authority.transfer` | S | Drained authority and old generation | External conditional generation advance → local verified binding |
 | `OP-EFF-07` | `grant.propagate` | S | Grant revision and destination progress | Directory closure or approval → local revision and leases → directory confirmation |

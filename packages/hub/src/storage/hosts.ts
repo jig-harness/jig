@@ -342,10 +342,8 @@ function enrollmentToRevoke(tx: Queries, target: RevocationTarget) {
 }
 
 function escalateRevokedEffects(tx: Queries, hostId: string) {
-  // Strip SQLite's JSON subtype so the recovery log captures evidence as text.
   return (
-    tx.all(sql`UPDATE effect SET status='escalated',
-    evidence=json_set(evidence,'$.escalationCause','host-revoked') || ''
+    tx.all(sql`UPDATE effect SET status='escalated', escalation_cause='host-revoked'
     WHERE p='work' AND status IN ('reserved','possibly-started','possibly-sent','running')
     AND (work_id,attempt_no) IN (SELECT work_id,attempt_no FROM attempt
       WHERE p='work' AND host_id=${hostId}) RETURNING reservation`).length > 0
@@ -403,72 +401,83 @@ function grantOperations(
       reason: RevocationReason,
       actor?: string,
     ) {
-      return mutate("directory", ["work"], (tx) => {
-        const nowMs = clock();
-        const found = enrollmentToRevoke(tx, target);
-        // A host that leaves keeps the approval to join again. An
-        // administrator's revocation ends that too.
-        const withdrawn =
-          "hostId" in target &&
-          withdrawApprovals(
+      return mutate(
+        "directory",
+        ["work"],
+        (tx) => {
+          const nowMs = clock();
+          const found = enrollmentToRevoke(tx, target);
+          // A host that leaves keeps the approval to join again. An
+          // administrator's revocation ends that too.
+          const withdrawn =
+            "hostId" in target &&
+            withdrawApprovals(
+              tx,
+              target.hostId,
+              actor ?? target.hostId,
+              recoveryEpoch,
+              nowMs,
+            );
+          if (!found)
+            return withdrawn
+              ? {
+                  ...changed,
+                  alreadyRevoked: false,
+                  hostId: target.hostId,
+                  revocation: revocationOf(nowMs, 0, reason),
+                }
+              : refuse("not-found");
+          const { credential, enrollment, generation } = found;
+          const { hostId } = enrollment;
+          const prior = readRevocation(tx, hostId, generation);
+          if (prior) {
+            // A late leave must never reach a subsequent enrollment.
+            const escalated =
+              "hostId" in target && escalateRevokedEffects(tx, hostId);
+            return {
+              ...(withdrawn || escalated ? changed : unchanged),
+              alreadyRevoked: !withdrawn,
+              hostId,
+              revocation: prior,
+            };
+          }
+          if (!found.live)
+            throw new HubStorageError(
+              "invalid-database",
+              "a revoked Hub enrollment has no revocation",
+            );
+          // A key that rotation replaced no longer speaks for the host.
+          if (credential && credential.revokedAtMs !== null)
+            return refuse("credential-revoked");
+          const releasedLeases = heldOwnerLeases(tx, hostId, nowMs);
+          revokeCredentials(tx, hostId, nowMs);
+          tx.run(sql`UPDATE incarnation_history SET retired_ms=${nowMs}
+            WHERE p='directory' AND host_id=${hostId} AND retired_ms IS NULL`);
+          const { grantRevision } = writeEnrollment(
             tx,
-            target.hostId,
-            actor ?? target.hostId,
-            recoveryEpoch,
+            { ...terms(enrollment), status: "revoked" },
+            actor ?? hostId,
             nowMs,
           );
-        if (!found)
-          return withdrawn
-            ? {
-                ...changed,
-                hostId: target.hostId,
-                revocation: revocationOf(nowMs, 0, reason),
-              }
-            : refuse("not-found");
-        const { credential, enrollment, generation } = found;
-        const { hostId } = enrollment;
-        const prior = readRevocation(tx, hostId, generation);
-        if (prior) {
-          // A late leave must never reach a subsequent enrollment.
-          const escalated =
-            "hostId" in target && escalateRevokedEffects(tx, hostId);
-          return {
-            ...(withdrawn || escalated ? changed : unchanged),
+          const revocation = revocationOf(nowMs, releasedLeases, reason);
+          insertEvent(
+            tx,
+            "revocation",
             hostId,
-            revocation: prior,
-          };
-        }
-        if (!found.live)
-          throw new HubStorageError(
-            "invalid-database",
-            "a revoked Hub enrollment has no revocation",
+            grantRevision,
+            String(generation),
+            nowMs,
+            revocation,
           );
-        // A key that rotation replaced no longer speaks for the host.
-        if (credential && credential.revokedAtMs !== null)
-          return refuse("credential-revoked");
-        const releasedLeases = heldOwnerLeases(tx, hostId, nowMs);
-        revokeCredentials(tx, hostId, nowMs);
-        tx.run(sql`UPDATE incarnation_history SET retired_ms=${nowMs}
-          WHERE p='directory' AND host_id=${hostId} AND retired_ms IS NULL`);
-        const { grantRevision } = writeEnrollment(
-          tx,
-          { ...terms(enrollment), status: "revoked" },
-          actor ?? hostId,
-          nowMs,
-        );
-        const revocation = revocationOf(nowMs, releasedLeases, reason);
-        insertEvent(
-          tx,
-          "revocation",
-          hostId,
-          grantRevision,
-          String(generation),
-          nowMs,
-          revocation,
-        );
-        escalateRevokedEffects(tx, hostId);
-        return { ...changed, hostId, revocation };
-      });
+          // A host's own leave keeps its effects for settlement or a later
+          // administrator revocation; only the administrator escalates them.
+          if ("hostId" in target) escalateRevokedEffects(tx, hostId);
+          return { ...changed, alreadyRevoked: false, hostId, revocation };
+        },
+        "hostId" in target
+          ? { decision: { operation: "admin.revoke", subject: target.hostId } }
+          : {},
+      );
     },
   };
 }

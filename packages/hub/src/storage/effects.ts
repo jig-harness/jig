@@ -108,6 +108,7 @@ interface StoredEffect {
   readonly consume_anchor_seq: bigint | null;
   readonly burn_retry_seq: bigint | null;
   readonly burn_retry_digest: string | null;
+  readonly consumed_ms: bigint | null;
 }
 
 export function storedEffect(db: Queries, reservation: string) {
@@ -115,7 +116,7 @@ export function storedEffect(db: Queries, reservation: string) {
     db,
     sql`
     SELECT e.work_id,e.attempt_no,e.status,e.invocation,e.effect_kind,e.digest,e.target_body,e.expires_ms,a.host_id,a.boot,
-      r.evidence_rev,r.evidence_deadline_ms,r.consume_anchor_seq,r.burn_retry_seq,r.burn_retry_digest
+      r.evidence_rev,r.evidence_deadline_ms,r.consume_anchor_seq,r.burn_retry_seq,r.burn_retry_digest,e.consumed_ms
     FROM effect AS e JOIN attempt AS a ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
     JOIN effect_recovery AS r ON r.p=e.p AND r.reservation=e.reservation
     WHERE e.p='work' AND e.reservation=${reservation}`,

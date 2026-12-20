@@ -43,6 +43,8 @@ test("only a matching operator decision can release an escalated invocation", as
     { invocationId: "0".repeat(32) },
     { senderExclusionProof: " " },
     { destinationExclusionProof: "" },
+    { reason: "bad\uD800" },
+    { externalCheckSummary: "bad\uDC00" },
   ]) {
     expect(await hub.resolveEffect({ ...input, ...bad })).toMatchObject({
       ok: false,
@@ -59,4 +61,52 @@ test("only a matching operator decision can release an escalated invocation", as
   expect(
     await hub.resolveEffect({ ...input, reason: "different" }),
   ).toMatchObject({ ok: false, code: "key-reused" });
+});
+
+test("an applied decision observes the effect after it was consumed", async () => {
+  using scratch = enrollmentScratch();
+  await using server = await openHub(scratch, "hub");
+  const {
+    hostId,
+    incarnation: boot,
+    grantRevision,
+  } = await openHost(scratch, server).join();
+  const { hub } = server;
+  await hub.addPartition(trackerPartition(observation.sourceInstanceId));
+  const launch = await reserveLaunch(
+    hub,
+    { hostId, boot, grantRevision },
+    scratch.clock.now(),
+    "applied",
+  );
+  expect(await hub.consumeEffect(launch)).toMatchObject({ ok: true });
+  expect(await hub.escalateEffect({ ...launch, id: "escalate" })).toMatchObject(
+    { ok: true },
+  );
+  const input = {
+    reservationId: launch.reservationId,
+    invocationId: launch.invocationId,
+    operatorId: "operator",
+    decision: "applied" as const,
+    appliedEvidence: {
+      proofKind: "runtime-exit" as const,
+      targetRef: "run",
+      observedAtMs: 0,
+    },
+    reason: "checked the runtime journal",
+    externalCheckSummary: "the runtime exited",
+  };
+  expect(await hub.resolveEffect(input)).toMatchObject({
+    ok: false,
+    code: "reconciliation-proof-invalid",
+  });
+  expect(
+    await hub.resolveEffect({
+      ...input,
+      appliedEvidence: {
+        ...input.appliedEvidence,
+        observedAtMs: scratch.clock.now(),
+      },
+    }),
+  ).toMatchObject({ ok: true, changed: true });
 });

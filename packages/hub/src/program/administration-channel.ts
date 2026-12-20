@@ -1,7 +1,9 @@
 // Scope: the running Hub's local administration socket. Only the operating
 // system account that runs the Hub can open its directory, and no listener
 // address reaches it. A second process must not open the storage itself: that
-// would fence the Hub it means to administer.
+// would fence the Hub it means to administer. A command's `actor` is that
+// account's label for the operator, recorded as given, never a separately
+// authenticated identity.
 import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { join } from "node:path";

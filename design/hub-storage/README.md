@@ -210,7 +210,10 @@ that names no known kind.
    versioned decided transition at the next sequence and advances the
    head in **one transaction**. Directory entries also serve as the
    authorization ledger. Give each decision a unique internal `op_id`,
-   independent of registry operation and nullable retry key.
+   independent of registry operation and nullable retry key. A directory
+   revocation that escalates work effects binds `admin.revoke` and its host
+   in the decided transition, so replay accepts that cross-partition change
+   only for the decision that made it.
 5. After durable confirmation apply exactly that decision, including
    replay outcome, local change event and `partition_head`, atomically.
    Commit, then check the token inside the signing boundary and recheck
@@ -273,7 +276,10 @@ proposal and patch digest. Record possible start or send at consume.
 Hold launch through proven exit and zero live processes, retain attempt
 through publication and reject terminal closure with unresolved effects.
 An escalated lock survives all lease expiry until verified resolution.
-There are no offline managed starts. The `effect.consume` deciding write
+A host-revoked escalation records its cause in `escalation_cause`; an
+operator decision keeps the disposition and its binding in the row and
+stores free text, exclusion proofs and the destination reference as
+sensitive evidence beside the log. There are no offline managed starts. The `effect.consume` deciding write
 records `effect.consumed_ms` once; the schema refuses its replacement, so
 settlement and recovery preserve the original time. `attempt.granted_ms` is
 recorded at the granting write and `replay.received_ms` at first acceptance

@@ -148,8 +148,8 @@ export async function checkStorage(
       ('work','a',1,'h','boot',1,'lease1',10,NULL,NULL,'done',1),
       ('work','a',2,'h','boot',2,'lease2',20,NULL,NULL,NULL,11);
     INSERT INTO effect VALUES
-      ('work','first','a',1,NULL,'git.push','{}','digest',10,'abandoned','{}',NULL),
-      ('work','second','a',2,NULL,'git.push','{}','digest',20,'reserved','{}',NULL);
+      ('work','first','a',1,NULL,'git.push','{}','digest',10,'abandoned','{}',NULL,NULL),
+      ('work','second','a',2,NULL,'git.push','{}','digest',20,'reserved','{}',NULL,NULL);
     INSERT INTO exclusive_target VALUES ('work','branch','ref','a',2,NULL)`);
   const bind = db.prepare(
     "UPDATE exclusive_target SET reservation=? WHERE resource_id='ref'",

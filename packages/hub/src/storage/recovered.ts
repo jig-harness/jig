@@ -48,6 +48,7 @@ import { joinOperations } from "./joins.ts";
 import {
   hostGrantMatches,
   type CheckedHost,
+  type DecisionBinding,
   quarantineState,
 } from "./records.ts";
 import {
@@ -73,6 +74,8 @@ import { workOperations } from "./work.ts";
 
 interface MutationConfig {
   readonly retryKey?: string;
+  /** The operation and subject bound in the entry's durable decision. */
+  readonly decision?: DecisionBinding;
   /** Evaluated after a decision that appends, so it can name what that created. */
   readonly evidence?: () => AppendRecoveryEntry["evidence"];
 }
@@ -215,7 +218,7 @@ function coordinatorWriter(
         1,
       );
       const seq = storedInteger(previous.seq + 1, "next partition sequence", 1);
-      const changes = capture(partition);
+      const changes = capture(partition, config?.decision);
       const outcome = decide(db, opId);
       if (!outcome.ok || !outcome.changed) return outcome;
       const payload = changes();
@@ -228,7 +231,10 @@ function coordinatorWriter(
         opId,
         version: 1,
         retryKey: config?.retryKey ?? null,
-        decidedTransition: encodeDecision({ serial, opId: position.op_id }),
+        decidedTransition: encodeDecision(
+          { serial, opId: position.op_id },
+          config?.decision,
+        ),
         payload,
         payloadDigest: digestBytes(payload),
         ...(evidence ? { evidence } : {}),

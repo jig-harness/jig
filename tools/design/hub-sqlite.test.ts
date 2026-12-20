@@ -149,3 +149,86 @@ test("message uniqueness catches a duplicate even with distinct retry and operat
   ).toEqual({ message_id: "message" });
   expect(() => migrateHub(db)).toThrow(/schema mismatch/i);
 });
+
+function seedV4(db: Database) {
+  for (const name of [
+    "0001_authority.sql",
+    "0002_inventory.sql",
+    "0003_recovery.sql",
+    "0004_origin.sql",
+  ])
+    db.exec(
+      readFileSync(
+        new URL(
+          `../../packages/hub/src/storage/migrations/${name}`,
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+  db.exec(`PRAGMA application_id = 0x4a485542;
+    PRAGMA user_version = 4;
+    INSERT INTO instance_root VALUES (1,'sample',1,'manifest',0);
+    INSERT INTO partition_head VALUES ('work','work',0,NULL,NULL),('directory','directory',0,NULL,NULL);
+    INSERT INTO work_order VALUES ('work','w','target',1,1,NULL,1,'{}');
+    INSERT INTO attempt VALUES ('work','w',1,'host','boot',1,'lease',1000,NULL,NULL,NULL,1);
+    INSERT INTO effect VALUES ('work','r','w',1,NULL,'launch','{}','digest',1000,'reserved','{}',NULL);
+    INSERT INTO exclusive_target VALUES ('work','branch','ref','w',1,'r');
+    INSERT INTO effect_recovery VALUES ('work','r',1,999,NULL,NULL,NULL);
+    INSERT INTO effect_evidence VALUES ('work','r',1,'digest')`);
+}
+
+test("migrating a populated version-4 database keeps its effects, targets, recovery metadata and evidence", () => {
+  using db = new Database(":memory:");
+  seedV4(db);
+  migrateHub(db);
+  checkCurrent(db);
+  expect(
+    db
+      .query(
+        "SELECT reservation,work_id,attempt_no,status,escalation_cause FROM effect",
+      )
+      .all(),
+  ).toEqual([
+    {
+      reservation: "r",
+      work_id: "w",
+      attempt_no: 1,
+      status: "reserved",
+      escalation_cause: null,
+    },
+  ]);
+  expect(db.query("SELECT * FROM exclusive_target").all()).toEqual([
+    {
+      p: "work",
+      resource_kind: "branch",
+      resource_id: "ref",
+      work_id: "w",
+      attempt_no: 1,
+      reservation: "r",
+    },
+  ]);
+  expect(db.query("SELECT * FROM effect_recovery").all()).toEqual([
+    {
+      p: "work",
+      reservation: "r",
+      evidence_rev: 1,
+      evidence_deadline_ms: 999,
+      consume_anchor_seq: null,
+      burn_retry_seq: null,
+      burn_retry_digest: null,
+    },
+  ]);
+  expect(db.query("SELECT * FROM effect_evidence").all()).toEqual([
+    { p: "work", reservation: "r", revision: 1, digest: "digest" },
+  ]);
+  // The new column keeps a host-revoked escalation and refuses another cause.
+  db.run(
+    "UPDATE effect SET status='escalated', escalation_cause='host-revoked' WHERE reservation='r'",
+  );
+  expect(() =>
+    db.run(
+      "UPDATE effect SET escalation_cause='administrator' WHERE reservation='r'",
+    ),
+  ).toThrow(/CHECK constraint/);
+});

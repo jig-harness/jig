@@ -101,7 +101,7 @@ function checkEffectBounds(insert: ReturnType<Database["prepare"]>): void {
 
 function checkEffectRows(db: Database, defs: EffectDefs): void {
   const insert = db.prepare(`INSERT INTO effect VALUES
-    ('work','r','w5',1,?1,?2,'{}','digest',999,?3,'{}',?4)`);
+    ('work','r','w5',1,?1,?2,'{}','digest',999,?3,'{}',?4,NULL)`);
   const states =
     defs.effectStatusReply.properties.payload.properties.state.enum;
   for (const kind of defs.effectKind.enum)
@@ -114,7 +114,7 @@ function checkEffectRows(db: Database, defs: EffectDefs): void {
 
 function checkConsumeTime(db: Database): void {
   const consume = db.prepare(`INSERT INTO effect VALUES
-    ('work',?,'w5',1,?,'git.push','{}','digest',999,'possibly-sent','{}',5)`);
+    ('work',?,'w5',1,?,'git.push','{}','digest',999,'possibly-sent','{}',5,NULL)`);
   assert.throws(() => consume.run("r", ""), /CHECK constraint/);
   consume.run("r", "b".repeat(32));
   assert.throws(

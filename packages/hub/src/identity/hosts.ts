@@ -125,14 +125,14 @@ export function hostHandlers(
       if (!isHostLeaveRequest(message))
         throw new RequestRefusal("invalid-request");
       const { credentialId } = enrolledCaller(request);
-      const { hostId, revocation, changed } = accepted(
+      const { hostId, revocation, alreadyRevoked } = accepted(
         await hub.revokeHost({ credentialId }, message.payload.reason),
       );
       accepted(await hub.propagateGrant(hostId));
       return reply(context, message, "host.left", {
         hostId,
         revokedAtMs: revocation.revokedAtMs,
-        alreadyRevoked: !changed,
+        alreadyRevoked,
         releasedLeaseCount: revocation.releasedLeases,
       });
     },

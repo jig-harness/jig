@@ -129,7 +129,8 @@ To restore it:
 1. Stop the Hub, and keep it from starting again by itself.
 2. Delete the database with its `-wal` and `-shm` files, and copy the backup to
    `databasePath`, owned by the service account.
-3. Open the copy with the `restore` command. It replays every decision the copy
+3. Open the copy with the `restore` command. A marked backup from an earlier
+   schema is upgraded first. It replays every decision the copy
    misses, advances the [recovery epoch](../../GLOSSARY.md#recovery-epoch),
    starts the quarantine of at least six minutes and exits. It opens no
    listener, and prints the new epoch and the end of the quarantine.
@@ -268,13 +269,27 @@ again to see it confirmed.
 
 For `resolve`, give a JSON file matching
 [`OperatorDecision`](src/storage/operator-resolution.ts) without `operatorId`.
-The administration socket supplies the operator identity. Include the
-`reservationId`, the `invocationId` when present, a `reason` and an
-`externalCheckSummary`. For an `applied` decision, give `appliedEvidence` from
-the destination. For an `absent` decision, give `senderExclusionProof` and
-`destinationExclusionProof` showing why the effect cannot still happen.
-A reservation with no invocation accepts only `absent`. Omit `invocationId`
-in that case. If the outcome remains uncertain, leave the effect locked.
+The `resolve` command supplies `operatorId` from the account that runs it.
+Only the service account that can open the administration socket reaches the
+Hub, so the Hub records that name as the operator's label and checks no
+separate identity. Include the `reservationId`, the `invocationId` when
+present, a `reason` and an `externalCheckSummary`. For an `applied`
+decision, give `appliedEvidence` from the destination; the Hub checks its
+kind and that it was observed after consumption. For an `absent` decision,
+give `senderExclusionProof`, `destinationExclusionProof` and authoritative
+evidence that the effect did not happen: verify both fences yourself, since
+the Hub checks their shape and binds them to the escalation, never the
+fences themselves. A point-in-time read alone never proves an effect did
+not still happen. A reservation with no invocation accepts only `absent`.
+Omit `invocationId` in that case. If the outcome remains uncertain, leave
+the effect locked.
+
+The decision's reason, external check summary and exclusion proofs are
+sensitive evidence in the independent store under `effect:<reservationId>`
+at the resolution's evidence revision, outside the Hub backup set. The
+effect row and recovery log keep the disposition, operator, time, proof
+kind and the evidence digest. A purge removes the text while the decision
+and its binding remain.
 
 ## Let a viewer in
 
@@ -715,7 +730,9 @@ Repeat the revocation to pick up any effects left open by an earlier
 revocation. The administrator can inspect them with `escalatedEffects` and
 record each disposition with `resolveEffect`. A restored effect escalated by
 revocation holds admissions until the administrator resolves it. Effects
-admitted after reopening do not close admissions again.
+admitted after reopening do not close admissions again. A host's own leave
+ends its enrollment without escalating its open effects; they remain for
+settlement or a later administrator revocation.
 
 Until admissions reopen,
 the Hub also refuses every other host operation that does not settle, release

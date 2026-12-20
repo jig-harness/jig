@@ -10,6 +10,13 @@ import {
   storedInteger,
 } from "./connection.ts";
 
+/** The operation and subject a durable decision binds, kept in its recovery
+ * entry so replay can check a cross-partition change against that decision. */
+export interface DecisionBinding {
+  readonly operation: string;
+  readonly subject: string;
+}
+
 /** Encode only JSON data, sorting object keys by code unit for a stable body. */
 export function canonicalJson(value: unknown): string {
   if (value === null || typeof value === "boolean")
@@ -117,7 +124,7 @@ export function hostGrantMatches(
 /** Effects that still hold a restored Hub in quarantine. */
 export const outstandingEffect = sql.raw(
   `p='work' AND (status IN ('possibly-started','possibly-sent','running')
-    OR (status='escalated' AND json_extract(evidence,'$.escalationCause')='host-revoked'))`,
+    OR (status='escalated' AND escalation_cause='host-revoked'))`,
 );
 
 export interface QuarantineState {

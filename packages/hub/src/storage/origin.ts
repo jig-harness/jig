@@ -12,6 +12,7 @@ import {
 import type { RecordedRun } from "../recovery-log/port.ts";
 import { readAlone, unreadable } from "./alone.ts";
 import { HubStorageError } from "./connection.ts";
+import { upgradeBackup } from "./schema.ts";
 import { BACKUP_APPLICATION_ID, HUB_APPLICATION_ID } from "./version.ts";
 
 // A copy can hold exactly the decisions of a crashed database, so the recovery
@@ -160,6 +161,15 @@ export function admitAlone(databasePath: string) {
   for (const suffix of ["-wal", "-shm"])
     rmSync(databasePath + suffix, { force: true });
   writeApplicationId(databasePath, HUB_APPLICATION_ID);
+}
+
+/** Open a marked backup as a Hub copy, upgrading an earlier schema first.
+ * A backup carries its own mark until the restore command accepts it. */
+export function admitBackup(databasePath: string) {
+  for (const suffix of ["-wal", "-shm"])
+    rmSync(databasePath + suffix, { force: true });
+  using db = new Database(databasePath, { readwrite: true, strict: true });
+  upgradeBackup(db);
 }
 
 /** Mark a closed database file. One write inside one sector cannot be half

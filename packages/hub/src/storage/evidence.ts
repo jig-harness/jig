@@ -26,7 +26,8 @@ export interface EffectEvidence {
   readonly bytes: Uint8Array;
 }
 
-function evidenceObject(reservationId: string) {
+/** The independent evidence object an effect's revisions belong to. */
+export function effectEvidenceObject(reservationId: string) {
   return `effect:${identifier(reservationId)}`;
 }
 
@@ -75,7 +76,7 @@ export function evidenceOperations(
   return {
     recordEffectEvidence(input: EffectEvidence) {
       const { reservationId } = input;
-      const objectId = evidenceObject(reservationId);
+      const objectId = effectEvidenceObject(reservationId);
       const revision = safeInteger(
         input.revision,
         "effect evidence revision",
@@ -115,7 +116,7 @@ export function evidenceOperations(
       );
     },
     async readEffectEvidence(reservationId: string, revision: number) {
-      const objectId = evidenceObject(reservationId);
+      const objectId = effectEvidenceObject(reservationId);
       safeInteger(revision, "effect evidence revision", 1);
       if (!serving()) return failure("unavailable");
       const reference = readQuery(() =>
@@ -135,7 +136,7 @@ export function evidenceOperations(
     purgeEffectEvidence(reservationId: string, throughRevision: number) {
       safeInteger(throughRevision, "purge revision", 1);
       return purge(
-        { objectId: evidenceObject(reservationId), throughRevision },
+        { objectId: effectEvidenceObject(reservationId), throughRevision },
         (tx) =>
           storedEffect(tx, reservationId) ? undefined : refuse("not-found"),
       );
