@@ -1,7 +1,8 @@
 // Scope: what keeps the intake of a running Hub moving. One loop binds the
-// sources, finishes notices and reads what deliveries left stale; a second
-// one scans each source in full. Neither runs a pass beside itself, and a
-// stop ends both between two steps.
+// sources and lets held dependencies recover. Each partition has a loop of its
+// own that finishes notices and reads what deliveries left stale, and each scan
+// has one too, so a busy source holds up no other. No loop runs a pass beside
+// itself, and a stop ends them all between two steps.
 import type { HubClock } from "../core/clock.ts";
 import type { ConfiguredSource, ScanTarget } from "./bound-scope.ts";
 import { faultKind, type OnDefect } from "./defect.ts";
@@ -54,16 +55,17 @@ function wakeable(clock: HubClock) {
   };
 }
 
+type Alarm = ReturnType<typeof wakeable>;
+
 export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   const { clock, sources, scope, refresher, scanner, onDefect } = options;
   const stopping = new AbortController();
   const { signal } = stopping;
-  const alarm = wakeable(clock);
-  const partitions = [
-    ...new Set(
-      sources.flatMap(({ scans }) => scans.map(({ partition }) => partition)),
+  const alarms = new Map(
+    sources.flatMap(({ scans }) =>
+      scans.map(({ partition }) => [partition, wakeable(clock)]),
     ),
-  ];
+  );
   /** The sources no check has found served yet, with their next check. */
   const unbound = new Map(sources.map((source) => [source, 0]));
 
@@ -96,73 +98,82 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     }
   }
 
-  async function refreshLoop(): Promise<void> {
+  async function upkeepLoop(): Promise<void> {
+    while (!signal.aborted) {
+      await step("work", () => options.recover(signal));
+      await clock.sleep(IDLE_MS, signal);
+      await bind();
+    }
+  }
+
+  async function refreshOnce(partition: string): Promise<void> {
+    await notifyWork(options, partition, signal);
+    const pass = await refresher.refreshPending(partition, {
+      limit: PASS_READS,
+      signal,
+    });
+    for (const { result } of pass)
+      if (result.kind === "refused")
+        onDefect({ stage: "refresh", partition, cause: result.code });
+  }
+
+  async function refreshLoop(partition: string, alarm: Alarm): Promise<void> {
     while (!signal.aborted) {
       const startedAtMs = clock.monotonicMs();
-      await bind();
-      await step("work", () => options.recover(signal));
-      for (const partition of partitions) {
-        if (signal.aborted) return;
-        await step(partition, async () => {
-          await notifyWork(options, partition, signal);
-          const pass = await refresher.refreshPending(partition, {
-            limit: PASS_READS,
-            signal,
-          });
-          for (const { result } of pass)
-            if (result.kind === "refused")
-              onDefect({ stage: "refresh", partition, cause: result.code });
-        });
-      }
+      await step(partition, () => refreshOnce(partition));
       await alarm.wait(IDLE_MS, signal);
       const early = COLLAPSE_MS - (clock.monotonicMs() - startedAtMs);
       if (early > 0) await clock.sleep(early, signal);
     }
   }
 
-  async function scanOnce(target: ScanTarget): Promise<number> {
+  /** Scan once. Answers how long after its start the next scan is due. */
+  async function scanOnce({ partition, scope }: ScanTarget): Promise<number> {
     let wait = RETRY_MS;
-    await step(target.partition, async () => {
-      const result = await scanner.scan({ ...target, signal });
+    await step(partition, async () => {
+      const result = await scanner.scan({ partition, scope, signal });
       if (result.kind === "completed") wait = SCAN_MS;
       else if (result.kind === "refused")
-        onDefect({
-          stage: "refresh",
-          partition: target.partition,
-          cause: result.code,
-        });
+        onDefect({ stage: "refresh", partition, cause: result.code });
+      else if (result.holdUntilAtMs !== undefined)
+        wait = Math.min(
+          SCAN_MS,
+          Math.max(RETRY_MS, result.holdUntilAtMs - options.nowMs()),
+        );
     });
     return wait;
   }
 
-  async function scanLoop(): Promise<void> {
-    const due = new Map(
-      sources.flatMap((source) =>
-        source.scans.map((scan) => [scan, { source, atMs: 0 }]),
-      ),
-    );
+  async function scanLoop(
+    source: ConfiguredSource,
+    target: ScanTarget,
+  ): Promise<void> {
     while (!signal.aborted) {
-      for (const [scan, entry] of due) {
-        if (signal.aborted) return;
-        // A source without its partitions has nothing to scan into.
-        if (unbound.has(entry.source) || clock.monotonicMs() < entry.atMs)
-          continue;
-        const wait = await scanOnce(scan);
-        entry.atMs = clock.monotonicMs() + wait;
-      }
-      await clock.sleep(IDLE_MS, signal);
+      const startedAtMs = clock.monotonicMs();
+      // A source without its partitions has nothing to scan into.
+      const wait = unbound.has(source) ? IDLE_MS : await scanOnce(target);
+      const left = wait - (clock.monotonicMs() - startedAtMs);
+      await clock.sleep(Math.max(0, left), signal);
     }
   }
 
-  /** Both loops need the partitions, so the sources are bound first. */
+  /** Every loop needs the partitions, so the sources are bound first. */
   async function run(): Promise<void> {
     await bind();
-    await Promise.all([refreshLoop(), scanLoop()]);
+    await Promise.all([
+      upkeepLoop(),
+      ...[...alarms].map(([partition, alarm]) => refreshLoop(partition, alarm)),
+      ...sources.flatMap((source) =>
+        source.scans.map((target) => scanLoop(source, target)),
+      ),
+    ]);
   }
 
   const running = run();
   return {
-    wake: alarm.wake,
+    wake() {
+      for (const alarm of alarms.values()) alarm.wake();
+    },
     async [Symbol.asyncDispose]() {
       stopping.abort();
       await running;

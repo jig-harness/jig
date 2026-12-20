@@ -44,8 +44,8 @@ export function createWindowBudget({
   }
 
   function held(slot: string): MemoryBudget | undefined {
-    const [window, key = ""] = slot.split(" ");
-    return windows.get(Number(window))?.get(key);
+    const at = slot.indexOf(" ");
+    return windows.get(Number(slot.slice(0, at)))?.get(slot.slice(at + 1));
   }
 
   return {

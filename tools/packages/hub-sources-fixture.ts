@@ -18,7 +18,7 @@ import {
   linearDelivery,
   pullEvent,
 } from "./hub-intake-fixture.ts";
-import { pullData } from "./hub-read-fixture.ts";
+import { linearIssue, pullData } from "./hub-read-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import {
   attested,
@@ -179,10 +179,20 @@ const ANSWERS: Readonly<Record<string, () => object>> = {
         statusCheckRollup: null,
       },
     }),
+  JigLinearIssue: () => ({
+    data: {
+      organization: { id: WORKSPACE },
+      team: { id: TEAM, issues: { nodes: [linearIssue()] } },
+      issues: { nodes: [linearIssue()] },
+    },
+  }),
   JigLinearIssues: () => ({
     data: {
       organization: { id: WORKSPACE },
-      team: { id: TEAM, issues: { nodes: [], pageInfo: noMore } },
+      team: {
+        id: TEAM,
+        issues: { nodes: [{ id: "issue-42" }], pageInfo: noMore },
+      },
     },
   }),
 };

@@ -1,13 +1,12 @@
 // Scope: how the running Hub reads a source-binding registry on GitHub. Each
 // request is a governed call of its own. The Hub only verifies bindings here:
 // a write is refused before anything is sent, whatever the token may do.
-import { startDeadline } from "../../core/clock.ts";
+import { type Deadline, startDeadline } from "../../core/clock.ts";
 import {
   type GovernedDependencies,
   governedCall,
   type ProbeSend,
 } from "../../core/governed-call.ts";
-import type { Deadline } from "../../core/clock.ts";
 import { type Fields, fieldsOf } from "../source-bindings/answer-fields.ts";
 import type {
   CallFailure,
@@ -51,10 +50,15 @@ const CLASS: Readonly<Record<string, string>> = {
   "quota-wait": "rate-limited",
 };
 
-/** The next page a `Link` header names, when it is on GitHub's own API. */
-function nextPage(headers: Headers): string | null {
-  const url = /<([^>]+)>;\s*rel="next"/.exec(headers.get("link") ?? "")?.[1];
-  return url?.startsWith(`${ORIGIN}/`) ? url : null;
+/** The next page a `Link` header names: null after the last one, undefined when
+ * the header names one that is not on GitHub's own API. */
+function nextPage(headers: Headers): string | null | undefined {
+  const next = (headers.get("link") ?? "")
+    .split(",")
+    .find((link) => link.includes('rel="next"'));
+  if (next === undefined) return null;
+  const url = next.slice(next.indexOf("<") + 1, next.indexOf(">"));
+  return url.startsWith(`${ORIGIN}/`) ? url : undefined;
 }
 
 export function createRegistryApi(options: RegistryApiOptions): {
@@ -132,7 +136,10 @@ export function createRegistryApi(options: RegistryApiOptions): {
         if (!Array.isArray(body))
           return failed("invalid", "the registry answer is no list");
         items.push(...body);
-        url = nextPage(headers);
+        const next = nextPage(headers);
+        if (next === undefined)
+          return failed("invalid", "the registry list goes on elsewhere");
+        url = next;
       }
       return url === null
         ? { ok: true, value: items }

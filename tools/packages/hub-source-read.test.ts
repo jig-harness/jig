@@ -1,4 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import {
+  createHarness,
+  TRACKER,
+} from "../../packages/hub/src/core/__tests__/harness.ts";
+import { startRead } from "../../packages/hub/src/intake/read.ts";
 import { pullTarget } from "../../packages/hub/src/intake/targets.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import { CLOCK_MS, HubFixtureError } from "./hub-server-data.ts";
@@ -198,6 +203,69 @@ describe("a read that gives no facts", () => {
     });
     expect(await reads.refresher.refresh(PULL)).toEqual(REFRESHED);
     expect(reads.requests).toHaveLength(sent + 2);
+  });
+
+  /** Let one delivery land between a failed read and its gap. */
+  function deliverBeforeGap({ storage }: Reads) {
+    const record = storage.recordCoverageGap;
+    storage.recordCoverageGap = (gap) => {
+      storage.recordCoverageGap = record;
+      deliver(storage);
+      return record(gap);
+    };
+  }
+
+  test("asks again when a delivery landed just before its gap", async () => {
+    const { reads, sent } = await stalePull();
+    using _ = reads;
+    reads.answer("JigPull", () =>
+      reads.requests.length === sent + 1 ? forbiddenPull : pullAnswer(),
+    );
+    deliverBeforeGap(reads);
+    expect(await reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+    expect(gaps(reads)).toEqual([]);
+  });
+
+  test("holds back no delivery that landed just before its own defect", async () => {
+    const { reads } = await stalePull();
+    using _ = reads;
+    const { storage } = reads;
+    const commit = storage.recordTrustedRead;
+    storage.recordTrustedRead = () => {
+      storage.recordTrustedRead = commit;
+      throw new TypeError("the commit broke");
+    };
+    deliverBeforeGap(reads);
+    expect(await reads.refresher.refresh(PULL)).toEqual({
+      kind: "unread",
+      reason: "stale-evidence",
+      holdUntilAtMs: null,
+    });
+    expect(gaps(reads)).toEqual([]);
+    expect(
+      await reads.refresher.refreshPending(REPO_PARTITION, { limit: 5 }),
+    ).toMatchObject([{ result: REFRESHED }]);
+  });
+
+  test("ends at its deadline when the binding check never answers", async () => {
+    const governed = createHarness();
+    const read = startRead(
+      {
+        governed,
+        key: TRACKER,
+        scope: { check: () => Promise.withResolvers<never>().promise },
+        requestId: () => "request-1",
+        transport: () => Promise.reject(new HubFixtureError("nothing is sent")),
+      },
+      repositorySubject(REPO_ID),
+      undefined,
+    );
+    const page = read.page({ operation: "Sample", query: "", variables: {} });
+    await governed.clock.advance(10_000);
+    expect(await page).toMatchObject({
+      ok: false,
+      failure: { code: "deadline-passed" },
+    });
   });
 
   test("for a source nothing reads is out of scope", async () => {
@@ -429,6 +497,17 @@ describe("a pass over the waiting targets", () => {
         { target: pullTarget(number) },
       ]);
     expect(await pass(reads, 1)).toEqual([]);
+  });
+
+  test("stops at a spent budget", async () => {
+    using reads = await openReads({
+      capacity: 0,
+      resetAtMs: CLOCK_MS + 45_000,
+    });
+    several(reads, [7, 8, 9]);
+    expect(await pass(reads)).toMatchObject([
+      { result: { kind: "unread", reason: "budget-exhausted" } },
+    ]);
   });
 
   test("stops at a spent quota and waits before it asks again", async () => {

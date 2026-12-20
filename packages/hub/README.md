@@ -293,10 +293,13 @@ the Hub reads only the other.
 - **`registries`** takes the entries of the
   [registry configuration](src/core/source-bindings/README.md#the-github-registry).
   It may be empty: an owner it does not name is bound by the
-  `.jig-hub-authority` repository under that owner, on its default branch. The
-  convention holds no ruleset attestation, so it needs a registry token that
-  can see who may bypass the ruleset. It also says nothing about a tracker, so
-  a Linear organization has to be in an entry's `trackerInstanceIds`.
+  `.jig-hub-authority` repository under that owner, on its default branch. Name
+  the registry here all the same. Only an entry can carry the
+  [ruleset attestation](src/core/source-bindings/README.md#who-may-bypass-the-ruleset)
+  that lets a token with read access prove the registry is protected. Without
+  one the token must be able to edit the ruleset, which a running Hub should
+  not hold. The convention also says nothing about a tracker, so a Linear
+  organization has to be in an entry's `trackerInstanceIds`.
 - **Secret files** follow the rules of the Hub's other secret files. Each one
   holds one value, and a message names the file at most. `webhookSecretFiles`
   takes one or two files, each with at least 16 characters. To rotate, list the
@@ -305,11 +308,13 @@ the Hub reads only the other.
 - **Token files** hold a GitHub token (a personal one, or an installation token
   of a GitHub App) and a Linear API key or access token. The Hub reads the file
   again for every request, so the host can replace a token that expires. Read
-  access is enough.
+  access to the repositories and teams is enough, and for the registry token
+  read access to its metadata and contents, given an attestation.
 - **`callsPerHour`** is the most requests the Hub sends to that source in an
-  hour of its clock. Verifying the bindings has its own budget of 2,000. A
+  hour of its clock. Verifying the bindings has its own budget of 4,500. A
   restart starts the hour again.
-- **IDs** are the sources' stable IDs, of at most 128 characters.
+- **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
+  up to 50 repositories and 50 teams.
 
 When a registry has bound a source to this Hub, the Hub
 [adds its partitions](#adding-a-partition) before it writes anything about it.
@@ -317,9 +322,10 @@ A source that is not bound, or whose registry does not answer, is asked again
 every five minutes.
 
 `createBindingScope` tells the parts which repositories and teams this Hub
-serves. Every verification sends several requests to the binding registry, so
-the Hub reuses a verified answer for a minute. A source that moves to another
-Hub can be served that much longer. An outage is never kept as an answer.
+serves. One verification sends 14 requests to a binding registry, and more when
+it has several rulesets. So the Hub reuses a verified answer for 16 seconds per
+configured source, and for at least a minute. A source that moves to another Hub
+can be served that much longer. An outage is never kept as an answer.
 
 ### Receiving webhooks
 
@@ -388,24 +394,29 @@ why, with the rows it had removed.
 
 ### What the Hub schedules
 
-`startSourceSchedule` runs in the started Hub until it stops:
+`startSourceSchedule` runs in the started Hub until it stops. Every partition
+and every scan has its own turn, so a busy source holds up no other.
 
 - **Notices.** It calls `drainSourceInvalidations` at the start and on every
   pass, which finishes the notices that a crash left between the source and the
   work that depends on it.
-- **Reads.** It calls the refresher's `refreshPending` within ten seconds of a
-  delivery, and every 30 seconds without one. Several deliveries for one item
-  in that time lead to one read. A pass leaves out an item until its hold ends. A failure that names no time holds
-  its item for an hour, or for five minutes when the source's quota is spent,
-  when another read would only meet the same answer, such as a hidden item, a
-  broken reply or missing access. A failure that names no time and may pass on
-  its own, such as an unreachable service, a spent budget or a comparison that
-  kept moving, comes back on the next pass. A new delivery for the item ends
-  the hold. A spent quota also ends the pass.
+- **Reads.** It calls the refresher's `refreshPending` for a partition within
+  ten seconds of a delivery, or as soon as the pass before it has ended, and
+  every 30 seconds without a delivery. Several deliveries for one item in that
+  time lead to one read.
+- **Holds.** A pass leaves out an item until its hold ends, and a new delivery
+  for the item ends the hold. The Hub's own spent budget holds the item until
+  the next hour begins. A spent quota of the source holds it until the time the
+  source names, or else for five minutes. Both end the pass as well. When
+  another read would only meet the same answer, such as a hidden item, a broken
+  reply or missing access, the hold is an hour. A failure that may pass on its
+  own, such as an unreachable service or a comparison that kept moving, comes
+  back on the next pass.
 - **Recovery checks.** When the hold of an open circuit breaker ends, it sends
   one small query. Reads start again only when that query is answered.
-- **Scans.** It scans each repository and team every hour, or after five
-  minutes when a scan did not finish.
+- **Scans.** It starts a scan of each repository and team every hour. One that
+  did not finish starts again after five minutes, or when the hold that stopped
+  it ends.
 
 A reader never repeats a failed request. The
 [transports](src/adapters/sources/) repeat one that met an outage once, charge

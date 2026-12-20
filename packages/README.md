@@ -573,8 +573,8 @@ adapters land), a plain JSON-lines writer on standard error and a writer that
 routes the same records through [LogTape](../GLOSSARY.md#logtape), which stays
 inside that one adapter. `window-budget.ts` gives each dependency its own number
 of requests an hour, `sources/` sends the Hub's governed requests to GitHub and
-Linear, and `source-bindings/` reads a binding registry. `hub/src/main.ts` is still the stand-in entry point.
-Tests sit beside the code in `__tests__/` and use a scripted clock, so none
+Linear, and `source-bindings/` reads a binding registry. `hub/src/main.ts` is
+the entry point of the installed Hub. Tests sit beside the code in `__tests__/` and use a scripted clock, so none
 waits in real time.
 
 ## The boundary map

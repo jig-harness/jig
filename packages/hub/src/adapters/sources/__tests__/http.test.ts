@@ -194,18 +194,29 @@ describe("the registry", () => {
     expect(sent).toEqual([]);
   });
 
-  test("gives every page of a list, from its own address only", async () => {
+  test("gives every page of a list, and none of one that goes on elsewhere", async () => {
     const link = (url: string) => ({ link: `<${url}>; rel="next"` });
-    const pages = [
-      json([1], 200, link("https://api.github.com/repositories/1/x?page=2")),
-      json([2], 200, link("https://elsewhere.example/x?page=3")),
-    ];
-    const { api, sent, clock } = open(() => pages.shift() ?? json([3]));
-    const listed = await api.pages({
-      path: "repos/a/b/x",
-      ...bounds(clock.wallMs()),
-    });
+    const second = "https://api.github.com/repositories/1/x?page=2";
+    const list = async (last: Response) => {
+      const pages = [json([1], 200, link(second)), last];
+      const { api, sent, clock } = open(() => pages.shift() ?? json([3]));
+      const listed = await api.pages({
+        path: "repos/a/b/x",
+        ...bounds(clock.wallMs()),
+      });
+      return { listed, sent };
+    };
+    const { listed, sent } = await list(
+      json([2], 200, {
+        link: '<https://api.github.com/repositories/1/x?page=1>; rel="prev"',
+      }),
+    );
     expect(listed).toEqual({ ok: true, value: [1, 2] });
+    const elsewhere = await list(
+      json([2], 200, link("https://elsewhere.example/x?page=3")),
+    );
+    expect(elsewhere.listed.ok).toBe(false);
+    expect(elsewhere.sent).toHaveLength(2);
     expect(sent.map(({ url }) => url)).toEqual([
       "https://api.github.com/repos/a/b/x",
       "https://api.github.com/repositories/1/x?page=2",

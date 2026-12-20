@@ -288,9 +288,10 @@ checks activation races and branch protection on a disposable GitHub repository.
 
 `new GitHubRefStore({ api, registry, nowMs })` reads and writes one registry
 repository. `api` is the [governed transport](../../../../../GLOSSARY.md#governed-transport)
-to GitHub (`githubFetchTransport` in `plugin/shared/outbound/github-fetch.ts`),
-which the caller hands it because a package imports nothing outside
-`packages/`. `registry` is one entry of the operator's configuration, which
+to GitHub, which the caller hands it because a package imports nothing outside
+`packages/`. The started Hub uses the read-only
+[`createRegistryApi`](../../adapters/sources/registry-api.ts). Tools outside the
+packages use `githubFetchTransport` in `plugin/shared/outbound/github-fetch.ts`. `registry` is one entry of the operator's configuration, which
 `parseRegistryConfiguration` reads from JSON. The Hub takes the same entries in
 the [`sources` field](../../../README.md#configuring-the-sources) of its
 configuration.

@@ -128,11 +128,16 @@ const gapOf = (partition: string, target: string) => (db: Database) => {
   return row === null ? undefined : JSON.parse(row.body);
 };
 
-/** The pull request's row, once a trusted read has confirmed its facts. */
-const pullRow = (db: Database) =>
-  (db
-    .query("SELECT * FROM source_item WHERE p=?")
-    .get(REPO_PARTITION) as object) ?? undefined;
+/** The facts of both items, once a trusted read has confirmed each. */
+const facts = (db: Database) => {
+  const rows = db
+    .query(
+      `SELECT p,item,source_kind,source_state,title,author,head_sha,presence
+       FROM source_item WHERE p IN (?,?) ORDER BY p`,
+    )
+    .all(REPO_PARTITION, LINEAR_PARTITION);
+  return rows.length === 2 && rows;
+};
 
 const caughtUp = (db: Database) => {
   const { fences, work } = written(db);
@@ -176,6 +181,7 @@ test.skipIf(!postgres)(
             }),
           );
 
+      let known: unknown[] = [];
       const first = await serve(
         async ({ webhooks }) => {
           const send = sender(webhooks);
@@ -277,9 +283,11 @@ test.skipIf(!postgres)(
           });
           const kept = read(written);
           expect(kept.deliveries).toHaveLength(3);
-          expect(
-            await until("the pull request's row", () => read(pullRow)),
-          ).toMatchObject({ p: REPO_PARTITION });
+          known = await until("the facts of both items", () => read(facts));
+          expect(known).toMatchObject([
+            { p: REPO_PARTITION, title: "Add a sample" },
+            { p: LINEAR_PARTITION, title: "Sample issue" },
+          ]);
         },
         { ...start, crash: true },
       );
@@ -343,8 +351,9 @@ test.skipIf(!postgres)(
           expect(gap.holdUntilAtMs).toBeGreaterThan(
             Temporal.Now.instant().epochMilliseconds,
           );
-          // The facts known before stay.
-          expect(read(pullRow)).toBeDefined();
+          // Repeats, an older event, the crash and the spent budget left the
+          // facts as they were.
+          expect(read(facts)).toEqual(known);
         },
         { ...apis.start, overrides: { sources: spent } },
       );

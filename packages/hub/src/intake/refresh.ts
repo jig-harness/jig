@@ -34,7 +34,8 @@ export type RefreshResult =
   | { readonly kind: "refreshed" }
   /** The source does not have the item and the Hub keeps no row of it. */
   | { readonly kind: "absent" }
-  /** No facts changed. A coverage gap names the reason. */
+  /** No facts changed. A coverage gap names the reason, unless a newer delivery
+   * overtook the read, which then is still due. */
   | {
       readonly kind: "unread";
       readonly reason: CoverageGapReason;
@@ -95,6 +96,16 @@ function holdFor(
 const keyOf = ({ partition, target }: SourceTarget) =>
   JSON.stringify([partition, target]);
 
+const unlessOvertaken = (result: RefreshResult) =>
+  result.kind === "refused" && result.code === "stale-evidence"
+    ? undefined
+    : result;
+
+/** One more read of any target would only meet the same spent quota. */
+const isSpent = (result: RefreshResult) =>
+  result.kind === "unread" &&
+  (result.reason === "quota-wait" || result.reason === "budget-exhausted");
+
 export function createSourceRefresher(
   options: RefreshOptions,
 ): SourceRefresher {
@@ -102,11 +113,15 @@ export function createSourceRefresher(
   const maxReads = options.maxReads ?? MAX_READS;
   const inFlight = new Map<string, Promise<RefreshResult>>();
 
+  /** Leave the gap of a read. One that names the fence it was captured at is
+   * refused as `stale-evidence` once a newer delivery has moved it, because the
+   * gap would hold that delivery back too. */
   async function leaveGap(
-    { partition, target }: SourceTarget,
+    item: SourceTarget | CapturedTarget,
     reason: CoverageGapReason,
     named: number | null,
   ): Promise<RefreshResult> {
+    const { partition, target } = item;
     const observedAtMs = nowMs();
     const holdUntilAtMs = holdFor(reason, named, observedAtMs);
     const decision = await storage.recordCoverageGap({
@@ -115,6 +130,7 @@ export function createSourceRefresher(
       reason,
       holdUntilAtMs,
       observedAtMs,
+      ...("watermark" in item ? { watermark: item.watermark } : {}),
     });
     return decision.ok
       ? { kind: "unread", reason, holdUntilAtMs }
@@ -133,7 +149,7 @@ export function createSourceRefresher(
     if (decision.ok) return { kind: "absent" };
     if (decision.code === "stale-evidence") return undefined;
     return decision.code === "revision-conflict"
-      ? await leaveGap(captured, "not-visible", null)
+      ? unlessOvertaken(await leaveGap(captured, "not-visible", null))
       : { kind: "refused", code: decision.code };
   }
 
@@ -142,15 +158,11 @@ export function createSourceRefresher(
     answer: ReadOutcome<TargetAnswer>,
   ): Promise<RefreshResult | undefined> {
     if (!answer.ok) {
-      const { partition, watermark } = captured;
+      const { partition } = captured;
       const { code, holdUntilAtMs, cause } = answer.failure;
       if (cause !== undefined)
         options.onDefect?.({ stage: "read", partition, cause });
-      // A gap also answers for the newest delivery, which this read may miss.
-      const latest = await storage.captureSourceTarget(captured);
-      return latest.watermark === watermark
-        ? await leaveGap(captured, code, holdUntilAtMs)
-        : undefined;
+      return unlessOvertaken(await leaveGap(captured, code, holdUntilAtMs));
     }
     if (answer.value.kind === "absent") return await settleAbsence(captured);
     const { sourceUpdatedAtMs, coverage, reads, links } = answer.value;
@@ -172,6 +184,7 @@ export function createSourceRefresher(
   async function readAndSettle(
     target: SourceTarget,
     signal: AbortSignal | undefined,
+    began: (captured: CapturedTarget) => void,
   ): Promise<RefreshResult> {
     const reader = readers.find((candidate) =>
       candidate.subjectOf(target.partition, targetNamespace(target)),
@@ -184,6 +197,7 @@ export function createSourceRefresher(
         partition,
         target: target.target,
       });
+      began(captured);
       const answer = await reader.read(target, signal);
       if (!answer.ok && answer.failure.code === "source-moved") {
         moved = "source-moved";
@@ -201,15 +215,24 @@ export function createSourceRefresher(
     signal: AbortSignal | undefined,
   ): Promise<RefreshResult> {
     const { partition } = target;
+    let failing: SourceTarget | CapturedTarget = target;
     try {
-      const result = await readAndSettle(target, signal);
+      const result = await readAndSettle(target, signal, (captured) => {
+        failing = captured;
+      });
       if (result.kind === "refreshed" || result.kind === "absent")
         await notifyWork(options, partition);
       return result;
     } catch (error) {
       const cause = faultKind(error);
       options.onDefect?.({ stage: "refresh", partition, cause });
-      return await leaveGap(target, "defect", null);
+      return (
+        unlessOvertaken(await leaveGap(failing, "defect", null)) ?? {
+          kind: "unread",
+          reason: "stale-evidence",
+          holdUntilAtMs: null,
+        }
+      );
     }
   }
 
@@ -241,7 +264,7 @@ export function createSourceRefresher(
         const result = await refresh(pending, signal);
         results.push({ ...pending, result });
         // The targets behind it would only meet the same spent quota.
-        if (result.kind === "unread" && result.reason === "quota-wait") break;
+        if (isSpent(result)) break;
       }
       return results;
     },

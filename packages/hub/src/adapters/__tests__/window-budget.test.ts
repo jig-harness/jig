@@ -49,17 +49,17 @@ test("a clock that steps back opens no hour again", async () => {
 });
 
 test("a request settles in the hour it was reserved in", async () => {
-  const { clock, budget, reserve } = open({ forge: 1 });
-  const reserved = await reserve("forge");
+  const { clock, budget, reserve } = open({ "forge reads": 1 });
+  const reserved = await reserve("forge reads");
   if (!reserved.ok) throw new Error("the first request of the hour is free");
   expect(await budget.settle(reserved.value.id, { sent: false })).toMatchObject(
     { ok: true, value: { firstSettlement: true } },
   );
   // Nothing left the process, so the request may be made after all.
-  const again = await reserve("forge");
+  const again = await reserve("forge reads");
   if (!again.ok) throw new Error("a request that was not sent is not charged");
   await clock.advance(HOUR_MS);
-  expect((await reserve("forge")).ok).toBe(true);
+  expect((await reserve("forge reads")).ok).toBe(true);
   expect(await budget.settle(again.value.id, { sent: true })).toMatchObject({
     ok: true,
   });

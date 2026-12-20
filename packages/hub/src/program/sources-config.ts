@@ -16,8 +16,8 @@ export const GITHUB_FORGE = "github.com";
 /** A stable ID as the contract carries it: at most 128 characters. */
 const CONTRACT_ID = /^[A-Za-z0-9._-]{1,128}$/;
 const FORGE_NAME = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
-/** Enough for many small teams, and few enough for one pass over them. */
-const MAX_SUBJECTS = 200;
+/** Every source adds to the time a verified binding is reused. */
+const MAX_SUBJECTS = 50;
 const MAX_CALLS_PER_HOUR = 100_000;
 /** The old and the new one, while a source changes over. */
 const MAX_WEBHOOK_SECRETS = 2;

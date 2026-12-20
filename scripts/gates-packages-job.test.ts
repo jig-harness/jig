@@ -370,7 +370,9 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
   // PostgreSQL case ran and passed rather than being skipped.
   const script = String(steps[walkthrough]?.run);
   expect(script).toContain("pipefail");
-  expect(script).toContain('grep -qF "(pass) $walk"');
+  // The files share one database.
+  expect(script).toContain("bun run test --parallel=1 ");
+  expect(script).toContain('grep -q "^(pass) $walk \\["');
   for (const [file, name] of [
     [
       "hub-program.test.ts",

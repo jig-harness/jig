@@ -22,6 +22,9 @@ import { GitHubRefStore } from "./github-ref-store.ts";
 
 const FORGE_ID = "github.com";
 const DISCOVERY_MS = 4_000;
+/** How long a discovered registry counts before GitHub is asked again whose
+ * it is and which branch is its default. */
+const DISCOVERED_FOR_MS = 300_000;
 
 export interface ConventionalRegistryOptions {
   readonly api: GitHubApi;
@@ -83,18 +86,25 @@ async function discover({
 }
 
 /** The bindings of the owner's conventional registry. It is looked for at the
- * first verification, and again after one that did not find it. */
+ * first verification, and again after one that did not find it or once the
+ * answer is old. */
 export function conventionalBindings(
   options: ConventionalRegistryOptions,
 ): Pick<SourceBindings, "covers" | "verify"> {
+  const { nowMs } = options;
   let registry: Promise<SourceBindings | Refusal> | undefined;
+  let foundAtMs = 0;
   return {
     covers: (subject) =>
       subject.kind === "repository" &&
       subject.forgeId === FORGE_ID &&
       subject.ownerId === options.ownerId,
     async verify(subject) {
-      registry ??= discover(options);
+      const age = nowMs() - foundAtMs;
+      if (registry === undefined || age < 0 || age >= DISCOVERED_FOR_MS) {
+        foundAtMs = nowMs();
+        registry = discover(options);
+      }
       const found = await registry;
       if (!isRefusal(found)) return await found.verify(subject);
       registry = undefined;

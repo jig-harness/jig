@@ -301,11 +301,12 @@ for no password and is reachable from this machine only. Locally:
 ```sh
 JIG_HUB_POSTGRES_TEST_URL=$(tools/packages/start-hub-postgres.sh) &&
   export JIG_HUB_POSTGRES_TEST_URL &&
-  bun run test ./tools/packages/hub-program.test.ts \
+  bun run test --parallel=1 ./tools/packages/hub-program.test.ts \
     ./tools/packages/hub-sources-program.test.ts
 ```
 
-The script never removes containers, and the test needs a fresh database, so
+Each test clears and provisions the one database, so they cannot run side by
+side. The script never removes containers, so
 remove the pair after each run:
 
 ```sh

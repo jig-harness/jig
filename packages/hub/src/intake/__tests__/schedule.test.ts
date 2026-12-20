@@ -1,0 +1,139 @@
+import { expect, test } from "bun:test";
+import {
+  createScriptedClock,
+  type ScriptedClock,
+} from "../../core/__tests__/scripted-clock.ts";
+import { type ConfiguredSource, configuredSource } from "../bound-scope.ts";
+import type { ScanResult } from "../inventory-scan.ts";
+import { type ScheduleOptions, startSourceSchedule } from "../schedule.ts";
+
+const MINUTE_MS = 60_000;
+const source = (repoId: string): ConfiguredSource => {
+  const { subject, scans } = configuredSource({
+    kind: "repository",
+    forgeId: "forge-1",
+    ownerId: "owner-1",
+    repoId,
+  });
+  return { subject, scans: scans.slice(0, 1) };
+};
+const [BUSY, QUIET] = [source("busy"), source("quiet")];
+const COMPLETED: ScanResult = {
+  kind: "completed",
+  scanBoundaryId: "scan-1",
+  pages: 1,
+  deleted: [],
+  kept: [],
+};
+
+/** A schedule over parts that only say when they were asked. */
+async function open(
+  parts: {
+    read?: (partition: string) => Promise<void>;
+    scan?: (partition: string, clock: ScriptedClock) => Promise<ScanResult>;
+  } = {},
+) {
+  const clock = createScriptedClock();
+  const startedAtMs = clock.monotonicMs();
+  const asked: [what: string, atMs: number][] = [];
+  const note = (what: string) =>
+    asked.push([what, clock.monotonicMs() - startedAtMs]);
+  const schedule = startSourceSchedule({
+    clock,
+    nowMs: clock.wallMs,
+    sources: [BUSY, QUIET],
+    scope: {
+      check: () => Promise.resolve({ kind: "served", authorityGeneration: 1 }),
+    },
+    storage: { nextSourceInvalidation: () => undefined },
+    refresher: {
+      async refreshPending(partition: string) {
+        note(`read ${partition}`);
+        await parts.read?.(partition);
+        return [];
+      },
+    },
+    scanner: {
+      async scan({ partition }) {
+        note(`scan ${partition}`);
+        return (await parts.scan?.(partition, clock)) ?? COMPLETED;
+      },
+    },
+    recover: () => Promise.resolve(),
+    onDefect: ({ cause }) => note(`defect ${cause}`),
+  } as unknown as ScheduleOptions);
+  // Let it bind the sources and begin every loop.
+  await clock.advance(0);
+  const times = (what: string) =>
+    asked.filter(([name]) => name === what).map(([, atMs]) => atMs);
+  return { clock, schedule, times };
+}
+
+const partitionOf = ({ scans }: ConfiguredSource) => scans[0]?.partition ?? "";
+
+test("a partition whose reads take long holds up no other", async () => {
+  const held = Promise.withResolvers<void>();
+  const { clock, schedule, times } = await open({
+    read: (partition) =>
+      partition === partitionOf(BUSY) ? held.promise : Promise.resolve(),
+  });
+  await clock.advance(15_000);
+  schedule.wake();
+  await clock.advance(0);
+  expect(times(`read ${partitionOf(BUSY)}`)).toEqual([0]);
+  expect(times(`read ${partitionOf(QUIET)}`)).toEqual([0, 15_000]);
+  held.resolve();
+  await schedule[Symbol.asyncDispose]();
+});
+
+test("deliveries close together lead to one more read", async () => {
+  const { clock, schedule, times } = await open();
+  for (let second = 1; second <= 9; second += 1) {
+    await clock.advance(1_000);
+    schedule.wake();
+  }
+  await clock.advance(2_000);
+  expect(times(`read ${partitionOf(QUIET)}`)).toEqual([0, 10_000]);
+  await schedule[Symbol.asyncDispose]();
+});
+
+test("a scan is due an hour after the last one began, however long any takes", async () => {
+  const { clock, schedule, times } = await open({
+    scan: async (partition, clock) => {
+      const minutes = partition === partitionOf(BUSY) ? 20 : 1;
+      await clock.sleep(minutes * MINUTE_MS);
+      return COMPLETED;
+    },
+  });
+  await clock.advance(125 * MINUTE_MS);
+  for (const each of [BUSY, QUIET])
+    expect(times(`scan ${partitionOf(each)}`)).toEqual([
+      0,
+      60 * MINUTE_MS,
+      120 * MINUTE_MS,
+    ]);
+  const stopped = schedule[Symbol.asyncDispose]();
+  await clock.advance(20 * MINUTE_MS);
+  await stopped;
+});
+
+test("a scan that stopped waits for the hold its source named", async () => {
+  const { clock, schedule, times } = await open({
+    scan: (partition, clock) =>
+      Promise.resolve({
+        kind: "interrupted",
+        reason: "budget-exhausted",
+        ...(partition === partitionOf(BUSY)
+          ? { holdUntilAtMs: clock.wallMs() + 40 * MINUTE_MS }
+          : {}),
+      }),
+  });
+  await clock.advance(41 * MINUTE_MS);
+  expect(times(`scan ${partitionOf(BUSY)}`)).toEqual([0, 40 * MINUTE_MS]);
+  expect(times(`scan ${partitionOf(QUIET)}`).slice(0, 3)).toEqual([
+    0,
+    5 * MINUTE_MS,
+    10 * MINUTE_MS,
+  ]);
+  await schedule[Symbol.asyncDispose]();
+});

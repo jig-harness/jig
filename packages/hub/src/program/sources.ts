@@ -78,11 +78,22 @@ const KEYS = {
   linear: "linear-reads",
 } as const;
 
-/** A verification of one source sends about six requests. */
-const REGISTRY_CALLS_PER_HOUR = 2_000;
-/** How long a verified binding is reused. A source that moves to another Hub
- * can be served here that much longer. */
+const HOUR_MS = 3_600_000;
+/** GitHub takes 5,000 requests an hour from one token. */
+const REGISTRY_CALLS_PER_HOUR = 4_500;
+/** What one verification of a source may send. It takes 14 requests with one
+ * ruleset, and two more with each other one. */
+const CALLS_PER_CHECK = 20;
 const BINDING_REUSE_MS = 60_000;
+
+/** How long a verified binding is reused: a minute, or longer when that many
+ * sources would spend the registry's budget before the hour ends. A source that
+ * moves to another Hub can be served here that much longer. */
+const reuseFor = (sources: number) =>
+  Math.max(
+    BINDING_REUSE_MS,
+    Math.ceil((sources * CALLS_PER_CHECK * HOUR_MS) / REGISTRY_CALLS_PER_HOUR),
+  );
 const PROBE_LEASE_MS = 15_000;
 const BACKOFF = { baseMs: 30_000, capMs: 900_000 } as const;
 const TIME_TRUST = { acceptedSkewMs: 5_000, settleMs: 60_000 } as const;
@@ -184,7 +195,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     scope: createBindingScope({
       registries: bindings(config, registry.api, nowMs),
       instanceId,
-      reuse: { forMs: BINDING_REUSE_MS, nowMs },
+      reuse: { forMs: reuseFor(sources.length), nowMs },
     }),
     sources,
     storage,

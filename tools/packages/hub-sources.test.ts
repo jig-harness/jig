@@ -161,6 +161,39 @@ test("an owner without a configured registry is bound by the conventional one", 
   expect(hub.defects).toEqual([]);
 });
 
+test("the conventional registry is looked for again after a while", async () => {
+  await using hub = await open(
+    (sources) => ({ ...sources, registries: [], linear: undefined }),
+    OWNER_TOKEN,
+  );
+  const discoveries = () =>
+    hub.registry.fake
+      .operations()
+      .filter((name) => name === "GET repos/example-owner/.jig-hub-authority")
+      .length;
+  for (const [waitMs, expected] of [
+    [0, 1],
+    [61_000, 1],
+    [300_000, 2],
+  ] as const) {
+    await hub.clock.advance(waitMs);
+    await hub.deliver();
+    expect(discoveries()).toBe(expected);
+  }
+});
+
+test("deliveries at one time share one verification of their source", async () => {
+  await using hub = await open();
+  const before = hub.registry.fake.requests.length;
+  await Promise.all(
+    ["a", "b", "c", "d"].map((action) => hub.deliver({ action })),
+  );
+  const sent = hub.registry.fake.requests.length - before;
+  expect(sent).toBeGreaterThan(0);
+  // The reuse of verified answers is sized for this many.
+  expect(sent).toBeLessThanOrEqual(20);
+});
+
 test("a conventional registry of another owner binds nothing", async () => {
   await using hub = await open(
     (sources) => ({
