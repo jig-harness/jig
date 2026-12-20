@@ -32,7 +32,7 @@ function withUserFile(text: string): NodeJS.ProcessEnv {
   return { JIG_HOME: home };
 }
 
-test("with no setting the timers upgrade every hour", () => {
+test("with no setting a scheduled upgrade may run every hour", () => {
   expect(upgradeSettings(withUserFile(""))).toMatchObject({
     ok: true,
     value: { enabled: true, every: "1h", everyMs: 3_600_000 },

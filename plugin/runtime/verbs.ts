@@ -21,14 +21,14 @@ async function optOut(confirm: boolean): Promise<void> {
   console.log("== the scheduled upgrade ==");
   if (!confirm) {
     console.log(
-      `The timers do not upgrade the plugin: upgrade.enabled: false is written to ${userConfigPath()}`,
+      `jig upgrade --scheduled changes nothing: upgrade.enabled: false is written to ${userConfigPath()}`,
     );
     return;
   }
   const { recordOptOut } = await import("./upgrade-record.ts");
   const path = await recordOptOut();
   console.log(
-    `Wrote upgrade.enabled: false to ${path}: the timers do not upgrade the plugin`,
+    `Wrote upgrade.enabled: false to ${path}: jig upgrade --scheduled changes nothing`,
   );
 }
 

@@ -1088,8 +1088,10 @@ imports only `node:` modules, listed with the launcher in `LAUNCHER_FILES`)
 that earlier releases wrote, so the following cross-release contracts keep
 their place and meaning:
 
-- `plugin/jig.ts`, `plugin/runtime/bunfig.toml` and the command lines of
-  `install`, `uninstall`, `upgrade` and `doctor`. A host whose timer an
+- `plugin/jig.ts`, the startup file `plugin/gc/bunfig.toml` that released
+  launcher copies name (this repository's launcher names
+  `plugin/runtime/bunfig.toml`), and the command lines of `install`,
+  `uninstall`, `upgrade` and `doctor`. A host whose timer an
   earlier plugin wrote replaces it once with `jig gc install --yes` from the
   installed harness.
 - `jig upgrade --jobs-only --json` and its `jobs` list (the old release's

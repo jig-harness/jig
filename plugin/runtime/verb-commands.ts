@@ -63,16 +63,16 @@ function upgradeCommand() {
         description: message`Print what became of each harness and the command as JSON; progress goes to standard error.`,
       }),
       scheduled: option("--scheduled", {
-        description: message`What the launcher runs before each job: at most once per upgrade.every, on the channel each harness follows, skipping a pinned harness and a plugin loaded in place; prints one line of JSON.`,
+        description: message`For a schedule of your own: upgrades at most once per upgrade.every, on the channel each harness follows, skipping a pinned harness and a plugin loaded in place; prints one line of JSON.`,
       }),
       claudeProgram: optional(
         option("--claude-program", string({ metavar: "PATH" }), {
-          description: message`With --scheduled: the claude the job recorded, in place of the one on PATH.`,
+          description: message`With --scheduled: the claude to use, in place of the one on PATH.`,
         }),
       ),
       codexProgram: optional(
         option("--codex-program", string({ metavar: "PATH" }), {
-          description: message`With --scheduled: the codex the job recorded, in place of the one on PATH.`,
+          description: message`With --scheduled: the codex to use, in place of the one on PATH.`,
         }),
       ),
     }),
@@ -94,7 +94,7 @@ export function verbCommands() {
       object({
         verb: constant("install"),
         noUpgrade: option("--no-upgrade", {
-          description: message`Opt this machine out of the timers' upgrades: writes upgrade.enabled: false to the user file (~/.jig/jig.yaml).`,
+          description: message`Opt this machine out of jig upgrade --scheduled: writes upgrade.enabled: false to the user file (~/.jig/jig.yaml).`,
         }),
         confirm,
       }),

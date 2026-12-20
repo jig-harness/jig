@@ -5,6 +5,8 @@
  * environment the install recorded stay.
  */
 import { exclusiveInstallLock } from "../../../../plugin/shared/gc-lock.ts";
+import { altersRuntime } from "../agent-env.ts";
+import { jigHome } from "../record.ts";
 import { gcJobSpec } from "./job-spec.ts";
 import { jobPresent, readInstalledJob } from "./scheduler/installed-job.ts";
 import {
@@ -15,13 +17,28 @@ import {
   snapshotScheduler,
 } from "./scheduler/scheduler.ts";
 
-/** The arguments the installed job passes to its program, in this release's form and in the launcher form earlier releases wrote. */
+/**
+ * The arguments the installed job passes to its program, in this release's
+ * form and in the form the plugin wrote: a launcher, the agent tools it asks
+ * (`--claude=…`, `--codex=…`), `--`, then the job's own arguments.
+ */
 function argumentsOf(command: readonly string[]): string[] {
   const separator = command.indexOf("--");
-  return separator > 0 && /launcher\.ts$/.test(command[separator - 1] ?? "")
-    ? command.slice(separator + 1)
-    : command.slice(1);
+  const launched = command
+    .slice(0, Math.max(separator, 0))
+    .some((word) => /[\\/]launcher\.ts$/.test(word));
+  return command.slice(launched ? separator + 1 : 1);
 }
+
+/** The environment the job keeps: what would stop the harness from starting is left out. */
+const keptEnvironment = (env: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(env).filter(([name]) => !altersRuntime(name)),
+  );
+
+/** Whether the job belongs to the Jig home this install wrote to; a trial install elsewhere leaves it alone. */
+const sameHome = (env: Record<string, string>): boolean =>
+  jigHome(env.JIG_HOME) === jigHome(process.env.JIG_HOME);
 
 const message = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -31,10 +48,12 @@ const message = (error: unknown): string =>
  * note for standard error: the job could not be rewritten, and what to run.
  */
 export async function refreshGcJob(program: string): Promise<string | null> {
-  const again = "run jig gc install --yes to write it again";
+  const again = `run ${program} gc install --yes to write it again`;
   try {
     const scheduler = detectScheduler();
-    if (!scheduler.ok) return null;
+    // With no scheduler program there is no job to move.
+    if (!scheduler.ok || (scheduler.value === "cron" && !Bun.which("crontab")))
+      return null;
     return await exclusiveInstallLock(async () => {
       const spec = gcJobSpec();
       const read = await snapshotScheduler(scheduler.value, spec);
@@ -45,12 +64,13 @@ export async function refreshGcJob(program: string): Promise<string | null> {
         return jobPresent(read.value)
           ? `jig: the installed jig-gc job cannot be read; ${again}\n`
           : null;
+      if (!sameHome(installed.env)) return null;
       if (installed.schedule === null)
         return `jig: the installed jig-gc job's schedule cannot be read; ${again}\n`;
       const { schedule, description, timerDescription } = installed;
       const files = jobFiles(scheduler.value, {
         command: [program, ...argumentsOf(installed.command)],
-        env: installed.env,
+        env: keptEnvironment(installed.env),
         spec: {
           ...spec,
           schedule,

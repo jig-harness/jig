@@ -32,6 +32,7 @@ import {
   maskedEnvironment,
   decodedPlist,
 } from "./job-environment.ts";
+import { altersRuntime } from "../../agent-env.ts";
 import type { JobSpec } from "./job-spec.ts";
 import { unchangedLaunchdFile } from "./launchd-saved.ts";
 import {
@@ -252,7 +253,9 @@ function carriedFromInstalled(
     throw new GcError(
       `The installed job ${installed} cannot be kept: ${carried.failure.reason}`,
     );
-  return carried.value;
+  return Object.fromEntries(
+    Object.entries(carried.value).filter(([name]) => !altersRuntime(name)),
+  );
 }
 /**
  * Writes a job file only the user can read: `mode` on a write applies only
@@ -396,7 +399,8 @@ export async function updateJob(
  * The job as it stood before an update: its files' text, whether it starts on
  * its own (`enabled`) and whether it is running now (`active`). systemd keeps
  * the two independently, so each is captured and restored on its own; for
- * launchd and cron a loaded job is both.  * `undecoded` holds a job file a removal's snapshot keeps only as its bytes
+ * launchd and cron a loaded job is both.
+ * `undecoded` holds a job file a removal's snapshot keeps only as its bytes
  * (its `files` entry null): one not read as a job, and restored unchanged.
  */
 export interface SchedulerSnapshot {
@@ -699,8 +703,8 @@ export function jobChanged(
  * Writes `files` in place of the installed job the snapshot saw, leaving
  * whether it is enabled and running as it was: a refresh changes what the
  * job runs, never whether it runs. A launchd job that is loaded is booted out
- * and in again to read its new file. A failure puts the snapshot back, the
- * launcher files included, and its reason says whether that was done.
+ * and in again to read its new file. A failure puts the snapshot back, and
+ * its reason says whether that was done.
  * `announce` sees each scheduler command first.
  */
 export async function rewriteJob(

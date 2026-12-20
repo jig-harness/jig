@@ -311,7 +311,10 @@ describe.skipIf(
     const shipped = git(ROOT, ["ls-files", "-z", "--", "plugin"])
       .split("\0")
       .filter((path) => path !== "" && isShipped(path));
-    expect(shipped.filter((p) => /^plugin\/(gc|budget)\//.test(p))).toEqual([]);
+    // The startup file is no component: launcher copies on machines name it.
+    expect(shipped.filter((p) => /^plugin\/(gc|budget)\//.test(p))).toEqual([
+      "plugin/gc/bunfig.toml",
+    ]);
     const m = machine("plugin-refuses");
     const result = ran(
       Bun.spawnSync(

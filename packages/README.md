@@ -108,7 +108,9 @@ it schedules the installed harness program (`gc --scheduled`), so it refuses
 when the installation does not verify; `--uninstall` withdraws authority and
 does not check. Installing a new harness release moves an installed job to the
 new program, keeping its schedule and environment, and says on standard error
-what to run (`jig gc install --yes`) when it cannot. Hidden `jig gc status` and
+what to run when it cannot. Run these commands by the program path
+`jig install` prints: the plugin's `jig` command on `PATH` is another program
+and refuses them. Hidden `jig gc status` and
 `jig gc doctor` report the job and the collection's own checks. Collection's
 code and its [README](harness/src/gc/README.md) live in `harness/src/gc/`,
 the budget report in `harness/src/budget/`.

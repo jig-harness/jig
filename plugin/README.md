@@ -174,8 +174,8 @@ jig doctor    [--json]
   safely it leaves as it was, saying why, and the upgrade then exits 1. `--jobs-only`
   refreshes the command without updating the plugin, for after a tool updated it on its own. Each tool
   command is limited to `JIG_SETUP_TIMEOUT_SECONDS` (default 300).
-  No timer runs an upgrade: run `jig upgrade` by hand. `--scheduled` keeps
-  the form an earlier plugin's timers ran; it prints one line of JSON.
+  No timer runs an upgrade: run `jig upgrade` by hand, or put
+  `jig upgrade --scheduled` on a schedule of your own; it prints one line of JSON.
 - **`jig doctor`** checks the machine and the repository it runs in, and
   names the command that fixes each failure: Bun's version against the one
   Jig tests; `claude` and `codex` resolving outside every git checkout;
@@ -184,7 +184,7 @@ jig doctor    [--json]
   install of it in Claude Code, with its directory and version, failing
   one older than the user-scope install or whose directory is gone; the
   `jig` command's launcher
-  copy; a launcher that last refused the installed plugin copy, with the reason;
+  copy;
   the latest scheduled upgrade, which fails while that upgrade failed,
   naming it and the agent tool's error; and the audit's
   [configuration fit](skills/audit/README.md#what-it-does) of the
@@ -206,9 +206,12 @@ the paths of Bun and the agent tools, so run `jig install` again after
 moving either. A file at `~/.local/bin/jig` that `jig install` did not
 write is never replaced or removed.
 
-A host whose collection timer an earlier plugin wrote runs
-`jig gc install --yes` from the installed harness once, which replaces that
-timer with one that runs the harness.
+This `jig` refuses `gc`: collection belongs to the standalone harness. A
+collection timer an earlier plugin wrote therefore fails; installing the
+harness moves it to the harness's program. Without a harness, remove the
+timer with `systemctl --user disable --now jig-gc.timer` (systemd),
+`launchctl bootout gui/$(id -u)/dev.jig.gc` (launchd), or by deleting the
+`jig-gc` line with `crontab -e`.
 
 `jig --help` (or `jig help <command>`) lists every command and its options,
 and `jig completion bash`, `zsh`, `fish`, `pwsh` or `nu` prints a completion

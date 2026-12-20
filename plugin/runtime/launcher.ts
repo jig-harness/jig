@@ -8,8 +8,8 @@
  *
  * It runs alone, from that copy with `released-copy.ts`: Bun's built-ins and
  * `node:` modules only. Copies written by earlier releases keep running, so
- * what it passes to `jig.ts` (`--config=<plugin>/runtime/bunfig.toml`, then
- * the arguments) stays.
+ * the startup file they name (`<plugin>/gc/bunfig.toml`) stays beside the one this
+ * copy names (`<plugin>/runtime/bunfig.toml`).
  *
  *   bun --no-env-file --config=<dir>/bunfig.toml <dir>/launcher.ts \
  *     [--claude=<program>] [--codex=<program>] -- <arguments>

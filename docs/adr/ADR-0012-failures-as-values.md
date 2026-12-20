@@ -51,7 +51,8 @@ Under `plugin/` this holds as follows:
   scheduler's reads and writes and the Orca port. A bug there is a
   `Defect`. A failure that still travels as a throw does so to a catch that
   handles it, in the skill scripts or inside these modules (the harness
-  commands an upgrade runs, the scheduler's helpers, the collection locks),
+  commands an upgrade runs, the collection locks, and the scheduler's helpers
+  in `packages/harness/src/gc/scheduler/`, which the check leaves out),
   as an error class built on one base, `JigError`
   ([plugin/shared/outcome.ts](../../plugin/shared/outcome.ts)), which
   carries the same `code` and `cause` an outcome's failure does. The

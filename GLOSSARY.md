@@ -2871,15 +2871,11 @@ make, use the entry's term instead.
   its updates, where a pinned version receives none. npm's dist-tags
   (`latest`, `next`) are channels; Jig's plugin has `latest` and `stable`
   ([plugin/README.md](plugin/README.md#release-channels)).
-- **Scheduled upgrade** — the plugin update a machine's timers make on
-  their own: before collection's run and each dispatcher tick, the job's launcher has the
-  installed plugin copy update the plugin on the *release channel* the
-  machine follows, at most once per interval whichever timer fires first,
-  then runs the job on the copy now installed. A pinned machine and one
-  that opted out receive nothing; the receipt of each job that runs says what
-  the upgrade came to; a job refused for a copy that is not a *released copy*
-  writes no receipt, and `jig doctor` reports the refusal
-  ([plugin/README.md](plugin/README.md#automatic-updates)).
+- **Scheduled upgrade** — the plugin update `jig upgrade --scheduled` makes on
+  the *release channel* the machine follows, at most once per interval however
+  often it is started. Jig installs no timer for it: a person puts it on a
+  schedule of their own. A pinned machine and one that opted out receive
+  nothing ([plugin/README.md](plugin/README.md#automatic-updates)).
 - **Git tree id** — the hash git gives what it records of a folder: each
   file's path, git mode (a plain file, an executable one by its owner's
   execute bit, or a symbolic link) and bytes, so changing any of those changes
@@ -2890,9 +2886,8 @@ make, use the entry's term instead.
   `plugin` folder of the marketplace clone's current commit (a *release
   channel* commit, the tag a pin names, or `main`) or of a commit in the clone
   that records the copy's version, which no rollback has withdrawn. A
-  scheduled job's launcher runs only a
-  released copy and refuses any other with a named reason
-  ([plugin/MECHANISMS.md](plugin/MECHANISMS.md#the-jig-command-and-its-timers)).
+  *scheduled upgrade* runs only a released copy and refuses any other with a
+  named reason ([plugin/MECHANISMS.md](plugin/MECHANISMS.md#the-jig-command)).
 - **Trusted publishing** — publishing to a package registry without a
   stored token: the registry is told once which repository and workflow may
   publish a package, the publishing job proves it is that workflow with a

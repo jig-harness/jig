@@ -12,12 +12,12 @@ import {
   failed,
   type Outcome,
 } from "../../../../plugin/shared/outcome.ts";
-import { run } from "../../../../plugin/shared/proc.ts";
 import { main as withResourceLock } from "../../../../plugin/shared/resource-lock.ts";
 import { argumentsFor, type GcArguments, RECEIPT_QUERY } from "./command.ts";
 import { selfCommand } from "../self.ts";
 import { gcConfiguration } from "./config.ts";
 import { collectionDeadlineMs } from "./deadline.ts";
+import { superviseRun } from "./supervised-run.ts";
 import { install } from "./install.ts";
 import { verifyFixtureRegistry } from "./kinds/fixture-retirement.ts";
 import { collectionPlan } from "./plan.ts";
@@ -180,28 +180,12 @@ async function runUnderHeavyLock(options: Options): Promise<number> {
 /** Where a scheduled run's own supervised run is told apart from the job's start. */
 const SUPERVISED = "JIG_GC_SUPERVISED";
 
-/**
- * The scheduled run, started as a child of its own under the collection
- * deadline: past it, or when this process is told to stop, the child's
- * process group is ended, and the run fails whatever status it exits with.
- */
-async function supervisedScheduledRun(options: Options): Promise<number> {
-  const deadlineMs = collectionDeadlineMs();
-  const [program, ...rest] = selfCommand(collectingArguments(options));
-  const result = await run([program as string, ...rest], {
-    timeoutSec: Math.ceil(deadlineMs / 1000),
-    stdout: "inherit",
-    stderr: "inherit",
-    reapGroup: true,
+/** The scheduled run, as a supervised child of the process the scheduler started. */
+function supervisedScheduledRun(options: Options): Promise<number> {
+  return superviseRun(selfCommand(collectingArguments(options)), {
+    deadlineMs: collectionDeadlineMs(),
     env: { ...process.env, [SUPERVISED]: "1" },
   });
-  if (result.timedOut) {
-    log.error(
-      `jig gc: ran past ${Math.ceil(deadlineMs / 1000)}s; the run was stopped`,
-    );
-    return 1;
-  }
-  return result.code === 0 && result.groupSurvived ? 1 : result.code;
 }
 
 /** What `jig gc` needs from the program it runs in. */

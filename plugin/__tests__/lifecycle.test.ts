@@ -6,6 +6,7 @@
  */
 import { expect, test } from "bun:test";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -94,5 +95,39 @@ test.skipIf(onWindows)(
     expectSpawnExit(result, 1);
     expect(result.stderr.toString()).toContain("jig install did not write it");
     expect(readFileSync(command, "utf8")).toBe("#!/bin/sh\necho mine\n");
+  },
+);
+
+test.skipIf(onWindows).each(["0.111.0", "0.156.0"])(
+  "the jig command release %s installed, with that release's launcher copy, still runs this plugin, and its upgrade refreshes it",
+  (release) => {
+    const m = machine();
+    expectSpawnExit(m.jig(["install", "--yes"]), 0);
+    const launcher = join(
+      m.home,
+      ".local",
+      "state",
+      "jig",
+      "launcher",
+      "launcher.ts",
+    );
+    const current = readFileSync(launcher, "utf8");
+    copyFileSync(
+      join(import.meta.dir, "fixtures", `launcher-${release}.ts`),
+      launcher,
+    );
+    const run = (...args: string[]) =>
+      Bun.spawnSync([join(m.home, ".local", "bin", "jig"), ...args], {
+        cwd: m.repo,
+        env: m.env,
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 60000,
+      });
+    const help = run("--help");
+    expectSpawnExit(help, 0);
+    expect(help.stdout.toString()).toContain("Usage: jig install");
+    expectSpawnExit(run("upgrade", "--jobs-only"), 0);
+    expect(readFileSync(launcher, "utf8")).toBe(current);
   },
 );

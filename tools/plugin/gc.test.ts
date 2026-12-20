@@ -1,6 +1,6 @@
 /** The plugin artifact the channels install holds no resource collection or budget command. */
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -12,8 +12,10 @@ test("the shipped artifact holds no gc or budget, and its jig command refuses bo
     resolve(import.meta.dir, "../.."),
     join(root, "artifact"),
   );
-  for (const name of ["gc", "budget"])
-    expect(existsSync(join(root, "artifact", "plugin", name))).toBe(false);
+  const plugin = join(root, "artifact", "plugin");
+  expect(existsSync(join(plugin, "budget"))).toBe(false);
+  // Only the startup file that launcher copies on machines name.
+  expect(readdirSync(join(plugin, "gc"))).toEqual(["bunfig.toml"]);
   const home = join(root, "home");
   mkdirSync(home);
   for (const name of ["gc", "budget"]) {

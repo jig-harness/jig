@@ -12,7 +12,7 @@ import { cli } from "@jig/protocol/bindings/cli";
 import { mcp } from "@jig/protocol/bindings/mcp";
 import { runSteps, worker } from "@jig/protocol/bindings/worker";
 import manifest from "../package.json";
-import { MANAGED_MARK } from "./agent-env.ts";
+import { altersRuntime, MANAGED_MARK } from "./agent-env.ts";
 import { installRequest } from "./install-args.ts";
 import { install } from "./install.ts";
 import {
@@ -32,24 +32,17 @@ import {
   type Refusal,
   refuse,
 } from "./refusal.ts";
+import type { HostCommand } from "./host-commands.ts";
 import { stdio } from "./session.ts";
 import { outliveReaders } from "./stdout.ts";
 
 const USAGE =
   "usage: jig stdio | hub <command> ... | gc [options] | budget [options] | install | verify [--managed] | version";
 
-/** Variables that change the runtime: the code or options it reads, or what it prints. */
-const ALTERING = /^(?:BUN_.*|NODE_OPTIONS)$/;
-/** Where Bun and its global packages are kept: a shell's settings, which change nothing here. */
-const SHELL_SETTING = /^BUN_INSTALL(?:_.*)?$/;
-
 /** A variable this process was given that changes the program that runs. */
 const alteringName = (): string | undefined =>
   Object.keys(process.env).find(
-    (name) =>
-      ALTERING.test(name) &&
-      !SHELL_SETTING.test(name) &&
-      process.env[name] !== "",
+    (name) => altersRuntime(name) && process.env[name] !== "",
   );
 
 const print = (line: string): void => console.log(line);
@@ -129,7 +122,7 @@ function identity(): number {
 
 /** Runs a host-local command: it needs no hub, plugin or network, so the installed set is not checked on start. */
 async function runHostCommand(
-  name: "gc" | "budget",
+  name: HostCommand,
   args: readonly string[],
 ): Promise<number> {
   const { runHostCommand: run } = await import("./host-commands.ts");
@@ -145,12 +138,7 @@ const COMMANDS: Readonly<
     return runHub(args);
   },
   // Internal: drive-pr's state reaper, which `jig gc` runs as a child of the harness itself.
-  "reap-state": async (args) => {
-    const { reapStateMain } = await import(
-      "../../../plugin/skills/drive-pr/scripts/reap-state.ts"
-    );
-    return reapStateMain(args);
-  },
+  "reap-state": (args) => runHostCommand("reap-state", args),
   gc: (args) => runHostCommand("gc", args),
   budget: (args) => runHostCommand("budget", args),
   install: installCommand,

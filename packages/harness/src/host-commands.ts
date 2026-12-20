@@ -5,8 +5,9 @@
 // harness and so reads it.
 import type { Parser } from "@optique/core";
 import { ExitError } from "../../../plugin/shared/cli.ts";
+import { failureFields } from "../../../plugin/shared/errors.ts";
 import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
-import { log, setLogScript } from "../../../plugin/shared/log.ts";
+import { log, logEnabled, setLogScript } from "../../../plugin/shared/log.ts";
 import { MANAGED_MARK } from "./agent-env.ts";
 import { type Place, readInstalled } from "./installed.ts";
 import { exitCodeOf, guidance, refuse } from "./refusal.ts";
@@ -14,11 +15,12 @@ import { exitCodeOf, guidance, refuse } from "./refusal.ts";
 /** The command line's exit status for an exit the parser or the command ended. */
 const USAGE_EXIT = 2;
 
-type HostCommand = "gc" | "budget";
+/** `reap-state` is internal: drive-pr's state reaper, which `jig gc` runs as a child. */
+export type HostCommand = "gc" | "budget" | "reap-state";
 
 /** Parses `argv` as Jig's top-level parser does for one command: help, completion and refusals end the run. */
 async function parse<T>(
-  name: HostCommand,
+  name: "gc" | "budget",
   argv: readonly string[],
 ): Promise<T> {
   const [vendor, definition] = await Promise.all([
@@ -52,6 +54,7 @@ function ended(error: unknown): number {
     return error.code;
   }
   log.error(error instanceof Error ? error.message : String(error));
+  if (logEnabled("debug")) log.debug("stack", failureFields(error));
   return 1;
 }
 
@@ -78,7 +81,7 @@ export async function runHostCommand(
   program: () => Outcome<string, "not-installed"> = installedProgram(place),
 ): Promise<number> {
   setLogScript("jig");
-  if (name === "gc" && process.env[MANAGED_MARK] !== undefined) {
+  if (name !== "budget" && process.env[MANAGED_MARK] !== undefined) {
     const refusal = refuse(
       "effect-forbidden",
       "a managed worker collects nothing",
@@ -87,6 +90,12 @@ export async function runHostCommand(
     return exitCodeOf(refusal.code);
   }
   try {
+    if (name === "reap-state") {
+      const { reapStateMain } = await import(
+        "../../../plugin/skills/drive-pr/scripts/reap-state.ts"
+      );
+      return await reapStateMain(argv);
+    }
     const args = await parse<never>(name, argv);
     const { withCaller } = await import(
       "../../../plugin/shared/outbound/ledger.ts"

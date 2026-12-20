@@ -152,12 +152,21 @@ onLinux(
     const launcherJob = jobFiles("cron", {
       command: [
         "/usr/bin/bun",
-        "/state/launcher.ts",
+        "--no-env-file",
+        "--config=/state/launcher/bunfig.toml",
+        "/state/launcher/launcher.ts",
+        "--claude=/usr/bin/claude",
+        "--codex=/usr/bin/codex",
         "--",
         "gc",
         "--scheduled",
       ],
-      env: { LOCK_TIMEOUT: "60" },
+      env: {
+        LOCK_TIMEOUT: "60",
+        JIG_HOME: f.env.JIG_HOME ?? join(f.env.HOME as string, ".jig"),
+        NODE_OPTIONS: "--trace-warnings",
+        BUN_OPTIONS: "--smol",
+      },
       spec,
     }).crontab as string;
     writeFileSync(store, launcherJob);
@@ -167,6 +176,8 @@ onLinux(
     expect(after).toContain(`'${next}' 'gc' '--scheduled'`);
     expect(after).not.toContain("launcher.ts");
     expect(after).toMatch(/LOCK_TIMEOUT=60\b/);
+    // The harness refuses to start with either.
+    expect(after).not.toMatch(/NODE_OPTIONS|BUN_OPTIONS/);
   },
 );
 
@@ -178,6 +189,26 @@ onLinux(
     expect(existsSync(store)).toBe(false);
   },
 );
+
+onLinux("a job of another Jig home stays as it is", () => {
+  const { f, store } = cronMachine();
+  const job = jobFiles("cron", {
+    command: ["/other/harness/jig", "gc", "--scheduled"],
+    env: { JIG_HOME: join(f.root, "another-home") },
+    spec: gcJobSpec(),
+  }).crontab as string;
+  writeFileSync(store, job);
+  expect(refresh(f, join(f.root, "next-harness"))).toBeNull();
+  expect(readFileSync(store, "utf8")).toBe(job);
+});
+
+onLinux("a machine with no scheduler program has no job to move", () => {
+  const { f } = cronMachine();
+  const empty = join(f.root, "empty");
+  mkdirSync(empty);
+  f.env.PATH = empty;
+  expect(refresh(f, join(f.root, "next-harness"))).toBeNull();
+});
 
 onLinux(
   "a job that cannot be rewritten leaves a note naming the command that writes it again",
@@ -192,12 +223,13 @@ onLinux(
     expectSpawnExit(installed.result, 0);
     // The same job on a scheduler that refuses every write.
     const refusing = cronMachine(false);
-    writeFileSync(refusing.store, readFileSync(writable.store, "utf8"));
+    const job = readFileSync(writable.store, "utf8")
+      .split(writable.f.root)
+      .join(refusing.f.root);
+    writeFileSync(refusing.store, job);
     const note = refresh(refusing.f, join(refusing.f.root, "next-harness"));
-    expect(note).toContain("jig gc install --yes");
+    expect(note).toContain("next-harness gc install --yes");
     expect(note).toContain("was not moved to this release");
-    expect(readFileSync(refusing.store, "utf8")).toBe(
-      readFileSync(writable.store, "utf8"),
-    );
+    expect(readFileSync(refusing.store, "utf8")).toBe(job);
   },
 );

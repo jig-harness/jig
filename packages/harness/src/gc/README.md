@@ -850,10 +850,10 @@ The job records its environment, and runs `gc --scheduled` with the installed
 harness program, whose path the install records. Installing a new harness
 release moves the job to the new program, since the old release's folder is
 pruned later, keeping the schedule and the environment; when a job cannot be
-rewritten, the install says so on standard error and names `jig gc install
---yes`, and does not fail. A host whose job an earlier plugin wrote runs that
-command once from the installed harness to replace it. The program holds no
-`BUN_*` or `NODE_OPTIONS` variable. The job's environment carries
+rewritten, the install says so on standard error and names the command that
+writes it again, and does not fail. It also moves a job an earlier plugin wrote.
+A job of another Jig home (`JIG_HOME`) is left alone. The job holds no
+`BUN_*` or `NODE_OPTIONS` variable, which the harness refuses to start with. The job's environment carries
 `CLAUDE_CONFIG_DIR` and `CODEX_HOME` when set, so the registry it asks is the
 one the install used. A run is bounded: the scheduled run starts itself as a
 supervised child, and past the heavy-run lock's wait (`LOCK_TIMEOUT`, an hour

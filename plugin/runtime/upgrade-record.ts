@@ -141,7 +141,7 @@ export function appendUpgradeHistory(
   }
 }
 
-/** The machine's setting: whether the timers upgrade the plugin, and how often at most. */
+/** The machine's setting: whether `jig upgrade --scheduled` upgrades the plugin, and how often at most. */
 export interface UpgradeSettings {
   enabled: boolean;
   /** `upgrade.every` as written (`1h`), and in milliseconds. */
