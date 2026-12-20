@@ -314,6 +314,28 @@ async function repeatLostPurges(
   }
 }
 
+/**
+ * A database written before a request's reason moved out of its arguments
+ * still holds the text, and a later release would append it to the log again.
+ * It is refused whole, to be recreated with its log.
+ */
+function refuseStoredReasons(db: Queries) {
+  const rows = db.all<{ arguments: string }>(
+    sql`SELECT arguments FROM control_request`,
+  );
+  for (const { arguments: stored } of rows) {
+    const body = parseStoredJson(stored);
+    if (typeof body !== "object" || body === null || Array.isArray(body))
+      continue;
+    const { args } = body as { args?: unknown };
+    if (
+      "reason" in body ||
+      (typeof args === "object" && args !== null && "reason" in args)
+    )
+      throw new RecoveryStopped("invalid-input");
+  }
+}
+
 async function replay(
   sqlite: Database,
   db: Queries,
@@ -346,6 +368,7 @@ async function replay(
     position.serial = decided.serial;
     position.opId = entry.opId;
   }
+  refuseStoredReasons(db);
   const markers = required(await log.readPurgeMarkers(fence));
   await repeatLostPurges(db, log, fence, markers);
   applyPurgeMarkers(db, markers);

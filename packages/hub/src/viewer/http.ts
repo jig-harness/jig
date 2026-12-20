@@ -308,7 +308,7 @@ function reasonFailure(body: string): ViewerFailure | undefined {
   try {
     request = JSON.parse(body);
   } catch {
-    return undefined;
+    request = undefined;
   }
   return isJsonObject(request) &&
     typeof request.kind === "string" &&

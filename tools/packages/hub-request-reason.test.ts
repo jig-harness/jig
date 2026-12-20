@@ -473,3 +473,31 @@ test("a decision records one request and no reason among its arguments", async (
     fx.close();
   }
 });
+
+test("a database that still holds a reason among a request's arguments refuses to recover", async () => {
+  const fx = await openFixture();
+  try {
+    const requestId = await ask(fx, "stop", text);
+    const stored = fx.db
+      .query<{ arguments: string }, []>("SELECT arguments FROM control_request")
+      .get()?.arguments;
+    const body = JSON.parse(stored ?? "");
+    fx.db.run("UPDATE control_request SET arguments=?", [
+      JSON.stringify({ ...body, args: { ...body.args, reason: text } }),
+    ]);
+    expect(requestId).toBeString();
+    fx.hub()[Symbol.dispose]();
+    const fence = await fx.anchor.readCoordinator(initial.instanceId);
+    if (!fence.ok) throw new Error(fence.code);
+    expect(
+      await recoverHubStorage(fx.config, {
+        log: fx.anchor,
+        coordinator: fx.anchor,
+        expectedFence: fence.value,
+        reason: "reconcile",
+      }),
+    ).toEqual({ ok: false, code: "invalid-input" });
+  } finally {
+    fx.close();
+  }
+});
