@@ -2,13 +2,7 @@
 // suite: the attempt's directory with its frozen snapshot, the orders, and a
 // process whose frames are written and read one at a time with a deadline.
 import { createHash } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
@@ -356,15 +350,19 @@ export async function agentEvent(suite: Suite, event: string): Promise<Fields> {
   }
 }
 
-/** Whether a process ended and only waits for its parent, or the system in its place, to notice. */
-const isOver = (pid: number): boolean => {
-  const stat = `/proc/${pid}/stat`;
-  return existsSync(stat) && /\) [ZX] [^)]*$/.test(readFileSync(stat, "utf8"));
-};
-
-/** Whether a process still runs. */
-export const isAlive = (pid: unknown): boolean =>
-  processAlive(Number(pid)) && !isOver(Number(pid));
+/** Whether a process still runs, excluding zombies on Linux. */
+export function isAlive(pid: unknown): boolean {
+  const processId = Number(pid);
+  if (process.platform !== "linux") return processAlive(processId);
+  try {
+    const stat = readFileSync(`/proc/${processId}/stat`, "utf8");
+    return !/\) [ZX] [^)]*$/.test(stat);
+  } catch (error) {
+    const code = isRecord(error) ? error.code : undefined;
+    if (code === "ENOENT" || code === "ESRCH") return false;
+    throw error;
+  }
+}
 
 /** A `jig stdio` process, spoken to one frame at a time. */
 export class Dispatcher {
