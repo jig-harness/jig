@@ -8,6 +8,7 @@ import { pullTarget } from "../../packages/hub/src/intake/targets.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import { CLOCK_MS, HubFixtureError } from "./hub-server-data.ts";
 import {
+  BASE,
   FORGE,
   HEAD,
   OWNER_ID,
@@ -577,4 +578,40 @@ test("two refreshes of one target share one read", async () => {
   expect(reads.requests).toHaveLength(1);
   expect(await reads.refresher.refresh(PULL)).toEqual(REFRESHED);
   expect(reads.requests).toHaveLength(2);
+});
+
+describe("an approval the forge confirmed", () => {
+  const approved = { reviewDecision: "APPROVED", reviews: list([]) };
+  const live = ({ storage }: Reads, nowMs: number) =>
+    storage.liveApproval({
+      partition: PULL.partition,
+      item: PULL.target,
+      headSha: HEAD,
+      baseSha: BASE,
+      baseRef: "main",
+      requirementsDigest: null,
+      nowMs,
+    });
+
+  test("expires ten minutes after its read and ends with a read that omits it", async () => {
+    using reads = await openReads();
+    reads.answer("JigPull", () => pullAnswer(approved));
+    expect(await reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+    const observedAtMs = pullRow(reads)?.approval?.observedAtMs ?? 0;
+    expect(live(reads, observedAtMs + 599_999)).toMatchObject({
+      ok: true,
+      value: { decision: "approved", expiresAtMs: observedAtMs + 600_000 },
+    });
+    expect(live(reads, observedAtMs + 600_000)).toEqual({
+      ok: false,
+      code: "stale-evidence",
+    });
+    // Without a base ref the answer says nothing of the approval.
+    reads.answer("JigPull", () =>
+      pullAnswer({ ...approved, baseRefName: null }),
+    );
+    await reads.refresher.refresh(PULL);
+    expect(pullRow(reads)?.approval).toMatchObject({ expiresAtMs: null });
+    expect(live(reads, observedAtMs).ok).toBe(false);
+  });
 });

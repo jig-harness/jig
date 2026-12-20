@@ -291,6 +291,8 @@ oldest first, and waits up to 30 seconds for one. An offer keeps its position
 when the Hub restarts. It leaves the feed once it is claimed, held or stopped,
 after ten minutes, or when the host starts a new process or gets another grant.
 A new delivery or failed read suspends the offer until the issue is read again.
+The feed waits at a suspended offer until it can serve it, the Hub replaces it,
+or it expires.
 A complete read with unchanged facts preserves the offer and the evidence of a
 running attempt. Each issue starts with one attempt. Replacing an unclaimed
 offer preserves that budget.
@@ -339,12 +341,92 @@ and each way an offer ends, and the
 command. The
 [installed walkthrough](../../tools/packages/hub-dispatch-program.test.ts)
 enrolls a host and offers it an issue both ways through the installed programs.
-The test asks for the feed itself, because the installed dispatcher does not
-yet.
+The test sends signed feed and claim requests after restarting the Hub.
 
 Not yet there: a choice between several hosts, fair turns between repositories,
 overlap with open pull requests, batches of small issues, red-base holds,
 feed events other than `work.offered`, and `host.ack` and `host.resync`.
+
+## Run work on a host
+
+An enrolled host's dispatcher follows the Hub's feed and carries out one offer
+at a time. It claims the offer, makes a worktree of the repository at the
+offered commit, freezes the issue in a snapshot, starts the installed
+[harness](../README.md#the-standalone-harness) on one order, and renews the
+lease each minute while the order runs. When the Hub says stop, when the lease
+cannot be renewed in time, or when the dispatcher is asked to end, it cancels
+the order, waits until nothing of it runs, and gives the lease back.
+
+The installed dispatcher still needs its launch ledger and publisher
+connected. Enable managed runs only with a harness that isolates the agent's
+filesystem and network. Give the agent a credential-free home and allow
+network access only to its model endpoint. Keep the service user's forge and
+tracker credentials outside the agent's filesystem. The rest of this section
+describes the joined installation.
+
+This runs on Linux. Describe the host in a file, with every program by its
+absolute path:
+
+```json
+{
+  "instance": "hub",
+  "harness": {
+    "program": "<harness.path of the installation record>",
+    "manifestDigest": "sha256:<the installed release's manifest>",
+    "packageDigest": "sha256:<the installed harness program>"
+  },
+  "repositories": { "acme/app": "/srv/jig/clones/app" },
+  "execution": {
+    "model": "<model>",
+    "effort": "high",
+    "procedure": "do-item",
+    "minutes": 120
+  },
+  "git": "/usr/bin/git",
+  "gh": "/usr/bin/gh"
+}
+```
+
+The program path and the two digests are in the harness's installation record,
+`~/.jig/harness/installation.json`. Each repository
+names a clone that nobody else works in, whose `origin` is the repository on
+its forge. `state` names another directory than `~/.jig/dispatcher`, and must
+be the one the host was enrolled with. The dispatcher reads the issue using
+the service user's `gh` sign-in, which only needs read access.
+
+The dispatcher and everything it starts run in one systemd user unit:
+
+```sh
+bun --no-env-file --no-install main.js unit --config host.json \
+  > ~/.config/systemd/user/jig-dispatcher.service
+systemctl --user daemon-reload
+systemctl --user enable --now jig-dispatcher
+```
+
+| On the host, with `--config <file>` | What it does |
+| --- | --- |
+| `unit` | Prints the unit. |
+| `pause` | Claims nothing more, also after a restart. An attempt that runs goes on. |
+| `resume` | Claims again. |
+| `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal. |
+
+The unit is the last guard against an agent that cannot be stopped. `systemctl
+--user stop` asks the dispatcher to end its attempt in order, and after that,
+or after a minute, systemd kills every process that is left in the unit,
+whatever group or session it moved to. The same happens when the dispatcher is
+killed or stops because it could not account for a process, and only then does
+systemd start it again. Without that guard `run` refuses to start.
+
+Each step is on disk before it is taken, so a new dispatcher knows what the
+last one may have done. It never continues an attempt: it ends what is left,
+gives the lease back, and the Hub decides on a new attempt. A dispatcher that
+the Hub fenced, because `restart` was run or another machine took its identity,
+ends with exit code 3 and is not started again by itself.
+
+A host refuses an offer, and logs why, when the installed harness is not the
+one the file names or does not verify for managed work, when the repository has
+no clone here, or when the work is not a pickup or needs context bundles or
+connectors.
 
 ## Publish what an attempt made
 
@@ -362,8 +444,7 @@ a branch that exists, and it never forces a push. Each of its two steps is
 recorded before it starts. After a crash it looks for a step that may have
 happened, and does not repeat one. If it cannot find it, a person decides.
 
-The dispatcher does not start attempts yet, so nothing calls the publisher
-on an installed host yet. Its settings are one private file (`chmod 600`),
+The publisher awaits integration into the installed dispatcher. Its settings are one private file (`chmod 600`),
 `publisher.json` in the dispatcher's directory:
 
 ```json

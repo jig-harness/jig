@@ -26,7 +26,7 @@ describes the complete installations.
 | `harness` | The [standalone harness](#the-standalone-harness), the real program. | `harness-v` |
 | `hub` | The hub server. | `hub-v` |
 | `app` | The dashboard the hub serves. | `hub-v` |
-| `dispatcher` | The dispatcher on each execution host. It [joins and leaves a hub](hub/README.md#enroll-a-host) and has the [publisher](hub/README.md#publish-what-an-attempt-made) that makes an attempt's patch a draft pull request; its routing is still a stand-in. | `hub-v` |
+| `dispatcher` | The dispatcher on each execution host. It [joins and leaves a hub](hub/README.md#enroll-a-host), contains the [host loop](hub/README.md#run-work-on-a-host) and the [publisher](hub/README.md#publish-what-an-attempt-made) that turns an attempt's patch into a draft pull request. Managed runs require the joined installation. | `hub-v` |
 | `front` | The [trusted front](front/README.md) that lets a person on a Tailscale network open the dashboard. | `hub-v` |
 | `integration` | The [private reporting poller](#private-reporting). | `hub-v` |
 
@@ -65,8 +65,8 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   for the installed binding checks. The install test copies the artifact to a fresh
   directory outside the checkout and runs it with no inherited environment and
   with the network, name lookups, shells, workers and child processes denied.
-  The harness is the one package whose bundle may import `node:child_process`
-  at all, because it starts the agent tools
+  Only two bundles may import `node:child_process` at all: the harness starts
+  the agent tools, and the dispatcher starts the harness
   ([how the check allows it](../tools/packages/README.md#the-install-test)).
 - Relay sends a person's answer or assignment from the browser straight to
   GitHub ([ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)).
@@ -781,13 +781,19 @@ an artifact imports anything but the allowed built-in modules.
 
 The [private reporting poller](integration/README.md) runs where the sources
 are reachable. Its checkpoint can contain source data. Keep it private and
-give one process at a time access to it.
+give one process at a time access to it. The checkpoint also keeps the ranges
+the poller could not read or send, until a
+[repair](integration/README.md#repair-a-gap) covers them.
 
 On the Hub, `createSourceIntakeHandlers` supplies the tracker, forge and
-continuous integration handlers for `startHub`. The caller supplies the
-active grant lookup. The handlers check the whole batch and repeat the
-permission check inside the storage transaction. Reports remain unverified
-and cannot authorize work.
+continuous integration handlers for `startHub`. The caller supplies the storage
+from `openHubStorage` and the active grant lookup. The handlers check the whole
+batch and repeat the permission check inside the storage transaction. Reports
+remain unverified and cannot authorize work. A history that contradicts an
+earlier report is shown as unknown until a trusted read, which the Hub makes of
+the source itself, settles it. Ask `liveApproval` each time an approval is
+about to be used: it refuses a decision that has expired or that was made for
+another head, base or set of requirements.
 
 The handlers hold each credential to the
 [intake quota](../design/hub-protocol/catalog-identity-and-sources.md#intake-quota)

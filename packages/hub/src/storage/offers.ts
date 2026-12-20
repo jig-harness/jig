@@ -31,6 +31,7 @@ import {
   insertOffer,
   nextAttempt,
   offerBody,
+  offeredEventRow,
   targetKey,
   type WorkOffer,
 } from "./work.ts";
@@ -103,7 +104,7 @@ export function claimable(
   return (
     hostGrantMatches(tx, "work", host) &&
     decodeOffer(offer.payload).inputs.every((input) =>
-      offerEvidenceMatches(tx, input),
+      offerEvidenceMatches(tx, input, true),
     )
   );
 }
@@ -217,7 +218,7 @@ function decide(tx: Queries, terms: OfferTerms, nowMs: number): Decision {
   const targets = heldTargets(tx, terms);
   const free = obstacle(tx, { ...terms, targets }, nowMs);
   if (!free.ok) return free;
-  if (!terms.inputs.every((input) => offerEvidenceMatches(tx, input)))
+  if (!terms.inputs.every((input) => offerEvidenceMatches(tx, input, true)))
     return refuse("stale-evidence");
   const evaluation = nextEvaluation(tx, terms);
   // A dependency can open again after the evaluator looked. A person's command
@@ -295,6 +296,14 @@ export function offerOperations(
       );
     },
 
+    /** A claim may need the target again after the offer left the feed. */
+    offeredTarget(offerId: string): OfferedWork["target"] | undefined {
+      return readQuery(() => {
+        const event = offeredEventRow(read, offerId);
+        return event && decodeEvent(event.delta, event.stream_seq).target;
+      });
+    },
+
     /** The offers of one host after a position, oldest first. One that was
      * claimed, stopped or superseded, that expired, or whose evidence or grant
      * has changed since, is left out. */
@@ -303,18 +312,24 @@ export function offerOperations(
       const after = safeInteger(position.after, "feed position");
       return readQuery(() => {
         const nowMs = now();
-        return read
-          .all<PendingOffer & { stream_seq: bigint; delta: string }>(
-            sql`SELECT o.host_id,o.boot,o.grant_rev,o.payload,s.stream_seq,s.delta
+        const pending = read.all<
+          PendingOffer & { stream_seq: bigint; delta: string }
+        >(
+          sql`SELECT o.host_id,o.boot,o.grant_rev,o.payload,s.stream_seq,s.delta
               FROM offer AS o JOIN stream_delta AS s ON s.p=o.p AND s.audience=${AUDIENCE}
                 AND s.binding=o.host_id AND json_extract(s.delta,'$.offerId')=o.offer_id
               WHERE o.p='work' AND o.host_id=${identifier(hostId)} AND o.status='pending'
                 AND o.expires_ms>${nowMs} AND o.boot=${boot} AND o.grant_rev=${grantRevision}
-                AND s.stream_seq>${after} ORDER BY s.stream_seq`,
-          )
-          .filter((offer) => claimable(read, offer, nowMs))
-          .slice(0, position.limit)
-          .map(({ delta, stream_seq }) => decodeEvent(delta, stream_seq));
+                AND s.stream_seq>${after} ORDER BY s.stream_seq LIMIT ${position.limit}`,
+        );
+        // A later cursor must never pass an offer that can return after a read.
+        const suspended = pending.findIndex(
+          (offer) => !claimable(read, offer, nowMs),
+        );
+        const ready = suspended < 0 ? pending : pending.slice(0, suspended);
+        return ready.map(({ delta, stream_seq }) =>
+          decodeEvent(delta, stream_seq),
+        );
       });
     },
   };

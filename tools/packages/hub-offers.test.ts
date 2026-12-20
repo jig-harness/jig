@@ -134,6 +134,32 @@ test("an offer waits while a read of its issue fails, and an attempt goes on", a
   ).toMatchObject({ ok: true });
 });
 
+test("the feed cursor cannot skip an offer while its read is suspended", async () => {
+  await using offers = await openOffers();
+  const { hub, reads, feed, dispatch } = offers;
+  await offers.join();
+  await dispatch();
+  const target = { partition: PARTITION, target: TARGET };
+  reads.answer("JigIssue", () => refused("quota-wait"));
+  expect(
+    await reads.refresher.refreshUnmoved(hub.hub.captureSourceTarget(target)),
+  ).toMatchObject({ kind: "unread" });
+  reads.answer("JigIssue", ({ variables }) =>
+    issueAnswer({ number: variables.number }),
+  );
+  await dispatch({ repo: REPO, number: "13" });
+  const held = await feed.poll(null);
+  expect(held.events).toEqual([]);
+
+  expect(await reads.refresher.refresh(target)).toMatchObject({
+    kind: "refreshed",
+  });
+  expect((await feed.poll(held.cursor)).events).toMatchObject([
+    { payload: { target: { itemId: "12" } } },
+    { payload: { target: { itemId: "13" } } },
+  ]);
+});
+
 test("a later offer of the same issue has its own position", async () => {
   await using offers = await openOffers();
   const { feed, scratch, dispatch } = offers;

@@ -48,6 +48,7 @@ import {
   checkSourcePartition,
   observationEntity,
   type RecordedObservation,
+  sourceEvidenceMatches,
   sourceKeys,
   type SourceObservation,
   sourceOperations,
@@ -204,10 +205,14 @@ interface StoredAnswer {
   readonly delta: string;
 }
 
-function bindingOf(read: TrustedRead) {
+function bindingOf(
+  read: TrustedRead,
+  { evidenceExpiresAtMs }: TrustedReadCommit,
+) {
   return {
     repositoryId:
       read.kind === "tracker" ? (read.verifiedRepositoryId ?? null) : null,
+    ...(evidenceExpiresAtMs === undefined ? {} : { evidenceExpiresAtMs }),
   };
 }
 
@@ -324,7 +329,7 @@ function commitRead(
   else
     for (const [index, { observation }] of answers.entries()) {
       const read = reads[index];
-      if (read) projectObservation(tx, observation, bindingOf(read));
+      if (read) projectObservation(tx, observation, bindingOf(read, input));
     }
   replaceAssertions(
     tx,
@@ -373,10 +378,16 @@ export function latestGap(db: Queries, { partition, target }: SourceTarget) {
   return event && { ...gapBody(event.body), observedAtMs: event.occurredAtMs };
 }
 
-/** Whether an offer can rest on this evidence: it is the newest, and no read
- * has failed since. A failed read can hide a hold or a closed issue. */
-export const offerEvidenceMatches = (tx: Queries, input: SourcePosition) =>
-  startedEvidenceMatches(tx, input) && !latestGap(tx, input)?.open;
+/** A failed read can hide a hold or a closed issue. Feed offers can resume
+ * after a complete read confirms the same facts. Other offers require the
+ * source position they were recorded with. */
+export const offerEvidenceMatches = (
+  tx: Queries,
+  input: SourcePosition,
+  feedOffer = false,
+) =>
+  (feedOffer ? startedEvidenceMatches : sourceEvidenceMatches)(tx, input) &&
+  !latestGap(tx, input)?.open;
 
 /** Whether the Hub read this item after everything it heard of it. */
 export function readUpToDate(db: Queries, item: SourceTarget): boolean {
@@ -496,6 +507,8 @@ export function sourceReadOperations<Result>(
     recordTrustedRead(input: TrustedReadCommit): Result {
       const read = { ...input, captured: checkedCapture(input.captured) };
       safeInteger(read.sourceUpdatedAtMs, "source update time");
+      if (read.evidenceExpiresAtMs !== undefined)
+        safeInteger(read.evidenceExpiresAtMs, "evidence expiry");
       const entities = checkAnswers(read);
       checkLinks(read.reads, read.links ?? []);
       return mutate(read.captured.partition, [], (tx) => {

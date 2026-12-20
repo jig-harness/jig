@@ -138,6 +138,7 @@ async function serve(
     now: clock.wallMs,
     ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
     random: randomBytes,
+    offeredTarget: authority.offeredTarget,
     ...(sources?.github ? { repositoryOf } : {}),
   };
   const identity = await createHubIdentity(identityOptions);

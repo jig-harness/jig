@@ -13,14 +13,18 @@ import { joinHandlers } from "./joins.ts";
 import { viewerAdministration } from "./viewer-administration.ts";
 import { viewerHandlers } from "./viewer-handlers.ts";
 import { viewerSessions } from "./viewer-sessions.ts";
+import { leaseHandlers, type OfferedTarget } from "../work/leases.ts";
 
 export interface HubHandlerOptions extends HubIdentityOptions {
   /** Without it no viewer can see a work item, so none can stop one. */
   readonly repositoryOf?: RepositoryOfWork;
+  /** What an offer asks for. Without it this Hub grants no claim. */
+  readonly offeredTarget?: (offerId: string) => OfferedTarget | undefined;
 }
 
 export async function createHubIdentity({
   repositoryOf = () => undefined,
+  offeredTarget = () => undefined,
   ...options
 }: HubHandlerOptions) {
   const context = identityContext(options);
@@ -37,6 +41,7 @@ export async function createHubIdentity({
       host: {
         ...joinHandlers(context),
         ...hostHandlers(context),
+        ...leaseHandlers({ ...context, offeredTarget }),
         ...effectHandlers(context),
         ...resultHandlers(context),
       },
