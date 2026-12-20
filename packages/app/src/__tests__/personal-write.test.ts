@@ -503,24 +503,38 @@ test("dispatch is one assignment in the tracker", async () => {
   expect(github.writes[0]?.init.body).toBe('{"assignees":["factory"]}');
 });
 
-test("hosted Dispatch adds one pickup label to a numeric GitHub issue", async () => {
+test("hosted Dispatch labels a numeric GitHub issue with a closed dependency", async () => {
   const fixture = await writesFixture();
+  const closedIssue = {
+    trackerInstanceId: "github.com",
+    namespace: "1001",
+    issueId: "4",
+    issueKey: "4",
+  };
   const row: ViewerRowUpdate = {
     ...issue,
-    workId: "issue:github.com:1504206873:5",
+    workId: "issue:github.com:1001:5",
     issueRef: {
       trackerInstanceId: "github.com",
-      namespace: "1504206873",
+      namespace: "1001",
       issueId: "5",
       issueKey: "5",
     },
     state: "waiting",
     issueLabels: [],
-    blockedBy: [],
+    blockedBy: [closedIssue],
   };
   delete row.workflowState;
   const { github, writes, hub } = fixture;
-  fixture.rows(row);
+  fixture.rows(row, {
+    workId: "issue:github.com:1001:4",
+    repoId: REPO,
+    issueKey: "4",
+    issueRef: closedIssue,
+    state: "closed",
+    evidenceRevision: 1,
+    updatedAtMs: NOW,
+  });
   expect(dispatchFault(row, fixture.state)).toContain("no GitHub pickup label");
   fixture.set({ authority: { ...hello, githubPickupLabel: "jig:pickup" } });
   hub.row = row;
@@ -537,7 +551,7 @@ test("hosted Dispatch adds one pickup label to a numeric GitHub issue", async ()
   expect(await refusal(writes.prepareDispatch(row, signal))).toContain(
     "open dependency",
   );
-  github.blockers.length = 0;
+  github.blockers[0] = "closed";
   expect(github.writes).toEqual([]);
 
   const prepared = await writes.prepareDispatch(row, signal);
@@ -545,7 +559,7 @@ test("hosted Dispatch adds one pickup label to a numeric GitHub issue", async ()
   await writes.send(prepared, signal);
   expect(github.writes.map(({ url, init }) => [url, init.body])).toEqual([
     [
-      "https://api.github.com/repositories/1504206873/issues/5/labels",
+      "https://api.github.com/repositories/1001/issues/5/labels",
       '{"labels":["jig:pickup"]}',
     ],
   ]);
@@ -556,7 +570,7 @@ test("an unconfirmed pickup label write has an uncertain outcome", async () => {
   github.onWrite = () => Response.json([]);
   const door = new GitHubDoor(TOKEN, signal, github.fetch);
   await expect(
-    door.markForPickup("1504206873", 5, "jig:pickup"),
+    door.markForPickup("1001", 5, "jig:pickup"),
   ).rejects.toMatchObject({
     code: "invalid",
     uncertain: true,

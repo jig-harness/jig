@@ -422,16 +422,17 @@ function sameIssue(a: IssueDependencyRef, b: IssueDependencyRef): boolean {
   );
 }
 
-/** The dependencies the committed view cannot show as done. */
+/** The dependencies the committed view cannot show as finished. */
 function openDependencies(row: ViewerRowUpdate, state: LiveState): string[] {
   if (!row.blockedBy?.length) return [];
+  const hosted = hostedIssue(row);
   const rows = [...(state.view?.rows.values() ?? [])];
   return row.blockedBy
     .filter(
       (ref) =>
         !rows.some(
-          ({ issueRef, workflowState }) =>
-            workflowState === "done" &&
+          ({ issueRef, workflowState, state }) =>
+            (workflowState === "done" || (hosted && state === "closed")) &&
             issueRef !== undefined &&
             sameIssue(issueRef, ref),
         ),
