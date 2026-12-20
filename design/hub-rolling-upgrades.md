@@ -72,13 +72,18 @@ tokens, closes held polls and disables the old grant revision in every
 affected partition; the operator confirms refusal on the app's next
 exchange and operation, and requires a fresh exchange to rejoin.
 
-When the app cannot be excluded from its credentials, the operator
-withdraws the exchange version it negotiates. Withdrawal affects every
-client using that version, so the operator announces it and makes a
-verified successor available first, then refuses the withdrawn version as
-incompatible before any feed read. Affected clients recover by reloading
-or installing the verified successor and starting a fresh exchange to
-rejoin.
+Bind each viewer session to the exchange and operation versions it
+negotiates in `viewer.hello`. The server records that binding with the
+session and checks it on every operation, including `viewer.snapshot` and
+`viewer.changes`, and binds the session's cursors to it. When the app
+cannot be excluded from its credentials, the operator withdraws the
+exchange version it negotiates. Withdrawal affects every client using
+that version, so the operator announces it and makes a verified successor
+available first. On withdrawal, the server invalidates every active
+session and cursor bound to that version, closes held polls and refuses
+subsequent operations with `version-incompatible` until the client
+reloads or installs the verified successor and starts a fresh exchange
+to rejoin.
 
 ### Authorize a path
 
