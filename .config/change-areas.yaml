@@ -145,7 +145,7 @@ areas:
         "tools/packages/harness/gc/**",
         "tools/packages/harness/budget/**",
       ]
-    workspace: ["packages/harness"]
+    workspace: []
     impliedBy: [reflect, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:

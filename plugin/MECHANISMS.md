@@ -257,7 +257,7 @@ development and shipped as a version.
 
 - **Deterministic.** The standalone harness's `gc` inventories the leftovers a repository declares
   (scratch folders, tool state, worktrees) and reports, with the evidence,
-  which of them it could collect ([resource collection](../packages/README.md)).
+  which of them it could collect ([resource collection](https://github.com/jig-harness/jig/blob/main/packages/README.md)).
   Scratch folders and tool state are report-only: collection stays off for
   each until every process that creates them takes part in its admission
   protocol. A worktree Orca manages is eligible for collection when the machine entry

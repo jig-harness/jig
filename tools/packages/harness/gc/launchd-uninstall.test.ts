@@ -34,7 +34,7 @@ interface Caller {
 const CALLERS: Record<string, Caller> = {
   gc: {
     labels: [gcJobSpec().label],
-    call: `(await import(${JSON.stringify(join(harness, "gc/install.ts"))})).install({ repository: repo, script, confirm: true, uninstall: true, machine: true })`,
+    call: `(await import(${JSON.stringify(join(harness, "gc/install.ts"))})).install({ repository: repo, program: null, confirm: true, uninstall: true, machine: true })`,
     restored: "machine configuration and previous scheduler job restored",
   },
 };
@@ -94,13 +94,10 @@ if (args[0] === "bootout" && label === ${JSON.stringify(failBootout)}) {
 }
 `,
   );
-  // The running jig.ts, as the installed plugin copy holds it: outside every checkout.
-  writeFileSync(join(root, "jig.ts"), "");
   const driver = join(root, "driver.ts");
   writeFileSync(
     driver,
     `Object.defineProperty(process, "platform", { value: "darwin" });
-const script = ${JSON.stringify(join(root, "jig.ts"))};
 const repo = ${JSON.stringify(join(root, "repo"))};
 try {
   process.exit(await ${caller.call});
