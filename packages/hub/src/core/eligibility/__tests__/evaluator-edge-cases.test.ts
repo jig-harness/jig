@@ -506,7 +506,7 @@ describe("pure eligibility evaluator edge cases", () => {
     // competitor, which waited with no independent deadline.
     expect(
       affectedWorkIds(state, { kind: "deadline-reached", nowMs: NOW + 5_000 }),
-    ).toEqual(["acme/a#a1", "acme/b#shared-target"]);
+    ).toEqual(["acme/a#a1", "acme/a#a2", "acme/b#shared-target"]);
 
     expect(
       affectedWorkIds(state, {
@@ -525,7 +525,7 @@ describe("pure eligibility evaluator edge cases", () => {
       }),
     ).toContain("acme/a#a2");
 
-    // Incomplete footprints and fileRate === 0 bound-only overlap both refresh affected pickups.
+    // Incomplete footprints and fileRate === 0 refresh the repository's pickups.
     const plainAffected = affectedWorkIds(
       {
         repos: [
@@ -568,7 +568,7 @@ describe("pure eligibility evaluator edge cases", () => {
       },
     );
     expect(plainAffected).toContain("acme/plain#inc");
-    expect(plainAffected).not.toContain("acme/plain#unrelated");
+    expect(plainAffected).toContain("acme/plain#unrelated");
 
     // Invalid configured globs fail closed on both pr-changed and deadline-reached.
     const badGlobState = {

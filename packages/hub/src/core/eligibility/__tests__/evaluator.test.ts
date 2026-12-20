@@ -360,10 +360,10 @@ describe("pure eligibility evaluator", () => {
       workId: "acme/a#1",
       itemId: "1",
     });
-    // Refreshes #1, dependent #2, and same-area sibling #3; leaves acme/a#4 and acme/b#1 untouched.
-    expect(affected).toEqual(["acme/a#1", "acme/a#2", "acme/a#3"]);
+    // Refreshes the whole of acme/a; the unlinked acme/b stays untouched.
+    expect(affected).toEqual(["acme/a#1", "acme/a#2", "acme/a#3", "acme/a#4"]);
 
-    // PR change affecting a file only refreshes overlapping pickups in the same repo.
+    // A PR change refreshes its own repository only.
     const prState: Pick<
       EligibilityInput,
       "items" | "repos" | "overlapWaits" | "limits"
@@ -407,9 +407,9 @@ describe("pure eligibility evaluator", () => {
         prNumber: 9,
         footprint: { known: true, files: ["src/hot.ts"], dirs: [], areas: [] },
       }),
-    ).toEqual(["acme/a#p1", "acme/a#pr-9"]);
+    ).toEqual(["acme/a#p1", "acme/a#p2", "acme/a#pr-9"]);
 
-    // Deadline-reached refreshes only items whose deadline is <= nowMs.
+    // Deadline-reached refreshes the repositories of work that is due.
     const deadlineState: Pick<
       EligibilityInput,
       "items" | "repos" | "overlapWaits" | "limits"
@@ -424,8 +424,6 @@ describe("pure eligibility evaluator", () => {
         }),
       ],
     };
-    // The due item's footprint is unknown, so every open pickup in its repo is
-    // refreshed alongside it.
     expect(
       affectedWorkIds(deadlineState, { kind: "deadline-reached", nowMs: NOW }),
     ).toEqual(["acme/a#due", "acme/a#future"]);

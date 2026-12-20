@@ -287,7 +287,7 @@ describe("review regressions", () => {
       pickup("unrelated", { repo: "zeta/other" }),
     ];
     const repos = [repo(), repo({ repo: "zeta/other" })];
-    const want = ["acme/app#r", "zeta/other#rival"];
+    const want = ["acme/app#r", "zeta/other#rival", "zeta/other#unrelated"];
     expect(
       affectedWorkIds(
         { repos, items },
@@ -302,10 +302,14 @@ describe("review regressions", () => {
     ).toEqual(want);
     expect(
       affectedWorkIds(
-        { repos, items, limits: { maxOffers: 1 } },
+        {
+          repos: [...repos, repo({ repo: "far/away" })],
+          items: [...items, pickup("f", { repo: "far/away" })],
+          limits: { maxOffers: 1 },
+        },
         { kind: "control-changed", repo: "acme/app" },
       ),
-    ).toHaveLength(3);
+    ).toContain("far/away#f");
   });
 
   test("grant, fence, policy and default-branch changes expand to competitors", () => {
@@ -323,7 +327,7 @@ describe("review regressions", () => {
         pickup("unrelated", { repo: "zeta/other" }),
       ],
     };
-    const want = ["acme/app#p", "zeta/other#rival"];
+    const want = ["acme/app#p", "zeta/other#rival", "zeta/other#unrelated"];
     for (const event of [
       { kind: "grant-changed" as const, repo: "acme/app" },
       { kind: "fence-changed" as const, repo: "acme/app" },
@@ -359,9 +363,13 @@ describe("review regressions", () => {
     expect(affectedWorkIds({ repos, items }, event)).toEqual([
       "acme/app#p",
       "zeta/other#rival",
+      "zeta/other#unrelated",
     ]);
-    expect(
-      affectedWorkIds({ repos, items, limits: { maxOffers: 1 } }, event),
-    ).toEqual(["acme/app#p", "zeta/other#rival", "zeta/other#unrelated"]);
+    const capped = {
+      repos: [...repos, repo({ repo: "far/away" })],
+      items: [...items, pickup("f", { repo: "far/away" })],
+      limits: { maxOffers: 1 },
+    };
+    expect(affectedWorkIds(capped, event)).toContain("far/away#f");
   });
 });

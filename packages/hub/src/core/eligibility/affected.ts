@@ -1,22 +1,17 @@
-// Scope: targeted incremental refresh and monotonic evaluation-generation
-// fencing for the pure eligibility evaluator. A single source event refreshes
-// only the affected work items instead of sweeping every repository.
+// Scope: incremental refresh and monotonic evaluation-generation fencing for
+// the pure eligibility evaluator. A source event names where something changed,
+// and one expansion rule adds every work item whose offer that change can move.
 import { globProblem } from "./glob.ts";
 import {
-  canonicalFootprint,
   createOverlapModel,
   evaluateFootprint,
-  isOpenEndedFootprint,
   type OverlapModel,
   patienceKeyOf,
-  reachesArea,
-  sharedUnits,
 } from "./overlap.ts";
 import { defaultExclusiveTargets, exclusiveTargetKey } from "./targets.ts";
 import {
   type EligibilityInput,
   type Footprint,
-  type InFlightWork,
   type OverlapWait,
   type RepoState,
   UNKNOWN_FOOTPRINT,
@@ -103,112 +98,12 @@ function hasInvalidRepoGlobs(repoState: RepoState | undefined): boolean {
   return (repoState.overlap?.ignore ?? []).some((g) => globProblem(g) !== null);
 }
 
-function openRepoPickupIds(
-  items: readonly WorkItemState[],
-  repo: string,
-): string[] {
-  const out: string[] = [];
-  for (const item of items) {
-    if (
-      item.repo === repo &&
-      item.actionKind === "pickup" &&
-      item.state !== "done"
-    ) {
-      out.push(item.workId);
-    }
-  }
-  return out;
-}
-
-function reachesSharedSerializedArea(
-  fp: Footprint,
-  changedFp: Footprint,
-  serializedAreas: readonly string[],
-  model: OverlapModel,
-): boolean {
-  return serializedAreas.some(
-    (area) =>
-      reachesArea(fp, area, model) && reachesArea(changedFp, area, model),
-  );
-}
-
-function footprintImpactsItem(
-  item: WorkItemState,
-  changedFp: Footprint,
-  probe: readonly InFlightWork[],
-  serializedAreas: readonly string[],
-  model: OverlapModel,
-): boolean {
-  if (item.actionKind !== "pickup" || item.state === "done") return false;
-  const fp = item.footprint ?? UNKNOWN_FOOTPRINT;
-  if (
-    serializedAreas.length > 0 &&
-    (isOpenEndedFootprint(fp) || isOpenEndedFootprint(changedFp))
-  ) {
-    return true;
-  }
-  // An unreadable changed footprint may share files with any open pickup, so
-  // refresh conservatively instead of leaving its overlap evaluation stale.
-  if (!changedFp.known) return true;
-  if (!fp.known) return false;
-  if (
-    sharedUnits(
-      canonicalFootprint(fp, model),
-      canonicalFootprint(changedFp, model),
-      model,
-    ).length > 0
-  ) {
-    return true;
-  }
-  const ev = evaluateFootprint(fp, probe, model);
-  return (
-    ev.shares.length > 0 ||
-    ev.bound !== null ||
-    reachesSharedSerializedArea(fp, changedFp, serializedAreas, model)
-  );
-}
-
 function modelForRepo(repoState: RepoState | undefined): OverlapModel {
   return createOverlapModel({
     settings: repoState?.overlap,
     fileRates: repoState?.fileRates,
     areaGlobs: repoState?.areaGlobs,
   });
-}
-
-function sameRepoAffectedByFootprint(
-  items: readonly WorkItemState[],
-  repoState: RepoState | undefined,
-  repo: string,
-  changedFp: Footprint | undefined,
-  seedWorkId: string,
-): string[] {
-  const affected = new Set<string>([seedWorkId]);
-  if (hasInvalidRepoGlobs(repoState)) {
-    for (const id of openRepoPickupIds(items, repo)) affected.add(id);
-    return [...affected];
-  }
-  const serializedAreas = repoState?.serializedAreas ?? [];
-  const effectiveFp = changedFp ?? UNKNOWN_FOOTPRINT;
-  const model = modelForRepo(repoState);
-  const probe: InFlightWork[] = [
-    {
-      kind: "pull-request",
-      ref: seedWorkId,
-      workId: seedWorkId,
-      footprint: effectiveFp,
-      quiet: false,
-    },
-  ];
-  for (const item of items) {
-    if (
-      item.repo === repo &&
-      footprintImpactsItem(item, effectiveFp, probe, serializedAreas, model)
-    ) {
-      affected.add(item.workId);
-    }
-  }
-  return [...affected];
 }
 
 function isEvaluatedOverlapDue(
@@ -335,214 +230,130 @@ function dueItemIds(
   return due;
 }
 
-function deadlineDueWorkIds(
-  state: Pick<EligibilityInput, "items" | "repos" | "overlapWaits" | "limits">,
-  nowMs: number,
-): string[] {
-  const repoByName = new Map(state.repos.map((r) => [r.repo, r]));
+type RefreshState = Pick<
+  EligibilityInput,
+  "items" | "repos" | "overlapWaits" | "limits" | "heldTargets" | "hostRanking"
+>;
+
+/** Where an event changed something, before expansion to competitors. */
+interface ChangeSeed {
+  readonly repos: readonly string[];
+  /** Work named or due, refreshed even when it is no longer listed. */
+  readonly workIds: readonly string[];
+}
+
+const NOTHING_CHANGED: ChangeSeed = { repos: [], workIds: [] };
+
+function everything(state: RefreshState): ChangeSeed {
+  return {
+    repos: state.repos.map((r) => r.repo),
+    workIds: state.items.map((item) => item.workId),
+  };
+}
+
+function deadlineSeed(state: RefreshState, nowMs: number): ChangeSeed {
   const due = dueItemIds(state, nowMs);
-  // An expiring offer or lease can free its footprint or exclusive targets, so
-  // refresh every waiter affected by the same footprint or target as well.
-  const affected = new Set<string>(due);
-  for (const workId of due) {
-    const item = state.items.find((i) => i.workId === workId);
-    if (item === undefined) continue;
-    addReleasedFootprintAndTargets(
-      state.items,
-      repoByName.get(item.repo),
-      item.repo,
-      workId,
-      item.footprint,
-      affected,
-    );
-  }
-  return [...affected];
+  return {
+    repos: state.items.filter((i) => due.has(i.workId)).map((i) => i.repo),
+    workIds: [...due],
+  };
 }
 
-function itemMatchesTrackerChange(
-  item: WorkItemState,
-  event: Extract<SourceChangeEvent, { kind: "tracker-changed" }>,
-  changedAreas: ReadonlySet<string>,
-): boolean {
-  if (item.repo !== event.repo) return false;
-  const isDependent = (item.blockedBy ?? []).some(
-    (dep) => dep === event.itemId || dep === event.workId,
-  );
-  if (isDependent) return true;
-  return (
-    changedAreas.size > 0 &&
-    item.actionKind === "pickup" &&
-    (item.areas ?? []).some((area) => changedAreas.has(area))
-  );
-}
-
-function trackerChangedWorkIds(
-  items: readonly WorkItemState[],
-  event: Extract<SourceChangeEvent, { kind: "tracker-changed" }>,
-): string[] {
-  const affected = new Set<string>([event.workId]);
-  const changedItem = items.find((i) => i.workId === event.workId);
-  const changedAreas = new Set(changedItem?.areas ?? []);
-  for (const item of items) {
-    if (itemMatchesTrackerChange(item, event, changedAreas)) {
-      affected.add(item.workId);
-    }
-  }
-  return [...affected];
-}
-
-function addReleasedFootprintAndTargets(
-  items: readonly WorkItemState[],
-  repoState: RepoState | undefined,
-  repo: string,
-  workId: string,
-  footprint: Footprint | undefined,
-  affected: Set<string>,
-): void {
-  for (const id of sameRepoAffectedByFootprint(
-    items,
-    repoState,
-    repo,
-    footprint,
-    workId,
-  )) {
-    affected.add(id);
-  }
-  const released = items.find((i) => i.workId === workId);
-  if (released === undefined) return;
-  const releasedTargets = new Set(
-    defaultExclusiveTargets(released).map(exclusiveTargetKey),
-  );
-  if (releasedTargets.size === 0) return;
-  // Check across all repos because tracker-assignment exclusivity can span repositories.
-  for (const item of items) {
-    if (
-      defaultExclusiveTargets(item).some((t) =>
-        releasedTargets.has(exclusiveTargetKey(t)),
-      )
-    ) {
-      affected.add(item.workId);
-    }
-  }
-}
-
-function leaseChangedWorkIds(
-  items: readonly WorkItemState[],
-  repoState: RepoState | undefined,
-  event: Extract<SourceChangeEvent, { kind: "lease-changed" }>,
-): string[] {
-  const released = items.find((i) => i.workId === event.workId);
-  const affected = new Set<string>();
-  addReleasedFootprintAndTargets(
-    items,
-    repoState,
-    event.repo,
-    event.workId,
-    released?.footprint,
-    affected,
-  );
-  return [...affected];
-}
-
-/**
- * Work to refresh when a repository-wide change can withdraw offers, including
- * a batch's: the whole repository, the exclusive-target and footprint
- * competitors of all its work, and every item under a global offer cap.
- */
-function repoWithdrawalWorkIds(
-  state: Pick<EligibilityInput, "items" | "repos" | "limits">,
-  repo: string,
-): string[] {
-  const items = state.items;
-  if (state.limits?.maxOffers !== undefined) {
-    return items.map((item) => item.workId);
-  }
-  const repoItems = items.filter((item) => item.repo === repo);
-  const repoState = state.repos.find((r) => r.repo === repo);
-  const affected = new Set<string>(repoItems.map((item) => item.workId));
-  for (const item of repoItems) {
-    addReleasedFootprintAndTargets(
-      items,
-      repoState,
-      repo,
-      item.workId,
-      item.footprint,
-      affected,
-    );
-  }
-  return [...affected];
-}
-
-function controlChangedWorkIds(
-  state: Pick<EligibilityInput, "items" | "repos" | "limits">,
-  event: Extract<SourceChangeEvent, { kind: "control-changed" }>,
-): string[] {
-  const named = (item: WorkItemState): boolean =>
-    item.workId === event.targetId ||
-    item.itemId === event.targetId ||
-    item.stableId === event.targetId;
-  if (
-    event.targetId !== undefined &&
-    !state.items.some((item) => item.repo === event.repo && named(item))
-  ) {
-    return [];
-  }
-  return repoWithdrawalWorkIds(state, event.repo);
-}
-
-/**
- * Determine the exact sorted set of `workId`s affected by a single source,
- * control or deadline event. Unrelated repositories and unaffected siblings
- * are never included.
- */
-export function affectedWorkIds(
-  state: Pick<EligibilityInput, "items" | "repos" | "overlapWaits" | "limits">,
-  event: SourceChangeEvent,
-): string[] {
-  const repoByName = new Map(state.repos.map((r) => [r.repo, r]));
-  let ids: string[];
+function seedOf(state: RefreshState, event: SourceChangeEvent): ChangeSeed {
   switch (event.kind) {
     case "tracker-changed":
-      ids = trackerChangedWorkIds(state.items, event);
-      break;
     case "pr-changed":
-      ids = sameRepoAffectedByFootprint(
-        state.items,
-        repoByName.get(event.repo),
-        event.repo,
-        event.footprint,
-        event.workId,
-      );
-      break;
+    case "lease-changed":
+      return { repos: [event.repo], workIds: [event.workId] };
     case "ci-changed":
-      ids = event.defaultBranch
-        ? repoWithdrawalWorkIds(state, event.repo)
-        : event.workId !== undefined
-          ? [event.workId]
-          : [];
-      break;
+      if (event.defaultBranch) return { repos: [event.repo], workIds: [] };
+      return event.workId !== undefined
+        ? { repos: [event.repo], workIds: [event.workId] }
+        : NOTHING_CHANGED;
     case "control-changed":
-      ids = controlChangedWorkIds(state, event);
-      break;
     case "grant-changed":
     case "fence-changed":
-      ids = repoWithdrawalWorkIds(state, event.repo);
-      break;
-    case "lease-changed":
-      ids = leaseChangedWorkIds(state.items, repoByName.get(event.repo), event);
-      break;
-    case "host-changed":
-      ids = state.items.map((item) => item.workId);
-      break;
+      return { repos: [event.repo], workIds: [] };
     case "policy-changed":
-      ids =
-        event.repo !== undefined
-          ? repoWithdrawalWorkIds(state, event.repo)
-          : state.items.map((item) => item.workId);
-      break;
+      return event.repo !== undefined
+        ? { repos: [event.repo], workIds: [] }
+        : everything(state);
+    case "host-changed":
+      return everything(state);
     case "deadline-reached":
-      ids = deadlineDueWorkIds(state, event.nowMs);
-      break;
+      return deadlineSeed(state, event.nowMs);
   }
-  return [...new Set(ids)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/**
+ * Whether a change in one repository can reorder offers elsewhere without a
+ * shared exclusive target linking them: a global cap makes repositories compete
+ * for slots, while unequal turn weights and enforced host ranking make their
+ * turn order depend on what every other repository has queued.
+ */
+function couplesAllRepos(state: RefreshState): boolean {
+  return (
+    state.limits?.maxOffers !== undefined ||
+    state.hostRanking?.enforce === true ||
+    new Set(state.repos.map((r) => r.turnWeight ?? 1)).size > 1
+  );
+}
+
+/**
+ * The one expansion every event goes through. Offers compete within a
+ * repository (caps, batches, overlap, serialized areas, dependencies) and
+ * across repositories through exclusive targets, and a displaced offer can
+ * displace another in turn. So add each seeded repository's whole work, then
+ * every repository holding a competitor for a target already reached, until
+ * nothing changes. This can reach all work of every repository; refreshing
+ * more than needed is safe, a stale offer is not.
+ */
+function expandToCompetitors(state: RefreshState, seed: ChangeSeed): string[] {
+  const affected = new Set<string>(seed.workIds);
+  if (seed.repos.length === 0) return [...affected];
+  if (couplesAllRepos(state)) {
+    for (const item of state.items) affected.add(item.workId);
+    return [...affected];
+  }
+  const targetKeys = new Map<string, string[]>(
+    state.items.map((item) => [
+      item.workId,
+      defaultExclusiveTargets(item).map(exclusiveTargetKey),
+    ]),
+  );
+  // An attempt or reserved effect can hold targets beyond its item's own.
+  for (const held of state.heldTargets ?? []) {
+    targetKeys.get(held.holderWorkId)?.push(exclusiveTargetKey(held.target));
+  }
+  const repos = new Set(seed.repos);
+  const reached = new Set<string>();
+  let size: number;
+  do {
+    size = repos.size;
+    for (const item of state.items) {
+      if (!repos.has(item.repo)) continue;
+      for (const key of targetKeys.get(item.workId) ?? []) reached.add(key);
+    }
+    for (const item of state.items) {
+      if (targetKeys.get(item.workId)?.some((key) => reached.has(key))) {
+        repos.add(item.repo);
+      }
+    }
+  } while (repos.size > size);
+  for (const item of state.items) {
+    if (repos.has(item.repo)) affected.add(item.workId);
+  }
+  return [...affected];
+}
+
+/**
+ * The sorted `workId`s to re-evaluate after one source, control or deadline
+ * event: a superset of the work whose offer the event can change.
+ */
+export function affectedWorkIds(
+  state: RefreshState,
+  event: SourceChangeEvent,
+): string[] {
+  const ids = expandToCompetitors(state, seedOf(state, event));
+  return ids.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
