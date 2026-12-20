@@ -1,7 +1,10 @@
 // Scope: the agent tools the harness starts: for each, the arguments of a
-// work order, the variables that carry its own account, which models it runs,
-// whether managed work may start it, and how it reports the tokens it used.
+// work order and of a skill, the variables that carry its own account, which
+// models it runs, whether managed work may start it, and how it reports the
+// tokens it used.
 // A tool is added here and nowhere else.
+import { homedir } from "node:os";
+import { join } from "node:path";
 import {
   ANTIGRAVITY_PROFILE_ENV,
   antigravityUsage,
@@ -30,6 +33,14 @@ interface OrderLaunch {
   readonly timeoutSeconds?: number | undefined;
 }
 
+/** A skill's launch, with the person at the terminal or without. */
+interface SkillLaunch {
+  readonly skill: string;
+  readonly args: readonly string[];
+  readonly pluginRoot: string;
+  readonly interactive: boolean;
+}
+
 interface Tool {
   readonly provider: string;
   /** The whole name of a model this tool runs. */
@@ -43,6 +54,13 @@ interface Tool {
   /** Restrict managed orders to read-only proposals without code patches or workspace edits. */
   readonly readOnly?: boolean | undefined;
   readonly order: (launch: OrderLaunch) => readonly string[];
+  /** A person's own run of a skill from the plugin at `pluginRoot`; absent when the tool cannot be held to that plugin. */
+  readonly skill?: (launch: SkillLaunch) => readonly string[];
+  /** The settings files that can give a skill's run variables of their own, for work in `dirs`, which hold each linked worktree's main one too. */
+  readonly settings?: (
+    dirs: readonly string[],
+    env: Readonly<Record<string, string | undefined>>,
+  ) => readonly string[];
   /** The tokens used, read from the tool's output; undefined when it says none. */
   readonly usage: (
     stdout: string,
@@ -105,6 +123,19 @@ function perModel(table: unknown): readonly ModelUsage[] | undefined {
   return read.length > 0 && read.length === entries.length ? read : undefined;
 }
 
+/** The person's own files Claude Code takes variables from, the older name of its state file included. */
+function claudeFiles(
+  env: Readonly<Record<string, string | undefined>>,
+): string[] {
+  const home = env.HOME || homedir();
+  const dir = env.CLAUDE_CONFIG_DIR || join(home, ".claude");
+  return [
+    join(dir, "settings.json"),
+    join(dir, ".config.json"),
+    join(env.CLAUDE_CONFIG_DIR || home, ".claude.json"),
+  ];
+}
+
 const TABLE = {
   "claude-code": {
     provider: "anthropic",
@@ -141,6 +172,19 @@ const TABLE = {
       "--add-dir",
       launch.outputDir,
     ],
+    skill: ({ skill, args, pluginRoot, interactive }) => [
+      ...(interactive ? [] : ["-p"]),
+      "--plugin-dir",
+      pluginRoot,
+      [`/${skill}`, ...args].join(" "),
+    ],
+    settings: (dirs, env) => [
+      ...claudeFiles(env),
+      ...dirs.flatMap((dir) => [
+        join(dir, ".claude", "settings.json"),
+        join(dir, ".claude", "settings.local.json"),
+      ]),
+    ],
     usage: (stdout, model) =>
       lastLine(stdout, (line) => {
         if (line.type !== "result") return undefined;
@@ -166,6 +210,8 @@ const TABLE = {
       "OPENAI_BASE_URL",
     ],
     managed: true,
+    // No `skill`: Codex takes no plugin folder for one run, so it could
+    // follow another installed copy of the skill, or none.
     // No configuration and no rule of the host applies. Codex reads a
     // checkout's own configuration only when the host's says it is trusted,
     // so without the host's the checkout's does not apply either. An MCP

@@ -6,11 +6,14 @@ import {
   type Cursor,
   loadCheckpoint,
   type Pending,
+  type Refusal,
   saveCheckpoint,
   type Scan,
 } from "./checkpoint.ts";
 import {
   attachPollFailure,
+  type BatchRefusalCode,
+  BatchRefused,
   bounded,
   checkRequest,
   type InventoryBoundary,
@@ -58,9 +61,13 @@ export interface PollResult {
   reads: number;
   spend: number;
   incomplete: boolean;
+  /** Batches the Hub refused for good and this run dropped. */
+  refused: number;
   lastAcknowledgedAtMs?: number;
   lastCompletedAtMs?: number;
   lastGapAtMs?: number;
+  /** The last dropped batch; its page position stays in the checkpoint. */
+  lastRefusal?: { code: BatchRefusalCode; atMs: number };
 }
 
 const active = new Set<string>();
@@ -227,6 +234,7 @@ export async function poll(options: PollOptions): Promise<PollResult> {
     reads: 0,
     spend: 0,
     incomplete: false,
+    refused: 0,
   };
   if (!validLimits(limits, source.readCost)) return initial;
   let path: string;
@@ -284,6 +292,8 @@ async function pollPages(
   let pages = 0;
   let reads = 0;
   let spend = 0;
+  let refused = 0;
+  let refusalFailure: PollFailure | undefined;
   let lastReadElapsedMs: number | undefined;
 
   function save(next: Checkpoint): void {
@@ -292,14 +302,23 @@ async function pollPages(
   }
 
   function result(status: PollStatus): PollResult {
-    const { lastAcknowledgedAtMs, lastCompletedAtMs, lastGapAtMs, incomplete } =
-      state;
+    const {
+      lastAcknowledgedAtMs,
+      lastCompletedAtMs,
+      lastGapAtMs,
+      lastRefusal,
+      incomplete,
+    } = state;
     return {
       status,
       pages,
       reads,
       spend,
       incomplete,
+      refused,
+      ...(lastRefusal !== undefined
+        ? { lastRefusal: { code: lastRefusal.code, atMs: lastRefusal.atMs } }
+        : {}),
       ...(lastAcknowledgedAtMs !== undefined ? { lastAcknowledgedAtMs } : {}),
       ...(lastCompletedAtMs !== undefined ? { lastCompletedAtMs } : {}),
       ...(lastGapAtMs !== undefined ? { lastGapAtMs } : {}),
@@ -310,6 +329,7 @@ async function pollPages(
     next: Checkpoint,
     done: boolean,
     gap: boolean,
+    refusal?: Refusal,
   ): PollResult | undefined {
     const hasGap = state.gapInProgress || gap;
     next.incomplete = !done || hasGap;
@@ -317,8 +337,10 @@ async function pollPages(
     next.gapInProgress = hasGap;
     if (gap) next.lastGapAtMs = wallMs();
     if (done && !hasGap) next.lastCompletedAtMs = wallMs();
+    if (refusal) next.lastRefusal = refusal;
     save(next);
     pages += 1;
+    if (refusal) refused += 1;
     return done ? result(hasGap ? "incomplete" : "complete") : undefined;
   }
 
@@ -327,12 +349,55 @@ async function pollPages(
     save({ ...state, pending, incomplete: true });
   }
 
+  // A batch the Hub refuses for good would be resent identically on every run,
+  // so its page is dropped and recorded as a gap. A scan cannot skip a page, so
+  // an inventory request abandons the scan and the next run starts a new one.
+  // Any other refusal concerns the transport, credential, grant or Hub and
+  // keeps the request pending: dropping it would lose every page. The Hub also
+  // answers `invalid-request` for a skewed clock, version skew or a wrong
+  // route, so a second such page waits until the Hub has accepted a batch.
+  function dropRefused(
+    pending: Pending,
+    error: unknown,
+  ): PollResult | undefined {
+    if (!(error instanceof BatchRefused)) throw error;
+    const inventory = pending.request.kind.startsWith("intake.inventory.");
+    const ambiguous = !inventory && error.code === "invalid-request";
+    if (ambiguous && state.unconfirmedDrop) throw error;
+    const failure = reportFailure(error, onDiagnostic);
+    const refusal: Refusal = {
+      code: error.code,
+      atMs: wallMs(),
+      cursor: state.cursor,
+    };
+    refusalFailure = failure;
+    if (inventory) {
+      save({
+        ...withoutScan(state),
+        incomplete: true,
+        lastGapAtMs: wallMs(),
+        lastRefusal: refusal,
+      });
+      refused += 1;
+      return result(failure.code);
+    }
+    const next: Checkpoint = { ...state, cursor: pending.nextCursor };
+    delete next.pending;
+    if (ambiguous) next.unconfirmedDrop = true;
+    return progress(next, pending.done, true, refusal);
+  }
+
   async function acceptPending(
     pending: Pending,
   ): Promise<PollResult | undefined> {
     const { request } = pending;
     checkRequest(request);
-    const response = await sendRequest(request, send, deadline);
+    let response: Awaited<ReturnType<typeof sendRequest>>;
+    try {
+      response = await sendRequest(request, send, deadline);
+    } catch (error) {
+      return dropRefused(pending, error);
+    }
     if (request.kind === "intake.inventory.start") {
       if (
         response.kind !== "intake.inventory.boundary" ||
@@ -358,6 +423,7 @@ async function pollPages(
       lastAcknowledgedAtMs: wallMs(),
     };
     delete next.pending;
+    delete next.unconfirmedDrop;
     if (request.kind === "intake.inventory.submit") {
       const { scan } = state;
       if (!scan) throw new PollStopped("invalid-checkpoint");
@@ -444,12 +510,15 @@ async function pollPages(
     return prepareNextPage();
   }
 
+  const finished = (outcome: PollResult): PollResult =>
+    refusalFailure ? attachPollFailure(outcome, refusalFailure) : outcome;
+
   try {
     while (pages < limits.maxPages) {
       const completed = await pollPage();
-      if (completed) return completed;
+      if (completed) return finished(completed);
     }
-    return result("page-limit");
+    return finished(result("page-limit"));
   } catch (error) {
     const failure = reportFailure(error, onDiagnostic);
     if (

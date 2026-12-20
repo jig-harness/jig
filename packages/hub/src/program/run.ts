@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createJsonLinesWriter } from "../adapters/json-lines-writer.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
-import { createHostIdentity } from "../identity/index.ts";
+import { createHubIdentity } from "../identity/index.ts";
 import type { IntakeDefect } from "../intake/index.ts";
 import type { LogInput } from "../core/log-record.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
@@ -100,12 +100,13 @@ async function serve(
   // A stop between a revocation and its last partition left work to finish.
   const resumed = await authority.resumeGrants();
   if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
-  const identity = createHostIdentity({
+  const identity = await createHubIdentity({
     hub: authority,
     instance: storage.instance,
     signingKey: config.signingKey,
     dashboardOrigin: server.dashboardOrigin,
     now: clock.wallMs,
+    ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
     random: randomBytes,
   });
   const { sources, sourceSecrets } = config;
@@ -141,7 +142,7 @@ async function serve(
       ...(intake ? { webhook: intake.webhook } : {}),
     },
     handlers: {
-      host: identity.handlers,
+      ...identity.handlers,
       ...(intake ? { webhooks: intake.handlers } : {}),
     },
     recoveryEpoch: anchor.recovery.recoveryEpoch,

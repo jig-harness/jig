@@ -81,6 +81,7 @@ export {
 } from "./burn.ts";
 export type { BurnSettlement, EffectSettlement } from "./settlement.ts";
 export type { EffectEvidence } from "./evidence.ts";
+export type { RequestReason } from "./request-reason.ts";
 export type {
   StoredViewerRequest,
   ViewerReplayRecord,
@@ -90,3 +91,4 @@ export type {
   ViewerWorkRows,
   ViewerWorkState,
 } from "./control.ts";
+export type { StoredSession, StoredViewer, ViewerTerms } from "./viewers.ts";

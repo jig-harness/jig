@@ -389,6 +389,24 @@ Neither observation authorizes mutation. Apply the
 [event revision rules](ordering-and-recovery.md#source-batch-replay)
 for both kinds.
 
+### Intake quota
+
+Each integration credential may send 120 reports a minute and 64 MiB of
+report bodies an hour, counted together across `OP-SRC-05` through
+`OP-SRC-07`. Past either limit the Hub answers `rate-limited` with the
+`retryMs` to the next minute or hour, records nothing and does not count the
+refused report. The connector keeps the page and sends it again. The Hub
+counts in memory, so a restart begins a new allowance.
+
+The quota is also the growth bound of ordinary observations, which the Hub
+does not remove yet. An accepted source revision adds one observation, at most
+one approval decision, one invalidation and one row for each new event
+revision. A stale report can add only event revisions the Hub has not seen and
+one dispute for each subject. Small reports can take about six times their
+size once stored and indexed, so plan for up to 400 MiB an hour from a
+credential that spends its whole quota. Incomplete approval histories have
+[their own bounds](ordering-and-recovery.md#approval-replay).
+
 ### `OP-SRC-05` — `tracker.observed` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
@@ -397,10 +415,10 @@ for both kinds.
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · batch of 1..100 observations keyed by canonical `(trackerInstanceId, trackerNamespace, issueId)`
 - **Permission:** Enrolled `role: "integration"` credential whose approved `integrationGrants` explicitly cover `(trackerInstanceId, trackerNamespace, "tracker-issue")`—rechecked against enabled `grantRevision` at commit + Layer 1 `RFC 9421` + current `recoveryEpoch`. Cannot claim work, launch sessions or approve writes.
 - **Preconditions:** Connector supplies its own monotonic `sourceRevision` (distinct from hub-assigned `evidenceRevision`), `observedAtMs <= hubClock + 30s`, optional `issueKey`, `title`, `url`, normalized `workflowState` (`done | in-progress | queued | blocked | backlogged | cancelled`), `closedAtMs` (nullable integer; items closed within the hub's recent-done retention window—default 14 days—remain queryable for Epic Progress), optional `actorAttribution`, and tri-state optional fields (`epicId` and `parentIssueId`: `null` = confirmed standalone, omitted = unknown; `blockedBy[]` of `{ trackerInstanceId, namespace, issueId, issueKey }`: `[]` = confirmed unblocked, omitted = unknown; `assignee`: `null` = confirmed unassigned, omitted = unknown; `issueLabels[]`: `[]` = confirmed empty, omitted = unknown, preserving exact source spelling)
-- **State transition / Durable decision point:** Under tracker partition lock: reject an equal `sourceRevision` whose canonical observation digest differs from the stored revision; count and ignore an equal revision only when that digest matches, and a lower revision as stale. For a higher revision, assign hub-owned monotonic `evidenceRevision` (persisted in write-ahead log), persist resumable work-partition invalidation obligation, and return `intake.accepted` naming assigned `evidenceRevision` per item
+- **State transition / Durable decision point:** Under tracker partition lock: reject an equal `sourceRevision` whose canonical observation digest differs from the stored revision; the compared digest leaves out `observedAtMs`, so a later re-read of an unchanged revision is a repeat; count and ignore an equal revision only when that digest matches, and a lower revision as stale. For a higher revision, assign hub-owned monotonic `evidenceRevision` (persisted in write-ahead log), persist resumable work-partition invalidation obligation, and return `intake.accepted` naming assigned `evidenceRevision` per item
 - **Allowed effects:** Unverified connector observations update display/hints only until a trusted tracker read/adapter confirms assignment or mutation preconditions at claim/publish
 - **Transport / Route & Proof:** `POST /v1/intake/tracker` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`intake.accepted`)
-- **Limits, Timeouts & Retries:** Body max 1 MiB (1..100 observations/batch); 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
+- **Limits, Timeouts & Retries:** Body max 1 MiB (1..100 observations/batch); [intake quota](#intake-quota) per credential; 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
 - **Coded failure modes:** `invalid-request`, `digest-mismatch`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `grant-stale`, `stale-revision`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `rate-limited`, `payload-too-large`, `recovery-paused`, `internal-defect`
 
 ### `OP-SRC-06` — `forge.observed` (`v: 1`)
@@ -411,10 +429,10 @@ for both kinds.
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · batch of 1..50 pull-request observations keyed by canonical `(forgeId, repoId, pullId)`
 - **Permission:** Enrolled `role: "integration"` credential whose `integrationGrants` cover `(forgeId, repoId, factFamilies)` rechecked at commit + Layer 1 `RFC 9421` + current `recoveryEpoch`
 - **Preconditions:** Connector supplies monotonic `sourceRevision`, 40-char `headSha`/`baseSha`, `mergeableState`, `unresolvedThreadCount`, `observedAtMs <= hubClock + 30s`, optional `title`, `url`, `author`, `requestedReviewers[]`, `isDraft`, `commentCount`, `additions`, `deletions`, `changedFiles`, tri-state `pullLabels[]` (`[]` = confirmed empty, omitted = unknown, exact source spelling), `requiredChecksPassed`, `actorAttribution` and optional `approvalEvidence` under the `forge` fact family
-- **State transition / Durable decision point:** Under repository partition lock: reject an equal `sourceRevision` whose canonical observation digest differs from the stored revision; count and ignore an equal revision only when that digest matches, and a lower revision as stale. For a higher revision, assign hub-owned `evidenceRevision` (write-ahead logged), invalidate dependent readiness comparisons on head/base move, persist resumable work-partition invalidation, emit `pr.changed` and `viewer.batch`
+- **State transition / Durable decision point:** Under repository partition lock: reject an equal `sourceRevision` whose canonical observation digest differs from the stored revision; the compared digest leaves out `observedAtMs`, so a later re-read of an unchanged revision is a repeat; count and ignore an equal revision only when that digest matches, and a lower revision as stale. For a higher revision, assign hub-owned `evidenceRevision` (write-ahead logged), invalidate dependent readiness comparisons on head/base move, persist resumable work-partition invalidation, emit `pr.changed` and `viewer.batch`
 - **Allowed effects:** Updates Work display and prompts refresh. Unverified connector observations **cannot** independently certify merge readiness (`ADR-0029`) or trigger follow-up from a `merged` claim until confirmed by a trusted source read (`OP-SRC-03` or trusted host/dispatcher forge verification at `OP-EFF-01`).
 - **Transport / Route & Proof:** `POST /v1/intake/forge` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`intake.accepted`)
-- **Limits, Timeouts & Retries:** Body max 1 MiB (1..50 observations/batch); 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
+- **Limits, Timeouts & Retries:** Body max 1 MiB (1..50 observations/batch); [intake quota](#intake-quota) per credential; 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
 - **Coded failure modes:** `invalid-request`, `digest-mismatch`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `grant-stale`, `stale-revision`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `rate-limited`, `payload-too-large`, `recovery-paused`, `internal-defect`
 
 ### Pull request approval evidence
@@ -489,7 +507,7 @@ authority and does not change [delegated merge admission](../../docs/adr/ADR-003
 - **State transition / Durable decision point:** Commits CI run observation in repository partition, advances hub `evidenceRevision`, persists resumable work-partition invalidation
 - **Allowed effects:** Displays CI status and may prompt `ci.repair` evaluation; **cannot** certify a required check for merge readiness alone (`ADR-0029` / `ADR-0030`)
 - **Transport / Route & Proof:** `POST /v1/intake/ci` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`intake.accepted`)
-- **Limits, Timeouts & Retries:** Body max 256 KiB (1..100 observations/batch); 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
+- **Limits, Timeouts & Retries:** Body max 256 KiB (1..100 observations/batch); [intake quota](#intake-quota) per credential; 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `grant-stale`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `rate-limited`, `payload-too-large`, `recovery-paused`, `internal-defect`
 
 ### `OP-SRC-08` — `intake.inventory` (`v: 1`)

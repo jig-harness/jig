@@ -51,6 +51,10 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   legacy preloads; package replays run in parallel with `--no-isolate` through
   the package gate alone (`bunfig.toml` leaves `packages/*/replay/**` out of
   the root test run so CI executes each replay once).
+- A package reads its own files and those of the workspace packages it depends
+  on. The harness also lists `plugin/shared` in its `bundledSources`, the one
+  declared way to bundle code the plugin keeps
+  ([how it is checked](../tools/packages/README.md#inputs)).
 - Each consumer builds a self-contained artifact in `dist/`: one bundle
   (`main.js`, with the protocol inlined) and a manifest (`package.json`) with
   no scripts and no dependencies. The app also builds `relay.html`, `relay.js`
@@ -70,7 +74,7 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   or from loopback on a desktop, or it sends nothing. Send it with
   `Content-Security-Policy: frame-ancestors 'none'`: a page cannot forbid its
   own framing, and another site could otherwise lay it under a click. The app
-  writes the answer record itself, since a package cannot import `plugin/`;
+  writes the answer record itself, since the app bundles nothing from `plugin/`;
   `tools/packages/relay-answer-record.test.ts` keeps it equal to the plugin's.
 - The dispatcher's `src/handlers/route-work-order.ts` and
   `src/handlers/admit-antigravity-workload.ts` are pure handlers. Their proof
@@ -90,16 +94,18 @@ input of the task that made it, and the cache stops matching.
 
 `harness` is the [standalone harness](../GLOSSARY.md#standalone-harness), the
 one program behind Jig's local work: `jig`, a single executable that a person
-installs once, apart from any agent plugin. In this release it carries out
-one *work order* for a dispatcher: it checks the order, its checkout and its
-evidence, starts the agent tool, checks what the tool left and returns a
-proposal. A work order publishes nothing itself and reads no network; only
-`jig hub` talks to a hub. Local runs with a person's own credentials are not part of
-this release; installing and verifying the set are. No release of it is
+installs once, apart from any agent plugin. It does two kinds of work. For a
+dispatcher it carries out one *work order*: it checks the order, its checkout
+and its evidence, starts the agent tool, checks what the tool left and returns
+a proposal. A work order publishes nothing itself and reads no network. For a
+person it runs a skill on [work no hub manages](#without-a-hub), with the
+person's own credentials. Only `jig hub` talks to a hub. No release of it is
 published yet, and no skill starts it yet.
 
 | Command | What it does |
 | --- | --- |
+| `jig run <workflow> [arguments...]` | Runs a skill in the current checkout, once the work is proven [unmanaged](#without-a-hub). |
+| `jig run --request` | The same for another skill: one JSON request on standard input, one JSON answer on standard output. |
 | `jig stdio` | One session of the worker protocol on standard input and output. |
 | `jig install ...` | Installs a release after checking its signature. |
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
@@ -328,15 +334,202 @@ anything below a dependency directory differs from what the run started with.
 
 ### Without a hub
 
-Local runs with a person's own credentials are not part of this release:
-a local run and the admission it needs are separated from the shipped
-installer and launcher. The designed boundary remains that a local run starts
-only when every repository it can name is proven unmanaged, with the person's
-own token sent only to the address the installation record names for that
-host. The follow-up carries the authoritative registry discovery, the
-enrollment-history verification, the public-GitHub-only credential binding,
-the refusal of namespace defaults, the binding of Codex skill launches and the
-governed forge transport that boundary needs.
+`jig run` starts one skill of the installed plugin in the current checkout,
+with the person's own credentials. It asks no hub, no dispatcher and no
+marketplace. `jig` here is the harness's own program and not the plugin's
+command of the same name, which has another `run`. The plugin's launcher finds
+and checks the installed one, so a person starts a run through it:
+
+```sh
+plugin=/path/to/the/installed/plugin
+bun --no-env-file --config="$plugin/runtime/bunfig.toml" \
+  "$plugin/runtime/standalone-harness.ts" --operation local.unmanaged.run -- \
+  run do-item '#12'
+```
+
+`--tool claude-code` after `run` names the agent tool. The workflows are `do-item`, `drive-pr` and `followup`. Codex skill runs are
+refused (`effect-forbidden`): Codex takes no plugin folder for one run, so
+nothing shows which copy of the skill it would follow. A plugin or an agent
+program that is not the tested one is named on standard error and does not stop
+a local run; it would stop managed work.
+
+**What is proven.** The run starts only when every repository it can name
+beforehand is proven not to be managed by a hub:
+
+- every remote of the checkout, for fetching and for publishing, as git
+  rewrites its address, and every remote a branch names by address;
+- the repository gh was told to use instead (`gh repo set-default`);
+- the repositories the Jig configuration names: the one its issues are in and
+  the one reflections are kept in, read from the same layers as the skills
+  read, for the checkout and for the root `JIG_CONSUMER_ROOT` names. A project
+  board refuses the run, because one board spans repositories whose bindings
+  differ;
+- the pull request `drive-pr` or `followup` acts on. These take exactly one
+  target, in one of these forms only: `N`, `#N` (the checkout's one
+  repository), `owner/repo#N` or `https://github.com/owner/repo/pull/N`, and
+  their own options (`drive-pr`: `--bots-only`, `--keep-draft`,
+  `--targeted-checks`). Anything else refuses before the start and lists the
+  forms. The target is parsed once, its base and head are read and proven, and
+  the tool is given the canonical address, not the person's text. A pull
+  request GitHub does not show refuses, because GitHub answers 404 for what a
+  token cannot read;
+- for `do-item`, which writes to the checkout and takes free text: every
+  address in it, `owner/repo#N` anywhere, and `acme/app` as an argument of its
+  own. An address that names no repository on public GitHub refuses the run.
+  Numbers in the text are no targets, except a number on its own (`12`, `#12`),
+  which is the item and must answer when read as an issue of the checkout's one
+  repository. Text in which `and/or` should stay a word goes in one argument
+  with the rest of the sentence;
+- for a named repository that the person's
+  [`clones`](../plugin/CONFIGURATION.md#clones-user-file-only) setting maps to
+  a clone, that clone's remotes and configuration;
+- for a fork among them, the repository it was made from.
+
+What could lead the run elsewhere than was proven refuses it:
+
+- `GH_REPO`, `GH_HOST`, `GIT_CONFIG`, `JIG_GITHUB_API_URL`, `JIG_GITHUB_GRAPHQL_URL`,
+  `DRIVE_PR_WORKTREE` or `DRIVE_PR_TARGET` in the environment;
+- a Claude Code settings file whose `env` sets one of those, `GH_CONFIG_DIR`, a
+  GitHub token (`GH_TOKEN`, `GITHUB_TOKEN` or an enterprise one), any other
+  `GIT_*`, `JIG_*` or `DRIVE_PR_*` variable, or `HOME`, `USERPROFILE` or
+  `XDG_CONFIG_HOME`, because the tool would set it after the proof. The files
+  read are the person's `settings.json`, `.claude.json` and `.config.json`, and
+  `settings.json` and `settings.local.json` of the checkout, of the main
+  checkout a worktree is linked to and of a mapped clone. A `GIT_*` or `JIG_*`
+  variable belongs in the environment instead, where the proof reads it too;
+- git settings included on some branches only (`includeIf "onbranch:…"`);
+- a checkout that names something else after the proof than before it.
+
+**Where the registry is.** The owner's
+[registry](hub/src/core/source-bindings/README.md) says who manages a
+repository. Every place that can name it is asked at every start:
+
+1. `~/.jig/harness/registries.json` (`JIG_HOME` moves `~/.jig`), where the
+   machine's operator names the registries kept elsewhere, in
+   [the form the hub reads](hub/src/core/source-bindings/README.md#the-github-registry).
+   Nothing but the operator can know of those, so a missing file refuses every
+   run. Where there are none, the operator says so:
+
+   ```json
+   {"registries":[]}
+   ```
+
+   Like the installation record, the file must belong to the user and be
+   writable by nobody else.
+2. The organization's `jig_authority_registry` repository property, which names
+   a repository of the same owner, on its default branch. The property counts
+   only when the organization's own owners alone may set its values
+   (`values_editable_by: org_actors`), and when it is declared once.
+3. `<owner>/.jig-hub-authority`, by convention, on its default branch.
+
+Two that name different registries prove nothing. A conventional repository
+that GitHub does not show counts as not there only to a credential shown to
+see every repository of the owner, whichever other registry was found. An entry of the operator's file for another forge, or with
+another `ownerId` than the owner has, refuses the run.
+
+**What counts as proof.** The registry is verified as the hub verifies it: the
+rules that protect its branch, its whole history from the first commit, and
+the digest that ties each version of a record to the one before. Then one of
+these holds:
+
+- the repository's record says `unmanaged`;
+- no record of the repository ever existed there, and the owner declared no
+  default;
+- no registry was found, the owner is a person's own account, and the token is
+  that account's own with the whole `repo` scope (a fine-grained or unreadable
+  scope does not do). An organization's missing registry proves nothing,
+  because an organization may restrict what a token sees; nor does an App
+  installation's, which cannot show it. There the owner's registry needs an
+  explicit `unmanaged` record.
+
+Everything else is refused as `authority-unverified`, with nothing started and
+nothing published: a record that says `managed`, whatever the checkout's own
+files say; a history that was rewritten or broken; a registry whose protection
+the credential cannot see; an answer that did not come. An owner's default
+(`org-default.json`) is not accepted for a repository without a record of its
+own, because it was declared for the owner as a whole: the owner can write
+that repository a record instead. The proof is read again at every start and
+never kept.
+
+A reader of a registry who may not edit its rules cannot see who may bypass
+them, so the operator's file then carries
+[their attestation](hub/src/core/source-bindings/README.md#who-may-bypass-the-ruleset).
+
+**The credential** is the person's own for public GitHub: `GH_TOKEN`, else
+`GITHUB_TOKEN`, else what the recorded gh gives, which is its active account's.
+The agent inherits the same environment, so a person with several accounts sets
+`GH_TOKEN` to the one that works on this repository. It goes to
+`https://api.github.com` and nowhere else: a checkout on another host is
+refused before a credential is looked for, as is an installation record that
+gives github.com another address; a redirect is not followed, and certificate
+checks cannot be turned off. GitHub Enterprise is not supported.
+
+**Proven again at launch.** Immediately before the tool starts, the whole proof
+is made again on fresh reads. The run refuses if anything differs: a
+repository's ID, owner or default branch, or the repository a fork was made
+from. This does not reach publication: the tools publish from their own
+scripts until their scripts move into the harness (#3717 to #3720), so what a
+tool writes to after it starts is not proven here.
+
+**Stopping.** A stop signal sent to the harness (`SIGINT`, `SIGTERM`, `SIGHUP`),
+or the deadline, ends the tool and everything that still carries the run's
+mark, which on Linux includes processes that left its process group; after a
+short grace the tool is killed. The harness answers `dependency-unavailable`
+for a stop and `deadline-passed` for a deadline. In a person's terminal an
+interrupt reaches the tool as well, and the harness ends it only if it is still
+running ten seconds later. Reads of GitHub still waiting are cancelled with
+the stop. A tool that ends by itself leaves what it armed, such as a drive.
+The run is in the person's own checkout, which no lock protects from a second
+run.
+
+**The requests** go through the
+[governed transport](../GLOSSARY.md#governed-transport) the skills use,
+bundled from `plugin/shared/`. They count against the machine's shared budget,
+are recorded in its cost ledger as `harness/local-run`, and stop at a deadline
+of five seconds for finding a registry and five for verifying it.
+
+Some things are **not** proven:
+
+- **A target nobody named.** A repository the arguments describe only in words
+  (`acme/app` inside a longer sentence included), or that the agent finds by
+  itself while it works. The agent has the person's own credentials and can
+  reach whatever they can.
+- **What a later working tree says.** `drive-pr` can work in a tree at the pull
+  request's head, whose own configuration may name another issue repository or
+  store. Only the configuration that is there at the start is read.
+- **What is no repository.** A reflection store that is a database or a command
+  is not proven, and neither is what a hook or a connector of the agent tool
+  does, nor the settings an administrator gives the tool for the whole machine,
+  nor what a shell's startup file sets for the commands the agent runs.
+- **Another tracker.** A configured tracker other than GitHub Issues refuses
+  the run, because nothing yet ties its namespace to a registry.
+- **A registry with checkpoints.** The operator's file has no place for the
+  key that signs them, so such a registry is refused.
+- **A repository that came from another owner.** Its new owner's registry has
+  no record of it. This is a
+  [known gap](hub/src/core/source-bindings/README.md#left-out) of the
+  verification itself.
+
+**From a skill**, `jig run --request` reads one request, one line on standard
+input, which ends with a newline and comes within two seconds:
+
+```json
+{"schema":"jig-local-request/v1","id":"r1","workflow":"do-item","args":["#12"],"cwd":"/home/a/app"}
+```
+
+`tool` may name the agent tool; without it the first installed one that can run
+skills does. The input must end after the request: a producer writes the line
+and closes standard input. `deadlineSeconds` bounds the run (up to 24 hours);
+a request without it gets four hours, so a caller that is gone does not leave
+a run behind. A person's own `jig run` has no deadline but their own stop. The answer is one line on standard output, and everything the
+tool prints goes to standard error. `ok` says that the tool ran; its own exit
+code is `exitCode`, and the harness exits `1` when that is not zero. `id` is
+`null` when the input was no request:
+
+```json
+{"schema":"jig-local-result/v1","id":"r1","ok":true,"tool":"claude-code","exitCode":0}
+{"schema":"jig-local-result/v1","id":"r1","ok":false,"code":"authority-unverified","reason":"..."}
+```
 
 ### Making a release
 
@@ -531,9 +724,18 @@ active grant lookup. The handlers check the whole batch and repeat the
 permission check inside the storage transaction. Reports remain unverified
 and cannot authorize work.
 
+The handlers hold each credential to the
+[intake quota](../design/hub-protocol/catalog-identity-and-sources.md#intake-quota)
+whatever the listener's optional `rateLimit` hook does. Create them once for
+each Hub, since each set counts on its own. Storage bounds the pages of
+incomplete approval histories for each credential and releases them under the
+[approval replay rules](../design/hub-protocol/ordering-and-recovery.md#approval-replay).
+
 This package interface still needs production enrollment, program startup
 wiring, shared reader coordination, inventory storage and replay of the
 original keyed reply. The restart test uses a simulated Hub for that reply.
+Intake on recovered storage also needs a bound on the pages one batch
+releases, because the recovery log records every released row.
 
 ## The hub's portable core and adapters
 
@@ -619,7 +821,8 @@ package under
 `node_modules` is allowed when the package, or a workspace package it bundles,
 lists it in `dependencies`, and so is any package `bun.lock` records beneath
 one that is listed; an import of a registry package nobody lists fails. Code
-from outside `packages/` reaches a package only through its caller: the hub's
+from outside `packages/` reaches a package only through its caller or a folder
+it bundles: the hub's
 GitHub registry adapter is handed the governed transport of `plugin/`, and the
 tests that join the two are in
 [tools/packages](../tools/packages/README.md#source-bindings-on-github). No package has its own

@@ -3,6 +3,7 @@ import {
   type AudienceBinding,
   type CliCalls,
   type Endpoint,
+  isJsonObject,
   readRequest,
   readViewerBody,
   ViewerBodyEncodingError,
@@ -36,6 +37,7 @@ import {
 } from "../core/viewer/tokens.ts";
 import {
   createWorkRequests,
+  overlongReason,
   type ViewerWorkStore,
 } from "../core/viewer/work-requests.ts";
 import { viewerLimiter } from "./limit.ts";
@@ -300,6 +302,21 @@ function bindingFailure(code: string, route: string): ViewerFailure {
   );
 }
 
+/** The schema's refusal names no field. An over-long reason is worth naming. */
+function reasonFailure(body: string): ViewerFailure | undefined {
+  let request: unknown;
+  try {
+    request = JSON.parse(body);
+  } catch {
+    request = undefined;
+  }
+  return isJsonObject(request) &&
+    typeof request.kind === "string" &&
+    isJsonObject(request.payload)
+    ? overlongReason(request.kind, request.payload.reason)
+    : undefined;
+}
+
 function serialize(
   binding: AudienceBinding,
   route: string,
@@ -450,7 +467,10 @@ export function createPrivateViewerFeed(options: PrivateViewerFeedOptions) {
         endpoint.mcpTool === "hub_receipt_get"
           ? "receipt.get"
           : (routes.get(endpoint.path)?.name ?? "");
-      return bindingFailure(read.code, failedRoute);
+      return (
+        (read.code === "invalid-request" ? reasonFailure(body) : undefined) ??
+        bindingFailure(read.code, failedRoute)
+      );
     }
     const result = await operate(read.name, read.message as Incoming, {
       access,

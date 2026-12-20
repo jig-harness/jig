@@ -158,7 +158,7 @@ export function createRecoveredViewerWorkStore(
           },
           record(decision: AcceptedWorkRequest) {
             const { request, key, receipt, repoId } = decision;
-            const { idempotencyKey: _key, ...args } = request.payload;
+            const { idempotencyKey: _key, reason, ...args } = request.payload;
             const refusal = rows.record({
               action: verbs[request.kind],
               principalId: key.principalId,
@@ -173,6 +173,7 @@ export function createRecoveredViewerWorkStore(
               arguments: Object.fromEntries(
                 Object.entries(args).filter(([, v]) => v !== undefined),
               ),
+              reason: reason ?? null,
               outcome: { receipt, repoId },
             });
             if (refusal === undefined) return succeed(undefined);

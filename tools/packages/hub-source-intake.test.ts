@@ -18,6 +18,7 @@ import {
 
 import {
   accepted,
+  ci,
   credentialId,
   forge,
   grant,
@@ -399,19 +400,6 @@ test("refuses ambiguous tracker scopes and ungranted tracker fact families", asy
     }),
   );
 });
-
-const ci: CiObservation = {
-  sourceInstanceId: forge.sourceInstanceId,
-  repo: forge.repo,
-  provider: "github-actions",
-  runId: "run",
-  runAttempt: 1,
-  headSha: forge.headSha,
-  checkName: "verify",
-  status: "running",
-  sourceRevision: 9,
-  observedAtMs: CLOCK_MS,
-};
 
 test("binds CI evidence to each provider, attempt and head and ignores stale revisions", async () => {
   await withIntake(async ({ db, report }) => {

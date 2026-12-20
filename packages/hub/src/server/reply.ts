@@ -98,6 +98,11 @@ export function frameReply(
     }),
     bytes,
   };
+  if (reply.clearSession)
+    frame.headers.set(
+      "Set-Cookie",
+      "__Host-jig_session=; Max-Age=0; HttpOnly; Secure; SameSite=Lax; Path=/",
+    );
   return listener === "host" && permitSigning
     ? signFrame(context, correlation, frame, replyKind(reply.message))
     : frame;

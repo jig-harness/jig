@@ -13,6 +13,7 @@ test("start keeps the operator connection out of the configuration", () => {
       signingKeyFile: join(dir, "signer"),
       recoveryUrlFile: join(dir, "writer"),
       recoveryOperatorUrlFile: join(dir, "operator"),
+      frontSecretFile: join(dir, "front"),
     };
     writeFileSync(
       files.signingKeyFile,
@@ -26,6 +27,7 @@ test("start keeps the operator connection out of the configuration", () => {
       mode: 0o600,
     });
     writeFileSync(files.recoveryOperatorUrlFile, url, { mode: 0o600 });
+    writeFileSync(files.frontSecretFile, "f".repeat(32), { mode: 0o600 });
     const loopback = { hostname: "127.0.0.1", port: 0 };
     writeFileSync(
       join(dir, "hub.json"),

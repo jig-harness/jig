@@ -35,6 +35,14 @@ function address(value: unknown, listener: HubListener) {
   return bindAddress({ hostname, port }, listener);
 }
 
+/** Long enough that nobody who reaches the feed address can guess it. */
+function readFrontSecret(file: string): string {
+  const secret = readSecretFile(file).trim();
+  if (secret.length < 32 || !/^[\x21-\x7e]+$/.test(secret))
+    throw new ConfigurationError("Invalid front secret");
+  return secret;
+}
+
 export function readConfig(file: string, command: "provision"): ProvisionConfig;
 export function readConfig(file: string, command: "start"): Config;
 export function readConfig(
@@ -53,7 +61,10 @@ function readBase(value: unknown) {
     throw new ConfigurationError("Missing or unknown configuration field");
   // A Hub that reads no source leaves the field out.
   const { sources, ...input } = value as Record<string, unknown>;
+  // Only a Hub that trusts a front needs the secret that proves it.
+  const trustsFront = "authMode" in input && input.authMode !== "hub";
   exact(input, [
+    ...(trustsFront ? ["frontSecretFile"] : []),
     "instanceId",
     "generation",
     "databasePath",
@@ -132,6 +143,7 @@ function readBase(value: unknown) {
     "signingKeyFile",
     "recoveryUrlFile",
     "recoveryOperatorUrlFile",
+    ...(trustsFront ? ["frontSecretFile"] : []),
   ])
     path(input[field]);
   return config;
@@ -157,11 +169,15 @@ function readSecrets(
   const recoveryUrl = readSecretFile(recoveryUrlFile).trim();
   parseRecoveryConnection(recoveryUrl);
   readOperatorUrl();
+  const { authMode } = config.server;
   return {
     ...config,
     signingKey,
     recoveryUrl,
     readOperatorUrl,
+    ...(authMode === "hub"
+      ? {}
+      : { frontSecret: readFrontSecret(path(input.frontSecretFile)) }),
     sourceSecrets:
       config.sources === undefined
         ? undefined
@@ -172,6 +188,7 @@ function readSecrets(
 type ProvisionConfig = ReturnType<typeof readBase>;
 export interface Config extends ProvisionConfig {
   readonly signingKey: KeyObject;
+  readonly frontSecret?: string;
   readonly recoveryUrl: string;
   readonly readOperatorUrl: () => string;
   readonly sourceSecrets: SourceSecrets | undefined;

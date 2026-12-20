@@ -1,5 +1,6 @@
 import type { Server as NetServer } from "node:net";
 import type { KeyObject } from "node:crypto";
+import type { ViewerSession } from "../core/viewer/ports.ts";
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
 import type { RecoveryCheckpoint } from "../recovery-log/port.ts";
 import type { Failure, Outcome } from "./outcome.ts";
@@ -80,6 +81,8 @@ export interface ViewerPrincipal {
   readonly capabilities: readonly string[];
   /** The expected synchronizer token for a verified front or browser session. */
   readonly csrfToken?: string;
+  /** What the operation handlers need to know of the verified viewer. */
+  readonly session?: ViewerSession;
 }
 
 export type WebhookSource = "github" | "linear";
@@ -96,6 +99,7 @@ export type HubPrincipal =
       readonly kind: "front" | "session" | "bearer";
       readonly id: string;
       readonly capabilities: readonly string[];
+      readonly session?: ViewerSession;
     }
   | { readonly kind: "webhook"; readonly source: WebhookSource }
   | { readonly kind: "challenge" };
@@ -137,11 +141,20 @@ export interface HubAuth {
     "recorded" | "reused" | "unavailable"
   >;
   readonly front?: IngressHook<
-    { readonly instanceId: string; readonly secret: string },
+    {
+      readonly instanceId: string;
+      readonly secret: string;
+      /** The identity the front verified, from `X-Jig-Viewer`. */
+      readonly identity: string | null;
+    },
     ViewerPrincipal | undefined
   >;
   readonly bearer?: IngressHook<
-    { readonly instanceId: string; readonly token: string },
+    {
+      readonly instanceId: string;
+      readonly token: string;
+      readonly path: string;
+    },
     ViewerPrincipal | undefined
   >;
   readonly session?: IngressHook<
@@ -187,6 +200,8 @@ export interface HubRequest extends HubRateLimitRequest {
 export interface HubReply {
   readonly status: number;
   readonly message: unknown;
+  /** Tell the browser to drop its session cookie. */
+  readonly clearSession?: true;
 }
 
 export type HubHandler = (request: HubRequest) => Awaitable<HubReply>;

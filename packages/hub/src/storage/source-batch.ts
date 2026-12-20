@@ -3,18 +3,27 @@ import type { IntakeAcceptedReply } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { recordConnectorApprovals } from "./connector-approvals.ts";
 import { recordConnectorTrackerHistory } from "./connector-history.ts";
-import { recordApprovalSlice } from "./connector-snapshots.ts";
+import {
+  type BatchReporter,
+  boundApprovalPages,
+  recordApprovalSlice,
+  releaseAbandonedPages,
+  releaseSupersededPages,
+} from "./connector-snapshots.ts";
 import {
   changed,
   first,
   HubStorageError,
+  identifier,
   type Mutate,
   type Queries,
   refuse,
+  safeInteger,
   storedInteger,
   unchanged,
 } from "./connection.ts";
 import {
+  comparePriorObservation,
   type SourceObservation,
   sourceKeys,
   sourceOperations,
@@ -52,12 +61,19 @@ function subjectId(source: SourceObservation): string {
 
 function retainApprovalPage(
   tx: Queries,
+  reporter: BatchReporter,
   { partition, input }: BatchMember,
 ): boolean {
   return (
     input.kind === "forge" &&
     input.observation.approvalEvidence?.historySnapshot !== undefined &&
-    recordApprovalSlice(tx, partition, input.observation, input.repositoryId)
+    recordApprovalSlice(
+      tx,
+      partition,
+      reporter,
+      input.observation,
+      input.repositoryId,
+    )
   );
 }
 
@@ -102,6 +118,7 @@ function readRevision(
 function applyObservations(
   tx: Queries,
   partition: string,
+  reporter: BatchReporter,
   members: readonly BatchMember[],
   assignments: EvidenceAssignments,
 ) {
@@ -110,17 +127,25 @@ function applyObservations(
       throw new HubStorageError("invalid-input", "mixed source partitions");
     return decide(tx);
   });
+  releaseAbandonedPages(tx, partition, reporter.recordedAtMs);
   let retainedPage = false;
   for (const member of members) {
-    if (retainApprovalPage(tx, member)) retainedPage = true;
+    if (retainApprovalPage(tx, reporter, member)) retainedPage = true;
+    // A replay is recognised before history is checked: the retained history
+    // may already hold later corrections that the replayed revision predates.
+    if (comparePriorObservation(tx, member.input) === "repeat") continue;
     const history = checkHistory(tx, partition, member.target, member.input);
     const decision = source.recordSourceObservation(history.effective);
     if (!decision.ok) return decision;
     history.record();
     if (!recordObservationHistory(tx, member))
       throw new HubStorageError("invalid-input", "invalid connector history");
-    if (decision.changed) assignments.push(readRevision(tx, member));
+    if (!decision.changed) continue;
+    assignments.push(readRevision(tx, member));
+    if (member.input.kind === "forge")
+      releaseSupersededPages(tx, partition, member.input.observation);
   }
+  boundApprovalPages(tx, partition);
   return retainedPage || assignments.length > 0 ? changed : unchanged;
 }
 
@@ -142,8 +167,11 @@ export function sourceBatchOperations(mutate: Mutate) {
     recordConnectorBatch(
       observations: readonly SourceObservation[],
       checkGrant: () => void,
+      reporter: BatchReporter,
     ) {
       try {
+        identifier(reporter.credentialId);
+        safeInteger(reporter.recordedAtMs, "batch receipt time");
         const members = observations.map(batchMember);
         const partition = members[0]?.partition;
         if (
@@ -169,6 +197,7 @@ export function sourceBatchOperations(mutate: Mutate) {
           const decision = applyObservations(
             tx,
             partition,
+            reporter,
             members,
             assignedEvidenceRevisions,
           );

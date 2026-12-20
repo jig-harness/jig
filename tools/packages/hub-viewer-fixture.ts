@@ -206,6 +206,7 @@ async function viewerDirectory(options: {
   return {
     directory,
     records,
+    grantRevision: () => grants.get(human)?.grantRevision ?? 0,
     holdNextWrite() {
       delayed = writeWaiter();
       return delayed;
@@ -258,8 +259,13 @@ export async function openFixture(
   f.db.run(
     "INSERT INTO work_order(p,work_id,target,evidence_rev,evaluation,next_due,remaining,eligibility) VALUES ('work','work-7','sample/widgets',42,1,NULL,3,'{}')",
   );
-  const { directory, records, holdNextWrite, replaceRepositories } =
-    await viewerDirectory(options);
+  const {
+    directory,
+    records,
+    grantRevision,
+    holdNextWrite,
+    replaceRepositories,
+  } = await viewerDirectory(options);
   const tokenPageKey = await crypto.subtle.generateKey(
     { name: "HMAC", hash: "SHA-256" },
     false,
@@ -400,7 +406,11 @@ export async function openFixture(
             request.headers.get("x-jig-csrf") !== "fixture-csrf")
         )
           return refuse("csrf-failed", "Invalid proof.");
-        return succeed({ principalId: human, authenticatedAtMs: now });
+        return succeed({
+          principalId: human,
+          grantRevision: grantRevision(),
+          authenticatedAtMs: now,
+        });
       },
     });
   const listen = () =>
@@ -480,3 +490,32 @@ export const retry = {
   expectedEvidenceRevision: 42,
   idempotencyKey: "retry-work-7",
 };
+
+/** Call one operator request route of a feed handler. */
+export async function send(
+  fetch: (request: Request) => Response | Promise<Response>,
+  route: "retry" | "hold" | "release" | "stop" | "show",
+  payload: object,
+  token = tokens.cli,
+) {
+  const kind = route === "show" ? "request.show" : `work.${route}`;
+  const response = await fetch(
+    new Request(
+      `https://viewer.invalid/feed/requests/${route === "show" ? "show" : route}`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(frame(kind, payload)),
+      },
+    ),
+  );
+  return {
+    status: response.status,
+    body: (await response.json()) as {
+      payload: Record<string, unknown> & { requestId: string; code: string };
+    },
+  };
+}
