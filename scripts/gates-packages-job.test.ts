@@ -389,11 +389,76 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
       `"${name}"`,
     );
   }
+  const checkpoint = steps.findIndex((step) =>
+    String(step.run ?? "").includes(
+      "./tools/packages/recovery-log/postgres-checkpoint.test.ts",
+    ),
+  );
+  expect(checkpoint).toBeGreaterThan(walkthrough);
+  // A failed walkthrough must not skip the start from a checkpoint.
+  expect(steps[checkpoint]?.["continue-on-error"]).toBeUndefined();
+  expect(steps[checkpoint]?.if).toBe(steps[walkthrough]?.if);
+  const checkpointEnv = steps[checkpoint]?.env as Record<string, string>;
+  expect(checkpointEnv.JIG_HUB_POSTGRES_TEST_URL).toBe(
+    "$" + "{{ steps.hub-postgres.outputs.url }}",
+  );
+  expect(String(steps[checkpoint]?.run)).toContain(
+    '"${JIG_HUB_POSTGRES_TEST_URL:?',
+  );
+  expect(String(steps[checkpoint]?.run)).toContain("pipefail");
+  expect(String(steps[checkpoint]?.run)).toContain(
+    "./tools/packages/recovery-log/hub-start.test.ts",
+  );
+  const run = String(steps[checkpoint]?.run);
+  // Every case of both files is named, so none can be skipped unnoticed.
+  const cases = ["postgres-checkpoint", "hub-start"].flatMap((name) =>
+    [
+      ...readFileSync(
+        join(ROOT, `tools/packages/recovery-log/${name}.test.ts`),
+        "utf8",
+      ).matchAll(/^test[^"]*"([^"]+)"/gm),
+    ].map((match) => String(match[1])),
+  );
+  expect(cases.length).toBeGreaterThan(0);
+  expect(run.split("<<'CASES'\n")[1]?.split("\nCASES")[0]?.split("\n")).toEqual(
+    cases,
+  );
+  const passed = cases.map((name) => `(pass) ${name} [12.34ms]`);
+  expect(checkpointCases(run, passed)).toBe(0);
+  for (const index of cases.keys()) {
+    expect(checkpointCases(run, passed.toSpliced(index, 1))).toBe(1);
+    expect(
+      checkpointCases(run, passed.with(index, `(skip) ${cases[index]}`)),
+    ).toBe(1);
+    expect(
+      checkpointCases(
+        run,
+        passed.with(index, `(pass) ${cases[index]} again [1.00ms]`),
+      ),
+    ).toBe(1);
+  }
+  expect(String(steps[walkthrough]?.run)).not.toContain(
+    "postgres-checkpoint.test.ts",
+  );
   // The image is pinned by digest, as the actions are by commit.
   const image = (steps[setup]?.env as Record<string, string> | undefined)
     ?.HUB_POSTGRES_VERSION;
   expect(image).toMatch(/^[0-9][0-9.]*-alpine@sha256:[0-9a-f]{64}$/);
 });
+
+/** Runs the step's check of its own output, without the tests themselves. */
+function checkpointCases(run: string, output: string[]) {
+  const dir = mkdtempSync(join(tmpdir(), "jig-hub-checkpoint-"));
+  try {
+    writeFileSync(join(dir, "hub-checkpoint.out"), `${output.join("\n")}\n`);
+    return Bun.spawnSync(
+      ["bash", "-e", "-c", run.slice(run.indexOf("while IFS="))],
+      { env: { ...process.env, RUNNER_TEMP: dir } },
+    ).exitCode;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 function runPostgresScript(replication: string) {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-postgres-"));

@@ -1,6 +1,7 @@
 import { startHub } from "../../packages/hub/src/server.ts";
 import { HUB_SCHEMA_VERSION } from "../../packages/hub/src/storage/version.ts";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../packages/hub/src/recovery-log/port.ts";
+import { digestBytes } from "../../packages/hub/src/recovery-log/integrity.ts";
 import { expectSpawnKilled } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { Database } from "bun:sqlite";
 import {
@@ -502,14 +503,88 @@ test("rejects a local operation identity that differs from its verified checkpoi
   f.db.exec(
     "UPDATE partition_head SET op_id='wrong' WHERE p='directory'; UPDATE recovery_position SET op_id='wrong'",
   );
+  const reported: unknown[] = [];
   expect(
     await storage.recoverHubStorage(f.config, {
       log: f.anchor,
       coordinator: f.anchor,
       expectedFence: active.fence,
       reason: "reconcile",
+      onFailure: (error, context) => reported.push({ error, context }),
     }),
   ).toEqual({ ok: false, code: "checkpoint-mismatch" });
+  // The report names the partition and the entry that were being checked.
+  expect(reported).toHaveLength(1);
+  expect(reported[0]).toMatchObject({
+    error: { code: "checkpoint-mismatch" },
+    context: { partition: "directory", seq: 1 },
+  });
+});
+
+test("a log entry whose stored decision does not parse is reported with its partition and place", async () => {
+  for (const decidedTransition of [
+    "{",
+    '{"kind":"sqlite-redo-v1","opId":null}',
+    '{"kind":"sqlite-redo-v1","opId":null,"serial":0}',
+    '{"kind":"sqlite-redo-v1","opId":null,"serial":"1"}',
+  ]) {
+    using f = recoveryFixture();
+    const payload = new Uint8Array([1]);
+    expect(
+      await f.anchor.append({
+        ...initial,
+        partition: "work",
+        expectedPrevSeq: 0,
+        expectedPrevDigest: EMPTY_RECOVERY_CHECKPOINT.digest,
+        version: 1,
+        opId: "decision",
+        retryKey: null,
+        payload,
+        payloadDigest: digestBytes(payload),
+        decidedTransition,
+      }),
+    ).toMatchObject({ ok: true });
+    const reported: unknown[] = [];
+    expect(
+      await storage.recoverHubStorage(f.config, {
+        log: f.anchor,
+        coordinator: f.anchor,
+        expectedFence: initial,
+        reason: "reconcile",
+        onFailure: (error, context) => reported.push({ error, context }),
+      }),
+    ).toEqual({ ok: false, code: "invalid-anchor-evidence" });
+    expect(reported).toMatchObject([
+      {
+        error: { code: "invalid-anchor-evidence" },
+        context: { partition: "work", seq: 1 },
+      },
+    ]);
+  }
+});
+
+test("a partition the log refuses to add pauses once, naming its empty head", async () => {
+  using f = recoveryFixture();
+  const reported: unknown[] = [];
+  const opened = await storage.recoverHubStorage(f.config, {
+    log: {
+      ...f.anchor,
+      addPartition: async () => ({ ok: false, code: "unavailable" }),
+    },
+    coordinator: f.anchor,
+    expectedFence: initial,
+    reason: "reconcile",
+    onFailure: (...failure) => reported.push(failure),
+  });
+  if (!opened.ok) throw new Error(opened.code);
+  using active = opened.value;
+  const partition = storage.hostPartition("new");
+  for (let attempt = 0; attempt < 2; attempt++)
+    expect(await active.addPartition(partition)).toEqual({
+      ok: false,
+      code: "recovery-paused",
+    });
+  expect(reported).toEqual([["unavailable", { partition, seq: 0 }]]);
 });
 
 test("replays a confirmed directory append after killing its standalone SQLite writer", async () => {
