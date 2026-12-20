@@ -46,15 +46,17 @@ these duties.
 
 ## Hosted design
 
-```text
-Forge and tracker ──verified observations──▶ Hub ◀──scoped requests── Clients
-       ▲                                     │ └──filtered views────▶ Relay
-       │                         task offers │ ▲ claims and results
-       │                                     ▼ │
-       │                                Dispatcher ──bounded task──▶ Worker
-       │                                     │                         │
-       └────authorized write──────── Trusted publisher ◀──proposal──────┘
-```
+![Relay requests work through the Hub. The dispatcher launches an isolated worker. The publisher sends an admitted change to GitHub and the Hub verifies the result.](hub.svg)
+
+**[Explore the animated flows](hub-flows.html)** — Download the HTML
+file and open it locally. Choose registration, issue pickup, a drive
+repair, dashboard merge approval or recovery after a lost reply. Use
+Play or step through the messages at your own pace.
+
+The walkthrough follows the [integration build at `fd1326ee5`](https://github.com/jig-harness/jig/blob/fd1326ee53d296c2a8b82bdf2a7139b59f953686/packages/hub/README.md#send-dashboard-merges-from-this-host).
+Dashboard merges are disabled by default. When enabled, an authorized
+person requests a merge and the [host publisher](https://github.com/jig-harness/jig/blob/fd1326ee53d296c2a8b82bdf2a7139b59f953686/packages/dispatcher/src/publisher/merge-send.ts)
+checks and sends it. Approval to push a repair does not authorize a merge.
 
 The Hub keeps workflow history and decides eligibility. Hosts initiate
 connections and can refuse offers for local policy, capacity or account
