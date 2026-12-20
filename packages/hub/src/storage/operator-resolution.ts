@@ -62,11 +62,12 @@ function namesOutcome(kind: EffectKind, target: EffectTarget, named: string) {
       return (
         "expectedNewHeadSha" in target && named === target.expectedNewHeadSha
       );
-    case "pr.merge":
-      return /^[a-f0-9]{40}$/.test(named);
     case "forge.write":
-    case "tracker.write":
       return /^[1-9]\d{0,14}$/.test(named);
+    // The Hub admits neither from a host, and cannot check what is named here.
+    case "pr.merge":
+    case "tracker.write":
+      return false;
     case "launch":
       return stated(named) && named.length <= 256;
   }

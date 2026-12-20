@@ -460,6 +460,14 @@ test("an escalated effect leaves only by its own strong proof or the owner's fit
     state: "escalated",
     exclusivityHeld: true,
   });
+  // Nothing can check a merge that no host may make yet, so none is named.
+  const kind = (is: string) =>
+    f.db.run("UPDATE effect SET effect_kind=?", [is]);
+  kind("pr.merge");
+  expect(await hub.resolveEffect({ ...decision, targetRef: head })).toEqual(
+    unproven,
+  );
+  kind("launch");
   expect(await hub.resolveEffect(decision)).toEqual(accepted);
   expect(hub.escalatedEffects()).toEqual([]);
   expect(hub.describedEffect(reservationId)).toMatchObject({

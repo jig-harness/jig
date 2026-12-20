@@ -339,7 +339,9 @@ export function effectLedger(options: LedgerOptions) {
       : journal.move(effect, "applied", { proof });
   }
 
-  /** A launch by an earlier process, whose worker the machine proves gone. */
+  /** A launch by an earlier process, whose worker the machine proves gone. The
+   * launcher ran at the same place, so it is gone too, and no other process
+   * can use its spent launch: nothing can still start the worker. */
   function gone(effect: EffectTry): Observation {
     const { place, started, incarnation, tryId } = effect;
     if (!place || own.has(tryId) || !runtime.ended(place)) return undefined;
