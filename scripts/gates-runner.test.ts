@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { requireUnshimmedGit } from "../lib/test-helpers/unshimmed-git.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
@@ -151,6 +152,13 @@ test.skipIf(availableParallelism() < 2)(
     const eventsPath = join(dir, "slot-events");
     const commandStarted = join(dir, "command-started");
     const releaseCommand = join(dir, "release-command");
+    let syncEntered = false;
+    let requestsQueued = false;
+    const waitFor = async (check: () => boolean) => {
+      const deadline = performance.now() + 5_000;
+      while (!check() && performance.now() < deadline) await Bun.sleep(5);
+      return check();
+    };
     const track = async <T>(fn: () => Promise<T>): Promise<T> => {
       appendFileSync(eventsPath, "+\n");
       try {
@@ -162,20 +170,25 @@ test.skipIf(availableParallelism() < 2)(
     const commandStage = (id: string, rendezvous: boolean) => {
       const script = [
         `const fs = require("node:fs");`,
-        `const events = ${JSON.stringify(eventsPath)};`,
-        `fs.appendFileSync(events, "+\\n");`,
-        ...(rendezvous
-          ? [
-              `const release = ${JSON.stringify(releaseCommand)};`,
-              `fs.writeFileSync(${JSON.stringify(commandStarted)}, "");`,
-              `const deadline = performance.now() + 5_000;`,
-              `while (!fs.existsSync(release) && performance.now() < deadline) await Bun.sleep(5);`,
-              `if (!fs.existsSync(release)) process.exitCode = 2;`,
-            ]
-          : []),
-        `fs.appendFileSync(events, "-\\n");`,
+        rendezvous
+          ? `fs.writeFileSync(${JSON.stringify(commandStarted)}, "");`
+          : "",
+        `const release = ${JSON.stringify(releaseCommand)};`,
+        `const deadline = performance.now() + 5_000;`,
+        `while (!fs.existsSync(release) && performance.now() < deadline) await Bun.sleep(5);`,
+        `if (!fs.existsSync(release)) process.exitCode = 2;`,
+        `fs.appendFileSync(${JSON.stringify(eventsPath)}, "-\\n");`,
       ].join(" ");
-      return { name: `cmd-${id}`, command: ["-e", script] };
+      return {
+        name: `cmd-${id}`,
+        command: ["-e", script],
+        get env() {
+          // The runner reads the environment just before the spawn, so a
+          // child that is slow to start cannot hide an extra admission.
+          appendFileSync(eventsPath, "+\n");
+          return process.env;
+        },
+      };
     };
 
     const outcomes = await runStagesConcurrent(
@@ -184,12 +197,16 @@ test.skipIf(availableParallelism() < 2)(
           name: "async-worker-check",
           asyncHeavy: true,
           check: async (_root, ctx) => {
-            if (!ctx) return 2;
-            await Promise.all(
-              [1, 2, 3].map(() =>
-                ctx.withSlot(() => track(() => Promise.resolve())),
-              ),
+            if (
+              !ctx ||
+              !(await waitFor(() => syncEntered && existsSync(commandStarted)))
+            )
+              return 2;
+            const workers = [1, 2, 3].map(() =>
+              ctx.withSlot(() => track(() => Promise.resolve())),
             );
+            requestsQueued = true;
+            await Promise.all(workers);
             return 0;
           },
         },
@@ -197,17 +214,16 @@ test.skipIf(availableParallelism() < 2)(
           name: "sync-check",
           check: () =>
             track(async () => {
-              // Keep this slot until the first command has entered its own
-              // slot. Release the command even if the overlap never happens.
-              const deadline = performance.now() + 5_000;
-              while (
-                !existsSync(commandStarted) &&
-                performance.now() < deadline
-              )
-                await Bun.sleep(5);
-              const started = existsSync(commandStarted);
-              writeFileSync(releaseCommand, "");
-              return started ? 0 : 2;
+              syncEntered = true;
+              try {
+                const queued = await waitFor(() => requestsQueued);
+                // Give any async callback incorrectly admitted with both
+                // slots occupied a turn to record its entry.
+                await setImmediate();
+                return queued ? 0 : 2;
+              } finally {
+                writeFileSync(releaseCommand, "");
+              }
             }),
         },
         commandStage("1", true),
@@ -224,7 +240,10 @@ test.skipIf(availableParallelism() < 2)(
     let active = 0;
     let peak = 0;
     for (const event of events) {
+      expect(["+", "-"]).toContain(event);
       active += event === "+" ? 1 : -1;
+      expect(active).toBeGreaterThanOrEqual(0);
+      expect(active).toBeLessThanOrEqual(2);
       if (active > peak) peak = active;
     }
     expect(active).toBe(0);
