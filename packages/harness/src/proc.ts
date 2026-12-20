@@ -17,16 +17,22 @@ export function ifThere<T>(act: () => T): T | undefined {
   }
 }
 
-/** A process's state letter and its start, in clock ticks after the boot. */
-function statOf(
-  pid: number | "self",
-): { readonly state: string; readonly startTicks: number } | undefined {
-  const stat = ifThere(() => readFileSync(`/proc/${pid}/stat`, "utf8"));
-  if (stat === undefined) return undefined;
+/** A process's state letter and its start, in clock ticks after the boot; throws when it cannot be read. */
+function readStat(pid: number | "self"): {
+  readonly state: string;
+  readonly startTicks: number;
+} {
+  const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
   // The state follows the program's name, which may itself hold a parenthesis.
   const after = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
   return { state: after[0] ?? "", startTicks: Number(after[19]) };
 }
+
+const statOf = (pid: number) => ifThere(() => readStat(pid));
+
+/** When a process started, which tells it from a later one with its number; undefined once it is gone. */
+export const startOf = (pid: number): number | undefined =>
+  statOf(pid)?.startTicks;
 
 /** Whether a process is done: gone, or only waiting for its parent to notice. */
 export function isOver(pid: number): boolean {
@@ -51,7 +57,7 @@ export function thisProcess(): ProcessIdentity {
   return {
     pid: process.pid,
     bootId: bootId(),
-    startTicks: statOf("self")?.startTicks ?? Number.NaN,
+    startTicks: readStat("self").startTicks,
     pidNamespace: pidNamespace(),
   };
 }

@@ -568,7 +568,7 @@ export function createAntigravitySettingsFile(
   } catch (error) {
     return refuse(
       "dependency-unavailable",
-      `could not create ephemeral Antigravity settings (${errorName(error)})`,
+      `could not write the Antigravity settings (${errorName(error)})`,
     );
   }
 }

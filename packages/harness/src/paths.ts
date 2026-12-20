@@ -16,8 +16,10 @@ import {
   readdirSync,
   readSync,
   realpathSync,
-  rmSync,
+  renameSync,
+  rmdirSync,
   type Stats,
+  unlinkSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import {
@@ -27,23 +29,62 @@ import {
   type Refusal,
   refuse,
 } from "./refusal.ts";
+import { now } from "./time.ts";
 import { isWithin } from "./trusted-file.ts";
 
-/** Removes a directory an agent wrote in, restoring access where the agent removed it; throws when it stays. */
-export function removeWritten(directory: string): void {
-  const remove = (): void =>
-    rmSync(directory, { recursive: true, force: true });
-  const restore = (dir: string): void => {
-    chmodSync(dir, 0o700);
-    for (const entry of readdirSync(dir, { withFileTypes: true }))
-      if (entry.isDirectory()) restore(join(dir, entry.name));
+const below = (directory: Buffer, name: Buffer | string): Buffer =>
+  Buffer.concat([directory, Buffer.from("/"), Buffer.from(name)]);
+
+/** Gives short names in `top` that nothing there has yet. */
+function freeNamesIn(top: Buffer): () => Buffer {
+  let given = 0;
+  return () => {
+    for (;;) {
+      given += 1;
+      const path = below(top, `.${given}`);
+      if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return path;
+    }
   };
-  try {
-    remove();
-  } catch {
-    restore(directory);
-    remove();
+}
+
+/**
+ * Removes a directory an agent wrote in. Returns false when `untilMs` passed
+ * first, which keeps what was removed so far, and throws when something stays.
+ * The agent may have taken the access away, or nested directories until their
+ * path is too long to use. So each directory found inside is moved to the top,
+ * where its path is short, and emptied there. Nothing may still write in it.
+ */
+export function removeWritten(directory: string, untilMs = Infinity): boolean {
+  const top = Buffer.from(directory);
+  const found = lstatSync(top, { throwIfNoEntry: false });
+  if (found === undefined) return true;
+  // A link is removed, and what it leads to is left alone.
+  if (!found.isDirectory()) {
+    unlinkSync(top);
+    return true;
   }
+  const freeName = freeNamesIn(top);
+  const waiting: Buffer[] = [top];
+  for (let dir = waiting.pop(); dir !== undefined; dir = waiting.pop()) {
+    chmodSync(dir, 0o700);
+    // As bytes, since a name an agent chose need not be text.
+    for (const name of readdirSync(dir, { encoding: "buffer" })) {
+      if (now() > untilMs) return false;
+      const path = below(dir, name);
+      if (!lstatSync(path).isDirectory()) unlinkSync(path);
+      else if (dir === top) waiting.push(path);
+      else {
+        // Moving a directory changes its `..`, which needs the right to write in it.
+        chmodSync(path, 0o700);
+        const moved = freeName();
+        renameSync(path, moved);
+        waiting.push(moved);
+      }
+    }
+    if (dir !== top) rmdirSync(dir);
+  }
+  rmdirSync(top);
+  return true;
 }
 
 /** Removes a directory owned by a finished attempt, and says so when it stays. */

@@ -23,16 +23,18 @@ import {
   markOf,
   newMark,
 } from "./marked.ts";
-import { ifThere, standingOf } from "./proc.ts";
+import { ifThere, standingOf, startOf } from "./proc.ts";
 import {
   errorName,
   EXIT,
   exitCodeOf,
   ok,
   type Outcome,
+  type Refusal,
   refuse,
 } from "./refusal.ts";
 import { selfCommand } from "./self.ts";
+import { GONE } from "./stdout.ts";
 import { now, pause } from "./time.ts";
 
 /** The internal command a guard runs as. */
@@ -41,33 +43,35 @@ export const GUARD_COMMAND = "guard-attempt";
 /** How often a guard whose channel failed looks whether the harness is gone. */
 const LOOK_MS = 100;
 
-/** Waits until the harness of the attempt in `file` is gone, for a guard that can no longer be told. */
-async function untilGone(file: string): Promise<void> {
-  for (;;) {
-    const read = readAttempt(file);
-    if (!read.ok || read.value === undefined) return;
-    if (standingOf(read.value.harness) !== "running") return;
-    await pause(LOOK_MS);
-  }
-}
-
 /** Reads the channel until the harness is gone, and returns what it was told. */
-async function toldUntilAlone(file: string): Promise<string> {
+async function toldUntilAlone(
+  read: Outcome<AttemptRecord | undefined>,
+): Promise<string> {
   let told = "";
   try {
     for await (const chunk of process.stdin) told += chunk;
   } catch (error) {
-    // Only the channel's end says that the harness is gone.
+    // Only the channel's end says that the harness is gone; a failure does not.
     console.error(`the channel failed (${errorName(error)})`);
-    await untilGone(file);
+    const harness = read.ok ? read.value?.harness : undefined;
+    while (harness !== undefined && standingOf(harness) === "running")
+      await pause(LOOK_MS);
   }
   return told;
 }
 
-/** The agent's process, when the harness had told it. */
+/**
+ * The agent's process, when the harness had told it and no later process has
+ * its number. One that is gone still names its group, whose number the system
+ * gives to nobody while a process is in it.
+ */
 function agentIn(told: string): number | undefined {
-  const pid = Number(/^(\d+)\n/.exec(told)?.[1]);
-  return pid > 1 ? pid : undefined;
+  const [, pid, start] = /^(\d+) (\d+)\n/.exec(told) ?? [];
+  if (pid === undefined || Number(pid) <= 1) return undefined;
+  const since = startOf(Number(pid));
+  return since === undefined || since === Number(start)
+    ? Number(pid)
+    : undefined;
 }
 
 /**
@@ -86,21 +90,23 @@ function killGroup(mark: Mark, agent: number | undefined): readonly number[] {
   }
 }
 
-/** Settles the attempt in `file`; its processes are ended even when the record cannot be read. */
+/** Settles the attempt in `file`, and returns what stayed; its processes are ended even when the record cannot be read. */
 async function standIn(
   file: string,
   mark: Mark,
   read: Outcome<AttemptRecord>,
   agent: number | undefined,
-): Promise<number> {
+): Promise<Refusal | undefined> {
   const dying = killGroup(mark, agent);
   const until = now() + SETTLE_MS;
   if (!read.ok) {
     await endMarked(mark, until, dying);
-    return EXIT.refused;
+    return read;
   }
   const settled = await settleAttempt(file, read.value, "guard", until, dying);
-  return settled.ok ? EXIT.done : exitCodeOf(settled.code);
+  if (!settled.ok) return settled;
+  if (settled.value.stays !== undefined) console.error(settled.value.stays);
+  return undefined;
 }
 
 /** `jig guard-attempt <record>`: waits for the harness to be gone, then settles the attempt. */
@@ -108,12 +114,15 @@ export async function guardAttempt(args: readonly string[]): Promise<number> {
   const [file = ""] = args;
   const id = idOfFile(file);
   if (id === undefined) return EXIT.malformed;
-  const agent = agentIn(await toldUntilAlone(file));
+  const agent = agentIn(await toldUntilAlone(readAttempt(file)));
   const read = readAttempt(file);
-  if (!read.ok) return standIn(file, markOf(id), read, agent);
+  const known = read.ok ? read.value && ok(read.value) : read;
   // The harness settled the attempt itself.
-  if (read.value === undefined) return EXIT.done;
-  return standIn(file, markOf(id), ok(read.value), agent);
+  if (known === undefined) return EXIT.done;
+  const refusal = await standIn(file, markOf(id), known, agent);
+  if (refusal === undefined) return EXIT.done;
+  console.error(refusal.reason);
+  return exitCodeOf(refusal.code);
 }
 
 /** The end of what a guard wrote that is kept. */
@@ -121,7 +130,7 @@ const KEPT_CHARS = 2_000;
 
 interface Guard {
   /** Tells the guard which process the agent is. */
-  readonly tell: (pid: number) => void;
+  readonly tell: (pid: number, startTicks: number) => void;
   /** Closes the channel: the attempt is settled and the guard may go. */
   readonly release: () => void;
 }
@@ -147,15 +156,19 @@ function startGuard(file: string, say: (line: string) => void): Outcome<Guard> {
     guard.on("error", (error) =>
       say(`the attempt's guard failed (${errorName(error)})`),
     );
-    if (guard.pid === undefined) return failed("it has no process");
-    // A guard that is gone closes the pipe; the next start stands in for it.
-    guard.stdin.on("error", () => undefined);
+    if (guard.pid === undefined)
+      return failed("no process; standard error says why");
+    // A guard that is gone closes the pipe, which its own end reports.
+    guard.stdin.on("error", (error) => {
+      if (!GONE.includes(errorName(error)))
+        say(`the channel to the attempt's guard failed (${errorName(error)})`);
+    });
     let isReleased = false;
     let wrote = "";
     guard.stderr.on("data", (chunk: Buffer) => {
       wrote = `${wrote}${chunk}`.slice(-KEPT_CHARS);
     });
-    guard.once("exit", (code, signal) => {
+    guard.once("close", (code, signal) => {
       if (!isReleased)
         say(
           `the attempt's guard ended early (${signal ?? code}); the next start stands in for it ${wrote}`.trimEnd(),
@@ -166,7 +179,7 @@ function startGuard(file: string, say: (line: string) => void): Outcome<Guard> {
     if ("unref" in guard.stderr && typeof guard.stderr.unref === "function")
       guard.stderr.unref();
     return ok({
-      tell: (pid) => guard.stdin.write(`${pid}\n`),
+      tell: (pid, startTicks) => guard.stdin.write(`${pid} ${startTicks}\n`),
       release: () => {
         isReleased = true;
         guard.stdin.end();
@@ -198,7 +211,7 @@ function removeTraces(
   record: Pick<AttemptRecord, "mark" | "directory">,
   say: (line: string) => void,
 ): boolean {
-  const removed = removeDirectory(record);
+  const removed = removeDirectory(record, now() + SETTLE_MS);
   if (!removed.ok) {
     say(removed.reason);
     return false;
@@ -243,7 +256,8 @@ export function guardedAttempt(
     directory,
     started: (it) => {
       agent = it;
-      if (it.pid !== undefined) tell(it.pid);
+      const start = it.pid === undefined ? undefined : startOf(it.pid);
+      if (it.pid !== undefined && start !== undefined) tell(it.pid, start);
     },
     end: () => {
       if (agent?.isCleared() === false) return;

@@ -56,6 +56,12 @@ interface Ended {
   readonly directory: string | null;
 }
 
+/** A settled attempt: nothing of it runs any more. */
+interface Settled extends Ended {
+  /** Why its directory is still there; its record then stays too, for a later start. */
+  readonly stays?: string;
+}
+
 const endedRecord = closed({
   schema: literal(ENDED_SCHEMA),
   mark: text(MARK_ID),
@@ -124,14 +130,18 @@ function recordEnded(
   prune(join(dir, "ended"));
 }
 
-/** Ends what the attempt in `file` left, until `until`; `dying` are processes the caller ended already. */
+/**
+ * Ends what the attempt in `file` left, until `until`; `dying` are processes
+ * the caller ended already. Refuses while a process is left. A directory that
+ * cannot be removed harms no later attempt, so it is only reported.
+ */
 export async function settleAttempt(
   file: string,
   record: AttemptRecord,
   by: "guard" | "next-start",
   until: number,
   dying: readonly number[] = [],
-): Promise<Outcome<Ended>> {
+): Promise<Outcome<Settled>> {
   const { workId, attempt, mark } = record;
   const { ended, left } = await endMarked(markOf(mark), until, dying);
   if (left.length > 0)
@@ -139,17 +149,17 @@ export async function settleAttempt(
       "dependency-unavailable",
       `process ${left.slice(0, NAMED_PIDS).join(", ")} left by attempt ${attempt} of ${workId} could not be ended`,
     );
-  const removed = removeDirectory(record);
+  const removed = removeDirectory(record, until);
   const what = { pids: ended, directory: removed.ok ? removed.value : null };
   try {
-    // Also when the directory stays: the processes cannot be found again.
     recordEnded(dirname(file), record, by, what);
-    if (!removed.ok) return removed;
+    if (!removed.ok) return ok({ ...what, stays: removed.reason });
     rmSync(file, { force: true });
   } catch (error) {
+    const stays = removed.ok ? "" : `; ${removed.reason}`;
     return refuse(
       "dependency-unavailable",
-      `what attempt ${attempt} of ${workId} left was ended but not recorded below ${dirname(file)} (${errorName(error)})`,
+      `the processes attempt ${attempt} of ${workId} left were ended but not recorded below ${dirname(file)} (${errorName(error)})${stays}`,
     );
   }
   return ok(what);
@@ -174,10 +184,12 @@ async function settleLeftover(
   if (standing !== "gone") return undefined;
   const settled = await settleAttempt(file, record, "next-start", until);
   if (!settled.ok) return settled;
-  const { length } = settled.value.pids;
+  const { pids, stays } = settled.value;
+  const { length } = pids;
   say(
     `ended ${length} ${length === 1 ? "process" : "processes"} left by ${name}`,
   );
+  if (stays !== undefined) say(stays);
   return undefined;
 }
 

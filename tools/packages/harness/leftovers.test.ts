@@ -122,7 +122,8 @@ describe.skipIf(skipsIsolation("a killed harness"))("a killed harness", () => {
   /**
    * A managed attempt whose agent ignores the polite signal, left a process
    * outside its group, and has a stray: a process outside the isolation with
-   * the attempt's mark, which never had a parent-death signal.
+   * the attempt's mark, which never had a parent-death signal and ignores the
+   * polite one.
    */
   const stubborn = async (name: string) => {
     planAgent(suite, {
@@ -138,11 +139,15 @@ describe.skipIf(skipsIsolation("a killed harness"))("a killed harness", () => {
     expect(sleeps).toHaveLength(2);
     const [record] = underWay();
     const directory = String(record?.directory);
-    const stray = Bun.spawn(["/bin/sleep", "60"], {
-      env: { JIG_WORKER_ATTEMPT: String(record?.mark) },
-    }).pid;
+    const sleep = `60.${crypto.getRandomValues(new Uint32Array(1))[0]}`;
+    const stray = Bun.spawn(
+      ["/bin/sh", "-c", `trap "" TERM; exec /bin/sleep ${sleep} 0`],
+      { env: { JIG_WORKER_ATTEMPT: String(record?.mark) } },
+    ).pid;
     strays.push(stray);
     directories.push(directory);
+    expect(await soon(() => isSleeping(sleep))).toBe(true);
+    process.kill(stray, "SIGTERM");
     const isAgentThere = () =>
       isolatedProcesses(suite).length > 0 || sleeps.some(isSleeping);
     expect([isAgentThere(), isAlive(stray)]).toEqual([true, true]);

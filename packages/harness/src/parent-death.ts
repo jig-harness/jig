@@ -30,8 +30,8 @@ export function dyingWithHarness(
     : { program, args, problem: problem.reason };
 }
 
-/** What `setpriv` says when the program it was to become could not be started. */
-const NOT_STARTED = /^setpriv: failed to execute .*: (.+)$/m;
+/** How `setpriv` begins what it says when the program it was to become could not be started, in any language. */
+const NOT_STARTED = /^setpriv: (.+)$/m;
 
 /** `end` with the reason the program never started, when `setpriv` is what ended. */
 export function startFailureOf(end: AgentEnd): AgentEnd {

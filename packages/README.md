@@ -286,9 +286,9 @@ The parent-death signal needs `/usr/bin/setpriv` from util-linux 2.33 or later.
 Without that file the harness says so on standard error and the guard alone
 ends the agent. Managed work starts on Linux alone, so on other systems there is
 nothing left to end. What none of them finds is one more reason for the
-boundary above. Two kinds of process are outside all of this: the Antigravity
-client's short version and sign-in checks before an order starts, and the tool
-of a person's own `jig run`.
+boundary above. Outside all of this are the Antigravity client's short version
+and sign-in checks before an order starts, and the tool of a person's own
+`jig run`.
 
 The next start looks for leftovers once, at the managed handshake. A session
 that has shaken hands does not look again.
@@ -303,14 +303,11 @@ started in another pid namespace, such as another container, until the machine
 starts again: its processes cannot be seen from here.
 
 The next start refuses with `dependency-unavailable`, and takes no work, when
-something stays:
+something of an earlier attempt may still run, or no attempt can be recorded:
 
 - **A process that could not be ended.** The reason names the process, the work
   and the attempt. End it as the user it runs as, or find out what holds it,
   then start again.
-- **A temporary directory that could not be removed.** The reason names it.
-  Remove it yourself, then start again. The harness removes only the directory
-  the attempt's own mark names, never a link or another user's directory.
 - **A record that cannot be read.** The reason names the file. Check for agent
   processes that still run (on Linux, `JIG_WORKER_ATTEMPT` is in their
   environment, with the file's name as its value), end them, then remove the
@@ -319,7 +316,11 @@ something stays:
   names it. The harness's user must be able to write to `attempts/`, since an
   attempt that cannot be recorded does not start.
 
-The refusal gives the first reason, and standard error gives any others.
+The refusal gives the first reason, and standard error gives any others. A
+temporary directory that could not be removed refuses nothing, since nothing
+runs in it any more: standard error names it, and the next start tries again.
+The harness removes only the directory the attempt's own mark names, never a
+link or another user's directory.
 
 Two variables are internal to the harness and nobody else's to set:
 `JIG_WORKER_ATTEMPT` is the attempt's mark, and `JIG_MANAGED_WORKER` tells a

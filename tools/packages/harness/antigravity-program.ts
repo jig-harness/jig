@@ -91,10 +91,12 @@ async function waitUntilSignalled(
   withChild = false,
 ): Promise<void> {
   const keepAlive = setInterval(Boolean, 1_000);
-  // A child of its own, in this program's process group: a cancel or a
-  // deadline must end it too.
+  // A child of its own without the attempt's mark, which only this program's
+  // process group leads to: a cancel or a deadline must end it too.
   const child = withChild
-    ? Bun.spawn([process.execPath, "-e", "setInterval(Boolean, 1000)"])
+    ? Bun.spawn([process.execPath, "-e", "setInterval(Boolean, 1000)"], {
+        env: {},
+      })
     : undefined;
   child?.unref();
   await new Promise<void>((resolve) => {

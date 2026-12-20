@@ -153,16 +153,17 @@ export function readAttempt(file: string): Outcome<AttemptRecord | undefined> {
 /**
  * Removes the attempt's temporary directory and returns its path, or null when
  * there is none. Only the directory the record's own mark names is removed,
- * and only when it is a real directory of this user.
+ * only when it is a real directory of this user, and only until `untilMs`.
  */
 export function removeDirectory(
   record: Pick<AttemptRecord, "mark" | "directory">,
+  untilMs: number,
 ): Outcome<string | null> {
   const { mark, directory } = record;
   const stays = (why: string) =>
     refuse(
       "dependency-unavailable",
-      `the temporary directory ${directory} of an earlier attempt was not removed (${why})`,
+      `an attempt's temporary directory ${directory} was not removed (${why}); the next start tries again`,
     );
   if (!isAbsolute(directory) || basename(directory) !== directoryName(mark))
     return stays("it is not the attempt's own");
@@ -172,8 +173,9 @@ export function removeDirectory(
     if (!stat.isDirectory()) return stays("it is not a directory");
     if (stat.uid !== process.getuid?.())
       return stays("it belongs to another user");
-    removeWritten(directory);
-    return ok(directory);
+    return removeWritten(directory, untilMs)
+      ? ok(directory)
+      : stays("there was too much in it for the time there is");
   } catch (error) {
     return stays(errorName(error));
   }

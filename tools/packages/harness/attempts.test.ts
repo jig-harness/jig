@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { Defect } from "../../../plugin/shared/outcome.ts";
 import type { AttemptRecord } from "../../../packages/harness/src/attempts.ts";
 import { guardedAttempt } from "../../../packages/harness/src/guard.ts";
@@ -26,6 +27,7 @@ import {
   dyingWithHarness,
   startFailureOf,
 } from "../../../packages/harness/src/parent-death.ts";
+import { removeWritten } from "../../../packages/harness/src/paths.ts";
 import { thisProcess } from "../../../packages/harness/src/proc.ts";
 import { guardsOf, isAlive } from "./session.ts";
 
@@ -174,7 +176,9 @@ describe.skipIf(process.platform !== "linux")("settling an attempt", () => {
     const id = randomUUID();
     const pid = marked(id);
     recorded(id, RECYCLED, join(dir, "somebody-elses"));
-    expect((await settle())?.reason).toContain("not the attempt's own");
+    // What cannot run any more does not keep new work from starting.
+    expect(await settle()).toBeUndefined();
+    expect(said.join("\n")).toContain("not the attempt's own");
     expect(endedOf(id)).toMatchObject({ pids: [pid], directory: null });
   });
 
@@ -191,7 +195,50 @@ describe.skipIf(process.platform !== "linux")("settling an attempt", () => {
     expect(endedOf(id)).toMatchObject({ pids: [], directory });
   });
 
-  test("removes no directory another name leads to, and refuses", async () => {
+  test("removes a directory nested until its path is too long to use", async () => {
+    const id = randomUUID();
+    const directory = join(dir, `jig-agent-${id}`);
+    mkdirSync(directory);
+    const nest =
+      "for n in $(seq 60); do mkdir $1 && cd $1 || exit 1; done; echo x > f; chmod 500 .";
+    const nested = Bun.spawnSync(
+      ["/bin/bash", "-c", nest, "nest", "n".repeat(100)],
+      { cwd: directory },
+    );
+    expectSpawnExit(nested, 0, "nesting directories");
+    recorded(id, RECYCLED, directory);
+    expect(await settle()).toBeUndefined();
+    expect(existsSync(directory)).toBe(false);
+    expect(endedOf(id)).toMatchObject({ directory });
+  });
+
+  test("goes on where an earlier start ran out of time to remove a directory", () => {
+    const directory = join(dir, `jig-agent-${randomUUID()}`);
+    mkdirSync(join(directory, ".1", "a", "b"), { recursive: true });
+    writeFileSync(join(directory, ".1", "a", "b", "file"), "");
+    expect(removeWritten(directory, 0)).toBe(false);
+    expect(existsSync(directory)).toBe(true);
+    expect(removeWritten(directory)).toBe(true);
+    expect(existsSync(directory)).toBe(false);
+  });
+
+  test("removes a link and leaves what it leads to alone", () => {
+    const other = join(dir, "somebody-elses");
+    mkdirSync(join(other, "kept"), { recursive: true });
+    const directory = join(dir, `jig-agent-${randomUUID()}`);
+    mkdirSync(join(directory, "a"), { recursive: true });
+    symlinkSync(other, join(directory, "a", "inside"));
+    const link = join(dir, "link");
+    symlinkSync(other, link);
+    expect([removeWritten(directory), removeWritten(link)]).toEqual([
+      true,
+      true,
+    ]);
+    expect([existsSync(directory), existsSync(link)]).toEqual([false, false]);
+    expect(existsSync(join(other, "kept"))).toBe(true);
+  });
+
+  test("removes no directory another name leads to, and says so", async () => {
     const id = randomUUID();
     const other = join(dir, "somebody-elses");
     mkdirSync(other);
@@ -203,7 +250,9 @@ describe.skipIf(process.platform !== "linux")("settling an attempt", () => {
       [link, "not a directory"],
     ] as const) {
       const file = recorded(id, RECYCLED, path);
-      expect((await settle())?.reason, path).toContain(why);
+      said = [];
+      expect(await settle(), path).toBeUndefined();
+      expect(said.join("\n"), path).toContain(why);
       expect([existsSync(other), existsSync(link)]).toEqual([true, true]);
       expect(existsSync(file)).toBe(true);
     }
@@ -280,13 +329,14 @@ test.skipIf(process.platform !== "linux")(
   async () => {
     const { program, args } = dyingWithHarness("/nowhere/agent", []);
     const ran = Bun.spawnSync([program, ...args], { env: {}, stderr: "pipe" });
+    expectSpawnExit(ran, 127, "setpriv without a program to become");
     const end = {
       code: ran.exitCode,
       signal: null,
       stdout: "",
       stderr: ran.stderr.toString(),
     };
-    expect(startFailureOf(end).failure).toBe("No such file or directory");
+    expect(startFailureOf(end).failure).toContain("/nowhere/agent");
     // A program's own exit code stays what it is.
     expect(startFailureOf({ ...end, stderr: "no" }).failure).toBeUndefined();
     expect(startFailureOf({ ...end, code: 1 }).failure).toBeUndefined();
