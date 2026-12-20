@@ -38,13 +38,11 @@ export function quarantineSource(
 ): () => QuarantineState {
   const { authority } = options;
   if (authority) return () => authority.quarantine();
-  const endsAtMs = options.startup.recovery.quarantineEndsAtMs ?? null;
-  return () => {
-    if (endsAtMs === null || endsAtMs <= now()) {
-      return { active: false, endsAtMs: null };
-    }
-    return { active: true, endsAtMs };
-  };
+  const { quarantineEndsAtMs } = options.startup.recovery;
+  return () =>
+    quarantineEndsAtMs !== null && quarantineEndsAtMs > now()
+      ? { active: true, endsAtMs: quarantineEndsAtMs }
+      : { active: false, endsAtMs: null };
 }
 
 function retryMs(context: QuarantineContext, state: QuarantineState): number {

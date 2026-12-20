@@ -17,6 +17,7 @@ import {
   verifyHubReply,
   type WireReply,
 } from "../packages/hub-server-wire.ts";
+import { result } from "../packages/hub-server-messages.ts";
 import {
   burnProof,
   consumeLink,
@@ -53,6 +54,8 @@ interface Scenario {
   readonly effect?: boolean;
   /** Write the backup after the effect instead of before it. */
   readonly backupAfter?: boolean;
+  /** Change the backup before it is restored. */
+  readonly edit?: (backup: Database) => void;
   readonly ownerLease?: boolean;
   /** Leave the original Hub without an offer or a reservation. */
   readonly bare?: boolean;
@@ -85,6 +88,10 @@ async function restore(f: Fixture, scenario: Scenario = {}) {
     ).toMatchObject({ ok: true });
   }
   if (scenario.backupAfter) backup();
+  if (scenario.edit) {
+    using copy = new Database(databasePath);
+    scenario.edit(copy);
+  }
   clock.nowMs = restoreMs;
   const next = await storage.recoverHubStorage(
     { ...f.config, databasePath },
@@ -203,6 +210,7 @@ async function serve({ recovered, clock }: Restored) {
         local: EMPTY_RECOVERY_CHECKPOINT,
         anchor: EMPTY_RECOVERY_CHECKPOINT,
         recoveryEpoch: identity.recoveryEpoch,
+        quarantineEndsAtMs: null,
       },
     },
   });
@@ -279,19 +287,12 @@ async function serve({ recovered, clock }: Restored) {
 
 type Served = Awaited<ReturnType<typeof serve>>;
 
-function body(reply: WireReply) {
-  return JSON.parse(reply.bytes.toString("utf8")) as {
-    kind: string;
-    payload: Record<string, unknown>;
-  };
-}
-
 /** The Hub refuses the claim for quarantine, without running its handler. */
 async function expectClosed(served: Served) {
   const before = served.reached.length;
   const reply = await served.claim();
   expect(reply.status).toBe(503);
-  expect(body(reply).payload.code).toBe(CODE);
+  expect(result(reply).payload.code).toBe(CODE);
   expect(served.reached).toHaveLength(before);
 }
 
@@ -377,8 +378,7 @@ test("a restore with no outstanding effect reopens at the deadline and later eff
     });
     await expectOpen(served);
 
-    // The consume happens after reopening, so it is not a restored effect.
-    clock.nowMs = ends + 100;
+    // Consumed at the deadline itself, so it is not a restored effect.
     const consume = await reserveClaimed(recovered, claim, LIFETIME);
     expect(await recovered.consumeEffect(consume)).toMatchObject({ ok: true });
     expect(recovered.quarantine()).toEqual({ active: false, endsAtMs: null });
@@ -388,37 +388,62 @@ test("a restore with no outstanding effect reopens at the deadline and later eff
   }
 });
 
-test("a backup written under a clock ahead of the restore still holds its effect", async () => {
+test.each([
+  ["launch", "possibly-started"],
+  ["launch", "running"],
+  ["pr.merge", "possibly-sent"],
+])(
+  "a backup written under a faster clock holds its %s effect in %s",
+  async (kind, status) => {
+    using f = recoveryFixture();
+    const ahead = 1_000_000;
+    const restored = await restore(f, {
+      hubMs: ahead,
+      backupAfter: true,
+      edit: (backup) =>
+        backup.run("UPDATE effect SET effect_kind=?,status=?", [kind, status]),
+    });
+    const { recovered, clock } = restored;
+    const served = await serve(restored);
+    try {
+      for (const nowMs of [200 + SIX_MINUTES, ahead]) {
+        clock.nowMs = nowMs;
+        expect(recovered.quarantine()).toEqual({
+          active: true,
+          endsAtMs: ahead + 1,
+        });
+        await expectClosed(served);
+      }
+      clock.nowMs = ahead + 1;
+      expect(recovered.quarantine()).toEqual({ active: true, endsAtMs: null });
+      expect(await storageRefusal(restored)).toBe(CODE);
+      await expectClosed(served);
+
+      expect(await settle(restored, "escalate")).toMatchObject({ ok: true });
+      expect(recovered.quarantine()).toEqual({ active: false, endsAtMs: null });
+      await expectOpen(served);
+    } finally {
+      expect(await served.stop()).toEqual({ ok: true, value: undefined });
+    }
+  },
+);
+
+test("a restored reservation expires before admissions reopen, also under a faster clock", async () => {
   using f = recoveryFixture();
   const ahead = 1_000_000;
+  const ends = ahead + 60_000;
   const restored = await restore(f, {
     hubMs: ahead,
-    restoreMs: 200,
+    effect: false,
     backupAfter: true,
   });
-  const { recovered, clock } = restored;
-  const served = await serve(restored);
-  try {
-    // The deadline covers the effect, which the backup's clock consumed.
-    for (const nowMs of [200 + SIX_MINUTES, ahead]) {
-      clock.nowMs = nowMs;
-      expect(recovered.quarantine()).toEqual({
-        active: true,
-        endsAtMs: ahead + 1,
-      });
-      await expectClosed(served);
-    }
-    clock.nowMs = ahead + 1;
-    expect(recovered.quarantine()).toEqual({ active: true, endsAtMs: null });
-    expect(await storageRefusal(restored)).toBe(CODE);
-    await expectClosed(served);
-
-    expect(await settle(restored, "escalate")).toMatchObject({ ok: true });
-    expect(recovered.quarantine()).toEqual({ active: false, endsAtMs: null });
-    await expectOpen(served);
-  } finally {
-    expect(await served.stop()).toEqual({ ok: true, value: undefined });
-  }
+  using recovered = restored.recovered;
+  restored.clock.nowMs = ends - 1;
+  expect(recovered.quarantine()).toEqual({ active: true, endsAtMs: ends });
+  expect(await storageRefusal(restored)).toBe(CODE);
+  restored.clock.nowMs = ends;
+  expect(recovered.quarantine()).toEqual({ active: false, endsAtMs: null });
+  expect(await storageRefusal(restored)).toBe("reservation-expired");
 });
 
 test("a lease renewal during quarantine is answered for each lease and extends nothing", async () => {
@@ -457,7 +482,7 @@ test("a lease renewal during quarantine is answered for each lease and extends n
       },
     });
     expect(reply.status).toBe(200);
-    expect(body(reply)).toMatchObject({
+    expect(result(reply)).toMatchObject({
       kind: "lease.renewed",
       replyTo: "renew",
       payload: {

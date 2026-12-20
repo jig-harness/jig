@@ -3,6 +3,7 @@ import { INSTANCE_ID, RECOVERY_EPOCH } from "./hub-server-data.ts";
 import type { installHub } from "./hub-server-install.ts";
 import {
   sendRequest,
+  signedRequest,
   verifyHubReply,
   type WireReply,
 } from "./hub-server-wire.ts";
@@ -20,6 +21,16 @@ export const renewMessage = (id: string) =>
   message(id, "lease.renew", {
     leases: [{ leaseId: "f".repeat(32), workId: "test-work", attempt: 1 }],
   });
+
+/** Sign a JSON document as the enrolled host. */
+export function hostMessage(
+  { hostKey }: Pick<Installation, "hostKey">,
+  path: string,
+  document: unknown,
+  context?: Parameters<typeof signedRequest>[3],
+) {
+  return signedRequest(hostKey, path, JSON.stringify(document), context);
+}
 
 export function result(reply: WireReply) {
   return JSON.parse(reply.bytes.toString("utf8")) as {

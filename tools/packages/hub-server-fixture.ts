@@ -294,9 +294,13 @@ function options(
             : emptyHead,
         recoveryEpoch:
           scenario === "recovery-epoch" ? RECOVERY_EPOCH + 1 : RECOVERY_EPOCH,
-        ...(scenario === "quarantined"
-          ? { quarantineEndsAtMs: CLOCK_MS + 360_000 }
-          : {}),
+        // Evidence from an untyped caller may leave the deadline out.
+        ...(scenario === "quarantine-missing"
+          ? ({} as { quarantineEndsAtMs: null })
+          : {
+              quarantineEndsAtMs:
+                scenario === "quarantined" ? CLOCK_MS + 360_000 : null,
+            }),
       },
     },
     listeners: {

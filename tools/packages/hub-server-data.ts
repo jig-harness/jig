@@ -39,7 +39,8 @@ export type UnsafeScenario =
   | "listener-bind"
   | "schema-version"
   | "recovery-position"
-  | "recovery-epoch";
+  | "recovery-epoch"
+  | "quarantine-missing";
 
 export type StartupScenario = RunningScenario | UnsafeScenario;
 

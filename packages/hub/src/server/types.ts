@@ -48,9 +48,9 @@ export interface HubStartupEvidence {
     readonly local: RecoveryCheckpoint;
     readonly anchor: RecoveryCheckpoint;
     readonly recoveryEpoch: number;
-    /** Deadline of the recovery quarantine when the Hub has no recovered
-     * authority to ask. A recovered authority decides on its own. */
-    readonly quarantineEndsAtMs?: number | null;
+    /** The recovery quarantine's deadline, or null when there is none. It
+     * decides alone only for a Hub without a recovered authority to ask. */
+    readonly quarantineEndsAtMs: number | null;
   };
   /** Peer package digests admitted by the same release manifest. */
   readonly compatiblePackageDigests?: readonly string[];

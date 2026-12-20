@@ -3,16 +3,13 @@ import { CLOCK_MS } from "./hub-server-data.ts";
 import { installHub } from "./hub-server-install.ts";
 import {
   fetchEpoch,
+  hostMessage,
   message,
   refusal,
   renewMessage,
   result,
 } from "./hub-server-messages.ts";
-import {
-  sendRequest,
-  signedRequest,
-  verifyHubReply,
-} from "./hub-server-wire.ts";
+import { sendRequest, verifyHubReply } from "./hub-server-wire.ts";
 
 let installation: Awaited<ReturnType<typeof installHub>>;
 beforeAll(async () => {
@@ -22,19 +19,6 @@ afterAll(() => installation?.close());
 
 const renewPath = "/v1/lease/renew";
 
-function hostMessage(
-  path: string,
-  document: unknown,
-  context?: Parameters<typeof signedRequest>[3],
-) {
-  return signedRequest(
-    installation.hostKey,
-    path,
-    JSON.stringify(document),
-    context,
-  );
-}
-
 test("serves the verified recovery epoch and signs refusals during quarantine", async () => {
   const hub = await installation.start("quarantined");
   try {
@@ -43,6 +27,7 @@ test("serves the verified recovery epoch and signs refusals during quarantine", 
       quarantineEndsAtMs: CLOCK_MS + 360_000,
     });
     const claim = hostMessage(
+      installation,
       "/v1/work/claim",
       message("claim", "work.claim", {
         idempotencyKey: "test-claim",
@@ -137,6 +122,7 @@ test("refuses admissions until the deadline and reopens without a restart", asyn
     });
     for (const [path, document] of admissionRequests) {
       const request = hostMessage(
+        installation,
         path,
         document,
         atClock(quarantineEndsAtMs - 1),
@@ -154,12 +140,18 @@ test("refuses admissions until the deadline and reopens without a restart", asyn
       quarantineEndsAtMs: null,
     });
     for (const [path, document] of admissionRequests) {
-      const request = hostMessage(path, document, atClock(quarantineEndsAtMs));
+      const request = hostMessage(
+        installation,
+        path,
+        document,
+        atClock(quarantineEndsAtMs),
+      );
       const reply = await sendRequest(hub.address("host"), request.message);
       // The handler ran. Without a recovered authority the Hub then refuses
       // to sign an admission, which is a different refusal from quarantine.
       expect((await hub.dispatch(document.id)).id).toBe(document.id);
       expect(result(reply).payload.code, path).not.toBe("quarantine-active");
+      if (path === "/v1/owner/acquire") expect(reply.status).toBe(200);
     }
   } finally {
     await hub.stop();
@@ -178,7 +170,7 @@ test("answers lease renewals itself during quarantine and dispatches them after"
         { ownerLeaseId: "c".repeat(32), repo: "acme/app", ownerGeneration: 1 },
       ],
     });
-    const renew = hostMessage(renewPath, document);
+    const renew = hostMessage(installation, renewPath, document);
     const reply = await sendRequest(hub.address("host"), renew.message);
     verifyHubReply(reply, hub.hubKey, renew.nonce, "lease.renewed");
     expect(reply.status).toBe(200);
@@ -196,7 +188,11 @@ test("answers lease renewals itself during quarantine and dispatches them after"
         ],
       },
     });
-    const plain = hostMessage(renewPath, renewMessage("renew-plain"));
+    const plain = hostMessage(
+      installation,
+      renewPath,
+      renewMessage("renew-plain"),
+    );
     const plainReply = await sendRequest(hub.address("host"), plain.message);
     verifyHubReply(plainReply, hub.hubKey, plain.nonce, "lease.renewed");
     expect(result(plainReply).payload).not.toHaveProperty("ownerResults");
@@ -204,6 +200,7 @@ test("answers lease renewals itself during quarantine and dispatches them after"
 
     await hub.setClock(quarantineEndsAtMs);
     const after = hostMessage(
+      installation,
       renewPath,
       renewMessage("renew-after"),
       atClock(quarantineEndsAtMs),

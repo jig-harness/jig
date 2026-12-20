@@ -31,7 +31,11 @@ import {
   readHead,
   safeInteger,
 } from "./connection.ts";
-import { canonicalJson, parseStoredJson } from "./records.ts";
+import {
+  canonicalJson,
+  outstandingEffect,
+  parseStoredJson,
+} from "./records.ts";
 import { recoveryRows } from "./row-changes.ts";
 
 export interface HubRecoveryOptions {
@@ -354,8 +358,7 @@ export async function recoverDatabase(
       // so the deadline also covers a backup whose clock ran ahead.
       db.run(
         sql`UPDATE instance_root SET quarantine_until=max(quarantine_until,${until},
-          COALESCE((SELECT max(consumed_ms)+1 FROM effect WHERE p='work'
-            AND status IN ('possibly-started','possibly-sent','running')),0),
+          COALESCE((SELECT max(consumed_ms)+1 FROM effect WHERE ${outstandingEffect}),0),
           COALESCE((SELECT max(expires_ms) FROM effect WHERE p='work'
             AND status='reserved'),0)) WHERE singleton=1`,
       );

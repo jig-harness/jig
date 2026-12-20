@@ -115,6 +115,11 @@ export function hostGrantMatches(
   );
 }
 
+/** A consumed effect whose outcome nobody has settled or escalated. */
+export const outstandingEffect = sql.raw(
+  "p='work' AND status IN ('possibly-started','possibly-sent','running')",
+);
+
 export interface QuarantineState {
   readonly active: boolean;
   /** The deadline, or null once it has passed. An active quarantine without
@@ -140,8 +145,7 @@ export function quarantineState(db: Queries, nowMs: number): QuarantineState {
   const restored = first<{ found: bigint }>(
     db,
     sql`SELECT 1 AS found FROM effect
-      WHERE p='work' AND status IN ('possibly-started','possibly-sent','running')
-        AND consumed_ms<${until} LIMIT 1`,
+      WHERE ${outstandingEffect} AND consumed_ms<${until} LIMIT 1`,
   );
   return { active: restored !== undefined, endsAtMs: null };
 }

@@ -208,7 +208,13 @@ admissions while it is possibly started, possibly sent or running, and
 settling or escalating it releases them without a restart. An unconsumed
 reservation expires within the quarantine, and an effect consumed after
 reopening never closes admissions again. A backup written under a faster clock
-moves the deadline past its latest outstanding effect or reservation.
+moves the deadline past its latest outstanding effect or reservation, so
+admissions wait for that time.
+
+Only the host that consumed an effect can settle or escalate it, and only
+while its grant is enabled. An effect of a revoked or lost host therefore
+holds every admission until an administrator can resolve it, which this
+package does not yet offer. Do not edit the database to release it.
 
 `epoch.current` reports the same state. It gives no end time once only a
 restored effect holds admissions. During the quarantine the Hub answers

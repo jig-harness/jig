@@ -88,7 +88,8 @@ function checkStorageEvidence(
   } = startup.recovery;
   if (
     anchorEpoch !== recoveryEpoch ||
-    (quarantineEndsAtMs != null && !isNonNegativeInteger(quarantineEndsAtMs)) ||
+    (quarantineEndsAtMs !== null &&
+      !isNonNegativeInteger(quarantineEndsAtMs)) ||
     !isCheckpoint(local) ||
     !isCheckpoint(anchor) ||
     local.seq !== anchor.seq ||

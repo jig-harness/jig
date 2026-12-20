@@ -20,6 +20,7 @@ import {
 import { installHub } from "./hub-server-install.ts";
 import {
   fetchEpoch,
+  hostMessage,
   message,
   refusal,
   renewMessage,
@@ -69,19 +70,6 @@ const feedMessage = message("hold", "work.hold", {
   reason: "Pause the test work.",
 });
 
-function hostMessage(
-  path: string,
-  document: unknown,
-  context?: Parameters<typeof signedRequest>[3],
-) {
-  return signedRequest(
-    installation.hostKey,
-    path,
-    JSON.stringify(document),
-    context,
-  );
-}
-
 function feedRequest(
   headers: WireRequest["headers"],
   document: unknown = feedMessage,
@@ -122,7 +110,7 @@ describe("installed Hub listeners", () => {
   }
 
   async function checkRenewal(id: string): Promise<void> {
-    const signed = hostMessage(renewPath, renewMessage(id));
+    const signed = hostMessage(installation, renewPath, renewMessage(id));
     const reply = await sendRequest(hub.address("host"), {
       ...signed.message,
       deadlineMs: 2_000,
@@ -158,7 +146,7 @@ describe("installed Hub listeners", () => {
   test("isolates all audience routes on direct sockets and through an HTTP reverse proxy", async () => {
     expect(hub.bindAttempts).toBe(4);
     expect(new Set(Object.values(hub.addresses)).size).toBe(4);
-    const status = hostMessage(statusPath, statusMessage());
+    const status = hostMessage(installation, statusPath, statusMessage());
     const auth: WireRequest = {
       method: "GET",
       path: authPath,
@@ -215,7 +203,11 @@ describe("installed Hub listeners", () => {
       "X-Jig-Authority-Generation",
       "X-Jig-Recovery-Epoch",
     ];
-    const signed = hostMessage(statusPath, statusMessage("decode-duplicate"));
+    const signed = hostMessage(
+      installation,
+      statusPath,
+      statusMessage("decode-duplicate"),
+    );
     const headers = signed.message.headers ?? [];
     for (const name of duplicateNames) {
       const original = headers.find(
@@ -266,7 +258,11 @@ describe("installed Hub listeners", () => {
     const validPath = `${statusPath}?cursor=a%2Fb&cursor=c`;
     const preserved = await reverseProxy(socket);
     try {
-      const signed = hostMessage(validPath, statusMessage("proxy-status"));
+      const signed = hostMessage(
+        installation,
+        validPath,
+        statusMessage("proxy-status"),
+      );
       const reply = await sendRequest(preserved.url, signed.message);
       verifyHubReply(reply, hub.hubKey, signed.nonce, "host.status.recorded");
       expect(reply.status).toBe(200);
@@ -280,7 +276,11 @@ describe("installed Hub listeners", () => {
     ] as const) {
       const proxy = await reverseProxy(socket, () => rewritten);
       try {
-        const signed = hostMessage(covered, statusMessage("decode-rewritten"));
+        const signed = hostMessage(
+          installation,
+          covered,
+          statusMessage("decode-rewritten"),
+        );
         await signedRefusal(
           signed.message,
           401,
@@ -292,7 +292,11 @@ describe("installed Hub listeners", () => {
         await proxy.close();
       }
     }
-    const signed = hostMessage(statusPath, statusMessage("decode-rewritten"));
+    const signed = hostMessage(
+      installation,
+      statusPath,
+      statusMessage("decode-rewritten"),
+    );
     await signedRefusal(
       { ...signed.message, path: "/v1/probe/../status" },
       400,
@@ -400,7 +404,7 @@ describe("installed Hub listeners", () => {
       [{ ...valid, id: "decode-version", v: 2 }, 426, "version-incompatible"],
     ] as const;
     for (const [document, status, code] of variants) {
-      const signed = hostMessage(statusPath, document);
+      const signed = hostMessage(installation, statusPath, document);
       await signedRefusal(signed.message, status, code, signed.nonce);
     }
     const malformed = signedRequest(
@@ -442,6 +446,7 @@ describe("installed Hub listeners", () => {
       [`sha256:${installation.digest}`, [2]],
     ] as const) {
       const incompatible = hostMessage(
+        installation,
         "/v1/hello",
         message("incompatible-peer", "host.hello", {
           hostMode: "dispatcher",
@@ -460,7 +465,7 @@ describe("installed Hub listeners", () => {
       expect(result(refused).payload.reason).toContain("Reinstall");
       expect(result(refused).payload.reason).toContain(MANIFEST_DIGEST);
     }
-    const signed = hostMessage(statusPath, valid);
+    const signed = hostMessage(installation, statusPath, valid);
     const response = await sendRequest(hub.address("host"), signed.message);
     verifyHubReply(response, hub.hubKey, signed.nonce, "host.status.recorded");
     expect(response.status).toBe(200);
@@ -638,7 +643,11 @@ describe("installed Hub listeners", () => {
     expect(head.bytes).toHaveLength(0);
 
     const before = await hub.statistics();
-    const expected = hostMessage(statusPath, statusMessage("decode-expect"));
+    const expected = hostMessage(
+      installation,
+      statusPath,
+      statusMessage("decode-expect"),
+    );
     await signedRefusal(
       {
         ...expected.message,
@@ -651,9 +660,14 @@ describe("installed Hub listeners", () => {
       "invalid-request",
       expected.nonce,
     );
-    const throttled = hostMessage(statusPath, statusMessage("rate-limit"), {
-      credentialId: "rate-limited-host",
-    });
+    const throttled = hostMessage(
+      installation,
+      statusPath,
+      statusMessage("rate-limit"),
+      {
+        credentialId: "rate-limited-host",
+      },
+    );
     const limited = await signedRefusal(
       throttled.message,
       429,
@@ -661,7 +675,11 @@ describe("installed Hub listeners", () => {
       throttled.nonce,
     );
     expect(result(limited).meta?.retryMs).toBe(RATE_RETRY_MS);
-    const defect = hostMessage(statusPath, statusMessage("handler-defect"));
+    const defect = hostMessage(
+      installation,
+      statusPath,
+      statusMessage("handler-defect"),
+    );
     const failed = await signedRefusal(
       defect.message,
       500,
@@ -686,7 +704,7 @@ describe("installed Hub listeners", () => {
 
   test("admits a signed renewal with all renewal body slots held", async () => {
     const id = "decode-held-renew";
-    const stalled = hostMessage(renewPath, renewMessage(id), {
+    const stalled = hostMessage(installation, renewPath, renewMessage(id), {
       credentialId: "unknown-host",
     });
     await withHeldBodies(8, stalled.message, async (replies) => {
@@ -763,7 +781,7 @@ describe("installed Hub listeners", () => {
 
   test("signs a handler timeout and releases the renewal lane", async () => {
     const id = "held-renew-handler";
-    const signed = hostMessage(renewPath, renewMessage(id));
+    const signed = hostMessage(installation, renewPath, renewMessage(id));
     try {
       const expired = await signedRefusal(
         { ...signed.message, deadlineMs: 2_750 },
@@ -784,9 +802,14 @@ describe("installed Hub listeners", () => {
 
   test("cancels rate limiting on disconnect and releases the renewal lane", async () => {
     const credentialId = "held-rate-host";
-    const signed = hostMessage(renewPath, renewMessage("held-rate"), {
-      credentialId,
-    });
+    const signed = hostMessage(
+      installation,
+      renewPath,
+      renewMessage("held-rate"),
+      {
+        credentialId,
+      },
+    );
     const client = new AbortController();
     const request = sendRequest(hub.address("host"), {
       ...signed.message,
@@ -812,7 +835,7 @@ describe("installed Hub listeners", () => {
     const before = await hub.statistics();
     const heldIds = ["held-status-one", "held-status-two"] as const;
     const inflight = heldIds.map((id) => {
-      const signed = hostMessage(statusPath, statusMessage(id));
+      const signed = hostMessage(installation, statusPath, statusMessage(id));
       return sendRequest(socket, signed.message);
     });
     const waiting = Promise.all(inflight);
@@ -820,7 +843,11 @@ describe("installed Hub listeners", () => {
     waiting.catch(() => undefined);
     try {
       for (const id of heldIds) await hub.dispatch(id);
-      const lowPriority = hostMessage(statusPath, statusMessage("shed-status"));
+      const lowPriority = hostMessage(
+        installation,
+        statusPath,
+        statusMessage("shed-status"),
+      );
       const busy = await signedRefusal(
         lowPriority.message,
         503,
@@ -858,7 +885,7 @@ describe("installed Hub listeners", () => {
       ] as const;
       await Promise.all(
         urgent.map(async ([path, document, replyKind]) => {
-          const signed = hostMessage(path, document);
+          const signed = hostMessage(installation, path, document);
           const reply = await sendRequest(socket, {
             ...signed.message,
             deadlineMs: 2_000,
@@ -906,6 +933,7 @@ test.each([
   ["schema-version", "schema-incompatible", 0],
   ["recovery-position", "recovery-unsafe", 0],
   ["recovery-epoch", "recovery-unsafe", 0],
+  ["quarantine-missing", "recovery-unsafe", 0],
   ["listener-bind", "listener-bind-failed", 2],
 ] as const)(
   "returns a structured %s startup failure and leaves no open listener",
