@@ -119,7 +119,6 @@ test.skipIf(!postgres)(
     await withProgram(async ({ config, run, serve }) => {
       run("provision");
       const anchor = await provisionAnchor(postgres ?? "");
-      const anchorUrl = anchor.writer;
       writeFileSync(config.recoveryUrlFile, anchor.writer);
       writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
       run(
@@ -147,9 +146,9 @@ test.skipIf(!postgres)(
           await ready(feed);
           // A second start on the same ports and database refuses before it
           // moves the fence, so the running hub still signs and reports ready.
-          const fence = await readFenceToken(anchorUrl);
+          const fence = await readFenceToken(postgres ?? "");
           run("start", {}, "listener-bind-failed");
-          expect(await readFenceToken(anchorUrl)).toBe(fence);
+          expect(await readFenceToken(postgres ?? "")).toBe(fence);
           await ready(feed);
           const foreign = await sendRequest(new URL(auth), {
             method: "GET",
@@ -263,14 +262,14 @@ test.skipIf(!postgres)(
       }
       // Every start that reaches the listeners fenced the anchor once; the two
       // refused starts above never touched it.
-      expect(await readFenceToken(anchorUrl)).toBe(2);
+      expect(await readFenceToken(postgres ?? "")).toBe(2);
       await serve(({ feed }) => ready(feed));
-      expect(await readFenceToken(anchorUrl)).toBe(3);
+      expect(await readFenceToken(postgres ?? "")).toBe(3);
       // Another hub's start moves the fence: this one can no longer decide,
       // so it must stop answering as ready before any request finds out.
       await serve(async ({ feed }) => {
         await ready(feed);
-        await fenceAnchor(anchorUrl);
+        await fenceAnchor(postgres ?? "");
         const reply = await sendRequest(new URL(feed), {
           path: "/ready",
           method: "GET",
@@ -278,7 +277,7 @@ test.skipIf(!postgres)(
         expect(reply.status).toBe(503);
         expect(reply.bytes.toString()).toBe("not ready");
       });
-      expect(await readFenceToken(anchorUrl)).toBe(5);
+      expect(await readFenceToken(postgres ?? "")).toBe(5);
       // A local write lock is available again. No acknowledged recovery entry
       // authorizes this checkpoint, so the next start has to refuse it.
       {

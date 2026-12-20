@@ -57,10 +57,8 @@ export async function provisionAnchor(address: string) {
 }
 
 /** Moves the coordinator fence as another hub's start would. */
-export async function fenceAnchor(address: string) {
-  const url = new URL(address);
-  url.username = "postgres";
-  const owner = new SQL(url, { max: 1 });
+export async function fenceAnchor(ownerUrl: string) {
+  const owner = new SQL(ownerUrl, { max: 1 });
   try {
     await owner`UPDATE public.coordinator SET coordinator_fence_token = coordinator_fence_token + 1`;
   } finally {
@@ -68,11 +66,9 @@ export async function fenceAnchor(address: string) {
   }
 }
 
-/** The anchor's coordinator fence token, read as its owner. */
-export async function readFenceToken(address: string) {
-  const url = new URL(address);
-  url.username = "postgres";
-  const owner = new SQL(url, { max: 1 });
+/** The anchor's coordinator fence token, read through the owner's URL. */
+export async function readFenceToken(ownerUrl: string) {
+  const owner = new SQL(ownerUrl, { max: 1 });
   try {
     const [row] = await owner`SELECT * FROM public.coordinator`;
     return Number(Object.values(row)[1]);
