@@ -488,16 +488,7 @@ jobs:
       # whole model index so model or specification digest updates keep it warm.
       - name: Read pinned Quint and Apalache versions
         id: quint-tools
-        run: |
-          set -euo pipefail
-          quint=$(jq -er '.tools.quint' formal/hub/index.json)
-          apalache=$(jq -er '.tools.apalache' formal/hub/index.json)
-          [[ "$quint" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]] || { echo "::error::invalid tools.quint: $quint"; exit 1; }
-          [[ "$apalache" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]] || { echo "::error::invalid tools.apalache: $apalache"; exit 1; }
-          {
-            echo "quint=$quint"
-            echo "apalache=$apalache"
-          } >> "$GITHUB_OUTPUT"
+        run: bun tools/formal/fetch-quint-evaluator.ts --github-outputs
       - name: Restore the pinned Quint and Apalache tools
         id: quint-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -507,8 +498,9 @@ jobs:
           restore-keys: |
             quint-${{ runner.os }}-${{ runner.arch }}-
       # Quint's binaryManager queries api.github.com without a token on a cold
-      # cache, which hits shared-runner rate limits. Pre-fetch the evaluator
-      # from the direct GitHub release download URL whenever ~/.quint lacks it.
+      # cache, which hits shared-runner rate limits. Pre-fetch the digest-pinned
+      # evaluator from the direct GitHub release download URL whenever ~/.quint
+      # lacks it.
       - name: Fetch the pinned Quint Rust evaluator
         env:
           QUINT_CACHE_HIT: ${{ steps.quint-cache.outputs.cache-hit }}

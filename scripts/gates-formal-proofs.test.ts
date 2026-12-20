@@ -10,6 +10,8 @@ import { runnableTests, testStartupFiles } from "./test-reach.ts";
 const root = resolve(import.meta.dir, "..");
 
 type WorkflowStep = {
+  id?: string;
+  if?: string;
   env?: Record<string, string>;
   run?: string;
   name?: string;
@@ -151,14 +153,26 @@ test("the Quint and Apalache cache keys on pinned tool versions with restore-key
   expect(fetchIdx).toBeGreaterThan(cacheIdx);
   expect(modelsIdx).toBeGreaterThan(fetchIdx);
 
+  const versions = steps[versionsIdx];
+  expect(versions?.id).toBe("quint-tools");
+  expect(versions?.if).toBeUndefined();
+  expect(versions?.run).toBe(
+    "bun tools/formal/fetch-quint-evaluator.ts --github-outputs",
+  );
+
   const cache = steps[cacheIdx];
-  const key = String(cache?.with?.key ?? "");
-  expect(key).not.toContain("hashFiles");
-  expect(key).toContain("steps.quint-tools.outputs.quint");
-  expect(key).toContain("steps.quint-tools.outputs.apalache");
-  expect(String(cache?.with?.["restore-keys"] ?? "")).toContain("quint-");
+  expect(cache?.id).toBe("quint-cache");
+  expect(cache?.if).toBeUndefined();
+  expect(cache?.with?.path).toBe("~/.quint");
+  expect(cache?.with?.key).toBe(
+    `quint-\${{ runner.os }}-\${{ runner.arch }}-\${{ steps.quint-tools.outputs.quint }}-\${{ steps.quint-tools.outputs.apalache }}`,
+  );
+  expect(String(cache?.with?.["restore-keys"] ?? "").trim()).toBe(
+    `quint-\${{ runner.os }}-\${{ runner.arch }}-`,
+  );
 
   const fetcher = steps[fetchIdx];
+  expect(fetcher?.if).toBeUndefined();
   expect(fetcher?.run).toBe("bun tools/formal/fetch-quint-evaluator.ts");
   expect(fetcher?.env?.QUINT_CACHE_HIT).toBe(
     `\${{ steps.quint-cache.outputs.cache-hit }}`,
@@ -228,7 +242,6 @@ function proofEntries(
   const setup = commands.filter((step) => !/^\s*bun /m.test(step.run ?? ""));
   expect(setup.map((step) => step.name)).toEqual([
     "Fetch pinned Lean 4 toolchain",
-    "Read pinned Quint and Apalache versions",
   ]);
   return commands.flatMap((step) =>
     (step.run ?? "").split("\n").flatMap((line) => {
@@ -280,6 +293,7 @@ test("the formal-proofs area holds every file the job's checks import, and nothi
     "biome.json",
     ".github/workflows/gates.yml",
     "formal/hub/index.json",
+    "formal/quint-evaluator.json",
     "formal/lean-toolchain",
     "design/hub-verification.md",
     "design/hub-protocol/verification-matrix.md",
