@@ -19,7 +19,7 @@ import {
   spawnSync,
   withoutLeakyGitEnv,
 } from "../../plugin/shared/guarded-git-spawn.ts";
-import { writeWorkingArtifact } from "./artifact.ts";
+import { scriptArgv } from "../packages/harness/skill-argv.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 const OVERLAY = `gates: {command: bun run gates}
@@ -30,7 +30,6 @@ issue_tracker: {team: TASK}
 `;
 
 let scratch: string;
-let writers: string;
 const env: NodeJS.ProcessEnv = { ...withoutLeakyGitEnv(process.env) };
 for (const name of [
   "JIG_OVERLAY",
@@ -45,13 +44,6 @@ beforeAll(() => {
   const home = join(scratch, "home");
   mkdirSync(home);
   Object.assign(env, { HOME: home, USERPROFILE: home });
-  // The writers start drive-pr's scripts in the harness. None is installed
-  // here, so the copy lies where a checkout's plugin does, which lets it run
-  // the harness from its sources.
-  const copy = join(scratch, "copy");
-  writeWorkingArtifact(root, copy);
-  mkdirSync(join(copy, ".git"));
-  writers = join(copy, "plugin/skills/resolve-review-comments/scripts");
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -108,7 +100,7 @@ if (query.includes("viewer { login }")) {
         writeFileSync(log, "");
         const result = spawnSync(
           process.execPath,
-          [join(writers, script), "PRRT_plugin"],
+          [...scriptArgv("resolve-review-comments", script), "PRRT_plugin"],
           {
             cwd: consumer,
             env: { ...childEnv, TEST_PR_STATE: state },

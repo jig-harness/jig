@@ -36,7 +36,7 @@ runs, what it hands over to.
 |-------|--------------|-----------|------------|
 | [file-issue](skills/file-issue/README.md) | Files a new tracker issue from a discussion, or plans an existing one (re-labels it, splits it into sub-issues, records its relations): writes a durable issue body, derives the labels from the change's areas or its description, checks them against the repository's label taxonomy, and searches for a duplicate before anything is written; sweeps the open issues for one filed without a type, a priority or a size, and moves those facets from one store to another | `/jig:file-issue` | Writes through [do-item](skills/do-item/SKILL.md)'s tracker scripts, and files what do-item and [work-batch](skills/work-batch/README.md) later pick up; derives labels from [change-areas](skills/change-areas/README.md); holds the label-taxonomy lint and the label validator |
 | [plan-epic](skills/plan-epic/README.md) | Orders an epic's sub-issues and keeps that order current: reads the epic and its children through the tracker interface, records each real dependency as the tracker's own `blocks` relation, derives priorities from one rule, and writes the epic's plan section with its `execution-plan-v1` block; run again when the epic's shape moves, it applies the mechanical changes on its own and asks one approval for the changes that need judgment; ranks every open epic by plan health (`sweep`) | `/jig:plan-epic` | Reads and writes only through [do-item](skills/do-item/SKILL.md)'s tracker port; writes the block that do-item reads; takes its filed children from [file-issue](skills/file-issue/README.md) and its batch candidates from [work-batch](skills/work-batch/README.md) |
-| [accept-epic](skills/accept-epic/README.md) | Reviews a finished epic with fresh context against its designed scope and records an `ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT` verdict: its script reads the epic and every child, binds the verdict to a child watermark, the description's hash and the integration commit, checks the epic's status-page entries and operator checks, and refuses a verdict those facts contradict; it never closes the epic, moves a tail or files an issue | `/jig:accept-epic` | Reads through [do-item](skills/do-item/SKILL.md)'s tracker port; its verdict is what do-item's epic sweep closes on (`epic-sweep.ts --close-accepted`, `--settle-followups`) under a person's confirmation |
+| [accept-epic](skills/accept-epic/README.md) | Reviews a finished epic with fresh context against its designed scope and records an `ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT` verdict: its script reads the epic and every child, binds the verdict to a child watermark, the description's hash and the integration commit, checks the epic's status-page entries and operator checks, and refuses a verdict those facts contradict; it never closes the epic, moves a tail or files an issue | `/jig:accept-epic` | Reads through [do-item](skills/do-item/SKILL.md)'s tracker port; its verdict is what do-item's epic sweep closes on (`do-item epic-sweep --close-accepted`, `--settle-followups`) under a person's confirmation |
 | [do-item](skills/do-item/SKILL.md) | Picks up one work item from its tracker adapter, routes it to the right agent, implements it, opens a pull request as the repository's pull-request policy says and starts `drive-pr` on it | `/jig:do-item` | Starts [drive-pr](skills/drive-pr/README.md) on the pull request it opens; runs its own pre-pull-request review in the same tiers as [review](skills/review/SKILL.md), plus each review skill its declared gates name; escalates a dilemma to [decide](skills/decide/SKILL.md) |
 | [work-batch](skills/work-batch/README.md) | Groups several small, independent issues from one area of the code into one pull request, one commit each: proposes a ranked batch within a point budget, holds back every issue a sensitivity flag makes solo-only, claims the batch, opens the pull request and drives it once; after the merge, closes out every issue in it | `/jig:work-batch` | The batched form of [do-item](skills/do-item/SKILL.md), whose batch check suggests it; opens the pull request under do-item's pull-request policy and starts [drive-pr](skills/drive-pr/README.md) on it |
 | [drive-pr](skills/drive-pr/README.md) | Runs a pull request's review rounds unattended until it reaches one named end state (converged, waiting on a human, conflicting, …); each round is a fresh agent process, so a long drive never depends on one session surviving | `/jig:drive-pr` | Started by [do-item](skills/do-item/SKILL.md); runs [resolve-review-comments](skills/resolve-review-comments/README.md) every review round; calls [resolve-conflicts](skills/resolve-conflicts/SKILL.md) when the branch conflicts; repairs red CI in its own repair round, with the repository's CI-repair skill if it has one |
@@ -222,22 +222,26 @@ script for that shell.
 
 The [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
 is a `jig` program installed once on the machine, apart from the plugin and
-with releases of its own. It takes over the local work of the plugin's
-scripts, so that the copy each agent tool keeps of the plugin can stay small.
-The scripts of `drive-pr` are in it, and every skill that runs one of them
-starts it there with `skill drive-pr <script>`; `drive-pr` therefore needs the
-harness installed. No release of it is published yet. The plugin carries the
-launcher that starts it:
+with releases of its own. It takes over the local work of the plugin's scripts,
+so that the copy each agent tool keeps of the plugin can stay small. These
+skills need it, because their scripts are in it: `do-item`, `drive-pr`, `followup`,
+`resolve-review-comments`, `resolve-conflicts`, `review`, `fix-ci`,
+`change-areas`, `changelog`, `reflect` and `review-reflections`. Keep using the
+earlier plugin release until a compatible signed harness release is available.
+The release manifest identifies the plugin trees tested with that harness.
+Install that set before switching the plugin and run `jig doctor` to verify it.
+The plugin carries the launcher that starts the harness:
 
 ```sh
 bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
   <plugin>/runtime/standalone-harness.ts [--operation <operation,...>] -- <harness arguments...>
 ```
 
-- **What the options before the file do.** They keep the working directory's
-  `.env` and `bunfig.toml` from running code in the launcher. A skill's text
-  starts it with a plain `bun`, as it starts every other script, so run a skill
-  only in a checkout you trust.
+- **How a skill runs a script.** The harness arguments
+  `skill <skill> <script> [arguments...]` run one script of a skill and return
+  its exit code. Before a script publishes anything, the harness proves that
+  the repositories it writes to are not managed by a hub, and otherwise refuses
+  with `authority-unverified`.
 - **How it finds the program.** Through the installation record the harness's
   installer writes, `~/.jig/harness/installation.json` (`JIG_HOME` moves
   `~/.jig`). It never looks on `PATH`, in a checkout or in the plugin cache,
@@ -272,6 +276,18 @@ bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
   it), and exits `4`. A program the system would not start is named with the
   system's error code, such as `EACCES` for a missing permission. The launcher
   exits `2` when its own options are wrong and `11` on a fault of its own.
+
+A skill text runs one of a skill's scripts with
+`skill [--cwd <directory>] <skill> <script> [arguments...]` after the launcher.
+A script that only reads needs the installed harness and a checkout, and no
+proof about the repository. Before one publishes
+anything (a push, a comment, a label, a tracker write), the harness reads
+GitHub again and goes on only when every repository the write reaches is shown
+to be managed by no [hub](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md).
+Otherwise it refuses with `authority-unverified` and sends nothing. Linear, Jira
+and GitHub project boards cannot be shown unmanaged yet, so writes to them are
+always refused; reads work
+([what counts as proof](https://github.com/jig-harness/jig/blob/main/packages/README.md#without-a-hub)).
 
 [The standalone harness installation](RECORDS.md#the-standalone-harness-installation)
 gives the form of the record and the manifest, and each check.
@@ -385,6 +401,7 @@ open; the guide lists the evidence it needs.
 |------|---------|------------|
 | **Claude Code** and/or a **Codex CLI** with plugin support | Claude Code 2.1.292 or later for the one-step install below (older: the two-step install), and 2.1.285 or later for a drive's [long background commands](skills/drive-pr/README.md#the-background-time-limit). Codex: tested with 0.159 | Every skill. Either tool is enough; install for each one you use |
 | **[Bun](https://bun.sh)** on `PATH` | The version in [mise.toml](https://github.com/jig-harness/jig/blob/main/mise.toml), which Jig tests; an older Bun may lack an API a script uses | Every skill's scripts, which are TypeScript run by Bun. The repository being worked on needs no Bun of its own |
+| **The [standalone harness](#the-standalone-harness)** | The one the plugin was released with | `do-item`, `drive-pr`, `followup` and the review and delivery skills listed above |
 | **git** | 2.36 or later (`--path-format` for absolute paths and `git worktree list -z`; `resolve-conflicts` needs 2.41, to reconstruct automatic merge results and read attributes from the index with `--attr-source`, and its history report 2.43, or 2.45 in a partial clone) | Every skill that reads the repository |
 | **GitHub CLI** (`gh`), signed in with access to the repositories you work on | 2.48 or later (`gh api --slurp`) | Every skill that works on pull requests. Jig supports GitHub as its only forge ([extending](EXTENDING.md#forge-github)) |
 | **The `gh-stack` extension** | Any | Only `pull_requests.stacking: native` |
@@ -395,7 +412,8 @@ on the command it lacks. The `resolve-conflicts` history report is the
 exception: it checks git's version first, and refuses an older git, or a
 partial clone on a git that cannot be kept from fetching.
 
-- **macOS, Linux and Windows, including PowerShell.** Skill commands use
+- **macOS, Linux and Windows, including PowerShell.** On Windows the launcher
+  refuses to start the standalone harness for now, so skills that use it cannot run their scripts there. Skill commands use
   Bun with plain arguments. Shell composition and generated input are handled
   inside scripts; commands that read generated text take a file argument.
   Git Bash is optional for the skills' own commands. A consumer's configured
@@ -615,7 +633,8 @@ committed: no copy of the skill, no install script, no generated files.
    [EXTENDING.md](EXTENDING.md).
    Fields a skill does not read are ignored, so other tooling can share the
    file. Check it by running the skill's first step from the repository:
-   `bun <plugin>/skills/resolve-review-comments/scripts/consumer-config.ts`
+   `jig skill resolve-review-comments consumer-config` (the
+   [standalone harness](#the-standalone-harness)'s command)
    prints the values or says what is missing, and
    `bun <plugin>/skills/audit/scripts/config-fit.ts` checks every field
    against the plugin's schema and the repository (misspelt or deprecated
@@ -629,7 +648,7 @@ committed: no copy of the skill, no install script, no generated files.
    [those fields](CONFIGURATION.md#a-hosts-opt-in-to-bypass). The
    [configuration layers](CONFIGURATION.md#configuration-layers) section
    explains the order, and
-   `bun <plugin>/skills/resolve-review-comments/scripts/jig-config.ts` shows
+   `jig skill resolve-review-comments jig-config` shows
    which layer set each value.
 
 2. **Tell agents and people where the skill comes from.** Add a short section
@@ -675,7 +694,8 @@ committed: no copy of the skill, no install script, no generated files.
    (`"permissions": { "allow": ["Bash(pnpm *)"] }` in `.claude/settings.json`)
    or approve it when asked.
 
-The skills find each other beside themselves in the plugin: `drive-pr` runs
+The skills find each other beside themselves in the plugin, or through the
+standalone harness where it holds the scripts: `drive-pr` runs
 `resolve-review-comments` for each round, and `do-item` starts `drive-pr`.
 One exception: when the repository keeps its own copy of `drive-pr` in
 `.claude/skills/drive-pr`, the review skill uses that copy instead of the
@@ -948,7 +968,7 @@ them together.
 
 Normally only the agent runs a skill's scripts. When a repository's own code
 also needs them (for example a sibling skill that imports a shared module, a
-status board that runs `await-round.ts`, or a dashboard that asks
+status board, or a dashboard that asks
 `work-batch`'s `candidates.ts --eligibility` which issues may be batched), it
 must find the installed copy,
 because the repository holds none. Look in this order and fail
@@ -1250,7 +1270,7 @@ ignored without a notice, so each of them has to be moved by hand:
 **On each machine**, for both tools:
 
 1. Stop the drives running there (the old plugin's
-   `bun <drive-pr skill>/scripts/drives.ts` lists them; [Call a skill's scripts](#call-a-skills-scripts-from-repository-code)
+   `jig skill drive-pr drives` lists them; [Call a skill's scripts](#call-a-skills-scripts-from-repository-code)
    says where a skill's folder is). A running drive keeps the code it started
    with, and removing the old plugin deletes the scripts it calls.
 2. From a checkout of this repository, run `bun tools/plugin/setup.ts`. It

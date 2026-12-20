@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { driveScript, skillScript } from "./lib/scripts.ts";
+import { driveScript } from "./lib/scripts.ts";
 import {
   consumerRoot,
   readConfig,
@@ -682,10 +682,6 @@ async function main(
     localHead,
     inheritedHead,
     driveStateScript: driveScript("drive-state"),
-    listThreadsScript: skillScript(
-      "resolve-review-comments",
-      "list-unresolved-threads",
-    ),
     summaryScript: driveScript("summary-findings"),
     helperTimeoutSec,
   };

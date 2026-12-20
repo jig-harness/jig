@@ -1,0 +1,249 @@
+// Scope: what the stored state of the marked issues means to the eligibility
+// evaluator, and what its answer means for the stored record. No reads and no
+// writes here.
+import type {
+  EligibilityInput,
+  EligibilityResult,
+  RepoState,
+  WaitingItem,
+  WorkItemState,
+} from "../core/eligibility/index.ts";
+import { type GithubRepository, parseTarget } from "../intake/index.ts";
+import {
+  HubStorageError,
+  type KeptPickup,
+  type PickupIssue,
+  type PickupWork,
+  trackerPartition,
+} from "../storage/index.ts";
+import { canonicalJson } from "../storage/records.ts";
+import {
+  HOLD_LABEL,
+  type IssueSource,
+  issueWork,
+  OFFER_MS,
+  repoName,
+} from "./issue-offers.ts";
+
+/** Stands for a base that was not read. An offer with it is never recorded. A
+ * missing base would hide what else an issue waits for. */
+export const UNREAD_BASE = "unread";
+
+/** What the sources and the host's grant say, by repository. */
+export interface Answers {
+  readonly served: ReadonlySet<GithubRepository>;
+  readonly granted: ReadonlySet<GithubRepository>;
+  readonly bases: ReadonlyMap<GithubRepository, string>;
+}
+
+/** An issue of the configured repositories, by its stored name. */
+export function issueNames({
+  forgeId,
+  repositories,
+}: Pick<IssueSource, "forgeId" | "repositories">) {
+  const partition = trackerPartition(forgeId);
+  const byId = new Map(repositories.map((r) => [r.repositoryId, r]));
+
+  function nameOf(item: string) {
+    const parsed = parseTarget({ partition, target: item });
+    if (parsed?.kind !== "issue" || parsed.namespace === null)
+      throw new HubStorageError(
+        "invalid-database",
+        "invalid stored issue name",
+      );
+    return { repositoryId: parsed.namespace, number: parsed.itemId };
+  }
+
+  return {
+    partition,
+    nameOf,
+    workIdOf(item: string): string {
+      const { repositoryId, number } = nameOf(item);
+      return issueWork(forgeId, repositoryId, number).work.workId;
+    },
+    /** Undefined for a repository that the configuration does not name. */
+    find: (item: string) => byId.get(nameOf(item).repositoryId),
+    /** The issue as work, with its repository. */
+    resolve(item: string) {
+      const { repositoryId, number } = nameOf(item);
+      const repository = byId.get(repositoryId);
+      if (!repository)
+        throw new HubStorageError("invalid-database", "an unconfigured issue");
+      return {
+        repository,
+        number,
+        ...issueWork(forgeId, repositoryId, number),
+      };
+    },
+  };
+}
+
+export type IssueNames = ReturnType<typeof issueNames>;
+
+/** Whether the last trusted read saw every label and every dependency. */
+const known = ({ current, item: { families } }: PickupIssue) =>
+  current &&
+  ["issueLabels", "blockedBy"].every(
+    (name) => (families[name]?.coverage ?? "unknown") !== "unknown",
+  );
+
+function holdOf({
+  item,
+  hold,
+}: PickupIssue): Pick<WorkItemState, "hold" | "holdUntilMs"> {
+  const until = item.labels.includes(HOLD_LABEL) ? null : hold?.untilMs;
+  if (until === undefined) return {};
+  return { hold: true, ...(until === null ? {} : { holdUntilMs: until }) };
+}
+
+/** What already happened to the issue as work. */
+function progressOf(
+  issue: PickupIssue,
+): Pick<WorkItemState, "remainingAttempts" | "activeLease" | "pendingOffer"> {
+  const { remaining, attempt, offer, watermark } = issue;
+  return {
+    ...(remaining === undefined ? {} : { remainingAttempts: remaining }),
+    ...(attempt ? { activeLease: attempt } : {}),
+    ...(offer
+      ? {
+          pendingOffer: {
+            offerId: offer.offerId,
+            evaluationGeneration: offer.evaluation,
+            evidenceRevision: watermark,
+            expiresAtMs: offer.expiresAtMs,
+          },
+        }
+      : {}),
+  };
+}
+
+function pickup(repo: string, workId: string, number: string) {
+  // The evaluator fills the base in from the repository.
+  const target = { targetKind: "pickup", itemId: number, baseSha: "" } as const;
+  return {
+    workId,
+    repo,
+    itemId: number,
+    actionKind: "pickup",
+    target,
+  } as const;
+}
+
+function blockerId(
+  names: IssueNames,
+  { partition, item }: PickupIssue["blockers"][number],
+): string {
+  return partition === names.partition
+    ? names.workIdOf(item)
+    : canonicalJson([partition, item]);
+}
+
+/** The known dependencies of one issue. One counts once it is closed. The
+ * evaluator looks for it beside the issue that waits, so one in another
+ * repository is listed there too. */
+const blockerItems = (
+  names: IssueNames,
+  repo: string,
+  { blockers }: PickupIssue,
+): readonly WorkItemState[] =>
+  blockers
+    .filter(({ state }) => state !== undefined)
+    .map((blocker) => {
+      const workId = blockerId(names, blocker);
+      return {
+        ...pickup(repo, workId, workId),
+        state: blocker.state === "closed" ? "done" : "waiting",
+        evidenceRevision: 1,
+        evaluationGeneration: 0,
+      };
+    });
+
+export function eligibilityInput(
+  names: IssueNames,
+  work: PickupWork,
+  answers: Answers,
+): EligibilityInput {
+  const blockers: WorkItemState[] = [];
+  const items = new Map<string, WorkItemState>();
+  const repos = new Map<GithubRepository, RepoState>();
+  for (const issue of work.issues) {
+    const { repository, number, work: own } = names.resolve(issue.item.item);
+    const repo = repoName(repository);
+    const { priority, labels } = issue.item;
+    items.set(canonicalJson([repo, issue.workId]), {
+      ...pickup(repo, issue.workId, number),
+      state: known(issue) ? "ready" : "waiting",
+      evidenceRevision: issue.watermark,
+      evaluationGeneration: issue.evaluation,
+      blockedBy: issue.blockers.map((b) => blockerId(names, b)),
+      stopped: issue.stopped,
+      ...holdOf(issue),
+      ...progressOf(issue),
+      ...(priority === null ? {} : { priority }),
+      labels,
+      exclusiveTargets: own.targets,
+    });
+    blockers.push(...blockerItems(names, repo, issue));
+    repos.set(repository, {
+      repo,
+      enrolled: answers.served.has(repository),
+      coordinatorGranted: work.hostReady && answers.granted.has(repository),
+      defaultBranchSha: answers.bases.get(repository) ?? UNREAD_BASE,
+    });
+  }
+  // A marked issue stands for itself where another one waits for it.
+  for (const blocker of blockers) {
+    const key = canonicalJson([blocker.repo, blocker.workId]);
+    if (!items.has(key)) items.set(key, blocker);
+  }
+  return {
+    nowMs: work.nowMs,
+    hubUp: !work.quarantine.active,
+    repos: [...repos.values()],
+    items: [...items.values()],
+    overlapWaits: Object.fromEntries(
+      work.issues.flatMap(({ workId, record: { wait } }) =>
+        wait ? [[workId, wait]] : [],
+      ),
+    ),
+    limits: { offerTtlMs: OFFER_MS },
+  };
+}
+
+const waitsFor = ({ reasons }: WaitingItem, code: string) =>
+  reasons.some((reason) => reason.code === code);
+
+/** What an issue waits for that only lacks the base of its repository. */
+export const withoutBase = ({
+  workId,
+  repo,
+}: Pick<WaitingItem, "workId" | "repo">): WaitingItem => ({
+  workId,
+  repo,
+  status: "blocked",
+  reasons: [{ code: "missing-base-sha" }],
+  nextDeadlineMs: null,
+});
+
+/** What to keep of an issue that is not offered now. An offer or an attempt
+ * has its own row, so only the evaluator's mark on its own offer is kept. */
+export function keptPickup(
+  issue: PickupIssue,
+  item: WaitingItem,
+  wait: EligibilityResult["nextWaits"][string] | undefined,
+): KeptPickup {
+  const { workId, target, watermark, evaluation, offer, record } = issue;
+  const { status, reasons, nextDeadlineMs } = item;
+  const own = offer && offer.offerId === record.offerId ? offer : undefined;
+  const offered = own !== undefined && waitsFor(item, "pending-offer");
+  const kept = { workId, target, watermark, evaluation };
+  const waited = wait ? { wait } : {};
+  if (offered) return { ...kept, record: { ...waited, offerId: own.offerId } };
+  return {
+    ...kept,
+    record: waitsFor(item, "active-lease")
+      ? waited
+      : { ...waited, waiting: { status, reasons, nextDeadlineMs } },
+    ...(own ? { withdrawn: own.offerId } : {}),
+  };
+}

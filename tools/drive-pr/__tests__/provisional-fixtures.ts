@@ -37,10 +37,7 @@ export const SCRIPTS = join(
   import.meta.dir,
   "../../../packages/harness/src/skills/drive-pr",
 );
-export const RRC = join(
-  SCRIPTS,
-  "../../../../../plugin/skills/resolve-review-comments/scripts",
-);
+export const RRC = join(SCRIPTS, "../resolve-review-comments");
 
 const FAKE_GH = `#!/usr/bin/env bun
 const fs = require("node:fs");

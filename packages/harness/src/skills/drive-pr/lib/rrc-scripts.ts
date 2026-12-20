@@ -1,6 +1,7 @@
 /**
  * Layer-1 in-process runners for leaf thread/summary enumerators and thread
- * mutations (`resolve-review-comments` scripts + `summary-findings.ts`).
+ * mutations (what the `resolve-review-comments` scripts of those names run,
+ * from `shared/review-threads/`, + `summary-findings.ts`).
  * Kept separate from higher-level `drive-pr` entry scripts to keep the module
  * dependency graph strictly acyclic.
  */

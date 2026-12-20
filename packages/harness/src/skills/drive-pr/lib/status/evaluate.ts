@@ -115,7 +115,6 @@ export interface EvaluateContext {
   inheritedHead?: string;
   /** Absolute paths to the sibling scripts this decision spawns. */
   driveStateScript: string;
-  listThreadsScript: string;
   summaryScript: string;
   helperTimeoutSec: number;
   /** Whole seconds left of `--timeout` for a later evaluation; undefined: the first, bounded by per-call deadlines only. */
@@ -848,7 +847,6 @@ async function evaluateFresh(
   }
 
   const threads = await unresolvedThreads(
-    ctx.listThreadsScript,
     ctx.pr,
     ctx.botsOnly,
     ctx.helperTimeoutSec,

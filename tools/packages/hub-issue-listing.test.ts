@@ -1,0 +1,245 @@
+// Scope: the listing of a repository's open issues over real storage and the
+// governed reader: which issues it leads to a read of, and where it stops.
+import { expect, test } from "bun:test";
+import { createIssueLister } from "../../packages/hub/src/intake/index.ts";
+import { issueTarget } from "../../packages/hub/src/intake/targets.ts";
+import { FORGE, ISSUE_PARTITION, REPO_ID } from "./hub-intake-fixture.ts";
+import {
+  absentIssue,
+  hiddenRepository,
+  issueAnswer,
+  list as connection,
+  openIssuesAnswer,
+  openReads,
+  outage,
+  type Reads,
+  refused,
+} from "./hub-read-fixture.ts";
+
+const NAMESPACE = String(REPO_ID);
+const EARLY = "2026-12-16T10:00:00Z";
+const LATE = "2026-12-16T11:00:00Z";
+const target = (number: number) => issueTarget(NAMESPACE, String(number));
+
+/** A repository whose issues a test changes, as both queries answer them. */
+async function openListing(issues: Record<string, string>) {
+  const reads = await openReads({ capacity: 1_000 });
+  const labels: Record<string, readonly string[]> = {};
+  const state = { issues, labels, closed: new Set<string>() };
+  reads.answer("JigOpenIssues", () =>
+    openIssuesAnswer(state.issues, undefined, state.labels),
+  );
+  reads.answer("JigIssue", ({ variables }) => {
+    const number = String(variables.number);
+    return issueAnswer({
+      number: variables.number,
+      updatedAt: state.issues[number] ?? LATE,
+      state: state.closed.has(number) ? "CLOSED" : "OPEN",
+      labels: labelled(state.labels[number] ?? []),
+    });
+  });
+  const nowMs = () => reads.clock.wallMs();
+  const lister = createIssueLister({
+    forgeId: FORGE,
+    storage: reads.storage,
+    reader: reads.github,
+    refresher: reads.refresher,
+    nowMs,
+    onDefect: (defect) => reads.defects.push(defect),
+  });
+  return {
+    reads,
+    state,
+    /** List once and answer the issues that were read. */
+    async list(signal = new AbortController().signal) {
+      const before = reads.requests.length;
+      const result = await lister.list(NAMESPACE, signal);
+      const asked = reads.requests.slice(before);
+      return {
+        ...result,
+        pages: asked.filter(({ operation }) => operation === "JigOpenIssues")
+          .length,
+        issues: asked.flatMap(({ operation, variables }) =>
+          operation === "JigIssue" ? [variables.number] : [],
+        ),
+      };
+    },
+    [Symbol.dispose]: () => reads[Symbol.dispose](),
+  };
+}
+
+const labelled = (names: readonly string[]) =>
+  connection(names.map((name) => ({ name })));
+
+const stateOf = ({ storage }: Reads, number: number) =>
+  storage.sourceItem(ISSUE_PARTITION, target(number))?.state;
+
+test("an issue no delivery named is read once, and again only after a change", async () => {
+  using listing = await openListing({ 12: EARLY, 13: EARLY });
+  const { reads, state, list } = listing;
+  expect((await list()).issues).toEqual([12, 13]);
+  expect(stateOf(reads, 12)).toBe("open");
+  expect(await list()).toMatchObject({ read: 0, pages: 1 });
+
+  state.issues = { 13: LATE, 12: EARLY };
+  expect((await list()).issues).toEqual([13]);
+  // The work partition knows each read, so the issue can be offered.
+  const watermark = reads.storage.captureSourceTarget({
+    partition: ISSUE_PARTITION,
+    target: target(13),
+  }).watermark;
+  expect(watermark).toBe(2);
+  expect(reads.storage.nextSourceInvalidation(ISSUE_PARTITION)).toBe(undefined);
+});
+
+test("an issue that is no longer listed is read, if the listing is whole", async () => {
+  using listing = await openListing({ 12: EARLY, 13: EARLY });
+  const { reads, state, list } = listing;
+  await list();
+  state.issues = { 13: EARLY };
+  state.closed.add("12");
+  for (const [answer, why] of [
+    [outage, "the next page failed"],
+    [refused("invalid-reply"), "the next page was refused"],
+    [hiddenRepository, "the repository is hidden"],
+  ] as const) {
+    reads.answer("JigOpenIssues", ({ variables }) =>
+      variables.cursor === null
+        ? openIssuesAnswer({ 13: EARLY }, "page-2")
+        : answer,
+    );
+    expect((await list()).issues, why).toEqual([]);
+    if (answer === outage) await reads.recover();
+  }
+  expect(stateOf(reads, 12)).toBe("open");
+  reads.answer("JigOpenIssues", ({ variables }) =>
+    variables.cursor === null
+      ? openIssuesAnswer({ 13: EARLY }, "page-2")
+      : openIssuesAnswer({}),
+  );
+  expect(await list()).toMatchObject({ pages: 2, issues: [12] });
+  expect(stateOf(reads, 12)).toBe("closed");
+  expect((await list()).issues).toEqual([]);
+});
+
+test("a listing finds a reopened issue even at the last read's timestamp", async () => {
+  using listing = await openListing({ 12: EARLY });
+  const { reads, state, list } = listing;
+  await list();
+  state.issues = {};
+  state.closed.add("12");
+  await list();
+  expect(stateOf(reads, 12)).toBe("closed");
+
+  state.issues = { 12: LATE };
+  state.closed.delete("12");
+  expect((await list()).issues).toEqual([12]);
+  expect(stateOf(reads, 12)).toBe("open");
+});
+
+test("a listing stays within its pages and reads, and goes on where it stopped", async () => {
+  const numbers = Array.from({ length: 130 }, (_, at) => at + 1);
+  using listing = await openListing(
+    Object.fromEntries(numbers.map((number) => [number, EARLY])),
+  );
+  const { reads, state, list } = listing;
+  expect((await list()).issues).toEqual(numbers.slice(0, 100));
+  expect((await list()).issues).toEqual(numbers.slice(100));
+  // A source that never ends its pages is not asked for ever, and what it left
+  // out is not taken for closed.
+  reads.answer("JigOpenIssues", () => openIssuesAnswer({ 1: EARLY }, "more"));
+  expect(await list()).toMatchObject({ pages: 10, issues: [] });
+  expect(Object.keys(state.issues)).toHaveLength(130);
+});
+
+test("an issue that something else read during the pass is left alone", async () => {
+  using listing = await openListing({ 12: EARLY, 13: EARLY });
+  const { reads, list } = listing;
+  reads.answer("JigIssue", async ({ variables }) => {
+    if (variables.number === 12) {
+      reads.answer("JigIssue", () => issueAnswer({ number: 13 }));
+      await reads.refresher.refresh({
+        partition: ISSUE_PARTITION,
+        target: target(13),
+      });
+    }
+    return issueAnswer({ number: variables.number });
+  });
+  expect(await list()).toMatchObject({ read: 1, issues: [12, 13] });
+});
+
+test("a read that something else overtakes keeps none of its answer", async () => {
+  using listing = await openListing({ 12: EARLY });
+  const { reads, list } = listing;
+  const twelve = { partition: ISSUE_PARTITION, target: target(12) };
+  reads.answer("JigIssue", async () => {
+    reads.answer("JigIssue", () => issueAnswer({ title: "Newer" }));
+    await reads.refresher.refresh(twelve);
+    return issueAnswer({ title: "Older" });
+  });
+  expect(await list()).toMatchObject({ read: 0, issues: [12, 12] });
+  expect(reads.storage.sourceItem(ISSUE_PARTITION, target(12))?.title).toBe(
+    "Newer",
+  );
+  expect(reads.storage.captureSourceTarget(twelve).watermark).toBe(1);
+});
+
+test("a label that changed within the second of the last read is found", async () => {
+  using listing = await openListing({ 12: EARLY, 13: EARLY });
+  const { reads, state, list } = listing;
+  await list();
+  state.labels[12] = ["jig:hold"];
+  expect((await list()).issues).toEqual([12]);
+  expect((await list()).issues).toEqual([]);
+  // Nothing may rest on an issue with more labels than one answer holds, so it
+  // is read once to say so.
+  const more = { ...labelled(["more"]), pageInfo: { hasNextPage: true } };
+  reads.answer("JigOpenIssues", () =>
+    openIssuesAnswer({ 12: EARLY, 13: EARLY }, undefined, {}, more),
+  );
+  reads.answer("JigIssue", ({ variables }) =>
+    issueAnswer({ number: variables.number, updatedAt: EARLY, labels: more }),
+  );
+  expect((await list()).issues).toEqual([12, 13]);
+  expect((await list()).issues).toEqual([]);
+  expect(
+    reads.storage.sourceItem(ISSUE_PARTITION, target(12))?.families.issueLabels
+      ?.coverage,
+  ).toBe("unknown");
+});
+
+test("a listing says nothing about an issue that was read while it was made", async () => {
+  using listing = await openListing({ 12: EARLY });
+  const { reads, state, list } = listing;
+  await list();
+  const before = openIssuesAnswer(state.issues);
+  reads.answer("JigOpenIssues", async () => {
+    // An issue changes and another one opens once the source has answered.
+    state.labels[12] = ["ready"];
+    for (const number of [12, 14])
+      await reads.refresher.refresh({
+        partition: ISSUE_PARTITION,
+        target: target(number),
+      });
+    return before;
+  });
+  expect(await list()).toMatchObject({ read: 0, issues: [12, 14] });
+  expect(stateOf(reads, 14)).toBe("open");
+});
+
+test("a spent quota ends the pass, and a held issue waits", async () => {
+  using listing = await openListing({ 12: EARLY, 13: EARLY });
+  const { reads, list } = listing;
+  reads.answer("JigIssue", () => refused("quota-wait"));
+  const spent = await list();
+  expect(spent.issues).toEqual([12]);
+  expect(spent.holdUntilAtMs).toBeGreaterThan(reads.clock.wallMs());
+  // The hold of 12 lasts, so only 13 is asked for.
+  reads.answer("JigIssue", () => absentIssue);
+  expect((await list()).issues).toEqual([13]);
+
+  const stop = new AbortController();
+  stop.abort();
+  expect((await list(stop.signal)).issues).toEqual([]);
+  expect(reads.defects).toEqual([]);
+});

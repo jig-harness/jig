@@ -341,7 +341,7 @@ export function gitCleanEnv(): Record<string, string> {
     // #999 — measured: every `finish-round.ts` test in this file
     // fails when the suite is run from inside a live drive-pr pass, passing
     // only when launched from a plain shell. Same fix as
-    // `resolve-review-comments/__tests__/scripts.test.ts`'s `gitCleanEnv()`.
+    // `tools/packages/harness/resolve-review-comments/scripts.test.ts`'s `gitCleanEnv()`.
     // Every test that wants one of these sets it EXPLICITLY in its
     // own `env` afterward, which still wins.
     //

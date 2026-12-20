@@ -334,7 +334,7 @@ describe("a pull request named by its address", () => {
     expect(first.ok && second.ok).toBe(true);
     expect(Bun.deepEquals(first, second)).toBe(false);
     expect(first.ok && first.value[0]?.heads).toEqual([
-      "3>github.com/acme/app",
+      { pull: 3, repository: "github.com/acme/app" },
     ]);
   });
 

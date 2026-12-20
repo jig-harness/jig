@@ -200,7 +200,7 @@ describe("no raw `gh` spawn escapes the deadline wrapper", () => {
       label: "resolve-review-comments",
       dir: join(
         import.meta.dir,
-        "../../../plugin/skills/resolve-review-comments/scripts",
+        "../../../packages/harness/src/skills/resolve-review-comments",
       ),
       // The spawn-print-exit helper for the straight-line scripts is
       // `review-threads/gh.ts` below; the polling scripts use the shared
@@ -297,7 +297,7 @@ describe("no raw `gh` spawn escapes the deadline wrapper", () => {
   // implementation, one sweep, one claim. (The measured behaviours — group
   // kills, stdin preservation, trap restoration, the alarm() range — are
   // carried by the shared proc.ts and pinned by its own suite.)
-  it("leaves no shell script under resolve-review-comments/scripts/", () => {
+  it("leaves no shell script among the resolve-review-comments scripts", () => {
     const rrc = ROOTS.find((r) => r.label === "resolve-review-comments");
     if (rrc === undefined)
       throw new Error("resolve-review-comments root missing");

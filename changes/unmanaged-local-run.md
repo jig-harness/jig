@@ -20,5 +20,5 @@ release: patch
   Codex skill runs are refused until a run can be held to the installed
   plugin
   ([how it works](../packages/README.md#without-a-hub)). No release of the
-  harness is published yet and no skill starts it, so Jig runs as before.
+  harness is published yet.
   **Consumer action:** none.

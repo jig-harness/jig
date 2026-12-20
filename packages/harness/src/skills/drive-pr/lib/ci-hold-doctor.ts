@@ -1,5 +1,5 @@
 /** Read-only evidence gathering for a recorded CI hold. */
-import { driveScript, skillScript } from "./scripts.ts";
+import { driveScript } from "./scripts.ts";
 import { realpathSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
@@ -338,10 +338,6 @@ async function readReview(e: CiHoldEvidence, head: string): Promise<void> {
       headSync: true,
       localHead: head,
       driveStateScript: driveScript("drive-state"),
-      listThreadsScript: skillScript(
-        "resolve-review-comments",
-        "list-unresolved-threads",
-      ),
       summaryScript: driveScript("summary-findings"),
       helperTimeoutSec: 30,
     },

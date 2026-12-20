@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { join } from "node:path";
 import { fixtureStateTree } from "./scoped-state-dir.ts";
-import { SCRIPTS, gitCleanEnv, useDrivePrSuite } from "./drive-pr-harness.ts";
+import { gitCleanEnv, useDrivePrSuite } from "./drive-pr-harness.ts";
 import { createStateDurabilityFixtures } from "./drive-pr-state-durability-fixtures.ts";
 
 useDrivePrSuite();
@@ -35,8 +35,8 @@ describe("accepted hold decline-ladder evidence", () => {
       [
         process.execPath,
         join(
-          SCRIPTS,
-          "../../../../../plugin/skills/resolve-review-comments/scripts/triage-ladder.ts",
+          import.meta.dir,
+          "../../../packages/harness/src/skills/resolve-review-comments/triage-ladder.ts",
         ),
         "--pr",
         "999",

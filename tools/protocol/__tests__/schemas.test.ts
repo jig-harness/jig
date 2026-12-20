@@ -63,11 +63,11 @@ import {
   markerOf,
 } from "../../../plugin/shared/tracker/github/attachments.ts";
 import { eventText, newId } from "../../../plugin/shared/reflection/events.ts";
-import { sampleFinding } from "../../../plugin/skills/reflect/scripts/store-contract.ts";
+import { sampleFinding } from "../../../packages/harness/src/skills/reflect/store-contract.ts";
 import {
   commentsFor,
   recordsIn,
-} from "../../../plugin/skills/reflect/scripts/lib/github/model.ts";
+} from "../../../packages/harness/src/skills/reflect/lib/github/model.ts";
 import {
   checkParkedDecision,
   isParkedDecision,

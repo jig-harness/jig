@@ -13,7 +13,7 @@ const root = join(import.meta.dir, "..");
 const config = join(root, ".config", "review-triage.yaml");
 const script = join(
   root,
-  "plugin/skills/resolve-review-comments/scripts/triage-ladder.ts",
+  "packages/harness/src/skills/resolve-review-comments/triage-ladder.ts",
 );
 
 interface Verdict {

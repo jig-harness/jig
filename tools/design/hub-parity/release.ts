@@ -346,6 +346,7 @@ function commandWorkflow(
   };
 }
 
+/** What a person meets of one skill: its command, its arguments and its description. */
 export function observeSkill(
   plugin: string,
   name: string,

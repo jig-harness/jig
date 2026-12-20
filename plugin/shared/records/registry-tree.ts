@@ -32,7 +32,7 @@ export const TREE: RecordKind[] = [
   {
     name: "intent-chain",
     medium: "tree",
-    owner: "skills/do-item/scripts/intent-chain.ts",
+    owner: "harness:skills/do-item/intent-chain.ts",
     at: ".context/intent-chain/<stem>.md, pickups/<hash>.json, pr.<PR>.md",
     markers: ["refocus-arm"],
     version: 0,
@@ -114,7 +114,7 @@ export const TREE: RecordKind[] = [
   plain(
     "tree",
     "conflict-events",
-    "skills/resolve-conflicts/scripts/lib/events.ts",
+    "harness:skills/resolve-conflicts/lib/events.ts",
     "<git common dir>/jig/conflict-events.jsonl",
     0,
     "One event per conflicted path a merge, rebase or cherry-pick resolved, shared by every worktree of the clone, from which the history of where merges conflicted is reported.",

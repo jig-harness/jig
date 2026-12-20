@@ -449,7 +449,7 @@ describe("importing base-sync.ts does not run main()", () => {
   // of probe vacuous. A spawned subprocess is required because `spawnSync`
   // blocks until every pending promise the child created (main()'s included,
   // since it is never unref'd) has settled — the same "spawns no gh" pattern
-  // resolve-review-comments/__tests__/scripts.test.ts uses for its own script
+  // tools/packages/harness/resolve-review-comments/scripts.test.ts uses for its own script
   // family.
   it("spawns no gh and prints nothing to stderr", () => {
     const probeDir = mkdtempSync(join(tmpdir(), "base-sync-import-"));

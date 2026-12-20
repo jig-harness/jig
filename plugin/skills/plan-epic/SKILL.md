@@ -28,7 +28,9 @@ the plan without anyone noticing.
 containing this `SKILL.md`. Claude Code fills it in. In any other harness,
 replace it with that path yourself before running a command: a shell would
 expand the unset variable to an empty string. Sibling skills are reached the
-same way, e.g. `${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts`.
+same way. `do-item tracker` names a script of the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness),
+which the plugin's launcher runs as the commands below do.
 
 Run every command from the root of the repository the epic belongs to; the
 scripts find the repository, its tracker and its configuration from the working
@@ -65,7 +67,7 @@ Nothing is configured per run; every value is read from the repository's
 | Setting | Meaning |
 | --- | --- |
 | `issue_tracker.*` | Which tracker, its team or repository, its states and labels |
-| `issue_tracker.labels.epic`, `.hitl`, `.manual_ops` | The epic label, the human-in-the-loop flag (its `<hitl>:<stakeholder>` facets count too) and the manual-operations flag: `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" labels` prints them |
+| `issue_tracker.labels.epic`, `.hitl`, `.manual_ops` | The epic label, the human-in-the-loop flag (its `<hitl>:<stakeholder>` facets count too) and the manual-operations flag: `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker labels` prints them |
 | `do_item.execution_plan_block` | The block's name, `execution-plan-v1` by default |
 | `plan_epic.ops_check_command` | The optional ops check ([below](#the-ops-check)) |
 | `plan_epic.max_plan_age_days` | Days after which `lint` calls a plan old; 30 by default |
@@ -147,8 +149,8 @@ blocker; this skill does, so continue through steps 2 to 5 in that case
 ### 2. Read before you judge
 
 For the epic and **every open child**, read the description and the comments
-(`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/get_issue.ts" "<KEY>"` and
-`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/list_comments.ts" "<KEY>"`): scope
+(`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item get_issue "<KEY>"` and
+`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item list_comments "<KEY>"`): scope
 often moved into a comment. Read each outside-epic blocker the lint names too.
 A title and labels are not enough to call anything a duplicate or obsolete,
 or to find a dependency or an overlap.

@@ -29,9 +29,9 @@
     "plugin/shared/outcome.ts",
     "plugin/shared/yaml.ts",
     "plugin/shared/vendor/js-yaml.mjs",
+    "plugin/.claude-plugin/**",
     "plugin/shared/**",
-    "plugin/skills/resolve-conflicts/scripts/**",
-    "plugin/skills/resolve-review-comments/scripts/**"
+    "plugin/skills/adr/scripts/**"
   ],
   "globalEnv": ["JIG_PACKAGES_PLATFORM"],
   "tasks": {

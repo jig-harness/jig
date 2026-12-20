@@ -183,7 +183,7 @@ For M12's merge-conflict evidence where work runs in parallel, run the
 sibling skill's read-only replay once from the target repository:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file <scratch>/merge-conflicts.json -- bun "${CLAUDE_SKILL_DIR}/../resolve-conflicts/scripts/history.ts" --days 30 --json
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file <scratch>/merge-conflicts.json -- bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts history --days 30 --json
 ```
 
 Give survey 3 this report with the draft. Keep the window, recurrence
@@ -461,7 +461,7 @@ or a request that asks for the changes in the same session as the audit:
    render the sheet again, with the prior step 4 saved. A change that adds, renames or removes a criterion updates those
    criteria's entries in the record too, scored against the audited commit.
 4. Create a branch and plan each pull request with `do-item`'s policy:
-   `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/pr-plan.ts" open` (and
+   `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item pr-plan open` (and
    `branch` first when the change belongs to a tracker item). Follow what it
    prints: base, draft or Ready, labels, title convention, template. Its
    size leaves the audit record out, and says so.

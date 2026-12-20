@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -105,6 +106,21 @@ const normalise = (text: string, root: string): string =>
 test("every entry of the table loads", async () => {
   for (const [name, load] of Object.entries(DRIVE_PR))
     expect([name, typeof (await load())]).toEqual([name, "function"]);
+});
+
+test("the drive-pr skill starts the launcher from its skill directory", () => {
+  const skill = readFileSync(
+    join(ROOT, "plugin/skills/drive-pr/SKILL.md"),
+    "utf8",
+  );
+  const launchers = Array.from(
+    skill.matchAll(/"([^"\n]+\/standalone-harness\.ts)"/g),
+  );
+  expect(launchers.length).toBeGreaterThan(0);
+  for (const [, path] of launchers)
+    expect(path).toBe(
+      "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts",
+    );
 });
 
 test("the plugin holds no script of drive-pr", () => {

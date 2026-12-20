@@ -65,7 +65,7 @@ issue's scope, (2) file the siblings as separate `pattern:<slug>` issues via
 latent debt. Never silently fix one instance when the scout shows many: the
 next agent re-fixes the same class. When the scout finds a class and
 reflection is on
-(`bun "<skill-dir>/../reflect/scripts/reflect.ts" status`), also run
+(`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill reflect reflect status`), also run
 [`/jig:reflect`](../../reflect/SKILL.md) for what let the class spread (a
 missing gate, lint or instruction), so its recurrence reaches the review. Skip
 the pre-scout, and say so, when the issue is clearly isolated or already
@@ -80,7 +80,7 @@ may catch it too, but pre-flighting saves a round trip.
 
 ## Agent, scouts, guidance, gates, and route derivation
 
-`determine_agent.ts` reads the issue JSON from Step 1 (a path, or `-` for
+`do-item determine_agent` reads the issue JSON from Step 1 (a path, or `-` for
 stdin) and the consumer's routing from the overlay:
 
 - `do_item.agents.default` — the agent when nothing else matches
@@ -126,7 +126,7 @@ keywords, path globs, first or every match) is the
 Step 2 returned `reuse`, run the scouts it names once item 2 has started the
 issue as subagents using the scout role.
 
-**Deriving the route (`determine_route.ts`).** It prints
+**Deriving the route (`do-item determine_route`).** It prints
 `{ agent, type, tier, effort, model, runtime_model, runtime_effort, runtime, declared, fields, reasons }`:
 the agent as above, the type's row of `routing.types` raised one step each by
 a flag label, an area's mandatory review, a size too large to batch and the
@@ -146,7 +146,7 @@ passes `runtime_model` as the subagent's model and `runtime_effort` as its
 effort, field by field where the harness's subagent tool takes it, and the fix
 loop after the review delegates with the same values; a field the tool does
 not take is not forwarded, and the status message says so.
-`determine_route.ts` accepts provider model identifiers in shared routing for
+`do-item determine_route` accepts provider model identifiers in shared routing for
 compatible CLI launches. Before forwarding to a delegated runtime that accepts
 family aliases only, first resolve the delegated agent's effective definition,
 then validate the model it will actually receive. A pinned definition keeps
@@ -202,7 +202,9 @@ in the JSON, its reason on stderr: that command runs inside `claim`, before
 the lock, so nothing here calls it); or, with `do_item.claim_marker`, another
 claim's marker is earlier, or this claim's own could not be posted and read
 back (`"why": "marker"`). Exit `4` is a stand-down: the claim was written, and
-reading the issue back showed another claim landed first. On `3` or `4`, stop
+reading the issue back showed another claim landed first. (The launcher's own
+`4`, with `jig: version-incompatible: …` and no JSON, means no claim was
+tried.) On `3` or `4`, stop
 the pickup and report the reason it printed; never start the item beside
 another session. A stand-down with `"recovery": "unresolved"` leaves the
 item's current state untouched, which a person may have changed during
@@ -233,7 +235,7 @@ source, so apostrophes, quotes, `$()` and leading `--` pass as literal data in
 both Bash and PowerShell), then claiming again:
 
 ```bash
-bun "<skill-dir>/scripts/tracker.ts" claim "<KEY>" --override-blockers-file "<reason-file>"
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker claim "<KEY>" --override-blockers-file "<reason-file>"
 ```
 
 For a short plain-text reason passed directly on the command line,
@@ -279,7 +281,7 @@ only the blocker's key. Neither failure undoes the claim. Report
 write `<file>` with a `## Blocker override` heading, the person, the reason,
 each blocker (key alone unless `sharedVisibility` is `true`), the consequence,
 and the exact `override.comment.marker` line from the JSON, then run
-`bun "<skill-dir>/scripts/tracker.ts" comment "<KEY>" --body-file <file>`.
+`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item tracker comment "<KEY>" --body-file <file>`.
 That command checks existing trusted comments for the attempt id before
 posting, skips posting if it already landed, and exits `1` with
 `"status": "indeterminate"` when comments cannot be read or the write cannot
@@ -295,11 +297,11 @@ time, as [dispatched-passes.md](dispatched-passes.md) says for a pass.
 ## Delegation, installed dependencies, and footprint
 
 Use the harness's subagent tool (Claude Code: the Task tool with
-`subagent_type` set to the `primary_agent` that `determine_agent.ts` printed;
+`subagent_type` set to the `primary_agent` that `do-item determine_agent` printed;
 elsewhere, its own subagent tool briefed with that agent's definition (Codex:
 `spawn_agent`, then `wait_agent` and `send_message` where exposed), or this
 session, following the same prompt, where there is none). First create the
-working branch named by `bun "<skill-dir>/scripts/pr-plan.ts" branch`, from the base it prints (the
+working branch named by `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item pr-plan branch`, from the base it prints (the
 integration branch, or the release line a base rule names), or from the
 predecessor's branch when this change builds on an unmerged pull request and
 `pull_requests.stacking` allows it. When the item already has an open pull
@@ -335,7 +337,7 @@ Once the item is claimed and you have read the code the change concerns, write
 down the paths the change will touch: the files, and a directory (ending in
 `/`) where the files within it cannot be named yet. Write them, one per line,
 to `.context/scratch/footprint-paths.txt` with the file-writing tool, and
-record them on the item with `bun "<skill-dir>/scripts/write-footprint.ts" "<KEY>" --source pickup --paths .context/scratch/footprint-paths.txt`.
+record them on the item with `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item write-footprint "<KEY>" --source pickup --paths .context/scratch/footprint-paths.txt`.
 The record carries the paths, the catalog areas their files match directly,
 the base commit (`<remote>/<base>` by default; pass `--base <remote>/<branch>`
 for a stacked change's predecessor) and this session, as input for planned
@@ -365,7 +367,7 @@ command that needs shell syntax. Report each command's source key and
 resulting evidence record reference, or why it was skipped. Keep those
 references for the pull request's acceptance evidence.
 
-**Implementation guidance — when `determine_agent.ts` printed any.** Put it in
+**Implementation guidance — when `do-item determine_agent` printed any.** Put it in
 the delegation prompt under this fixed heading, `skills` first, then each note
 with where it came from, then each `by_path` entry with its paths:
 
@@ -380,7 +382,7 @@ with where it came from, then each `by_path` entry with its paths:
 Leave out a part that is empty, and the heading when all are. Guidance adds to
 the review gates below and never replaces one.
 
-**Review gates — MANDATORY when declared.** `determine_agent.ts` printed the
+**Review gates — MANDATORY when declared.** `do-item determine_agent` printed the
 overlay's `do_item.gates` that apply under `gates`: every gate in `applied`,
 and each gate in `by_path` whose `paths` the change will plausibly touch. For
 every applicable gate, end the delegation prompt with this directive, verbatim
@@ -417,7 +419,7 @@ someone's mind; this step turns it into orchestration.
 
 Applies to Step 4a and 4b. Read the issue's flag labels before delegating. If
 it has a parent, also read the parent's current description, for direct pickup
-and Step 4b selection alike, and run `select_execution_issue.ts` on it (see
+and Step 4b selection alike, and run `do-item select_execution_issue` on it (see
 [epics-and-subissues.md](epics-and-subissues.md)): its `gates` output may name
 this issue as a human gate with a reason. Treat that as a human checkpoint
 with the same stop-and-clearance rule as `hitl`. If the parent cannot be read,

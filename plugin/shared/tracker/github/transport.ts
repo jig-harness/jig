@@ -309,10 +309,16 @@ export function requestRepository(
   return named.length === 1 ? (named[0] ?? home) : home;
 }
 
+/** What one GraphQL request sends. */
+interface Payload {
+  readonly query: string;
+  readonly variables: Record<string, unknown>;
+}
+
 /** One `gh api graphql` run's answer, its body read with the status and headers `--include` prints. */
 async function ghOnce(
   runner: typeof ghCall,
-  payload: { query: string; variables: Record<string, unknown> },
+  payload: Payload,
   repository: string | null,
   bound: AbortSignal,
   signal: AbortSignal | undefined,
@@ -551,20 +557,23 @@ function receivedCutAnswer(
   return cutAnswer(named?.failure ?? status, bound);
 }
 
-/** The refusal of a request that writes where nothing proves the target unmanaged, or `null` to send it. */
-async function unproven(payload: {
-  query: string;
-  variables: Record<string, unknown>;
-}): Promise<Posted | null> {
+/** `send`'s answer, or the refusal of a document that writes where that may not be done; then nothing is sent. */
+async function ifProven(
+  payload: Payload,
+  signal: AbortSignal,
+  send: () => Promise<Posted>,
+): Promise<Posted> {
   const publishes = graphqlPublication(payload.query, payload.variables, {
     system: "github",
     act: "GitHub GraphQL",
     repositories: [],
   });
-  if (publishes === null) return null;
-  const refusal = await publicationRefusal(publishes);
+  const refusal =
+    publishes === null
+      ? null
+      : await publicationRefusal({ ...publishes, signal });
   return refusal === null
-    ? null
+    ? send()
     : {
         answer: new GitHubApiError(refusal.reason, { code: "unauthorized" }),
         headers: null,
@@ -577,7 +586,7 @@ async function postOnce(
   fetchImpl: typeof fetch,
   url: string,
   token: string,
-  payload: { query: string; variables: Record<string, unknown> },
+  payload: Payload,
   bound: AbortSignal,
   observation: Attempt,
 ): Promise<Posted> {
@@ -654,11 +663,6 @@ async function postOnce(
   return { answer, headers: res.headers, text };
 }
 
-/** `postOnce`, for a request that may be sent. */
-const provenPost = async (
-  ...request: Parameters<typeof postOnce>
-): Promise<Posted> => (await unproven(request[3])) ?? postOnce(...request);
-
 /**
  * One HTTPS request under the credential's budget record (`governance`):
  * paced and admitted before it is sent, its answer recorded after. A request
@@ -721,13 +725,15 @@ export function httpTransport(
             governedPost(
               governance,
               () =>
-                provenPost(
-                  fetchImpl,
-                  url,
-                  token,
-                  { query, variables },
-                  bound,
-                  observation,
+                ifProven({ query, variables }, bound, () =>
+                  postOnce(
+                    fetchImpl,
+                    url,
+                    token,
+                    { query, variables },
+                    bound,
+                    observation,
+                  ),
                 ),
               bound,
               deadlineAt,

@@ -34,7 +34,7 @@ useDrivePrSuite();
 
 const CURRENT_ROUND = join(
   import.meta.dir,
-  "../../../plugin/skills/resolve-review-comments/scripts/current-round.ts",
+  "../../../packages/harness/src/skills/resolve-review-comments/current-round.ts",
 );
 
 const WORK = { threads: [{ id: "PRRT_a", path: "a.ts", bot: true }] };

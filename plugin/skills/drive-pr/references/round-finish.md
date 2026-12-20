@@ -137,7 +137,7 @@ The guard (`checkUntriagedThreads` in `finish-round.ts`) refuses only when
   converges. The refusal's own message distinguishes the two cases and names
   the correct remedy for each: a genuinely never-triaged thread names plain
   `triage-thread.ts`; a stale one names the documented supersession path
-  instead — post a fresh reply via `bun "<skill-dir>/../resolve-review-comments/scripts/reply-to-thread.ts"` directly (which
+  instead — post a fresh reply via `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments reply-to-thread` directly (which
   becomes the new latest comment), then `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread` to complete the
   disposition (it will find that fresh reply, not the stale one, since it
   scans from the latest comment backward).
@@ -181,7 +181,7 @@ The guard (`checkUntriagedThreads` in `finish-round.ts`) refuses only when
   fetches or reconciles the thread). Its self-reconciliation
   will find the already-posted reply and win over whatever this
   invocation's own body said, completing whichever half — a hold, or a
-  resolve — never happened. Posting via `bun "<skill-dir>/../resolve-review-comments/scripts/reply-to-thread.ts"` again here
+  resolve — never happened. Posting via `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments reply-to-thread` again here
   would double-post.
 
   **A current hold's own url matching is also not enough by itself**: GitHub preserves a comment's permalink when it is

@@ -208,14 +208,20 @@ describe.skipIf(
     const bin = join(scratch, `loop-${made++}`);
     const log = join(bin, "sent");
     mkdirSync(bin);
-    for (const name of ["gh", "git"])
-      writeFakeProgram(
-        join(bin, name),
-        `#!/usr/bin/env bash
+    writeFakeProgram(
+      join(bin, "gh"),
+      `#!/usr/bin/env bash
 if [ "$1 $2" = "repo view" ]; then echo acme/app; exit 0; fi
-printf '%s\\n' "${name} $1" >> '${log}'
+printf '%s\\n' "gh $1" >> '${log}'
 `,
-      );
+    );
+    writeFakeProgram(
+      join(bin, "git"),
+      `#!/usr/bin/env bash
+if [ "$1" = push ]; then printf '%s\\n' "git push" >> '${log}'; exit 0; fi
+exec '${GIT}' "$@"
+`,
+    );
     const repo = makeScratchRepo(`loop-repo-${made++}`);
     expectSpawnExit(
       Bun.spawnSync(

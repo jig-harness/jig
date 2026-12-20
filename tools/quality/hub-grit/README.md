@@ -22,7 +22,7 @@ counts and a `good.ts` that must report none
 | `hub-field-case` | the members, written out or shorthand, of the first argument of `Type.Object({ … })` (its options are data), and any property whose value is a TypeBox builder call | lower camel case, acronyms as words (`workId`, `runUrl`) |
 | `hub-message-kind` | the string literal passed to `RequestEnvelope` or `ReplyEnvelope`, the builders the protocol blueprint states a kind through | lowercase words separated by dots (`pr.changed`); a segment after the first may join words with a hyphen (`repo.default-branch-moved`), as the frozen kinds do |
 | `hub-error-code` | a string literal (or `Type.Literal`) that is a `code` property's value, and a `Type.Literal` inside a declaration named `…ErrorCode` | lowercase words joined by hyphens (`rate-limited`) |
-| `hub-cli-flag` | a string literal that opens with `--` and a letter, unless it is a message that starts with a well-formed flag and goes on with a space or punctuation | lowercase words joined by hyphens (`--expected-revision`) |
+| `hub-cli-flag` | a string literal that opens with `--` and a letter, with no space before its end or its `=` | lowercase words joined by hyphens (`--expected-revision`) |
 
 They read `packages/*/src/`, outside tests. A flag that belongs to another
 tool (a program the package launches) is not a Jig flag: suppress it with a

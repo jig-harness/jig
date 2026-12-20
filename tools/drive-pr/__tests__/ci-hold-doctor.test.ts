@@ -1,4 +1,4 @@
-import { resolve, join } from "node:path";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { cloneKey } from "../../../packages/harness/src/skills/drive-pr/lib/state/clone-key.ts";
@@ -280,18 +280,8 @@ describe("CI hold doctor evidence gathering", () => {
     const { state } = arrange();
     const evaluate = watch(status, "evaluate").mockImplementation(
       async (ctx, report) => {
-        for (const path of [
-          ctx.driveStateScript,
-          ctx.listThreadsScript,
-          ctx.summaryScript,
-        ])
+        for (const path of [ctx.driveStateScript, ctx.summaryScript])
           expect(existsSync(path)).toBe(true);
-        expect(ctx.listThreadsScript).toBe(
-          resolve(
-            import.meta.dir,
-            "../../../plugin/skills/resolve-review-comments/scripts/list-unresolved-threads.ts",
-          ),
-        );
         Object.assign(report, { state: "CONVERGED", apiHead: head });
         return 3;
       },

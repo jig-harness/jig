@@ -1,7 +1,7 @@
-/** Verify that a drive's default SQLite state stays inside the scratch home the plugin tests give their subprocesses. */
+/** Verify artifact subprocesses keep their default SQLite state inside their scratch home. */
 import { expect } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { spawnSync } from "../../plugin/shared/guarded-git-spawn.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 
@@ -21,16 +21,12 @@ export function checkArtifactStateIsolation(
     "drive-pr",
     "state.sqlite",
   );
-  const state = resolve(
-    import.meta.dirname,
-    "../../packages/harness/src/skills/drive-pr/lib/state",
-  );
   const script = join(scratch, "artifact-state.ts");
   writeFileSync(
     script,
     `import { join } from 'node:path';
-    import { stateRoot } from ${JSON.stringify(join(state, "store.ts"))};
-    import { dbPathFor, driveDb } from ${JSON.stringify(join(state, "db.ts"))};
+    import { stateRoot } from './packages/harness/src/skills/drive-pr/lib/state/store.ts';
+    import { dbPathFor, driveDb } from './packages/harness/src/skills/drive-pr/lib/state/db.ts';
     const expected = ${JSON.stringify(path)};
     const clone = join(stateRoot(), 'artifact-clone');
     if (dbPathFor(clone) !== expected) { console.error('artifact default state escaped the scratch home'); process.exit(9); }

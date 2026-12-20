@@ -26,7 +26,7 @@ describes the complete installations.
 | `harness` | The [standalone harness](#the-standalone-harness), the real program. | `harness-v` |
 | `hub` | The hub server. | `hub-v` |
 | `app` | The dashboard the hub serves. | `hub-v` |
-| `dispatcher` | The dispatcher on each execution host. It [joins and leaves a hub](hub/README.md#enroll-a-host) and has the [publisher](hub/README.md#publish-what-an-attempt-made) that makes an attempt's patch a draft pull request; its routing is still a stand-in. | `hub-v` |
+| `dispatcher` | The dispatcher on each execution host. It [joins and leaves a hub](hub/README.md#enroll-a-host), contains the [host loop](hub/README.md#run-work-on-a-host) and the [publisher](hub/README.md#publish-what-an-attempt-made) that turns an attempt's patch into a draft pull request. Managed runs require the joined installation. | `hub-v` |
 | `front` | The [trusted front](front/README.md) that lets a person on a Tailscale network open the dashboard. | `hub-v` |
 | `integration` | The [private reporting poller](#private-reporting). | `hub-v` |
 
@@ -65,8 +65,8 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   for the installed binding checks. The install test copies the artifact to a fresh
   directory outside the checkout and runs it with no inherited environment and
   with the network, name lookups, shells, workers and child processes denied.
-  The harness is the one package whose bundle may import `node:child_process`
-  at all, because it starts the agent tools
+  Only two bundles may import `node:child_process` at all: the harness starts
+  the agent tools, and the dispatcher starts the harness
   ([how the check allows it](../tools/packages/README.md#the-install-test)).
 - Relay sends a person's answer or assignment from the browser straight to
   GitHub ([ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)).
@@ -100,15 +100,15 @@ dispatcher it carries out one *work order*: it checks the order, its checkout
 and its evidence, starts the agent tool, checks what the tool left and returns
 a proposal. A work order publishes nothing itself and reads no network. For a
 person it runs a skill on [work no hub manages](#without-a-hub), with the
-person's own credentials. Only `jig hub` talks to a hub. No release of it is
-published yet. The skills start their scripts through it: every script of
-`drive-pr` lives here, in `harness/src/skills/drive-pr/`.
+person's own credentials. It also holds the [scripts](#the-skills-scripts) of
+the skills that have moved into it. Only `jig hub` talks to a hub. No release
+of it is published yet.
 
 | Command | What it does |
 | --- | --- |
 | `jig run <workflow> [arguments...]` | Runs a skill in the current checkout, once the work is proven [unmanaged](#without-a-hub). |
 | `jig run --request` | The same for another skill: one JSON request on standard input, one JSON answer on standard output. |
-| `jig skill [--cwd <directory>] <skill> <script> [arguments...]` | Runs one script of a skill in the current checkout, or in the directory given. Before it publishes anything, the repository is proven [unmanaged](#without-a-hub) again. |
+| `jig skill [--cwd <directory>] <skill> <script> [arguments...]` | One [script of a skill](#the-skills-scripts), as the skill's text asks for it. |
 | `jig stdio` | One session of the worker protocol on standard input and output. |
 | `jig install ...` | Installs a release after checking its signature. |
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
@@ -131,7 +131,8 @@ and refuses them. Hidden `jig gc status` and
 code and its [README](harness/src/gc/README.md) live in `harness/src/gc/`,
 the budget report in `harness/src/budget/`.
 
-Every other command ends with one of these codes, and says why on standard error as
+`jig skill` also keeps its scripts' own exit codes, which each skill's text
+gives. Every other command ends with one of these codes, and says why on standard error as
 `jig: <code>: <reason>`:
 
 | Code | Meaning |
@@ -207,7 +208,8 @@ One session carries one order:
    verified. A stale, foreign or changed checkout launches nothing; a tool or
    plugin that changed since the handshake also refuses the order, and ends
    the session with exit code 4. The worktree holds no file the commit does
-   not name, except [installed dependencies](#installed-dependencies). The
+   not name, except [installed dependencies](#installed-dependencies), and
+   shares no file of it with another place by a hard link. The
    check does not lock the checkout: the dispatcher keeps every other writer
    out of a worktree it hands over. The snapshot must be read-only and have
    the order's digest, revision, generation and commits.
@@ -216,8 +218,9 @@ One session carries one order:
    plugin's directory as the only place to read the procedure from. It runs
    without the settings, rules and MCP (Model Context Protocol) servers of
    the person and of the checkout. Its output never reaches the session.
-   Managed Claude Code orders are refused until the real CLI's settings and
-   hook boundary is verified; managed write orders run on Codex. An opt-in
+   Managed Claude Code runs on Linux in [an isolation the harness builds and
+   checks](#the-agents-isolation). Managed Codex orders are refused until
+   Codex has the same proof. An opt-in
    native Antigravity CLI tool (`antigravity`, invoking `agy -p` `>= 1.5.30`
    inside `--sandbox` with an ephemeral least-privilege read-only `--settings`
    file, isolated `0700` user profile and verified native login) is disabled by
@@ -260,8 +263,8 @@ find depends on the system:
 A dispatcher that must rule out every such process, on any system, runs the
 harness in a container or another boundary it can end as a whole.
 
-When the harness is killed by force (`SIGKILL`), it ends nothing: the
-dispatcher owns that case too. The harness itself exits even when a process
+When the harness is killed by force (`SIGKILL`), it ends nothing but an
+[isolated agent](#the-agents-isolation): the dispatcher owns that case too. The harness itself exits even when a process
 it could not end still holds the agent's output.
 
 Two variables are internal to the harness and nobody else's to set:
@@ -269,18 +272,80 @@ Two variables are internal to the harness and nobody else's to set:
 harness started inside a managed worker to take no order, start no local run
 and install nothing.
 
-The agent's environment is a short list of names: the paths and locale a
-program needs, a proxy, and the model account's own variables. Tokens for a
-forge or a tracker, an SSH agent and variables that load code are not on it,
-and git and gh are pointed away from the person's configuration. Git may use
-no transport but local files (`GIT_ALLOW_PROTOCOL=file`), so an ordinary
-command in the agent does not carry a push through a key file in the home
-folder. That variable is inherited, not enforced: an agent with shell access
-can unset it. **The boundary is the dispatcher's to set:** the harness does
-not isolate the file system or the network, so a dispatcher runs it as a
-user, or in a container, whose home holds no credentials and that reaches no
-forge; managed work runs on Codex, whose `workspace-write` sandbox denies
-network access.
+### The agent's isolation
+
+The harness isolates the agent itself, and the dispatcher does not: the program
+that starts the agent is the only one that can check what it starts it in. It
+uses [bubblewrap](https://github.com/containers/bubblewrap), a program that
+starts another one with its own view of the file system, processes and network.
+It must be installed at `/usr/bin/bwrap`, changeable by root alone, and the
+system must let it make user namespaces. There is no other way yet, so managed
+Claude Code is refused on macOS and Windows.
+
+| The agent has | It does not have |
+| --- | --- |
+| The worktree and the output directory, to write | Any other worktree or the rest of the repository's checkout |
+| The snapshot, the plugin and the agent tool, to read | The person's home, and so no SSH key, `~/.config/gh`, agent settings or Git credential |
+| The system's programs in `/usr`, to read | Programs installed in the person's home, such as a runtime manager's |
+| A home and a `/tmp` of its own, in memory and gone afterwards | The sockets of systemd, D-Bus and containers |
+| A git directory of its own, which reads all of the repository's objects | The repository's configuration, hooks and remotes, and the names of its other branches |
+| The address of its model | Any other address, a forge or a package registry included |
+| Its own processes | A process outside to see or to signal |
+
+The objects are the repository's whole history: an agent that looks for them
+can read what other branches committed. It can stage and commit in its git
+directory, and nothing of that reaches the repository: the harness takes the
+patch from the output directory. It reaches its model through the harness,
+which connects it to that one host and port and refuses the rest. Dependencies
+therefore have to be
+[installed before the handover](#installed-dependencies).
+
+The first program inside is the harness again. It reads from the running system
+whether the isolation holds: separate processes without privileges, exactly the
+expected mounts and each of them showing the file or directory it should, none
+of the private places, no variable that is not on the list or has another
+value, and a way out that refuses every installed forge. It says the result on
+standard error, as `jig: isolation verified: ...` or
+`jig: isolation refused: <property>: <reason>`, and starts the agent only after
+the first. A refusal ends the order as `dependency-unavailable`. The agent also
+ends when the harness is killed by force; a folder named `jig-agent-*`
+then stays in the temporary directory, with whatever the agent wrote into its
+git directory, and the dispatcher or a person removes it.
+
+**The sign-in.** The operator gives the harness one of these variables, and the
+harness passes it to the agent's environment and nowhere else:
+
+- `CLAUDE_CODE_OAUTH_TOKEN`: a subscription account's token, from
+  `claude setup-token`;
+- `ANTHROPIC_API_KEY`, or `ANTHROPIC_AUTH_TOKEN` with `ANTHROPIC_BASE_URL`
+  (an `https` address), for an account billed by use or a gateway.
+
+For a dispatcher that runs as a systemd service, put the line
+`CLAUDE_CODE_OAUTH_TOKEN=...` into a file outside every checkout that only the
+service's user can read (mode `0600`), and name the file in the unit's
+`EnvironmentFile=`. The dispatcher must pass the variable on to `jig stdio`.
+Every process of the service then has it in its environment, which other
+processes of the same user can read. Without one the order is refused. The
+files that `claude` itself signs in with are never read, copied or shown to
+the agent, because they can hold sign-ins for other services. The harness
+blanks the value in what it passes on from standard error. If it finds the
+value in a result or artifact it discards the attempt's output and refuses
+the proposal. It also refuses usage that names the value as a model.
+
+What this does not close: the agent can read its own model sign-in, as any
+program can that uses one. It can send it only to the model's host, but could
+disguise it in a proposal. The harness does not look at what the agent sends to
+the model's address, so `ANTHROPIC_BASE_URL` must name a service that it is
+safe to let the agent send anything to. No filter limits which system calls the
+agent makes. A model host that is reached only through a proxy is not supported.
+
+An agent on a tool that the harness does not isolate gets a short list of
+variables: the paths and locale a program needs, a proxy, and the model
+account's own. Tokens for a forge or a tracker, an SSH agent and variables that
+load code are not on it, and git and gh are pointed away from the person's
+configuration. Git may use no transport but local files
+(`GIT_ALLOW_PROTOCOL=file`). These variables are inherited, not enforced, so
+for such a tool the boundary is still the dispatcher's to set.
 
 ### Installed dependencies
 
@@ -350,7 +415,10 @@ bun --no-env-file --config="$plugin/runtime/bunfig.toml" \
   run do-item '#12'
 ```
 
-`--tool claude-code` after `run` names the agent tool. The workflows are `do-item`, `drive-pr` and `followup`. Codex skill runs are
+`--tool claude-code` after `run` names the agent tool. The workflows are
+`do-item`, `drive-pr`, `followup`, `resolve-review-comments`,
+`resolve-conflicts`, `review`, `fix-ci`, `change-areas`, `changelog`,
+`reflect` and `review-reflections`. Codex skill runs are
 refused (`effect-forbidden`): Codex takes no plugin folder for one run, so
 nothing shows which copy of the skill it would follow. A plugin or an agent
 program that is not the tested one is named on standard error and does not stop
@@ -383,6 +451,12 @@ beforehand is proven not to be managed by a hub:
   which is the item and must answer when read as an issue of the checkout's one
   repository. Text in which `and/or` should stay a word goes in one argument
   with the rest of the sentence;
+- for `resolve-review-comments`, the one pull request it may be told, in the
+  same forms and of the checkout's own repository; it takes `--bots-only` and
+  `--dry-run`. Without one it works on the checkout's branch;
+- for the other workflows, which work on what the checkout holds: an address,
+  `owner/repo#N`, `#N`, `--pr N` or `--pr=N` in the arguments. Their other
+  arguments are files, branches and options, handed over as written;
 - for a named repository that the person's
   [`clones`](../plugin/CONFIGURATION.md#clones-user-file-only) setting maps to
   a clone, that clone's remotes and configuration;
@@ -470,9 +544,16 @@ checks cannot be turned off. GitHub Enterprise is not supported.
 **Proven again at launch.** Immediately before the tool starts, the whole proof
 is made again on fresh reads. The run refuses if anything differs: a
 repository's ID, owner or default branch, or the repository a fork was made
-from. This does not reach publication: the tools publish from their own
-scripts until their scripts move into the harness (#3717 to #3720), so what a
-tool writes to after it starts is not proven here.
+from. What a moved script publishes later is proven
+[once more, before each write](#the-skills-scripts). The scripts still in the
+plugin (`drive-pr` and the planning skills, until they move) make no such
+check, and neither does a command the agent runs by itself, such as the
+`git push` and `gh pr create` a skill text gives.
+
+The run hands what it proved to the scripts it leads to (`JIG_LOCAL_RUN_PROOF`),
+so a repository whose owner, name, registry, default branch or parent changed
+since then refuses even if it is unmanaged again, and so does one whose pull
+request now comes from another repository.
 
 **Stopping.** A stop signal sent to the harness (`SIGINT`, `SIGTERM`, `SIGHUP`),
 or the deadline, ends the tool and everything that still carries the run's
@@ -534,6 +615,39 @@ code is `exitCode`, and the harness exits `1` when that is not zero. `id` is
 {"schema":"jig-local-result/v1","id":"r1","ok":false,"code":"authority-unverified","reason":"..."}
 ```
 
+### The skills' scripts
+
+The scripts of `resolve-review-comments`, `resolve-conflicts`, `review`,
+`fix-ci`, `change-areas`, `changelog`, `reflect` and `review-reflections` are
+in `harness/src/skills/<skill>/`. The plugin keeps each skill's text, which
+starts a script through the plugin's launcher:
+
+```sh
+bun <plugin>/runtime/standalone-harness.ts -- skill fix-ci parse-ci-log <log file>
+```
+
+Each skill's `scripts.ts` is the table of the names it answers to, and
+`harness/src/skills/run.ts` joins the tables. A name nobody holds is refused
+with the list. A script started this way gets its arguments, standard input,
+working directory and environment unchanged, and its exit code is the
+command's. Scripts start each other through the same command, so nothing
+depends on a path in the plugin or in a checkout. `drive-pr` there holds only
+the scripts of that skill the others call.
+
+A script that only reads needs no registry and no network of the harness's
+own. Before anything is **published**, that is each `gh` command that writes,
+each `git push` and each request a script sends itself to write, the harness
+proves on fresh reads that every repository the act names, and every one the
+checkout names, is still unmanaged. Otherwise the act is refused as
+`authority-unverified` and nothing is sent. So is an act whose target cannot
+be read, and one to a Linear or Jira project, because nothing ties their
+namespaces to a registry yet. A managed worker starts no script at all
+(`effect-forbidden`).
+
+The `changelog` action (`plugin/skills/changelog/action.yml`) is the one caller
+that starts the scripts from source: a CI job has the repository of Jig at the
+pinned ref and no installed harness, and its writes are the release App's.
+
 ### Making a release
 
 ```sh
@@ -570,6 +684,8 @@ seconds. `host-commands.test.ts` runs the compiled program's `jig gc` and
 `jig budget` against the last captured release's help, refusals and
 behaviour; the tests of the collection and budget modules are in
 `tools/packages/harness/gc/` and `tools/packages/harness/budget/`.
+`skill-commands.test.ts` does the same for the skills' scripts, and their own
+suites are in `tools/packages/harness/<skill>/`.
 
 ## The hosted hub contract
 
@@ -719,13 +835,19 @@ an artifact imports anything but the allowed built-in modules.
 
 The [private reporting poller](integration/README.md) runs where the sources
 are reachable. Its checkpoint can contain source data. Keep it private and
-give one process at a time access to it.
+give one process at a time access to it. The checkpoint also keeps the ranges
+the poller could not read or send, until a
+[repair](integration/README.md#repair-a-gap) covers them.
 
 On the Hub, `createSourceIntakeHandlers` supplies the tracker, forge and
-continuous integration handlers for `startHub`. The caller supplies the
-active grant lookup. The handlers check the whole batch and repeat the
-permission check inside the storage transaction. Reports remain unverified
-and cannot authorize work.
+continuous integration handlers for `startHub`. The caller supplies the storage
+from `openHubStorage` and the active grant lookup. The handlers check the whole
+batch and repeat the permission check inside the storage transaction. Reports
+remain unverified and cannot authorize work. A history that contradicts an
+earlier report is shown as unknown until a trusted read, which the Hub makes of
+the source itself, settles it. Ask `liveApproval` each time an approval is
+about to be used: it refuses a decision that has expired or that was made for
+another head, base or set of requirements.
 
 The handlers hold each credential to the
 [intake quota](../design/hub-protocol/catalog-identity-and-sources.md#intake-quota)
@@ -813,8 +935,9 @@ owes `typecheck`, `build` and `install-test`, and an internal package owes
 entry lifts one. Each package may read only its own
 directory, those of the workspace packages it declares and the repository
 folders its `package.json` lists in `bundledSources` (`harness` bundles
-`plugin/shared`, the one source of code the plugin also loads, and the
-scripts of the two skills that drive-pr's scripts start; a bundled source must exist, lie outside `packages/`
+the plugin's shared code, its manifest and the scripts of `adr`
+that its own call, the one source of code the skills also load; a bundled
+source must exist, lie outside `packages/`
 and have a `globalDependencies` glob in `turbo.json`): a build or
 typecheck fails on any file it reads outside them (or on a git-ignored file
 the key does not hold, except an output of a package's `generate` task), and a

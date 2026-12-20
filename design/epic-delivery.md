@@ -24,7 +24,9 @@ through acceptance closure without replacing the dispatcher's scheduling,
 parallelism, or merge guards.
 
 This is the design of [plan.md](plan.md) item 61. Nothing in its build order is
-built yet. Existing pieces it builds on:
+built yet. The `plugin/dispatch/` paths below belong to the frozen `main`
+release; they document the former integration boundary, not files an
+implementer can use on this branch. Existing pieces it builds on:
 
 - the verdict and waiver reader in `plugin/shared/epic-closure.ts`
   (`epicChildCensus`, `newestEpicVerdict`, `hasEpicWaiver`), repository
@@ -34,10 +36,10 @@ built yet. Existing pieces it builds on:
   [RECORDS.md](../plugin/RECORDS.md), and
   [comment-markers.md](../plugin/protocol/comment-markers.md);
 - the parent-status decision script
-  `plugin/skills/do-item/scripts/reconcile_parent_status.ts` and the on-demand
-  closure sweep `plugin/skills/do-item/scripts/epic-sweep.ts` with its plan and
+  `packages/harness/src/skills/do-item/reconcile_parent_status.ts` and the on-demand
+  closure sweep `packages/harness/src/skills/do-item/epic-sweep.ts` with its plan and
   tracker libraries (`plugin/shared/pickup/epic-sweep-plan.ts`,
-  `plugin/skills/do-item/scripts/lib/epic-sweep-tracker.ts`);
+  `packages/harness/src/skills/do-item/lib/epic-sweep-tracker.ts`);
 - the epic planner at `plugin/skills/plan-epic/`
   ([epic-planner.md](epic-planner.md), plan item 56);
 - the served-pickup walk in `plugin/dispatch/lib/sources/served.ts`,
@@ -176,7 +178,7 @@ or acceptance criteria invalidate prior verdicts.
 `newestEpicVerdict` and the new `newestEpicAcceptance` reader in
 `plugin/shared/epic-closure.ts` handle `CommentFact.editedAt` fail-closed,
 matching `commentTimes` in
-`plugin/skills/do-item/scripts/lib/epic-sweep-tracker.ts`:
+`packages/harness/src/skills/do-item/lib/epic-sweep-tracker.ts`:
 
 - A verdict comment with an unreadable timestamp or with `editedAt < createdAt`
   is rejected as invalid (never silently accepted).
@@ -341,7 +343,7 @@ Because of that boundary:
 
 To bridge `/jig:accept-epic` cleanly into `epic-sweep.ts` without requiring a
 synthetic `<!-- jig:epic-sweep <hash> -->` proposal comment after an acceptance
-review already ran, `plugin/skills/do-item/scripts/epic-sweep.ts` gains a
+review already ran, `packages/harness/src/skills/do-item/epic-sweep.ts` gains a
 verdict-backed mode alongside its existing `--propose` / `--accept` waiver
 sweep:
 
@@ -400,7 +402,7 @@ steps, each re-checked from fresh reads:
 #### Rejection flow and explicit re-run requests
 
 - **On `REJECT`:** `assertAuthorized`
-  (`plugin/skills/do-item/scripts/lib/epic-sweep-tracker.ts`) and the
+  (`packages/harness/src/skills/do-item/lib/epic-sweep-tracker.ts`) and the
   dispatcher both refuse closure. The tick raises a framed need
   (`cause: "epic-acceptance-rejected"`, class `reopen-or-waive`) citing the
   report link, each unmet criterion, and concrete next acts:
@@ -432,12 +434,12 @@ steps, each re-checked from fresh reads:
 
 ### Parent-status reconciliation (`reconcile_parent_status.ts`)
 
-`plugin/skills/do-item/scripts/reconcile_parent_status.ts` enforces the M9
+`packages/harness/src/skills/do-item/reconcile_parent_status.ts` enforces the M9
 closure invariant consistently for epics:
 
 - Update every `/epic-acceptance-review` reference in
   `reconcile_parent_status.ts` and
-  `plugin/skills/resolve-review-comments/__tests__/severity-mapping.test.ts` to
+  `tools/packages/harness/resolve-review-comments/severity-mapping.test.ts` to
   `/jig:accept-epic`.
 - Add an optional `acceptance?: { verdict: "ACCEPT" | "ACCEPT-WITH-FOLLOWUPS" | "REJECT" | "invalid" | null; waived: boolean }`
   field to `ReconcileInput` (populated in `lib/reconcile-answers.ts` when
@@ -791,8 +793,8 @@ tests, documentation, and the audit where applicable.
    computation; comment posting with `epic-acceptance-meta` + last-line
    `<!-- epic-acceptance-verdict: ... -->`; refusal to close the epic or file
    unapproved gap issues. Add `--settle-followups` and `--close-accepted` to
-   `plugin/skills/do-item/scripts/epic-sweep.ts` and
-   `plugin/skills/do-item/scripts/lib/epic-sweep-tracker.ts`, both without a
+   `packages/harness/src/skills/do-item/epic-sweep.ts` and
+   `packages/harness/src/skills/do-item/lib/epic-sweep-tracker.ts`, both without a
    synthetic sweep proposal: `--settle-followups` extracts the bound tails and
    records the bound operator steps of a verified `ACCEPT-WITH-FOLLOWUPS`
    under a person's confirmation and never closes, and `--close-accepted`
@@ -803,8 +805,8 @@ tests, documentation, and the audit where applicable.
 3. **Tighten `reconcile_parent_status.ts` and `/jig:do-item` Step 5a now that
    `/jig:accept-epic` exists.** Update `/epic-acceptance-review` →
    `/jig:accept-epic` in
-   `plugin/skills/do-item/scripts/reconcile_parent_status.ts` and
-   `plugin/skills/resolve-review-comments/__tests__/severity-mapping.test.ts`;
+   `packages/harness/src/skills/do-item/reconcile_parent_status.ts` and
+   `tools/packages/harness/resolve-review-comments/severity-mapping.test.ts`;
    add optional `acceptance` input and the `"acceptance_required"` and
    `"followups_required"` verdicts so
    epics (`parentIsEpic !== false`) return `set_status: done` strictly on a

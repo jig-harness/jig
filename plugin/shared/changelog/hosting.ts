@@ -11,6 +11,7 @@ import {
   rulesetContexts,
 } from "../drive/ci-policy.ts";
 import { swallow } from "../errors.ts";
+import { commandRefusal } from "../outbound/publication.ts";
 import { spawnSync } from "../guarded-git-spawn.ts";
 import { decodeJson, isRecord } from "../guards.ts";
 import { gitEnv, tryGit } from "./notes-dir.ts";
@@ -19,15 +20,20 @@ import { isoFromMs } from "../time.ts";
 import { load } from "../yaml.ts";
 
 /** Runs `gh` with `args` in `cwd`; its output, or null when it cannot answer. */
-export type Gh = (args: string[], cwd: string) => string | null;
+type GhEnvironment = ReturnType<typeof gitEnv>;
+export type Gh = (
+  args: string[],
+  cwd: string,
+  env?: GhEnvironment,
+) => string | null;
 
 const GH_TIMEOUT_MS = 30_000;
 
 /** `gh`, with a deadline; null when it is missing, signed out or fails. */
-const runGh: Gh = (args, cwd) => {
+const runGh: Gh = (args, cwd, env = gitEnv()) => {
   const result = spawnSync("gh", args, {
     cwd,
-    env: gitEnv(),
+    env,
     timeout: GH_TIMEOUT_MS,
   });
   return result.error || result.status !== 0 ? null : result.stdout;
@@ -96,7 +102,7 @@ export interface Hosting {
     required?: readonly RequiredCheck[],
   ): Answer<CommitCheck[]>;
   /** Run the failed and cancelled jobs of workflow run `run` again; null when asked, else why not. */
-  rerun(run: number): string | null;
+  rerun(run: number): Promise<string | null>;
 }
 
 /** The text of a field of a run `gh` listed; undefined when it is not text. */
@@ -722,6 +728,7 @@ export function github(
   root: string,
   gh: Gh = runGh,
   now: () => Temporal.Instant = () => Temporal.Now.instant(),
+  environment: () => GhEnvironment = gitEnv,
 ): Hosting {
   const ask = asker(gh, root);
   return {
@@ -867,18 +874,24 @@ export function github(
         ],
       };
     },
-    rerun(run) {
+    async rerun(run) {
       // The failed jobs and those cancelled, with the jobs that depend on
       // them; jobs that passed keep their result.
-      const out = gh(
-        [
-          "api",
-          "--method",
-          "POST",
-          `repos/{owner}/{repo}/actions/runs/${run}/rerun-failed-jobs`,
-        ],
-        root,
-      );
+      const args = [
+        "api",
+        "--method",
+        "POST",
+        `repos/{owner}/{repo}/actions/runs/${run}/rerun-failed-jobs`,
+      ];
+      // Proven in the environment `gh` then runs in: an inherited GIT_DIR
+      // names another checkout.
+      const env = environment();
+      const refusal = await commandRefusal(["gh", ...args], {
+        cwd: root,
+        env,
+      });
+      if (refusal !== null) return refusal.reason;
+      const out = gh(args, root, env);
       return out === null
         ? `gh could not re-run workflow run ${run} (it needs a token with Actions write)`
         : null;

@@ -10,13 +10,19 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import { unmanagedGuard } from "../../../packages/harness/src/local/publication.ts";
-import { runSkill } from "../../../packages/harness/src/skills/command.ts";
+import { Defect } from "../../../plugin/shared/outcome.ts";
+import { guardPublications } from "../../../plugin/shared/outbound/publication.ts";
+import {
+  runScript,
+  scriptCall,
+} from "../../../packages/harness/src/skills/run.ts";
 import { seed } from "../source-bindings/github-registry.ts";
 import { Estate, records, UNMANAGED } from "./github-estate.ts";
 
 process.env.JIG_TEST_SKILL_PROGRAM = import.meta.path;
 
 const estate = new Estate();
+estate.repository("widgets", 1002);
 estate.nodes = [
   { __typename: "Issue", repository: { nameWithOwner: "acme/app" } },
 ];
@@ -63,9 +69,14 @@ const launch = await guard({
   nodes: [],
 });
 if (launch !== null)
-  throw new Error(`the fixture is not unmanaged at launch: ${launch}`);
+  throw new Defect(`the fixture is not unmanaged at launch: ${launch.reason}`);
 launched = true;
 if (process.env.JIG_TEST_BECOMES_MANAGED !== undefined) becomeManaged();
 
 // `skill` is the harness's own command word, as a script's child names it.
-process.exitCode = await runSkill(process.argv.slice(3), () => guard);
+const command = process.argv.slice(3);
+if (command[0] === "--cwd") process.chdir(command.splice(0, 2)[1]!);
+guardPublications(guard);
+const call = await scriptCall(command);
+if (!call.ok) throw new Defect(call.reason);
+process.exitCode = await runScript(call.value);

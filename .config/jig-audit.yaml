@@ -209,9 +209,9 @@ criteria:
   # M2 generated-artifact-freshness
   M2/derived-inventory-exists:   # lite, requires convention
     # Every committed derived file is listed in one canonical place together with the command that regenerates it.
-    # prior: absent: No inventory; committed derived files: plugin/skills/resolve-review-comments/scripts/lib/vendor/js-yaml.mjs (copy of js-yaml's build) and bun.lock; dist/ is ignored
+    # prior: absent: No inventory; committed derived files: packages/harness/src/skills/resolve-review-comments/lib/vendor/js-yaml.mjs (copy of js-yaml's build) and bun.lock; dist/ is ignored
     score: absent
-    evidence: "No inventory; committed derived files are bun.lock and plugin/skills/resolve-review-comments/scripts/lib/vendor/js-yaml.mjs; plugin/README.md states the vendoring rule but lists no files or regenerate commands"
+    evidence: "No inventory; committed derived files are bun.lock and packages/harness/src/skills/resolve-review-comments/lib/vendor/js-yaml.mjs; plugin/README.md states the vendoring rule but lists no files or regenerate commands"
   M2/hand-editing-forbidden:   # lite, requires convention
     # Hand-editing derived files is documented as forbidden, and each derived file's header identifies it as generated with its regenerate command.
     # prior: absent: vendor/js-yaml.mjs carries no generated marker or regenerate command; no hand-edit ban in AGENTS.md or plugin/AGENTS.md
@@ -497,7 +497,7 @@ criteria:
     evidence: "Hosted GitHub App; .config/ai-review.yaml says the reviewer reads it from the base branch; .github/workflows/ has only gates.yml (pull_request, contents: read); the other two review bots are hosted apps with no in-repo config and are not required checks"
   M7/comment-resolution-loop-gated:   # standard, requires mechanical
     # Every review thread reaches a terminal state (addressed / rejected / deferred / moot) with an audit trail, and no PR merges with an open thread.
-    # prior: advisory: Closed outcome set enforced by plugin/skills/resolve-review-comments/scripts/reply-to-thread.ts and drive-pr's converged state needs 0 unresolved threads, but main does not require conversation resolution and no unresolved-threads check is required
+    # prior: advisory: Closed outcome set enforced by packages/harness/src/skills/resolve-review-comments/reply-to-thread.ts and drive-pr's converged state needs 0 unresolved threads, but main does not require conversation resolution and no unresolved-threads check is required
     score: advisory
     evidence: "reply-to-thread.ts enforces the closed outcome set (91 of 91 author replies on the last four PRs carry a token) and drive-pr converges only at 0 unresolved threads, but main has required_conversation_resolution false and no unresolved-threads check; one merged PR had an open thread at merge"
   M7/moot-distinct-from-rejected:   # standard, requires convention
@@ -541,9 +541,9 @@ criteria:
     evidence: ".config/jig.yaml pull_requests.stacking: none; the rest falls to plugin/CONFIGURATION.md defaults (branch {key_lower}-{slug}, issue_link closes), which Jig's practice does not follow (feature/<slug> branches, no Closes/Refs line)"
   M7/pr-final-target-resolvable:   # strict, requires mechanical
     # Every open PR's final integration target is resolvable by tooling, and the tool that opens PRs refuses one whose target is not: a stack the policy forbids, a base no open PR chain leads from, a stack deeper than allowed, or a change over the size budget without a stated reason.
-    # prior: convention: plugin/skills/do-item/scripts/pr-plan.ts refuses a policy violation (exit 3), but Jig's recent pull requests were not opened through it (their branch names do not follow its default pattern)
+    # prior: convention: packages/harness/src/skills/do-item/pr-plan.ts refuses a policy violation (exit 3), but Jig's recent pull requests were not opened through it (their branch names do not follow its default pattern)
     score: convention
-    evidence: "do-item/scripts/pr-plan.ts refuses policy violations, but Jig's pull requests are not opened through it; all recent ones target main directly"
+    evidence: "do-item pr-plan refuses policy violations, but Jig's pull requests are not opened through it; all recent ones target main directly"
   M7/hitl-registry-published:   # strict, requires convention
     # The human-only decision classes (merge, promote a reviewer to blocking, expand scope, overrule a human, and mark Ready unless delegated to a review driver; where the repository runs a post-merge stage or closes epics on a verdict, also picking the next item and reopening on a rejecting verdict or waiving a missing acceptance review) are listed in one registry, and a hitl label revokes autonomous merge.
     # prior: absent: AGENTS.md § Ways of working lists human decisions (publishing, licence, seed deletion, origin boundary) but not merge, Ready or reviewer promotion; no hitl label declared in .config/jig.yaml

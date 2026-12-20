@@ -35,6 +35,7 @@ import {
   refuse,
 } from "./refusal.ts";
 import type { HostCommand } from "./host-commands.ts";
+import { ISOLATED_COMMAND, runIsolated } from "./isolated-agent.ts";
 import { stdio } from "./session.ts";
 import { outliveReaders } from "./stdout.ts";
 
@@ -138,6 +139,8 @@ const COMMANDS: Readonly<
   Record<string, (args: readonly string[]) => number | Promise<number>>
 > = {
   stdio: () => stdio(place()),
+  // Internal: the first program inside a managed agent's isolation.
+  [ISOLATED_COMMAND]: runIsolated,
   hub: async (args) => {
     const { runHub } = await import("./hub/main.ts");
     return runHub(args);
@@ -148,8 +151,8 @@ const COMMANDS: Readonly<
   },
   // A script of a skill, for the skill texts and for the scripts themselves.
   skill: async (args) => {
-    const { placeGuard, runSkill } = await import("./skills/command.ts");
-    return runSkill(args, () => placeGuard(place()));
+    const { runSkill } = await import("./skills/command.ts");
+    return runSkill(args, place);
   },
   // Internal: drive-pr's state reaper, which `jig gc` runs as a child of the harness itself.
   "reap-state": (args) => runHostCommand("reap-state", args),

@@ -25,6 +25,7 @@ import {
   identityOf,
   LAUNCH_PROOF,
   launchProof,
+  type LaunchRepository,
   type Proof,
   provenTargets,
   type VerifierMemory,
@@ -41,7 +42,7 @@ const unverified = (problem: string): Refusal =>
 
 /** The variables a moved script's own caller sets to say which tree and pull request a drive works on; what they name is proven, not refused. */
 const DRIVES = ["DRIVE_PR_WORKTREE", "DRIVE_PR_TARGET"];
-/** The repository a script names for one gh run, which is proven as the act's own. */
+/** The repository a script names for one gh run, or the caller for every one, which is proven as the act's own. */
 const NAMES_REPOSITORY = "GH_REPO";
 
 /** A repository an act names, as `owner/name` or `host/owner/name`. */
@@ -100,6 +101,7 @@ export interface GuardPlace {
     installed: Installed,
     cwd: string,
     env: Environment,
+    signal: AbortSignal,
   ) => Outcome<Admission>;
 }
 
@@ -107,14 +109,24 @@ export interface GuardPlace {
 class Publisher {
   readonly #at: GuardPlace;
   readonly #memory: VerifierMemory = new Map();
-  readonly #known: Map<string, string> | undefined;
-  readonly #addresses = new Map<string, string>();
+  readonly #launch: Outcome<readonly LaunchRepository[]>;
+  readonly #known = new Map<number, string>();
+  readonly #idsBySlug = new Map<string, number>();
+  readonly #launchPulls: readonly Remote[];
+
   #installed: Outcome<Installed> | undefined;
 
   constructor(at: GuardPlace) {
     this.#at = at;
-    const launched = launchProof(at.env[LAUNCH_PROOF]);
-    this.#known = launched === undefined ? undefined : new Map(launched);
+    this.#launch = launchProof(at.env[LAUNCH_PROOF]);
+    const repositories = this.#launch.ok ? this.#launch.value : [];
+    this.#launchPulls = repositories.flatMap(({ owner, name, heads }) =>
+      heads.map(({ pull }) => ({ host: GITHUB, owner, name, pull })),
+    );
+    for (const repo of repositories) {
+      this.#known.set(repo.id, repo.identity);
+      this.#idsBySlug.set(slug(repo), repo.id);
+    }
   }
 
   /** Why the act may not be published, or nothing when it may. */
@@ -124,10 +136,16 @@ class Publisher {
         "effect-forbidden",
         "a managed worker proposes and publishes nothing",
       );
+    if (act.signal?.aborted) return unverified("publication was cancelled");
+    if (!this.#launch.ok) return this.#launch;
     if (act.unreadable !== undefined) return unverified(act.unreadable);
     if (act.system === "linear" || act.system === "jira")
       return unverified(
         `nothing ties a ${act.system === "jira" ? "Jira" : "Linear"} namespace to a registry yet, so it cannot be proven unmanaged`,
+      );
+    if (act.system === "notion" || act.system === "store")
+      return unverified(
+        "no authority binds the reflection store to this repository",
       );
     this.#installed ??= this.#at.installed();
     if (!this.#installed.ok) return this.#installed;
@@ -142,19 +160,28 @@ class Publisher {
     const redirected = redirectionProblem(env);
     if (redirected !== undefined) return redirected;
     const cwd = resolve(this.#at.place.caller.cwd, act.cwd ?? ".");
-    const admission = this.#at.admission(installed, cwd, env);
+    const signal = act.signal ?? AbortSignal.timeout(30_000);
+    const admission = this.#at.admission(installed, cwd, env, signal);
     if (!admission.ok) return admission;
-    const named = await this.#namedBy(act, admission.value);
+    // gh writes there when the act itself names no repository.
+    const inherited = env[NAMES_REPOSITORY];
+    const named = await this.#namedBy(
+      inherited === undefined || inherited === ""
+        ? act
+        : { ...act, repositories: [...act.repositories, inherited] },
+      admission.value,
+    );
     if (!named.ok) return named;
     const seen = () =>
       targetsOf(act, named.value, installed.record.programs.git, cwd, env);
     const before = seen();
     if (!before.ok) return before;
     const proof = await provenTargets(
-      before.value.targets,
+      [...before.value.targets, ...this.#launchPulls],
       () => admission,
       this.#memory,
     );
+    if (signal.aborted) return unverified("publication was cancelled");
     if (!proof.ok) return proof;
     const after = seen();
     if (!after.ok) return after;
@@ -168,12 +195,7 @@ class Publisher {
     act: Publication,
     { github }: Admission,
   ): Promise<Outcome<readonly Remote[]>> {
-    // A gh run given no environment of its own inherits this process's.
-    const inherited =
-      act.system === "github" && act.repositories.length === 0
-        ? (act.env ?? this.#at.env)[NAMES_REPOSITORY]
-        : undefined;
-    const named = each(inherited ? [inherited] : act.repositories, remoteIn);
+    const named = each(act.repositories, remoteIn);
     if (!named.ok || act.nodes.length === 0) return named;
     const homes = await github.homesOf(act.nodes, now() + LOOKUP_MS);
     if (!homes.ok) return unverified(homes.reason);
@@ -183,30 +205,50 @@ class Publisher {
     return found.ok ? ok([...named.value, ...found.value]) : found;
   }
 
-  /** Why a repository is not the one proven before, or nothing; what is new is remembered. */
+  /** Compares fresh evidence with the launch and earlier writes. A local run writes only where its launch proof, which every child inherits, says; otherwise a newly proven repository is remembered. */
   #changed(proofs: readonly Proof[]): Refusal | undefined {
-    if (this.#known === undefined)
-      return unverified(`${LAUNCH_PROOF} cannot be read`);
+    if (!this.#launch.ok) return this.#launch;
+    const fromLaunch = this.#at.env[LAUNCH_PROOF] !== undefined;
+    const byId = new Map(proofs.map((proof) => [proof.id, proof]));
+    for (const { id, owner, name, heads } of this.#launch.value) {
+      const fresh = byId.get(id)?.heads ?? [];
+      if (
+        heads.some(
+          ({ pull, repository }) =>
+            !fresh.some(
+              (head) => head.pull === pull && head.repository === repository,
+            ),
+        )
+      )
+        return unverified(
+          `${owner}/${name}: a pull request head changed since launch; start the run again`,
+        );
+    }
     for (const proof of proofs) {
-      const id = String(proof.id);
-      const address = `${GITHUB}/${proof.owner}/${proof.name}`.toLowerCase();
-      const before = this.#known.get(id);
-      const knownAddress = this.#addresses.get(address);
-      const current = identityOf(proof);
-      if (knownAddress !== undefined && knownAddress !== id)
+      const expectedId = this.#idsBySlug.get(slug(proof));
+      const expected = this.#known.get(proof.id);
+      if (
+        (expectedId !== undefined && expectedId !== proof.id) ||
+        (expected !== undefined && expected !== identityOf(proof))
+      )
         return unverified(
-          `${proof.owner}/${proof.name} no longer identifies the repository proven earlier; start the run again`,
+          `${proof.owner}/${proof.name} is not what it was when first proven; start the run again`,
         );
-      if (before !== undefined && before !== current)
+      if (fromLaunch && expected === undefined)
         return unverified(
-          `${proof.owner}/${proof.name} is not what it was when the run started (its owner, its name or its registry changed); start the run again`,
+          `${proof.owner}/${proof.name} was not proven at launch; name the destination when starting the local run`,
         );
-      this.#known.set(id, current);
-      this.#addresses.set(address, id);
+    }
+    for (const proof of proofs) {
+      this.#known.set(proof.id, identityOf(proof));
+      this.#idsBySlug.set(slug(proof), proof.id);
     }
     return undefined;
   }
 }
+
+const slug = ({ owner, name }: Pick<Proof, "owner" | "name">): string =>
+  `${owner}/${name}`.toLowerCase();
 
 /** Everything the act writes to, with the checkout it runs in and a drive's own tree. */
 function targetsOf(
@@ -256,6 +298,7 @@ export function installedGuard(
     installed: Installed,
     place: Place,
     env: Environment,
+    signal: AbortSignal,
   ) => Outcome<Admission>,
 ): PublicationGuard {
   return unmanagedGuard(
@@ -263,11 +306,12 @@ export function installedGuard(
       place,
       env: process.env,
       installed: () => readInstalled(place),
-      admission: (installed, cwd, env) =>
+      admission: (installed, cwd, env, signal) =>
         admission(
           installed,
           { ...place, caller: { ...place.caller, cwd } },
           env,
+          signal,
         ),
     },
     (line) => process.stderr.write(line),

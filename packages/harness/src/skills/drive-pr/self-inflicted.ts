@@ -12,7 +12,7 @@
  * was measured failing on the very PR that added the rule.
  *
  * A FILTER, not a second enumerator. It reads
- * `resolve-review-comments/scripts/list-unresolved-threads.ts`'s NDJSON on
+ * `jig skill resolve-review-comments list-unresolved-threads`'s NDJSON on
  * stdin and writes the same records back with fields added — `selfInflicted`/
  * `selfInflictedCommit` (see below), `severity` (`severityOf` applied to the
  * thread's own finding text, mechanizing what `SKILL.md` § 3 otherwise asks a

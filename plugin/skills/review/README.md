@@ -31,14 +31,14 @@ requirement, on an older Git.
 
 The semantic tier runs [review lenses](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md):
 single checks, each one Markdown file. The plugin ships seed lenses in
-[`lenses/`](lenses/), each the review form of one rule a Jig module states
+[`shared/review-lenses/lenses/`](../../shared/review-lenses/lenses/), each the review form of one rule a Jig module states
 (`jig.swallowed-failure`, for M15's rule that no failure is swallowed); a
 repository adds its own in the folder `review.lenses.dir` names. A lens runs
 only when the diff gives it something to check, and the summary's `Lenses:`
 line says why each of the others was skipped. Each runs as its own reviewer
 with fresh context, and its findings are at most warnings until a lens is
 promoted to blocking on measured precision. Each seed lens ships with eval
-fixtures in [`lenses/fixtures/`](lenses/fixtures/): a diff it must flag and
+fixtures in [`lenses/fixtures/`](../../shared/review-lenses/lenses/fixtures/): a diff it must flag and
 one it must stay quiet on, run live before the lens ships.
 
 Lens reviewers and a plan's design reviewer run natively as one subagent per

@@ -3,7 +3,10 @@ import type { Failure } from "./outcome.ts";
 const REFUSALS = {
   "invalid-request": [400, "The request is invalid"],
   "cursor-invalid": [400, "The page cursor does not match this request"],
-  "invalid-cursor": [400, "The feed cursor is not one of this viewer"],
+  "invalid-cursor": [
+    400,
+    "The feed cursor is not one this Hub gave the caller",
+  ],
   "digest-mismatch": [400, "The body does not match Content-Digest"],
   unauthorized: [401, "The caller is not authenticated"],
   "token-revoked": [401, "The viewer token has expired or been revoked"],
@@ -26,7 +29,10 @@ const REFUSALS = {
   ],
   "incarnation-fenced": [409, "The caller incarnation is not active"],
   "lease-lost": [409, "The caller does not hold this lease"],
-  "lease-expired": [409, "The lease lapsed before reply emission"],
+  "lease-expired": [409, "The lease has lapsed"],
+  "offer-expired": [409, "The offer has expired, was claimed or was withdrawn"],
+  "attempt-closed": [409, "The attempt is closed"],
+  "exclusivity-held": [409, "Another attempt holds a target of this work"],
   "host-conflict": [409, "The host or its key is already enrolled"],
   "key-reused": [409, "The idempotency key names a different request"],
   "already-consumed": [409, "The admission has been consumed"],

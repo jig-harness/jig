@@ -1,3 +1,4 @@
+import { scriptArgv } from "../../packages/harness/skill-argv.ts";
 import { describe, expect, it } from "bun:test";
 import {
   chmodSync,
@@ -248,20 +249,19 @@ exit 1
       },
       repo.dir,
     );
-    const startMergeScript = join(
-      SCRIPTS,
-      "../../../../../plugin/skills/resolve-conflicts/scripts/start-merge.ts",
+    const startMerge = scriptArgv("resolve-conflicts", "start-merge").join(
+      "' '",
     );
     const probeLog = join(tmpRoot, "start-merge-probe.log");
     const passBody = `
 : pass for 999
 git merge origin/develop 2>"$PROBE_LOG.raw"
 printf 'raw_merge=%s\\n' "$?" >> "$PROBE_LOG"
-bun '${startMergeScript}' --base develop --remote origin --pr 999 2>"$PROBE_LOG.start"
+bun '${startMerge}' --base develop --remote origin --pr 999 2>"$PROBE_LOG.start"
 printf 'start_merge=%s\\n' "$?" >> "$PROBE_LOG"
-bun '${startMergeScript}' --base side --remote origin --pr 999 2>"$PROBE_LOG.noverify"
+bun '${startMerge}' --base side --remote origin --pr 999 2>"$PROBE_LOG.noverify"
 printf 'unverified_merge=%s\\n' "$?" >> "$PROBE_LOG"
-env -u JIG_DRIVE_PASS_GUARD bun '${startMergeScript}' --base side --remote origin --pr 999 2>"$PROBE_LOG.noguard"
+env -u JIG_DRIVE_PASS_GUARD bun '${startMerge}' --base side --remote origin --pr 999 2>"$PROBE_LOG.noguard"
 printf 'noguard_merge=%s\\n' "$?" >> "$PROBE_LOG"
 exit 1
 `;
@@ -331,14 +331,13 @@ exit 1
       },
       repo.dir,
     );
-    const startMergeScript = join(
-      SCRIPTS,
-      "../../../../../plugin/skills/resolve-conflicts/scripts/start-merge.ts",
+    const startMerge = scriptArgv("resolve-conflicts", "start-merge").join(
+      "' '",
     );
     const probeLog = join(tmpRoot, "start-merge-live-head-probe.log");
     const passBody = `
 : pass for 999
-bun '${startMergeScript}' --base develop --remote origin --pr 999 2>"$PROBE_LOG.start"
+bun '${startMerge}' --base develop --remote origin --pr 999 2>"$PROBE_LOG.start"
 printf 'start_merge=%s\\n' "$?" >> "$PROBE_LOG"
 git rev-parse --verify -q HEAD^2 > "$PROBE_LOG.parent2"
 exit 1

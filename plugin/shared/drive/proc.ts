@@ -417,6 +417,8 @@ export interface RunHandle {
 export interface RunOptions {
   /** Seconds before the child is killed. Omit for no deadline. */
   timeoutSec?: number;
+  /** A last check right before the start, after any proof of what the run publishes; it throws to stop the run. */
+  beforeStart?: () => Promise<void>;
   /**
    * On a paged `gh api` read, seconds the whole read may take when that is
    * longer than one call's deadline, which each page then keeps.

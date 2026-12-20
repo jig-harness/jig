@@ -30,9 +30,32 @@ export type PassChildAnswer = true | false | null;
 const OWN_HELPER_SCRIPT =
   /[\\/]skills[\\/](?:drive-pr|(?:drive-pr|resolve-review-comments|do-item)[\\/]scripts)[\\/][^\\/]+\.ts(?=[\s'"]|$)/;
 
-/** The harness running a script of one of those families, from its arguments after the program. */
-const HARNESS_HELPER =
-  /^(?:--no-env-file \S*[\\/](?:main|skill-program)\.ts )?skill (?:--cwd .+? )?(?:drive-pr|resolve-review-comments|do-item) /;
+/** Those families' scripts the standalone harness holds, as its launcher (`runtime/standalone-harness.ts`) or the installed program starts them, in a display without argv. */
+const OWN_HARNESS_DISPLAY =
+  /^(?:\S*[\\/])?(?:(?:bun|node)(?:\.exe)?(?: --\S+)* \S*[\\/]runtime[\\/]standalone-harness\.ts --|harness[\\/]\S+[\\/]jig) skill (?:drive-pr|resolve-review-comments|do-item)(?=\s|$)/i;
+
+const OWN_FAMILIES = ["drive-pr", "resolve-review-comments", "do-item"];
+
+/** Whether `argv` is the harness, or its launcher, running a script of one of those families. */
+function isOwnHarnessSkill(argv: readonly string[]): boolean {
+  const launcher = argv.findIndex((word) =>
+    /[\\/]runtime[\\/]standalone-harness\.ts$/.test(word),
+  );
+  const at =
+    launcher > 0 &&
+    RUNTIME_BASENAME.test(argv[0] ?? "") &&
+    argv.slice(1, launcher).every((word) => word.startsWith("--")) &&
+    argv[launcher + 1] === "--"
+      ? launcher + 2
+      : /[\\/]harness[\\/].+[\\/]jig$/.test(argv[0] ?? "")
+        ? 1
+        : null;
+  return (
+    at !== null &&
+    argv[at] === "skill" &&
+    OWN_FAMILIES.includes(argv[at + 1] ?? "")
+  );
+}
 
 /** Helper interpreters, compared by basename with their complete path preserved. */
 const RUNTIME_BASENAME = /(?:^|[\\/])(?:bun|node)(?:\.exe)?$/i;
@@ -43,8 +66,7 @@ function isOwnHelperInvocation(args: string): boolean {
     /^(?:[A-Za-z]:[\\/]|[\\/])/.test(path.replace(/^['"]/, ""));
   const unquote = (path: string) => path.replace(/^['"]|['"]$/g, "");
   const trimmed = args.trimStart();
-  // A program path that holds a space is left to the conservative answer.
-  if (HARNESS_HELPER.test(trimmed.replace(/^\S+\s+/, ""))) return true;
+  if (OWN_HARNESS_DISPLAY.test(trimmed)) return true;
   const match = OWN_HELPER_SCRIPT.exec(trimmed);
   if (match === null) return false;
   const prefix = trimmed.slice(0, match.index);
@@ -139,7 +161,7 @@ export function findPassChild(pid: number, rows: readonly ProcRow[]): boolean {
 /** Preserve argv boundaries when available; otherwise use the conservative display classifier. */
 function isHelperProcess(row: ProcRow): boolean {
   if (row.argv === undefined) return isOwnHelperInvocation(row.args);
-  if (HARNESS_HELPER.test(`${row.argv.slice(1).join(" ")} `)) return true;
+  if (isOwnHarnessSkill(row.argv)) return true;
   const script = row.argv[RUNTIME_BASENAME.test(row.argv[0] ?? "") ? 1 : 0];
   return (
     typeof script === "string" &&

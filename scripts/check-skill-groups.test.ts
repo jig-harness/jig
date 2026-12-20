@@ -47,6 +47,16 @@ describe("where an importer sits", () => {
     expect(placeOf("packages/harness/src/skills/command.ts")).toBeNull();
     expect(placeOf("packages/harness/src/gc/plan.ts")).toBe("gc");
     expect(placeOf("packages/harness/src/budget/command.ts")).toBe("gc");
+    expect(placeOf("packages/harness/src/skills/do-item/lib/x.ts")).toBe(
+      placeOf(DO_ITEM),
+    );
+    expect(placeOf("packages/harness/src/skills/followup/marker.ts")).toBe(
+      placeOf(FOLLOWUP),
+    );
+    expect(placeOf("packages/harness/src/skills/fix-ci/scripts.ts")).toBe(
+      "delivery",
+    );
+    expect(placeOf("packages/harness/src/skills/run.ts")).toBeNull();
     expect(placeOf("plugin/shared/__tests__/x.test.ts")).toBe("shared");
     expect(placeOf("tools/drive-pr/__tests__/x.test.ts")).toBeNull();
     expect(placeOf("plugin/dispatch/a.ts")).toBeNull();

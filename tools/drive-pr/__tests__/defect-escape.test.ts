@@ -1829,7 +1829,7 @@ describe("render — --ladder-only states the scope of its own verdict", () => {
         readFileSync(
           join(
             import.meta.dirname,
-            "../../../plugin/skills/resolve-review-comments/__tests__/fixtures/review-triage.yaml",
+            "../../packages/harness/resolve-review-comments/fixtures/review-triage.yaml",
           ),
           "utf8",
         ),

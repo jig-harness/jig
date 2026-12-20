@@ -31,7 +31,9 @@ page is [README.md](README.md); the policy and its reasons are in
 containing this `SKILL.md`. Claude Code fills it in. In any other harness,
 replace it with that path yourself before running a command: a shell would
 expand the unset variable to an empty string. Sibling skills are reached the
-same way, e.g. `${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts`.
+same way. `do-item tracker` names a script of the
+[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness),
+which the plugin's launcher runs as the commands below do.
 
 Run every command from the root of the repository the issues belong to.
 Never `cd` into the skill directory: the scripts find the repository and its
@@ -46,14 +48,14 @@ fields it reads (the label roles, the repository, type and context labels,
 `do_item.agents.codearea_areas`, `drive.change_areas_catalog`) are in the
 plugin's [configuration reference](../../CONFIGURATION.md#work_batch). To
 read one value yourself, run
-`bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/jig-config.ts" <field>`.
+`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config <field>`.
 
 The dispatcher applies the configured `routing.stages.work_batch` standard
 model at launch. To select the same model before starting an interactive
 batch session, resolve it for the intended runtime from the repository root:
 
 ```bash
-bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../do-item/scripts/resolve-role.ts" work_batch "<runtime>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item resolve-role work_batch "<runtime>"
 ```
 
 Pass the returned model to the harness at launch when one is returned.
@@ -215,8 +217,8 @@ status message.
 ### 2. Check the proposal as a batch
 
 Read each proposed issue in full first: its description and its comments
-(`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/get_issue.ts" "<KEY>"` and
-`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/list_comments.ts" "<KEY>"`). A proposal carries titles and labels only. Then
+(`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item get_issue "<KEY>"` and
+`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item list_comments "<KEY>"`). A proposal carries titles and labels only. Then
 confirm what the script cannot:
 
 - **The issues are independent.** Two whose fixes touch the same function
@@ -224,7 +226,7 @@ confirm what the script cannot:
 - **None is larger than its size label says.** A size label is an estimate;
   drop one you doubt.
 - **The issues share one base.** With `pull_requests.base_rules` declared,
-  run `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/pr-plan.ts" branch --issue "<KEY>" --title "<title>" --issue-json <that issue's JSON file>`
+  run `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item pr-plan branch --issue "<KEY>" --title "<title>" --issue-json <that issue's JSON file>`
   for each issue, add `--json`, and compare only the `base` value it prints,
   never the rule or label that chose it. Issues whose bases differ cannot
   share a pull request: keep the group with the explicit anchor issue (the
@@ -259,7 +261,7 @@ the release in step 4 restores them. Then, for each:
    `/jig:do-item` Step 4a item 2 does:
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" claim "<KEY>" --work-batch
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker claim "<KEY>" --work-batch
    ```
 
    `--work-batch` marks the claim as a batch member's: the claim does not
@@ -272,7 +274,7 @@ the release in step 4 restores them. Then, for each:
    not perform its guards.
 
    On exit `3` (someone already holds it) or `4` (another claim landed
-   first), stop the batch, release the issues already claimed in this loop
+   first, or the launcher says `version-incompatible` and tried none), stop the batch, release the issues already claimed in this loop
    (step 4's release, which preserves concurrent changes) and report the
    refused claim. A fixed served batch cannot safely continue after one of
    its members changes.
@@ -309,7 +311,7 @@ the release in step 4 restores them. Then, for each:
    still claimed. Then comment on each issue you kept claimed, naming that
    anchor and every other claimed issue in the batch
    (never one dropped or refused), so a second agent sees it is spoken for
-   and by which batch (`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" comment "<KEY>" --body-file body.md`).
+   and by which batch (`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker comment "<KEY>" --body-file body.md`).
    Once the last issue is commented on, remove the file
    (`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git clean -f -- body.md`):
    a file left in the worktree keeps the drive from converging.
@@ -324,7 +326,7 @@ one, and every claimed issue in `items`. Write that JSON to `batch-intent.json`
 with the file-writing tool:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/intent-chain.ts" --input batch-intent.json
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item intent-chain --input batch-intent.json
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git clean -f -- batch-intent.json
 ```
 
@@ -334,7 +336,7 @@ file so the worktree stays clean. Keep the `pickupId` the first prints: the pull
 ### 4. Implement, one commit per issue
 
 Name the branch with the pull-request policy, after the highest-priority
-issue in the batch. The `branch` operation of `pr-plan.ts` only prints: the
+issue in the batch. The `branch` operation of `do-item pr-plan` only prints: the
 name on its first line and the base on its second (`base: <base> …`; with
 `pull_requests.base_rules` declared, pass `--issue-json` with that issue's
 JSON so its labels choose the base). Create the
@@ -343,7 +345,7 @@ branch from that base and switch to it before the first commit
 `origin`):
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/pr-plan.ts" branch --issue "<highest-priority KEY>" --title "<that issue's title>" --issue-json <that issue's JSON file>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item pr-plan branch --issue "<highest-priority KEY>" --title "<that issue's title>" --issue-json <that issue's JSON file>
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git switch -c <printed-branch-name> <remote>/<base>
 ```
 
@@ -370,7 +372,7 @@ One commit per issue is what keeps the batch reviewable and lets one issue
 be reverted without the others.
 
 **After implementing, check the size again.** The `open` operation of
-`pr-plan.ts` (step 5)
+`do-item pr-plan` (step 5)
 measures the diff against `pull_requests.size_budget`, and step 2's reading
 may have grown an issue. When the batch has grown past its budget, trim it in
 this order:
@@ -380,8 +382,8 @@ this order:
    would leave its diff in the pull request.
 2. **Release** each issue taken out. Read it again first. If its state and
    assignee ids are still the ones the claim set, move it back to the state
-   recorded at the claim (`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" transition "<KEY>" <canonical-state>`;
-   `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" states` maps a name to its canonical key) and restore the
+   recorded at the claim (`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker transition "<KEY>" <canonical-state>`;
+   `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker states` maps a name to its canonical key) and restore the
    recorded assignee. If someone changed either since the claim, leave that
    change in place and name the issue in your report for a person to settle.
    Either way, comment on it that it left the batch and why.
@@ -391,7 +393,7 @@ this order:
    `pickupId`:
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/intent-chain.ts" --clear-session
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item intent-chain --clear-session
    ```
 
    Write no replacement chain (a batch chain with no issues is not valid),
@@ -414,7 +416,7 @@ pre-PR code review gate (Step 4a) once over the union, with every mandatory
 review gate any issue's labels or paths name. Then plan the pull request:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/pr-plan.ts" open --issue "<highest-priority KEY>" --issue-json <that issue's JSON file> [--json]
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item pr-plan open --issue "<highest-priority KEY>" --issue-json <that issue's JSON file> [--json]
 ```
 
 Follow the plan as `/jig:do-item`'s
@@ -444,9 +446,9 @@ section `/jig:do-item` requires, for every issue.
 
 Once the pull request is open, and before the drive arms, move each issue
 to `pr_open` as `/jig:do-item`'s "Move the item to `pr_open`" (Step 4a)
-says: where `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" states`
+says: where `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker states`
 names `pr_open`, post the comment linking the pull request on the issue,
-then `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" transition "<KEY>" pr_open`.
+then `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker transition "<KEY>" pr_open`.
 Where it maps `pr_open` to `null`, skip this.
 
 ### 6. Drive it once
@@ -485,9 +487,9 @@ steps a single issue gets after its pull request merges, not only the first.
      `do_item.post_merge_state`. An unchecked out-of-tree step alone does
      not park the issue: the post-merge follow-up files it as an item of
      its own, so it is tracked once and an issue the merge closed stays
-     closed (`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" post-merge`).
+     closed (`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker post-merge`).
      Move it with `--post-merge`:
-     `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" transition "<KEY>" <state> --post-merge`;
+     `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker transition "<KEY>" <state> --post-merge`;
      a refusal (exit 3) leaves the issue where it is, for a person.
    - **Closing comment**: the merge commit, and the pull request's
      `## Out-of-tree follow-ups` items for that issue as unchecked boxes;
@@ -501,7 +503,7 @@ steps a single issue gets after its pull request merges, not only the first.
 3. **Each parent once**: for every distinct parent of the processed rows,
    after its children's statuses moved, run `/jig:do-item`
    [Step 5a](../do-item/SKILL.md#step-5a-all-sub-issues-complete)'s
-   reconciliation (`reconcile_parent_status.ts`) and act on its decision.
+   reconciliation (`do-item reconcile_parent_status`) and act on its decision.
 4. **The deferred findings**: every `deferred` outcome in the review
    rounds should have become a follow-up issue (the follow-up label). Re-list
    the review threads, resolved and unresolved, and the reviewer's summary

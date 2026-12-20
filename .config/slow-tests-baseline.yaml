@@ -40,7 +40,7 @@ files:
   - path: tools/drive-pr/__tests__/drive-pr-round.test.ts
     issue: "#3605"
     reason: "drive-pr round suite takes ~88-94 s in CI."
-  - path: plugin/skills/resolve-conflicts/__tests__/check-resolution.test.ts
+  - path: tools/packages/harness/resolve-conflicts/check-resolution.test.ts
     issue: "#3606"
     reason: "Resolve-conflicts check-resolution suite takes ~90-92 s in CI."
   - path: tools/design/hub-release-baseline.test.ts

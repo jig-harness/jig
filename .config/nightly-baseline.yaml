@@ -31,7 +31,7 @@ groups:
         - "install replaces and uninstall removes an entry naming a linked worktree"
       plugin/shared/__tests__/orca-tabs.test.ts:
         - "closing a subject's earlier tabs > closes only the same subject's tabs in the same worktree, never the new one"
-      plugin/skills/review/__tests__/lens-runner.test.ts:
+      tools/packages/harness/review/lens-runner.test.ts:
         - "a selected lens's brief holds the lens, the diff, the touched files and the base's instruction files"
       tools/plugin/bootstrap-git.test.ts:
         - "real Git refuses dirty source despite inherited configuration and core.worktree"
@@ -352,9 +352,9 @@ groups:
         - "the configuration file > a gate script CI only mentions, or runs with arguments that cannot be kept, is suggested as such"
         - "the configuration file > a gate script CI runs is the suggested gate command, ahead of a package script"
         - "the configuration file > an environment the workflow, job or step sets leaves a CI-run gate script unsettled"
-      plugin/skills/changelog/__tests__/lint.test.ts:
+      tools/packages/harness/changelog/lint.test.ts:
         - "the command's refusals > refuses a root that is not a git repository's top level"
-      plugin/skills/do-item/__tests__/release-implementer-worktree.test.ts:
+      tools/packages/harness/do-item/release-implementer-worktree.test.ts:
         - "does not inherit git location overrides while inspecting a delegate"
         - "holds the delegate when the submodule index matcher fails"
         - "includes the failed git read's exit and stderr in a held report"
@@ -366,15 +366,15 @@ groups:
         - "refuses a different branch, primary tree and another clone"
         - "releases a delegate behind its remote and keeps one with hidden index changes"
         - "releases the clean pushed delegate branch so another worktree can take it"
-      plugin/skills/do-item/__tests__/tracker-facets-default.test.ts:
+      plugin/shared/__tests__/tracker/tracker-facets-default.test.ts:
         - "detection's cache > is off when asked, and under a test run unless a folder is named"
-      plugin/skills/do-item/__tests__/tracker-github-setup.test.ts:
+      plugin/shared/__tests__/tracker/tracker-github-setup.test.ts:
         - "GitHub transport > through gh > reports the errors of a failed run whose output parses"
       plugin/skills/docs/__tests__/gates.test.ts:
         - "a gate killed by a signal > is failed, not a scan with findings"
       plugin/skills/docs/__tests__/one-pass.test.ts:
         - "what the repository configures or lacks > an unknown field or a missing configured path is refused with its source"
-      plugin/skills/resolve-review-comments/__tests__/scanner-annotations.test.ts:
+      tools/packages/harness/resolve-review-comments/scanner-annotations.test.ts:
         - "list-scanner-annotations.ts > exits 0 with nothing printed where the default scanner does not run"
         - "list-scanner-annotations.ts > exits 1 when the annotations do not hold the count the run reports"
         - "list-scanner-annotations.ts > exits 1 when the check-run listing does not hold the total it reports"
@@ -384,7 +384,7 @@ groups:
         - "list-scanner-annotations.ts > exits 3 while the scanner is still running"
         - "list-scanner-annotations.ts > prints a finding two runs report as one line naming both places"
         - "list-scanner-annotations.ts > prints every finding across pages and exits 0 once the scanner analysed the head"
-      plugin/skills/resolve-review-comments/__tests__/scripts-rounds.test.ts:
+      tools/packages/harness/resolve-review-comments/scripts-rounds.test.ts:
         - "await-round.ts review rounds > a converged --no-count probe neither settles the rounds nor fires the prompt"
         - "await-round.ts review rounds > an empty REFLECT_THRESHOLD takes the documented default"
         - "await-round.ts review rounds > counts a round per distinct head, not per invocation"

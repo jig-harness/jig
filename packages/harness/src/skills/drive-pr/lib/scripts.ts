@@ -11,10 +11,7 @@ import { publicationsGuarded } from "../../../../../../plugin/shared/outbound/pu
 import { skillArgv } from "../../../../../../plugin/shared/skill-program.ts";
 
 const SCRIPTS = resolve(import.meta.dir, "..");
-const PLUGIN_SKILLS = resolve(
-  import.meta.dir,
-  "../../../../../../plugin/skills",
-);
+const SKILLS = dirname(SCRIPTS);
 
 /** The path of drive-pr's script `name`. */
 export const driveScript = (name: string): string =>
@@ -22,7 +19,7 @@ export const driveScript = (name: string): string =>
 
 /** The path of script `name` of another skill. */
 export const skillScript = (skill: string, name: string): string =>
-  join(PLUGIN_SKILLS, skill, "scripts", `${name}.ts`);
+  join(SKILLS, skill, `${name}.ts`);
 
 /** Whether this process is the harness, so its scripts are started through it. */
 const inHarness = (): boolean => runningCompiled() || publicationsGuarded();
@@ -32,10 +29,8 @@ function named(path: string): { skill: string; name: string } | undefined {
   const at = dirname(resolve(path));
   const name = basename(path, ".ts");
   if (at === SCRIPTS) return { skill: "drive-pr", name };
-  const skill = basename(dirname(at));
-  return at === join(PLUGIN_SKILLS, skill, "scripts")
-    ? { skill, name }
-    : undefined;
+  const skill = basename(at);
+  return at === join(SKILLS, skill) ? { skill, name } : undefined;
 }
 
 /** The command that runs the script at `path` with `args`, in directory `cwd` when given. */

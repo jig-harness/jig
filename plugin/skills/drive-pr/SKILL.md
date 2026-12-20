@@ -276,7 +276,7 @@ A failed enumeration stops the round. Never act on a human thread in a
 **judgment** — Evaluate each finding against the rubric, scope, and code evidence. The script calls and disposition protocol marked exact below remain binding.
 
 Decide each finding's outcome by the triage rubric, through the decline
-ladder (`bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/triage-ladder.ts"`,
+ladder (`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments triage-ladder`,
 its flags in § 3 in full);
 the agent's decisions are the outcome, the fix and the reason. Fix what is
 accepted, then reply and record in one call:
@@ -294,7 +294,7 @@ the lease fence on outcome replies:
 [references/post-fence.md](references/post-fence.md).
 
 **The change note — only where the repository has opted in.** When
-`bun "${CLAUDE_SKILL_DIR}/../changelog/scripts/check.ts" --base <remote>/<base>`
+`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog check --base <remote>/<base>`
 (the pull request's base, through the drive's git remote: `repository.remote`, else `origin`; it reads the configuration the base holds, not the
 branch's own) prints anything
 but `not configured` and the pull request carries a change note, an accepted

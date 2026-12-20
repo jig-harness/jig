@@ -21,7 +21,7 @@ import {
   collectAddressed,
   findExactMarkers,
 } from "../../../packages/harness/src/skills/drive-pr/summary-findings.ts";
-import { deferredReplies } from "../../../plugin/skills/resolve-review-comments/scripts/lib/pr-body.ts";
+import { deferredReplies } from "../../../packages/harness/src/skills/resolve-review-comments/lib/pr-body.ts";
 import { createFindingsFinishRoundFixtures } from "./drive-pr-findings-finish-round-fixtures.ts";
 
 useDrivePrSuite();

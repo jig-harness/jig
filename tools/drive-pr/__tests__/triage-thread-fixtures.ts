@@ -25,7 +25,7 @@ const SCRIPT = join(SCRIPTS, "triage-thread.ts");
 const DRIVE_STATE = join(SCRIPTS, "drive-state.ts");
 const REPLY_TO_THREAD = join(
   SCRIPTS,
-  "../../../../../plugin/skills/resolve-review-comments/scripts/reply-to-thread.ts",
+  "../resolve-review-comments/reply-to-thread.ts",
 );
 
 let tmpRoot: string;
