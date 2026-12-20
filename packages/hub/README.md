@@ -395,15 +395,19 @@ than ignore it.
 | `state` | The work |
 | --- | --- |
 | `queued` | Has a pending offer that has not expired. The Hub still checks the host and the evidence when the offer is claimed. |
-| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`. |
+| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`. With `stopped` or `hold` in `blockerKinds`, the attempt was asked to end and its host has not confirmed it. |
 | `checking` | Has an attempt without a result whose lease has ended. |
-| `waiting` | Is on hold, has no open offer, or waits after its last attempt. |
+| `waiting` | Is on hold, has no open offer, or waits after its last attempt. With `human-decision` in `blockerKinds`, the result of a live attempt waits for the approval of the host's owner. |
 | `blocked` | Has no attempts left. |
-| `stopped` | Was stopped, also while an attempt is still open. |
+| `stopped` | Was stopped, and no attempt has a live lease. |
 | `merged`, `closed` | Ended at its source. |
 
-`reason` says why in a sentence or two. The host of an attempt, when its lease
-ends and how it ended show only to a viewer whose scope has
+`reason` says why in a sentence or two. Where a result waits for approval, it
+gives the command that publishes it. `url` opens the item on GitHub, and once an
+attempt has opened a pull request, the issue and the pull request link to each
+other with `linkSource` `dispatcher`. The host of an attempt, when its lease
+ends, how far its result has come, the pull request it opened and how it ended
+show only to a viewer whose scope has
 `"fleetScope": "all"` and the capability `health.read` or `fleet.read`, and only
 while the host is enrolled.
 A fact the source never stated is left out of the row. A history that was not

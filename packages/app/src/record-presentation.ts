@@ -10,7 +10,8 @@ import { currentApproval, mergeStatus } from "./merge-evidence.ts";
 export function recordId(row: ViewerRowUpdate): string {
   return (
     [
-      row.issueKey,
+      // A forge's issue key is a bare number, which says little on its own.
+      row.issueKey?.replace(/^(?=\d+$)/, "#"),
       row.prNumber === undefined ? undefined : `PR #${row.prNumber}`,
     ]
       .filter(Boolean)

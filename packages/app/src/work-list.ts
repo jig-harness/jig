@@ -388,7 +388,8 @@ export class WorkList {
   #emptyMessage(): string {
     if (this.#message) return this.#message;
     if (this.#signal) return "Loading work…";
-    if (this.#listed) return "No open work in your repositories.";
+    if (this.#listed || (!this.#viewer.filters && this.#section === "work"))
+      return "No open work in your repositories.";
     if (this.#page) {
       return this.#section === "merge"
         ? "No ready or checking pull requests match."
