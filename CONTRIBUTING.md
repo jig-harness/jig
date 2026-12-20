@@ -940,6 +940,11 @@ work as part of the plugin:
 
 - **Location:** `plugin/skills/<name>/SKILL.md`, with `name: <name>` in its
   frontmatter. Supporting files sit beside it (`scripts/`, `references/`).
+  The scripts of the delivery skills are in the standalone harness instead,
+  `packages/harness/src/skills/<name>/` with their tests in
+  `tools/packages/harness/<name>/`
+  ([packages/README.md](packages/README.md#the-skills-scripts)): a new one
+  gets its name in that directory's `scripts.ts`.
   Code more than one skill uses lives in `plugin/shared/` and is imported by
   relative path ([plugin/AGENTS.md](plugin/AGENTS.md)).
 - **Assets from a module:** a template or a gate the skill uses moves in from
@@ -987,9 +992,10 @@ work as part of the plugin:
   every [configuration layer](plugin/CONFIGURATION.md#configuration-layers); never
   parse `.config/jig.yaml` directly, or the user file and the environment are
   silently skipped. A procedure whose agent reads a value itself tells it to
-  run `plugin/skills/resolve-review-comments/scripts/jig-config.ts <field>`,
-  reached from the skill by its sibling path, not to open the file. Fail with a clear message when a required value is
-  missing, and accept older files. Never bake a repository's values into
+  run `jig skill resolve-review-comments jig-config <field>` through the
+  plugin's `plugin/runtime/standalone-harness.ts`, not to open the file. Fail
+  with a clear message when a required value is missing, and accept older
+  files. Never bake a repository's values into
   `SKILL.md`.
 - **Dependencies:** the plugin cache has no `node_modules`. Use Bun's
   built-ins (its own APIs and the `node:` modules it provides), or vendor a

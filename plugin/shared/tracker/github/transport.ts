@@ -309,10 +309,16 @@ export function requestRepository(
   return named.length === 1 ? (named[0] ?? home) : home;
 }
 
+/** What one GraphQL request sends. */
+interface Payload {
+  readonly query: string;
+  readonly variables: Record<string, unknown>;
+}
+
 /** One `gh api graphql` run's answer, its body read with the status and headers `--include` prints. */
 async function ghOnce(
   runner: typeof ghCall,
-  payload: { query: string; variables: Record<string, unknown> },
+  payload: Payload,
   repository: string | null,
   bound: AbortSignal,
   signal: AbortSignal | undefined,
@@ -553,7 +559,7 @@ function receivedCutAnswer(
 
 /** `send`'s answer, or the refusal of a document that writes where that may not be done; then nothing is sent. */
 async function ifProven(
-  payload: { query: string; variables: Record<string, unknown> },
+  payload: Payload,
   signal: AbortSignal,
   send: () => Promise<Posted>,
 ): Promise<Posted> {
@@ -580,7 +586,7 @@ async function postOnce(
   fetchImpl: typeof fetch,
   url: string,
   token: string,
-  payload: { query: string; variables: Record<string, unknown> },
+  payload: Payload,
   bound: AbortSignal,
   observation: Attempt,
 ): Promise<Posted> {

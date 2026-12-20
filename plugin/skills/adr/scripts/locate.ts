@@ -205,12 +205,15 @@ export function locate(
   };
 }
 
-if (import.meta.main) {
+export async function main(): Promise<number> {
   try {
     const root = consumerRoot();
     console.log(formatJson(locate(root, adrConfig())));
+    return 0;
   } catch (error) {
     console.error(`locate: ${error instanceof Error ? error.message : error}`);
-    process.exitCode = 2;
+    return 2;
   }
 }
+
+if (import.meta.main) process.exitCode = await main();

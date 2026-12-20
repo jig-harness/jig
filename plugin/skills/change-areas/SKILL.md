@@ -22,10 +22,10 @@ migration or an API, ask the resolver instead (§ Consume).
 
 ### Paths and working directory
 
-`${CLAUDE_SKILL_DIR}` in the commands below stands for the absolute path of the
-directory containing this `SKILL.md`. Claude Code fills it in. In any other
-harness, replace it with that path yourself before running a command: a shell
-would expand the unset variable to an empty string.
+`${CLAUDE_SKILL_DIR}` in the commands below stands for the absolute path of the directory containing this `SKILL.md`.
+Claude Code fills it in. In any other harness, replace it with that path yourself before running a command: a shell would expand the unset variable to an empty string.
+The scripts are in the [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#standalone-harness), which `runtime/standalone-harness.ts` finds and checks.
+When it exits `4` with `jig: version-incompatible:`, no script ran: report that message, which says how to repair the installation, and stop.
 
 Run every command from the root of the repository. The catalog is the
 repository's `drive.change_areas_catalog`
@@ -42,7 +42,7 @@ included (leaving them out under-reports a new file, often the one most in
 need of a gate):
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/resolve.ts" --worktree --base origin/main
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill change-areas resolve --worktree --base origin/main
 ```
 
 Use the repository's base branch for `origin/main`. An empty list means
@@ -136,7 +136,7 @@ The rules that are wrong more often than not:
 Then check the catalog, and fix every problem it prints:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/check.ts"
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill change-areas check
 ```
 
 Exit 0 is valid, 1 a problem (each printed), 2 a catalog that cannot be

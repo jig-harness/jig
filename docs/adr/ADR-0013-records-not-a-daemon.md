@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "Jig's components share registered records. Managed mode allows a resident dispatcher that calls out to the hub and resumes from those records."
 lifecycle: permanent
-version: "1.7"
-last_updated: 2026-12-16
+version: "1.8"
+last_updated: 2026-12-20
 owner: maintainers
 decision_date: 2026-11-04
 supersedes: ~
@@ -40,8 +40,8 @@ weigh against it.
   message is a durable record whether or not a bus carries it.
 - **A bus across hosts needs an inbound route.** The dispatcher runs on a
   host that accepts no connection from outside: it reads the forge and the
-  tracker and starts sessions, and listens only on a private address for its
-  dashboard ([ADR-0011](ADR-0011-the-dispatcher-targets-orca-first.md)
+  tracker and starts sessions. Its dashboard listens on a private address
+  ([ADR-0011](ADR-0011-the-dispatcher-targets-orca-first.md)
   declines a webhook-fed daemon for the same reason).
 - **A supervised process with real concurrency is a threshold.**
   [ADR-0012](ADR-0012-failures-as-values.md) keeps plain TypeScript with
@@ -94,9 +94,9 @@ and the reader adds only its own act log, which no component reads;
 a parked decision's answer from its page goes from the person's browser to
 the forge, never through the reader
 ([ADR-0019](ADR-0019-the-dashboard-page-answers-as-the-person.md)).
-It is the dispatcher's own dashboard with more views, so Jig still has one
-kind of listening server beside the hub ([ADR-0016](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)),
-not a second beside it.
+Jig reserves listening sockets for the dashboard and the
+[Hub](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md), with one
+[exception for the isolated agent's model connection](#2026-12-20--a-private-model-socket-per-attempt-v18).
 
 A [chat bridge](../../GLOSSARY.md), where a team runs one, is the other
 resident process allowed: inside the hub, or on a host that is not
@@ -171,11 +171,26 @@ the registry does not hold, and a registry entry the code no longer names.
 The gate parses source with oxc-parser rather than a tokenizer because regular
 expressions, division and nested template expressions determine where SQL
 string and template literals begin and end.
-That no component opens a listening socket other than the dashboard's, or
-the hub's where one runs, is not checked, nor that the dashboard listens only on
-loopback or on a front's socket; review holds both.
+
+The test “the harness alone may import what starts a program, and nothing
+else more” in [`tools/packages/artifact-check.test.ts`](../../tools/packages/artifact-check.test.ts)
+checks that `model-gateway.ts` is the only harness source file that
+imports `net`. Review checks that every listener belongs to the dashboard,
+the Hub or the private model connection below. It also checks that the
+dashboard listens only on loopback or on a front's socket and that the
+harness keeps the model connection private and limited to the attempt.
 
 ## Amendments
+
+### 2026-12-20 · A private model socket per attempt (v1.8)
+
+The harness may open one private socket per attempt. It puts the socket
+file in a folder only the account running the harness can read and opens
+a loopback listener inside the agent's own network namespace. The listener
+forwards through the socket file and gives the isolated agent its only
+way to reach its model. Nothing outside the machine can reach either
+listener. The connection lives only for the attempt, coordinates nothing
+and keeps no record. All other listeners belong to the dashboard or the Hub.
 
 ### 2026-12-16 · A resident dispatcher in managed mode (v1.7)
 

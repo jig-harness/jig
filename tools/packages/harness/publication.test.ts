@@ -2,6 +2,7 @@
 // publication, through the transport that sends it, is proven again against
 // the strict fake GitHub, and nothing is sent once the target became managed
 // after the run started.
+
 import {
   afterAll,
   afterEach,
@@ -19,8 +20,10 @@ import {
   provenTargets,
   writtenProof,
 } from "../../../packages/harness/src/local/admission.ts";
+import { recordText } from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import { unmanagedGuard } from "../../../packages/harness/src/local/publication.ts";
 import { git } from "../../plugin/artifact.ts";
+import { github } from "../../../plugin/shared/changelog/hosting.ts";
 import { githubFetchTransport } from "../../../plugin/shared/outbound/github-fetch.ts";
 import {
   commandPublication,
@@ -221,21 +224,29 @@ const STEPS: Record<string, () => Promise<boolean>> = {
     });
     return sent.length > 0;
   },
-  "a write to a store that is no repository": async () =>
-    (await publicationRefusal({
-      system: "notion",
-      act: "Notion PATCH",
-      repositories: [],
-      nodes: [],
-    })) === null,
+  "a workflow run started again": async () => {
+    const sent: string[][] = [];
+    const gh = (args: string[]) => {
+      sent.push(args);
+      return "";
+    };
+    const reason = await github(dir, gh, undefined, () => ({
+      PATH: process.env.PATH,
+      HOME: join(dir, "home"),
+      JIG_HOME: join(dir, "person"),
+    })).rerun(7);
+    if (said.length === 0) expect(reason).toBeNull();
+    return sent.length > 0;
+  },
 };
 
 describe("a publication is proven again when it is made", () => {
   for (const [name, step] of Object.entries(STEPS))
     test(`${name} is sent while the target is unmanaged, and refused once it is managed`, async () => {
       install();
-      expect(await step()).toBe(true);
+      const sent = await step();
       expect(said).toEqual([]);
+      expect(sent).toBe(true);
       becomesManaged();
       expect(await step()).toBe(false);
       expect(said).toHaveLength(1);
@@ -304,6 +315,30 @@ describe("what the publication writes to is proven, not only the checkout", () =
     ).toMatch(REFUSED);
   });
 
+  test("a literal push URL rewritten to another repository", async () => {
+    await other();
+    install();
+    const literal = "https://github.com/acme/alias.git";
+    git(dir, [
+      "config",
+      "url.https://github.com/acme/other.git.insteadOf",
+      literal,
+    ]);
+    expect(await runs(["git", "push", literal, "HEAD"])).toMatch(REFUSED);
+  });
+
+  test("an address git rewrites before it pushes", async () => {
+    await other();
+    install();
+    const typed = "https://github.com/acme/elsewhere";
+    const push = ["git", "push", `${typed}.git`, "HEAD"];
+    const base = "url.https://github.com/acme/other";
+    git(dir, ["config", `${base}.insteadOf`, typed]);
+    expect(await runs(push)).toMatch(REFUSED);
+    git(dir, ["config", "--unset", `${base}.insteadOf`]);
+    git(dir, ["config", `${base}.pushInsteadOf`, typed]);
+    expect(await runs(push)).toContain("pushInsteadOf is configured");
+  });
   test("a repository named by an option, a variable, a route or an address", async () => {
     await other();
     install();
@@ -319,23 +354,12 @@ describe("what the publication writes to is proven, not only the checkout", () =
       ).toMatch(REFUSED);
   });
 
-  test("a repository the caller's own environment names", async () => {
+  test("the repository gh is told to use in the whole environment", async () => {
     await other();
     install({ GH_REPO: "acme/other" });
     expect(await runs(["gh", "pr", "comment", "3"])).toMatch(REFUSED);
-  });
-
-  test("an address git rewrites before it pushes", async () => {
-    await other();
-    install();
-    const typed = "https://github.com/acme/elsewhere";
-    const push = ["git", "push", `${typed}.git`, "HEAD"];
-    const base = "url.https://github.com/acme/other";
-    git(dir, ["config", `${base}.insteadOf`, typed]);
-    expect(await runs(push)).toMatch(REFUSED);
-    git(dir, ["config", "--unset", `${base}.insteadOf`]);
-    git(dir, ["config", `${base}.pushInsteadOf`, typed]);
-    expect(await runs(push)).toContain("pushInsteadOf is set");
+    const route = "repos/{owner}/{repo}/pulls/3";
+    expect(await runs(["gh", "api", "-XPATCH", route])).toMatch(REFUSED);
   });
 
   test("the tree a drive names", async () => {
@@ -368,8 +392,95 @@ describe("what the publication writes to is proven, not only the checkout", () =
   });
 });
 
+describe("a write is told from a read as gh tells it", () => {
+  for (const argv of [
+    ["gh", "api", "-iXDELETE", "repos/acme/app/issues/1"],
+    ["gh", "api", "-X", "GET", "-X", "POST", "repos/acme/app/issues"],
+    ["gh", "issue", "comment", "5", "--body", "--help"],
+  ])
+    test(argv.join(" "), async () => {
+      install();
+      becomesManaged();
+      expect(await runs(argv)).toMatch(/^authority-unverified: /);
+    });
+});
+
+describe("the guard and the run it lets through", () => {
+  test("the caller's own last check runs after the proof and can stop the start", async () => {
+    install();
+    let proven = 0;
+    const started: string[][] = [];
+    const run = guardedRunner(
+      (argv: string[], _options: { beforeStart?: () => Promise<void> }) => {
+        started.push(argv);
+        return Promise.resolve("sent");
+      },
+      ({ reason }) => reason,
+    );
+    const beforeStart = () => {
+      proven = estate.calls.length;
+      return Promise.reject(new Error("superseded"));
+    };
+    await expect(run(["git", "push"], { beforeStart })).rejects.toThrow(
+      "superseded",
+    );
+    expect(proven).toBeGreaterThan(0);
+    expect(started).toEqual([]);
+  });
+
+  test("the proof's time counts against the run's deadline", async () => {
+    install();
+    const given: (number | undefined)[] = [];
+    const run = guardedRunner(
+      (_argv: string[], { timeoutSec }: { timeoutSec?: number }) => {
+        given.push(timeoutSec);
+        return Promise.resolve("sent");
+      },
+      ({ reason }) => reason,
+    );
+    expect(await run(["git", "push"], { timeoutSec: 20 })).toBe("sent");
+    expect(given[0]).toBeLessThan(20);
+    expect(await run(["git", "push"], { timeoutSec: 0.0001 })).toContain(
+      "took all the time it had",
+    );
+    expect(given).toHaveLength(1);
+  });
+
+  test("a cancelled publication never starts the writer", async () => {
+    install();
+    expect(
+      await runs(["git", "push"], { signal: AbortSignal.abort() }),
+    ).toContain("publication was cancelled");
+    expect(estate.calls).toEqual([]);
+  });
+});
+
 describe("what cannot be told is refused", () => {
   const REFUSED = /^authority-unverified: /;
+
+  test("refuses a GraphQL write whose complete targets cannot be read", async () => {
+    install();
+    const query =
+      'mutation { resolveReviewThread(input: {threadId: "T_1"}) { clientMutationId } second: resolveReviewThread(input: {threadId: "T_2"}) { clientMutationId } }';
+    expect(
+      await runs(["gh", "api", "graphql", "-f", `query=${query}`]),
+    ).toMatch(REFUSED);
+  });
+
+  test.each(["notion", "store"] as const)(
+    "refuses an unbound %s write",
+    async (system) => {
+      install();
+      expect(
+        await publicationRefusal({
+          system,
+          act: "append",
+          repositories: [],
+          nodes: [],
+        }),
+      ).toMatchObject({ code: "authority-unverified" });
+    },
+  );
 
   test("a command that cannot be read", async () => {
     install();
@@ -381,8 +492,16 @@ describe("what cannot be told is refused", () => {
       ["git", "-c", "alias.p=push", "p"],
       ["git", "lfs", "push", "origin", "main"],
       ["git", "subtree", "push", "--prefix=a", "origin", "main"],
-      ["gh", "api", "graphql", "-f", `query=${MUTATION}`, "-f", "i=PRRT_1"],
-      ["gh", "api", "repositories/1002/issues", "-f", "title=x"],
+      ["gh", "api", "repositories/1002/issues/3/comments", "-f", "body=x"],
+      [
+        "gh",
+        "api",
+        "graphql",
+        "-f",
+        `query=${MUTATION.replaceAll("$id", "$t")}`,
+        "-f",
+        "unrelatedId=PRRT_9",
+      ],
     ])
       expect(await runs(argv)).toMatch(REFUSED);
   });
@@ -449,23 +568,6 @@ describe("a run that jig run started", () => {
     expect(await runs(["git", "push"])).toBe("sent");
   });
 
-  test("publishes after rechecking the unchanged pull request from launch", async () => {
-    install({ [LAUNCH_PROOF]: await launched(3) });
-    expect(await runs(["git", "push"])).toBe("sent");
-    expect(
-      estate.fake.requests.filter(
-        ({ route }) => route === "repos/acme/app/pulls/3",
-      ),
-    ).toHaveLength(2);
-  });
-
-  test("refuses after the pull request's head repository changes", async () => {
-    install({ [LAUNCH_PROOF]: await launched(3) });
-    estate.repository("fork", 1002);
-    estate.heads.set(3, "acme/fork");
-    expect(await runs(["git", "push"])).toContain("pull request head changed");
-  });
-
   test("refuses a repository whose slug now identifies another unmanaged repository", async () => {
     install({ [LAUNCH_PROOF]: await launched() });
     estate.repositories.shift();
@@ -473,12 +575,25 @@ describe("a run that jig run started", () => {
     expect(await runs(["git", "push"])).toContain("is not what it was");
   });
 
-  test("a cancelled publication never starts the writer", async () => {
-    install();
-    expect(
-      await runs(["git", "push"], { signal: AbortSignal.abort() }),
-    ).toContain("publication was cancelled");
-    expect(estate.calls).toEqual([]);
+  test("each child of a local run refuses a destination absent from the launch proof", async () => {
+    const initialProof = await launched();
+    estate.repository("archive", 1002);
+    seed(
+      registry,
+      [
+        {
+          ...trees[1],
+          "repos/1002.json": recordText(UNMANAGED),
+        },
+      ],
+      head(),
+    );
+    for (let invocation = 0; invocation < 2; invocation++) {
+      install({ [LAUNCH_PROOF]: initialProof });
+      expect(
+        await runs(["gh", "pr", "comment", "7", "--repo", "acme/archive"]),
+      ).toContain("was not proven at launch");
+    }
   });
 
   test("is refused when that repository is another one by now", async () => {
@@ -490,6 +605,22 @@ describe("a run that jig run started", () => {
     expect(await runs(["git", "push"])).toContain("is not what it was");
     install({ [LAUNCH_PROOF]: "{" });
     expect(await runs(["git", "push"])).toContain("cannot be read");
+  });
+
+  test("publishes after rechecking the unchanged pull request from launch", async () => {
+    install({ [LAUNCH_PROOF]: await launched(3) });
+    expect(await runs(["git", "push"])).toBe("sent");
+    expect(
+      estate.fake.requests.filter(
+        ({ route }) => route === "repos/acme/app/pulls/3",
+      ),
+    ).toHaveLength(2);
+  });
+  test("refuses after the pull request's head repository changes", async () => {
+    install({ [LAUNCH_PROOF]: await launched(3) });
+    estate.repository("fork", 1002);
+    estate.heads.set(3, "acme/fork");
+    expect(await runs(["git", "push"])).toContain("pull request head changed");
   });
 });
 
@@ -520,6 +651,26 @@ describe("which commands publish", () => {
       ]);
   });
 
+  test("resolves variables used by the mutation, including every label", () => {
+    const document =
+      "mutation($i: AddLabelsToLabelableInput!) { addLabelsToLabelable(input: $i) { clientMutationId } }";
+    expect(
+      commandPublication(["gh", "api", "graphql", "--input", "-"], {
+        stdin: JSON.stringify({
+          query: document,
+          variables: {
+            unusedId: "I_unused",
+            i: {
+              labelableId: "I_1",
+              labelIds: ["LA_1", "LA_2"],
+              clientMutationId: "not-a-node",
+            },
+          },
+        }),
+      })?.nodes,
+    ).toEqual(["I_1", "LA_1", "LA_2"]);
+  });
+
   test("help and a version are governed like every other unrecognised command", () => {
     expect(publishes("gh", "stack", "--version")).not.toBeNull();
     expect(publishes("gh", "pr", "comment", "--help")).not.toBeNull();
@@ -527,11 +678,14 @@ describe("which commands publish", () => {
       publishes("gh", "pr", "comment", "3", "--body", "--help"),
     ).not.toBeNull();
   });
-
-  test("a push with an explicit repository option does not mistake its refspec for a remote", () => {
+  test("a push goes to its first argument, whatever its repository option says", () => {
     expect(
-      publishes("git", "push", "--repo", "origin", "HEAD:main")?.destination,
-    ).toBe("origin");
+      publishes("git", "push", "--repo", "origin", "https://x.example/a/b.git")
+        ?.destination,
+    ).toBe("https://x.example/a/b.git");
+    expect(publishes("git", "push", "--repo", "origin")?.destination).toBe(
+      "origin",
+    );
   });
 
   test("a push with inline configuration must prove its destination", () => {
@@ -547,19 +701,16 @@ describe("which commands publish", () => {
       publishes("git", "-cuser.name=fixture", "push", "origin")?.unreadable,
     ).toBeUndefined();
   });
-
   test("a later absolute -C directory replaces an earlier one", () => {
     expect(publishes("git", "-C", "first", "-C", "/second", "push")?.cwd).toBe(
       "/second",
     );
   });
-
   test("an attached checkout option is accounted for before a push", () => {
     expect(publishes("git", "-C", "first", "-C/second", "push")?.cwd).toBe(
       "/second",
     );
   });
-
   test("a method or a repository given twice hides nothing", () => {
     expect(
       publishes("gh", "api", "-XGET", "-XDELETE", "repos/acme/app/labels/x")
@@ -570,38 +721,6 @@ describe("which commands publish", () => {
         ?.repositories,
     ).toEqual(["acme/app", "acme/other"]);
   });
-
-  test("an ID that is no thing written to is left out", () => {
-    const document =
-      'mutation($i: X!) { set(input: $i, labelId: "LA_1", clientMutationId: "c") { x } }';
-    expect(
-      commandPublication(["gh", "api", "graphql", "--input", "-"], {
-        stdin: JSON.stringify({
-          query: document,
-          variables: {
-            i: {
-              issueId: "I_1",
-              labelIds: ["LA_2"],
-              fields: [{ fieldId: "F_1", singleSelectOptionId: "O_1" }],
-            },
-          },
-        }),
-      })?.nodes,
-    ).toEqual(["I_1", "LA_2", "LA_1"]);
-  });
-
-  test("collects every inline node ID in a mutation list", () => {
-    expect(
-      publishes(
-        "gh",
-        "api",
-        "graphql",
-        "-f",
-        'query=mutation { update(input: { issueIds: ["I_1", "I_2"] }) { x } }',
-      )?.nodes,
-    ).toEqual(["I_1", "I_2"]);
-  });
-
   test("refuses REST routes with a repository placeholder", () => {
     expect(
       publishes("gh", "api", "-X", "PATCH", "repos/{owner}/other/issues/1")

@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { scriptArgv } from "../../../../tools/packages/harness/skill-argv.ts";
 import { readArguments } from "../../../shared/pickup/start-command.ts";
 import { STATE_SECTIONS } from "../scripts/notebook.ts";
 
@@ -214,14 +215,14 @@ describe("orchestrate's contract", () => {
     for (const [, block] of blocks.slice(1, 2)) {
       const line = (block ?? "").trim();
       const match =
-        /^bun "\$\{CLAUDE_SKILL_DIR\}([^"]+)" dispatch\.identity --json$/.exec(
+        /^bun "\$\{CLAUDE_SKILL_DIR\}\/\.\.\/\.\.\/runtime\/standalone-harness\.ts" -- skill (\S+) (\S+) dispatch\.identity --json$/.exec(
           line,
         );
       expect(match, line).not.toBeNull();
       const result = Bun.spawnSync(
         [
           process.execPath,
-          resolve(directory, `.${match?.[1]}`),
+          ...scriptArgv(match?.[1] ?? "", match?.[2] ?? ""),
           "dispatch.identity",
           "--json",
         ],

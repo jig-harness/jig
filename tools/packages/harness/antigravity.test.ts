@@ -86,7 +86,7 @@ describe.skipIf(
       ...manifest,
       sequence: 2,
       tools: [
-        lockedTool("codex", suite.pluginRoot),
+        lockedTool("claude-code", suite.pluginRoot),
         lockedTool("antigravity", suite.pluginRoot),
       ],
     }));

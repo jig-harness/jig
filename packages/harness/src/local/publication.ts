@@ -143,6 +143,10 @@ class Publisher {
       return unverified(
         `nothing ties a ${act.system === "jira" ? "Jira" : "Linear"} namespace to a registry yet, so it cannot be proven unmanaged`,
       );
+    if (act.system === "notion" || act.system === "store")
+      return unverified(
+        "no authority binds the reflection store to this repository",
+      );
     this.#installed ??= this.#at.installed();
     if (!this.#installed.ok) return this.#installed;
     return this.#proven(act, this.#installed.value);
@@ -201,20 +205,10 @@ class Publisher {
     return found.ok ? ok([...named.value, ...found.value]) : found;
   }
 
-  /** Compare fresh evidence with launch and earlier writes, then remember newly proven repositories. */
+  /** Compares fresh evidence with the launch and earlier writes. A local run writes only where its launch proof, which every child inherits, says; otherwise a newly proven repository is remembered. */
   #changed(proofs: readonly Proof[]): Refusal | undefined {
     if (!this.#launch.ok) return this.#launch;
-    for (const proof of proofs) {
-      const expectedId = this.#idsBySlug.get(slug(proof));
-      const expected = this.#known.get(proof.id);
-      if (
-        (expectedId !== undefined && expectedId !== proof.id) ||
-        (expected !== undefined && expected !== identityOf(proof))
-      )
-        return unverified(
-          `${proof.owner}/${proof.name} is not what it was when first proven; start the run again`,
-        );
-    }
+    const fromLaunch = this.#at.env[LAUNCH_PROOF] !== undefined;
     const byId = new Map(proofs.map((proof) => [proof.id, proof]));
     for (const { id, owner, name, heads } of this.#launch.value) {
       const fresh = byId.get(id)?.heads ?? [];
@@ -228,6 +222,21 @@ class Publisher {
       )
         return unverified(
           `${owner}/${name}: a pull request head changed since launch; start the run again`,
+        );
+    }
+    for (const proof of proofs) {
+      const expectedId = this.#idsBySlug.get(slug(proof));
+      const expected = this.#known.get(proof.id);
+      if (
+        (expectedId !== undefined && expectedId !== proof.id) ||
+        (expected !== undefined && expected !== identityOf(proof))
+      )
+        return unverified(
+          `${proof.owner}/${proof.name} is not what it was when first proven; start the run again`,
+        );
+      if (fromLaunch && expected === undefined)
+        return unverified(
+          `${proof.owner}/${proof.name} was not proven at launch; name the destination when starting the local run`,
         );
     }
     for (const proof of proofs) {

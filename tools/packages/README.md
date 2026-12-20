@@ -144,8 +144,8 @@ run under `bun test`, which can read any file at run time; only the imports
 are checked, not what a test reads by path.
 
 `bundledSources` is the one declared exception to "only its own directory": a
-list of repository folders (the harness lists `plugin/shared` and
-the scripts folders of the skills it runs code of) whose code the package bundles from its single
+list of repository folders (the harness lists `plugin/shared`, the plugin's
+manifest and the scripts of three skills) whose code the package bundles from its single
 source, where the skills load it too. A listed folder must exist, lie outside
 `packages/`, and have a glob in `packages/turbo.json`'s `globalDependencies`,
 which the cache policy check requires. The input digest, the typecheck and the
@@ -198,9 +198,12 @@ allow-list of built-ins (`node:fs`, `node:path`, `node:crypto` and a few more;
 `node:process`, whose import would hand out a loader under another name; code
 reads the `process` global; `EXTRA_MODULES` names the exceptions with their
 reasons: `@jig/harness` may import `node:child_process`, because it starts the
-agent tools, and `node:async_hooks` and `bun:sqlite`, because its governed
-GitHub transport records each call's caller, budget and cost; and `@jig/hub`
-may import `node:net`, because it holds its listening sockets from before the
+agent tools, `node:async_hooks` and `bun:sqlite`, because its governed GitHub
+transport records each call's caller, budget and cost, and `node:net`, because
+it passes an isolated agent's connections on to its model; `@jig/dispatcher`
+may import `node:child_process`, because it starts the harness, git and gh,
+and `bun:sqlite`, because a locked database file keeps a second dispatcher
+out; and `@jig/hub` may import `node:net`, because it holds its listening sockets from before the
 recovery fence moves), a
 load by a computed name (`import()` or `require()` of a variable, `createRequire`,
 `getBuiltinModule`; a member of those names counts when read from the global
@@ -255,6 +258,8 @@ still denies and records calls to bind a socket.
 | `harness/suite.ts`, `session.ts`, `agent-program.ts`              | Test support: an installed harness, its dispatcher and agent. |
 | `harness/github-estate.ts`, `harness/public-github.ts`                 | Test support: what public GitHub shows a local run.           |
 | `harness/host-commands.test.ts`, `harness/gc/`, `harness/budget/` | The harness's `jig gc` and `jig budget`: parity with the last captured release, and the moved modules' tests. |
+| `harness/skill-commands.test.ts`, `harness/<skill>/` | The moved skills' scripts: parity with the last captured release, and their own suites. |
+| `harness/skill-program.ts`, `harness/guarded-skill-program.ts` | Test support: the `jig skill` command from source, the second with a target that turns managed. |
 | `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures.                 |
 | `start-hub-postgres.sh`                                           | Starts a disposable PostgreSQL primary and synchronous standby. |
 | `hub-server-data.ts`, `hub-server-fixture.ts`, `hub-server-inbox.ts`, `hub-server-install.ts`, `hub-server-wire.ts` | Test support: installed Hub process, its messages, wire requests and fixtures. |

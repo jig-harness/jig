@@ -191,7 +191,7 @@ class World {
         labels: conn([
           { id: "LA_ip", name: "In Progress" },
           ...(this.#extra.repoLabels ?? []).map((name) => ({
-            id: `LA_${name}`,
+            id: `LA_${btoa(name)}`,
             name,
           })),
         ]),
@@ -223,7 +223,7 @@ class World {
       // Any label but In Progress: a label the claim adds besides its state's.
       const others = ((labelIds as string[] | undefined) ?? [])
         .filter((id) => id !== "LA_ip")
-        .map((id) => id.slice("LA_".length));
+        .map((id) => atob(id.slice("LA_".length)));
       const moves = others.length === 0;
       this.writes.push(["TrackerAddLabels", others.join(",")].join(" ").trim());
       this.#labels = [...this.#labels, ...(moves ? ["In Progress"] : others)];

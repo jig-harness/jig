@@ -31,7 +31,7 @@ import {
   GitHubApiError,
   httpTransport,
 } from "../../../../plugin/shared/tracker/github/transport.ts";
-import { GitHubClient } from "../../../../plugin/skills/reflect/scripts/lib/github/api.ts";
+import { GitHubClient } from "../../../../packages/harness/src/skills/reflect/lib/github/api.ts";
 
 const TOKEN = "https-budget-token";
 const ENV = { GH_TOKEN: TOKEN };

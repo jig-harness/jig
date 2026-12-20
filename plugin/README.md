@@ -222,17 +222,26 @@ script for that shell.
 
 The [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
 is a `jig` program installed once on the machine, apart from the plugin and
-with releases of its own. It takes over the local work the plugin's scripts do,
-so that the copy each agent tool keeps of the plugin can stay small. The
-scripts of `do-item` and `followup` are in it already, and those two skills
-start them through the plugin's launcher, so both need it installed. No release
-of it is published yet:
+with releases of its own. It takes over the local work of the plugin's scripts,
+so that the copy each agent tool keeps of the plugin can stay small. These
+skills need it, because their scripts are in it: `do-item`, `followup`,
+`resolve-review-comments`, `resolve-conflicts`, `review`, `fix-ci`,
+`change-areas`, `changelog`, `reflect` and `review-reflections`. Keep using the
+earlier plugin release until a compatible signed harness release is available.
+The release manifest identifies the plugin trees tested with that harness.
+Install that set before switching the plugin and run `jig doctor` to verify it.
+The plugin carries the launcher that starts the harness:
 
 ```sh
 bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
   <plugin>/runtime/standalone-harness.ts [--operation <operation,...>] -- <harness arguments...>
 ```
 
+- **How a skill runs a script.** The harness arguments
+  `skill <skill> <script> [arguments...]` run one script of a skill and return
+  its exit code. Before a script publishes anything, the harness proves that
+  the repositories it writes to are not managed by a hub, and otherwise refuses
+  with `authority-unverified`.
 - **How it finds the program.** Through the installation record the harness's
   installer writes, `~/.jig/harness/installation.json` (`JIG_HOME` moves
   `~/.jig`). It never looks on `PATH`, in a checkout or in the plugin cache,
@@ -625,7 +634,8 @@ committed: no copy of the skill, no install script, no generated files.
    [EXTENDING.md](EXTENDING.md).
    Fields a skill does not read are ignored, so other tooling can share the
    file. Check it by running the skill's first step from the repository:
-   `bun <plugin>/skills/resolve-review-comments/scripts/consumer-config.ts`
+   `jig skill resolve-review-comments consumer-config` (the
+   [standalone harness](#the-standalone-harness)'s command)
    prints the values or says what is missing, and
    `bun <plugin>/skills/audit/scripts/config-fit.ts` checks every field
    against the plugin's schema and the repository (misspelt or deprecated
@@ -639,7 +649,7 @@ committed: no copy of the skill, no install script, no generated files.
    [those fields](CONFIGURATION.md#a-hosts-opt-in-to-bypass). The
    [configuration layers](CONFIGURATION.md#configuration-layers) section
    explains the order, and
-   `bun <plugin>/skills/resolve-review-comments/scripts/jig-config.ts` shows
+   `jig skill resolve-review-comments jig-config` shows
    which layer set each value.
 
 2. **Tell agents and people where the skill comes from.** Add a short section
@@ -685,7 +695,8 @@ committed: no copy of the skill, no install script, no generated files.
    (`"permissions": { "allow": ["Bash(pnpm *)"] }` in `.claude/settings.json`)
    or approve it when asked.
 
-The skills find each other beside themselves in the plugin: `drive-pr` runs
+The skills find each other beside themselves in the plugin, or through the
+standalone harness where it holds the scripts: `drive-pr` runs
 `resolve-review-comments` for each round, and `do-item` starts `drive-pr`.
 One exception: when the repository keeps its own copy of `drive-pr` in
 `.claude/skills/drive-pr`, the review skill uses that copy instead of the
@@ -958,7 +969,7 @@ them together.
 
 Normally only the agent runs a skill's scripts. When a repository's own code
 also needs them (for example a sibling skill that imports a shared module, a
-status board that runs `await-round.ts`, or a dashboard that asks
+status board, or a dashboard that asks
 `work-batch`'s `candidates.ts --eligibility` which issues may be batched), it
 must find the installed copy,
 because the repository holds none. Look in this order and fail

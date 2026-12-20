@@ -194,7 +194,7 @@ describe("settling a run", () => {
     if (!answer.ok) throw new Error(answer.failure.reason);
     const text = renderSettled(answer.value);
     const script =
-      /(\S+main\.ts) skill followup marker done 7/.exec(text)?.[1] ?? "";
+      /(\S+\.ts)(?: --)? skill followup marker done 7/.exec(text)?.[1] ?? "";
     expect(isAbsolute(script)).toBe(true);
     expect(existsSync(script)).toBe(true);
     expect(text).not.toContain("${");

@@ -227,6 +227,8 @@ export function writeChildInput(
 export interface RunOptions {
   /** Seconds before the child is killed. Omit for no deadline. */
   timeoutSec?: number;
+  /** A last check right before the start, after any proof of what the run publishes; it throws to stop the run. */
+  beforeStart?: () => Promise<void>;
   /** Stops the child (and its process group when it has one) when aborted. */
   signal?: AbortSignal;
   /**

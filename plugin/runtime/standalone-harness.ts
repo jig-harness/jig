@@ -48,7 +48,7 @@ import {
   ok,
   type Outcome,
 } from "../shared/outcome.ts";
-import { SKILL_PLUGIN_ROOT } from "../shared/skill-program.ts";
+import { SKILL_PLUGIN_ROOT } from "../shared/skill-plugin-root.ts";
 import { errorName } from "./standalone-harness-files.ts";
 import {
   DIGEST,

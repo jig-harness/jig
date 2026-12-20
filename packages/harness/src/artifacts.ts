@@ -3,7 +3,7 @@
 // digest and size from those bytes; structured files must fit their closed
 // schema, and a kind the order has no use for is refused.
 import { digestOf } from "./digest.ts";
-import { fileBelow } from "./paths.ts";
+import { fileBelow, removeAttemptDirectory } from "./paths.ts";
 import { errorName, ok, type Outcome, refuse } from "./refusal.ts";
 import {
   type ArtifactKind,
@@ -86,11 +86,24 @@ function contentOf(
   return holds(value) ? { value } : { problem: "does not fit its schema" };
 }
 
+/** Discards the attempt's output when any file examined holds the agent's sign-in. */
+export function isDiscarded(
+  outputDir: string,
+  bytes: Buffer,
+  secrets: readonly string[],
+): boolean {
+  const isHeld = secrets.some((secret) => bytes.includes(secret));
+  if (isHeld) removeAttemptDirectory(outputDir);
+  return isHeld;
+}
+
 export function collectArtifacts(
   outputDir: string,
   listed: readonly ListedArtifact[],
   rules: ArtifactRules,
   checks: ContentChecks,
+  /** Values no file may hold. */
+  secrets: readonly string[],
 ): Outcome<Collected> {
   const problem = listProblem(listed, rules);
   if (problem !== undefined) return unusable(problem);
@@ -103,6 +116,8 @@ export function collectArtifacts(
       most: holds === undefined ? ARTIFACT_BYTES : STRUCTURED_BYTES,
     });
     if (!bytes.ok) return unusable(bytes.reason);
+    if (isDiscarded(outputDir, bytes.value, secrets))
+      return unusable(`the ${kind} file held the agent's sign-in`);
     if (holds !== undefined) {
       const content = contentOf(bytes.value, holds);
       if ("problem" in content)

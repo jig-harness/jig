@@ -5,7 +5,7 @@ import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { runningCompiled } from "../../../../plugin/shared/bun-child.ts";
 import { attempt } from "../../../../plugin/shared/outcome.ts";
-import { SKILL_PLUGIN_ROOT } from "../../../../plugin/shared/skill-program.ts";
+import { SKILL_PLUGIN_ROOT } from "../../../../plugin/shared/skill-plugin-root.ts";
 import { readRecord } from "../installed.ts";
 import { jigHome, recordPath } from "../record.ts";
 import { guidance } from "../refusal.ts";

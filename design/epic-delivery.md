@@ -439,7 +439,7 @@ closure invariant consistently for epics:
 
 - Update every `/epic-acceptance-review` reference in
   `reconcile_parent_status.ts` and
-  `plugin/skills/resolve-review-comments/__tests__/severity-mapping.test.ts` to
+  `tools/packages/harness/resolve-review-comments/severity-mapping.test.ts` to
   `/jig:accept-epic`.
 - Add an optional `acceptance?: { verdict: "ACCEPT" | "ACCEPT-WITH-FOLLOWUPS" | "REJECT" | "invalid" | null; waived: boolean }`
   field to `ReconcileInput` (populated in `lib/reconcile-answers.ts` when
@@ -806,7 +806,7 @@ tests, documentation, and the audit where applicable.
    `/jig:accept-epic` exists.** Update `/epic-acceptance-review` →
    `/jig:accept-epic` in
    `packages/harness/src/skills/do-item/reconcile_parent_status.ts` and
-   `plugin/skills/resolve-review-comments/__tests__/severity-mapping.test.ts`;
+   `tools/packages/harness/resolve-review-comments/severity-mapping.test.ts`;
    add optional `acceptance` input and the `"acceptance_required"` and
    `"followups_required"` verdicts so
    epics (`parentIsEpic !== false`) return `set_status: done` strictly on a

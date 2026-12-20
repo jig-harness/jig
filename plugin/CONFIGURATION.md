@@ -65,7 +65,7 @@ Contents: [the file](#the-file) ·
   dropped), `drive.escape_baseline_doc`,
   and the `fleet_health` fields. The checks below report refused values
   only, and only for the fields they print.
-- **Check it.** `bun <plugin>/skills/resolve-review-comments/scripts/jig-config.ts`
+- **Check it.** `jig skill resolve-review-comments jig-config`
   prints every field set in any layer, its value and the file or variable
   that set it (`jig-config.ts review` narrows it to one section, `--json`
   for a script);
@@ -76,7 +76,7 @@ Contents: [the file](#the-file) ·
   not exist, required checks that never run, and declared values the
   repository contradicts; with `--draft` it prints a starter file instead,
   each value the repository implies with the fact it came from;
-  `bun <plugin>/skills/resolve-review-comments/scripts/consumer-config.ts`
+  `jig skill resolve-review-comments consumer-config`
   prints the review skill's values or what is missing;
   `bun --no-env-file --config="<plugin>/runtime/bunfig.toml" "<plugin>/runtime/standalone-harness.ts" skill do-item pr-plan open` prints the pull-request
   policy as it applies to the current branch.
@@ -276,8 +276,8 @@ an error.
 | `calibration` | any | no | Notes for people; not read |
 
 The [test fixture](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
-[`review-triage.yaml`](https://github.com/jig-harness/jig/blob/main/plugin/skills/resolve-review-comments/__tests__/fixtures/review-triage.yaml)
-is a complete example.
+`review-triage.yaml`, beside the `resolve-review-comments` tests in Jig's
+repository, is a complete example.
 
 ## `repository`
 
@@ -1637,7 +1637,7 @@ The integration branch is not a field of this section: it is
 job from the event that started it; elsewhere from `origin/HEAD`, then
 `gh repo view`). The branch check's comparison base is never
 `repository.base_branch`; see
-[the skill's scripts reference](skills/changelog/scripts/README.md#the-branch-check).
+[the skill's scripts reference](skills/changelog/references/scripts.md#the-branch-check).
 
 ## `code_stats`
 

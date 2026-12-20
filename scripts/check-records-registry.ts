@@ -1,7 +1,9 @@
 // Every record the plugin keeps is registered in the records registry
 // (`plugin/shared/records/registry.ts`, the view a person reads is
 // `plugin/RECORDS.md`). The registry declares; this gate derives. Under
-// `plugin/` and `packages/harness/src/skills/` (the local skills' scripts), outside `__tests__/`, `fixtures/` and `vendor/`, it finds:
+// `plugin/` and the standalone harness's skill scripts
+// (`packages/harness/src/skills/`), outside `__tests__/`, `fixtures/` and
+// `vendor/`, it finds:
 //
 // - every hidden-marker literal in the code: `<!--` followed by a name, in a
 //   TypeScript or JavaScript file, on a line that is not a comment line (one
@@ -30,8 +32,9 @@
 // waiver a person writes). A marker matches when the literal's text starts
 // with it and the next character cannot continue a name. The registry's own
 // entries must still be found: a registered marker, family or table that no
-// code names any more, or a kind whose owner is not a file under either,
-// is a finding too, so the registry cannot keep a kind that is gone.
+// code names any more, or a kind whose owner is not a file under `plugin/`
+// (or, written `harness:<path>`, under `packages/harness/src/`), is a
+// finding too, so the registry cannot keep a kind that is gone.
 //
 // This checks source text without evaluating expressions or assembling strings.
 // Marker matching does not lex comments: a marker in a trailing comment after
@@ -65,18 +68,17 @@ const REMEDY = `register the record in the records registry, in the module for i
 /** The drive's state library, whose patterns carry their family. */
 export const STATE_LIBRARY = "plugin/skills/drive-pr/scripts/lib/state/";
 
-const CODE = /\.(?:[cm]?ts|[cm]?js)$/;
+/** Where the code that keeps records lives: the plugin, and the skill scripts the standalone harness runs. */
+const PLUGIN_ROOT = "plugin";
+const HARNESS_ROOT = "packages/harness/src";
+const HARNESS_OWNER = "harness:";
+const ROOTS = [`${PLUGIN_ROOT}/`, `${HARNESS_ROOT}/skills/`];
 
-/** The local skills' scripts that run in the standalone harness. */
-const SKILL_SCRIPTS = "packages/harness/src/skills/";
-/** Where the code that keeps the records lives. */
-const PLACES = ["plugin/", SKILL_SCRIPTS];
-const PLACES_SAID = PLACES.join(" or ");
+const CODE = /\.(?:[cm]?ts|[cm]?js)$/;
 
 /** Whether the gate reads a repository path. */
 export function inScope(path: string): boolean {
-  if (!PLACES.some((place) => path.startsWith(place)) || !CODE.test(path))
-    return false;
+  if (!ROOTS.some((r) => path.startsWith(r)) || !CODE.test(path)) return false;
   const parts = path.split("/");
   return !["__tests__", "fixtures", "vendor"].some((p) => parts.includes(p));
 }
@@ -372,17 +374,16 @@ function nameNamed(
   );
 }
 
-/** How the registry writes an owner in the harness, since `plugin/` names no workspace package. */
-const IN_HARNESS = "harness:";
+/** Where an owner's path starts, and the path from there: `harness:` is the standalone harness's source, the rest `plugin/`. */
+function ownerPath(owner: string): { base: string; path: string } {
+  return owner.startsWith(HARNESS_OWNER)
+    ? { base: HARNESS_ROOT, path: owner.slice(HARNESS_OWNER.length) }
+    : { base: PLUGIN_ROOT, path: owner };
+}
 
-/** The repository path of a kind's owner, which the registry writes from `plugin/` unless it is a harness script. */
-const ownerPath = (owner: string): string =>
-  owner.startsWith(IN_HARNESS)
-    ? `${SKILL_SCRIPTS}${owner.slice(IN_HARNESS.length)}`
-    : `plugin/${owner}`;
-
-/** A regular owning file, with lexical and real paths contained in its place. */
+/** A regular owning file, with lexical and real paths contained in the directory its path starts at. */
 function ownerFault(root: string, owner: string): string | null {
+  const at = ownerPath(owner);
   const inside = (base: string, path: string) => {
     const rel = relative(base, path);
     return (
@@ -393,17 +394,13 @@ function ownerFault(root: string, owner: string): string | null {
     );
   };
   try {
-    const path = ownerPath(owner);
-    const place = resolve(
-      root,
-      owner.startsWith(IN_HARNESS) ? SKILL_SCRIPTS : "plugin",
-    );
-    const file = resolve(root, path);
-    return inside(place, file) &&
-      inside(realpathSync(place), realpathSync(file)) &&
+    const base = resolve(root, at.base);
+    const file = resolve(base, at.path);
+    return inside(base, file) &&
+      inside(realpathSync(base), realpathSync(file)) &&
       statSync(file).isFile()
       ? null
-      : `is not a regular file under ${PLACES_SAID}`;
+      : `is not a regular file under ${at.base}/`;
   } catch (error) {
     return `cannot be read: ${error instanceof Error ? error.message : String(error)}`;
   }
@@ -413,12 +410,13 @@ function ownerFault(root: string, owner: string): string | null {
 function goneFrom(root: string, named: Named[], kind: RecordKind): string[] {
   const name = kind.name;
   const fault = ownerFault(root, kind.owner);
+  const owner = ownerPath(kind.owner);
   return [
     ...(kind.markers ?? [])
       .filter((marker) => !markerNamed(named, marker))
       .map(
         (marker) =>
-          `${name}'s marker ${JSON.stringify(marker)} is in no code under ${PLACES_SAID}`,
+          `${name}'s marker ${JSON.stringify(marker)} is in no code under ${ROOTS.join(" or ")}`,
       ),
     ...(nameNamed(named, "family", kind.stateFamily)
       ? []
@@ -428,12 +426,12 @@ function goneFrom(root: string, named: Named[], kind: RecordKind): string[] {
     ...(nameNamed(named, "table", kind.table)
       ? []
       : [
-          `${name}'s table ${JSON.stringify(kind.table)} is created by no code under ${PLACES_SAID}`,
+          `${name}'s table ${JSON.stringify(kind.table)} is created by no code under ${ROOTS.join(" or ")}`,
         ]),
     ...(fault === null
       ? []
       : [
-          `${name}'s ${kind.foreign === undefined ? "owner" : "reader"} ${ownerPath(kind.owner)} ${fault}`,
+          `${name}'s ${kind.foreign === undefined ? "owner" : "reader"} ${owner.base}/${owner.path} ${fault}`,
         ]),
   ];
 }
@@ -451,7 +449,7 @@ function stale(
       .filter((entry) => !markerNamed(named, entry.marker))
       .map(
         (entry) =>
-          `the marker ${JSON.stringify(entry.marker)} listed as not a record is in no code under ${PLACES_SAID}`,
+          `the marker ${JSON.stringify(entry.marker)} listed as not a record is in no code under ${ROOTS.join(" or ")}`,
       ),
   ];
   return problems.map((problem) => ({

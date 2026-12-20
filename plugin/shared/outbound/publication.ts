@@ -14,14 +14,15 @@
  * loads it.
  */
 import { failed, type Failure } from "../outcome.ts";
+import { currentMs } from "../time.ts";
 import { apiRoute } from "./gh-route.ts";
-import { dropped } from "../dropped.ts";
+import { githubMutationTargets } from "./github-mutation-targets.ts";
 import { writesOrStreams } from "./graphql-document.ts";
 
 /** What is about to be published, as far as the request itself says. */
 export interface Publication {
-  /** The system written to: `github`, `git`, `linear`, `jira` or `notion`. */
-  readonly system: "github" | "git" | "linear" | "jira" | "notion";
+  /** The system written to; `store` is the reflection store a repository configured a command for. */
+  readonly system: "github" | "git" | "linear" | "jira" | "notion" | "store";
   /** The act, for a message: `gh pr comment`, `git push`. No value the request carries. */
   readonly act: string;
   /** The repositories it names, each `owner/name` or `host/owner/name`. */
@@ -35,6 +36,7 @@ export interface Publication {
   /** Where the command runs, when that is not this process's own directory or environment. */
   readonly cwd?: string | undefined;
   readonly env?: Readonly<Record<string, string | undefined>> | undefined;
+  /** Stops the proof, and with it the publication. */
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -62,11 +64,10 @@ export async function publicationRefusal(
   try {
     return await guard(publication);
   } catch (error) {
-    dropped(error, "the publication is refused in its place");
-    const kind = error instanceof Error ? error.name : "unknown error";
+    const fault = error instanceof Error ? error.name : typeof error;
     return failed(
       AUTHORITY_UNVERIFIED,
-      `${AUTHORITY_UNVERIFIED}: ${publication.act} was not sent, because whether it may be could not be established (${kind})`,
+      `${AUTHORITY_UNVERIFIED}: ${publication.act} was not sent, because proving its target failed with an unexpected ${fault}`,
       error,
     ).failure;
   }
@@ -159,32 +160,6 @@ function fieldsOf(args: readonly string[]): [string, string][] {
   return found;
 }
 
-/** A name that holds a node ID, and one whose ID is an organization's vocabulary or the caller's own word, not a thing written to. */
-const ID_NAME = /ids?(?:\[\])?$/i;
-const NO_TARGET = /(?:option|field|type|clientMutation)ids?(?:\[\])?$/i;
-const namesNode = (name: string): boolean =>
-  ID_NAME.test(name) && !NO_TARGET.test(name);
-
-/** The node IDs in a mutation's variables: every string under a name that ends in `id` or `ids`. */
-function nodesIn(value: unknown, name = ""): string[] {
-  if (typeof value === "string")
-    return namesNode(name) && value !== "" ? [value] : [];
-  if (Array.isArray(value)) return value.flatMap((item) => nodesIn(item, name));
-  return typeof value === "object" && value !== null
-    ? Object.entries(value).flatMap(([key, held]) => nodesIn(held, key))
-    : [];
-}
-
-/** The string values written inside a document in place of a variable. */
-const inlineNodes = (document: string): string[] =>
-  [
-    ...document.matchAll(/\b(\w*ids?)\s*:\s*(\[[^\]]*\]|"[^"\\\n]+")/gi),
-  ].flatMap(([, name = "", value = ""]) =>
-    !namesNode(name)
-      ? []
-      : [...value.matchAll(/"([^"\\\n]+)"/g)].map(([, id = ""]) => id),
-  );
-
 /** What a GraphQL request publishes: nothing for a query. */
 export function graphqlPublication(
   document: string,
@@ -192,10 +167,14 @@ export function graphqlPublication(
   about: Pick<Publication, "system" | "act" | "repositories">,
 ): Publication | null {
   if (!writesOrStreams(document)) return null;
-  const nodes = [...nodesIn(variables), ...inlineNodes(document)];
-  return nodes.length === 0 && about.repositories.length === 0
-    ? { ...about, nodes, unreadable: "it names nothing that it writes to" }
-    : { ...about, nodes };
+  const nodes = githubMutationTargets(document, variables);
+  return {
+    ...about,
+    nodes: nodes ?? [],
+    ...(nodes === undefined
+      ? { unreadable: "its mutation targets cannot all be established" }
+      : {}),
+  };
 }
 
 /** What a `gh api graphql` run publishes, its document read from the fields or the input. */
@@ -232,6 +211,8 @@ function ghGraphql(
       : unreadable("its input holds no document");
   }
   const fields = fieldsOf(args);
+  if (new Set(fields.map(([name]) => name)).size !== fields.length)
+    return unreadable("it repeats a document field");
   const query = fields.find(([name]) => name === "query")?.[1];
   if (query === undefined) return unreadable("it names no document");
   if (query.startsWith("@")) return unreadable("its document is in a file");
@@ -242,30 +223,35 @@ function ghGraphql(
   );
 }
 
-/** What a `gh` run other than `gh api` publishes; a command nobody listed as a read counts as a write. */
-function ghCommandPublication(
+/** The repositories the addresses in `args` are of: an address in place of a number names its own. */
+const addressed = (args: readonly string[]): string[] =>
+  args.flatMap(
+    (arg) =>
+      /^https?:\/\/([^/]+\/[^/]+\/[^/]+)\/(?:pull|issues)\//.exec(arg)?.[1] ??
+      [],
+  );
+
+/** What a `gh` subcommand publishes, or `null` for one that only reads. */
+function ghSubcommand(
   [command, sub]: readonly [string, string],
   args: readonly string[],
   repositories: readonly string[],
 ): Publication | null {
   if (READS.has(`${command} ${sub}`) || READS.has(`${command} *`)) return null;
-  // An address in place of a number names its own repository.
-  const addressed = args.flatMap(
-    (arg) =>
-      /^https?:\/\/([^/]+\/[^/]+\/[^/]+)\/(?:pull|issues)\//.exec(arg)?.[1] ??
-      [],
-  );
+  const named = /^[a-z-]+$/.test(sub) ? `${command} ${sub}` : command;
   return {
     system: "github",
-    act: `gh ${command}${/^[a-z-]+$/.test(sub) ? ` ${sub}` : ""}`,
-    repositories: [...repositories, ...addressed],
+    act: `gh ${named}`,
+    repositories: [...repositories, ...addressed(args)],
     nodes: [],
   };
 }
 
+const READ_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
+
 /** The method a `gh api` run sends: the one it names (a write, when it names several), else POST when it has a field or an input. */
 function apiMethod(args: readonly string[]): string {
-  const hasBody =
+  const sends =
     fieldsOf(args).length > 0 || flagValues(args, ["--input"]).length > 0;
   const named = flagValues(args, ["-X", "--method"]).map((method) =>
     method.toUpperCase(),
@@ -273,11 +259,25 @@ function apiMethod(args: readonly string[]): string {
   return (
     named.find((method) => !READ_METHODS.has(method)) ??
     named[0] ??
-    (hasBody ? "POST" : "GET")
+    (sends ? "POST" : "GET")
   );
 }
 
-const READ_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
+/** What a `gh api` run publishes, or `null` for one that only reads. */
+function ghApi(
+  given: readonly string[],
+  stdin: string | undefined,
+  repositories: readonly string[],
+): Publication | null {
+  const route = apiRoute(given);
+  // `-i` takes no value, so gh reads what follows it as the next short option.
+  const args = given.map((arg) => arg.replace(/^-i(?=.)/, "-"));
+  if (route === "graphql") return ghGraphql(args, stdin, repositories);
+  const method = apiMethod(args);
+  return READ_METHODS.has(method)
+    ? null
+    : restPublication(method, route, repositories, "gh api");
+}
 
 /** What a `gh` run with `args` publishes, or `null` when it only reads. */
 function ghPublication(
@@ -290,18 +290,12 @@ function ghPublication(
       !arg.startsWith("-") && !["-R", "--repo"].includes(args[at - 1] ?? ""),
   );
   if (command === "") return null;
-  const named = flagValues(args, ["-R", "--repo"]);
-  const repositories = [
-    ...(named.length > 0 ? named : [env.GH_REPO ?? ""]),
-  ].filter((repository) => repository !== "");
-  if (args[0] !== "api")
-    return ghCommandPublication([command, sub], args, repositories);
-  const route = apiRoute(args);
-  if (route === "graphql") return ghGraphql(args, stdin, repositories);
-  const method = apiMethod(args);
-  return READ_METHODS.has(method)
-    ? null
-    : restPublication(method, route, repositories, "gh api");
+  const named = flagValues(args, ["-R", "--repo"]).filter(Boolean);
+  const repositories =
+    named.length > 0 ? named : [env.GH_REPO ?? ""].filter(Boolean);
+  return args[0] === "api"
+    ? ghApi(args, stdin, repositories)
+    : ghSubcommand([command, sub], args, repositories);
 }
 
 /** What a REST write to `route` publishes. */
@@ -312,27 +306,25 @@ export function restPublication(
   act = "GitHub",
 ): Publication {
   const [, owner, name] = /^\/?repos\/([^/?]+)\/([^/?]+)/.exec(route) ?? [];
-  const about = {
+  // gh fills `{owner}/{repo}` from GH_REPO or the checkout, which the guard
+  // proves; a placeholder beside a literal part names a repository it cannot.
+  const filled = owner === "{owner}" && name === "{repo}";
+  const unreadable =
+    owner === undefined || name === undefined
+      ? "its address names no repository"
+      : !filled && `${owner}${name}`.includes("{")
+        ? "its address holds an unresolved repository placeholder"
+        : undefined;
+  return {
     system: "github",
     act: `${act} ${method.toUpperCase()}`,
+    repositories: [
+      ...repositories,
+      ...(filled || unreadable !== undefined ? [] : [`${owner}/${name}`]),
+    ],
     nodes: [],
-  } as const;
-  if (owner === undefined || name === undefined)
-    return {
-      ...about,
-      repositories,
-      unreadable: "its route names no repository",
-    };
-  // A placeholder is resolved by gh from its runtime context. This guard does
-  // not have that parser, so it must not prove a different literal target.
-  if (owner.startsWith("{") || name.startsWith("{"))
-    return {
-      ...about,
-      repositories,
-      unreadable: "its route contains an unresolved repository placeholder",
-    };
-  const named = [`${owner}/${name}`];
-  return { ...about, repositories: [...repositories, ...named] };
+    ...(unreadable === undefined ? {} : { unreadable }),
+  };
 }
 
 /** git's own options that take their value as the next argument. */
@@ -351,107 +343,94 @@ const PUSH_VALUED = new Set([
   "-o",
   "--push-option",
   "--receive-pack",
-  "--exec",
   "--repo",
+  "--exec",
 ]);
 
-/** Whether one of git's own options sends a push somewhere the checkout's settings do not say. */
-const movesRemotes = (option: string, value: string): boolean =>
-  /^--(?:git-dir|work-tree|namespace)/.test(option) ||
-  /^(?:remote|url|branch|include|includeif)\./i.test(value);
+/** `path` as git reads a further `-C` after `cwd`: an absolute one replaces it. */
+const under = (cwd: string | undefined, path: string): string =>
+  cwd === undefined || /^(?:[\\/]|[a-z]:)/i.test(path)
+    ? path
+    : `${cwd}/${path}`;
 
-/** Config overrides may put the key and value in the same argument. */
-function gitConfiguration(option: string, value: string): string {
+/** A setting of one run that can name another address for a remote. */
+const MOVES_REMOTES = /^(?:remote|url|branch|include|includeif)\./i;
+
+/** The setting one of git's own options gives, its name first; the name and the value may share the option's argument. */
+function settingOf(option: string, value: string): string {
   if (option === "-c" || option === "--config-env") return value;
-  if (option.startsWith("-c") && !option.startsWith("--"))
-    return option.slice(2);
+  if (/^-c./.test(option)) return option.slice(2);
   return option.startsWith("--config-env=")
     ? option.slice("--config-env=".length)
     : "";
 }
 
-/** git's own options before its command: where the command stands, the folders they enter and whether they move its remotes. */
-function gitOptions(args: readonly string[]) {
-  const directories: string[] = [];
+/** What git's own options before its subcommand say: where the subcommand is, the directory, whether they move its remotes, and whether they rename a subcommand. */
+function gitOptions(args: readonly string[]): {
+  readonly end: number;
+  readonly cwd: string | undefined;
+  readonly moved: boolean;
+  readonly renamed: boolean;
+} {
+  let end = 0;
+  let cwd: string | undefined;
   let moved = false;
-  let alias = false;
-  let at = 0;
-  while (args[at]?.startsWith("-")) {
-    const [option = "", value = ""] = args.slice(at, at + 2);
+  let renamed = false;
+  while (args[end]?.startsWith("-")) {
+    const option = args[end] ?? "";
+    const value = args[end + 1] ?? "";
     if (option.startsWith("-C"))
-      directories.push(option === "-C" ? value : option.slice(2));
-    const config = gitConfiguration(option, value);
-    moved ||= movesRemotes(option, config);
-    alias ||= /^alias\./i.test(config);
-    at += GIT_VALUED.has(option) ? 2 : 1;
+      cwd = under(cwd, option === "-C" ? value : option.slice(2));
+    const setting = settingOf(option, value);
+    moved ||=
+      /^--(?:git-dir|work-tree|namespace)/.test(option) ||
+      MOVES_REMOTES.test(setting);
+    renamed ||= /^alias\./i.test(setting);
+    end += GIT_VALUED.has(option) ? 2 : 1;
   }
-  return { at, directories, moved, alias };
+  return { end, cwd, moved, renamed };
 }
 
-/** Where `git push` with `args` sends: its first argument that is no option, else its `--repo`. */
+/** The remote or address a push with `args` names: its first argument that is no option, which git prefers to a `--repo`, else that. */
 function pushDestination(args: readonly string[]): string | undefined {
-  const named = flagValues(args, ["--repo"]).at(-1);
-  if (named !== undefined) return named;
-  for (let at = 0; at < args.length; at += 1) {
-    const arg = args[at] ?? "";
-    if (arg === "--") return args[at + 1];
-    if (!arg.startsWith("-")) return arg;
-    if (PUSH_VALUED.has(arg)) at += 1;
-  }
-  return undefined;
+  const first = args.findIndex(
+    (arg, at) =>
+      arg === "--" ||
+      (!arg.startsWith("-") && !PUSH_VALUED.has(args[at - 1] ?? "")),
+  );
+  const named =
+    first === -1 ? undefined : args[args[first] === "--" ? first + 1 : first];
+  return named ?? flagValues(args, ["--repo"]).at(-1);
 }
 
-/** The git commands that publish, and those that do when `push` is their own command. */
-const PUSHES: ReadonlySet<string> = new Set(["push", "send-pack"]);
+/** The git commands that publish when `push` is their own command. */
 const PUSH_WITHIN: ReadonlySet<string> = new Set(["lfs", "subtree"]);
-
-/** Why a git run can publish in a way this module does not read, or nothing. */
-function unreadPush(
-  args: readonly string[],
-  at: number,
-  alias: boolean,
-): string | undefined {
-  if (PUSH_WITHIN.has(args[at] ?? "") && args.slice(at + 1).includes("push"))
-    return "it pushes through another git command";
-  return alias ? "its own options give a git command another name" : undefined;
-}
 
 /** What a `git` run with `args` publishes: a push, and nothing else. */
 function gitPublication(args: readonly string[]): Publication | null {
-  const { at, directories, moved, alias } = gitOptions(args);
-  const unread = unreadPush(args, at, alias);
-  if (unread !== undefined)
-    return {
-      system: "git",
-      act: "git push",
-      repositories: [],
-      nodes: [],
-      unreadable: unread,
-    };
-  if (!PUSHES.has(args[at] ?? "")) return null;
-  const destination = pushDestination(args.slice(at + 1));
+  const { end, cwd, moved, renamed } = gitOptions(args);
+  const command = args[end] ?? "";
+  const within =
+    PUSH_WITHIN.has(command) && args.slice(end + 1).includes("push");
+  if (!["push", "send-pack"].includes(command) && !within && !renamed)
+    return null;
+  const unreadable = within
+    ? "it pushes through another git command"
+    : renamed
+      ? "its own options give a git command another name"
+      : moved
+        ? "its own options say where its remotes are"
+        : undefined;
+  const destination =
+    unreadable === undefined ? pushDestination(args.slice(end + 1)) : undefined;
   return {
     system: "git",
     act: "git push",
     repositories: [],
     nodes: [],
     ...(destination === undefined ? {} : { destination }),
-    ...(directories.length === 0
-      ? {}
-      : {
-          cwd: directories.reduce(
-            (entered, directory) =>
-              /^(?:[\\/]|[a-z]:)/i.test(directory)
-                ? directory
-                : entered === ""
-                  ? directory
-                  : `${entered}/${directory}`,
-            "",
-          ),
-        }),
-    ...(moved
-      ? { unreadable: "its own options say where its remotes are" }
-      : {}),
+    ...(cwd === undefined ? {} : { cwd }),
+    ...(unreadable === undefined ? {} : { unreadable }),
   };
 }
 
@@ -462,7 +441,6 @@ export function commandPublication(
     readonly stdin?: string | undefined;
     readonly cwd?: string | undefined;
     readonly env?: Readonly<Record<string, string | undefined>> | undefined;
-    readonly signal?: AbortSignal | undefined;
   },
 ): Publication | null {
   const [program = "", ...args] = argv;
@@ -491,54 +469,74 @@ function within(outer?: string, inner?: string): string | undefined {
   return /^(?:[\\/]|[a-z]:)/i.test(inner) ? inner : `${outer}/${inner}`;
 }
 
+/** Why a start of `argv` may not publish, or `null`: for a program that is not started through `guardedRunner`. */
+export async function commandRefusal(
+  argv: readonly string[],
+  options: Pick<GuardedOptions, "stdin" | "cwd" | "env">,
+): Promise<PublicationRefusal | null> {
+  const publication = commandPublication(argv, options);
+  return publication === null ? null : publicationRefusal(publication);
+}
+
+/** What the guard needs to know of a run, and what it changes in it. */
+interface GuardedOptions {
+  stdin?: string | undefined;
+  cwd?: string | undefined;
+  env?: Readonly<Record<string, string | undefined>> | undefined;
+  timeoutSec?: number;
+  signal?: AbortSignal;
+  /** The caller's own last check, made after the guard answered and right before the start; it throws to stop the run. */
+  beforeStart?: () => Promise<void>;
+}
+
 /**
  * A process runner that asks the guard before a start that publishes; `refuse`
- * makes the failed result of one that may not. Without a guard it is `run`.
+ * makes the failed result of one that may not. The time the guard takes counts
+ * against the run's own deadline. Without a guard it is `run`.
  */
-export function guardedRunner<
-  T,
-  O extends {
-    stdin?: string | undefined;
-    cwd?: string | undefined;
-    env?: Readonly<Record<string, string | undefined>> | undefined;
-    signal?: AbortSignal;
-    timeoutSec?: number;
-  },
->(
+export function guardedRunner<T, O extends GuardedOptions>(
   run: (argv: string[], options: O) => Promise<T>,
   refuse: (refusal: PublicationRefusal) => T,
 ): (argv: string[], options: O) => Promise<T> {
-  return (argv, options) => {
-    if (guard === undefined) return run(argv, options);
-    const publication = commandPublication(argv, options);
-    if (publication === null) return run(argv, options);
-    const began = performance.now();
-    const timeout = options.timeoutSec;
-    const signal =
-      timeout === undefined
-        ? options.signal
-        : AbortSignal.any([
-            ...(options.signal === undefined ? [] : [options.signal]),
-            AbortSignal.timeout(Math.ceil(timeout * 1000)),
-          ]);
-    return publicationRefusal({ ...publication, signal }).then((refusal) => {
-      if (refusal !== null) return refuse(refusal);
-      if (signal?.aborted === true)
-        return refuse(
-          failed(AUTHORITY_UNVERIFIED, "publication was cancelled").failure,
-        );
-      return run(
-        argv,
-        timeout === undefined
-          ? options
-          : {
-              ...options,
-              timeoutSec: Math.max(
-                0,
-                timeout - (performance.now() - began) / 1000,
-              ),
-            },
+  const start = (argv: string[], options: O): Promise<T> =>
+    options.beforeStart === undefined
+      ? run(argv, options)
+      : options.beforeStart().then(() => run(argv, options));
+  return async (argv, options) => {
+    const publication =
+      guard === undefined ? null : commandPublication(argv, options);
+    if (publication === null) return start(argv, options);
+    const began = currentMs();
+    const { signal, timeoutSec } = options;
+    const bounds = [
+      ...(signal === undefined ? [] : [signal]),
+      ...(timeoutSec === undefined
+        ? []
+        : [AbortSignal.timeout(Math.ceil(timeoutSec * 1_000))]),
+    ];
+    const refusal = await publicationRefusal(
+      bounds.length === 0
+        ? publication
+        : { ...publication, signal: AbortSignal.any(bounds) },
+    );
+    const unsent = (why: string): T =>
+      refuse(
+        failed(
+          AUTHORITY_UNVERIFIED,
+          `${AUTHORITY_UNVERIFIED}: ${publication.act} was not sent, because ${why}`,
+        ).failure,
       );
-    });
+    const left =
+      timeoutSec === undefined
+        ? undefined
+        : timeoutSec - (currentMs() - began) / 1_000;
+    if (left !== undefined && left <= 0)
+      return unsent("proving its target took all the time it had");
+    if (refusal !== null) return refuse(refusal);
+    if (signal?.aborted === true) return unsent("it was cancelled");
+    return start(
+      argv,
+      left === undefined ? options : { ...options, timeoutSec: left },
+    );
   };
 }

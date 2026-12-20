@@ -139,31 +139,31 @@ function directAddresses(
       .map(({ value }) => value)
       .filter((value) => value !== "." && !remotes.includes(value)),
   );
-  return rewritten(program, cwd, [...direct]);
+  if (direct.size === 0) return ok([]);
+  const found: string[] = [];
+  for (const address of direct) {
+    const used = literalPushAddress(program, cwd, address);
+    if (!used.ok) return used;
+    found.push(...used.value);
+  }
+  return ok(found);
 }
 
-/** Addresses given in place of a remote's name, after git's rewriting of them. */
-function rewritten(
+/** Git exposes the fetch rewrite for a literal URL. Refuse when it may rewrite the push differently. */
+function literalPushAddress(
   program: Git,
   cwd: string,
-  given: readonly string[],
+  address: string,
 ): Outcome<readonly string[]> {
-  if (given.length === 0) return ok([]);
-  // Git shows how it rewrites such an address for fetching only.
   const forPush = settings(program, cwd, "^url[.].*[.]pushinsteadof$");
   if (!forPush.ok) return forPush;
   if (forPush.value.length > 0)
     return refuse(
       "authority-unverified",
-      "a push or a branch of this checkout names a remote by address while url.<base>.pushInsteadOf is set, so where it publishes cannot be read",
+      "url.<base>.pushInsteadOf is configured for this checkout, so its effective destination cannot be read",
     );
-  const found: string[] = [];
-  for (const address of given) {
-    const used = git(program, cwd, ["ls-remote", "--get-url", "--", address]);
-    if (!used.ok) return used;
-    found.push(...lines(used.value));
-  }
-  return ok(found);
+  const used = git(program, cwd, ["ls-remote", "--get-url", "--", address]);
+  return used.ok ? ok(lines(used.value)) : used;
 }
 
 /** Every address the checkout in `cwd` uses, each once. */
@@ -268,7 +268,7 @@ export function pushRemotes(
   if (!named.ok) return named;
   const used = lines(named.value).includes(destination)
     ? addressesOf(program, cwd, destination)
-    : rewritten(program, cwd, [destination]);
+    : literalPushAddress(program, cwd, destination);
   if (!used.ok) return used;
   const found = used.value.map(remoteOf);
   return found.length > 0 && found.every((remote) => remote !== undefined)

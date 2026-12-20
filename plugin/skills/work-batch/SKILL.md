@@ -48,7 +48,7 @@ fields it reads (the label roles, the repository, type and context labels,
 `do_item.agents.codearea_areas`, `drive.change_areas_catalog`) are in the
 plugin's [configuration reference](../../CONFIGURATION.md#work_batch). To
 read one value yourself, run
-`bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/jig-config.ts" <field>`.
+`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config <field>`.
 
 The dispatcher applies the configured `routing.stages.work_batch` standard
 model at launch. To select the same model before starting an interactive

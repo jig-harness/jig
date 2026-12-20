@@ -90,6 +90,8 @@ import {
   git,
   gitIdentityEnv,
   run,
+  type RunOptions,
+  type RunResult,
 } from "../../../../../plugin/shared/proc.ts";
 import {
   runRepoCommand,
@@ -156,7 +158,7 @@ import {
   readArchiveReferences,
 } from "./lib/archive-reference-read.ts";
 import { parsePostMerge } from "../../../../../plugin/shared/pickup/post-merge.ts";
-import { skillArgv } from "../self.ts";
+import { runSibling } from "../self.ts";
 import { openTracker } from "../../../../../plugin/shared/tracker/index.ts";
 import { failureExit } from "../../../../../plugin/shared/pickup/failure-exit.ts";
 import { trackerConfigFrom } from "../../../../../plugin/shared/tracker/config.ts";
@@ -232,19 +234,23 @@ async function viewPr(
   return prViewOf(pr, ghRunFailure(r), r.stdout);
 }
 
-/** The command that resolves changed files to change areas, and what to call it. */
-function areasCommand(): { argv: string[]; by: string } {
+/** Runs the command that resolves changed files to change areas, and says what to call it. */
+async function resolvedAreas(
+  options: RunOptions,
+): Promise<{ r: RunResult; by: string }> {
   const command = validationPlanCommand();
   if (command !== undefined)
-    return { argv: shellArgv(command), by: "drive.validation_plan_command" };
+    return {
+      r: await run(shellArgv(command), options),
+      by: "drive.validation_plan_command",
+    };
   return {
-    argv: skillArgv("change-areas", "resolve", [
-      "--files",
-      "-",
-      "--format",
-      "json",
-      "--no-validation",
-    ]),
+    r: await runSibling(
+      "change-areas",
+      "resolve",
+      ["--files", "-", "--format", "json", "--no-validation"],
+      options,
+    ),
     by: "the change-areas resolver",
   };
 }
@@ -258,8 +264,7 @@ async function changeAreasOf(
   dir: string,
   files: string[],
 ): Promise<ChangeAreas> {
-  const { argv, by } = areasCommand();
-  const r = await run(argv, {
+  const { r, by } = await resolvedAreas({
     cwd: dir,
     stdin: `${files.join("\n")}\n`,
     timeoutSec: AREAS_TIMEOUT_SEC,
@@ -845,7 +850,7 @@ async function releaseCommand(args: string[]): Promise<number> {
         ? { notes: [], error: "the facts hold no diff range" }
         : await mergeNotes(local, facts.range, notesDir, integrationRef);
   const status = await statusInCheckout(local, integrationRef, (checkout) =>
-    run(skillArgv("changelog", "status", ["--root", checkout, "--json"]), {
+    runSibling("changelog", "status", ["--root", checkout, "--json"], {
       cwd: dir,
       timeoutSec: STATUS_TIMEOUT_SEC,
     }),

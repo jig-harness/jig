@@ -97,7 +97,7 @@ Then:
   Read the logs of the runs
   `$DRIVE_PR_ROUND_FAILED_RUNS` names and of the statuses
   `$DRIVE_PR_ROUND_FAILED_STATUSES` names:
-  `bun "<skill-dir>/../fix-ci/scripts/parse-ci-log.ts" --pr <PR>`
+  `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill fix-ci parse-ci-log --pr <PR>`
   reads both, a status's log through the repository's `ci.log_command`
   (run in a copy of the default branch's files, never this pull request's
   checkout). A
@@ -642,7 +642,7 @@ comment is actually about before trusting it.
 decorates the pull request with check-run annotations instead of threads
 (SonarQube Cloud) creates neither a thread nor a summary finding. List them
 every round with
-`bun "<skill-dir>/../resolve-review-comments/scripts/list-scanner-annotations.ts" <PR>` and work each
+`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments list-scanner-annotations <PR>` and work each
 as `/jig:resolve-review-comments` § 3 "Scanner annotations" says: fix the ones
 accepted in the same commit as the round's other fixes, and report the rest in
 § 8. Only exit `0` reads the scanner's findings as complete: report the

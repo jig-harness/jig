@@ -357,7 +357,7 @@ function commitsProblem(
 }
 
 /** What binds a workspace to its repository and commit. */
-interface Binding extends GitDirs {
+export interface CheckedOut extends GitDirs {
   readonly commit: string;
   readonly ref?: string;
 }
@@ -368,7 +368,7 @@ function bindingOf(
   order: Order,
   forges: readonly string[],
   checkpoint?: Checkpoint,
-): Outcome<Binding> {
+): Outcome<CheckedOut> {
   const dirs = gitDirs(workspace, checkpoint);
   if (!dirs.ok) return dirs;
   const { repo } = order.payload as Readonly<Record<string, unknown>>;
@@ -379,7 +379,7 @@ function bindingOf(
 }
 
 /** Why the workspace is bound to something else than it was, or `undefined`. */
-function bindingDrift(was: Binding, is: Binding): Refusal | undefined {
+function bindingDrift(was: CheckedOut, is: CheckedOut): Refusal | undefined {
   if (is.gitDir !== was.gitDir || is.commonDir !== was.commonDir)
     return stale("has changed its git directory since it was verified");
   if (is.commit !== was.commit || is.ref !== was.ref)
@@ -395,6 +395,8 @@ export interface CheckoutVerified {
   confirm(checkpoint?: Checkpoint): Ending | undefined;
   /** A digest of what was accepted below the installed dependency directories. */
   readonly dependencies: string;
+  /** The git directories, the commit and the branch that were verified. */
+  readonly binding: CheckedOut;
 }
 
 /** What the installation lets a checkout be: the forges it binds to and the dependency directories it accepts. */
@@ -452,6 +454,7 @@ export async function verifyCheckout(
     if (!worktree.ok) return stale(worktree.problem);
     return ok({
       dependencies: worktree.value.dependencies,
+      binding: bound.value,
       confirm: (at?: Checkpoint): Ending | undefined => {
         try {
           const again = bindingOf(workspace, order, forges, at);

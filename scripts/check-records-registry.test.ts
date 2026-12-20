@@ -57,6 +57,8 @@ describe("scope", () => {
     );
     expect(inScope("plugin/skills/x/fixtures/a.ts")).toBe(false);
     expect(inScope("plugin/skills/drive-pr/SKILL.md")).toBe(false);
+    expect(inScope("packages/harness/src/skills/reflect/store.ts")).toBe(true);
+    expect(inScope("packages/harness/src/gc/receipts.ts")).toBe(false);
     expect(inScope("scripts/check-records-registry.ts")).toBe(false);
   });
 });
@@ -487,6 +489,21 @@ describe("findings", () => {
     ]);
   });
 
+  test("an owner may be a file of the standalone harness's source, and only of that", () => {
+    const at = scratch({
+      "plugin/a.ts": "",
+      "packages/harness/src/skills/reflect/store.ts": "",
+      "packages/harness/outside.ts": "",
+    });
+    const faults = (owner: string) =>
+      findings(at, [], [{ ...kind, markers: [], owner }], []);
+    expect(faults("harness:skills/reflect/store.ts")).toEqual([]);
+    expect(faults("harness:../outside.ts")[0]?.problem).toContain(
+      "is not a regular file under packages/harness/src/",
+    );
+    expect(faults("skills/reflect/store.ts")).toHaveLength(1);
+  });
+
   test("an owner must be a regular file contained in plugin", () => {
     for (const owner of [".", "../outside.ts", "a.ts/../..", "absent.ts"]) {
       const dir = scratch({ "plugin/a.ts": "", "outside.ts": "" });
@@ -504,8 +521,11 @@ describe("findings", () => {
     });
     const faults = (owner: string) =>
       findings(dir, [], [{ ...kind, markers: [], owner }], []);
-    expect(faults("harness:do-item/a.ts")).toEqual([]);
-    for (const owner of ["harness:../main.ts", "harness:do-item/gone.ts"])
+    expect(faults("harness:skills/do-item/a.ts")).toEqual([]);
+    for (const owner of [
+      "harness:../main.ts",
+      "harness:skills/do-item/gone.ts",
+    ])
       expect(faults(owner)).toHaveLength(1);
   });
 

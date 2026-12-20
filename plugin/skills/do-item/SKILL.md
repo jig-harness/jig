@@ -331,7 +331,7 @@ pre-flight.
 
 5. **exact** — **Change note, validate, pre-PR review, push, and open PR**:
    - Check whether the base branch uses change notes
-     (`bun "${CLAUDE_SKILL_DIR}/../changelog/scripts/check.ts" --base <remote>/<base>`);
+     (`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill changelog check --base <remote>/<base>`);
      if configured, add a change note before opening the PR.
    - Run the complete validation plan (from the change-area catalog, or the
      repository's gate command).
@@ -340,7 +340,7 @@ pre-flight.
      (`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item changed-lines <base>`); under 20
      lines skips Tiers 1–3 only. Keep `reviewSkills` and the runbook pass.
      For 20 or more lines, binaries or an unavailable count, run Tiers 1–3 plus review lenses
-     (`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../review/scripts/bunfig.toml" "${CLAUDE_SKILL_DIR}/../review/scripts/review.ts" setup --remote "<remote>" --base "<base branch>"`),
+     (`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill review review setup --remote "<remote>" --base "<base branch>"`),
      looping on `CRITICAL`/`REJECT` until approved; commit each approved review-loop fix before rerunning the gate or pushing. Full gate, verdict format,
      and pre-push hook failure protocol:
      [references/review-and-arm.md § Pre-PR code review gate](references/review-and-arm.md#pre-pr-code-review-gate).

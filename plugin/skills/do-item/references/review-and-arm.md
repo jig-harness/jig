@@ -20,7 +20,7 @@ so replace it with that absolute path yourself.
 ## Change note
 
 Only where the repository has opted in. Run
-`bun "<skill-dir>/../changelog/scripts/check.ts" --base <remote>/<base>`
+`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill changelog check --base <remote>/<base>`
 from the repository root, `<base>` being the branch the pull request merges
 into and `<remote>` the repository's git remote (`repository.remote`, else
 `origin`). It reads the configuration the base holds, not the branch's own, so
@@ -34,7 +34,7 @@ readers would notice or a configured path requires one, never edit the
 changelog or a version file, and run the same check with the other gates, so
 that a finding is fixed before the push. A branch that already edited the
 changelog or the version is converted first
-(`bun "<skill-dir>/../changelog/scripts/convert.ts" --base <remote>/<base>`,
+(`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill changelog convert --base <remote>/<base>`,
 the same base as the check, so a stacked branch moves only its own edits), and
 the result reviewed.
 
@@ -136,7 +136,7 @@ snapshot of its own. Create it, with the effective file list and diff, against
 the pull request's base:
 
 ```bash
-bun --no-env-file --config="<skill-dir>/../review/scripts/bunfig.toml" "<skill-dir>/../review/scripts/review.ts" setup --remote "<remote>" --base "<base branch>"
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill review review setup --remote "<remote>" --base "<base branch>"
 ```
 
 `<base branch>` is `<base>` without its `<remote>/` prefix. Then follow

@@ -55,7 +55,7 @@ Find these once, at the start:
   the docs skill's scar lint scans them too.
 - **Scar lint**: read `descar.lint_command` from the repository's Jig
   configuration with
-  `bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/jig-config.ts" descar.lint_command`
+  `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config descar.lint_command`
   (every layer, `.config/jig.yaml` among them; exit 2 means no layer sets
   it), a command that takes document paths as arguments. When it is absent, look for the lint the repository adopted from
   M4 (`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git ls-files '*check-descarring-scars*'`) and run it with `bun` (or the

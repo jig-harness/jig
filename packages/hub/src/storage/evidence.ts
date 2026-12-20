@@ -26,7 +26,7 @@ export interface EffectEvidence {
   readonly bytes: Uint8Array;
 }
 
-function evidenceObject(reservationId: string) {
+export function evidenceObject(reservationId: string) {
   return `effect:${identifier(reservationId)}`;
 }
 

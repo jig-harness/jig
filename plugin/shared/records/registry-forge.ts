@@ -26,8 +26,8 @@ const ANSWER_KEY = /^answer:\S+$/;
 
 const DRIVE = "skills/drive-pr/scripts/";
 const STATE = `${DRIVE}lib/state/`;
-const RRC = "skills/resolve-review-comments/scripts/";
-const REFLECT = "skills/reflect/scripts/";
+const RRC = "harness:skills/resolve-review-comments/";
+const REFLECT = "harness:skills/reflect/";
 
 export const FORGE: RecordKind[] = [
   // The ledger mirrors optional ciActions without extending the control-event vocabulary.
@@ -56,7 +56,7 @@ export const FORGE: RecordKind[] = [
   {
     name: "dispatch-followup",
     medium: "forge",
-    owner: "harness:followup/marker.ts",
+    owner: "harness:skills/followup/marker.ts",
     at: "a claim comment on the merged pull request (`forge-claims.ts`), a shared record (`shared.ts`)",
     markers: ["jig-dispatch-followup", "jig-dispatch-followup-data"],
     version: 2,
@@ -112,7 +112,7 @@ export const FORGE: RecordKind[] = [
   plain(
     "forge",
     "scanner-finding-reply",
-    `${RRC.replace("scripts/", "")}SKILL.md`,
+    "skills/resolve-review-comments/SKILL.md",
     "a comment on the pull request answering a scanner's finding, one `scanner-finding: <fingerprint>` marker line per finding, written by the session the skill instructs",
     0,
     "An answer to a code scanner's finding, one marker line per finding, which a later answer to the same finding reuses rather than posting again.",
@@ -276,7 +276,7 @@ export const TRACKER: RecordKind[] = [
   {
     name: "followup-reference-comment",
     medium: "tracker",
-    owner: "harness:followup/lib/item-status.ts",
+    owner: "harness:skills/followup/lib/item-status.ts",
     foreign: "the session following the followup skill",
     at: "a comment on an item a merged pull request names without closing it",
     markers: ["jig:followup-reference"],

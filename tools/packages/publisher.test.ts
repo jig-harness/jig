@@ -34,6 +34,18 @@ import {
 const trusting = { settings: { approval: false } };
 const published = { state: "published", pullRequest: 41 } as const;
 
+/** The pull request as GitHub shows it, which is what the hub compares. */
+const shownPull = ({ remote }: PublisherScratch) => ({
+  kind: "forge-write-applied",
+  forgeRecordId: "41",
+  pullRequest: {
+    repo: REPO,
+    baseBranch: "main",
+    headBranch: BRANCH,
+    headCommitSha: remote.show("rev-parse", BRANCH),
+  },
+});
+
 /** Nothing left this host. */
 function nothingPublished({ remote, forge, effects }: PublisherScratch) {
   expect(remote.branches()).toEqual(["main"]);
@@ -64,6 +76,7 @@ test("an attempt becomes one branch and one draft pull request", async () => {
       maintainer_can_modify: false,
     } as object,
   ] as typeof host.forge.pulls);
+  expect(host.effects.proofOf("forge.write")).toMatchObject(shownPull(host));
   expect(
     host.forge.requests.every(
       ({ authorization }) => authorization === `Bearer ${TOKEN}`,
@@ -310,6 +323,7 @@ test("a pull request whose answer was lost is found, not opened again", async ()
       .start(trusting)
       .publish(host.request(host.propose(host.patch()))),
   ).toEqual(published);
+  expect(host.effects.proofOf("forge.write")).toMatchObject(shownPull(host));
   expect(host.forge.pulls).toHaveLength(1);
 });
 

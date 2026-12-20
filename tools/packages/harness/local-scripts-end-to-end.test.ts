@@ -105,8 +105,9 @@ describe.skipIf(
   beforeAll(async () => {
     desk = new Desk();
     await desk.open();
-    suite = await startSuite(true);
+    suite = await startSuite({ withClaudePlugin: true });
     const made = await installInto(suite, "scripts", suite.release, {
+      tools: ["codex"],
       forge: "github.com=https://api.github.com",
     });
     expectSpawnExit(made.ran, 0, "jig install");
@@ -128,6 +129,7 @@ describe.skipIf(
       const root = suite.claudePluginRoot;
       if (root === undefined) throw new Error("Missing Claude plugin fixture");
       const made = await installInto(suite, "two-tools", suite.release, {
+        tools: ["codex"],
         extra: ["--tool", `claude-code=${root},${suite.agent}`],
       });
       expectSpawnExit(made.ran, 0, "jig install");
