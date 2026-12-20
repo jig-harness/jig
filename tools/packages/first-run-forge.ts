@@ -28,6 +28,7 @@ interface Pull {
   readonly number: number;
   readonly draft: boolean;
   readonly title: string;
+  readonly body: string;
   readonly head: string;
   readonly base: string;
 }
@@ -97,6 +98,11 @@ export function openForge(root: string, repo: string, token: string) {
     losesPush: false,
     /** Refuse the publisher's token. */
     refusesToken: false,
+    hidePulls: false,
+    beforePush: (() => undefined) as () =>
+      | boolean
+      | undefined
+      | Promise<boolean | undefined>,
     afterPush: (() => undefined) as Hook,
     afterPull: (() => undefined) as Hook,
     /** What answers about the review of a pull request. */
@@ -108,6 +114,8 @@ export function openForge(root: string, repo: string, token: string) {
   };
   const shown = (pull: Pull) => ({
     number: pull.number,
+    body: pull.body,
+    title: pull.title,
     head: {
       ref: pull.head,
       sha: git(bare, "rev-parse", pull.head),
@@ -127,6 +135,7 @@ export function openForge(root: string, repo: string, token: string) {
     if (path !== `/repos/${repo}/pulls`)
       return Response.json({}, { status: 404 });
     if (request.method === "GET") {
+      if (state.hidePulls) return Response.json([]);
       const head = new URLSearchParams(search).get("head");
       const [owner] = repo.split("/");
       return Response.json(
@@ -162,6 +171,8 @@ export function openForge(root: string, repo: string, token: string) {
         state.losesPush = false;
         return new Response("", { status: 502 });
       }
+      if (isPush && (await state.beforePush()) === false)
+        return new Response("", { status: 502 });
       const answer = await gitBackend(root, request);
       if (isPush) {
         state.pushes += 1;
@@ -219,6 +230,14 @@ export function openForge(root: string, repo: string, token: string) {
       git(clone, "remote", "set-url", "origin", url);
       git(clone, "config", `url.${bare}.insteadOf`, url);
     },
+    replaceBranch: (branch: string, commit?: string) =>
+      git(
+        bare,
+        "update-ref",
+        ...(commit
+          ? [`refs/heads/${branch}`, commit]
+          : ["-d", `refs/heads/${branch}`]),
+      ),
     head: (branch: string) => git(bare, "rev-parse", branch),
     branches: () =>
       git(bare, "for-each-ref", "--format=%(refname:short)", "refs/heads")

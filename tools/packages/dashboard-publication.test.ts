@@ -275,8 +275,13 @@ test("Work accepts a desktop decision and the signed host feed leads to one exac
     expect(await publish).toEqual({ state: "published", pullRequest: 41 });
     expect(scratch.remote.show("rev-parse", BRANCH)).toBe(preview.commit);
     expect(scratch.forge.pulls).toMatchObject([
-      { title: preview.title, body: preview.body, draft: true },
+      { title: preview.title, draft: true },
     ]);
+    const pull = scratch.forge.pulls[0];
+    expect(pull?.body).toMatch(/\n\n<!-- jig:publication [a-f0-9]{32} -->$/);
+    expect(
+      pull?.body.replace(/\n\n<!-- jig:publication [a-f0-9]{32} -->$/, ""),
+    ).toBe(preview.body);
     expect(await world.show()).toMatchObject({
       canApprove: false,
       canWithdraw: false,

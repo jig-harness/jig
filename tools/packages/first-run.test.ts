@@ -275,7 +275,7 @@ test.skipIf(isSkipped)(
         await world.event("released", 13);
         forge.afterPull = () => undefined;
         expect(world.proposals()).toEqual([]);
-        expect(await world.dispatch(13, 1)).toStartWith("already-published:");
+        expect(await world.dispatch(13, 1)).toStartWith("work-completed:");
         expect(world.effects(13)).toEqual([
           "1 launch settled",
           "1 git.push confirmed-applied",
@@ -315,6 +315,123 @@ test.skipIf(isSkipped)(
           expect.stringContaining("+The sample, kept."),
         );
         expect(forge.pushes).toBe(3);
+      });
+    });
+  },
+  SLOW,
+);
+
+const recoveryCuts = [
+  ["before the push", "beforePush", "missing"],
+  ["after the push", "afterPush", "published"],
+  ["after the forge accepted the draft", "afterPull", "published"],
+  ["before the Hub heard of the draft", "beforeReport", "published"],
+  ["with the branch deleted", "afterPush", "missing"],
+  ["with the branch replaced", "afterPush", "moved"],
+  ["with a stop", "afterPush", "stopped"],
+  ["with a hold", "afterPush", "held"],
+  ["with an expired lease", "afterPush", "lost"],
+] as const;
+
+test.skipIf(isSkipped).each(recoveryCuts)(
+  "recover an approved attempt after SIGKILL %s",
+  async (_name, cut, outcome) => {
+    await withFirstRun(async (world, serve) => {
+      await serve(async () => {
+        await world.enroll();
+        world.startUnit();
+        await world.event("following");
+        const issue = 12;
+        const branch = "jig/issue-12-1";
+        const { forge } = world;
+        const kill = async () => {
+          expect(world.locks(issue).length).toBeGreaterThan(0);
+          process.kill(world.mainPid(), "SIGKILL");
+        };
+        if (cut === "beforePush")
+          forge.beforePush = async () => {
+            await kill();
+            // The request died before the forge accepted its write.
+            return false;
+          };
+        if (cut === "afterPush")
+          forge.afterPush = () => {
+            expect(world.locks(issue).length).toBeGreaterThan(0);
+            return world.duringRestart(async () => {
+              if (outcome === "missing") forge.replaceBranch(branch);
+              if (outcome === "moved")
+                forge.replaceBranch(branch, forge.baseSha);
+              if (outcome === "stopped") await world.control("stop", issue);
+              if (outcome === "held") await world.control("hold", issue);
+              if (outcome === "lost") world.expireLease();
+            });
+          };
+        if (cut === "afterPull")
+          forge.afterPull = () => {
+            forge.hidePulls = true;
+            return kill();
+          };
+        if (cut === "beforeReport") world.killBeforePullReport();
+
+        world.openIssue(issue);
+        plan(world, "The approved change.\n");
+        await world.dispatch(issue);
+        world.approve(await world.waiting(issue, "approval"));
+        await world.event("recovered", issue);
+
+        if (cut === "afterPull") {
+          await world.waiting(issue, "decision");
+          expect(forge.pulls).toHaveLength(1);
+          expect(world.locks(issue).length).toBeGreaterThan(0);
+          forge.hidePulls = false;
+        }
+        if (outcome === "held") {
+          await world.waiting(issue, "release");
+          expect(forge.pulls).toEqual([]);
+          expect(world.locks(issue).length).toBeGreaterThan(0);
+          await world.control("release", issue);
+        }
+        await world.event("released", issue);
+        expect(
+          world.events().filter(({ event }) => event === "started"),
+        ).toHaveLength(1);
+        expect(forge.pushes).toBe(cut === "beforePush" ? 0 : 1);
+
+        if (outcome === "published" || outcome === "held") {
+          expect(forge.branches()).toEqual([branch]);
+          expect(forge.pulls).toMatchObject([
+            { draft: true, head: branch, base: "main" },
+          ]);
+          expect(world.attempts(issue)).toEqual(["completed"]);
+          expect(world.effects(issue)).toEqual([
+            "1 launch settled",
+            "1 git.push confirmed-applied",
+            "1 forge.write confirmed-applied",
+          ]);
+          expect(world.locks(issue)).toEqual([]);
+          return;
+        }
+
+        expect(forge.pulls).toEqual([]);
+        if (outcome === "missing" || outcome === "moved") {
+          expect(world.attempts(issue)).toEqual(["refused"]);
+          const shown = JSON.stringify(await world.work(issue));
+          expect(shown).toContain(
+            outcome === "missing"
+              ? "The approved branch is missing"
+              : "The approved branch no longer points to the approved commit",
+          );
+          expect(world.locks(issue).length).toBeGreaterThan(0);
+        } else {
+          expect(world.attempts(issue)).toEqual([
+            outcome === "stopped"
+              ? "released:stopped"
+              : "released:host-shutdown",
+          ]);
+          expect((await world.event("stopping", issue)).reason).toBe(
+            outcome === "stopped" ? "work-stopped" : "lease-expired",
+          );
+        }
       });
     });
   },

@@ -120,7 +120,10 @@ export function githubApi(api: string, repo: string, token: () => string) {
 export function githubForge(api: string, repo: string, token: () => string) {
   const { ask, readable } = githubApi(api, repo, token);
 
-  async function find({ branch, baseBranch }: PullRequest) {
+  async function find(
+    { branch, baseBranch, body, title }: PullRequest,
+    mark?: string,
+  ) {
     const query = new URLSearchParams({
       state: "all",
       head: `${repo.split("/")[0]}:${branch}`,
@@ -130,11 +133,18 @@ export function githubForge(api: string, repo: string, token: () => string) {
     const pulls = readable(await ask(`/pulls?${query}`));
     if (!Array.isArray(pulls)) throw new Unanswered("GitHub sent no list");
     return pulls
+      .filter(
+        (pull) =>
+          !mark ||
+          (object(pull).title === title &&
+            object(pull).body === `${body}\n\n${mark}`),
+      )
       .map(shownPull)
       .find(
         (shown) =>
           shown?.pullRequest.headBranch === branch &&
-          shown.pullRequest.repo === repo,
+          shown.pullRequest.repo === repo &&
+          shown.pullRequest.baseBranch === baseBranch,
       );
   }
 
@@ -158,8 +168,12 @@ export function githubForge(api: string, repo: string, token: () => string) {
 
     /** Open the draft, unless the branch already has a pull request. Throws
      * when the outcome is unknown. */
-    async open(pull: PullRequest): Promise<Opened> {
+    async open(
+      pull: PullRequest,
+      beforeWrite?: (existing?: ShownPull) => Promise<void>,
+    ): Promise<Opened> {
       const existing = await find(pull);
+      await beforeWrite?.(existing);
       if (existing) return { kind: "open", shown: existing };
       const { status, body } = await ask("/pulls", {
         title: pull.title,

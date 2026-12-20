@@ -8,7 +8,9 @@ import type {
   WorkPublicationApprovedEvent,
   WorkResultRequest,
 } from "@jig/protocol/contract";
+import type { EffectTry } from "../effects/journal.ts";
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import { publicationRefusals } from "@jig/protocol/publication-preview";
 import type {
   AppliedProof,
   AttemptLease,
@@ -29,6 +31,7 @@ import {
 } from "./followup.ts";
 import { githubForge, type ShownPull } from "./forge.ts";
 import { gitRepository, MOVED as BRANCH_MOVED } from "./git.ts";
+import { pullMark } from "./marks.ts";
 import { PublicationProblem, Unanswered } from "./problem.ts";
 import {
   digestOf,
@@ -62,6 +65,7 @@ import {
   type ThreadPlace,
   type Written,
 } from "./threads.ts";
+import { pushEffect, savedApproval } from "./recovery.ts";
 import { githubTracker } from "./tracker.ts";
 
 export type WorkResult = WorkResultRequest["payload"];
@@ -87,21 +91,19 @@ export interface PublisherOptions {
   ) => void;
 }
 
-export interface PublishRequest {
+export interface ResumeRequest {
+  readonly claim: PublicationClaim;
+  readonly lease: () => AttemptLease;
+  readonly obstacle: () => "hold" | "hub" | undefined;
+  readonly recheck: () => void;
+  readonly signal: AbortSignal;
+}
+
+export interface PublishRequest extends ResumeRequest {
   readonly claim: PublicationClaim;
   readonly proposal: Proposal;
   /** Where the harness left the files the proposal names. */
   readonly files: string;
-  /** The lease as the host last renewed it. */
-  readonly lease: () => AttemptLease;
-  /** What keeps the attempt from acting now: a hold on its work, or a lease
-   * that the hub has yet to renew. */
-  readonly obstacle: () => "hold" | "hub" | undefined;
-  /** Ask the hub about the lease now: a refusal may mean a new hold. */
-  readonly recheck: () => void;
-  /** Aborted when the attempt must stop or this program ends. Nothing is
-   * handed over afterwards, and what was handed over runs to its end. */
-  readonly signal: AbortSignal;
 }
 
 const RETRY_MS = 5_000;
@@ -458,8 +460,11 @@ export function createPublisher(options: PublisherOptions) {
 
   /** What GitHub shows of the pull request, if it shows one. */
   async function opened(prepared: Prepared): Promise<AppliedProof | undefined> {
-    const shown = await places(prepared.repo).forge.find(prepared);
-    return shown && openedAs(shown);
+    const mark = pullMark(directory, prepared.id);
+    const shown = await places(prepared.repo).forge.find(prepared, mark);
+    return shown?.pullRequest.headCommitSha === prepared.commit
+      ? openedAs(shown)
+      : undefined;
   }
 
   const wroteAs = (id: string): AppliedProof => ({
@@ -519,7 +524,10 @@ export function createPublisher(options: PublisherOptions) {
 
   /** Wait until no hold and no unrenewed lease is in the way. Says whether one
    * was. */
-  async function unobstructed({ request, pause }: Work): Promise<boolean> {
+  async function unobstructed({
+    request,
+    pause,
+  }: Pick<Work, "request" | "pause">): Promise<boolean> {
     let waited = false;
     for (
       let obstacle = request.obstacle();
@@ -599,18 +607,7 @@ export function createPublisher(options: PublisherOptions) {
       });
     await carryOut(
       work,
-      {
-        effectKind: "git.push",
-        target: {
-          repo,
-          branch,
-          expectedHeadSha: from,
-          expectedNewHeadSha: commit,
-          ...(publicationDecisionId ? { publicationDecisionId } : {}),
-          patchDigest,
-          bindingAuthorityGeneration: request.claim.authorityGeneration,
-        },
-      },
+      pushEffect(request.claim, prepared, patchDigest, publicationDecisionId),
       `Pushing ${branch}`,
       () => pushed(prepared),
       async () => {
@@ -632,10 +629,22 @@ export function createPublisher(options: PublisherOptions) {
     );
   }
 
-  async function openPull(work: Work, prepared: Prepared) {
+  async function openPull(work: Work, prepared: Prepared, recovering = false) {
     const { request } = work;
     const { repo, branch, baseBranch, title, body } = prepared;
     const { forge } = places(repo);
+    const mark = pullMark(directory, prepared.id);
+    const check = async (existing?: ShownPull) => {
+      await approvedHead(prepared);
+      if (!existing) return;
+      const match = await opened(prepared);
+      if (
+        match?.kind !== "forge-write-applied" ||
+        match.forgeRecordId !== String(existing.number)
+      )
+        throw person(publicationRefusals["another-pull"]);
+    };
+    let blocked: PublicationProblem | undefined;
     const proof = await carryOut(
       work,
       {
@@ -651,9 +660,26 @@ export function createPublisher(options: PublisherOptions) {
         },
       },
       `Opening the pull request of ${branch}`,
-      () => opened(prepared),
       async () => {
-        const result = await forge.open(prepared);
+        if (blocked) throw blocked;
+        if (!recovering) return await opened(prepared);
+        return await check(await forge.find(prepared));
+      },
+      async () => {
+        const ready = async (existing?: ShownPull) => {
+          try {
+            if (recovering) await check(existing);
+            if (request.signal.aborted || (recovering && request.obstacle()))
+              throw new Interrupted();
+          } catch (error) {
+            if (error instanceof PublicationProblem) blocked = error;
+            throw error;
+          }
+        };
+        const result = await forge.open(
+          { ...prepared, body: `${body}\n\n${mark}` },
+          ready,
+        );
         return result.kind === "open"
           ? { applied: openedAs(result.shown) }
           : {
@@ -667,6 +693,16 @@ export function createPublisher(options: PublisherOptions) {
       },
     );
     return Number((proof as { forgeRecordId?: string }).forgeRecordId);
+  }
+
+  async function approvedHead(prepared: Prepared) {
+    const { git, forge } = places(prepared.repo);
+    if ((await forge.defaultBranch()) !== prepared.baseBranch)
+      throw person(publicationRefusals["base-changed"]);
+    const head = await git.head(prepared.branch);
+    if (!head) throw person(publicationRefusals["branch-absent"]);
+    if (head !== prepared.commit)
+      throw person(publicationRefusals["branch-moved"]);
   }
 
   /** One answer to a thread, or false when GitHub or the hub refuses it. The
@@ -834,7 +870,11 @@ export function createPublisher(options: PublisherOptions) {
     return ended;
   }
 
-  async function propose({ request, pause }: Work, prepared: Prepared) {
+  async function propose(
+    request: PublishRequest,
+    pause: Work["pause"],
+    prepared: Prepared,
+  ) {
     const { claim, proposal } = request;
     const preview =
       settings.dashboardApproval && settings.approval
@@ -889,6 +929,7 @@ export function createPublisher(options: PublisherOptions) {
         decision.payload.approvalId === id &&
         decision.payload.digest === preview.digest
       ) {
+        publication.approve(id, now(), decision.id);
         pause.goOn();
         return decision.id;
       }
@@ -916,9 +957,24 @@ export function createPublisher(options: PublisherOptions) {
     }
   }
 
-  async function carry(work: Work): Promise<Ended> {
-    const { request, publication, pause } = work;
+  async function outcome(run: () => Promise<Ended>): Promise<Ended> {
     try {
+      return await run();
+    } catch (error) {
+      if (error instanceof PublicationProblem)
+        return { state: error.ends, reason: error.message };
+      if (error instanceof Stopped || OVER.has(codeOf(error)))
+        return {
+          state: "stopped",
+          reason: error instanceof HubRefusal ? error.code : String(error),
+        };
+      throw error;
+    }
+  }
+
+  async function carry(work: Work, request: PublishRequest): Promise<Ended> {
+    const { publication, pause } = work;
+    return outcome(async () => {
       const prepared =
         publication.prepared() ??
         (await pause.answered(() => prepare(request, publication)));
@@ -926,7 +982,7 @@ export function createPublisher(options: PublisherOptions) {
         throw person("The publication's destination is no longer configured");
       if (prepared.patchDigest !== patchDigestOf(request.proposal))
         throw person("The attempt already proposed another patch");
-      await propose(work, prepared);
+      await propose(request, pause, prepared);
       // Work shows no round and no follow-up: what they write is not in the
       // preview. So the owner approves them on their host.
       if (prepared.round) {
@@ -941,16 +997,7 @@ export function createPublisher(options: PublisherOptions) {
       await pushApproved(work, prepared, prepared.patchDigest);
       const pullRequest = await openPull(work, prepared);
       return { state: "published", pullRequest };
-    } catch (error) {
-      if (error instanceof PublicationProblem)
-        return { state: error.ends, reason: error.message };
-      if (error instanceof Stopped || OVER.has(codeOf(error)))
-        return {
-          state: "stopped",
-          reason: error instanceof HubRefusal ? error.code : String(error),
-        };
-      throw error;
-    }
+    });
   }
 
   /** Close the attempt at the hub. An attempt that is over stays as it is. */
@@ -989,10 +1036,12 @@ export function createPublisher(options: PublisherOptions) {
       publication: Publication,
       pause: Work["pause"],
     ) => Promise<Ended> | Ended,
+    before?: (pause: Work["pause"]) => Promise<void>,
   ): Promise<Ended | undefined> {
     const publication = publications.of(instanceId, request.claim);
     const pause = pauses(request, publication);
     try {
+      await before?.(pause);
       const ended =
         publication.ended() ??
         publication.end(await end(publication, pause), now());
@@ -1004,6 +1053,63 @@ export function createPublisher(options: PublisherOptions) {
     }
   }
 
+  async function resume(
+    request: ResumeRequest,
+    history: () => readonly EffectTry[],
+    recover: () => Promise<void>,
+  ) {
+    const { claim } = request;
+    return finish(
+      request,
+      (publication, pause) =>
+        outcome(async () => {
+          const prepared = savedApproval(
+            claim,
+            publication,
+            history(),
+          )?.prepared;
+          if (
+            !prepared ||
+            !allowed(prepared) ||
+            prepared.repo !== claim.repo ||
+            prepared.baseSha !== claim.baseSha ||
+            prepared.workId !== claim.workId ||
+            prepared.attempt !== claim.attempt ||
+            prepared.branch !== attemptBranch(claim.workId, claim.attempt)
+          )
+            throw person(publicationRefusals["destination-changed"]);
+          const work = { request, publication, pause };
+          await pause.answered(() => approvedHead(prepared));
+          for (;;) {
+            const push = savedApproval(claim, publication, history())?.push;
+            if (push?.step === "applied" && push.reported) break;
+            if (
+              !push ||
+              !["handed-over", "uncertain", "applied"].includes(push.step)
+            )
+              throw person(publicationRefusals["push-unproven"]);
+            await pause.wait(
+              {
+                for: "hub",
+                reason: "The Hub has yet to record the approved push",
+              },
+              "steady",
+            );
+            await recover();
+            await unobstructed(work);
+            await pause.answered(() => approvedHead(prepared));
+          }
+          return {
+            state: "published",
+            pullRequest: await openPull(work, prepared, true),
+          };
+        }),
+      async (pause) => {
+        await unobstructed({ request, pause });
+      },
+    );
+  }
+
   return {
     /**
      * Publish one attempt and close it at the hub. Call it again with the same
@@ -1012,8 +1118,26 @@ export function createPublisher(options: PublisherOptions) {
      */
     publish: (request: PublishRequest) =>
       finish(request, (publication, pause) =>
-        carry({ request, publication, pause }),
+        carry({ request, publication, pause }, request),
       ),
+
+    canResume(
+      request: Pick<ResumeRequest, "claim">,
+      history: readonly EffectTry[],
+    ) {
+      try {
+        return !!savedApproval(
+          request.claim,
+          publications.of(instanceId, request.claim),
+          history,
+        );
+      } catch (error) {
+        if (error instanceof PublicationProblem || error instanceof SyntaxError)
+          return false;
+        throw error;
+      }
+    },
+    resume,
 
     /** Close an attempt at the hub that has nothing to publish. */
     fail: (request: Pick<PublishRequest, "claim" | "signal">, reason: string) =>
@@ -1044,9 +1168,35 @@ export function createPublisher(options: PublisherOptions) {
       const { request } = effect;
       const prepared = publications.of(instanceId, request).prepared();
       if (!prepared || !allowed(prepared)) return undefined;
+      if (request.effectKind === "git.push") {
+        const { target } = request;
+        if (
+          target.repo !== prepared.repo ||
+          target.branch !== prepared.branch ||
+          target.expectedNewHeadSha !== prepared.commit
+        )
+          return undefined;
+        const proof = await pushed(prepared);
+        return proof && { applied: proof };
+      }
+      if (
+        request.effectKind === "forge.write" &&
+        request.target.action === "pr-open"
+      ) {
+        const { target } = request;
+        if (
+          target.repo !== prepared.repo ||
+          target.headBranch !== prepared.branch ||
+          target.baseBranch !== prepared.baseBranch ||
+          target.titleDigest !== digestOf(prepared.title) ||
+          target.bodyDigest !== digestOf(prepared.body)
+        )
+          return undefined;
+        const proof = await opened(prepared);
+        return proof && { applied: proof };
+      }
       const { followup } = prepared;
-      const proof = await look(() => {
-        if (request.effectKind === "git.push") return pushed(prepared);
+      const proof = await look(async () => {
         if (request.effectKind === "tracker.write")
           return written(
             prepared,
@@ -1054,7 +1204,7 @@ export function createPublisher(options: PublisherOptions) {
           );
         const { target } = request;
         return target.action === "pr-open"
-          ? opened(prepared)
+          ? undefined
           : answered(prepared, target);
       });
       return proof && { applied: proof };
@@ -1064,7 +1214,7 @@ export function createPublisher(options: PublisherOptions) {
 
 /** One publication on its way. */
 interface Work {
-  readonly request: PublishRequest;
+  readonly request: ResumeRequest;
   readonly publication: Publication;
   readonly pause: {
     readonly wait: (cause: Cause, pace: "steady" | "growing") => Promise<void>;

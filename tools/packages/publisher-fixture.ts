@@ -112,6 +112,8 @@ function scriptedForge(headOf: (branch: string) => string) {
   };
   const listed = (pull: Pull) => ({
     number: pull.number,
+    body: pull.body,
+    title: pull.title,
     head: {
       ref: pull.head,
       sha: headOf(pull.head),

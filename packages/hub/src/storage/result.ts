@@ -1,4 +1,7 @@
-import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
+import {
+  publicationPreviewBytes,
+  publicationRefusals,
+} from "@jig/protocol/publication-preview";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import { sql } from "drizzle-orm/sql";
 import {
@@ -130,9 +133,14 @@ function closeAttempt(
   tx.run(sql`UPDATE work_order SET evaluation=evaluation+1,next_due=${nowMs}
     WHERE p='work' AND work_id=${workId}`);
   // Only a person can decide what follows a refusal, and a release ends the hold.
-  if (outcome === "refused")
+  if (outcome === "refused") {
+    const refusal = Object.entries(publicationRefusals).find(
+      ([, message]) => message === result.summary,
+    )?.[0];
     tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments)
-      VALUES ('work',${`refused:${opId}`},${workId},'hold','hub',1,'{}')`);
+      VALUES ('work',${`refused:${opId}`},${workId},'hold','hub',1,
+        ${canonicalJson(refusal ? { attempt, refusal } : {})})`);
+  }
 }
 
 function checkResult({ result }: HostWorkResult) {
