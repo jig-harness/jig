@@ -122,6 +122,9 @@ export const effectsPart1 = {
       threadRevision: Type.Optional(
         Type.Ref("common.schema.json#/$defs/posSeq"),
       ),
+      publicationDecisionId: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/idToken"),
+      ),
     },
     { additionalProperties: false },
   ),
