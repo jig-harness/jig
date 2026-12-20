@@ -22,15 +22,65 @@ const STEP = "Repeat the newest real run's result";
 const workflow = load(
   readFileSync(join(import.meta.dir, "../.github/workflows/gates.yml"), "utf8"),
 ) as {
+  concurrency: { group: string; "cancel-in-progress": string };
   jobs: Record<
     string,
-    { steps: { name?: string; run?: string; env?: Record<string, string> }[] }
+    {
+      if?: string;
+      steps: {
+        name?: string;
+        if?: string;
+        run?: string;
+        env?: Record<string, string>;
+        "continue-on-error"?: boolean;
+      }[];
+    }
   >;
 };
 const step = workflow.jobs.gates?.steps.find((s) => s.name === STEP);
 const probeStep = workflow.jobs["mirror-runner"]?.steps.find(
   (s) => s.name === "Probe the newest real run",
 );
+
+const mirrorEvent =
+  "github.event.label.name && github.event.label.name != 'ci:hold'";
+const notClosed = "github.event.pull_request.state != 'closed'";
+const held = "contains(github.event.pull_request.labels.*.name, 'ci:hold')";
+
+test("closed mirrors skip every job while real runs keep the required check", () => {
+  for (const [id, job] of Object.entries(workflow.jobs)) {
+    if (id === "gates") {
+      expect(job.if).toBe(
+        `\${{ !cancelled() && (${notClosed} || !(${mirrorEvent})) }}`,
+      );
+    } else if (id === "mirror-runner") {
+      expect(job.if).toContain(`&& ${notClosed} &&`);
+    } else if (id === "selection-audit") {
+      expect(job.if).toBe(
+        `\${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}`,
+      );
+    } else {
+      expect(job.if).toEndWith(`&& !(${mirrorEvent}) }}`);
+    }
+  }
+});
+
+test("the hold step still cancels or fails before an open mirror can repeat a verdict", () => {
+  const hold = workflow.jobs.gates?.steps[0];
+  expect(hold?.if).toBe(`\${{ ${held} }}`);
+  expect(hold?.run).toContain('"$RUN_URL/cancel"');
+  expect(hold?.run?.trimEnd()).toEndWith("exit 1");
+  expect(hold?.["continue-on-error"]).toBeUndefined();
+});
+
+test("only open mirrors for the same pull request and head supersede each other", () => {
+  expect(workflow.concurrency.group).toBe(
+    `gates-\${{ ${mirrorEvent} && (${notClosed} && format('mirror-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) || format('closed-mirror-{0}', github.run_id)) || github.event_name == 'pull_request' && github.ref || github.sha }}`,
+  );
+  expect(workflow.concurrency["cancel-in-progress"]).toBe(
+    `\${{ github.event_name == 'pull_request' }}`,
+  );
+});
 
 test("only unheld mirrors without a confirmed verdict need a full runner", () => {
   const probe = workflow.jobs["mirror-runner"] as {
@@ -47,9 +97,8 @@ test("only unheld mirrors without a confirmed verdict need a full runner", () =>
     "timeout-minutes"?: string;
   };
   expect(probe.needs).toBe("areas");
-  const held = "contains(github.event.pull_request.labels.*.name, 'ci:hold')";
   expect(probe.if).toBe(
-    `\${{ !cancelled() && needs.areas.result == 'skipped' && !${held} }}`,
+    `\${{ !cancelled() && ${notClosed} && needs.areas.result == 'skipped' && !${held} }}`,
   );
   expect(probe["runs-on"]).toBe("ubuntu-slim");
   expect(probe["timeout-minutes"]).toBe(5);

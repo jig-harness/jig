@@ -42,16 +42,16 @@
 # waits for. The label events start runs, so the workflow lists them beside
 # the defaults.
 #
-# Any other label's event starts a mirror run. Pull requests here change labels
-# often (the dispatcher shows its state as labels, and one change removes one
-# label and adds another, each its own event), and a full run per event would
-# cancel the run before it. A mirror run
-# skips every heavy job, cancels nothing (its concurrency group is its own), and
-# its `gates` job waits for the newest real run on the same head, then passes
-# only when that run's `gates` passed. It cannot simply skip: GitHub reads the
-# required check from the newest run, so a run that skips `gates` under its own
-# name would pass the check, and one that reports no `gates` leaves the head
-# blocked. `run-name` marks a mirror run, and gives a real pull-request run a
+# Any other label's event starts a mirror run. On a closed pull request every
+# job skips before it needs a runner. On an open pull request a mirror skips
+# every heavy job and supersedes earlier mirrors in its pull request and head
+# group. A label change that removes one label and adds another can start two
+# mirrors, but only one can run in that group. Its `gates` job waits for the
+# newest real run on the same head, then passes only when that run's `gates`
+# passed. GitHub reads the required check from the newest run, so on an open
+# pull request a skipped `gates` would pass the check and an absent `gates`
+# would leave the head blocked. Reopening starts a real run. `run-name` marks
+# a mirror run, and gives a real pull-request run a
 # name no mirror's can start with, so a mirror copies only a real run. It copies
 # only this pull request's: a run GitHub links to no pull request, or to more
 # than one, as on a fork's or on a commit that heads two, is not taken, and the
@@ -89,15 +89,19 @@ permissions:
   contents: read
 
 # A pull request's newer push cancels its older run, and so does a change of the
-# hold label. A mirror run covers nothing a real run checks, so it is keyed by
-# its own run and cancels nothing. A push run, on main or hub-1.0, is keyed by
+# hold label. Mirrors use a separate group per pull request and head so they
+# can replace each other. A closed mirror has its own key so it cannot replace
+# an open one. A push run, on main or hub-1.0, is keyed by
 # the pushed tip commit, so a later push never cancels or replaces it, and each
 # pushed tip gets its checks (a push that lands several commits at once is
 # checked at its tip): the release workflow (release.yml) tags a release commit
 # only once its own `gates` check passed, and the merges into hub-1.0 reach
 # main tested whole.
 concurrency:
-  group: gates-${{ github.event.label.name && github.event.label.name != 'ci:hold' && format('mirror-{0}', github.run_id) || github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: >-
+    gates-${{ github.event.label.name && github.event.label.name != 'ci:hold' &&
+    (github.event.pull_request.state != 'closed' && format('mirror-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) || format('closed-mirror-{0}', github.run_id)) ||
+    github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -681,10 +685,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # Only mirrors skip area resolution while the hold is off.
+  # Only mirrors skip area resolution while the hold is off. Only an open
+  # pull request needs a verdict.
   mirror-runner:
     needs: areas
-    if: ${{ !cancelled() && needs.areas.result == 'skipped' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') }}
+    if: ${{ !cancelled() && github.event.pull_request.state != 'closed' && needs.areas.result == 'skipped' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
@@ -787,8 +792,9 @@ jobs:
   # run (see `Require every selected job` below) passed or was not needed.
   # It runs on `!cancelled()`, not `always()`: `always()` also runs when a
   # newer push cancelled this run, and would then report a failure for a head
-  # that is already superseded. It is never guarded by the hold: a skipped
-  # required check counts as passing.
+  # that is already superseded. It skips on a closed pull request's mirror.
+  # It still runs while the hold is on for a head that can merge, since a
+  # skipped required check counts as passing.
   #
   # While held it cancels its own run rather than failing. A cancelled required
   # check blocks the merge as a failed one does, but the drive's last push is
@@ -806,7 +812,7 @@ jobs:
   gates:
     needs:
       [areas, gate-set, drive-pr-suite, procedures-suite, formal-proofs, packages, mirror-runner]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event.pull_request.state != 'closed' || !(github.event.label.name && github.event.label.name != 'ci:hold')) }}
     runs-on: ${{ github.event.label.name != '' && github.event.label.name != 'ci:hold' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && needs.mirror-runner.outputs.passed_run == '' && 'ubuntu-latest' || 'ubuntu-slim' }}
     timeout-minutes: ${{ github.event.label.name != '' && github.event.label.name != 'ci:hold' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && needs.mirror-runner.outputs.passed_run == '' && 50 || 5 }}
     permissions:
