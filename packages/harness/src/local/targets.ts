@@ -33,6 +33,10 @@ const isName = (segment: string): boolean =>
 
 const bare = (name: string): string => name.replace(/\.git$/i, "");
 
+/** The number of the pull request a path's page and number name, or 0. */
+const pullOf = (page: string | undefined, number: string): number =>
+  page === "pull" && /^\d{1,9}$/.test(number) ? Number(number) : 0;
+
 /** The repository at the start of an address's path; what follows it may be any page of the repository. */
 function repositoryIn(address: string): Remote | undefined {
   // Punctuation after an address in a sentence is the sentence's.
@@ -43,10 +47,16 @@ function repositoryIn(address: string): Remote | undefined {
   const url = new URL(written);
   if (!["https:", "http:", "ssh:", "git:"].includes(url.protocol))
     return undefined;
-  const [, owner = "", name = ""] = url.pathname.split("/");
+  const [, owner = "", name = "", page, number = ""] = url.pathname.split("/");
   if (!isName(owner) || !isName(bare(name))) return undefined;
   const host = url.protocol === "ssh:" ? url.hostname : url.host;
-  return { host: host.toLowerCase(), owner, name: bare(name) };
+  const pull = pullOf(page, number);
+  return {
+    host: host.toLowerCase(),
+    owner,
+    name: bare(name),
+    ...(pull > 0 ? { pull } : {}),
+  };
 }
 
 /** Every address in `text`, each as one with a scheme, and the text without them. */

@@ -76,3 +76,15 @@ test("a whole-argument name and a numbered reference later in it are both named"
     `${HOST}/other/managed`,
   ]);
 });
+
+test("a pull request's number is kept, so its head can be asked for", () => {
+  const targets = argumentTargets(
+    ["https://github.com/other/managed/pull/3"],
+    [HOST],
+    ["github.com"],
+  );
+  expect(targets).toMatchObject({
+    ok: true,
+    value: [{ owner: "other", name: "managed", pull: 3 }],
+  });
+});

@@ -44,15 +44,13 @@ export class Estate {
   readonly answers = new Map<string, () => Response>();
   /** The property values of the owner's repositories. */
   properties: unknown = [];
-  membership: Record<string, unknown> = {
-    state: "active",
-    role: "admin",
-    organization: OWNER,
-  };
   /** Who may set the registry property's values. */
   editableBy: string | null = "org_actors";
   scopes = "gist, read:org, repo";
-  selection: "all" | "selected" = "all";
+  /** Whom the token of a person belongs to. */
+  account: Record<string, unknown> = { ...OWNER };
+  /** The head repository of each pull request of `APP`: its slug, or null for a deleted fork. */
+  readonly heads = new Map<number, string | null>();
   /** What a repository was forked from, by its name. */
   readonly parents = new Map<string, string>();
   readonly #ownerType: "Organization" | "User";
@@ -112,14 +110,17 @@ export class Estate {
         value_type: "string",
         values_editable_by: this.editableBy,
       });
-    if (route === `user/memberships/orgs/${OWNER.login}`)
-      return json(200, this.membership, { "x-oauth-scopes": this.scopes });
-    if (route === "installation/repositories?per_page=1")
+    const pull = /^repos\/acme\/app\/pulls\/(\d+)$/.exec(route);
+    if (pull !== null) {
+      const head = this.heads.get(Number(pull[1]));
+      if (head === undefined) return json(404, NOT_FOUND);
+      const [login = "", name = ""] = (head ?? "").split("/");
       return json(200, {
-        total_count: this.repositories.length,
-        repository_selection: this.selection,
-        repositories: [{ id: APP.id, name: APP.name, owner: OWNER }],
+        head: { repo: head === null ? null : { name, owner: { login } } },
       });
+    }
+    if (route === "user")
+      return json(200, this.account, { "x-oauth-scopes": this.scopes });
     const parent = this.parents.get(route.replace(/^repos\//, ""));
     const answer = serve();
     return parent === undefined ? answer : withParent(answer, parent);

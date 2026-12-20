@@ -138,19 +138,34 @@ describe("an operator's statement that fits nobody refuses", () => {
 describe("a registry kept elsewhere is found", () => {
   const ELSEWHERE = { name: "hub-records", id: 5005 };
 
-  test("by the operator's configuration", async () => {
+  const HIDDEN = "conventional registry acme/.jig-hub-authority is not shown";
+
+  test("by the operator's configuration, which a person's own account may use alone", async () => {
+    estate = new Estate({ ownerType: "User" });
     estate.registry(await records({}), ELSEWHERE);
     expect(
       await problem({ registries: configured("hub-records", 5005) }),
     ).toContain(MANAGED);
   });
 
+  test("and an organization's own conventional repository must still be shown", async () => {
+    estate.registry(await records({}), ELSEWHERE);
+    expect(
+      await problem({ registries: configured("hub-records", 5005) }),
+    ).toContain(HIDDEN);
+  });
+
   test.each(["hub-records", "acme/hub-records"])(
-    "by the organization's property %p",
+    "by the organization's property %p, which is read and followed",
     async (value) => {
       estate.registry(await records({}), ELSEWHERE);
       estate.properties = property(value);
-      expect(await problem()).toContain(MANAGED);
+      expect(await problem()).toContain(HIDDEN);
+      expect(
+        estate.fake.requests.some(
+          ({ route }) => route === "repos/acme/hub-records",
+        ),
+      ).toBe(true);
     },
   );
 
@@ -210,7 +225,7 @@ describe("a registry kept elsewhere is found", () => {
       name: "hub-records",
       id: 5005,
     });
-    estate.membership.role = "member";
+    estate = new Estate({ ownerType: "Organization" });
     expect(
       await problem({ registries: configured("hub-records", 5005) }),
     ).toContain("conventional registry acme/.jig-hub-authority is not shown");
@@ -226,44 +241,46 @@ describe("a registry kept elsewhere is found", () => {
 });
 
 describe("no registry is a proof only to one who sees everything", () => {
-  test("an organization owner with the repo scope", async () => {
+  const ORGANIZATION = "an organization may restrict what a token sees";
+
+  test("an organization's missing registry proves nothing, whoever asks", async () => {
+    for (const token of [PERSON, INSTALLATION])
+      expect(await problem({ token })).toContain("no registry was found, and");
+    expect(await problem()).toContain(ORGANIZATION);
+    expect(await problem()).toContain("explicit unmanaged record");
+  });
+
+  test("a person's own account, with the whole repo scope, does", async () => {
+    estate = new Estate({ ownerType: "User" });
     expect(await problem()).toBeUndefined();
   });
 
   test.each<[string, (seen: Estate) => void]>([
-    ["a member", (seen) => (seen.membership.role = "member")],
-    ["an invited owner", (seen) => (seen.membership.state = "pending")],
-    [
-      "an owner of another organization",
-      (seen) => (seen.membership.organization = { login: "acme", id: 1 }),
-    ],
     ["a token without the repo scope", (seen) => (seen.scopes = "read:org")],
     ["a token that names no scopes", (seen) => (seen.scopes = "")],
     [
-      "someone outside the organization",
+      "another account's token",
+      (seen) => (seen.account = { login: "other", id: 1 }),
+    ],
+    [
+      "a token whose account cannot be read",
       (seen) => {
-        seen.answers.set("user/memberships/orgs/acme", () =>
-          Response.json({ message: "Not Found" }, { status: 404 }),
+        seen.answers.set("user", () =>
+          Response.json({ message: "Forbidden" }, { status: 403 }),
         );
       },
     ],
-  ])("%s proves nothing", async (_, change) => {
+  ])("%s proves nothing for a person's account", async (_, change) => {
+    estate = new Estate({ ownerType: "User" });
     change(estate);
     expect(await problem()).toContain("no registry was found, and");
   });
 
-  test("an App on all of the owner's repositories, and not one on some", async () => {
-    expect(await problem({ token: INSTALLATION })).toBeUndefined();
-    estate.selection = "selected";
-    expect(await problem({ token: INSTALLATION })).toContain(
-      "the App is not installed on all of its repositories",
-    );
-  });
-
-  test("a person's own account shows it only to an App", async () => {
+  test("an App installation proves nothing, even on a person's account", async () => {
     estate = new Estate({ ownerType: "User" });
-    expect(await problem()).toContain("only an App installed on all");
-    expect(await problem({ token: INSTALLATION })).toBeUndefined();
+    expect(await problem({ token: INSTALLATION })).toContain(
+      "an App installation cannot show it",
+    );
   });
 
   test("a registry that fails to answer is not an absent one", async () => {
@@ -271,6 +288,42 @@ describe("no registry is a proof only to one who sees everything", () => {
       Response.json({ message: "Forbidden" }, { status: 403 }),
     );
     expect(await problem()).toContain("could not be read");
+  });
+});
+
+describe("a pull request named by its address", () => {
+  const PULL = { ...TARGET, pull: 3 };
+  const prove = () =>
+    unmanagedProblem([PULL], () => ({
+      ok: true,
+      value: { github: estate.github(), registries: [] },
+    }));
+
+  test("is proven on both sides", async () => {
+    estate.registry(await records(UNMANAGED));
+    estate.heads.set(3, "acme/app");
+    expect(await prove()).toBeUndefined();
+    estate.repository("fork", 1002);
+    estate.heads.set(3, "acme/fork");
+    expect(await prove()).toBeUndefined();
+    expect(
+      estate.fake.requests.some(({ route }) => route === "repos/acme/fork"),
+    ).toBe(true);
+    estate.hide("acme/fork");
+    expect((await prove())?.reason).toContain("github.com/acme/fork");
+  });
+
+  test("whose head repository is gone refuses", async () => {
+    estate.registry(await records(UNMANAGED));
+    estate.heads.set(3, null);
+    expect((await prove())?.reason).toContain(
+      "the head repository of pull request 3 cannot be established",
+    );
+  });
+
+  test("that GitHub does not show refuses", async () => {
+    estate.registry(await records(UNMANAGED));
+    expect((await prove())?.reason).toContain("cannot be established");
   });
 });
 

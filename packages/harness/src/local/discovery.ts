@@ -175,45 +175,23 @@ async function propertyOf(
     : ok(registry);
 }
 
-/** Why an App installation may not see every repository of the owner, or nothing when it does. */
-async function installationProblem(
-  github: GitHub,
-  ownerId: number,
-  deadlineAt: number,
-): Promise<string | undefined> {
-  const answer = await github.get(
-    "installation/repositories?per_page=1",
-    deadlineAt,
-  );
-  if (!answer.ok) return told(answer);
-  const { repository_selection: selection, repositories } = fieldsOf(
-    answer.body,
-  );
-  const [first] = Array.isArray(repositories) ? repositories : [];
-  return selection === "all" && fieldsOf(fieldsOf(first).owner).id === ownerId
-    ? undefined
-    : "the App is not installed on all of its repositories";
-}
-
-/** Why a person may not see every repository of the owner, or nothing when they do: only an organization's owner does, with a token whose scopes say so. */
-async function personProblem(
+/** Why a credential may not see every repository of the owner, or nothing when it does. Only a person's own account, with a token of the whole `repo` scope, does: no organization restriction applies there. */
+async function blindness(
   github: GitHub,
   { owner, ownerId, isOrganization }: Repository,
   deadlineAt: number,
 ): Promise<string | undefined> {
-  if (!isOrganization)
-    return "only an App installed on all of a user's repositories shows that";
-  const answer = await github.get(`user/memberships/orgs/${owner}`, deadlineAt);
+  if (github.isInstallation)
+    return "an App installation cannot show it, so the owner's registry needs an explicit unmanaged record";
+  if (isOrganization)
+    return "an organization may restrict what a token sees, so the owner's registry needs an explicit unmanaged record";
+  const answer = await github.get("user", deadlineAt);
   if (!answer.ok) return told(answer);
-  const { state, role, organization } = fieldsOf(answer.body);
-  const isOwner =
-    state === "active" &&
-    role === "admin" &&
-    fieldsOf(organization).id === ownerId;
+  const { login, id } = fieldsOf(answer.body);
   const scopes = answer.headers.get("x-oauth-scopes")?.split(/,\s*/) ?? [];
-  return isOwner && scopes.includes("repo")
+  return isName(login, owner) && id === ownerId && scopes.includes("repo")
     ? undefined
-    : "it is not an organization owner's token with the repo scope";
+    : "it is not the owner's own token with the repo scope";
 }
 
 type Provenance = RegistryLocation["provenance"];
@@ -271,16 +249,6 @@ async function registryNamed(
         `the registry ${owner}/${name} could not be read (${told(answer)})`,
       );
 }
-
-/** Why the credential may not see every repository of the owner, or nothing when it does. */
-const blindness = (
-  github: GitHub,
-  repository: Repository,
-  deadlineAt: number,
-): Promise<string | undefined> =>
-  github.isInstallation
-    ? installationProblem(github, repository.ownerId, deadlineAt)
-    : personProblem(github, repository, deadlineAt);
 
 /** The registry that holds `repository`, or undefined when its owner was shown to have none. */
 export async function discoverRegistry(

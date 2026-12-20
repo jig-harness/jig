@@ -12,6 +12,7 @@ import {
   type SourceBindings,
 } from "@jig/hub/source-bindings";
 import { ok, type Outcome, type Refusal, refuse } from "../refusal.ts";
+import { fields } from "../shape.ts";
 import { now } from "../time.ts";
 import {
   discoverRegistry,
@@ -121,6 +122,51 @@ async function proven(
   return problem ?? ok(found);
 }
 
+/** The repository a pull request's head is in, or the refusal when it cannot be established, a deleted fork for one. */
+async function headOf(
+  { owner, name, pull }: Remote,
+  where: string,
+  { github, nowMs = now }: Admission,
+): Promise<Outcome<Remote>> {
+  const answer = await github.get(
+    `repos/${owner}/${name}/pulls/${pull}`,
+    nowMs() + DISCOVERY_MS,
+  );
+  const at = (...keys: string[]): unknown =>
+    keys.reduce<unknown>(
+      (value, key) => {
+        const found = fields(value, "answer");
+        return found.ok ? found.value[key] : undefined;
+      },
+      answer.ok ? answer.body : null,
+    );
+  const headName = at("head", "repo", "name");
+  const login = at("head", "repo", "owner", "login");
+  return typeof headName === "string" && typeof login === "string"
+    ? ok({ host: GITHUB, owner: login, name: headName })
+    : unverified(
+        where,
+        `the head repository of pull request ${pull} cannot be established${answer.ok ? " (its fork may be deleted)" : ` (${answer.reason})`}, so what it publishes to is unproven`,
+      );
+}
+
+/** The repositories a proven one leads to: where its pull request's head is, and what a fork was made from. */
+async function alsoReached(
+  target: Remote,
+  found: Repository,
+  admission: Admission,
+): Promise<Outcome<readonly Remote[]>> {
+  const parent =
+    found.parent === undefined ? [] : [{ host: GITHUB, ...found.parent }];
+  if (target.pull === undefined) return ok(parent);
+  const head = await headOf(
+    target,
+    `${nameOf(target)}#${target.pull}`,
+    admission,
+  );
+  return head.ok ? ok([head.value, ...parent]) : head;
+}
+
 const nameOf = ({ host, owner, name }: Remote): string =>
   `${host}/${owner}/${name}`;
 
@@ -129,10 +175,10 @@ const nameOf = ({ host, owner, name }: Remote): string =>
  * to; the first that cannot be is the refusal. `admit` finds the credential,
  * and is asked only once every target is on the host it belongs to.
  */
-export async function unmanagedProblem(
+export async function provenTargets(
   targets: readonly Remote[],
   admit: () => Outcome<Admission>,
-): Promise<Refusal | undefined> {
+): Promise<Outcome<readonly Repository[]>> {
   const foreign = targets.find(({ host }) => host !== GITHUB);
   if (foreign !== undefined)
     return unverified(
@@ -143,17 +189,33 @@ export async function unmanagedProblem(
   if (!admission.ok) return admission;
   const verifiers = new Verifiers(admission.value);
   const left = new Map(
-    targets.map((target) => [nameOf(target).toLowerCase(), target]),
+    targets.map((target) => [
+      `${nameOf(target)}#${target.pull ?? ""}`.toLowerCase(),
+      target,
+    ]),
   );
+  const evidence: Repository[] = [];
   // A map is walked in the order it was filled, entries added on the way included.
   for (const target of left.values()) {
     const where = nameOf(target);
     const read = await proven(target, where, admission.value, verifiers);
     if (!read.ok) return read;
-    if (read.value.parent === undefined) continue;
-    const parent = { host: GITHUB, ...read.value.parent };
-    const key = nameOf(parent).toLowerCase();
-    if (!left.has(key)) left.set(key, parent);
+    evidence.push(read.value);
+    const more = await alsoReached(target, read.value, admission.value);
+    if (!more.ok) return more;
+    for (const next of more.value) {
+      const key = `${nameOf(next)}#`.toLowerCase();
+      if (!left.has(key)) left.set(key, next);
+    }
   }
-  return undefined;
+  return ok(evidence);
+}
+
+/** The refusal for the first repository that is not proven unmanaged, or nothing. */
+export async function unmanagedProblem(
+  targets: readonly Remote[],
+  admit: () => Outcome<Admission>,
+): Promise<Refusal | undefined> {
+  const proof = await provenTargets(targets, admit);
+  return proof.ok ? undefined : proof;
 }

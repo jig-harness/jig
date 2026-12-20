@@ -49,7 +49,7 @@ import {
 import { takeStdout } from "../stdout.ts";
 import { now } from "../time.ts";
 import { TOOL_IDS, TOOLS, type ToolId } from "../tools.ts";
-import { type Admission, unmanagedProblem } from "./admission.ts";
+import { type Admission, provenTargets } from "./admission.ts";
 import {
   GITHUB,
   GITHUB_API,
@@ -202,20 +202,27 @@ async function targetsProblem(
       cwd: place.caller.cwd,
       env,
     });
+  const admit = () => admissionFor(installed, place, env, signal);
   const before = seen();
   if (!before.ok) return before;
-  const unproven = await unmanagedProblem(before.value, () =>
-    admissionFor(installed, place, env, signal),
-  );
-  if (unproven !== undefined) return unproven;
+  const proof = await provenTargets(before.value, admit);
+  if (!proof.ok) return proof;
   // The proof took its time; what it was made for must still be what is there.
   const after = seen();
   if (!after.ok) return after;
-  return Bun.deepEquals(after.value, before.value)
+  if (!Bun.deepEquals(after.value, before.value))
+    return refuse(
+      "authority-unverified",
+      "what this run writes to changed while it was being proven; start it again",
+    );
+  // Immediately before the tool starts, everything is proven again on fresh reads; what GitHub says now must be what it said.
+  const again = await provenTargets(after.value, admit);
+  if (!again.ok) return again;
+  return Bun.deepEquals(again.value, proof.value)
     ? undefined
     : refuse(
         "authority-unverified",
-        "what this run writes to changed while it was being proven; start it again",
+        "what GitHub shows of the repositories this run writes to changed while it was being proven (an ID, an owner or a fork's parent); start it again",
       );
 }
 

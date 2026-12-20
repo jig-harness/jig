@@ -294,8 +294,10 @@ beforehand is proven not to be managed by a hub:
   differ;
 - every repository the arguments name: an address with any page behind it
   (`https://github.com/acme/app/pull/3`), `acme/app#3` anywhere, and
-  `acme/app` or `acme/app/pull/3` as an argument of its own. An address that names no repository on
-  public GitHub refuses the run. Text in which `and/or` should stay a word
+  `acme/app` or `acme/app/pull/3` as an argument of its own. A pull request
+  named by address also has its head repository proven; one whose head cannot
+  be established, a deleted fork for one, refuses the run. An address that
+  names no repository on public GitHub refuses the run. Text in which `and/or` should stay a word
   goes in one argument with the rest of the sentence;
 - for a named repository that the person's
   [`clones`](../plugin/CONFIGURATION.md#clones-user-file-only) setting maps to
@@ -352,10 +354,12 @@ these holds:
 - the repository's record says `unmanaged`;
 - no record of the repository ever existed there, and the owner declared no
   default;
-- no registry was found, and the credential is shown to see every repository
-  of the owner: an organization owner's token with the `repo` scope, or an App
-  installation on all of the owner's repositories. Nothing shows this for a
-  token of a person's own account, so a repository there needs a registry.
+- no registry was found, the owner is a person's own account, and the token is
+  that account's own with the whole `repo` scope (a fine-grained or unreadable
+  scope does not do). An organization's missing registry proves nothing,
+  because an organization may restrict what a token sees; nor does an App
+  installation's, which cannot show it. There the owner's registry needs an
+  explicit `unmanaged` record.
 
 Everything else is refused as `authority-unverified`, with nothing started and
 nothing published: a record that says `managed`, whatever the checkout's own
@@ -378,6 +382,13 @@ The agent inherits the same environment, so a person with several accounts sets
 refused before a credential is looked for, as is an installation record that
 gives github.com another address; a redirect is not followed, and certificate
 checks cannot be turned off. GitHub Enterprise is not supported.
+
+**Proven again at launch.** Immediately before the tool starts, the whole proof
+is made again on fresh reads. The run refuses if anything differs: a
+repository's ID, owner or default branch, or the repository a fork was made
+from. This does not reach publication: the tools publish from their own
+scripts until their scripts move into the harness (#3717 to #3720), so what a
+tool writes to after it starts is not proven here.
 
 **Stopping.** A stop signal sent to the harness (`SIGINT`, `SIGTERM`, `SIGHUP`),
 or the deadline, ends the tool and everything that still carries the run's

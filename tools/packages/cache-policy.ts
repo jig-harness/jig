@@ -9,6 +9,8 @@
 // the named parts (lockfile, tool versions, shared configuration, the build
 // scripts, the platform), and no package may carry a Turborepo configuration
 // of its own that could loosen the root's. Pure.
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
 import type { Finding } from "../../lib/findings.ts";
 import { isRecord } from "../../lib/record.ts";
 
@@ -389,4 +391,19 @@ export function rootWorkspaceProblems(rootPackage: unknown): Finding[] {
             'set "workspaces": ["packages/*"]; a package elsewhere is outside the selection and the cache key',
         },
       ];
+}
+
+/** Whether `path` is a directory under `base` with no symbolic link on the way to it. */
+export function isRealDirectory(base: string, path: string): boolean {
+  let at = base;
+  for (const segment of path.split("/")) {
+    at = join(at, segment);
+    try {
+      const stat = lstatSync(at);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }

@@ -508,6 +508,27 @@ describe.skipIf(
       expect(JSON.parse(stdout)).toMatchObject({ id: "r1", ok: false });
     });
 
+    test("what GitHub shows of a repository changing between the proof and the start", async () => {
+      estate.registry(await records(UNMANAGED));
+      let reads = 0;
+      estate.answers.set(`repos/${SLUG}`, () => {
+        reads += 1;
+        return Response.json({
+          id: APP.id,
+          name: APP.name,
+          owner: { login: APP.owner, id: 9001, type: "Organization" },
+          default_branch: reads === 1 ? "main" : "trunk",
+          fork: false,
+        });
+      });
+      expectRefused(
+        await jig(["run", "do-item", "12"]),
+        1,
+        "changed while it was being proven",
+      );
+      expect(reads).toBe(2);
+    });
+
     test("a checkout on another forge, which is sent no credential", async () => {
       const elsewhere = clone(
         "elsewhere",
